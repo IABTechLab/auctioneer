@@ -332,6 +332,7 @@ mod tests {
     use crate::schema_residency::{
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
+    use crate::schema_selected_half_search::HalfDirection;
     use crate::schema_validation::handoff;
     use crate::schema_validation::operations::premises::programs;
     use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
@@ -787,6 +788,61 @@ mod tests {
         }
     }
 
+    fn expected_programs(view: ValidationView<'_>) -> BTreeMap<String, String> {
+        let mut expected = BTreeMap::new();
+        for declaration in view.graph()["declarations"].as_array().unwrap() {
+            for program in declaration["programs"].as_array().unwrap() {
+                assert!(
+                    expected
+                        .insert(
+                            program["identity"].as_str().unwrap().to_owned(),
+                            program["pattern"].as_str().unwrap().to_owned(),
+                        )
+                        .is_none()
+                );
+            }
+        }
+        let (hostname, pattern) = view.runtime_hostname();
+        assert!(
+            expected
+                .insert(hostname.to_owned(), pattern.to_owned())
+                .is_none()
+        );
+        expected
+    }
+
+    fn certificate_projection(
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+    ) -> Result<Vec<(String, String, HalfDirection)>, programs::Refusal> {
+        // Finite-history DATA only, not source-derived production caps.
+        let histories = view
+            .programs()
+            .enumerate()
+            .map(|(index, (identity, pattern, _))| programs::History {
+                identity,
+                pattern,
+                input_bytes: if identity == view.runtime_hostname().0 {
+                    255
+                } else {
+                    65_536
+                },
+                calls: index.checked_add(1),
+            })
+            .collect::<Vec<_>>();
+        programs::bind_current(seed, view, &histories).map(|rows| {
+            rows.into_iter()
+                .map(|row| {
+                    (
+                        row.identity.to_owned(),
+                        row.pattern.to_owned(),
+                        row.certificate.direction,
+                    )
+                })
+                .collect()
+        })
+    }
+
     #[test]
     fn actual_sources_are_consumed_inside_the_bound_window() {
         let checked = with_current_descriptor(|seed, descriptor| {
@@ -796,25 +852,7 @@ mod tests {
             let mut caller_setup = None;
             let mut caller_projection = None;
             let mut program_certificates = None;
-            let mut expected_programs = BTreeMap::new();
-            for declaration in view.graph()["declarations"].as_array().unwrap() {
-                for program in declaration["programs"].as_array().unwrap() {
-                    assert!(
-                        expected_programs
-                            .insert(
-                                program["identity"].as_str().unwrap().to_owned(),
-                                program["pattern"].as_str().unwrap().to_owned(),
-                            )
-                            .is_none()
-                    );
-                }
-            }
-            let (hostname, hostname_pattern) = view.runtime_hostname();
-            assert!(
-                expected_programs
-                    .insert(hostname.to_owned(), hostname_pattern.to_owned())
-                    .is_none()
-            );
+            let expected_programs = expected_programs(view);
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
                 caller_setup = Some(work::consumed_source_setup(inputs, seed, view));
@@ -822,33 +860,7 @@ mod tests {
                     work::join_caller_sources(inputs, seed, view, 1),
                     work::join_caller_sources(inputs, seed, view, 0),
                 ]);
-                // Finite-history DATA only, not source-derived production caps.
-                let histories = view
-                    .programs()
-                    .enumerate()
-                    .map(|(index, (identity, pattern, _))| programs::History {
-                        identity,
-                        pattern,
-                        input_bytes: if identity == view.runtime_hostname().0 {
-                            255
-                        } else {
-                            65_536
-                        },
-                        calls: Some(index + 1),
-                    })
-                    .collect::<Vec<_>>();
-                program_certificates =
-                    Some(programs::bind_current(seed, view, &histories).map(|rows| {
-                        rows.into_iter()
-                            .map(|row| {
-                                (
-                                    row.identity.to_owned(),
-                                    row.pattern.to_owned(),
-                                    row.certificate.direction,
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    }));
+                program_certificates = Some(certificate_projection(seed, view));
                 Ok::<_, ConsumerError>(count)
             });
             assert_eq!(actual, Ok(24));
@@ -894,7 +906,6 @@ mod tests {
                 .collect::<BTreeMap<_, _>>(),
             expected_programs
         );
-        use crate::schema_selected_half_search::HalfDirection;
         assert_eq!(
             rows.iter()
                 .filter(|(_, _, direction)| *direction == HalfDirection::CoreForward)

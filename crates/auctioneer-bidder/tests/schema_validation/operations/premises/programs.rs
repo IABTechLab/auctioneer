@@ -7,7 +7,8 @@
 
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
-use crate::schema_selected_half_search::{HalfSearchCertificate, HalfSearchError};
+use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate, HalfSearchError};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Program<'a> {
@@ -32,7 +33,6 @@ pub(in crate::schema_validation) struct Association<'a, C> {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
-    NotDerived,
     Binding,
     Coverage,
     Pattern(String),
@@ -47,23 +47,98 @@ pub(in crate::schema_validation) enum Refusal {
 }
 
 fn associate<'a, C>(
-    _programs: &[Program<'a>],
-    _histories: &[History<'_>],
-    _derive: impl FnMut(Program<'a>, History<'_>) -> Result<C, HalfSearchError>,
+    programs: &[Program<'a>],
+    histories: &[History<'_>],
+    mut derive: impl FnMut(Program<'a>, History<'_>) -> Result<C, HalfSearchError>,
 ) -> Result<Vec<Association<'a, C>>, Refusal> {
-    Err(Refusal::NotDerived)
+    if programs.is_empty() || programs.len() != histories.len() {
+        return Err(Refusal::Coverage);
+    }
+    let mut expected = BTreeSet::new();
+    for program in programs {
+        if program.identity.is_empty()
+            || program.pattern.is_empty()
+            || !expected.insert(program.identity)
+        {
+            return Err(Refusal::Coverage);
+        }
+    }
+    let mut supplied = BTreeMap::new();
+    for history in histories {
+        if !expected.contains(history.identity)
+            || supplied.insert(history.identity, *history).is_some()
+        {
+            return Err(Refusal::Coverage);
+        }
+    }
+    // Complete correspondence and history checks precede every constructor.
+    let mut checked = Vec::with_capacity(programs.len());
+    for program in programs {
+        let history = supplied
+            .get(program.identity)
+            .copied()
+            .ok_or(Refusal::Coverage)?;
+        if history.pattern != program.pattern {
+            return Err(Refusal::Pattern(program.identity.to_owned()));
+        }
+        CounterBound::new(history.input_bytes, history.calls, usize::MAX).map_err(|reason| {
+            Refusal::History {
+                program: program.identity.to_owned(),
+                reason,
+            }
+        })?;
+        checked.push((*program, history));
+    }
+    checked
+        .into_iter()
+        .map(|(program, history)| {
+            let certificate = derive(program, history).map_err(|reason| Refusal::Certificate {
+                program: program.identity.to_owned(),
+                reason,
+            })?;
+            Ok(Association {
+                identity: program.identity,
+                pattern: program.pattern,
+                certificate,
+            })
+        })
+        .collect()
+}
+
+fn associate_checked<'a, C>(
+    programs: &[Program<'a>],
+    histories: &[History<'_>],
+    mut recheck: impl FnMut() -> Result<(), Refusal>,
+    derive: impl FnMut(Program<'a>, History<'_>) -> Result<C, HalfSearchError>,
+) -> Result<Vec<Association<'a, C>>, Refusal> {
+    recheck()?;
+    let provisional = associate(programs, histories, derive);
+    recheck()?;
+    provisional
 }
 
 pub(in crate::schema_validation) fn bind_current<'a>(
     seed: &CapturedSeed,
     view: ValidationView<'a>,
-    _histories: &[History<'_>],
+    histories: &[History<'_>],
 ) -> Result<Vec<Association<'a, HalfSearchCertificate>>, Refusal> {
-    let seed_result = crate::schema_validation::handoff::check_seed(seed, view);
-    let view_result = view.recheck();
-    seed_result.map_err(|_| Refusal::Binding)?;
-    view_result.map_err(|_| Refusal::Binding)?;
-    Err(Refusal::NotDerived)
+    let programs = view
+        .programs()
+        .map(|(identity, pattern, _)| Program { identity, pattern })
+        .collect::<Vec<_>>();
+    associate_checked(
+        &programs,
+        histories,
+        || {
+            let seed_result = crate::schema_validation::handoff::check_seed(seed, view);
+            let view_result = view.recheck();
+            seed_result.map_err(|_| Refusal::Binding)?;
+            view_result.map_err(|_| Refusal::Binding)
+        },
+        |program, history| {
+            HalfSearchCertificate::from_pattern(program.pattern, history.input_bytes, history.calls)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -295,5 +370,91 @@ mod tests {
                 },
             ])
         );
+        assert_binding_and_nonempty_controls(programs, histories);
+    }
+
+    fn assert_binding_and_nonempty_controls(
+        programs: [Program<'_>; 2],
+        histories: [History<'_>; 2],
+    ) {
+        // A returned constructor error still closes the same binding window.
+        for closing_failure in [false, true] {
+            let mut checks = Vec::new();
+            let mut constructors = Vec::new();
+            let result = associate_checked(
+                &programs,
+                &histories,
+                || {
+                    checks.push(());
+                    if closing_failure && checks.len() == 2 {
+                        Err(Refusal::Binding)
+                    } else {
+                        Ok(())
+                    }
+                },
+                |program, _| -> Result<(), HalfSearchError> {
+                    constructors.push(program.identity);
+                    Err(HalfSearchError::Strategy)
+                },
+            );
+            assert_eq!(checks.len(), 2);
+            assert_eq!(constructors, ["fake_first"]);
+            assert_eq!(
+                result,
+                Err(if closing_failure {
+                    Refusal::Binding
+                } else {
+                    Refusal::Certificate {
+                        program: "fake_first".into(),
+                        reason: HalfSearchError::Strategy,
+                    }
+                })
+            );
+        }
+        let mut checks = Vec::new();
+        assert_eq!(
+            associate_checked(
+                &programs,
+                &histories,
+                || {
+                    checks.push(());
+                    Err(Refusal::Binding)
+                },
+                |_, _| -> Result<(), HalfSearchError> {
+                    panic!("opening refusal must precede construction")
+                }
+            ),
+            Err(Refusal::Binding)
+        );
+        assert_eq!(checks.len(), 1);
+        assert_eq!(
+            associate(&[], &[], |_, _| -> Result<(), HalfSearchError> {
+                panic!("an empty roster is not a vacuous association")
+            }),
+            Err(Refusal::Coverage)
+        );
+        for empty_identity in [false, true] {
+            let mut invalid_programs = programs;
+            let mut invalid_histories = histories;
+            if empty_identity {
+                assert!(!invalid_programs[0].identity.is_empty());
+                invalid_programs[0].identity = "";
+                invalid_histories[0].identity = "";
+            } else {
+                assert!(!invalid_programs[0].pattern.is_empty());
+                invalid_programs[0].pattern = "";
+                invalid_histories[0].pattern = "";
+            }
+            assert_eq!(
+                associate(
+                    &invalid_programs,
+                    &invalid_histories,
+                    |_, _| -> Result<(), HalfSearchError> {
+                        panic!("empty labels refuse even when both inputs agree")
+                    }
+                ),
+                Err(Refusal::Coverage)
+            );
+        }
     }
 }
