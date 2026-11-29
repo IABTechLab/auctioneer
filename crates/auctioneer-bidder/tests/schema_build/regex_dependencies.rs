@@ -2,6 +2,7 @@
 
 use super::{cargo, root, schema_regex_vendor, successful};
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
@@ -49,7 +50,7 @@ pub struct RegistryPackage {
     pub features: BTreeSet<String>,
 }
 
-/// Typed DATA extraction refusals; `NotDerived` marks the RED-only stub.
+/// Typed refusals for registry DATA extraction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegistryRefusal {
     Metadata,
@@ -58,17 +59,218 @@ pub enum RegistryRefusal {
     Package(&'static str),
     Features(&'static str),
     Edge(&'static str, &'static str),
-    NotDerived,
 }
 
 impl ResolvedRegexDependencies {
-    /// Derives registry DATA only; currently refuses every input until extraction is implemented.
-    pub fn registry(
-        &self,
-        _manifest: &serde_json::Value,
-    ) -> Result<RegistryProjection, RegistryRefusal> {
-        Err(RegistryRefusal::NotDerived)
+    /// Extracts registry DATA from the retained inputs bound to `manifest`.
+    /// This does not verify downloaded source or frozen premise applicability.
+    ///
+    /// # Errors
+    /// Refuses malformed or ambiguous inputs, a stale lock witness, invalid
+    /// features or checksums, and non-exact helper edges.
+    pub fn registry(&self, manifest: &Value) -> Result<RegistryProjection, RegistryRefusal> {
+        let lock_sha256 = hex::encode(Sha256::digest(self.lock.as_bytes()));
+        bind_registry_lock(manifest, &lock_sha256)?;
+        let metadata: Value =
+            serde_json::from_slice(&self.metadata).map_err(|_error| RegistryRefusal::Metadata)?;
+        let packages = metadata
+            .get("packages")
+            .and_then(Value::as_array)
+            .ok_or(RegistryRefusal::Metadata)?;
+        let nodes = metadata
+            .pointer("/resolve/nodes")
+            .and_then(Value::as_array)
+            .ok_or(RegistryRefusal::Metadata)?;
+        verify_registry_ids(packages)?;
+        verify_registry_ids(nodes)?;
+        let lock: Toml = toml::from_str(&self.lock).map_err(|_error| RegistryRefusal::Lock)?;
+        let locked = lock
+            .get("package")
+            .and_then(Toml::as_array)
+            .ok_or(RegistryRefusal::Lock)?;
+        let mut projection = BTreeMap::new();
+        for name in ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"] {
+            let package = registry_package(packages, nodes, locked, name)?;
+            projection.insert(name.to_owned(), package);
+        }
+        for (parent, helper) in [
+            ("serde_json", "itoa"),
+            ("serde_json", "zmij"),
+            ("uuid-simd", "vsimd"),
+        ] {
+            let parent_package = projection
+                .get(parent)
+                .ok_or(RegistryRefusal::Package(parent))?;
+            let helper_package = projection
+                .get(helper)
+                .ok_or(RegistryRefusal::Package(helper))?;
+            let node = registry_node(nodes, &parent_package.package_id, parent)?;
+            verify_registry_edge(node, parent, helper, &helper_package.package_id)?;
+        }
+        Ok(RegistryProjection {
+            packages: projection,
+            lock_sha256,
+        })
     }
+}
+
+fn bind_registry_lock(manifest: &Value, digest: &str) -> Result<(), RegistryRefusal> {
+    let inputs = manifest
+        .pointer("/identity/inputs")
+        .and_then(Value::as_array)
+        .ok_or(RegistryRefusal::Binding)?;
+    let mut candidates = inputs.iter().filter(|input| {
+        input.get("kind").and_then(Value::as_str) == Some("Lockfile")
+            || input.get("id").and_then(Value::as_str) == Some("Cargo.lock")
+    });
+    let input = candidates.next().ok_or(RegistryRefusal::Binding)?;
+    if candidates.next().is_some()
+        || input.get("kind").and_then(Value::as_str) != Some("Lockfile")
+        || input.get("id").and_then(Value::as_str) != Some("Cargo.lock")
+        || input.get("sha256").and_then(Value::as_str) != Some(digest)
+    {
+        return Err(RegistryRefusal::Binding);
+    }
+    Ok(())
+}
+
+fn verify_registry_ids(rows: &[Value]) -> Result<(), RegistryRefusal> {
+    let mut ids = BTreeSet::new();
+    for row in rows {
+        let id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or(RegistryRefusal::Metadata)?;
+        if !ids.insert(id) {
+            return Err(RegistryRefusal::Metadata);
+        }
+    }
+    Ok(())
+}
+
+fn registry_node<'a>(
+    nodes: &'a [Value],
+    id: &str,
+    name: &'static str,
+) -> Result<&'a Value, RegistryRefusal> {
+    nodes
+        .iter()
+        .find(|node| node.get("id").and_then(Value::as_str) == Some(id))
+        .ok_or(RegistryRefusal::Features(name))
+}
+
+fn registry_package(
+    packages: &[Value],
+    nodes: &[Value],
+    locked: &[Toml],
+    name: &'static str,
+) -> Result<RegistryPackage, RegistryRefusal> {
+    let refusal = RegistryRefusal::Package(name);
+    let mut matching = packages
+        .iter()
+        .filter(|package| package.get("name").and_then(Value::as_str) == Some(name));
+    let package = matching.next().ok_or(refusal)?;
+    if matching.next().is_some() {
+        return Err(refusal);
+    }
+    let package_id = package
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or(RegistryRefusal::Metadata)?;
+    let version = package
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|version| !version.is_empty())
+        .ok_or(refusal)?;
+    let source = package
+        .get("source")
+        .and_then(Value::as_str)
+        .filter(|source| source.starts_with("registry+"))
+        .ok_or(refusal)?;
+    let mut matching = locked.iter().filter(|row| {
+        row.get("name").and_then(Toml::as_str) == Some(name)
+            && row.get("version").and_then(Toml::as_str) == Some(version)
+            && row.get("source").and_then(Toml::as_str) == Some(source)
+    });
+    let row = matching.next().ok_or(refusal)?;
+    if matching.next().is_some() {
+        return Err(refusal);
+    }
+    let checksum = row
+        .get("checksum")
+        .and_then(Toml::as_str)
+        .filter(|checksum| {
+            checksum.len() == 64_usize && checksum.as_bytes().iter().all(u8::is_ascii_hexdigit)
+        })
+        .ok_or(refusal)?;
+    let node = registry_node(nodes, package_id, name)?;
+    let features = registry_features(node, name)?;
+    Ok(RegistryPackage {
+        package_id: package_id.to_owned(),
+        version: version.to_owned(),
+        source: source.to_owned(),
+        checksum: checksum.to_owned(),
+        features,
+    })
+}
+
+fn registry_features(
+    node: &Value,
+    name: &'static str,
+) -> Result<BTreeSet<String>, RegistryRefusal> {
+    let refusal = RegistryRefusal::Features(name);
+    let features = node
+        .get("features")
+        .and_then(Value::as_array)
+        .ok_or(refusal)?;
+    let mut unique = BTreeSet::new();
+    for feature in features {
+        let feature = feature
+            .as_str()
+            .filter(|feature| !feature.is_empty())
+            .ok_or(refusal)?;
+        if !unique.insert(feature) {
+            return Err(refusal);
+        }
+    }
+    Ok(unique.into_iter().map(str::to_owned).collect())
+}
+
+fn verify_registry_edge(
+    node: &Value,
+    parent: &'static str,
+    helper: &'static str,
+    expected_id: &str,
+) -> Result<(), RegistryRefusal> {
+    let refusal = RegistryRefusal::Edge(parent, helper);
+    let deps = node.get("deps").and_then(Value::as_array).ok_or(refusal)?;
+    let mut candidates = deps.iter().filter(|edge| {
+        edge.get("name").and_then(Value::as_str) == Some(helper)
+            || edge.get("pkg").and_then(Value::as_str) == Some(expected_id)
+    });
+    let edge = candidates.next().ok_or(refusal)?;
+    if candidates.next().is_some()
+        || edge.get("name").and_then(Value::as_str) != Some(helper)
+        || edge.get("pkg").and_then(Value::as_str) != Some(expected_id)
+    {
+        return Err(refusal);
+    }
+    let kinds = edge
+        .get("dep_kinds")
+        .and_then(Value::as_array)
+        .ok_or(refusal)?;
+    let [kind] = kinds.as_slice() else {
+        return Err(refusal);
+    };
+    let kind = kind.as_object().ok_or(refusal)?;
+    if kind.len() != 2_usize
+        || !kind.get("kind").is_some_and(Value::is_null)
+        || !kind.get("target").is_some_and(Value::is_null)
+    {
+        return Err(refusal);
+    }
+    Ok(())
 }
 
 pub fn resolved_regex_dependencies(
@@ -453,7 +655,7 @@ mod tests {
                 lock_sha256: hex::encode(Sha256::digest(original_lock.as_bytes()))
             })
         );
-        for axis in [
+        for mutation in [
             "missing package",
             "duplicate package",
             "multiple versions",
@@ -464,7 +666,7 @@ mod tests {
         ] {
             let mut changed_metadata = metadata.clone();
             let mut changed_lock = lock.clone();
-            match axis {
+            match mutation {
                 "missing package" => changed_metadata["packages"]
                     .as_array_mut()
                     .unwrap()
@@ -481,7 +683,7 @@ mod tests {
                         .as_array_mut()
                         .unwrap()
                         .push(node);
-                    if axis == "multiple versions" {
+                    if mutation == "multiple versions" {
                         extra["version"] = json!("9.8.7");
                         let mut lock_row =
                             fixture_row_mut(&mut changed_lock["package"], "name", name).clone();
@@ -521,7 +723,7 @@ mod tests {
                     .unwrap()
                     .registry(&registry_manifest(&text)),
                 Err(RegistryRefusal::Package(name)),
-                "{name}: {axis}"
+                "{name}: {mutation}"
             );
         }
     }
@@ -635,7 +837,7 @@ mod tests {
         helper: &'static str,
     ) {
         let manifest = registry_manifest(lock);
-        for axis in [
+        for mutation in [
             "missing",
             "duplicate",
             "substituted",
@@ -653,7 +855,7 @@ mod tests {
             let deps =
                 &mut fixture_row_mut(&mut changed["resolve"]["nodes"], "id", parent_id)["deps"];
             let original = fixture_row_mut(deps, "name", helper).clone();
-            match axis {
+            match mutation {
                 "missing" => deps
                     .as_array_mut()
                     .unwrap()
@@ -666,10 +868,12 @@ mod tests {
                 }
                 _ => {
                     let edge = fixture_row_mut(deps, "name", helper);
-                    match axis {
+                    match mutation {
                         "substituted" => edge["pkg"] = json!("unrelated-id"),
                         "renamed" => edge["name"] = json!("unrelated"),
-                        "build" | "dev" => edge["dep_kinds"] = json!([{"kind":axis,"target":null}]),
+                        "build" | "dev" => {
+                            edge["dep_kinds"] = json!([{"kind":mutation,"target":null}])
+                        }
                         "target" => edge["dep_kinds"] = json!([{"kind":null,"target":"cfg(unix)"}]),
                         "normal plus extra" => {
                             edge["dep_kinds"] =
@@ -705,7 +909,7 @@ mod tests {
                     .unwrap()
                     .registry(&manifest),
                 Err(RegistryRefusal::Edge(parent, helper)),
-                "{parent}->{helper}: {axis}"
+                "{parent}->{helper}: {mutation}"
             );
         }
     }
@@ -738,7 +942,7 @@ mod tests {
         let lock = toml::to_string(&lock).unwrap();
         let dependencies = inspect_with_lock(&metadata, &lock).unwrap();
         let manifest = registry_manifest(&lock);
-        for axis in [
+        for mutation in [
             "missing inputs",
             "nonarray inputs",
             "missing",
@@ -751,7 +955,7 @@ mod tests {
         ] {
             let mut changed = manifest.clone();
             let witness = changed["identity"]["inputs"][1].clone();
-            match axis {
+            match mutation {
                 "missing inputs" => {
                     assert!(
                         changed["identity"]
@@ -786,7 +990,7 @@ mod tests {
                 }
                 _ => {
                     let mut extra = witness;
-                    if axis == "second lock kind" {
+                    if mutation == "second lock kind" {
                         extra["id"] = json!("other.lock");
                     } else {
                         extra["kind"] = json!("WorkspaceManifest");
@@ -800,7 +1004,7 @@ mod tests {
             assert_eq!(
                 dependencies.registry(&changed),
                 Err(RegistryRefusal::Binding),
-                "{axis}"
+                "{mutation}"
             );
         }
         for document in [
