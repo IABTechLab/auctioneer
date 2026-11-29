@@ -416,6 +416,23 @@ mod tests {
             Ok(expected(0x0001_0000))
         );
         assert_eq!(derive_scalar_sources(&data, limits, 0), Ok(expected(0)));
+        for unit in required_sources() {
+            let equivalent = changed(&data, unit, |_| {});
+            assert_eq!(
+                syntax(&row(&equivalent, unit).before)
+                    .to_token_stream()
+                    .to_string(),
+                syntax(&row(&data, unit).before)
+                    .to_token_stream()
+                    .to_string()
+            );
+            for (attempts, literal) in [(0, 0), (1, 65_536)] {
+                assert_eq!(
+                    derive_scalar_sources(&equivalent, limits, attempts),
+                    Ok(expected(literal))
+                );
+            }
+        }
         assert_string_witnesses(limits);
         assert_string_source_mutations(&data, limits);
         assert_eq!(
