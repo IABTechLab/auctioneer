@@ -1,9 +1,10 @@
-//! Tests-first premise DATA, not source authority or a completion constructor.
+//! Synthetic, unqualified premise DATA, not frozen-tuple or source authority.
 //!
-//! Synthetic acceptance remains unqualified. Existing identity owners must
-//! supply the real bound tuple; this owner neither resolves packages nor reads
-//! approval comments. The recorded user exception applies only to the frozen
-//! review pair, not to arbitrary CREATOR-authored approvals.
+//! Generic identities, caps and profiles compare only to the supplied bound.
+//! Only the approved review pair is pinned here; the actual source-bound/frozen
+//! tuple join remains separate. This owner neither resolves packages nor reads
+//! approval comments. The recorded user exception applies only to that review
+//! pair, not to arbitrary CREATOR-authored approvals.
 //! Arithmetic, covered-by composition and actual-capture attachment are absent.
 
 use std::collections::BTreeSet;
@@ -156,7 +157,6 @@ struct PremiseData<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Refusal {
-    NotDerived,
     Identity,
     Patch,
     Features,
@@ -170,14 +170,125 @@ enum Refusal {
     NumericChanged(Premise),
 }
 
-// Deliberately fail closed until the parent observes hosted assertion RED.
-// This is the only unfinished boundary; there is no check or green path yet.
-const fn validate(
-    _packet: &PremiseData<'_>,
-    _binding: &Binding<'_>,
+fn validate(
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
     _invocations: u64,
 ) -> Result<Qualification, Refusal> {
-    Err(Refusal::NotDerived)
+    let actual = &packet.binding;
+    for (value, bound) in [
+        (actual.premise_digest, binding.premise_digest),
+        (actual.vendor_tree_archive, binding.vendor_tree_archive),
+        (actual.compiler, binding.compiler),
+        (actual.compiler_options, binding.compiler_options),
+        (actual.component_certificate, binding.component_certificate),
+        (
+            actual.std_abi_allocator_service,
+            binding.std_abi_allocator_service,
+        ),
+        (actual.scalar_call_profile, binding.scalar_call_profile),
+        (actual.uuid_dispatch_profile, binding.uuid_dispatch_profile),
+    ] {
+        if value != bound {
+            return Err(Refusal::Identity);
+        }
+    }
+    for (dependency, bound) in [
+        (&actual.dependencies.regex, &binding.dependencies.regex),
+        (
+            &actual.dependencies.serde_json,
+            &binding.dependencies.serde_json,
+        ),
+        (&actual.dependencies.itoa, &binding.dependencies.itoa),
+        (&actual.dependencies.zmij, &binding.dependencies.zmij),
+        (
+            &actual.dependencies.uuid_simd,
+            &binding.dependencies.uuid_simd,
+        ),
+        (&actual.dependencies.vsimd, &binding.dependencies.vsimd),
+    ] {
+        if dependency.version != bound.version || dependency.checksum != bound.checksum {
+            return Err(Refusal::Identity);
+        }
+        if dependency.features != bound.features {
+            return Err(Refusal::Features);
+        }
+    }
+    if actual.regex_patch != binding.regex_patch || actual.compiler_patch != binding.compiler_patch
+    {
+        return Err(Refusal::Patch);
+    }
+    for review in [&actual.review, &binding.review] {
+        if review.packet_x != "b67507bb266505df91676059b597095533aa1993" {
+            return Err(Refusal::ReviewPacket);
+        }
+        if review.approval_comment
+            != "https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971"
+        {
+            return Err(Refusal::ReviewComment);
+        }
+    }
+    if actual.caps != binding.caps {
+        return Err(Refusal::Cap);
+    }
+    if actual.search != binding.search {
+        return Err(Refusal::SearchMode);
+    }
+
+    let decisions = &packet.decisions;
+    for (premise, decision) in [
+        (Premise::P1, decisions.p1),
+        (Premise::P2, decisions.p2),
+        (Premise::SeedMultiplicity, decisions.seed),
+        (Premise::ProbeFactor, decisions.probe),
+        (Premise::G, decisions.g),
+        (Premise::S1, decisions.s1),
+        (Premise::S2, decisions.s2),
+        (Premise::U1, decisions.u1),
+    ] {
+        match decision {
+            Some(Decision::Approved) => {}
+            Some(Decision::Rejected) => return Err(Refusal::RejectedDecision(premise)),
+            None => return Err(Refusal::MissingDecision(premise)),
+        }
+    }
+
+    let constants = &packet.constants;
+    for (premise, value, approved) in [
+        (Premise::P1, constants.p1_entry_eoi, 2),
+        (Premise::P1, constants.p1_lookup, 1),
+        (Premise::P1, constants.p1_state, 2),
+        (Premise::P1, constants.p1_byte_edges, 256),
+        (Premise::P1, constants.p1_branch_edges, 1),
+        (Premise::P2, constants.p2_construct, 2),
+        (Premise::P2, constants.p2_drop, 2),
+        (Premise::SeedMultiplicity, constants.seed_entries, 2),
+        (Premise::ProbeFactor, constants.probe_factor, 2),
+        (Premise::G, constants.g_capacity_increment, 1),
+        (Premise::G, constants.g_key_hash, 2),
+        (Premise::G, constants.g_key_comparison, 2),
+        (Premise::G, constants.g_length_prefix, 8),
+        (Premise::S1, constants.s1_raw, 7),
+        (Premise::S1, constants.s1_framing, 3),
+        (Premise::S1, constants.s1_null_bool, 5),
+        (Premise::S2, constants.s2_events, 4),
+        (Premise::S2, constants.s2_integer_buffer, 40),
+        (Premise::S2, constants.s2_float_buffer, 24),
+        (Premise::S2, constants.s2_number, 160),
+        (Premise::U1, constants.u1_length, 36),
+        (Premise::U1, constants.u1_length_guard, 1),
+        (Premise::U1, constants.u1_scanned, 72),
+        (Premise::U1, constants.u1_copied, 16),
+        (Premise::U1, constants.u1_cached_dispatch, 1),
+        (Premise::U1, constants.u1_cold_initialization, 1),
+    ] {
+        match value {
+            None => return Err(Refusal::MissingNumeric(premise)),
+            Some(value) if value != approved => return Err(Refusal::NumericChanged(premise)),
+            Some(_) => {}
+        }
+    }
+    Ok(Qualification::Unqualified)
 }
 
 #[cfg(test)]
