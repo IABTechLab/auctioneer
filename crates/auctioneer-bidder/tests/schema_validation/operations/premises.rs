@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 mod effects;
+pub(in crate::schema_validation) mod programs;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Qualification {

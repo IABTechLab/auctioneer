@@ -39,6 +39,10 @@ validation_required=(
   schema_validation::operations::premises::tests::search_mode_dimensions_refuse_independently
   schema_validation::operations::premises::tests::missing_numeric_constants_refuse_even_at_zero_workload
   schema_validation::operations::premises::tests::changed_numeric_constants_require_rereview
+  schema_validation::operations::premises::programs::tests::descriptor_order_and_exact_patterns_drive_certificate_construction
+  schema_validation::operations::premises::programs::tests::every_program_requires_one_history_before_any_certificate_call
+  schema_validation::operations::premises::programs::tests::finite_histories_refuse_missing_zero_and_overflow_before_derivation
+  schema_validation::operations::premises::programs::tests::identical_patterns_do_not_merge_distinct_program_histories
   schema_validation::operations::premises::effects::tests::program_effects_keep_units_and_intermediate_owners_disjoint
   schema_validation::operations::premises::effects::tests::search_steps_and_cache_histories_vary_independently
   schema_validation::operations::premises::effects::tests::zero_work_still_requires_the_packet_and_per_history_bounds

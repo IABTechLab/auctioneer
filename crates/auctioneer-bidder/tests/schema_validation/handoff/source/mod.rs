@@ -333,10 +333,11 @@ mod tests {
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
     use crate::schema_validation::handoff;
+    use crate::schema_validation::operations::premises::programs;
     use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
     use serde_json::Value;
     use sha2::{Digest as _, Sha256};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, Seek as _, Write as _};
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -794,6 +795,26 @@ mod tests {
             assert_roster();
             let mut caller_setup = None;
             let mut caller_projection = None;
+            let mut program_certificates = None;
+            let mut expected_programs = BTreeMap::new();
+            for declaration in view.graph()["declarations"].as_array().unwrap() {
+                for program in declaration["programs"].as_array().unwrap() {
+                    assert!(
+                        expected_programs
+                            .insert(
+                                program["identity"].as_str().unwrap().to_owned(),
+                                program["pattern"].as_str().unwrap().to_owned(),
+                            )
+                            .is_none()
+                    );
+                }
+            }
+            let (hostname, hostname_pattern) = view.runtime_hostname();
+            assert!(
+                expected_programs
+                    .insert(hostname.to_owned(), hostname_pattern.to_owned())
+                    .is_none()
+            );
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
                 caller_setup = Some(work::consumed_source_setup(inputs, seed, view));
@@ -801,6 +822,33 @@ mod tests {
                     work::join_caller_sources(inputs, seed, view, 1),
                     work::join_caller_sources(inputs, seed, view, 0),
                 ]);
+                // Finite-history DATA only, not source-derived production caps.
+                let histories = view
+                    .programs()
+                    .enumerate()
+                    .map(|(index, (identity, pattern, _))| programs::History {
+                        identity,
+                        pattern,
+                        input_bytes: if identity == view.runtime_hostname().0 {
+                            255
+                        } else {
+                            65_536
+                        },
+                        calls: Some(index + 1),
+                    })
+                    .collect::<Vec<_>>();
+                program_certificates =
+                    Some(programs::bind_current(seed, view, &histories).map(|rows| {
+                        rows.into_iter()
+                            .map(|row| {
+                                (
+                                    row.identity.to_owned(),
+                                    row.pattern.to_owned(),
+                                    row.certificate.direction,
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    }));
                 Ok::<_, ConsumerError>(count)
             });
             assert_eq!(actual, Ok(24));
@@ -815,18 +863,50 @@ mod tests {
                 snapshots: seed.snapshots.clone(),
             };
             assert_ne!(changed.rust, seed.rust);
+            assert_eq!(
+                programs::bind_current(&changed, view, &[]),
+                Err(programs::Refusal::Binding)
+            );
             let refused =
                 with_current_sources(&changed, view, |_inputs| -> Result<usize, ConsumerError> {
                     panic!("binding drift must precede interpretation")
                 });
             assert_eq!(refused, Err(SourceError::Binding));
-            Ok((caller_setup, caller_projection))
+            Ok((
+                caller_setup,
+                caller_projection,
+                program_certificates,
+                expected_programs,
+            ))
         })
         .unwrap();
         // Consume only after both source and outer descriptor checks close.
-        let (caller_setup, caller_projection) = checked;
+        let (caller_setup, caller_projection, program_certificates, expected_programs) = checked;
         assert_eq!(caller_setup, Some(Ok(())));
         work::assert_consumed_projection(caller_projection.unwrap());
+        let attached = program_certificates.unwrap();
+        assert_eq!(attached.as_ref().map(|_| ()), Ok(()));
+        let rows = attached.unwrap();
+        assert_eq!(rows.len(), 5, "independent current-program cross-check");
+        assert_eq!(
+            rows.iter()
+                .map(|(id, pattern, _)| (id.clone(), pattern.clone()))
+                .collect::<BTreeMap<_, _>>(),
+            expected_programs
+        );
+        use crate::schema_selected_half_search::HalfDirection;
+        assert_eq!(
+            rows.iter()
+                .filter(|(_, _, direction)| *direction == HalfDirection::CoreForward)
+                .count(),
+            4
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|(_, _, direction)| *direction == HalfDirection::ReverseAnchored)
+                .count(),
+            1
+        );
     }
 
     #[test]
