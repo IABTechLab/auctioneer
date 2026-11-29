@@ -7,7 +7,9 @@
 //! ordinary returned errors, partial construction and unwind are not excluded.
 
 use super::{ContextBinding, ContextSources, Refusal, SourceRole};
-use crate::schema_validation::operations::source_syntax::{parse_file, tokens, without_docs};
+use crate::schema_validation::operations::source_syntax::{
+    literal_root_doc, parse_file, tokens, without_docs,
+};
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
 use syn::visit_mut::{self, VisitMut};
@@ -29,30 +31,7 @@ pub(super) fn check(
 
 // Source correspondence only; this deliberately accepts no JSON binding.
 pub(super) fn check_sources(sources: &ContextSources<'_>) -> Result<SchemaInputLimits, Refusal> {
-    // Do not derive supported recipes from the same include_bytes! identities.
-    // In particular, updating source and its capture cannot bless a new schedule.
-    let mut native = parse(sources.native, SourceRole::Native)?;
-    require_recipe(&native, native_recipe(), SourceRole::Native)?;
-    require_recipe(
-        &parse(sources.budget, SourceRole::Budget)?,
-        budget_recipe(),
-        SourceRole::Budget,
-    )?;
-    require_recipe(
-        &parse(sources.input, SourceRole::Input)?,
-        input_recipe(),
-        SourceRole::Input,
-    )?;
-    require_recipe(
-        &parse(sources.json_size, SourceRole::JsonSize)?,
-        json_size_recipe(),
-        SourceRole::JsonSize,
-    )?;
-    require_recipe(
-        &parse(sources.exchange_schema, SourceRole::ExchangeSchema)?,
-        exchange_recipe(),
-        SourceRole::ExchangeSchema,
-    )?;
+    let limits = check_recipes(sources)?;
 
     // Identity-only binding. This does not prove the full run/split/generator/
     // format closure, caller caps or any common runtime primitive cost.
@@ -92,6 +71,35 @@ pub(super) fn check_sources(sources: &ContextSources<'_>) -> Result<SchemaInputL
             return Err(Refusal::SourceShape(role));
         }
     }
+    Ok(limits)
+}
+
+// Conditional semantic DATA only. Actual callers still need check_sources'
+// complete identity join; this kernel cannot construct an AttemptContext.
+pub(super) fn check_recipes(sources: &ContextSources<'_>) -> Result<SchemaInputLimits, Refusal> {
+    // Literal recipes stay independent of the include_bytes! identities.
+    let mut native = parse(sources.native, SourceRole::Native)?;
+    require_recipe(&native, native_recipe(), SourceRole::Native)?;
+    require_recipe(
+        &parse(sources.budget, SourceRole::Budget)?,
+        budget_recipe(),
+        SourceRole::Budget,
+    )?;
+    require_recipe(
+        &parse(sources.input, SourceRole::Input)?,
+        input_recipe(),
+        SourceRole::Input,
+    )?;
+    require_recipe(
+        &parse(sources.json_size, SourceRole::JsonSize)?,
+        json_size_recipe(),
+        SourceRole::JsonSize,
+    )?;
+    require_recipe(
+        &parse(sources.exchange_schema, SourceRole::ExchangeSchema)?,
+        exchange_recipe(),
+        SourceRole::ExchangeSchema,
+    )?;
 
     let mut extraction = NativeLimits {
         hits: Some(0),
@@ -121,7 +129,17 @@ fn nonempty_collection(value: &Value) -> bool {
 }
 
 fn parse(source: &[u8], role: SourceRole) -> Result<syn::File, Refusal> {
-    parse_file(source).map_err(|()| Refusal::SourceShape(role))
+    let file = parse_file(source).map_err(|()| Refusal::SourceShape(role))?;
+    if file.shebang.is_some()
+        || file.frontmatter.is_some()
+        || file
+            .attrs
+            .iter()
+            .any(|attribute| !literal_root_doc(attribute))
+    {
+        return Err(Refusal::SourceShape(role));
+    }
+    Ok(file)
 }
 
 // Only selected top-level definitions count. A test or unused nested helper

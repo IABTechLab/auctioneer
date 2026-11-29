@@ -1105,6 +1105,10 @@ mod tests {
             ..sources
         };
         assert_eq!(
+            context::check_recipes(&changed_sources),
+            Err(Refusal::SourceShape(SourceRole::Input))
+        );
+        assert_eq!(
             bind_attempt_context(&binding, &changed_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::Input))
         );
@@ -1119,8 +1123,30 @@ mod tests {
             ..sources
         };
         assert_eq!(
+            context::check_recipes(&json_sources),
+            Err(Refusal::SourceShape(SourceRole::JsonSize))
+        );
+        assert_eq!(
             bind_attempt_context(&binding, &json_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::JsonSize))
+        );
+        let lexical = edited(INPUT, "measure_schema_input", &mut |_| {});
+        assert_ne!(lexical, INPUT);
+        let lexical_sources = ContextSources {
+            input: &lexical,
+            ..sources
+        };
+        assert_eq!(
+            context::check_recipes(&lexical_sources),
+            Ok(SchemaInputLimits {
+                serialized_bytes: 65_536,
+                nodes: 4_096,
+                depth: 32,
+            })
+        );
+        assert_eq!(
+            bind_attempt_context(&binding, &lexical_sources).map(|_| ()),
+            Err(Refusal::SourceShape(SourceRole::Input))
         );
     }
 
@@ -1195,6 +1221,10 @@ mod tests {
             ..sources
         };
         assert_eq!(
+            context::check_recipes(&changed_sources),
+            Err(Refusal::SourceShape(SourceRole::Native))
+        );
+        assert_eq!(
             bind_attempt_context(&binding, &changed_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::Native))
         );
@@ -1216,6 +1246,10 @@ mod tests {
             budget: &budget_changed,
             ..sources
         };
+        assert_eq!(
+            context::check_recipes(&budget_sources),
+            Err(Refusal::SourceShape(SourceRole::Budget))
+        );
         assert_eq!(
             bind_attempt_context(&binding, &budget_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::Budget))
@@ -1277,6 +1311,10 @@ mod tests {
             exchange_schema: &changed,
             ..sources
         };
+        assert_eq!(
+            context::check_recipes(&changed_sources),
+            Err(Refusal::SourceShape(SourceRole::ExchangeSchema))
+        );
         assert_eq!(
             bind_attempt_context(binding, &changed_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::ExchangeSchema))

@@ -226,7 +226,7 @@ fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Ref
         dispatch_generator: work::DISPATCH_GENERATOR,
         formats: work::FORMATS,
     };
-    work::context::check_sources(&context).map_err(|error| match error {
+    work::context::check_recipes(&context).map_err(|error| match error {
         work::Refusal::SourceShape(SourceRole::Native) => Refusal::SourceShape(SourceUnit::Native),
         work::Refusal::SourceShape(SourceRole::Input) => Refusal::SourceShape(SourceUnit::Input),
         work::Refusal::SourceShape(SourceRole::JsonSize) => {
