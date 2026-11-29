@@ -39,6 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod lower;
 pub(super) mod model;
+pub(super) mod premises;
 mod resolve;
 pub(super) mod source_syntax;
 

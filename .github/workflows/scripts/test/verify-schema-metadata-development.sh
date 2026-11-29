@@ -30,6 +30,19 @@ validation_required=(
   schema_validation::operations::tests::unknown_callback_is_not_a_free_source_edge
   schema_validation::operations::tests::new_nested_literal_owner_requires_a_supported_proof
   schema_validation::operations::tests::cold_entropy_has_exact_identity_lifetime_and_nonfree_obligations
+  schema_validation::operations::premises::tests::complete_synthetic_packet_is_accepted_but_unqualified
+  schema_validation::operations::premises::tests::packet_and_bound_identity_drift_refuse_even_at_zero_workload
+  schema_validation::operations::premises::tests::dependency_versions_and_checksums_refuse_independently
+  schema_validation::operations::premises::tests::regex_and_compiler_patch_drift_refuse_independently
+  schema_validation::operations::premises::tests::dependency_features_require_exact_sets_even_at_zero_workload
+  schema_validation::operations::premises::tests::review_packet_x_drift_refuses_even_at_zero_workload
+  schema_validation::operations::premises::tests::approval_comment_drift_refuses_even_at_zero_workload
+  schema_validation::operations::premises::tests::each_cap_drift_refuses_even_at_zero_workload
+  schema_validation::operations::premises::tests::search_mode_dimensions_refuse_independently
+  schema_validation::operations::premises::tests::all_eight_decisions_are_required_even_at_zero_workload
+  schema_validation::operations::premises::tests::each_rejected_decision_refuses_even_at_zero_workload
+  schema_validation::operations::premises::tests::missing_numeric_constants_refuse_even_at_zero_workload
+  schema_validation::operations::premises::tests::changed_numeric_constants_require_rereview
   schema_validation::tests::current_body_shapes_have_declared_operation_obligations
   schema_validation::report::tests::current_source_covers_every_discovered_owner
   schema_validation::report::tests::canonical_report_rejects_retired_and_hybrid_fields

@@ -165,14 +165,14 @@ U1 also proposes at most **one cached dispatch-selection event per length-36 cal
 
 | Item | Proposed decision | Current state |
 | --- | --- | --- |
-| P1 and applicability exclusions | Active hybrid `u*(1+2*S+E)`, `u=n+2`, `E=256*S+R`; exact certified exclusions. | Pending maintainer approval. |
-| P2 | Whole-fresh constructor `2*F`; final drop `2*L`; inactive ownership retained. | Pending maintainer approval. |
-| Seed multiplicity | At most 2 seed entries per fresh certified meta cache, including both primary directions. | Pending maintainer approval. |
-| Probe factor | At most `2*U*K` ordinary lookup/insertion probes, separate from rehash. | Pending maintainer approval. |
-| G | `L^2`, L post-construction allocation requests (existing-owner growth or a new per-state owner), at most L old-allocation releases, `L*K^2` and `(2*U+2*U*K)*C + L*(C+8*K)` in the named units; new per-state final release stays in P2. | Pending maintainer approval. |
-| S1 | Strings/protocol `7*r+3`; null/bool 5; actual prechecked scalar operands only. | Pending maintainer approval. |
-| S2 | Numeric event/protocol ceiling `c_num=160` from the proposed four-event/40-byte-buffer premise. | Pending maintainer approval. |
-| U1 | Wrong-length guard 1; length-36 parse 72 inspected/16 copied bytes; one cached-dispatch and one conservative cold-initialization event allowance per reached dispatch, with process-retained storage separate. | Pending maintainer approval. |
+| P1 and applicability exclusions | Active hybrid `u*(1+2*S+E)`, `u=n+2`, `E=256*S+R`; exact certified exclusions. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
+| P2 | Whole-fresh constructor `2*F`; final drop `2*L`; inactive ownership retained. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
+| Seed multiplicity | At most 2 seed entries per fresh certified meta cache, including both primary directions. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
+| Probe factor | At most `2*U*K` ordinary lookup/insertion probes, separate from rehash. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
+| G | `L^2`, L post-construction allocation requests (existing-owner growth or a new per-state owner), at most L old-allocation releases, `L*K^2` and `(2*U+2*U*K)*C + L*(C+8*K)` in the named units; new per-state final release stays in P2. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
+| S1 | Strings/protocol `7*r+3`; null/bool 5; actual prechecked scalar operands only. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
+| S2 | Numeric event/protocol ceiling `c_num=160` from the proposed four-event/40-byte-buffer premise. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
+| U1 | Wrong-length guard 1; length-36 parse 72 inspected/16 copied bytes; one cached-dispatch and one conservative cold-initialization event allowance per reached dispatch, with process-retained storage separate. | Approved; [direct maintainer decision and recording exception](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971). |
 
 Use checked arithmetic for every term and componentwise coefficient, including zero-call validation of the packet identities. Freeze numbers, operation/covered-by scopes, cap/profile values and source/package/patch/review identities before any observations. The prior missing-work reason names remain refusal diagnostics for rejected/unapproved/incompatible rows, not a second implementation or a fallback to private-source derivation. The complete proposal does not close any of the five actual derivations or change any final `CommonSourceComplete` assertion.
 
