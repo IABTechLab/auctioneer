@@ -1065,7 +1065,7 @@ mod tests {
 
     #[test]
     fn actual_cache_lifetimes_cover_discovered_owners() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             let declarations = view.graph()["declarations"].as_array().unwrap();
             assert!(!declarations.is_empty());

@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn actual_bodies_require_the_descriptor_capture() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             assert_eq!(view.check_handoff(view.assignments()), Ok(()));
             assert!(!view.selection().is_null());
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn body_receipts_reject_changed_owner_and_expansion() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             let result = checked_bodies(seed, view, |body| body_shape(&body));
             assert_eq!(
@@ -528,13 +528,13 @@ mod tests {
 
     #[test]
     fn seed_and_options_drift_cannot_reuse_body_authority() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             assert_eq!(
                 checked_bodies(seed, view, |body| body_shape(&body)).map(|b| b.receipts.len()),
                 Ok(view.graph()["declarations"].as_array().unwrap().len())
             );
-            with_current_descriptor(|other_seed, other_descriptor| {
+            with_current_descriptor(|other_seed, other_descriptor, _other_dependencies| {
                 let other_view = other_descriptor.validation_view().unwrap();
                 assert_ne!(view.binding(), other_view.binding());
                 checked_bodies(other_seed, other_view, |body| body_shape(&body)).unwrap();
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn unrelated_nonempty_syntax_cannot_replace_pristine_body() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             let mut rejected = 0;
             let result = checked_bodies(seed, view, |body| {

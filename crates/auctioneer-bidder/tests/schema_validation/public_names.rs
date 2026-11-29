@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn every_public_name_has_exact_schema_disposition() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let lane = if cfg!(feature = "insecure-bidders") {
                 Lane::Development
             } else {

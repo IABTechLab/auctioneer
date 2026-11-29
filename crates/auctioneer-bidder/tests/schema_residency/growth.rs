@@ -1471,7 +1471,11 @@ fn attach_metadata_observations(
 
 /// Reuse only the current reconstruction; no historical data or child build.
 pub(crate) fn with_current_descriptor<R>(
-    inspect: impl FnOnce(&CapturedSeed, &descriptor::ActualSourceDescriptor) -> Result<R, String>,
+    inspect: impl FnOnce(
+        &CapturedSeed,
+        &descriptor::ActualSourceDescriptor,
+        &schema_build::ResolvedRegexDependencies,
+    ) -> Result<R, String>,
 ) -> Result<R, String> {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .canonicalize()
@@ -1524,7 +1528,7 @@ pub(crate) fn with_current_descriptor<R>(
         },
     )
     .map_err(|error| format!("current source descriptor refused: {error:?}"))?;
-    let result = inspect(&capture.seed, &descriptor);
+    let result = inspect(&capture.seed, &descriptor, &dependencies);
     let after = measurement_identity(
         workspace,
         &measurement.manifest,

@@ -631,7 +631,7 @@ mod tests {
             &CoverageData,
         ),
     ) {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             handoff::check_seed(seed, view).expect("accepted current capture before report setup");
             let bodies = handoff::checked_bodies(seed, view, |body| {

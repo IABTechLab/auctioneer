@@ -507,7 +507,7 @@ mod tests {
     #[test]
     fn current_body_shapes_have_declared_operation_obligations() {
         let (document, projection_rows, bundle_rows, expected_bundles) =
-            with_current_descriptor(|seed, descriptor| {
+            with_current_descriptor(|seed, descriptor, _dependencies| {
                 let view = descriptor.validation_view().unwrap();
                 let heap_results = inspect_program_heaps(view);
                 let result = handoff::checked_bodies(seed, view, |body| {

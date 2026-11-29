@@ -328,7 +328,9 @@ mod tests {
         CompilerData, Phase, SourceData, SourceError, SourceInputs, SourceReads, SourceUnit,
         source_roster, with_current_sources, with_source_data,
     };
-    use crate::schema_build::{application::CapturedSeed, selected::probe_compiler};
+    use crate::schema_build::{
+        RegistryProjection, application::CapturedSeed, selected::probe_compiler,
+    };
     use crate::schema_residency::{
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
@@ -845,13 +847,14 @@ mod tests {
 
     #[test]
     fn actual_sources_are_consumed_inside_the_bound_window() {
-        let checked = with_current_descriptor(|seed, descriptor| {
+        let checked = with_current_descriptor(|seed, descriptor, dependencies| {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             assert_roster();
             let mut caller_setup = None;
             let mut caller_projection = None;
             let mut program_certificates = None;
+            let mut registry_projection = None;
             let expected_programs = expected_programs(view);
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
@@ -861,6 +864,17 @@ mod tests {
                     work::join_caller_sources(inputs, seed, view, 0),
                 ]);
                 program_certificates = Some(certificate_projection(seed, view));
+                let manifest: Value = serde_json::from_slice(&seed.manifest_bytes).unwrap();
+                let lock_witness = manifest["identity"]["inputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["kind"] == "Lockfile" && row["id"] == "Cargo.lock")
+                    .unwrap()["sha256"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                registry_projection = Some((dependencies.registry(&manifest), lock_witness));
                 Ok::<_, ConsumerError>(count)
             });
             assert_eq!(actual, Ok(24));
@@ -889,11 +903,18 @@ mod tests {
                 caller_projection,
                 program_certificates,
                 expected_programs,
+                registry_projection,
             ))
         })
         .unwrap();
         // Consume only after both source and outer descriptor checks close.
-        let (caller_setup, caller_projection, program_certificates, expected_programs) = checked;
+        let (
+            caller_setup,
+            caller_projection,
+            program_certificates,
+            expected_programs,
+            registry_projection,
+        ) = checked;
         assert_eq!(caller_setup, Some(Ok(())));
         work::assert_consumed_projection(caller_projection.unwrap());
         let attached = program_certificates.unwrap();
@@ -918,11 +939,61 @@ mod tests {
                 .count(),
             1
         );
+        let (registry_projection, lock_witness) = registry_projection.unwrap();
+        assert_eq!(registry_projection.as_ref().map(|_| ()), Ok(()));
+        assert_registry_projection(&registry_projection.unwrap(), &lock_witness);
+    }
+
+    fn assert_registry_projection(registry_projection: &RegistryProjection, lock_witness: &str) {
+        assert_eq!(registry_projection.packages.len(), 5);
+        for (name, version, checksum) in [
+            (
+                "serde_json",
+                "1.0.150",
+                "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+            ),
+            (
+                "itoa",
+                "1.0.19",
+                "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+            ),
+            (
+                "zmij",
+                "1.0.23",
+                "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+            ),
+            (
+                "uuid-simd",
+                "0.8.0",
+                "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8",
+            ),
+            (
+                "vsimd",
+                "0.8.0",
+                "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
+            ),
+        ] {
+            let package = &registry_projection.packages[name];
+            assert!(!package.package_id.is_empty());
+            assert_eq!(package.version, version);
+            assert_eq!(
+                package.source,
+                "registry+https://github.com/rust-lang/crates.io-index"
+            );
+            assert_eq!(package.checksum, checksum);
+        }
+        for name in ["uuid-simd", "vsimd"] {
+            assert_eq!(
+                registry_projection.packages[name].features,
+                BTreeSet::from(["alloc".into(), "detect".into(), "std".into()])
+            );
+        }
+        assert_eq!(registry_projection.lock_sha256, lock_witness);
     }
 
     #[test]
     fn compiler_identity_must_match_the_sealed_seed() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
@@ -1115,7 +1186,7 @@ mod tests {
 
     #[test]
     fn source_roster_and_consumed_bytes_refuse_drift() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
@@ -1179,7 +1250,7 @@ mod tests {
 
     #[test]
     fn interpretation_errors_still_close_the_source_window() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut positive = replay(&data);

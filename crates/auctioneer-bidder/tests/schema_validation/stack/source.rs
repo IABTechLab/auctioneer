@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn actual_stack_roots_and_call_sites_match_the_capture() {
-        with_current_descriptor(|seed, descriptor| {
+        with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             assert_eq!(view.check_handoff(view.assignments()), Ok(()));
             let declarations = view
