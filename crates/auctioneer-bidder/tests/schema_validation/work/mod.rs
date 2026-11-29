@@ -26,16 +26,16 @@ mod context;
 mod entropy;
 pub(super) mod partition;
 mod prefix;
+use super::operations::{self, Primitive, model::Recipe};
+use auctioneer_bidder::schema::{
+    SchemaEvaluationError, SchemaInputError, SchemaInputLimits, SchemaInputStats,
+    measure_schema_input,
+};
 pub(super) use caller::source_paths as caller_source_paths;
 #[cfg(test)]
 pub(super) use caller::tests::{assert_consumed_projection, consumed_source_setup};
 pub(super) use caller::{
     CallerUnit as CallerSourceUnit, join_consumed_sources as join_caller_sources,
-};
-use super::operations::{self, Primitive, model::Recipe};
-use auctioneer_bidder::schema::{
-    SchemaEvaluationError, SchemaInputError, SchemaInputLimits, SchemaInputStats,
-    measure_schema_input,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

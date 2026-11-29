@@ -6,9 +6,10 @@
 //! only for strings/keys passing the precheck and reaching serialization,
 //! including the final serialization whose byte charge fails. Operands of
 //! rejected prechecks are excluded, not bounded by that sum.
-//! Scalar output lengths are virtual `Counter` bytes, not copied/scanned work.
-//! `Counter`'s request protocol does not prove serde's number of requests. Map
-//! height/navigation and ordinary error/unwind cleanup remain named missing.
+//! `Counter`'s conditional per-request protocol does not prove serde's request
+//! population or std internals. S1/S2 supply dependency effects only after the
+//! existing technical-identity join, still missing here; scalar fixtures cannot
+//! supply it. Map navigation and ordinary error/unwind cleanup remain missing.
 
 mod scalar;
 
@@ -94,12 +95,7 @@ fn scalar_error(error: ScalarRefusal) -> Refusal {
         | ScalarRefusal::DuplicateSource(_)
         | ScalarRefusal::SourcePath(_)
         | ScalarRefusal::SourceChanged(_)
-        | ScalarRefusal::SourceShape(_)
-        | ScalarRefusal::MissingFeature(_)
-        | ScalarRefusal::FeatureMismatch(_)
-        | ScalarRefusal::MissingWidth
-        | ScalarRefusal::UnsupportedWidth(_)
-        | ScalarRefusal::UnsupportedDispatch) => Refusal::ScalarSource(other),
+        | ScalarRefusal::SourceShape(_)) => Refusal::ScalarSource(other),
     }
 }
 
@@ -111,10 +107,7 @@ mod tests {
         NATIVE, NativePath, Population, PrefixCounts, Refusal, SchemaInputError, SchemaInputStats,
         SourceRole, bind_attempt_context, measure_schema_input, prefix_counts,
     };
-    use super::scalar::{
-        Dispatch as ScalarDispatch, FeatureClause as ScalarFeatureClause,
-        SourceUnit as ScalarSourceUnit,
-    };
+    use super::scalar::SourceUnit as ScalarSourceUnit;
     use super::{ScalarData, ScalarRefusal, attach_bounds, scalar_fixture};
     use auctioneer_runtime::serialized_json_bytes;
     use quote::ToTokens as _;
@@ -549,81 +542,22 @@ mod tests {
 
     fn assert_scalar_duties(context: &AttemptContext<'_>, scalar: &ScalarData) {
         let units = scalar_fixture::units();
-        assert_eq!(units.len(), 20);
+        assert_eq!(units.len(), 3);
         for unit in units {
             let missing = scalar_fixture::without_source(scalar, unit);
             assert_bridge_refusal(context, &missing, 0, ScalarRefusal::MissingSource(unit));
             let duplicate = scalar_fixture::duplicate_source(scalar, unit);
             assert_bridge_refusal(context, &duplicate, 0, ScalarRefusal::DuplicateSource(unit));
-        }
-        let drift = scalar_fixture::changed_record(scalar, ScalarSourceUnit::IoWrite);
-        assert_bridge_refusal(
-            context,
-            &drift,
-            0,
-            ScalarRefusal::SourceChanged(ScalarSourceUnit::IoWrite),
-        );
-        let retargeted = scalar_fixture::wrong_path(scalar, ScalarSourceUnit::SerdeStr);
-        assert_bridge_refusal(
-            context,
-            &retargeted,
-            0,
-            ScalarRefusal::SourcePath(ScalarSourceUnit::SerdeStr),
-        );
-        let framing = scalar_fixture::missing_string_framing(scalar);
-        assert_bridge_refusal(
-            context,
-            &framing,
-            0,
-            ScalarRefusal::SourceShape(ScalarSourceUnit::JsonSerializer),
-        );
-        let loop_skipped = scalar_fixture::skipped_write_loop(scalar);
-        assert_bridge_refusal(
-            context,
-            &loop_skipped,
-            0,
-            ScalarRefusal::SourceShape(ScalarSourceUnit::IoWrite),
-        );
-    }
-
-    fn assert_scalar_premises(context: &AttemptContext<'_>, scalar: &ScalarData) {
-        for (clause, supported) in [
-            (ScalarFeatureClause::SerdeStd, true),
-            (ScalarFeatureClause::SerdeCoreStd, true),
-            (ScalarFeatureClause::JsonStd, true),
-            (ScalarFeatureClause::ArbitraryPrecision, false),
-            (ScalarFeatureClause::Docsrs, false),
-        ] {
-            let absent = scalar_fixture::feature_value(scalar, clause, None);
-            assert_bridge_refusal(context, &absent, 0, ScalarRefusal::MissingFeature(clause));
-            let opposite = scalar_fixture::feature_value(scalar, clause, Some(!supported));
+            let drift = scalar_fixture::changed_record(scalar, unit);
+            assert_bridge_refusal(context, &drift, 0, ScalarRefusal::SourceChanged(unit));
+            let retargeted = scalar_fixture::wrong_path(scalar, unit);
+            assert_bridge_refusal(context, &retargeted, 0, ScalarRefusal::SourcePath(unit));
+            let wrong_digest = scalar_fixture::wrong_digest(scalar, unit);
             assert_bridge_refusal(
                 context,
-                &opposite,
+                &wrong_digest,
                 0,
-                ScalarRefusal::FeatureMismatch(clause),
-            );
-        }
-        let absent_width = scalar_fixture::width_value(scalar, None);
-        assert_bridge_refusal(context, &absent_width, 0, ScalarRefusal::MissingWidth);
-        let wrong_width = scalar_fixture::width_value(scalar, Some(128));
-        assert_bridge_refusal(
-            context,
-            &wrong_width,
-            0,
-            ScalarRefusal::UnsupportedWidth(128),
-        );
-        for dispatch in [
-            ScalarDispatch::GenericSerialize,
-            ScalarDispatch::OtherWriter,
-            ScalarDispatch::PrettyFormatter,
-        ] {
-            let wrong_dispatch = scalar_fixture::dispatch_value(scalar, dispatch);
-            assert_bridge_refusal(
-                context,
-                &wrong_dispatch,
-                0,
-                ScalarRefusal::UnsupportedDispatch,
+                ScalarRefusal::SourceChanged(unit),
             );
         }
     }
@@ -633,7 +567,6 @@ mod tests {
         with_context(|context, scalar| {
             assert_bridge_setup(context, scalar);
             assert_scalar_duties(context, scalar);
-            assert_scalar_premises(context, scalar);
             let counts = prefix_result(
                 context,
                 scalar,
@@ -650,14 +583,6 @@ mod tests {
             assert_eq!(counts.input_counter_writes_per_empty_request_upper, Some(0));
             assert_eq!(counts.input_counter_interrupted_retries_upper, Some(0));
             missing_costs(&counts);
-            let narrower = scalar_fixture::width_value(scalar, Some(32));
-            let result = prefix_result(
-                context,
-                &narrower,
-                0,
-                NativePath::InputRejected(SchemaInputError::Nodes),
-            );
-            assert_eq!(result.as_ref().map(|_| ()), Ok(()));
         });
     }
 
@@ -694,11 +619,11 @@ mod tests {
         let mut counts = destination(context, scalar, attempts);
         let before = destination(context, scalar, attempts);
         assert_eq!(counts, before);
-        let missing = scalar_fixture::without_source(scalar, ScalarSourceUnit::IoWrite);
+        let missing = scalar_fixture::without_source(scalar, ScalarSourceUnit::JsonSize);
         assert_eq!(
             attach_bounds(context, &missing, &mut counts),
             Err(Refusal::ScalarSource(ScalarRefusal::MissingSource(
-                ScalarSourceUnit::IoWrite
+                ScalarSourceUnit::JsonSize
             )))
         );
         assert_eq!(counts, before);

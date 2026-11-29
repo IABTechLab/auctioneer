@@ -71,9 +71,6 @@ impl ConstTraitImpl {
     pub(in crate::schema_validation) fn items_mut(&mut self) -> &mut [syn::ImplItem] {
         &mut self.items
     }
-    pub(in crate::schema_validation) fn into_items(self) -> Vec<syn::ImplItem> {
-        self.items
-    }
 }
 
 impl Parse for ConstTraitImpl {
