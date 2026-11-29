@@ -22,6 +22,17 @@ pub(in crate::schema_validation) fn literal_doc(attribute: &syn::Attribute) -> b
     matches!(&meta.value, syn::Expr::Lit(value) if matches!(&value.lit, syn::Lit::Str(_)))
 }
 
+pub(in crate::schema_validation) fn literal_root_doc(attribute: &syn::Attribute) -> bool {
+    if !matches!(&attribute.style, syn::AttrStyle::Inner(_)) || !attribute.path().is_ident("doc") {
+        return false;
+    }
+    let syn::Meta::NameValue(meta) = &attribute.meta else {
+        return false;
+    };
+    matches!(&meta.value, syn::Expr::Lit(value)
+        if value.attrs.is_empty() && matches!(&value.lit, syn::Lit::Str(_)))
+}
+
 pub(in crate::schema_validation) fn without_docs(mut item: syn::Item) -> syn::Item {
     if let syn::Item::Fn(function) = &mut item {
         function.attrs.retain(|attribute| !literal_doc(attribute));

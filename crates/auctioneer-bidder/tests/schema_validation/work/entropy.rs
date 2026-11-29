@@ -457,6 +457,19 @@ mod tests {
     fn constructor_default_and_std_identity_are_required() {
         let (recipe, data, compiler, invocations) = fixture();
         assert_contract(&recipe, &data, &compiler, &invocations, [2, 0, 4]);
+        for attribute in [
+            syn::parse_quote!(#![cfg(any())]),
+            syn::parse_quote!(#![doc = fake_dynamic_documentation]),
+        ] {
+            let mut active = data.clone();
+            edit_source(&mut active, SourceUnit::Hostname, |syntax| {
+                syntax.attrs.push(attribute);
+            });
+            assert_eq!(
+                source_contract(&recipe, &active, &compiler, &invocations),
+                Err(Refusal::SourceShape(SourceUnit::Hostname))
+            );
+        }
         assert_source_records(&recipe, &data, &compiler, &invocations);
         // Constructor/default identity now belongs to the technical premise,
         // not a parsed dependency body. Check both sides, even at zero calls.
@@ -973,7 +986,7 @@ mod source {
     use super::{CompilerData, ConstructionData, Refusal, SourceUnit};
     use crate::schema_build::schema_regex_vendor::FEATURES;
     use crate::schema_validation::operations::source_syntax::{
-        literal_doc, parse_file, tokens as spelling,
+        literal_doc, literal_root_doc, parse_file, tokens as spelling,
     };
     use proc_macro2::TokenStream;
     use quote::quote;
@@ -1025,7 +1038,10 @@ mod source {
             let file = parse_file(&record.before).map_err(|()| Refusal::SourceShape(unit))?;
             if file.shebang.is_some()
                 || file.frontmatter.is_some()
-                || file.attrs.iter().any(|attribute| !literal_doc(attribute))
+                || file
+                    .attrs
+                    .iter()
+                    .any(|attribute| !literal_root_doc(attribute))
             {
                 return Err(Refusal::SourceShape(unit));
             }
