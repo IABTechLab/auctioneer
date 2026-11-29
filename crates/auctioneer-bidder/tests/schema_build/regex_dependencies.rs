@@ -396,7 +396,7 @@ fn parse(bytes: &[u8], vendor: &Path, lock: &str) -> Result<ResolvedRegexDepende
 mod tests {
     use super::*;
     use serde_json::json;
-    use sha2::{Digest as _, Sha256};
+    use sha2::Sha256;
 
     fn fixture() -> Value {
         json!({"packages":[
