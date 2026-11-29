@@ -87,21 +87,6 @@ impl WorkLedger {
             self.search_transitions,
         ]
     }
-
-    // Supplied partial event counts, not a source-proof constructor. Every
-    // other component stays unproved rather than becoming an implicit zero.
-    pub(in crate::schema_validation) fn source_events(
-        source: u64,
-        control: u64,
-        scalar: u64,
-    ) -> Self {
-        Self {
-            source_visits: Some(source),
-            control_visits: Some(control),
-            scalar_comparisons: Some(scalar),
-            ..Self::default()
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
