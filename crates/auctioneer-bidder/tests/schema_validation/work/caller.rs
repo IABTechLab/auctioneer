@@ -2109,8 +2109,8 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 44 {
-            return Err("exact caller/context/primitive source census");
+        if inputs.source_count() != 24 {
+            return Err("exact caller/context source census");
         }
         for unknown in [
             "mod.rs",

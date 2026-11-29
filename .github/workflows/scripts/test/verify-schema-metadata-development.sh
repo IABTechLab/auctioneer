@@ -35,14 +35,16 @@ validation_required=(
   schema_validation::operations::premises::tests::dependency_versions_and_checksums_refuse_independently
   schema_validation::operations::premises::tests::regex_and_compiler_patch_drift_refuse_independently
   schema_validation::operations::premises::tests::dependency_features_require_exact_sets_even_at_zero_workload
-  schema_validation::operations::premises::tests::review_packet_x_drift_refuses_even_at_zero_workload
-  schema_validation::operations::premises::tests::approval_comment_drift_refuses_even_at_zero_workload
   schema_validation::operations::premises::tests::each_cap_drift_refuses_even_at_zero_workload
   schema_validation::operations::premises::tests::search_mode_dimensions_refuse_independently
-  schema_validation::operations::premises::tests::all_eight_decisions_are_required_even_at_zero_workload
-  schema_validation::operations::premises::tests::each_rejected_decision_refuses_even_at_zero_workload
   schema_validation::operations::premises::tests::missing_numeric_constants_refuse_even_at_zero_workload
   schema_validation::operations::premises::tests::changed_numeric_constants_require_rereview
+  schema_validation::operations::premises::effects::tests::program_effects_keep_units_and_intermediate_owners_disjoint
+  schema_validation::operations::premises::effects::tests::search_steps_and_cache_histories_vary_independently
+  schema_validation::operations::premises::effects::tests::zero_work_still_requires_the_packet_and_per_history_bounds
+  schema_validation::operations::premises::effects::tests::invalid_program_populations_and_each_overflow_refuse
+  schema_validation::operations::premises::effects::tests::scalar_effects_cover_only_reached_prechecked_operands
+  schema_validation::operations::premises::effects::tests::uuid_length_guard_precedes_dispatch_and_parse_effects
   schema_validation::tests::current_body_shapes_have_declared_operation_obligations
   schema_validation::report::tests::current_source_covers_every_discovered_owner
   schema_validation::report::tests::canonical_report_rejects_retired_and_hybrid_fields
@@ -93,31 +95,6 @@ validation_required=(
   schema_validation::work::entropy::tests::constructor_default_and_std_identity_are_required
   schema_validation::work::entropy::tests::ordered_seed_prefixes_include_eager_inactive_siblings
   schema_validation::work::entropy::tests::hostname_seed_work_accumulates_and_overflow_refuses
-  schema_validation::work::epsilon_closure::tests::pristine_body_matches_the_independent_recipe
-  schema_validation::work::epsilon_closure::tests::capture_self_loop_has_literal_site_ceilings
-  schema_validation::work::epsilon_closure::tests::duplicate_union_alternatives_have_a_conservative_ceiling
-  schema_validation::work::epsilon_closure::tests::roots_vary_without_multiplying_epoch_dispatches
-  schema_validation::work::epsilon_closure::tests::epochs_vary_independently_of_root_calls
-  schema_validation::work::epsilon_closure::tests::nfa_states_vary_independently_of_branches
-  schema_validation::work::epsilon_closure::tests::branches_vary_independently_of_nfa_states
-  schema_validation::work::epsilon_closure::tests::empty_local_execution_does_not_discharge_primitive_lemmas
-  schema_validation::work::epsilon_closure::tests::reverse_tail_counts_the_final_none
-  schema_validation::work::epsilon_closure::tests::changed_known_source_is_not_approved_by_its_identity
-  schema_validation::work::epsilon_closure::tests::unknown_source_call_is_refused_not_assigned_zero_work
-  schema_validation::work::epsilon_closure::tests::malformed_epoch_hypotheses_are_refused
-  schema_validation::work::epsilon_closure::tests::overflow_is_refused_for_each_independent_formula_axis
-  schema_validation::work::epsilon_closure::primitives::tests::nfa_access_matches_pristine_recipes_and_literal_counts
-  schema_validation::work::epsilon_closure::primitives::tests::sparse_insert_matches_pristine_recipes_and_branch_counts
-  schema_validation::work::epsilon_closure::primitives::tests::zero_invocations_keep_required_helper_slots_and_premises
-  schema_validation::work::epsilon_closure::primitives::tests::helper_receipts_require_exact_concrete_receivers
-  schema_validation::work::epsilon_closure::primitives::tests::missing_duplicate_or_changed_source_receipts_are_refused
-  schema_validation::work::epsilon_closure::primitives::tests::compiler_source_identity_mismatch_is_refused
-  schema_validation::work::epsilon_closure::primitives::tests::known_helper_semantic_changes_are_refused
-  schema_validation::work::epsilon_closure::primitives::tests::unknown_helper_calls_are_not_zero_work
-  schema_validation::work::epsilon_closure::primitives::tests::unapproved_helper_attributes_are_refused
-  schema_validation::work::epsilon_closure::primitives::tests::sparse_invariants_require_matching_owner_and_epoch
-  schema_validation::work::epsilon_closure::primitives::tests::invalid_sparse_dimensions_and_ids_are_refused
-  schema_validation::work::epsilon_closure::primitives::tests::primitive_count_overflow_is_refused
   schema_validation::storage::source::tests::actual_cache_lifetimes_cover_discovered_owners
   schema_validation::storage::source::tests::initializer_order_preserves_complete_sibling_prefixes
   schema_validation::storage::source::tests::cache_escape_reset_clone_and_rebind_are_refused

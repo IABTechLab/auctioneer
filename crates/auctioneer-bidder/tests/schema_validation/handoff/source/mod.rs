@@ -2,7 +2,7 @@
 //!
 //! The sealed seed/view supply the expected compiler identity. Probe results,
 //! paths, bytes and digests are data, not permission to approve changed bodies.
-//! The helper prefix and owner-declared context/caller paths share one roster.
+//! Only owner-declared Auctioneer context/caller paths belong to this roster.
 //! Supplied-facts collectors and checked bytes are not authority producers.
 //! This window does not discharge builtin resolution, helper recipes, resource
 //! bounds, target facts, cleanup or qualification. No serving API is introduced.
@@ -18,149 +18,15 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SourceUnit {
-    Nfa,
-    Sparse,
-    Ids,
-    Arc,
-    Vec,
-    RawVec,
-    SliceIndex,
-    NonNull,
-    Unique,
-    MutPtr,
-    Intrinsics,
-    Macros,
-    CoreOption,
-    CoreLib,
-    CorePrelude,
-    CorePreludeV1,
-    RegexRoot,
-    RegexMacros,
-    RegexUtil,
-    RegexManifest,
     Context(SourceRole),
     Caller(CallerSourceUnit),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SourceRoot {
-    Workspace,
-    RustLibrary,
 }
 
 #[derive(Clone, Copy)]
 struct SourceSpec {
     unit: SourceUnit,
-    root: SourceRoot,
     relative: &'static str,
 }
-
-// Primitive identities only; context/caller paths stay with their owning modules.
-// The combined census is not a workload limit or a compiled-source closure.
-const ROSTER: [SourceSpec; 20] = [
-    SourceSpec {
-        unit: SourceUnit::Nfa,
-        root: SourceRoot::Workspace,
-        relative: "vendor/regex-automata/src/nfa/thompson/nfa.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::Sparse,
-        root: SourceRoot::Workspace,
-        relative: "vendor/regex-automata/src/util/sparse_set.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::Ids,
-        root: SourceRoot::Workspace,
-        relative: "vendor/regex-automata/src/util/primitives.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::Arc,
-        root: SourceRoot::RustLibrary,
-        relative: "alloc/src/sync.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::Vec,
-        root: SourceRoot::RustLibrary,
-        relative: "alloc/src/vec/mod.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::RawVec,
-        root: SourceRoot::RustLibrary,
-        relative: "alloc/src/raw_vec/mod.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::SliceIndex,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/slice/index.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::NonNull,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/ptr/non_null.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::Unique,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/ptr/unique.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::MutPtr,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/ptr/mut_ptr.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::Intrinsics,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/intrinsics/mod.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::Macros,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/macros/mod.rs",
-    },
-    // These four records are preparation DATA only, not Option-cost or
-    // complete namespace-resolution authority.
-    SourceSpec {
-        unit: SourceUnit::CoreOption,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/option.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::CoreLib,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/lib.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::CorePrelude,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/prelude/mod.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::CorePreludeV1,
-        root: SourceRoot::RustLibrary,
-        relative: "core/src/prelude/v1.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::RegexRoot,
-        root: SourceRoot::Workspace,
-        relative: "vendor/regex-automata/src/lib.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::RegexMacros,
-        root: SourceRoot::Workspace,
-        relative: "vendor/regex-automata/src/macros.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::RegexUtil,
-        root: SourceRoot::Workspace,
-        relative: "vendor/regex-automata/src/util/mod.rs",
-    },
-    SourceSpec {
-        unit: SourceUnit::RegexManifest,
-        root: SourceRoot::Workspace,
-        relative: "vendor/regex-automata/Cargo.toml",
-    },
-];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CompilerData {
@@ -173,17 +39,15 @@ fn source_roster() -> impl Iterator<Item = SourceSpec> {
         .iter()
         .map(|&(role, relative)| SourceSpec {
             unit: SourceUnit::Context(role),
-            root: SourceRoot::Workspace,
             relative,
         });
     let callers = work::caller_source_paths()
         .iter()
         .map(|&(unit, relative)| SourceSpec {
             unit: SourceUnit::Caller(unit),
-            root: SourceRoot::Workspace,
             relative,
         });
-    ROSTER.iter().copied().chain(contexts).chain(callers)
+    contexts.chain(callers)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -209,13 +73,6 @@ impl SourceInputs<'_> {
 
     pub(in crate::schema_validation) fn source_count(&self) -> usize {
         self.sources.len()
-    }
-
-    pub(in crate::schema_validation) fn source(&self, unit: &str) -> Option<&[u8]> {
-        self.sources
-            .iter()
-            .find(|source| source.unit == unit)
-            .map(|source| source.bytes.as_slice())
     }
 
     // Borrow checked DATA by an owning roster path, never a proof label or I/O.
@@ -293,22 +150,13 @@ fn expected_compiler(seed: &CapturedSeed) -> Result<CompilerData, ()> {
     })
 }
 
-fn source_paths(compiler: &CompilerData) -> Result<Vec<PathBuf>, ()> {
+fn source_paths() -> Result<Vec<PathBuf>, ()> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
         .ok_or(())?;
-    let library = compiler
-        .executable
-        .parent()
-        .and_then(Path::parent)
-        .ok_or(())?
-        .join("lib/rustlib/src/rust/library");
     Ok(source_roster()
-        .map(|spec| match spec.root {
-            SourceRoot::Workspace => workspace.join(spec.relative),
-            SourceRoot::RustLibrary => library.join(spec.relative),
-        })
+        .map(|spec| workspace.join(spec.relative))
         .collect())
 }
 
@@ -402,8 +250,8 @@ fn with_current_sources<T, E>(
     if !binding_is_current(seed, view) {
         return Err(SourceError::Binding);
     }
-    let expected = expected_compiler(seed).map_err(|()| SourceError::CompilerBinding)?;
-    let paths = source_paths(&expected).map_err(|()| SourceError::CompilerBinding)?;
+    expected_compiler(seed).map_err(|()| SourceError::CompilerBinding)?;
+    let paths = source_paths().map_err(|()| SourceError::CompilerBinding)?;
     with_source_data(
         seed,
         view,
@@ -429,7 +277,7 @@ fn with_source_data<T, E>(
         return Err(SourceError::Binding);
     }
     let expected = expected_compiler(seed).map_err(|()| SourceError::CompilerBinding)?;
-    let paths = source_paths(&expected).map_err(|()| SourceError::CompilerBinding)?;
+    let paths = source_paths().map_err(|()| SourceError::CompilerBinding)?;
     let compiler_before = reads.compiler(Phase::Before);
     let sources_before = reads.sources(Phase::Before);
     let before_check = checked_sources(&sources_before, &paths);
@@ -476,30 +324,22 @@ fn with_source_data<T, E>(
 
 #[cfg(test)]
 mod tests {
-    mod core_routes;
-    mod leaf_imports;
-
     use super::{
-        CompilerData, Phase, ROSTER, SourceData, SourceError, SourceInputs, SourceReads,
-        SourceRoot, SourceUnit, source_roster, with_current_sources, with_source_data,
+        CompilerData, Phase, SourceData, SourceError, SourceInputs, SourceReads, SourceUnit,
+        source_roster, with_current_sources, with_source_data,
     };
     use crate::schema_build::{application::CapturedSeed, selected::probe_compiler};
     use crate::schema_residency::{
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
     use crate::schema_validation::handoff;
-    use crate::schema_validation::work::{
-        self, CallerSourceUnit, ConditionalHelperCostProjection, HelperInterpretationRefusal,
-        HelperSourceJoinRefusal, HelperSourceUnit, SourceRole,
-    };
-    use quote::ToTokens as _;
+    use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
     use serde_json::Value;
     use sha2::{Digest as _, Sha256};
     use std::collections::BTreeSet;
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, Seek as _, Write as _};
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-    use std::str::from_utf8;
     use std::{cell::RefCell, path::Path, rc::Rc};
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -606,20 +446,10 @@ mod tests {
             .parent()
             .and_then(Path::parent)
             .expect("workspace parent");
-        let library = observed
-            .executable
-            .parent()
-            .and_then(Path::parent)
-            .expect("matched compiler sysroot")
-            .join("lib/rustlib/src/rust/library");
         // Setup snapshots are data only, not a source-consumption window.
         let sources = source_roster()
             .map(|spec| {
-                let root = match spec.root {
-                    SourceRoot::Workspace => workspace,
-                    SourceRoot::RustLibrary => &library,
-                };
-                let path = root.join(spec.relative);
+                let path = workspace.join(spec.relative);
                 let bytes = read_regular(&path).expect("existing bounded regular source reader");
                 assert!(!bytes.is_empty());
                 SourceData {
@@ -655,9 +485,15 @@ mod tests {
     }
 
     fn inspect_inputs(inputs: &SourceInputs<'_>, data: &Fixture) -> usize {
-        assert_eq!(inputs.compiler, &data.expected);
+        assert_eq!(
+            inputs.compiler(),
+            (
+                data.expected.executable.as_path(),
+                data.expected.verbose.as_str()
+            )
+        );
         assert_eq!(inputs.sources, data.sources.as_slice());
-        assert_eq!(inputs.source_count(), 44);
+        assert_eq!(inputs.source_count(), 24);
         for (source, spec) in inputs.sources.iter().zip(source_roster()) {
             assert_eq!(source.unit, format!("{:?}", spec.unit));
             assert!(source.path.is_absolute());
@@ -705,110 +541,7 @@ mod tests {
         ]
     }
 
-    const INDEPENDENT_SOURCE_ROSTER: [(SourceUnit, SourceRoot, &str); 20] = [
-        (
-            SourceUnit::Nfa,
-            SourceRoot::Workspace,
-            "vendor/regex-automata/src/nfa/thompson/nfa.rs",
-        ),
-        (
-            SourceUnit::Sparse,
-            SourceRoot::Workspace,
-            "vendor/regex-automata/src/util/sparse_set.rs",
-        ),
-        (
-            SourceUnit::Ids,
-            SourceRoot::Workspace,
-            "vendor/regex-automata/src/util/primitives.rs",
-        ),
-        (
-            SourceUnit::Arc,
-            SourceRoot::RustLibrary,
-            "alloc/src/sync.rs",
-        ),
-        (
-            SourceUnit::Vec,
-            SourceRoot::RustLibrary,
-            "alloc/src/vec/mod.rs",
-        ),
-        (
-            SourceUnit::RawVec,
-            SourceRoot::RustLibrary,
-            "alloc/src/raw_vec/mod.rs",
-        ),
-        (
-            SourceUnit::SliceIndex,
-            SourceRoot::RustLibrary,
-            "core/src/slice/index.rs",
-        ),
-        (
-            SourceUnit::NonNull,
-            SourceRoot::RustLibrary,
-            "core/src/ptr/non_null.rs",
-        ),
-        (
-            SourceUnit::Unique,
-            SourceRoot::RustLibrary,
-            "core/src/ptr/unique.rs",
-        ),
-        (
-            SourceUnit::MutPtr,
-            SourceRoot::RustLibrary,
-            "core/src/ptr/mut_ptr.rs",
-        ),
-        (
-            SourceUnit::Intrinsics,
-            SourceRoot::RustLibrary,
-            "core/src/intrinsics/mod.rs",
-        ),
-        (
-            SourceUnit::Macros,
-            SourceRoot::RustLibrary,
-            "core/src/macros/mod.rs",
-        ),
-        (
-            SourceUnit::CoreOption,
-            SourceRoot::RustLibrary,
-            "core/src/option.rs",
-        ),
-        (
-            SourceUnit::CoreLib,
-            SourceRoot::RustLibrary,
-            "core/src/lib.rs",
-        ),
-        (
-            SourceUnit::CorePrelude,
-            SourceRoot::RustLibrary,
-            "core/src/prelude/mod.rs",
-        ),
-        (
-            SourceUnit::CorePreludeV1,
-            SourceRoot::RustLibrary,
-            "core/src/prelude/v1.rs",
-        ),
-        (
-            SourceUnit::RegexRoot,
-            SourceRoot::Workspace,
-            "vendor/regex-automata/src/lib.rs",
-        ),
-        (
-            SourceUnit::RegexMacros,
-            SourceRoot::Workspace,
-            "vendor/regex-automata/src/macros.rs",
-        ),
-        (
-            SourceUnit::RegexUtil,
-            SourceRoot::Workspace,
-            "vendor/regex-automata/src/util/mod.rs",
-        ),
-        (
-            SourceUnit::RegexManifest,
-            SourceRoot::Workspace,
-            "vendor/regex-automata/Cargo.toml",
-        ),
-    ];
-
-    const INDEPENDENT_ADDITIONAL_SOURCES: [(SourceUnit, &str); 24] = [
+    const INDEPENDENT_SOURCE_ROSTER: [(SourceUnit, &str); 24] = [
         (
             SourceUnit::Context(SourceRole::Native),
             "crates/auctioneer-bidder/src/schema/native.rs",
@@ -908,29 +641,15 @@ mod tests {
     ];
 
     fn assert_roster() {
-        assert_eq!(
-            ROSTER
-                .iter()
-                .map(|spec| (spec.unit, spec.root, spec.relative))
-                .collect::<Vec<_>>(),
-            INDEPENDENT_SOURCE_ROSTER
-        );
         let complete: Vec<_> = source_roster().collect();
         assert_eq!(
             complete
                 .iter()
-                .map(|spec| (spec.unit, spec.root, spec.relative))
+                .map(|spec| (spec.unit, spec.relative))
                 .collect::<Vec<_>>(),
             INDEPENDENT_SOURCE_ROSTER
-                .into_iter()
-                .chain(
-                    INDEPENDENT_ADDITIONAL_SOURCES
-                        .into_iter()
-                        .map(|(unit, path)| (unit, SourceRoot::Workspace, path))
-                )
-                .collect::<Vec<_>>()
         );
-        assert_eq!(complete.len(), 44);
+        assert_eq!(complete.len(), 24);
         assert_eq!(
             complete
                 .iter()
@@ -950,8 +669,8 @@ mod tests {
             .map(|spec| format!("{:?}", spec.unit))
             .collect();
         let paths: BTreeSet<_> = complete.iter().map(|spec| spec.relative).collect();
-        assert_eq!(units.len(), 44);
-        assert_eq!(paths.len(), 44);
+        assert_eq!(units.len(), 24);
+        assert_eq!(paths.len(), 24);
     }
 
     fn assert_opening_coverage_control(
@@ -960,18 +679,18 @@ mod tests {
         data: &Fixture,
     ) {
         let mut reads = replay(data);
-        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(44));
+        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(24));
         assert_eq!(*reads.events.borrow(), expected_events());
-        // CoreOption is not a helper dependency; global coverage still
-        // gates consumer entry and retains every closing check.
+        // Missing own-source coverage gates consumer entry and retains
+        // every closing check.
         let mut missing = replay(data);
         let sources = missing.before.sources.as_mut().unwrap();
-        let option = sources
+        let native = sources
             .iter()
-            .position(|source| source.unit == "CoreOption")
-            .expect("CoreOption present before independent opening coverage control");
-        assert_eq!(sources[option], data.sources[option]);
-        assert_eq!(sources.remove(option), data.sources[option]);
+            .position(|source| source.unit == "Context(Native)")
+            .expect("own native source present before independent opening coverage control");
+        assert_eq!(sources[native], data.sources[native]);
+        assert_eq!(sources.remove(native), data.sources[native]);
         assert_eq!(
             run_data(seed, view, data, &mut missing, false),
             Err(SourceError::SourceCoverage)
@@ -1073,57 +792,10 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             assert_roster();
-            // Explicit fictional invocation/receiver/invariant DATA, not
-            // evidence of actual caller counts, buffers, ownership or epochs.
-            let demands = work::conditional_demands();
-            let controls = work::conditional_controls();
-            let mut semantic_setup = None;
-            let mut helper_costs = None;
-            let mut refused_costs = None;
             let mut caller_setup = None;
             let mut caller_projection = None;
-            let mut runtime_sources = None;
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
-                runtime_sources = Some(
-                    [
-                        "vendor/regex-automata/src/meta/regex.rs",
-                        "vendor/regex-automata/src/meta/strategy.rs",
-                        "vendor/regex-automata/src/meta/wrappers.rs",
-                        "vendor/regex-automata/src/hybrid/regex.rs",
-                        "vendor/regex-automata/src/hybrid/dfa.rs",
-                        "vendor/regex-automata/src/dfa/onepass.rs",
-                        "vendor/regex-automata/src/nfa/thompson/pikevm.rs",
-                        "vendor/regex-automata/src/nfa/thompson/backtrack.rs",
-                        "vendor/regex-automata/src/util/captures.rs",
-                        "vendor/regex-automata/src/util/determinize/state.rs",
-                    ]
-                    .map(|relative| {
-                        (
-                            relative,
-                            inputs.source_record(relative).map(|(path, bytes, sha256)| {
-                                (
-                                    path.ends_with(relative),
-                                    !bytes.is_empty(),
-                                    digest(bytes) == sha256,
-                                )
-                            }),
-                        )
-                    }),
-                );
-                semantic_setup = Some(work::check_helper_source_setup(inputs));
-                helper_costs = Some(
-                    demands
-                        .iter()
-                        .map(|demand| work::join_helper_costs(inputs, demand))
-                        .collect::<Vec<_>>(),
-                );
-                refused_costs = Some(
-                    controls
-                        .iter()
-                        .map(|(demand, _)| work::join_helper_costs(inputs, demand))
-                        .collect::<Vec<_>>(),
-                );
                 caller_setup = Some(work::consumed_source_setup(inputs, seed, view));
                 caller_projection = Some([
                     work::join_caller_sources(inputs, seed, view, 1),
@@ -1131,7 +803,7 @@ mod tests {
                 ]);
                 Ok::<_, ConsumerError>(count)
             });
-            assert_eq!(actual, Ok(44));
+            assert_eq!(actual, Ok(24));
             assert_opening_coverage_control(seed, view, &data);
             assert_postcapture_control(seed, view, &data);
             let changed = CapturedSeed {
@@ -1148,407 +820,13 @@ mod tests {
                     panic!("binding drift must precede interpretation")
                 });
             assert_eq!(refused, Err(SourceError::Binding));
-            // Only inspect semantic/join results after all prior real source,
-            // compiler, seed/view checks and their existing controls complete.
-            assert_eq!(semantic_setup, Some(Ok(())));
-            let semantic_refusals = assert_semantic_source_control(seed, view, &data);
-            work::assert_demand_setup(&demands);
-            work::assert_cost_projections(&demands, helper_costs.as_ref().unwrap());
-            let checked_refusals = refused_costs.as_ref().unwrap();
-            assert_eq!(checked_refusals.len(), controls.len());
-            for (observed_cost, (_, expected)) in checked_refusals.iter().zip(&controls) {
-                assert_eq!(observed_cost.as_ref().err(), Some(expected));
-            }
-            for semantic_refusal in semantic_refusals {
-                assert_eq!(
-                    semantic_refusal,
-                    Err(HelperSourceJoinRefusal::SourceInterpretation(
-                        HelperInterpretationRefusal::UnsupportedBody(HelperSourceUnit::Nfa)
-                    ))
-                );
-            }
-            assert_vendor_ancestry_controls(seed, view, &data);
-            core_routes::assert_controls(seed, view, &data);
-            leaf_imports::assert_controls(seed, view, &data);
-            Ok((caller_setup, caller_projection, runtime_sources))
+            Ok((caller_setup, caller_projection))
         })
         .unwrap();
-        // The outer descriptor/artifact checks must also finish before RED.
-        let (caller_setup, caller_projection, runtime_sources) = checked;
+        // Consume only after both source and outer descriptor checks close.
+        let (caller_setup, caller_projection) = checked;
         assert_eq!(caller_setup, Some(Ok(())));
         work::assert_consumed_projection(caller_projection.unwrap());
-        // Consume only after both source and outer descriptor checks close.
-        // These records grant identity/availability, not runtime cost authority.
-        let runtime_sources = runtime_sources.expect("source interpretation executed");
-        assert_eq!(runtime_sources.len(), 10);
-        for (relative, observed) in runtime_sources {
-            assert_eq!(
-                observed,
-                Some((true, true, true)),
-                "runtime source: {relative}"
-            );
-        }
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    enum VendorDrift {
-        RootShadow,
-        ExternMacros,
-        ProviderPath,
-        ProviderShadow,
-        ProviderBody,
-        UtilShadow,
-        SparsePath,
-        Edition,
-        LibraryPath,
-        NoStd,
-        ImplicitPrelude,
-    }
-
-    impl VendorDrift {
-        fn unit(self) -> &'static str {
-            match self {
-                Self::RootShadow
-                | Self::ExternMacros
-                | Self::ProviderPath
-                | Self::NoStd
-                | Self::ImplicitPrelude => "RegexRoot",
-                Self::ProviderShadow | Self::ProviderBody => "RegexMacros",
-                Self::UtilShadow | Self::SparsePath => "RegexUtil",
-                Self::Edition | Self::LibraryPath => "RegexManifest",
-            }
-        }
-
-        fn manifest_fields(
-            self,
-        ) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
-            match self {
-                Self::Edition => Some(("package", "edition", "2021", "2024")),
-                Self::LibraryPath => Some(("lib", "path", "src/lib.rs", "src/fake_lib.rs")),
-                Self::RootShadow
-                | Self::ExternMacros
-                | Self::ProviderPath
-                | Self::ProviderShadow
-                | Self::ProviderBody
-                | Self::UtilShadow
-                | Self::SparsePath
-                | Self::NoStd
-                | Self::ImplicitPrelude => None,
-            }
-        }
-    }
-
-    fn module_mut<'a>(file: &'a mut syn::File, name: &str) -> &'a mut syn::ItemMod {
-        assert_eq!(
-            file.items
-                .iter()
-                .filter(|item| matches!(item,
-            syn::Item::Mod(module) if module.ident == name))
-                .count(),
-            1
-        );
-        file.items
-            .iter_mut()
-            .find_map(|item| {
-                let syn::Item::Mod(module) = item else {
-                    return None;
-                };
-                (module.ident == name).then_some(module)
-            })
-            .unwrap()
-    }
-
-    fn import_std_macros(syntax: &mut syn::File) {
-        let externs: Vec<_> = syntax
-            .items
-            .iter_mut()
-            .filter_map(|item| {
-                let syn::Item::ExternCrate(external) = item else {
-                    return None;
-                };
-                (external.ident == "std").then_some(external)
-            })
-            .collect();
-        assert_eq!(externs.len(), 1);
-        for external in externs {
-            assert!(
-                !external
-                    .attrs
-                    .iter()
-                    .any(|attribute| attribute.path().is_ident("macro_use"))
-            );
-            external.attrs.push(syn::parse_quote!(#[macro_use]));
-        }
-    }
-
-    fn change_log_provider(syntax: &mut syn::File) {
-        let definitions: Vec<_> = syntax
-            .items
-            .iter_mut()
-            .filter_map(|item| {
-                let syn::Item::Macro(definition) = item else {
-                    return None;
-                };
-                definition
-                    .ident
-                    .as_ref()
-                    .is_some_and(|name| name == "log")
-                    .then_some(definition)
-            })
-            .collect();
-        assert_eq!(definitions.len(), 1);
-        for definition in definitions {
-            let before = definition.mac.tokens.clone();
-            definition.mac.tokens = quote::quote! {
-                ($($tt:tt)*) => { fake_extra_work(); $($tt)* }
-            };
-            assert_ne!(before.to_string(), definition.mac.tokens.to_string());
-        }
-    }
-
-    fn vendor_source_drift(data: &Fixture, change: VendorDrift) -> Fixture {
-        let mut changed = Fixture {
-            expected: data.expected.clone(),
-            observed: data.observed.clone(),
-            sources: data.sources.clone(),
-        };
-        let record = changed
-            .sources
-            .iter_mut()
-            .find(|record| record.unit == change.unit())
-            .unwrap();
-        let original = record.bytes.clone();
-        if let Some((section, field, before, after)) = change.manifest_fields() {
-            let mut manifest: toml::Value = toml::from_str(from_utf8(&original).unwrap()).unwrap();
-            assert_eq!(manifest[section][field].as_str(), Some(before));
-            manifest[section][field] = toml::Value::String(after.to_owned());
-            record.bytes = toml::to_string(&manifest).unwrap().into_bytes();
-        } else {
-            let mut syntax = syn::parse_file(from_utf8(&original).unwrap()).unwrap();
-            match change {
-                VendorDrift::RootShadow | VendorDrift::UtilShadow | VendorDrift::ProviderShadow => {
-                    syntax.items.insert(
-                        0,
-                        syn::parse_quote!(
-                            macro_rules! assert {
-                                ($($argument:tt)*) => {
-                                    fake_extra_work();
-                                };
-                            }
-                        ),
-                    );
-                }
-                VendorDrift::ExternMacros => import_std_macros(&mut syntax),
-                VendorDrift::ProviderPath | VendorDrift::SparsePath => {
-                    let name = if matches!(change, VendorDrift::ProviderPath) {
-                        "macros"
-                    } else {
-                        "sparse_set"
-                    };
-                    let module = module_mut(&mut syntax, name);
-                    assert!(
-                        !module
-                            .attrs
-                            .iter()
-                            .any(|attribute| attribute.path().is_ident("path"))
-                    );
-                    module
-                        .attrs
-                        .push(syn::parse_quote!(#[path = "fake_provider.rs"]));
-                }
-                VendorDrift::ProviderBody => change_log_provider(&mut syntax),
-                VendorDrift::NoStd => {
-                    let before = syntax.attrs.len();
-                    syntax
-                        .attrs
-                        .retain(|attribute| !attribute.path().is_ident("no_std"));
-                    assert_eq!(syntax.attrs.len().checked_add(1), Some(before));
-                }
-                VendorDrift::ImplicitPrelude => {
-                    assert!(
-                        !syntax
-                            .attrs
-                            .iter()
-                            .any(|attribute| attribute.path().is_ident("no_implicit_prelude"))
-                    );
-                    syntax
-                        .attrs
-                        .push(syn::parse_quote!(#![no_implicit_prelude]));
-                }
-                VendorDrift::Edition | VendorDrift::LibraryPath => {
-                    panic!("manifest changes use TOML, not the Rust syntax control")
-                }
-            }
-            record.bytes = syntax.to_token_stream().to_string().into_bytes();
-        }
-        assert_ne!(
-            record.bytes, original,
-            "{change:?} changes source before rehashing"
-        );
-        record.sha256 = digest(&record.bytes);
-        for unit in ["Nfa", "Sparse", "Ids"] {
-            assert_eq!(
-                changed.sources.iter().find(|row| row.unit == unit),
-                data.sources.iter().find(|row| row.unit == unit),
-                "helper bodies stay unchanged"
-            );
-        }
-        changed
-    }
-
-    fn assert_vendor_ancestry_controls(
-        seed: &CapturedSeed,
-        view: ValidationView<'_>,
-        data: &Fixture,
-    ) {
-        let demands = work::conditional_demands();
-        work::assert_demand_setup(&demands);
-        let mut checked = 0_usize;
-        for change in [
-            VendorDrift::RootShadow,
-            VendorDrift::ExternMacros,
-            VendorDrift::ProviderPath,
-            VendorDrift::ProviderShadow,
-            VendorDrift::ProviderBody,
-            VendorDrift::UtilShadow,
-            VendorDrift::SparsePath,
-            VendorDrift::Edition,
-            VendorDrift::LibraryPath,
-            VendorDrift::NoStd,
-            VendorDrift::ImplicitPrelude,
-        ] {
-            let changed = vendor_source_drift(data, change);
-            let mut reads = replay(&changed);
-            let checks = Rc::clone(&reads.events);
-            let interpretation = Rc::clone(&reads.events);
-            let mut costs = None;
-            let actual = with_source_data(
-                seed,
-                view,
-                &mut reads,
-                |phase| checks.borrow_mut().push(Event::Check(phase)),
-                |inputs| {
-                    interpretation.borrow_mut().push(Event::Interpret);
-                    // Positive and zero sparse invocations have the same source duties.
-                    costs = Some([
-                        work::join_helper_costs(inputs, &demands[3]),
-                        work::join_helper_costs(inputs, &demands[5]),
-                    ]);
-                    work::check_helper_source_setup(inputs)
-                },
-            );
-            let expected = HelperSourceJoinRefusal::SourceInterpretation(
-                HelperInterpretationRefusal::VendorAncestry(change.unit()),
-            );
-            assert_eq!(
-                *reads.events.borrow(),
-                expected_events(),
-                "{change:?}: close on every refusal"
-            );
-            assert_eq!(
-                actual,
-                Err(SourceError::Interpretation(expected)),
-                "{change:?}"
-            );
-            for cost in costs.unwrap() {
-                assert_eq!(
-                    cost,
-                    Err(HelperSourceJoinRefusal::SourceInterpretation(
-                        HelperInterpretationRefusal::VendorAncestry(change.unit())
-                    )),
-                    "{change:?}"
-                );
-                checked = checked.checked_add(1).unwrap();
-            }
-        }
-        assert_eq!(checked, 22);
-    }
-
-    fn semantic_source_drift(data: &Fixture) -> Fixture {
-        let mut changed = Fixture {
-            expected: data.expected.clone(),
-            observed: data.observed.clone(),
-            sources: data.sources.clone(),
-        };
-        let record = changed
-            .sources
-            .iter_mut()
-            .find(|source| source.unit == "Nfa")
-            .unwrap();
-        let mut syntax = syn::parse_file(from_utf8(&record.bytes).unwrap()).unwrap();
-        let mut hits = 0_usize;
-        for item in &mut syntax.items {
-            let syn::Item::Impl(implementation) = item else {
-                continue;
-            };
-            if implementation.self_ty.to_token_stream().to_string() != "State" {
-                continue;
-            }
-            for member in &mut implementation.items {
-                let syn::ImplItem::Fn(method) = member else {
-                    continue;
-                };
-                if method.sig.ident != "is_epsilon" {
-                    continue;
-                }
-                let [syn::Stmt::Expr(syn::Expr::Match(decision), None)] =
-                    method.block.stmts.as_mut_slice()
-                else {
-                    panic!("actual State::is_epsilon match before-state");
-                };
-                assert_eq!(decision.arms.len(), 2);
-                let syn::Expr::Lit(literal) = decision.arms[0].body.as_mut() else {
-                    panic!("actual non-epsilon false arm");
-                };
-                assert!(matches!(&literal.lit, syn::Lit::Bool(value) if !value.value));
-                literal.lit = syn::parse_quote!(true);
-                hits = hits.checked_add(1).unwrap();
-            }
-        }
-        assert_eq!(hits, 1);
-        let original = record.bytes.clone();
-        record.bytes = syntax.to_token_stream().to_string().into_bytes();
-        assert_ne!(record.bytes, original);
-        record.sha256 = hex::encode(Sha256::digest(&record.bytes));
-        changed
-    }
-
-    fn assert_semantic_source_control(
-        seed: &CapturedSeed,
-        view: ValidationView<'_>,
-        data: &Fixture,
-    ) -> [Result<ConditionalHelperCostProjection, HelperSourceJoinRefusal>; 2] {
-        // Only owned replay bytes change. No vendor/std/build source is written.
-        let changed = semantic_source_drift(data);
-        let mut reads = replay(&changed);
-        let events = Rc::clone(&reads.events);
-        let interpreted = Rc::clone(&reads.events);
-        let demands = work::conditional_demands();
-        let mut cost_results = None;
-        let refused = with_source_data(
-            seed,
-            view,
-            &mut reads,
-            |phase| events.borrow_mut().push(Event::Check(phase)),
-            |inputs| {
-                interpreted.borrow_mut().push(Event::Interpret);
-                cost_results = Some([
-                    work::join_helper_costs(inputs, &demands[0]),
-                    work::join_helper_costs(inputs, &demands[4]),
-                ]);
-                work::check_helper_source_setup(inputs)
-            },
-        );
-        assert_eq!(
-            refused,
-            Err(SourceError::Interpretation(
-                HelperSourceJoinRefusal::SourceInterpretation(
-                    HelperInterpretationRefusal::UnsupportedBody(HelperSourceUnit::Nfa)
-                )
-            ))
-        );
-        assert_eq!(*reads.events.borrow(), expected_events());
-        cost_results.unwrap()
     }
 
     #[test]
@@ -1557,7 +835,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(44));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(24));
             for phase in [Phase::Before, Phase::After] {
                 for change_path in [true, false] {
                     let mut reads = replay(&data);
@@ -1626,6 +904,49 @@ mod tests {
 
     fn assert_coverage_controls(seed: &CapturedSeed, view: ValidationView<'_>, data: &Fixture) {
         for phase in [Phase::Before, Phase::After] {
+            let mut empty = replay(data);
+            let empty_round = match phase {
+                Phase::Before => &mut empty.before,
+                Phase::After => &mut empty.after,
+            };
+            let sources = empty_round.sources.as_mut().unwrap();
+            assert!(!sources.is_empty());
+            sources.clear();
+            assert_eq!(
+                run_data(seed, view, data, &mut empty, false),
+                Err(SourceError::SourceCoverage)
+            );
+            for (unit, relative) in [
+                ("Nfa", "vendor/regex-automata/src/nfa/thompson/nfa.rs"),
+                ("CoreOption", "core/src/option.rs"),
+            ] {
+                assert!(!data.sources.iter().any(|source| source.unit == unit));
+                let mut legacy = replay(data);
+                let legacy_round = match phase {
+                    Phase::Before => &mut legacy.before,
+                    Phase::After => &mut legacy.after,
+                };
+                let bytes = b"retired source record".to_vec();
+                legacy_round.sources.as_mut().unwrap().push(SourceData {
+                    unit: unit.to_owned(),
+                    path: Path::new("/retired-source-window").join(relative),
+                    sha256: digest(&bytes),
+                    bytes,
+                });
+                assert_eq!(
+                    run_data(seed, view, data, &mut legacy, false),
+                    Err(SourceError::SourceCoverage),
+                    "{phase:?}: retired {unit} record is an extra source"
+                );
+                assert_eq!(
+                    legacy.events.borrow().contains(&Event::Interpret),
+                    phase == Phase::After
+                );
+                assert_eq!(
+                    legacy.events.borrow().last(),
+                    Some(&Event::Check(Phase::After))
+                );
+            }
             for (index, original) in data.sources.iter().enumerate() {
                 let mut missing = replay(data);
                 let missing_round = match phase {
@@ -1707,7 +1028,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(44));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(24));
             assert_coverage_controls(seed, view, &data);
             assert_hash_controls(seed, view, &data);
             for (index, spec) in source_roster().enumerate() {
@@ -1771,7 +1092,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut positive = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(44));
+            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(24));
             assert_eq!(*positive.events.borrow(), expected_events());
             let mut refused = replay(&data);
             assert_eq!(
@@ -1820,7 +1141,7 @@ mod tests {
             let mut simultaneous = replay(&data);
             assert_eq!(simultaneous.after.compiler, Ok(data.expected.clone()));
             assert_eq!(simultaneous.after.sources, Ok(data.sources.clone()));
-            simultaneous.after.sources = Err(SourceUnit::Nfa);
+            simultaneous.after.sources = Err(SourceUnit::Context(SourceRole::Native));
             simultaneous.after.compiler = Err(());
             assert_eq!(
                 run_data(seed, view, &data, &mut simultaneous, true),

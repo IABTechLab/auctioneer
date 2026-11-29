@@ -1,13 +1,13 @@
 //! Synthetic, unqualified premise DATA, not frozen-tuple or source authority.
 //!
-//! Generic identities, caps and profiles compare only to the supplied bound.
-//! Only the approved review pair is pinned here; the actual source-bound/frozen
-//! tuple join remains separate. This owner neither resolves packages nor reads
-//! approval comments. The recorded user exception applies only to that review
-//! pair, not to arbitrary CREATOR-authored approvals.
+//! Technical identities, caps and profiles compare only to the supplied bound.
+//! The actual source-bound/frozen tuple join remains separate. Approval records
+//! belong to documentation, not executable data or validation conditions.
 //! Arithmetic, covered-by composition and actual-capture attachment are absent.
 
 use std::collections::BTreeSet;
+
+mod effects;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Qualification {
@@ -24,25 +24,6 @@ enum Premise {
     S1,
     S2,
     U1,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Decision {
-    Approved,
-    Rejected,
-}
-
-// Fixed fields make duplicate/extra rows unrepresentable, without a registry.
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct Decisions {
-    p1: Option<Decision>,
-    p2: Option<Decision>,
-    seed: Option<Decision>,
-    probe: Option<Decision>,
-    g: Option<Decision>,
-    s1: Option<Decision>,
-    s2: Option<Decision>,
-    u1: Option<Decision>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -124,12 +105,6 @@ struct SearchProfile {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct ReviewIdentity<'a> {
-    packet_x: &'a str,
-    approval_comment: &'a str,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 struct Binding<'a> {
     premise_digest: &'a str,
     dependencies: Dependencies<'a>,
@@ -144,14 +119,12 @@ struct Binding<'a> {
     uuid_dispatch_profile: &'a str,
     caps: Caps,
     search: SearchProfile,
-    review: ReviewIdentity<'a>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PremiseData<'a> {
     qualification: Qualification,
     binding: Binding<'a>,
-    decisions: Decisions,
     constants: RequiredConstants,
 }
 
@@ -160,12 +133,8 @@ enum Refusal {
     Identity,
     Patch,
     Features,
-    ReviewPacket,
-    ReviewComment,
     Cap,
     SearchMode,
-    MissingDecision(Premise),
-    RejectedDecision(Premise),
     MissingNumeric(Premise),
     NumericChanged(Premise),
 }
@@ -218,39 +187,11 @@ fn validate(
     {
         return Err(Refusal::Patch);
     }
-    for review in [&actual.review, &binding.review] {
-        if review.packet_x != "b67507bb266505df91676059b597095533aa1993" {
-            return Err(Refusal::ReviewPacket);
-        }
-        if review.approval_comment
-            != "https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971"
-        {
-            return Err(Refusal::ReviewComment);
-        }
-    }
     if actual.caps != binding.caps {
         return Err(Refusal::Cap);
     }
     if actual.search != binding.search {
         return Err(Refusal::SearchMode);
-    }
-
-    let decisions = &packet.decisions;
-    for (premise, decision) in [
-        (Premise::P1, decisions.p1),
-        (Premise::P2, decisions.p2),
-        (Premise::SeedMultiplicity, decisions.seed),
-        (Premise::ProbeFactor, decisions.probe),
-        (Premise::G, decisions.g),
-        (Premise::S1, decisions.s1),
-        (Premise::S2, decisions.s2),
-        (Premise::U1, decisions.u1),
-    ] {
-        match decision {
-            Some(Decision::Approved) => {}
-            Some(Decision::Rejected) => return Err(Refusal::RejectedDecision(premise)),
-            None => return Err(Refusal::MissingDecision(premise)),
-        }
     }
 
     let constants = &packet.constants;
@@ -294,13 +235,12 @@ fn validate(
 #[cfg(test)]
 mod tests {
     use super::{
-        Binding, Caps, Decision, Decisions, Dependencies, Dependency, MatchKind, Premise,
-        PremiseData, Qualification, Refusal, RequiredConstants, ReviewIdentity, SearchApi,
-        SearchProfile, validate,
+        Binding, Caps, Dependencies, Dependency, MatchKind, Premise, PremiseData, Qualification,
+        Refusal, RequiredConstants, SearchApi, SearchProfile, validate,
     };
     use std::collections::BTreeSet;
 
-    fn binding() -> Binding<'static> {
+    pub(super) fn binding() -> Binding<'static> {
         Binding {
             premise_digest: "synthetic-unqualified-packet",
             dependencies: Dependencies {
@@ -358,27 +298,13 @@ mod tests {
                 earliest: true,
                 api: SearchApi::HalfExistence,
             },
-            review: ReviewIdentity {
-                packet_x: "b67507bb266505df91676059b597095533aa1993",
-                approval_comment: "https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971",
-            },
         }
     }
 
-    fn packet() -> PremiseData<'static> {
+    pub(super) fn packet() -> PremiseData<'static> {
         PremiseData {
             qualification: Qualification::Unqualified,
             binding: binding(),
-            decisions: Decisions {
-                p1: Some(Decision::Approved),
-                p2: Some(Decision::Approved),
-                seed: Some(Decision::Approved),
-                probe: Some(Decision::Approved),
-                g: Some(Decision::Approved),
-                s1: Some(Decision::Approved),
-                s2: Some(Decision::Approved),
-                u1: Some(Decision::Approved),
-            },
             constants: RequiredConstants {
                 p1_entry_eoi: Some(2),
                 p1_lookup: Some(1),
@@ -444,7 +370,6 @@ mod tests {
     type IdentitySlot = for<'a> fn(&'a mut Binding<'static>) -> &'a mut &'static str;
     type DependencySlot = for<'a> fn(&'a mut Dependencies<'static>) -> &'a mut Dependency<'static>;
     type CapSlot = fn(&mut Caps) -> &mut u64;
-    type DecisionSlot = fn(&mut Decisions) -> &mut Option<Decision>;
     type NumericSlot = fn(&mut RequiredConstants) -> &mut Option<u64>;
 
     fn dependencies() -> [DependencySlot; 6] {
@@ -455,19 +380,6 @@ mod tests {
             |profile| &mut profile.zmij,
             |profile| &mut profile.uuid_simd,
             |profile| &mut profile.vsimd,
-        ]
-    }
-
-    fn decisions() -> [(Premise, DecisionSlot); 8] {
-        [
-            (Premise::P1, |rows| &mut rows.p1),
-            (Premise::P2, |rows| &mut rows.p2),
-            (Premise::SeedMultiplicity, |rows| &mut rows.seed),
-            (Premise::ProbeFactor, |rows| &mut rows.probe),
-            (Premise::G, |rows| &mut rows.g),
-            (Premise::S1, |rows| &mut rows.s1),
-            (Premise::S2, |rows| &mut rows.s2),
-            (Premise::U1, |rows| &mut rows.u1),
         ]
     }
 
@@ -510,14 +422,6 @@ mod tests {
         for (_, slot, expected) in constants() {
             assert_eq!(*slot(&mut original.constants), Some(expected));
         }
-        assert_eq!(
-            original.binding.review.packet_x,
-            "b67507bb266505df91676059b597095533aa1993"
-        );
-        assert_eq!(
-            original.binding.review.approval_comment,
-            "https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971"
-        );
         assert_valid(&original, &bound, 1);
         assert_valid(&original, &bound, 0);
     }
@@ -624,65 +528,6 @@ mod tests {
     }
 
     #[test]
-    fn review_packet_x_drift_refuses_even_at_zero_workload() {
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            assert_eq!(
-                bound.review.packet_x,
-                "b67507bb266505df91676059b597095533aa1993"
-            );
-            let mut changed = bound.clone();
-            changed.review.packet_x = "1111111111111111111111111111111111111111";
-            assert_eq!(
-                validate(&original, &changed, invocations),
-                Err(Refusal::ReviewPacket)
-            );
-            let mut changed_packet = original.clone();
-            changed_packet.binding.review.packet_x = changed.review.packet_x;
-            assert_eq!(
-                validate(&changed_packet, &bound, invocations),
-                Err(Refusal::ReviewPacket)
-            );
-            assert_eq!(
-                validate(&changed_packet, &changed, invocations),
-                Err(Refusal::ReviewPacket)
-            );
-        }
-    }
-
-    #[test]
-    fn approval_comment_drift_refuses_even_at_zero_workload() {
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            assert_eq!(
-                bound.review.approval_comment,
-                "https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7252122971"
-            );
-            let mut changed = bound.clone();
-            changed.review.approval_comment =
-                "https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-1";
-            assert_eq!(
-                validate(&original, &changed, invocations),
-                Err(Refusal::ReviewComment)
-            );
-            let mut changed_packet = original.clone();
-            changed_packet.binding.review.approval_comment = changed.review.approval_comment;
-            assert_eq!(
-                validate(&changed_packet, &bound, invocations),
-                Err(Refusal::ReviewComment)
-            );
-            assert_eq!(
-                validate(&changed_packet, &changed, invocations),
-                Err(Refusal::ReviewComment)
-            );
-        }
-    }
-
-    #[test]
     fn each_cap_drift_refuses_even_at_zero_workload() {
         let slots: [(CapSlot, u64); 7] = [
             (|caps| &mut caps.bytes, 65_536),
@@ -744,51 +589,6 @@ mod tests {
                     &changed,
                     invocations,
                     Refusal::SearchMode,
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn all_eight_decisions_are_required_even_at_zero_workload() {
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for (premise, slot) in decisions() {
-                let mut changed = original.clone();
-                assert_eq!(*slot(&mut changed.decisions), Some(Decision::Approved));
-                *slot(&mut changed.decisions) = None;
-                assert_eq!(
-                    validate(&changed, &bound, invocations),
-                    Err(Refusal::MissingDecision(premise))
-                );
-            }
-            let mut missing = original.clone();
-            for (_, slot) in decisions() {
-                assert_eq!(*slot(&mut missing.decisions), Some(Decision::Approved));
-                *slot(&mut missing.decisions) = None;
-            }
-            assert_eq!(
-                validate(&missing, &bound, invocations),
-                Err(Refusal::MissingDecision(Premise::P1))
-            );
-        }
-    }
-
-    #[test]
-    fn each_rejected_decision_refuses_even_at_zero_workload() {
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for (premise, slot) in decisions() {
-                let mut changed = original.clone();
-                assert_eq!(*slot(&mut changed.decisions), Some(Decision::Approved));
-                *slot(&mut changed.decisions) = Some(Decision::Rejected);
-                assert_eq!(
-                    validate(&changed, &bound, invocations),
-                    Err(Refusal::RejectedDecision(premise))
                 );
             }
         }
