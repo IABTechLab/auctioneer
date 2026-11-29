@@ -465,7 +465,7 @@ mod tests {
             *count = 0;
         }
         zero.hostname.1 = 0;
-        let slots: [fn(&mut premises::Binding<'static>) -> &mut &'static str; 2] = [
+        let slots: [for<'a> fn(&'a mut premises::Binding<'static>) -> &'a mut &'static str; 2] = [
             |binding| &mut binding.compiler,
             |binding| &mut binding.std_abi_allocator_service,
         ];
