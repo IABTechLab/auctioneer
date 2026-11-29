@@ -4,7 +4,7 @@
 //! proofs at their caller. Unmentioned ledger components remain unproved.
 //! No engine/private-standard-library body is interpreted here.
 
-use super::{Binding, PremiseData, Refusal};
+use super::{Binding, Premise, PremiseData, Refusal, validate};
 use crate::schema_validation::operations::WorkLedger;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,35 +35,177 @@ struct ScalarInputs {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum EffectRefusal {
-    NotDerived,
     Premise(Refusal),
     Inputs,
     Overflow,
 }
 
+fn required(value: Option<u64>, premise: Premise) -> Result<u64, EffectRefusal> {
+    value.ok_or(EffectRefusal::Premise(Refusal::MissingNumeric(premise)))
+}
+
+fn add(left: u64, right: u64) -> Result<u64, EffectRefusal> {
+    left.checked_add(right).ok_or(EffectRefusal::Overflow)
+}
+
+fn multiply(left: u64, right: u64) -> Result<u64, EffectRefusal> {
+    left.checked_mul(right).ok_or(EffectRefusal::Overflow)
+}
+
 fn program_effects(
-    _packet: &PremiseData<'_>,
-    _binding: &Binding<'_>,
-    _input: ProgramInputs,
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    input: ProgramInputs,
 ) -> Result<ProgramEffects, EffectRefusal> {
-    Err(EffectRefusal::NotDerived)
+    validate(packet, binding, input.search_calls).map_err(EffectRefusal::Premise)?;
+    let byte_limit = multiply(input.search_calls, packet.binding.caps.bytes)?;
+    if input.nfa_states == 0
+        || input.map_buckets == 0
+        || input.fresh_bytes == 0
+        || input.fresh_bytes > input.peak_bytes
+        || (input.search_calls != 0 && input.cache_histories == 0)
+        || input.searched_bytes > byte_limit
+    {
+        return Err(EffectRefusal::Inputs);
+    }
+    let c = &packet.constants;
+    let steps = add(
+        input.searched_bytes,
+        multiply(required(c.p1_entry_eoi, Premise::P1)?, input.search_calls)?,
+    )?;
+    let edges = add(
+        multiply(required(c.p1_byte_edges, Premise::P1)?, input.nfa_states)?,
+        multiply(
+            required(c.p1_branch_edges, Premise::P1)?,
+            input.branch_frames,
+        )?,
+    )?;
+    let per_step = add(
+        add(
+            required(c.p1_lookup, Premise::P1)?,
+            multiply(required(c.p1_state, Premise::P1)?, input.nfa_states)?,
+        )?,
+        edges,
+    )?;
+
+    // Validate each history's bounds before multiplying by its population.
+    let resize_passes = input
+        .peak_bytes
+        .checked_div(required(c.g_capacity_increment, Premise::G)?)
+        .ok_or(EffectRefusal::Overflow)?;
+    let relocated_per_history = multiply(resize_passes, input.peak_bytes)?;
+    let rehash_per_history = multiply(
+        resize_passes,
+        multiply(input.map_buckets, input.map_buckets)?,
+    )?;
+    let hashed_per_history = multiply(
+        resize_passes,
+        add(
+            packet.binding.caps.hybrid_bytes,
+            multiply(required(c.g_length_prefix, Premise::G)?, input.map_buckets)?,
+        )?,
+    )?;
+    let constructed_per_history = add(
+        multiply(required(c.p2_construct, Premise::P2)?, input.fresh_bytes)?,
+        resize_passes,
+    )?;
+    let cleanup_per_history = add(
+        multiply(required(c.p2_drop, Premise::P2)?, input.peak_bytes)?,
+        resize_passes,
+    )?;
+    let probes = multiply(
+        multiply(required(c.probe_factor, Premise::ProbeFactor)?, steps)?,
+        input.map_buckets,
+    )?;
+    let hashed = multiply(
+        add(
+            multiply(required(c.g_key_hash, Premise::G)?, steps)?,
+            multiply(
+                multiply(required(c.g_key_comparison, Premise::G)?, steps)?,
+                input.map_buckets,
+            )?,
+        )?,
+        packet.binding.caps.hybrid_bytes,
+    )?;
+    Ok(ProgramEffects {
+        ledger: WorkLedger {
+            map_visits: Some(add(
+                probes,
+                multiply(rehash_per_history, input.cache_histories)?,
+            )?),
+            scanned_bytes: Some(add(
+                hashed,
+                multiply(hashed_per_history, input.cache_histories)?,
+            )?),
+            construction_visits: Some(multiply(constructed_per_history, input.cache_histories)?),
+            relocated_bytes: Some(multiply(relocated_per_history, input.cache_histories)?),
+            cleanup_visits: Some(multiply(cleanup_per_history, input.cache_histories)?),
+            search_transitions: Some(multiply(steps, per_step)?),
+            ..WorkLedger::default()
+        },
+        seed_entries: multiply(
+            required(c.seed_entries, Premise::SeedMultiplicity)?,
+            input.cache_histories,
+        )?,
+    })
 }
 
 fn scalar_effects(
-    _packet: &PremiseData<'_>,
-    _binding: &Binding<'_>,
-    _input: ScalarInputs,
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    input: ScalarInputs,
 ) -> Result<WorkLedger, EffectRefusal> {
-    Err(EffectRefusal::NotDerived)
+    validate(packet, binding, 0).map_err(EffectRefusal::Premise)?;
+    let c = &packet.constants;
+    let events = add(
+        add(
+            multiply(required(c.s1_raw, Premise::S1)?, input.raw_utf8_bytes)?,
+            multiply(required(c.s1_framing, Premise::S1)?, input.strings)?,
+        )?,
+        add(
+            multiply(required(c.s1_null_bool, Premise::S1)?, input.null_or_bool)?,
+            multiply(required(c.s2_number, Premise::S2)?, input.numbers)?,
+        )?,
+    )?;
+    Ok(WorkLedger {
+        source_visits: Some(events),
+        scanned_bytes: Some(events),
+        copied_bytes: Some(events),
+        ..WorkLedger::default()
+    })
 }
 
 fn uuid_effects(
-    _packet: &PremiseData<'_>,
-    _binding: &Binding<'_>,
-    _length: u64,
-    _calls: u64,
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    length: u64,
+    calls: u64,
 ) -> Result<WorkLedger, EffectRefusal> {
-    Err(EffectRefusal::NotDerived)
+    validate(packet, binding, calls).map_err(EffectRefusal::Premise)?;
+    let c = &packet.constants;
+    let length_guards = multiply(required(c.u1_length_guard, Premise::U1)?, calls)?;
+    let parsed_calls = if length == required(c.u1_length, Premise::U1)? {
+        calls
+    } else {
+        0
+    };
+    Ok(WorkLedger {
+        scalar_comparisons: Some(length_guards),
+        source_visits: Some(multiply(
+            required(c.u1_cached_dispatch, Premise::U1)?,
+            parsed_calls,
+        )?),
+        scanned_bytes: Some(multiply(
+            required(c.u1_scanned, Premise::U1)?,
+            parsed_calls,
+        )?),
+        copied_bytes: Some(multiply(required(c.u1_copied, Premise::U1)?, parsed_calls)?),
+        construction_visits: Some(multiply(
+            required(c.u1_cold_initialization, Premise::U1)?,
+            parsed_calls,
+        )?),
+        ..WorkLedger::default()
+    })
 }
 
 #[cfg(test)]

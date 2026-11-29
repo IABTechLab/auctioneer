@@ -3,7 +3,8 @@
 //! Technical identities, caps and profiles compare only to the supplied bound.
 //! The actual source-bound/frozen tuple join remains separate. Approval records
 //! belong to documentation, not executable data or validation conditions.
-//! Arithmetic, covered-by composition and actual-capture attachment are absent.
+//! Effect arithmetic remains unqualified DATA; covered-by composition and
+//! actual-capture attachment are absent.
 
 use std::collections::BTreeSet;
 
