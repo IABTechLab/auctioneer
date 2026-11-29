@@ -10,12 +10,12 @@ use std::collections::BTreeSet;
 mod effects;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Qualification {
+pub(in crate::schema_validation) enum Qualification {
     Unqualified,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Premise {
+pub(in crate::schema_validation) enum Premise {
     P1,
     P2,
     SeedMultiplicity,
@@ -105,16 +105,16 @@ struct SearchProfile {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Binding<'a> {
+pub(in crate::schema_validation) struct Binding<'a> {
     premise_digest: &'a str,
     dependencies: Dependencies<'a>,
     regex_patch: &'a str,
     vendor_tree_archive: &'a str,
-    compiler: &'a str,
+    pub(in crate::schema_validation) compiler: &'a str,
     compiler_patch: &'a str,
     compiler_options: &'a str,
     component_certificate: &'a str,
-    std_abi_allocator_service: &'a str,
+    pub(in crate::schema_validation) std_abi_allocator_service: &'a str,
     scalar_call_profile: &'a str,
     uuid_dispatch_profile: &'a str,
     caps: Caps,
@@ -122,14 +122,14 @@ struct Binding<'a> {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct PremiseData<'a> {
+pub(in crate::schema_validation) struct PremiseData<'a> {
     qualification: Qualification,
-    binding: Binding<'a>,
+    pub(in crate::schema_validation) binding: Binding<'a>,
     constants: RequiredConstants,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Refusal {
+pub(in crate::schema_validation) enum Refusal {
     Identity,
     Patch,
     Features,
@@ -139,7 +139,7 @@ enum Refusal {
     NumericChanged(Premise),
 }
 
-fn validate(
+pub(in crate::schema_validation) fn validate(
     packet: &PremiseData<'_>,
     binding: &Binding<'_>,
     _invocations: u64,
@@ -233,14 +233,14 @@ fn validate(
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::schema_validation) mod tests {
     use super::{
         Binding, Caps, Dependencies, Dependency, MatchKind, Premise, PremiseData, Qualification,
         Refusal, RequiredConstants, SearchApi, SearchProfile, validate,
     };
     use std::collections::BTreeSet;
 
-    pub(super) fn binding() -> Binding<'static> {
+    pub(in crate::schema_validation) fn binding() -> Binding<'static> {
         Binding {
             premise_digest: "synthetic-unqualified-packet",
             dependencies: Dependencies {
@@ -301,7 +301,7 @@ mod tests {
         }
     }
 
-    pub(super) fn packet() -> PremiseData<'static> {
+    pub(in crate::schema_validation) fn packet() -> PremiseData<'static> {
         PremiseData {
             qualification: Qualification::Unqualified,
             binding: binding(),
