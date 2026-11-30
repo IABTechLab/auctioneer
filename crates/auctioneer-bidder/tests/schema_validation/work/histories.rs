@@ -125,14 +125,43 @@ fn bind_programs<'a>(
 }
 
 fn bind_populations<'a>(
-    _graph: &Value,
-    _owner: &str,
-    _marker: &str,
-    _populations: impl Iterator<Item = (&'a str, u64, u64)>,
-    _input_bytes: u64,
-    _hostname: (u64, u64),
+    graph: &Value,
+    owner: &str,
+    marker: &str,
+    populations: impl Iterator<Item = (&'a str, u64, u64)>,
+    input_bytes: u64,
+    hostname: (u64, u64),
 ) -> Result<DeclarationHistory, Refusal> {
-    Err(Refusal::Programs)
+    let populations = populations.collect::<Vec<_>>();
+    let histories = bind_programs(
+        graph,
+        owner,
+        marker,
+        populations
+            .iter()
+            .map(|&(program, _, calls)| (program, calls)),
+        input_bytes,
+    )?;
+    if histories.len() != populations.len() {
+        return Err(Refusal::Programs);
+    }
+    let programs = histories
+        .into_iter()
+        .zip(populations)
+        .map(
+            |(history, (_, cache_constructions_upper, _))| ProgramPopulation {
+                history,
+                cache_constructions_upper,
+            },
+        )
+        .collect();
+    Ok(DeclarationHistory {
+        owner: owner.to_owned(),
+        marker: marker.to_owned(),
+        programs,
+        hostname_callbacks_per_validation: hostname.0,
+        hostname_callbacks_upper: hostname.1,
+    })
 }
 
 pub(in crate::schema_validation) fn source_search_histories(
