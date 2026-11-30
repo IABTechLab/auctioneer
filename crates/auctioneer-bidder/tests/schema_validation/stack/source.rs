@@ -11,6 +11,7 @@ use crate::schema_validation::{
         self, BodyOperations, Primitive, ServiceBinding,
         model::{self, Kind, Op, Recipe, Site},
     },
+    storage::{OwnerSchedule, owner_schedule_data},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,10 +65,21 @@ struct StackShape {
     duties: Vec<StackDuty>,
 }
 
+// Per-field returned-None paths only. The fields retain initialization order,
+// not a destruction-order claim; ordinary unwind remains an open obligation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PartialCleanupPath {
+    initializer: Site,
+    early_return: Site,
+    path: ActivePath,
+    initialized_fields: Vec<String>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 enum Refusal {
     MissingCallee(usize),
     Cycle(usize),
+    PartialCleanup,
 }
 
 struct OwnerAnalysis {
@@ -75,6 +87,15 @@ struct OwnerAnalysis {
     marker: String,
     operations: BodyOperations,
     shape: Result<StackShape, Refusal>,
+    partial_cleanup: Result<Vec<PartialCleanupPath>, Refusal>,
+}
+
+fn partial_cleanup_paths(
+    _recipe: &Recipe,
+    _shape: &StackShape,
+    _schedule: &OwnerSchedule,
+) -> Result<Vec<PartialCleanupPath>, Refusal> {
+    Err(Refusal::PartialCleanup)
 }
 
 // The sole input is the checked body's canonical Recipe. These projections
@@ -405,11 +426,21 @@ fn check_sources<'a>(
         let operations = operations::classify_source_body(body.syntax, &[], &[])
             .map_err(|_error| handoff::Refusal::BodiesUnavailable)?;
         let shape = derive_shape(operations.recipe());
+        let partial_cleanup = shape
+            .as_ref()
+            .map_err(|_error| Refusal::PartialCleanup)
+            .and_then(|shape| {
+                let schedule =
+                    owner_schedule_data(operations.recipe(), view.graph(), body.owner, body.marker)
+                        .map_err(|_error| Refusal::PartialCleanup)?;
+                partial_cleanup_paths(operations.recipe(), shape, &schedule)
+            });
         Ok(OwnerAnalysis {
             owner: body.owner.to_owned(),
             marker: body.marker.to_owned(),
             operations,
             shape,
+            partial_cleanup,
         })
     })
 }
@@ -417,8 +448,8 @@ fn check_sources<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivePath, CallEdge, DutyKind, FrameKey, FrameSlot, Refusal, StackDuty, StackShape,
-        check_sources, derive_shape,
+        ActivePath, CallEdge, DutyKind, FrameKey, FrameSlot, PartialCleanupPath, Refusal,
+        StackDuty, StackShape, check_sources, derive_shape, partial_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::with_current_descriptor;
@@ -426,12 +457,13 @@ mod tests {
         handoff,
         operations::{
             self, BodyOperations, ExternalService, Primitive,
-            model::{self, Kind, Op, Recipe, Site},
+            model::{self, Exit, Kind, Op, Recipe, Site, Ty},
         },
         stack::{
             CallPath, DepthInputs, LogicalFormula, Refusal as StackRefusal, SourceHelper,
             TargetIdentity, evaluate_hypothetical,
         },
+        storage::owner_schedule_data,
     };
     use serde_json::Value;
     use std::{collections::BTreeSet, slice};
@@ -838,6 +870,132 @@ mod tests {
         }
     }
 
+    fn expected_partial_cleanup(recipe: &Recipe, marker: &str) -> Vec<PartialCleanupPath> {
+        let outer = function(recipe, &format!("{marker}::new_search_cache"));
+        let calls = expected_calls(recipe)
+            .into_iter()
+            .filter(|edge| {
+                edge.site.function == outer
+                    && recipe.functions[&edge.target]
+                        .identity
+                        .ends_with("::new_search_cache")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(calls.len(), 1);
+        let edge = &calls[0];
+        let inner = &recipe.functions[&edge.target];
+        let Ty::Option(cache) = &inner.result else {
+            panic!("source cache factory returns Option");
+        };
+        assert!(matches!(cache.as_ref(), Ty::Cache(_)));
+        let mut nodes = Vec::new();
+        model::walk(&inner.body, &mut nodes);
+        let constructions = nodes
+            .into_iter()
+            .filter_map(|op| match &op.kind {
+                Kind::Construct { fields, .. } if op.value.ty == **cache => Some(fields),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(constructions.len(), 1);
+        let fields = constructions[0];
+        fields
+            .iter()
+            .enumerate()
+            .map(|(index, (_, value))| {
+                let mut nodes = Vec::new();
+                model::walk(value, &mut nodes);
+                let exits = nodes
+                    .into_iter()
+                    .filter(|op| matches!(&op.kind, Kind::Exit(Exit::TryNone(target), _) if *target == inner.body.site))
+                    .collect::<Vec<_>>();
+                assert_eq!(exits.len(), 1);
+                PartialCleanupPath {
+                    initializer: value.site.clone(),
+                    early_return: exits[0].site.clone(),
+                    path: ActivePath {
+                        frames: vec![FrameKey::Function(outer), FrameKey::Function(edge.target)],
+                        calls: vec![edge.site.clone()],
+                        duties: vec![],
+                    },
+                    initialized_fields: fields[..index].iter().map(|(name, _)| name.clone()).collect(),
+                }
+            })
+            .collect()
+    }
+
+    fn assert_partial_cleanup_controls(
+        recipe: &Recipe,
+        shape: &StackShape,
+        schedule: &crate::schema_validation::storage::OwnerSchedule,
+        expected: &[PartialCleanupPath],
+    ) {
+        assert_eq!(
+            partial_cleanup_paths(recipe, shape, schedule).as_deref(),
+            Ok(expected)
+        );
+        for row in expected {
+            let index = shape
+                .paths
+                .iter()
+                .position(|path| {
+                    path.duties.iter().any(|duty| {
+                        duty.site == row.initializer
+                            && matches!(
+                                &duty.kind,
+                                DutyKind::Primitive(Primitive::CacheConstruction, _)
+                            )
+                    })
+                })
+                .unwrap();
+            let mut missing = shape.clone();
+            missing.paths.remove(index);
+            assert_eq!(
+                partial_cleanup_paths(recipe, &missing, schedule),
+                Err(Refusal::PartialCleanup)
+            );
+            let mut duplicate = shape.clone();
+            duplicate.paths.push(shape.paths[index].clone());
+            assert_eq!(
+                partial_cleanup_paths(recipe, &duplicate, schedule),
+                Err(Refusal::PartialCleanup)
+            );
+            let mut detached = shape.clone();
+            detached.paths[index].frames.remove(0);
+            assert_eq!(
+                partial_cleanup_paths(recipe, &detached, schedule),
+                Err(Refusal::PartialCleanup)
+            );
+            let mut wrong_call = shape.clone();
+            wrong_call.paths[index].calls.clear();
+            assert_eq!(
+                partial_cleanup_paths(recipe, &wrong_call, schedule),
+                Err(Refusal::PartialCleanup)
+            );
+            let mut wrong_owner = shape.clone();
+            wrong_owner.paths[index].duties[0].site.function = recipe.functions.len();
+            assert_eq!(
+                partial_cleanup_paths(recipe, &wrong_owner, schedule),
+                Err(Refusal::PartialCleanup)
+            );
+            let mut wrong_phase = shape.clone();
+            wrong_phase.paths[index].duties[0].kind = DutyKind::Cleanup;
+            assert_eq!(
+                partial_cleanup_paths(recipe, &wrong_phase, schedule),
+                Err(Refusal::PartialCleanup)
+            );
+            let mut retained = shape.clone();
+            retained.paths[index].duties.push(StackDuty {
+                site: row.early_return.clone(),
+                kind: DutyKind::Cleanup,
+            });
+            assert_eq!(
+                partial_cleanup_paths(recipe, &retained, schedule),
+                Err(Refusal::PartialCleanup)
+            );
+        }
+    }
+
     #[test]
     fn actual_stack_roots_and_call_sites_match_the_capture() {
         with_current_descriptor(|seed, descriptor, _dependencies| {
@@ -858,6 +1016,8 @@ mod tests {
             assert_eq!(checked.recheck(view), Ok(()));
             let mut owners = BTreeSet::new();
             let mut no_cache = 0_usize;
+            let mut partial_paths = 0_usize;
+            let mut nonempty_prefixes = 0_usize;
             for analysis in checked.analyses() {
                 assert!(owners.insert(analysis.owner.as_str()));
                 let declaration = declarations
@@ -899,7 +1059,38 @@ mod tests {
                     analysis.operations.recipe(),
                     analysis.shape.as_ref().unwrap(),
                 );
+                let expected =
+                    expected_partial_cleanup(analysis.operations.recipe(), &analysis.marker);
+                assert_eq!(analysis.partial_cleanup.as_deref(), Ok(expected.as_slice()));
+                let declared = declarations
+                    .iter()
+                    .find(|row| row["owner"] == analysis.owner)
+                    .unwrap();
+                assert_eq!(
+                    expected.len(),
+                    declared["programs"].as_array().unwrap().len()
+                );
+                partial_paths += expected.len();
+                nonempty_prefixes += expected
+                    .iter()
+                    .filter(|row| !row.initialized_fields.is_empty())
+                    .count();
+                let schedule = owner_schedule_data(
+                    analysis.operations.recipe(),
+                    view.graph(),
+                    &analysis.owner,
+                    &analysis.marker,
+                )
+                .unwrap();
+                assert_partial_cleanup_controls(
+                    analysis.operations.recipe(),
+                    analysis.shape.as_ref().unwrap(),
+                    &schedule,
+                    &expected,
+                );
             }
+            assert!(partial_paths > 0);
+            assert!(nonempty_prefixes > 0);
             assert_eq!(checked.recheck(view), Ok(()));
             Ok(())
         })

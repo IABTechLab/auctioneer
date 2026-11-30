@@ -107,6 +107,12 @@ impl OwnerSchedule {
             .iter()
             .map(|row| (&row.site, row.helper, row.wrapper.as_str()))
     }
+
+    pub(in crate::schema_validation) fn failed_initializers(
+        &self,
+    ) -> impl Iterator<Item = (&Site, &Site, &[String])> + '_ {
+        std::iter::empty()
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -1299,6 +1305,35 @@ mod tests {
             .map(|row| row.1.site.clone())
             .collect();
         assert_ne!(anchors[0], anchors[1]);
+        let mut readiness = Vec::new();
+        for (_, value) in original_fields.iter() {
+            let mut nodes = Vec::new();
+            model::walk(value, &mut nodes);
+            let exits = nodes
+                .into_iter()
+                .filter(|op| matches!(&op.kind, Kind::Exit(Exit::TryNone(_), _)))
+                .map(|op| op.site.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(exits.len(), 1);
+            readiness.push(exits[0].clone());
+        }
+        let schedule = derive_owner(original, &roots()).unwrap();
+        assert_eq!(
+            schedule
+                .failed_initializers()
+                .map(|(initializer, exit, prefix)| {
+                    (initializer.clone(), exit.clone(), prefix.to_vec())
+                })
+                .collect::<Vec<_>>(),
+            vec![
+                (anchors[0].clone(), readiness[0].clone(), vec![]),
+                (
+                    anchors[1].clone(),
+                    readiness[1].clone(),
+                    vec!["pattern_0_cache".to_owned()],
+                ),
+            ]
+        );
         assert_eq!(
             derive_owner(original, &roots()).map(|schedule| schedule.initializers),
             Ok(vec![
