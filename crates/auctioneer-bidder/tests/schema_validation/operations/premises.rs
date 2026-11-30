@@ -1,7 +1,9 @@
-//! Synthetic, unqualified premise DATA, not frozen-tuple or source authority.
+//! Premise DATA and partial registry identity checks, not source authority.
 //!
-//! Technical identities, caps and profiles compare only to the supplied bound.
-//! The actual source-bound/frozen tuple join remains separate. Approval records
+//! The retained registry projection is checked against the frozen package
+//! versions, checksums and features. Other identities, caps and profiles still
+//! compare only to supplied DATA; their actual source-bound join remains open.
+//! Registry identity alone does not prove operation applicability. Approval records
 //! belong to documentation, not executable data or validation conditions.
 //! Effect arithmetic remains unqualified DATA; covered-by composition and
 //! actual-capture attachment are absent.
@@ -143,11 +145,66 @@ pub(in crate::schema_validation) enum Refusal {
     NumericChanged(Premise),
 }
 
-// Tests-first technical check. It grants no source or qualification authority.
+// Registry extraction owns lock/metadata/edge correspondence. These reviewed
+// values constrain its retained DATA, not downloaded-source or call authority.
 pub(in crate::schema_validation) fn validate_registry(
-    _registry: &RegistryProjection,
+    registry: &RegistryProjection,
     _invocations: u64,
 ) -> Result<Qualification, Refusal> {
+    let reviewed = [
+        (
+            "serde_json",
+            "1.0.150",
+            "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+            &["default", "float_roundtrip", "raw_value", "std"][..],
+        ),
+        (
+            "itoa",
+            "1.0.19",
+            "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+            &[][..],
+        ),
+        (
+            "zmij",
+            "1.0.23",
+            "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+            &[][..],
+        ),
+        (
+            "uuid-simd",
+            "0.8.0",
+            "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8",
+            &["alloc", "detect", "std"][..],
+        ),
+        (
+            "vsimd",
+            "0.8.0",
+            "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
+            &["alloc", "detect", "std"][..],
+        ),
+    ];
+    if registry.packages.len() != reviewed.len() {
+        return Err(Refusal::RegistryCoverage);
+    }
+    for (name, version, checksum, features) in reviewed {
+        let actual = registry
+            .packages
+            .get(name)
+            .ok_or(Refusal::RegistryCoverage)?;
+        if actual.version != version
+            || actual.checksum != checksum
+            || actual.source != "registry+https://github.com/rust-lang/crates.io-index"
+        {
+            return Err(Refusal::Identity);
+        }
+        let expected = features
+            .iter()
+            .map(|feature| (*feature).to_owned())
+            .collect::<BTreeSet<_>>();
+        if actual.features != expected {
+            return Err(Refusal::Features);
+        }
+    }
     Ok(Qualification::Unqualified)
 }
 
@@ -260,7 +317,7 @@ pub(in crate::schema_validation) mod tests {
                 "serde_json",
                 "1.0.150",
                 "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
-                &["default", "raw_value", "std"][..],
+                &["default", "float_roundtrip", "raw_value", "std"][..],
             ),
             (
                 "itoa",
@@ -405,12 +462,17 @@ pub(in crate::schema_validation) mod tests {
                         "{name} missing {feature}, V={invocations}"
                     );
                 }
+                let mut extra_controls = 0_usize;
                 for feature in [
                     "preserve_order",
                     "arbitrary_precision",
                     "float_roundtrip",
+                    "unbounded_depth",
                     "fake_new_feature",
                 ] {
+                    if original.packages[name].features.contains(feature) {
+                        continue;
+                    }
                     let mut extra = registry_fixture();
                     assert!(
                         extra
@@ -425,7 +487,12 @@ pub(in crate::schema_validation) mod tests {
                         Err(Refusal::Features),
                         "{name} extra {feature}, V={invocations}"
                     );
+                    extra_controls += 1;
                 }
+                assert!(
+                    extra_controls >= 4,
+                    "nonempty extra-feature controls for {name}"
+                );
             }
         }
     }

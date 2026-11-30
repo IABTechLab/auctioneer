@@ -1034,7 +1034,10 @@ mod tests {
             assert_eq!(package.checksum, checksum);
         }
         for (name, features) in [
-            ("serde_json", &["default", "raw_value", "std"][..]),
+            (
+                "serde_json",
+                &["default", "float_roundtrip", "raw_value", "std"][..],
+            ),
             ("itoa", &[][..]),
             ("zmij", &[][..]),
             ("uuid-simd", &["alloc", "detect", "std"][..]),
