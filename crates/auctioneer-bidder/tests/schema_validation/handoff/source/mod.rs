@@ -936,6 +936,8 @@ mod tests {
         } = attached.unwrap();
         // Each generated pattern occurs in one property pass. Three distinct
         // arms use the shared digit pattern; the other patterns occur once.
+        // ECMA translation normalizes \\d to [0-9]; equal pattern text in
+        // separate owners must still retain the two different call bounds.
         // These are cap-based upper bounds, not attained-input observations.
         let hostname = histories
             .iter()
@@ -951,7 +953,7 @@ mod tests {
                 .map(|row| (row.pattern.as_str(), row.input_bytes, row.calls))
                 .collect::<BTreeSet<_>>(),
             BTreeSet::from([
-                (r"^\d+$", 65_536, 12_288),
+                (r"^[0-9]+$", 65_536, 12_288),
                 (r"^[0-9]+$", 65_536, 4_096),
                 (r"\.[a-zA-Z]{2,3}$", 65_536, 4_096),
                 (r"^[0-9]+(\.[0-9]+)?$", 65_536, 4_096),
