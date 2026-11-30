@@ -1,7 +1,7 @@
 //! Traversal/affine caller-bound DATA, not source authority.
 //!
-//! Coefficients count existing helper entries, iterator callbacks and top-level
-//! regex invocations. They are not new work units or a closed `WorkLedger`. Actual
+//! Coefficients bound own Op events, helper entries, iterator callbacks and
+//! top-level regex invocations. They are not new work units or a closed `WorkLedger`. Actual
 //! use must obtain this same canonical `Recipe` from the sealed body handoff and
 //! bind the node cap to the existing caller context. Fixture caps are not
 //! installed limits. An origin spelling alone is never a partition witness.
@@ -28,7 +28,7 @@ struct NodeCapData {
     nodes: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SourceBoundCoeff {
     constant: u64,
     nodes: u64,
@@ -163,7 +163,7 @@ struct BoundarySiteBound {
 
 // Only our executable-node, decision and scalar-test contributions. These do
 // not price opaque bodies or make any other WorkLedger component zero.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 struct OwnSourceBounds {
     source_visits: SourceBoundCoeff,
     control_visits: SourceBoundCoeff,
@@ -211,20 +211,25 @@ pub(in crate::schema_validation) struct CoupledSearchBounds {
     input: CoupledFactoryBounds,
     programs: Vec<ProgramSearchBound>,
     boundary_sites: Vec<BoundarySiteBound>,
-    own_source: OwnSourceBounds,
+    own_source: Result<OwnSourceBounds, Refusal>,
     per_validation_upper: u64,
     invocations_upper: u64,
 }
 
 impl CoupledSearchBounds {
     pub(super) fn check_own_source_populations(&self) -> Result<(), CoupledRefusal> {
-        self.own_source.checked(
+        let own_source = match &self.own_source {
+            Ok(value) => value,
+            Err(Refusal::Overflow) => return Err(CoupledRefusal::Overflow),
+            Err(_) => return Err(CoupledRefusal::OwnSourceCoverage),
+        };
+        own_source.checked(
             NodeCapData {
                 nodes: self.input.node_cap,
             },
             self.input.population.validations,
         )?;
-        if self.own_source.source_visits == SourceBoundCoeff::default() {
+        if own_source.source_visits.constant == 0 && own_source.source_visits.nodes == 0 {
             return Err(CoupledRefusal::OwnSourceCoverage);
         }
         Ok(())
@@ -445,13 +450,10 @@ fn search_projection(
         boundaries,
         own_source,
     } = analysis;
-    let own_source = own_source
-        .map_err(|refusal| coupled_input_refusal(recipe, refusal, input.validation_root))?;
     let cap = NodeCapData {
         nodes: input.node_cap,
     };
     let validations = input.population.validations;
-    own_source.checked(cap, validations)?;
     let mut programs: Vec<_> = input
         .factory
         .programs
@@ -1032,6 +1034,14 @@ struct Occurrences {
 }
 
 impl Occurrences {
+    fn scaled(mut self, factor: u64) -> Result<Self, Refusal> {
+        self.constant = self.constant.checked_mul(factor).ok_or(Refusal::Overflow)?;
+        for count in self.by_depth.values_mut() {
+            *count = count.checked_mul(factor).ok_or(Refusal::Overflow)?;
+        }
+        Ok(self)
+    }
+
     fn combine(&mut self, other: Self) -> Result<(), Refusal> {
         self.constant = self
             .constant
@@ -1074,6 +1084,29 @@ struct SearchOccurrences {
     occurrences: Occurrences,
 }
 
+enum OwnEvent {
+    SourceVisit,
+    ControlVisit,
+    ScalarComparison,
+}
+
+#[derive(Default)]
+struct OwnOccurrences {
+    source_visits: Occurrences,
+    control_visits: Occurrences,
+    scalar_comparisons: Occurrences,
+}
+
+impl OwnOccurrences {
+    fn coefficients(self) -> Result<OwnSourceBounds, Refusal> {
+        Ok(OwnSourceBounds {
+            source_visits: self.source_visits.coefficient()?,
+            control_visits: self.control_visits.coefficient()?,
+            scalar_comparisons: self.scalar_comparisons.coefficient()?,
+        })
+    }
+}
+
 struct BoundaryOccurrences {
     site: Site,
     role: BoundaryRole,
@@ -1097,6 +1130,7 @@ struct Deriver<'a> {
     calls: Vec<CallOccurrences>,
     searches: Vec<SearchOccurrences>,
     boundaries: Vec<BoundaryOccurrences>,
+    own_source: Result<OwnOccurrences, Refusal>,
     callbacks: Occurrences,
     labels: Vec<String>,
 }
@@ -1448,6 +1482,32 @@ fn traversal<'a>(op: &'a Op, bindings: &ProvenanceBindings) -> Result<Traversal<
 }
 
 impl Deriver<'_> {
+    // Refuse only the failed numeric component. Source/binding checks continue
+    // in this same walk; an overflow never becomes a zero or masks search work.
+    fn record_own(&mut self, event: OwnEvent, next: Result<Occurrences, Refusal>) {
+        let Ok(own) = &mut self.own_source else {
+            return;
+        };
+        let slot = match event {
+            OwnEvent::SourceVisit => &mut own.source_visits,
+            OwnEvent::ControlVisit => &mut own.control_visits,
+            OwnEvent::ScalarComparison => &mut own.scalar_comparisons,
+        };
+        if let Err(error) = next.and_then(|next| slot.combine(next)) {
+            self.own_source = Err(error);
+        }
+    }
+
+    fn own_entry(&mut self, event: OwnEvent, repeats: usize) {
+        if self.own_source.is_err() {
+            return;
+        }
+        let next = u64::try_from(repeats)
+            .map_err(|_| Refusal::Overflow)
+            .and_then(|factor| self.occurrences()?.scaled(factor));
+        self.record_own(event, next);
+    }
+
     fn record_boundary(&mut self, op: &Op, occurrences: Occurrences) -> Result<(), Refusal> {
         let role = match &op.kind {
             Kind::Primitive { lemma, callee, .. } => BoundaryRole::Direct(*lemma, callee.clone()),
@@ -1592,7 +1652,11 @@ impl Deriver<'_> {
             return Err(unsupported(op));
         };
         self.visit(selector, bindings)?;
+        self.own_entry(OwnEvent::ControlVisit, 1);
         for (ordinal, arm) in arms.iter().enumerate() {
+            if arm.guard.is_some() && super::pattern_has_alternatives(&arm.pattern) {
+                return Err(unsupported(op));
+            }
             let mut branch = bindings.to_vec();
             match &arm.pattern {
                 Pattern::Variant(name, fields)
@@ -1612,6 +1676,7 @@ impl Deriver<'_> {
                 | Pattern::Or(_) => return Err(unsupported(op)),
             }
             if let Some(guard) = &arm.guard {
+                self.own_entry(OwnEvent::ControlVisit, 1);
                 self.visit(guard, &branch)?;
             }
             self.visit(&arm.body, &branch)?;
@@ -1661,6 +1726,7 @@ impl Deriver<'_> {
         self.callbacks.combine(occurrences.clone())?;
         if matches!(&op.kind, Kind::Iterate { callee, .. } if callee == "Iterator::next/for") {
             entries.combine(occurrences)?;
+            self.record_own(OwnEvent::ControlVisit, Ok(entries.clone()));
         }
         self.record_boundary(op, entries)?;
         let mut nested = bindings.to_vec();
@@ -1893,6 +1959,8 @@ impl Deriver<'_> {
         {
             return Err(Refusal::LocalBinding(op.site.clone()));
         }
+        // Scope handles these directly, rather than through visit().
+        self.own_entry(OwnEvent::SourceVisit, 1);
         self.visit(value, active)?;
         let provenance = if binding.ty == Ty::Bool {
             Provenance::Boolean
@@ -1988,10 +2056,18 @@ impl Deriver<'_> {
         if op.value.ty == Ty::Bool && !boolean_result(op, bindings) {
             return Err(Refusal::LocalBinding(op.site.clone()));
         }
+        // The outer function Scope is its entry; do not add a second entry in
+        // enter(). Callback/protocol setup and opaque bodies remain separate.
+        self.own_entry(OwnEvent::SourceVisit, 1);
         match &op.kind {
             Kind::Value(_) => Ok(()),
             Kind::Scope { .. } => self.scope(op, bindings),
-            Kind::ScalarTest(_, values) | Kind::ShortCircuit(_, values) => {
+            Kind::ScalarTest(_, values) => {
+                self.own_entry(OwnEvent::ScalarComparison, 1);
+                self.sequence(values, bindings)
+            }
+            Kind::ShortCircuit(_, values) => {
+                self.own_entry(OwnEvent::ControlVisit, values.len());
                 self.sequence(values, bindings)
             }
             Kind::Evaluate(_, _) => self.evaluate(op, bindings),
@@ -2393,6 +2469,7 @@ fn partition_analysis(
         calls: Vec::new(),
         searches: Vec::new(),
         boundaries: Vec::new(),
+        own_source: Ok(OwnOccurrences::default()),
         callbacks: Occurrences::default(),
         labels: Vec::new(),
     };
@@ -2436,7 +2513,7 @@ fn partition_analysis(
         input,
         searches: deriver.searches,
         boundaries: deriver.boundaries,
-        own_source: Ok(OwnSourceBounds::default()),
+        own_source: deriver.own_source.and_then(OwnOccurrences::coefficients),
     })
 }
 
@@ -4780,8 +4857,8 @@ mod coupled_tests {
         mod search_tests {
             use super::super::super::{
                 BoundaryRole, CoupledSearchBounds, NodeCapData, OwnSourceBounds,
-                ProgramSearchBound, SourceBoundCoeff, check_boundary_inventory,
-                coupled_search_bounds, partition_analysis,
+                ProgramSearchBound, Refusal, SourceBoundCoeff, check_boundary_inventory,
+                coupled_partition, coupled_search_bounds, partition_analysis, search_projection,
             };
             use super::{
                 CoupledPopulation, CoupledRefusal, ENTRY, Fixture, LEAF, MARKER, OWNER,
@@ -4932,6 +5009,7 @@ mod coupled_tests {
             fn search_sites_bind_programs_and_independent_populations() {
                 assert_own_source_events();
                 assert_own_source_overflow();
+                assert_own_loop_events();
                 let witness = json!({"s": "x", "n": 1_u64});
                 for (
                     rescan,
@@ -4985,7 +5063,7 @@ mod coupled_tests {
                     );
                 }
                 let no_regex = factory_fixture(false);
-                let bounds = searches(
+                let mut bounds = searches(
                     &no_regex,
                     7,
                     CoupledPopulation {
@@ -5004,6 +5082,17 @@ mod coupled_tests {
                 assert_function_boundaries(&bounds, &no_regex, ENTRY, 3, (1, 0), (1, 2));
                 assert_function_boundaries(&bounds, &no_regex, LEAF, 1, (0, 1), (7, 14));
                 assert_eq!(bounds.check_boundary_coverage(&no_regex.recipe), Ok(()));
+                assert_eq!(bounds.check_own_source_populations(), Ok(()));
+                let own_source = bounds.own_source.as_mut().unwrap();
+                assert!(own_source.source_visits.constant > 0);
+                own_source.source_visits = SourceBoundCoeff {
+                    constant: 0,
+                    nodes: 0,
+                };
+                assert_eq!(
+                    bounds.check_own_source_populations(),
+                    Err(CoupledRefusal::OwnSourceCoverage)
+                );
                 assert_constant_searches();
                 assert_next_populations();
             }
@@ -5135,7 +5224,96 @@ mod coupled_tests {
                 }
             }
 
+            fn assert_own_loop_events() {
+                let all: syn::File = syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::Array(items) => items.iter().all(|item| true),
+                            _ => false,
+                        }
+                    }
+                };
+                let next: syn::File = syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::Array(items) => {
+                                for item in items.iter() {
+                                    if false { return false; }
+                                }
+                                true
+                            }
+                            _ => false,
+                        }
+                    }
+                };
+                for (syntax, coefficients, cases) in [
+                    (
+                        all,
+                        [(8, 1), (1, 0), (1, 0)],
+                        [(7, [15, 1, 1], [30, 2, 2]), (11, [19, 1, 1], [38, 2, 2])],
+                    ),
+                    (
+                        next,
+                        [(10, 7), (2, 2), (1, 0)],
+                        [
+                            (7, [59, 16, 1], [118, 32, 2]),
+                            (11, [87, 24, 1], [174, 48, 2]),
+                        ],
+                    ),
+                ] {
+                    let classified = operations::classify_source_body(&syntax, &[], &[]).unwrap();
+                    let recipe = classified.recipe();
+                    for (cap, each, two) in cases {
+                        for validations in [0, 2] {
+                            let cap = NodeCapData { nodes: cap };
+                            let analysis =
+                                partition_analysis(recipe, &recipe.roots, cap, validations, &[])
+                                    .unwrap();
+                            let own_source = analysis.own_source.unwrap();
+                            assert_eq!(
+                                own_source.coefficients().map(|c| (c.constant, c.nodes)),
+                                coefficients
+                            );
+                            let totals = if validations == 0 { [0, 0, 0] } else { two };
+                            assert_eq!(
+                                own_source.checked(cap, validations),
+                                Ok([
+                                    (each[0], totals[0]),
+                                    (each[1], totals[1]),
+                                    (each[2], totals[2]),
+                                ])
+                            );
+                        }
+                    }
+                }
+            }
+
             fn assert_own_projection_overflow_is_separate() {
+                let fixture = factory_fixture(false);
+                let mut analysis = coupled_partition(
+                    &fixture.recipe,
+                    &fixture.graph,
+                    OWNER,
+                    MARKER,
+                    7,
+                    CoupledPopulation {
+                        factories: 3,
+                        validations: 2,
+                    },
+                )
+                .unwrap();
+                analysis.own_source = Err(Refusal::Overflow);
+                let searches = search_projection(&fixture.recipe, analysis).unwrap();
+                assert!(searches.programs.is_empty());
+                assert_eq!(
+                    (searches.per_validation_upper, searches.invocations_upper),
+                    (0, 0)
+                );
+                assert_eq!(searches.check_boundary_coverage(&fixture.recipe), Ok(()));
+                assert_eq!(
+                    searches.check_own_source_populations(),
+                    Err(CoupledRefusal::Overflow)
+                );
                 let syntax: syn::File = syn::parse_quote! {
                     fn is_valid(instance: &serde_json::Value) -> bool {
                         match instance {
