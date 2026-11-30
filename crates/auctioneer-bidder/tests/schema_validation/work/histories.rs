@@ -136,6 +136,9 @@ pub(in crate::schema_validation) fn source_search_histories(
                 bounds
                     .check_boundary_coverage(classified.recipe())
                     .map_err(|_| Refusal::Source)?;
+                bounds
+                    .check_own_source_populations()
+                    .map_err(|_| Refusal::Source)?;
                 bind_programs(
                     view.graph(),
                     body.owner,
