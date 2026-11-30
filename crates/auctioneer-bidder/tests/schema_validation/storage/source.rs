@@ -1307,13 +1307,14 @@ mod tests {
         assert_ne!(anchors[0], anchors[1]);
         let mut readiness = Vec::new();
         for (_, value) in original_fields.iter() {
-            let mut nodes = Vec::new();
-            model::walk(value, &mut nodes);
-            let exits = nodes
-                .into_iter()
-                .filter(|op| matches!(&op.kind, Kind::Exit(Exit::TryNone(_), _)))
-                .map(|op| op.site.clone())
-                .collect::<Vec<_>>();
+            let mut exits = Vec::new();
+            model::walk(value, &mut |op| {
+                if matches!(&op.kind, Kind::Exit(Exit::TryNone(_), _)) {
+                    exits.push(op.site.clone());
+                }
+                Ok(())
+            })
+            .unwrap();
             assert_eq!(exits.len(), 1);
             readiness.push(exits[0].clone());
         }

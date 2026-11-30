@@ -888,31 +888,33 @@ mod tests {
             panic!("source cache factory returns Option");
         };
         assert!(matches!(cache.as_ref(), Ty::Cache(_)));
-        let mut nodes = Vec::new();
-        model::walk(&inner.body, &mut nodes);
-        let constructions = nodes
-            .into_iter()
-            .filter_map(|op| match &op.kind {
-                Kind::Construct { fields, .. } if op.value.ty == **cache => Some(fields),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let mut constructions = Vec::new();
+        model::walk(&inner.body, &mut |op| {
+            if let Kind::Construct { fields, .. } = &op.kind
+                && op.value.ty == **cache
+            {
+                constructions.push(fields.clone());
+            }
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(constructions.len(), 1);
-        let fields = constructions[0];
+        let fields = &constructions[0];
         fields
             .iter()
             .enumerate()
             .map(|(index, (_, value))| {
-                let mut nodes = Vec::new();
-                model::walk(value, &mut nodes);
-                let exits = nodes
-                    .into_iter()
-                    .filter(|op| matches!(&op.kind, Kind::Exit(Exit::TryNone(target), _) if *target == inner.body.site))
-                    .collect::<Vec<_>>();
+                let mut exits = Vec::new();
+                model::walk(value, &mut |op| {
+                    if matches!(&op.kind, Kind::Exit(Exit::TryNone(target), _) if *target == inner.body.site) {
+                        exits.push(op.site.clone());
+                    }
+                    Ok(())
+                }).unwrap();
                 assert_eq!(exits.len(), 1);
                 PartialCleanupPath {
                     initializer: value.site.clone(),
-                    early_return: exits[0].site.clone(),
+                    early_return: exits[0].clone(),
                     path: ActivePath {
                         frames: vec![FrameKey::Function(outer), FrameKey::Function(edge.target)],
                         calls: vec![edge.site.clone()],
