@@ -9,7 +9,7 @@ use crate::schema_validation::{
     handoff::{self, CheckedBodies},
     operations::{
         self, BodyOperations, Primitive, ServiceBinding,
-        model::{self, Kind, Op, Recipe, Site},
+        model::{self, Exit, Kind, Op, Recipe, Site},
     },
     storage::{OwnerSchedule, owner_schedule_data},
 };
@@ -91,11 +91,90 @@ struct OwnerAnalysis {
 }
 
 fn partial_cleanup_paths(
-    _recipe: &Recipe,
-    _shape: &StackShape,
-    _schedule: &OwnerSchedule,
+    recipe: &Recipe,
+    shape: &StackShape,
+    schedule: &OwnerSchedule,
 ) -> Result<Vec<PartialCleanupPath>, Refusal> {
-    Err(Refusal::PartialCleanup)
+    let factory_root = schedule.roots().0;
+    let factory = recipe
+        .functions
+        .get(&factory_root)
+        .ok_or(Refusal::PartialCleanup)?;
+    if shape.roots != recipe.roots
+        || recipe
+            .roots
+            .iter()
+            .filter(|root| **root == factory_root)
+            .count()
+            != 1
+    {
+        return Err(Refusal::PartialCleanup);
+    }
+    let mut result = Vec::new();
+    for (initializer, early_return, initialized_fields) in schedule.failed_initializers() {
+        let inner = recipe
+            .functions
+            .get(&initializer.function)
+            .ok_or(Refusal::PartialCleanup)?;
+        let mut calls = Vec::new();
+        model::walk(&factory.body, &mut |op| {
+            if matches!(&op.kind, Kind::Call { target, .. } if *target == initializer.function) {
+                calls.push(op.site.clone());
+            }
+            Ok(())
+        })
+        .map_err(|_error| Refusal::PartialCleanup)?;
+        let [call] = calls.as_slice() else {
+            return Err(Refusal::PartialCleanup);
+        };
+        let mut exits = 0_usize;
+        model::walk(&inner.body, &mut |op| {
+            if op.site == *early_return
+                && matches!(&op.kind, Kind::Exit(Exit::TryNone(target), _) if *target == inner.body.site)
+            {
+                exits += 1;
+            }
+            Ok(())
+        }).map_err(|_error| Refusal::PartialCleanup)?;
+        if exits != 1 {
+            return Err(Refusal::PartialCleanup);
+        }
+        let expected = ActivePath {
+            frames: vec![
+                FrameKey::Function(factory_root),
+                FrameKey::Function(initializer.function),
+            ],
+            calls: vec![call.clone()],
+            duties: vec![StackDuty {
+                site: initializer.clone(),
+                kind: DutyKind::Primitive(
+                    Primitive::CacheConstruction,
+                    "Regex::create_cache".to_owned(),
+                ),
+            }],
+        };
+        let mut matching = shape
+            .paths
+            .iter()
+            .filter(|path| path.duties.iter().any(|duty| duty.site == *initializer));
+        let Some(candidate) = matching.next() else {
+            return Err(Refusal::PartialCleanup);
+        };
+        if matching.next().is_some() || *candidate != expected {
+            return Err(Refusal::PartialCleanup);
+        }
+        // Readiness is an argument evaluated before create_cache is entered.
+        // Prior fields need release, but the pending constructor cannot be live.
+        let mut path = candidate.clone();
+        path.duties.clear();
+        result.push(PartialCleanupPath {
+            initializer: initializer.clone(),
+            early_return: early_return.clone(),
+            path,
+            initialized_fields: initialized_fields.to_vec(),
+        });
+    }
+    Ok(result)
 }
 
 // The sole input is the checked body's canonical Recipe. These projections

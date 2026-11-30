@@ -23,6 +23,7 @@ pub(super) struct FieldInitializer {
     field: String,
     program: String,
     site: Site,
+    early_return: Site,
     completed_siblings: Vec<String>,
 }
 
@@ -111,7 +112,13 @@ impl OwnerSchedule {
     pub(in crate::schema_validation) fn failed_initializers(
         &self,
     ) -> impl Iterator<Item = (&Site, &Site, &[String])> + '_ {
-        std::iter::empty()
+        self.initializers.iter().map(|row| {
+            (
+                &row.site,
+                &row.early_return,
+                row.completed_siblings.as_slice(),
+            )
+        })
     }
 }
 
@@ -418,7 +425,7 @@ fn readiness_guard(
     Ok(())
 }
 
-fn initializer_program<'a>(value: &'a Op, exit: &Site) -> Result<&'a str, Refusal> {
+fn initializer_program<'a>(value: &'a Op, exit: &Site) -> Result<(&'a str, &'a Site), Refusal> {
     let Origin::Static(program) = &value.value.origin else {
         return Err(Refusal::Constructor);
     };
@@ -473,7 +480,7 @@ fn initializer_program<'a>(value: &'a Op, exit: &Site) -> Result<&'a str, Refusa
     {
         return Err(Refusal::Constructor);
     }
-    Ok(program)
+    Ok((program, &ready.site))
 }
 
 fn field_schedule(
@@ -528,7 +535,7 @@ fn field_schedule(
     let mut completed = Vec::new();
     let mut initializers = Vec::new();
     for (ordinal, (field, value)) in fields.iter().enumerate() {
-        let program = initializer_program(value, &factory.body.site)?;
+        let (program, early_return) = initializer_program(value, &factory.body.site)?;
         if !seen_fields.insert(field)
             || !seen_programs.insert(program)
             || !expected.contains(program)
@@ -544,6 +551,7 @@ fn field_schedule(
             field: field.clone(),
             program: program.to_owned(),
             site: value.site.clone(),
+            early_return: early_return.clone(),
             completed_siblings: completed.clone(),
         });
         completed.push(field.clone());
@@ -969,10 +977,18 @@ mod tests {
                 let Origin::Static(program) = &value.value.origin else {
                     panic!("initializer's complete static program identity");
                 };
+                let Kind::Primitive { arguments, .. } = &value.kind else {
+                    panic!("cache constructor primitive");
+                };
+                let [ready] = arguments.as_slice() else {
+                    panic!("single readiness argument");
+                };
+                assert!(matches!(&ready.kind, Kind::Exit(Exit::TryNone(target), _) if *target == factory.body.site));
                 FieldInitializer {
                     field: field.clone(),
                     program: program.clone(),
                     site: value.site.clone(),
+                    early_return: ready.site.clone(),
                     completed_siblings: fields
                         .get(..ordinal)
                         .expect("preceding field prefix")
@@ -1342,12 +1358,14 @@ mod tests {
                     field: "pattern_0_cache".into(),
                     program: "__fakemarker_impl::PATTERN_0_REGEX".into(),
                     site: anchors[0].clone(),
+                    early_return: readiness[0].clone(),
                     completed_siblings: vec![],
                 },
                 FieldInitializer {
                     field: "pattern_1_cache".into(),
                     program: "__fakemarker_impl::PATTERN_1_REGEX".into(),
                     site: anchors[1].clone(),
+                    early_return: readiness[1].clone(),
                     completed_siblings: vec!["pattern_0_cache".into()],
                 },
             ])
