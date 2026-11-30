@@ -32,7 +32,7 @@ pub mod inspection;
 mod layout_api;
 mod regex_dependencies;
 pub use regex_dependencies::{
-    RegistryProjection, ResolvedRegexDependencies, resolved_regex_dependencies,
+    RegistryPackage, RegistryProjection, ResolvedRegexDependencies, resolved_regex_dependencies,
 };
 pub(crate) mod native_dwarf;
 mod schema_artifact;

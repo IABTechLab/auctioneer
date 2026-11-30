@@ -336,7 +336,7 @@ mod tests {
     };
     use crate::schema_selected_half_search::HalfDirection;
     use crate::schema_validation::handoff;
-    use crate::schema_validation::operations::premises::programs;
+    use crate::schema_validation::operations::premises::{self, programs};
     use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
     use serde_json::Value;
     use sha2::{Digest as _, Sha256};
@@ -866,6 +866,7 @@ mod tests {
             let mut caller_projection = None;
             let mut program_certificates = None;
             let mut registry_projection = None;
+            let mut registry_acceptance = None;
             let expected_programs = expected_programs(view);
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
@@ -885,7 +886,12 @@ mod tests {
                     .as_str()
                     .unwrap()
                     .to_owned();
-                registry_projection = Some((dependencies.registry(&manifest), lock_witness));
+                let projection = dependencies.registry(&manifest);
+                registry_acceptance = Some(match &projection {
+                    Ok(registry) => premises::validate_registry(registry, 0),
+                    Err(_) => Err(premises::Refusal::RegistryCoverage),
+                });
+                registry_projection = Some((projection, lock_witness));
                 Ok::<_, ConsumerError>(count)
             });
             assert_eq!(actual, Ok(24));
@@ -915,6 +921,7 @@ mod tests {
                 program_certificates,
                 expected_programs,
                 registry_projection,
+                registry_acceptance,
             ))
         })
         .unwrap();
@@ -925,6 +932,7 @@ mod tests {
             program_certificates,
             expected_programs,
             registry_projection,
+            registry_acceptance,
         ) = checked;
         assert_eq!(caller_setup, Some(Ok(())));
         work::assert_consumed_projection(caller_projection.unwrap());
@@ -981,6 +989,10 @@ mod tests {
         let (registry_projection, lock_witness) = registry_projection.unwrap();
         assert_eq!(registry_projection.as_ref().map(|_| ()), Ok(()));
         assert_registry_projection(&registry_projection.unwrap(), &lock_witness);
+        assert_eq!(
+            registry_acceptance,
+            Some(Ok(premises::Qualification::Unqualified))
+        );
     }
 
     fn assert_registry_projection(registry_projection: &RegistryProjection, lock_witness: &str) {
@@ -1021,10 +1033,19 @@ mod tests {
             );
             assert_eq!(package.checksum, checksum);
         }
-        for name in ["uuid-simd", "vsimd"] {
+        for (name, features) in [
+            ("serde_json", &["default", "raw_value", "std"][..]),
+            ("itoa", &[][..]),
+            ("zmij", &[][..]),
+            ("uuid-simd", &["alloc", "detect", "std"][..]),
+            ("vsimd", &["alloc", "detect", "std"][..]),
+        ] {
             assert_eq!(
                 registry_projection.packages[name].features,
-                BTreeSet::from(["alloc".into(), "detect".into(), "std".into()])
+                features
+                    .iter()
+                    .map(|feature| (*feature).to_owned())
+                    .collect::<BTreeSet<_>>()
             );
         }
         assert_eq!(registry_projection.lock_sha256, lock_witness);

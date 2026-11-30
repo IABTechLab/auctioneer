@@ -6,6 +6,7 @@
 //! Effect arithmetic remains unqualified DATA; covered-by composition and
 //! actual-capture attachment are absent.
 
+use crate::schema_build::RegistryProjection;
 use std::collections::BTreeSet;
 
 mod effects;
@@ -132,6 +133,7 @@ pub(in crate::schema_validation) struct PremiseData<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
+    RegistryCoverage,
     Identity,
     Patch,
     Features,
@@ -139,6 +141,14 @@ pub(in crate::schema_validation) enum Refusal {
     SearchMode,
     MissingNumeric(Premise),
     NumericChanged(Premise),
+}
+
+// Tests-first technical check. It grants no source or qualification authority.
+pub(in crate::schema_validation) fn validate_registry(
+    _registry: &RegistryProjection,
+    _invocations: u64,
+) -> Result<Qualification, Refusal> {
+    Ok(Qualification::Unqualified)
 }
 
 pub(in crate::schema_validation) fn validate(
@@ -236,11 +246,178 @@ pub(in crate::schema_validation) fn validate(
 
 #[cfg(test)]
 pub(in crate::schema_validation) mod tests {
+    use super::validate_registry;
     use super::{
         Binding, Caps, Dependencies, Dependency, MatchKind, Premise, PremiseData, Qualification,
         Refusal, RequiredConstants, SearchApi, SearchProfile, validate,
     };
+    use crate::schema_build::{RegistryPackage, RegistryProjection};
     use std::collections::BTreeSet;
+
+    fn registry_fixture() -> RegistryProjection {
+        let rows = [
+            (
+                "serde_json",
+                "1.0.150",
+                "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+                &["default", "raw_value", "std"][..],
+            ),
+            (
+                "itoa",
+                "1.0.19",
+                "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+                &[][..],
+            ),
+            (
+                "zmij",
+                "1.0.23",
+                "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+                &[][..],
+            ),
+            (
+                "uuid-simd",
+                "0.8.0",
+                "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8",
+                &["alloc", "detect", "std"][..],
+            ),
+            (
+                "vsimd",
+                "0.8.0",
+                "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
+                &["alloc", "detect", "std"][..],
+            ),
+        ];
+        RegistryProjection {
+            packages: rows
+                .into_iter()
+                .map(|(name, version, checksum, features)| {
+                    (
+                        name.to_owned(),
+                        RegistryPackage {
+                            package_id: format!("fake_registry::{name}::{version}"),
+                            version: version.to_owned(),
+                            source: "registry+https://github.com/rust-lang/crates.io-index".into(),
+                            checksum: checksum.to_owned(),
+                            features: features
+                                .iter()
+                                .map(|feature| (*feature).to_owned())
+                                .collect(),
+                        },
+                    )
+                })
+                .collect(),
+            lock_sha256: "fake_retained_lock_witness".into(),
+        }
+    }
+
+    fn assert_registry_identity_controls() {
+        for invocations in [0, 1] {
+            assert_eq!(
+                validate_registry(&registry_fixture(), invocations),
+                Ok(Qualification::Unqualified)
+            );
+            let names = ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"];
+            for name in names {
+                for field in ["version", "checksum", "source"] {
+                    let mut changed = registry_fixture();
+                    let package = changed.packages.get_mut(name).unwrap();
+                    let slot = match field {
+                        "version" => &mut package.version,
+                        "checksum" => &mut package.checksum,
+                        "source" => &mut package.source,
+                        _ => unreachable!(),
+                    };
+                    assert!(!slot.is_empty());
+                    *slot = "changed_unreviewed_registry_field".into();
+                    assert_eq!(
+                        validate_registry(&changed, invocations),
+                        Err(Refusal::Identity),
+                        "{name} {field}, V={invocations}"
+                    );
+                }
+                let mut missing = registry_fixture();
+                assert!(missing.packages.remove(name).is_some());
+                assert_eq!(
+                    validate_registry(&missing, invocations),
+                    Err(Refusal::RegistryCoverage)
+                );
+                let mut renamed = registry_fixture();
+                let original = renamed.packages.remove(name).unwrap();
+                assert!(
+                    renamed
+                        .packages
+                        .insert("fake_other_dependency".into(), original)
+                        .is_none()
+                );
+                assert_eq!(renamed.packages.len(), 5);
+                assert_eq!(
+                    validate_registry(&renamed, invocations),
+                    Err(Refusal::RegistryCoverage)
+                );
+            }
+            let mut extra = registry_fixture();
+            let duplicate = registry_fixture().packages.remove("itoa").unwrap();
+            assert!(
+                extra
+                    .packages
+                    .insert("fake_extra_dependency".into(), duplicate)
+                    .is_none()
+            );
+            assert_eq!(
+                validate_registry(&extra, invocations),
+                Err(Refusal::RegistryCoverage)
+            );
+        }
+    }
+
+    fn assert_registry_feature_controls() {
+        for invocations in [0, 1] {
+            assert_eq!(
+                validate_registry(&registry_fixture(), invocations),
+                Ok(Qualification::Unqualified)
+            );
+            for name in ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"] {
+                let original = registry_fixture();
+                for feature in &original.packages[name].features {
+                    let mut missing = registry_fixture();
+                    assert!(
+                        missing
+                            .packages
+                            .get_mut(name)
+                            .unwrap()
+                            .features
+                            .remove(feature)
+                    );
+                    assert_eq!(
+                        validate_registry(&missing, invocations),
+                        Err(Refusal::Features),
+                        "{name} missing {feature}, V={invocations}"
+                    );
+                }
+                for feature in [
+                    "preserve_order",
+                    "arbitrary_precision",
+                    "float_roundtrip",
+                    "fake_new_feature",
+                ] {
+                    let mut extra = registry_fixture();
+                    assert!(
+                        extra
+                            .packages
+                            .get_mut(name)
+                            .unwrap()
+                            .features
+                            .insert(feature.into())
+                    );
+                    assert_eq!(
+                        validate_registry(&extra, invocations),
+                        Err(Refusal::Features),
+                        "{name} extra {feature}, V={invocations}"
+                    );
+                }
+            }
+        }
+    }
 
     pub(in crate::schema_validation) fn binding() -> Binding<'static> {
         Binding {
@@ -464,6 +641,7 @@ pub(in crate::schema_validation) mod tests {
 
     #[test]
     fn dependency_versions_and_checksums_refuse_independently() {
+        assert_registry_identity_controls();
         for invocations in [0, 1] {
             let original = packet();
             let bound = binding();
@@ -499,6 +677,7 @@ pub(in crate::schema_validation) mod tests {
 
     #[test]
     fn dependency_features_require_exact_sets_even_at_zero_workload() {
+        assert_registry_feature_controls();
         for invocations in [0, 1] {
             let original = packet();
             let bound = binding();
