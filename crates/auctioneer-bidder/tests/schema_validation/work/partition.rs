@@ -302,16 +302,6 @@ impl CoupledSearchBounds {
             .ok_or(CoupledRefusal::Overflow)?;
         Ok((per_validation, total))
     }
-
-    // Retain zero-search programs and original qualified static names. The
-    // owner has already checked cache-field binding and all source sites.
-    pub(in crate::schema_validation) fn program_searches(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (&str, u64)> {
-        self.programs
-            .iter()
-            .map(|row| (row.program.as_str(), row.invocations_upper))
-    }
 }
 
 #[derive(Debug, Eq, PartialEq)]

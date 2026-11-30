@@ -815,7 +815,8 @@ mod tests {
 
     struct ProgramProjection {
         certificates: Vec<(String, String, HalfDirection)>,
-        histories: Vec<work::SearchHistory>,
+        histories: work::SourceHistories,
+        expected_declarations: BTreeSet<(String, String)>,
     }
 
     fn certificate_projection(
@@ -826,6 +827,7 @@ mod tests {
         let bounded = work::source_search_histories(inputs, seed, view)
             .map_err(|error| format!("{error:?}"))?;
         let histories = bounded
+            .searches
             .iter()
             .map(|row| {
                 Ok(programs::History {
@@ -858,6 +860,17 @@ mod tests {
             .map(|certificates| ProgramProjection {
                 certificates,
                 histories: bounded,
+                expected_declarations: view.graph()["declarations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        (
+                            row["owner"].as_str().unwrap().to_owned(),
+                            row["marker"].as_str().unwrap().to_owned(),
+                        )
+                    })
+                    .collect(),
             })
     }
 
@@ -946,7 +959,34 @@ mod tests {
         let ProgramProjection {
             certificates: rows,
             histories,
+            expected_declarations,
         } = attached.unwrap();
+        let work::SourceHistories {
+            searches: histories,
+            declarations,
+        } = histories;
+        assert!(!expected_declarations.is_empty());
+        let actual_declarations = declarations
+            .iter()
+            .map(|row| (row.owner.clone(), row.marker.clone()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(actual_declarations.len(), declarations.len());
+        assert_eq!(actual_declarations, expected_declarations);
+        let populations = declarations
+            .iter()
+            .flat_map(|row| &row.programs)
+            .collect::<Vec<_>>();
+        assert_eq!(populations.len(), 4);
+        for row in &populations {
+            assert_eq!(row.cache_constructions_upper, 1);
+            assert!(histories.contains(&row.history));
+        }
+        for row in &declarations {
+            assert_eq!(
+                row.hostname_callbacks_per_validation,
+                row.hostname_callbacks_upper
+            );
+        }
         // Each generated pattern occurs in one property pass. Three distinct
         // arms use the shared digit pattern; the other patterns occur once.
         // ECMA translation normalizes \\d to [0-9]; equal pattern text in
