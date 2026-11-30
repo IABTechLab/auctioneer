@@ -162,6 +162,18 @@ pub(in crate::schema_validation) struct CoupledSearchBounds {
     invocations_upper: u64,
 }
 
+impl CoupledSearchBounds {
+    // Retain zero-search programs and original qualified static names. The
+    // owner has already checked cache-field binding and all source sites.
+    pub(in crate::schema_validation) fn program_searches(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&str, u64)> {
+        self.programs
+            .iter()
+            .map(|row| (row.program.as_str(), row.invocations_upper))
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum CoupledRefusal {
     RootBinding,

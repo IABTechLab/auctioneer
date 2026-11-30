@@ -225,7 +225,7 @@ pub(in crate::schema_validation) fn join_consumed_sources(
     derive_caller_sources(&context, &sources, attempts)
 }
 
-fn consumed_context_sources<'a>(
+pub(super) fn consumed_context_sources<'a>(
     inputs: &'a SourceInputs<'_>,
     manifest: &Value,
     binding: &Value,

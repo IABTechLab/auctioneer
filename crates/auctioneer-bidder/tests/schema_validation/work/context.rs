@@ -173,6 +173,59 @@ fn require_recipe(
     Ok(())
 }
 
+// One local cache is constructed and exclusively borrowed by one validation
+// in each selected dispatch arm. This is per fresh cache, not an auction count.
+pub(super) fn fresh_dispatch(
+    source: &[u8],
+) -> Result<super::partition::CoupledPopulation, Refusal> {
+    let pound = syn::token::Pound::default();
+    // Nested quote bodies retain lexical spacing. Preserve the generator's
+    // joint punctuation instead of weakening the existing token comparison.
+    let question = proc_macro2::Punct::new('?', proc_macro2::Spacing::Joint);
+    let ampersand = proc_macro2::Punct::new('&', proc_macro2::Spacing::Joint);
+    let expected: syn::File = syn::parse_quote! {
+        fn native_dispatch(owners: &[String]) -> TokenStream {
+            let mut initializers = Vec::new();
+            let mut validators = Vec::new();
+            for (index, owner) in owners.iter().enumerate() {
+                let marker = format_ident!("StagedSchema{index}");
+                initializers.push(quote! { #pound marker::initialize_regexes() });
+                validators.push(quote! {
+                    #pound owner => {
+                        let mut cache = #pound marker::new_search_cache()#question;
+                        Some(#pound marker::is_valid(value, &mut cache))
+                    }
+                });
+            }
+            let initialization = if initializers.is_empty() {
+                quote! { true }
+            } else {
+                quote! { #pound(#pound initializers)#ampersand #ampersand * }
+            };
+            quote! {
+                #[cfg(not(target_arch = "wasm32"))]
+                pub(super) fn initialize_native() -> bool { #pound initialization }
+                #[cfg(not(target_arch = "wasm32"))]
+                pub(super) fn validate_native(owner: &str, value: &serde_json::Value) -> Option<bool> {
+                    match owner {
+                        #pound(#pound validators,)*
+                        _ => None,
+                    }
+                }
+            }
+        }
+    };
+    require_recipe(
+        &parse(source, SourceRole::DispatchGenerator)?,
+        expected,
+        SourceRole::DispatchGenerator,
+    )?;
+    Ok(super::partition::CoupledPopulation {
+        factories: 1,
+        validations: 1,
+    })
+}
+
 struct NativeLimits {
     hits: Option<usize>,
     limits: Option<SchemaInputLimits>,

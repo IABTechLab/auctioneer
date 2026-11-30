@@ -982,6 +982,12 @@ fn invocation_counts(
     Ok((generated, calls.hostname.1))
 }
 
+// This consumes already-joined bytes, not a ConstructionData label, path or
+// new reader. The enclosing source owner still authenticates and closes them.
+pub(super) fn hostname_history(bytes: &[u8], pattern: &str) -> Result<(u64, u64), ()> {
+    source::borrowed_hostname(bytes, pattern).map_err(|_| ())
+}
+
 mod source {
     use super::{CompilerData, ConstructionData, Refusal, SourceUnit};
     use crate::schema_build::schema_regex_vendor::FEATURES;
@@ -1035,19 +1041,31 @@ mod source {
             {
                 return Err(Refusal::SourceChanged(unit));
             }
-            let file = parse_file(&record.before).map_err(|()| Refusal::SourceShape(unit))?;
-            if file.shebang.is_some()
-                || file.frontmatter.is_some()
-                || file
-                    .attrs
-                    .iter()
-                    .any(|attribute| !literal_root_doc(attribute))
-            {
-                return Err(Refusal::SourceShape(unit));
-            }
+            let file = parse(&record.before)?;
             files.insert(unit, file);
         }
         Ok(Sources(files))
+    }
+
+    fn parse(bytes: &[u8]) -> Result<syn::File, Refusal> {
+        let unit = SourceUnit::Hostname;
+        let file = parse_file(bytes).map_err(|()| Refusal::SourceShape(unit))?;
+        if file.shebang.is_some()
+            || file.frontmatter.is_some()
+            || file
+                .attrs
+                .iter()
+                .any(|attribute| !literal_root_doc(attribute))
+        {
+            return Err(Refusal::SourceShape(unit));
+        }
+        Ok(file)
+    }
+
+    pub(super) fn borrowed_hostname(bytes: &[u8], pattern: &str) -> Result<(u64, u64), Refusal> {
+        let sources = Sources(BTreeMap::from([(SourceUnit::Hostname, parse(bytes)?)]));
+        let history = hostname(&sources, pattern)?;
+        Ok((history.input_bytes, history.searches))
     }
 
     impl Sources {
@@ -1173,10 +1191,16 @@ mod source {
 
     pub(super) fn check(data: &ConstructionData, expected: &CompilerData) -> Result<u64, Refusal> {
         let sources = capture(data, expected)?;
-        hostname(&sources, &data.hostname.pattern)
+        hostname(&sources, &data.hostname.pattern).map(|history| history.caches)
     }
 
-    fn hostname(sources: &Sources, pattern: &str) -> Result<u64, Refusal> {
+    struct HostnameHistory {
+        input_bytes: u64,
+        searches: u64,
+        caches: u64,
+    }
+
+    fn hostname(sources: &Sources, pattern: &str) -> Result<HostnameHistory, Refusal> {
         let unit = SourceUnit::Hostname;
         let mut modules = sources.items(unit)?.iter().filter_map(|item| match item {
             syn::Item::Mod(module) if module.ident == "formats" => Some(module),
@@ -1308,16 +1332,37 @@ mod source {
         nested.exact(unit, &quote!(#expected))
     }
 
-    fn hostname_function(items: &[syn::Item]) -> Result<u64, Refusal> {
+    fn hostname_function(items: &[syn::Item]) -> Result<HostnameHistory, Refusal> {
         struct Caches {
             count: Option<u64>,
+            searches: Option<u64>,
+            input_bytes: Option<u64>,
         }
         impl VisitMut for Caches {
             fn visit_expr_method_call_mut(&mut self, i: &mut syn::ExprMethodCall) {
                 if i.method == "create_cache" {
                     self.count = self.count.and_then(|count| count.checked_add(1));
                 }
+                if i.method == "search_half_with" {
+                    self.searches = self.searches.and_then(|count| count.checked_add(1));
+                }
                 visit_mut::visit_expr_method_call_mut(self, i);
+            }
+
+            fn visit_expr_binary_mut(&mut self, i: &mut syn::ExprBinary) {
+                if spelling(&i.left) == spelling(&quote!(value.len())) {
+                    self.input_bytes = match i.right.as_ref() {
+                        syn::Expr::Lit(literal) => match &literal.lit {
+                            syn::Lit::Int(limit) => limit
+                                .base10_parse::<u64>()
+                                .ok()
+                                .and_then(|value| value.checked_sub(1)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                }
+                visit_mut::visit_expr_binary_mut(self, i);
             }
         }
         let unit = SourceUnit::Hostname;
@@ -1364,8 +1409,16 @@ mod source {
         if spelling(&function) != spelling(&expected) {
             return Err(Refusal::SourceShape(unit));
         }
-        let mut caches = Caches { count: Some(0) };
+        let mut caches = Caches {
+            count: Some(0),
+            searches: Some(0),
+            input_bytes: None,
+        };
         caches.visit_item_fn_mut(&mut function);
-        caches.count.ok_or(Refusal::Overflow)
+        Ok(HostnameHistory {
+            input_bytes: caches.input_bytes.ok_or(Refusal::SourceShape(unit))?,
+            searches: caches.searches.ok_or(Refusal::Overflow)?,
+            caches: caches.count.ok_or(Refusal::Overflow)?,
+        })
     }
 }

@@ -813,11 +813,16 @@ mod tests {
         expected
     }
 
+    struct ProgramProjection {
+        certificates: Vec<(String, String, HalfDirection)>,
+        histories: Vec<work::SearchHistory>,
+    }
+
     fn certificate_projection(
         inputs: &SourceInputs<'_>,
         seed: &CapturedSeed,
         view: ValidationView<'_>,
-    ) -> Result<Vec<(String, String, HalfDirection)>, String> {
+    ) -> Result<ProgramProjection, String> {
         let bounded = work::source_search_histories(inputs, seed, view)
             .map_err(|error| format!("{error:?}"))?;
         let histories = bounded
@@ -843,7 +848,11 @@ mod tests {
                             row.certificate.direction,
                         )
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
+            })
+            .map(|certificates| ProgramProjection {
+                certificates,
+                histories: bounded,
             })
     }
 
@@ -921,7 +930,33 @@ mod tests {
         work::assert_consumed_projection(caller_projection.unwrap());
         let attached = program_certificates.unwrap();
         assert_eq!(attached.as_ref().map(|_| ()), Ok(()));
-        let rows = attached.unwrap();
+        let ProgramProjection {
+            certificates: rows,
+            histories,
+        } = attached.unwrap();
+        // Each generated pattern occurs in one property pass. Three distinct
+        // arms use the shared digit pattern; the other patterns occur once.
+        // These are cap-based upper bounds, not attained-input observations.
+        let hostname = histories
+            .iter()
+            .find(|row| row.pattern == crate::schema_formats::HOSTNAME_SOURCE)
+            .unwrap();
+        assert_eq!(hostname.input_bytes, 255);
+        assert_eq!(hostname.calls, 1);
+        assert_eq!(histories.len(), 5);
+        assert_eq!(
+            histories
+                .iter()
+                .filter(|row| row.identity != hostname.identity)
+                .map(|row| (row.pattern.as_str(), row.input_bytes, row.calls))
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                (r"^\d+$", 65_536, 12_288),
+                (r"^[0-9]+$", 65_536, 4_096),
+                (r"\.[a-zA-Z]{2,3}$", 65_536, 4_096),
+                (r"^[0-9]+(\.[0-9]+)?$", 65_536, 4_096),
+            ])
+        );
         assert_eq!(rows.len(), 5, "independent current-program cross-check");
         assert_eq!(
             rows.iter()
