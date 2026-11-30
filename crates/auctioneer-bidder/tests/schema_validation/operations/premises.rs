@@ -319,21 +319,32 @@ pub(in crate::schema_validation) mod tests {
             let names = ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"];
             for name in names {
                 for field in ["version", "checksum", "source"] {
-                    let mut changed = registry_fixture();
-                    let package = changed.packages.get_mut(name).unwrap();
-                    let slot = match field {
-                        "version" => &mut package.version,
-                        "checksum" => &mut package.checksum,
-                        "source" => &mut package.source,
+                    let valid_drift = match field {
+                        "version" => "99.0.0",
+                        "checksum" => {
+                            "1111111111111111111111111111111111111111111111111111111111111111"
+                        }
+                        "source" => "registry+https://example.invalid/index",
                         _ => unreachable!(),
                     };
-                    assert!(!slot.is_empty());
-                    *slot = "changed_unreviewed_registry_field".into();
-                    assert_eq!(
-                        validate_registry(&changed, invocations),
-                        Err(Refusal::Identity),
-                        "{name} {field}, V={invocations}"
-                    );
+                    for replacement in ["changed_unreviewed_registry_field", valid_drift] {
+                        let mut changed = registry_fixture();
+                        let package = changed.packages.get_mut(name).unwrap();
+                        let slot = match field {
+                            "version" => &mut package.version,
+                            "checksum" => &mut package.checksum,
+                            "source" => &mut package.source,
+                            _ => unreachable!(),
+                        };
+                        assert!(!slot.is_empty());
+                        assert_ne!(slot.as_str(), replacement);
+                        *slot = replacement.into();
+                        assert_eq!(
+                            validate_registry(&changed, invocations),
+                            Err(Refusal::Identity),
+                            "{name} {field}, V={invocations}"
+                        );
+                    }
                 }
                 let mut missing = registry_fixture();
                 assert!(missing.packages.remove(name).is_some());

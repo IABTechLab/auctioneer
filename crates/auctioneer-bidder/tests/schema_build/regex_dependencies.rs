@@ -534,7 +534,7 @@ mod tests {
         .map(|(name, id, version, checksum, features)| {
             (
                 name.to_owned(),
-                RegistryPackage {
+                super::super::RegistryPackage {
                     package_id: id.to_owned(),
                     version: version.to_owned(),
                     source: "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
