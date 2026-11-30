@@ -252,21 +252,55 @@ impl CoupledSearchBounds {
         check_boundary_inventory(recipe, input, &self.boundary_sites)
     }
 
-    // Projection-only API. Keep explicit RED stubs until hosted assertion RED.
+    // Preserve factory order and the independently bounded F and V populations.
     pub(in crate::schema_validation) fn program_populations(
         &self,
     ) -> Result<Vec<(&str, u64, u64)>, CoupledRefusal> {
-        let _: usize = self.programs.len();
-        Err(CoupledRefusal::MissingPopulations)
+        if self.input.factory.programs.len() != self.programs.len() {
+            return Err(CoupledRefusal::OwnerBinding);
+        }
+        self.input
+            .factory
+            .programs
+            .iter()
+            .zip(&self.programs)
+            .map(|(factory, search)| {
+                if factory.program != search.program || factory.field != search.field {
+                    return Err(CoupledRefusal::OwnerBinding);
+                }
+                Ok((
+                    factory.program.as_str(),
+                    factory.constructor_calls_upper,
+                    search.invocations_upper,
+                ))
+            })
+            .collect()
     }
 
     pub(in crate::schema_validation) fn hostname_populations(
         &self,
         recipe: &Recipe,
     ) -> Result<(u64, u64), CoupledRefusal> {
-        let _: usize = self.boundary_sites.len();
-        let _: &Recipe = recipe;
-        Err(CoupledRefusal::MissingPopulations)
+        self.check_boundary_coverage(recipe)?;
+        let per_validation = self
+            .boundary_sites
+            .iter()
+            .filter(|row| {
+                matches!(
+                    &row.role,
+                    BoundaryRole::Direct(Primitive::HostnameFormat, callee)
+                        if callee == "crate::schema::staging::formats::hostname"
+                )
+            })
+            .try_fold(0_u64, |total, row| {
+                total
+                    .checked_add(row.population.per_validation_upper)
+                    .ok_or(CoupledRefusal::Overflow)
+            })?;
+        let total = per_validation
+            .checked_mul(self.input.population.validations)
+            .ok_or(CoupledRefusal::Overflow)?;
+        Ok((per_validation, total))
     }
 
     // Retain zero-search programs and original qualified static names. The
@@ -292,7 +326,6 @@ pub(in crate::schema_validation) enum CoupledRefusal {
     IterationBinding(Site),
     BoundaryCoverage,
     OwnSourceCoverage,
-    MissingPopulations,
     SourceRefusal {
         function: Option<String>,
         site: Site,

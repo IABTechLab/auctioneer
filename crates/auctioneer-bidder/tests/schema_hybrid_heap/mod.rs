@@ -146,7 +146,7 @@ impl HybridHeap {
         Ok(Some(Self::project(&storage, &population, layout)?))
     }
 
-    fn closed_population(
+    pub(crate) fn closed_population(
         storage: &HybridDimensions,
         coarse: &HybridPopulation,
         ordinary: usize,
@@ -183,7 +183,7 @@ impl HybridHeap {
         Self::project(&storage, &population, layout).map(Some)
     }
 
-    fn project(
+    pub(crate) fn project(
         storage: &HybridDimensions,
         population: &HybridPopulation,
         layout: HeapLayout,

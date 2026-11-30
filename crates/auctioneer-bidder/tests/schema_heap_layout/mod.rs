@@ -215,10 +215,21 @@ impl HeapLayout {
 
     /// Fixed cache history: new/insert/clear only, with no explicit reserve/shrink.
     pub(crate) fn state_map(self, high_water: usize) -> Result<AllocationEnvelope, LayoutError> {
+        self.state_map_with_buckets(high_water)
+            .map(|row| row.allocation)
+    }
+
+    pub(crate) fn state_map_with_buckets(
+        self,
+        high_water: usize,
+    ) -> Result<StateMapEnvelope, LayoutError> {
         if high_water == 0 {
-            return Ok(AllocationEnvelope {
-                retained_bytes: 0,
-                old_growth_bytes: 0,
+            return Ok(StateMapEnvelope {
+                allocation: AllocationEnvelope {
+                    retained_bytes: 0,
+                    old_growth_bytes: 0,
+                },
+                buckets: 0,
             });
         }
         // An insertion attempt may reserve before discovering a duplicate key.
@@ -242,19 +253,13 @@ impl HeapLayout {
         } else {
             self.state_table_bytes(buckets.checked_div(2).ok_or(LayoutError::Arithmetic)?)?
         };
-        Ok(AllocationEnvelope {
-            retained_bytes,
-            old_growth_bytes,
+        Ok(StateMapEnvelope {
+            allocation: AllocationEnvelope {
+                retained_bytes,
+                old_growth_bytes,
+            },
+            buckets,
         })
-    }
-
-    // Tests-first receipt; no bucket fact is supplied before its owner joins.
-    pub(crate) fn state_map_with_buckets(
-        self,
-        _high_water: usize,
-    ) -> Result<StateMapEnvelope, LayoutError> {
-        let _: usize = self.word_bytes();
-        Err(LayoutError::Shape)
     }
 
     pub(crate) fn arc_slice(self, payload_bytes: usize) -> Result<usize, LayoutError> {

@@ -842,10 +842,7 @@ mod tests {
             .map(|rows| {
                 rows.into_iter()
                     .map(|row| {
-                        let dimensions = row
-                            .certificate
-                            .work_dimensions()
-                            .map_err(|error| format!("{error:?}"))?;
+                        let dimensions = &row.certificate.work_dimensions;
                         if dimensions.nfa.states == 0 || dimensions.map_buckets == 0 {
                             return Err("missing positive work dimensions".to_owned());
                         }

@@ -1,9 +1,11 @@
 //! Sufficient reported-capacity proof, not physical memory or meta fallback.
 
 use crate::schema_cache_bounds::BoundsError;
+use crate::schema_heap_layout::HeapLayout;
 use crate::schema_hybrid_bounds::{HybridDimensions, QuitAdmissionError, require_no_quit};
 use crate::schema_hybrid_graph::{GraphCertificate, GraphError, QUALIFICATION_BUDGET, certify};
 use crate::schema_hybrid_heap::HybridHeap;
+use crate::schema_hybrid_population::HybridPopulation;
 use regex_automata::hybrid::dfa::DFA;
 use std::fmt;
 use std::mem::size_of;
@@ -74,38 +76,56 @@ impl fmt::Display for ReportedCapacityProof {
 }
 
 impl ReportedCapacityProof {
-    // Tests-first additional owner DATA; existing capacity checks stay active.
-    pub(crate) fn derive_non_quitting(_dfa: &DFA) -> Result<ReportedCapacityBound, CapacityError> {
-        Err(CapacityError::Projection(BoundsError::Shape))
+    pub(crate) fn derive_non_quitting(dfa: &DFA) -> Result<ReportedCapacityBound, CapacityError> {
+        require_no_quit(dfa).map_err(CapacityError::Quit)?;
+        Self::derive(dfa)
+    }
+
+    fn derive(dfa: &DFA) -> Result<ReportedCapacityBound, CapacityError> {
+        let word = size_of::<usize>();
+        let coarse =
+            HybridPopulation::from_dfa(dfa, word)?.ok_or(CapacityError::RecoveryUnavailable)?;
+        let storage = HybridDimensions::from_dfa(dfa)?;
+        let layout = HeapLayout::new(word, 16).map_err(BoundsError::from)?;
+        // Establish the independent checked envelope before the engine's
+        // unchecked report or graph traversal. No observed report funds itself.
+        HybridHeap::project(&storage, &coarse, layout)?;
+        let graph = certify(dfa, QUALIFICATION_BUDGET)?;
+        Self::project_with_map(
+            &storage,
+            &coarse,
+            &graph,
+            dfa.get_config().get_cache_capacity(),
+            word,
+        )
     }
 
     fn project_with_map(
-        _storage: &HybridDimensions,
-        _coarse: &crate::schema_hybrid_population::HybridPopulation,
-        _graph: &GraphCertificate,
-        _configured: usize,
-        _word: usize,
+        storage: &HybridDimensions,
+        coarse: &HybridPopulation,
+        graph: &GraphCertificate,
+        configured: usize,
+        word: usize,
     ) -> Result<ReportedCapacityBound, CapacityError> {
-        Err(CapacityError::Projection(BoundsError::Shape))
+        let capacity = Self::project(storage, graph, configured, word)?;
+        let population = HybridHeap::closed_population(storage, coarse, graph.ordinary_states)?;
+        let layout = HeapLayout::new(word, 16).map_err(BoundsError::from)?;
+        let map_buckets = layout
+            .state_map_with_buckets(population.states)
+            .map_err(BoundsError::from)?
+            .buckets;
+        Ok(ReportedCapacityBound {
+            capacity,
+            map_buckets,
+        })
     }
 
     pub(crate) fn from_non_quitting_dfa(dfa: &DFA) -> Result<Self, CapacityError> {
-        require_no_quit(dfa).map_err(CapacityError::Quit)?;
-        Self::from_dfa(dfa)
+        Self::derive_non_quitting(dfa).map(|bound| bound.capacity)
     }
 
     pub(crate) fn from_dfa(dfa: &DFA) -> Result<Self, CapacityError> {
-        // Establish the independent checked envelope before the engine's
-        // unchecked report or graph traversal. No observed report funds itself.
-        HybridHeap::from_dfa(dfa)?.ok_or(CapacityError::RecoveryUnavailable)?;
-        let storage = HybridDimensions::from_dfa(dfa)?;
-        let graph = certify(dfa, QUALIFICATION_BUDGET)?;
-        Self::project(
-            &storage,
-            &graph,
-            dfa.get_config().get_cache_capacity(),
-            size_of::<usize>(),
-        )
+        Self::derive(dfa).map(|bound| bound.capacity)
     }
 
     fn project(
