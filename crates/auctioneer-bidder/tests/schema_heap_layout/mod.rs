@@ -101,6 +101,12 @@ pub(crate) struct AllocationEnvelope {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct StateMapEnvelope {
+    pub allocation: AllocationEnvelope,
+    pub buckets: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct HeapLayout {
     word_bytes: usize,
     group_bytes: usize,
@@ -240,6 +246,15 @@ impl HeapLayout {
             retained_bytes,
             old_growth_bytes,
         })
+    }
+
+    // Tests-first receipt; no bucket fact is supplied before its owner joins.
+    pub(crate) fn state_map_with_buckets(
+        self,
+        _high_water: usize,
+    ) -> Result<StateMapEnvelope, LayoutError> {
+        let _: usize = self.word_bytes();
+        Err(LayoutError::Shape)
     }
 
     pub(crate) fn arc_slice(self, payload_bytes: usize) -> Result<usize, LayoutError> {
@@ -584,6 +599,7 @@ mod tests {
 
     #[test]
     fn state_map_envelopes_pin_bucket_boundaries_and_overlapping_old_tables() {
+        assert_state_map_bucket_receipts();
         for (layout, count, retained, old) in [
             (WORD64, 0, 0, 0),
             (WORD64, 1, 116, 0),
@@ -632,6 +648,47 @@ mod tests {
             })
         );
         assert_eq!(WORD32.state_map(0x0700_0000), Err(LayoutError::Arithmetic));
+    }
+
+    fn assert_state_map_bucket_receipts() {
+        for (layout, count, buckets, retained, old) in [
+            (WORD64, 1, 4, 116, 0),
+            (WORD64, 2, 4, 116, 0),
+            (WORD64, 3, 8, 216, 116),
+            (WORD64, 7, 16, 416, 216),
+            (WORD64, 14, 32, 816, 416),
+            (WORD64, 28, 64, 1616, 816),
+            (WORD64, 0, 0, 0, 0),
+            (WORD32, 1, 4, 68, 0),
+            (WORD32, 3, 8, 120, 68),
+            (WORD32, 7, 16, 224, 120),
+        ] {
+            assert_eq!(
+                layout.state_map_with_buckets(count),
+                Ok(super::StateMapEnvelope {
+                    allocation: AllocationEnvelope {
+                        retained_bytes: retained,
+                        old_growth_bytes: old,
+                    },
+                    buckets,
+                }),
+                "word={}, high-water={count}",
+                layout.word_bytes()
+            );
+        }
+        for layout in [WORD32, WORD64] {
+            for count in [usize::MAX, usize::MAX.checked_div(8).unwrap()] {
+                assert_eq!(layout.state_map(count), Err(LayoutError::Arithmetic));
+                assert_eq!(
+                    layout.state_map_with_buckets(count),
+                    Err(LayoutError::Arithmetic)
+                );
+            }
+        }
+        assert_eq!(
+            WORD32.state_map_with_buckets(0x0700_0000),
+            Err(LayoutError::Arithmetic)
+        );
     }
 
     #[test]

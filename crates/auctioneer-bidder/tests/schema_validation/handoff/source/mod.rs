@@ -842,14 +842,22 @@ mod tests {
             .map(|rows| {
                 rows.into_iter()
                     .map(|row| {
-                        (
+                        let dimensions = row
+                            .certificate
+                            .work_dimensions()
+                            .map_err(|error| format!("{error:?}"))?;
+                        if dimensions.nfa.states == 0 || dimensions.map_buckets == 0 {
+                            return Err("missing positive work dimensions".to_owned());
+                        }
+                        Ok((
                             row.identity.to_owned(),
                             row.pattern.to_owned(),
                             row.certificate.direction,
-                        )
+                        ))
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Result<Vec<_>, String>>()
             })
+            .and_then(|result| result)
             .map(|certificates| ProgramProjection {
                 certificates,
                 histories: bounded,

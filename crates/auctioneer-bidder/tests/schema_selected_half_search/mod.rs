@@ -15,7 +15,7 @@
 //! Complete non-quitting capacity/ID proofs exclude clears and fallback, not
 //! construction of the inactive cache, captures, one-pass scratch or prefilters.
 
-use crate::schema_cache_bounds::{BoundsError, forward_nfa, reverse_nfa};
+use crate::schema_cache_bounds::{BoundsError, NfaDimensions, forward_nfa, reverse_nfa};
 use crate::schema_heap_layout::HeapLayout;
 use crate::schema_hybrid_bounds::{HybridDirection, candidate_hybrid};
 use crate::schema_hybrid_capacity::ReportedCapacityProof;
@@ -43,6 +43,7 @@ pub(crate) enum HalfDirection {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum HalfSearchError {
+    MissingWorkDimensions,
     Configuration,
     MissingSearchBudget,
     InvalidSearchBudget,
@@ -91,7 +92,14 @@ impl CounterBound {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ProgramWorkDimensions {
+    pub nfa: NfaDimensions,
+    pub map_buckets: usize,
+}
+
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct HalfSearchCertificate {
+    work_dimensions: Option<ProgramWorkDimensions>,
     pub direction: HalfDirection,
     pub eager_bytes: usize,
     pub active_peak: usize,
@@ -102,6 +110,12 @@ pub(crate) struct HalfSearchCertificate {
 }
 
 impl HalfSearchCertificate {
+    pub(crate) fn work_dimensions(&self) -> Result<&ProgramWorkDimensions, HalfSearchError> {
+        self.work_dimensions
+            .as_ref()
+            .ok_or(HalfSearchError::MissingWorkDimensions)
+    }
+
     pub(crate) fn from_pattern(
         pattern: &str,
         max_input_bytes: usize,
@@ -170,6 +184,7 @@ impl HalfSearchCertificate {
             .and_then(|bytes| bytes.checked_add(inactive_fresh_peak))
             .ok_or_else(|| projection(ProjectionStage::Composition, BoundsError::Arithmetic))?;
         Ok(Self {
+            work_dimensions: None,
             direction,
             eager_bytes,
             active_peak,
@@ -489,6 +504,7 @@ mod tests {
 
     #[test]
     fn selected_half_search_counter_accepts_exact_finite_histories() {
+        assert_work_dimension_correspondence();
         for (bytes, calls) in [(0_usize, 1_usize), (255, 1), (0x0001_0000, 2)] {
             assert_eq!(
                 CounterBound::new(bytes, Some(calls), usize::MAX),
@@ -525,6 +541,46 @@ mod tests {
             HalfSearchCertificate::from_pattern("^a+$", 0x0001_0000, None),
             Err(HalfSearchError::MissingSearchBudget)
         );
+    }
+
+    fn assert_work_dimension_correspondence() {
+        use super::{
+            HalfDirection, HybridDirection, NfaDimensions, ReportedCapacityProof, candidate_hybrid,
+            forward_nfa, reverse_nfa,
+        };
+        for (pattern, direction) in [
+            ("^a+$", HalfDirection::CoreForward),
+            (r"\.[a-zA-Z]{2,3}$", HalfDirection::ReverseAnchored),
+        ] {
+            let certificate = HalfSearchCertificate::from_pattern(pattern, 17, Some(3)).unwrap();
+            assert_eq!(certificate.direction, direction);
+            let forward = forward_nfa(pattern).unwrap();
+            let reverse = reverse_nfa(pattern).unwrap();
+            let forward_shape = NfaDimensions::from_nfa(&forward).unwrap();
+            let reverse_shape = NfaDimensions::from_nfa(&reverse).unwrap();
+            assert_ne!(
+                forward_shape, reverse_shape,
+                "direction control must be asymmetric"
+            );
+            let (nfa, expected, hybrid_direction) = match direction {
+                HalfDirection::CoreForward => (forward, forward_shape, HybridDirection::Forward),
+                HalfDirection::ReverseAnchored => {
+                    (reverse, reverse_shape, HybridDirection::Reverse)
+                }
+            };
+            assert_eq!(
+                certificate.work_dimensions().map(|row| row.nfa),
+                Ok(expected)
+            );
+            let active = candidate_hybrid(&nfa, hybrid_direction).unwrap();
+            let bound = ReportedCapacityProof::derive_non_quitting(&active).unwrap();
+            assert!(bound.map_buckets >= 8);
+            assert_eq!(
+                certificate.work_dimensions().map(|row| row.map_buckets),
+                Ok(bound.map_buckets)
+            );
+            assert_eq!(certificate.capacity, bound.capacity);
+        }
     }
 
     #[test]

@@ -24,6 +24,12 @@ pub(crate) struct ReportedCapacityProof {
     pub configured: usize,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ReportedCapacityBound {
+    pub capacity: ReportedCapacityProof,
+    pub map_buckets: usize,
+}
+
 impl From<BoundsError> for CapacityError {
     fn from(error: BoundsError) -> Self {
         Self::Projection(error)
@@ -68,6 +74,21 @@ impl fmt::Display for ReportedCapacityProof {
 }
 
 impl ReportedCapacityProof {
+    // Tests-first additional owner DATA; existing capacity checks stay active.
+    pub(crate) fn derive_non_quitting(_dfa: &DFA) -> Result<ReportedCapacityBound, CapacityError> {
+        Err(CapacityError::Projection(BoundsError::Shape))
+    }
+
+    fn project_with_map(
+        _storage: &HybridDimensions,
+        _coarse: &crate::schema_hybrid_population::HybridPopulation,
+        _graph: &GraphCertificate,
+        _configured: usize,
+        _word: usize,
+    ) -> Result<ReportedCapacityBound, CapacityError> {
+        Err(CapacityError::Projection(BoundsError::Shape))
+    }
+
     pub(crate) fn from_non_quitting_dfa(dfa: &DFA) -> Result<Self, CapacityError> {
         require_no_quit(dfa).map_err(CapacityError::Quit)?;
         Self::from_dfa(dfa)
@@ -211,6 +232,7 @@ mod tests {
 
     #[test]
     fn reported_requirement_varies_each_independent_storage_owner() {
+        assert_bucket_populations_are_not_entry_counts();
         // Arithmetic inputs, not standalone completed graph certificates.
         for (reported, word, stride, branches, payload, required) in [
             (100_usize, 8, 4_usize, 1, 32, 264),
@@ -252,6 +274,41 @@ mod tests {
                 ReportedCapacityProof::project(&storage(), &graph(100, 4), configured, 8),
                 expected
             );
+        }
+    }
+
+    fn assert_bucket_populations_are_not_entry_counts() {
+        for word in [4_usize, 8] {
+            for (ordinary, coarse_states, buckets) in [
+                (3_usize, 20_usize, 8_usize),
+                (4, 20, 16),
+                (100, 6, 8),
+                (100, 8, 16),
+                (0, 20, 8),
+            ] {
+                let coarse = HybridPopulation {
+                    states: coarse_states,
+                    transition_entries: coarse_states.checked_mul(4).unwrap(),
+                    encoded_payload_envelope: 1024,
+                };
+                let result = ReportedCapacityProof::project_with_map(
+                    &storage(),
+                    &coarse,
+                    &graph(100, ordinary),
+                    1024,
+                    word,
+                );
+                assert_eq!(
+                    result,
+                    Ok(super::ReportedCapacityBound {
+                        capacity: ReportedCapacityProof {
+                            required: if word == 8 { 264 } else { 248 },
+                            configured: 1024,
+                        },
+                        map_buckets: buckets,
+                    })
+                );
+            }
         }
     }
 
@@ -321,6 +378,17 @@ mod tests {
                 })
             };
             assert_eq!(ReportedCapacityProof::from_dfa(&dfa), expected);
+            if configured == required {
+                let bound = ReportedCapacityProof::derive_non_quitting(&dfa);
+                assert_eq!(bound.as_ref().map(|row| row.map_buckets), Ok(8));
+                assert_eq!(
+                    bound.map(|row| row.capacity),
+                    Ok(ReportedCapacityProof {
+                        required,
+                        configured
+                    })
+                );
+            }
         }
     }
 

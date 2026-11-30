@@ -252,6 +252,23 @@ impl CoupledSearchBounds {
         check_boundary_inventory(recipe, input, &self.boundary_sites)
     }
 
+    // Projection-only API. Keep explicit RED stubs until hosted assertion RED.
+    pub(in crate::schema_validation) fn program_populations(
+        &self,
+    ) -> Result<Vec<(&str, u64, u64)>, CoupledRefusal> {
+        let _: usize = self.programs.len();
+        Err(CoupledRefusal::MissingPopulations)
+    }
+
+    pub(in crate::schema_validation) fn hostname_populations(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<(u64, u64), CoupledRefusal> {
+        let _: usize = self.boundary_sites.len();
+        let _: &Recipe = recipe;
+        Err(CoupledRefusal::MissingPopulations)
+    }
+
     // Retain zero-search programs and original qualified static names. The
     // owner has already checked cache-field binding and all source sites.
     pub(in crate::schema_validation) fn program_searches(
@@ -275,6 +292,7 @@ pub(in crate::schema_validation) enum CoupledRefusal {
     IterationBinding(Site),
     BoundaryCoverage,
     OwnSourceCoverage,
+    MissingPopulations,
     SourceRefusal {
         function: Option<String>,
         site: Site,
@@ -5061,6 +5079,11 @@ mod coupled_tests {
                             probes,
                         },
                     );
+                    assert_eq!(
+                        bounds.program_populations(),
+                        Ok(vec![(FIRST, factories, all_calls), (SECOND, factories, 0)])
+                    );
+                    assert_eq!(bounds.hostname_populations(&fixture.recipe), Ok((0, 0)));
                 }
                 let no_regex = factory_fixture(false);
                 let mut bounds = searches(
@@ -5083,6 +5106,8 @@ mod coupled_tests {
                 assert_function_boundaries(&bounds, &no_regex, LEAF, 1, (0, 1), (7, 14));
                 assert_eq!(bounds.check_boundary_coverage(&no_regex.recipe), Ok(()));
                 assert_eq!(bounds.check_own_source_populations(), Ok(()));
+                assert_eq!(bounds.program_populations(), Ok(vec![]));
+                assert_eq!(bounds.hostname_populations(&no_regex.recipe), Ok((0, 0)));
                 let own_source = bounds.own_source.as_mut().unwrap();
                 assert!(own_source.source_visits.constant > 0);
                 own_source.source_visits = SourceBoundCoeff {
@@ -6124,6 +6149,137 @@ mod coupled_tests {
                     ),
                     (56, 112)
                 );
+
+                let mut hostname = repeated_helper_fixture();
+                *function_mut(&mut hostname, "string_leaf").block = syn::parse_quote!({
+                    sentinel(subject, __cache)
+                        && crate::schema::staging::formats::hostname(subject)
+                        && crate::schema::staging::formats::hostname(subject)
+                        && crate::schema::staging::formats::uuid(subject)
+                });
+                *function_mut(&mut hostname, "other_leaf").block =
+                    syn::parse_quote!({ crate::schema::staging::formats::hostname(subject) });
+                rebuild(&mut hostname);
+                let mut hostname_sites = Vec::new();
+                let mut uuid_sites = Vec::new();
+                for (owner, count) in [(STRING_LEAF, 2), (OTHER, 1)] {
+                    let start = hostname_sites.len();
+                    operations::model::walk(
+                        &hostname.recipe.functions[&function(&hostname.recipe, owner)].body,
+                        &mut |op| {
+                            match &op.kind {
+                                Kind::Primitive {
+                                    lemma: Primitive::HostnameFormat,
+                                    callee,
+                                    ..
+                                } if callee == "crate::schema::staging::formats::hostname" => {
+                                    hostname_sites.push(op.site.clone());
+                                }
+                                Kind::Primitive {
+                                    lemma: Primitive::UuidFormat,
+                                    callee,
+                                    ..
+                                } if callee == "crate::schema::staging::formats::uuid" => {
+                                    uuid_sites.push(op.site.clone());
+                                }
+                                _ => {}
+                            }
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(hostname_sites.len().checked_sub(start).unwrap(), count);
+                }
+                assert_eq!(hostname_sites.len(), 3);
+                assert_eq!(uuid_sites.len(), 1);
+                assert_ne!(hostname_sites[0], hostname_sites[1]);
+                assert_ne!(hostname_sites[0].function, hostname_sites[2].function);
+                for (
+                    cap,
+                    factories,
+                    validations,
+                    twice,
+                    twice_total,
+                    once,
+                    once_total,
+                    each,
+                    total,
+                ) in [
+                    (7, 3, 2, 14, 28, 7, 14, 35, 70),
+                    (11, 3, 2, 22, 44, 11, 22, 55, 110),
+                    (7, 9, 2, 14, 28, 7, 14, 35, 70),
+                    (7, 3, 0, 14, 0, 7, 0, 35, 0),
+                    (7, 0, 2, 14, 28, 7, 14, 35, 70),
+                ] {
+                    let bounds = searches(
+                        &hostname,
+                        cap,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(bounds.check_boundary_coverage(&hostname.recipe), Ok(()));
+                    let rows = bounds
+                        .boundary_sites
+                        .iter()
+                        .filter(|row| {
+                            row.role
+                                == BoundaryRole::Direct(
+                                    Primitive::HostnameFormat,
+                                    "crate::schema::staging::formats::hostname".to_owned(),
+                                )
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(rows.len(), 3);
+                    for (site, (nodes, upper, invocations)) in hostname_sites.iter().zip([
+                        (2, twice, twice_total),
+                        (2, twice, twice_total),
+                        (1, once, once_total),
+                    ]) {
+                        let matching = rows
+                            .iter()
+                            .filter(|row| row.population.site == *site)
+                            .collect::<Vec<_>>();
+                        assert_eq!(matching.len(), 1);
+                        let row = &matching[0].population;
+                        assert_eq!(
+                            (
+                                row.per_validation.constant,
+                                row.per_validation.nodes,
+                                row.per_validation_upper,
+                                row.invocations_upper
+                            ),
+                            (0, nodes, upper, invocations)
+                        );
+                    }
+                    // The existing Deriver, not a second helper walk, owns repeats.
+                    let sentinel = function(&hostname.recipe, SENTINEL);
+                    let calls = bounds
+                        .input
+                        .input_partition
+                        .as_ref()
+                        .unwrap()
+                        .helper_calls
+                        .iter()
+                        .filter(|row| row.target == sentinel)
+                        .collect::<Vec<_>>();
+                    assert_eq!(calls.len(), 1);
+                    assert_eq!(
+                        (calls[0].per_attempt.constant, calls[0].per_attempt.nodes),
+                        (0, 2)
+                    );
+                    assert_eq!(
+                        bounds.program_populations(),
+                        Ok(vec![(FIRST, factories, 0), (SECOND, factories, 0)])
+                    );
+                    // UUID and ordinary lower-helper entries are not hostname calls.
+                    assert_eq!(
+                        bounds.hostname_populations(&hostname.recipe),
+                        Ok((each, total))
+                    );
+                }
             }
 
             fn assert_cross_program_overflow() {
@@ -6251,6 +6407,145 @@ mod coupled_tests {
                 input(&aggregate, 7, many).unwrap();
                 assert_eq!(searches(&aggregate, 7, many), Err(CoupledRefusal::Overflow));
                 assert_cross_program_overflow();
+
+                let mut hostname = repeated_helper_fixture();
+                *function_mut(&mut hostname, "string_leaf").block = syn::parse_quote!({
+                    crate::schema::staging::formats::hostname(subject)
+                        && crate::schema::staging::formats::hostname(subject)
+                });
+                *function_mut(&mut hostname, "other_leaf").block =
+                    syn::parse_quote!({ crate::schema::staging::formats::hostname(subject) });
+                rebuild(&mut hostname);
+                let mut hostname_sites = Vec::new();
+                for (owner, count) in [(STRING_LEAF, 2), (OTHER, 1)] {
+                    let start = hostname_sites.len();
+                    operations::model::walk(
+                        &hostname.recipe.functions[&function(&hostname.recipe, owner)].body,
+                        &mut |op| {
+                            if matches!(
+                                &op.kind,
+                                Kind::Primitive {
+                                    lemma: Primitive::HostnameFormat,
+                                    callee,
+                                    ..
+                                } if callee == "crate::schema::staging::formats::hostname"
+                            ) {
+                                hostname_sites.push(op.site.clone());
+                            }
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(hostname_sites.len().checked_sub(start).unwrap(), count);
+                }
+                assert_eq!(hostname_sites.len(), 3);
+                let direct_hostname = BoundaryRole::Direct(
+                    Primitive::HostnameFormat,
+                    "crate::schema::staging::formats::hostname".to_owned(),
+                );
+                for (validations, total) in [(0, 0), (1, 35)] {
+                    let population = CoupledPopulation {
+                        factories: 0,
+                        validations,
+                    };
+                    let positive = searches(&hostname, 7, population).unwrap();
+                    assert_eq!(positive.check_boundary_coverage(&hostname.recipe), Ok(()));
+                    assert_eq!(
+                        positive.hostname_populations(&hostname.recipe),
+                        Ok((35, total))
+                    );
+                    for role in [
+                        BoundaryRole::Direct(
+                            Primitive::ValueAccess,
+                            "crate::schema::staging::formats::hostname".to_owned(),
+                        ),
+                        BoundaryRole::Direct(
+                            Primitive::HostnameFormat,
+                            "crate::schema::staging::formats::uuid".to_owned(),
+                        ),
+                        BoundaryRole::Callback(
+                            Primitive::HostnameFormat,
+                            "crate::schema::staging::formats::hostname".to_owned(),
+                        ),
+                        BoundaryRole::Iteration(
+                            Primitive::HostnameFormat,
+                            "crate::schema::staging::formats::hostname".to_owned(),
+                        ),
+                    ] {
+                        let mut changed = searches(&hostname, 7, population).unwrap();
+                        assert_eq!(
+                            changed.hostname_populations(&hostname.recipe),
+                            Ok((35, total))
+                        );
+                        let row = changed
+                            .boundary_sites
+                            .iter_mut()
+                            .find(|row| {
+                                row.population.site == hostname_sites[0]
+                                    && row.role == direct_hostname
+                            })
+                            .unwrap();
+                        assert_eq!(row.population.per_validation_upper, 14);
+                        assert_eq!(row.role, direct_hostname);
+                        row.role = role;
+                        assert_eq!(
+                            changed.check_boundary_coverage(&hostname.recipe),
+                            Err(CoupledRefusal::BoundaryCoverage)
+                        );
+                        assert_eq!(
+                            changed.hostname_populations(&hostname.recipe),
+                            Err(CoupledRefusal::BoundaryCoverage)
+                        );
+                    }
+
+                    // Every lexical row and the input sum fit; only the hostname sum overflows.
+                    let cap = 0x3800_0000_0000_0000_u64;
+                    assert_eq!(cap.checked_mul(2), Some(0x7000_0000_0000_0000));
+                    assert_eq!(cap.checked_mul(5), None);
+                    input(&hostname, cap, population).unwrap();
+                    let overflow = searches(&hostname, cap, population).unwrap();
+                    assert_eq!(overflow.check_boundary_coverage(&hostname.recipe), Ok(()));
+                    for (site, each) in hostname_sites.iter().zip([
+                        0x7000_0000_0000_0000_u64,
+                        0x7000_0000_0000_0000,
+                        0x3800_0000_0000_0000,
+                    ]) {
+                        let rows = overflow
+                            .boundary_sites
+                            .iter()
+                            .filter(|row| {
+                                row.population.site == *site && row.role == direct_hostname
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(rows.len(), 1);
+                        assert_eq!(rows[0].population.per_validation_upper, each);
+                        assert_eq!(
+                            rows[0].population.invocations_upper,
+                            each.checked_mul(validations).unwrap()
+                        );
+                    }
+                    assert_eq!(
+                        overflow.hostname_populations(&hostname.recipe),
+                        Err(CoupledRefusal::Overflow)
+                    );
+                }
+
+                // Per-validation and individual V-scaled rows fit, but the total does not.
+                let validations = 0x0800_0000_0000_0000_u64;
+                assert_eq!(14_u64.checked_mul(validations), Some(0x7000_0000_0000_0000));
+                assert_eq!(7_u64.checked_mul(validations), Some(0x3800_0000_0000_0000));
+                assert_eq!(35_u64.checked_mul(validations), None);
+                let population = CoupledPopulation {
+                    factories: 0,
+                    validations,
+                };
+                input(&hostname, 7, population).unwrap();
+                let overflow = searches(&hostname, 7, population).unwrap();
+                assert_eq!(overflow.check_boundary_coverage(&hostname.recipe), Ok(()));
+                assert_eq!(
+                    overflow.hostname_populations(&hostname.recipe),
+                    Err(CoupledRefusal::Overflow)
+                );
             }
         }
 
