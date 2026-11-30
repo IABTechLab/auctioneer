@@ -136,19 +136,34 @@ pub(in crate::schema_validation) struct CoupledFactoryBounds {
     required: BTreeSet<CoupledDuty>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
-struct SearchSiteBound {
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SitePopulationBound {
     site: Site,
     per_validation: SourceBoundCoeff,
     per_validation_upper: u64,
     invocations_upper: u64,
 }
 
+// Erased wrappers can share a source Site. These Recipe-local operation roles
+// distinguish them; they do not grant a dependency premise or numeric cost.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum BoundaryRole {
+    Direct(Primitive, String),
+    Callback(Primitive, String),
+    Iteration(Primitive, String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct BoundarySiteBound {
+    role: BoundaryRole,
+    population: SitePopulationBound,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 struct ProgramSearchBound {
     program: String,
     field: String,
-    sites: Vec<SearchSiteBound>,
+    sites: Vec<SitePopulationBound>,
     per_validation_upper: u64,
     invocations_upper: u64,
 }
@@ -158,11 +173,21 @@ struct ProgramSearchBound {
 pub(in crate::schema_validation) struct CoupledSearchBounds {
     input: CoupledFactoryBounds,
     programs: Vec<ProgramSearchBound>,
+    boundary_sites: Vec<BoundarySiteBound>,
     per_validation_upper: u64,
     invocations_upper: u64,
 }
 
 impl CoupledSearchBounds {
+    pub(super) fn check_boundary_coverage(&self, recipe: &Recipe) -> Result<(), CoupledRefusal> {
+        let input = self
+            .input
+            .input_partition
+            .as_ref()
+            .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        check_boundary_inventory(recipe, input, &self.boundary_sites)
+    }
+
     // Retain zero-search programs and original qualified static names. The
     // owner has already checked cache-field binding and all source sites.
     pub(in crate::schema_validation) fn program_searches(
@@ -184,6 +209,7 @@ pub(in crate::schema_validation) enum CoupledRefusal {
     LocalBinding(Site),
     CallBinding(Site),
     IterationBinding(Site),
+    BoundaryCoverage,
     SourceRefusal {
         function: Option<String>,
         site: Site,
@@ -376,7 +402,7 @@ fn search_projection(
             .per_validation_upper
             .checked_add(per_validation_upper)
             .ok_or(CoupledRefusal::Overflow)?;
-        row.sites.push(SearchSiteBound {
+        row.sites.push(SitePopulationBound {
             site: search.site,
             per_validation: coefficient,
             per_validation_upper,
@@ -400,9 +426,20 @@ fn search_projection(
     Ok(CoupledSearchBounds {
         input,
         programs,
+        boundary_sites: Vec::new(),
         per_validation_upper,
         invocations_upper,
     })
+}
+
+// Structural coverage is not dependency pricing or proof authority. Actual
+// callers must keep the original Recipe and source-window closing checks.
+fn check_boundary_inventory(
+    _recipe: &Recipe,
+    _input: &SourceBounds,
+    _sites: &[BoundarySiteBound],
+) -> Result<(), CoupledRefusal> {
+    Err(CoupledRefusal::BoundaryCoverage)
 }
 
 fn coupled_input_refusal(recipe: &Recipe, refusal: Refusal, root: usize) -> CoupledRefusal {
@@ -4456,15 +4493,17 @@ mod coupled_tests {
 
         mod search_tests {
             use super::super::super::{
-                CoupledSearchBounds, ProgramSearchBound, coupled_search_bounds,
+                BoundaryRole, CoupledSearchBounds, ProgramSearchBound, check_boundary_inventory,
+                coupled_search_bounds,
             };
             use super::{
-                CoupledPopulation, CoupledRefusal, Fixture, MARKER, OWNER, Recipe, STRING_LEAF,
-                factory_fixture, function, input, operations, protocol_fixture, protocol_search,
+                CoupledPopulation, CoupledRefusal, ENTRY, Fixture, LEAF, MARKER, OWNER,
+                PUBLIC_VALIDATION, RESET, Recipe, SENTINEL, STRING_LEAF, factory_fixture, function,
+                input, operations, protocol_fixture, protocol_search,
             };
             use crate::schema_validation::operations::{
                 Primitive,
-                model::{Kind, Site},
+                model::{Kind, Op, Site},
             };
             use serde_json::json;
 
@@ -4672,7 +4711,370 @@ mod coupled_tests {
                     (0, 0)
                 );
                 assert_eq!(bounds.input.required, super::super::duties());
+                assert_eq!(bounds.boundary_sites.len(), 4);
+                assert_function_boundaries(&bounds, &no_regex, ENTRY, 3, (1, 0), (1, 2));
+                assert_function_boundaries(&bounds, &no_regex, LEAF, 1, (0, 1), (7, 14));
+                assert_eq!(bounds.check_boundary_coverage(&no_regex.recipe), Ok(()));
                 assert_constant_searches();
+                assert_next_populations();
+            }
+
+            fn assert_next_populations() {
+                let fixture = protocol_fixture(true);
+                let entry = function(&fixture.recipe, ENTRY);
+                let mut sites = Vec::new();
+                operations::model::walk(&fixture.recipe.functions[&entry].body, &mut |op| {
+                    if matches!(&op.kind, Kind::Iterate { callee, none_on_exhaustion: true, .. } if callee == "Iterator::next/for") {
+                        sites.push(op.site.clone());
+                    }
+                    Ok(())
+                }).unwrap();
+                assert_eq!(sites.len(), 1);
+                for (cap, validations, each, total) in
+                    [(7, 0, 8, 0), (7, 2, 8, 16), (11, 2, 12, 24)]
+                {
+                    let bounds = searches(
+                        &fixture,
+                        cap,
+                        CoupledPopulation {
+                            factories: 3,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let rows = bounds
+                        .boundary_sites
+                        .iter()
+                        .filter(|row| {
+                            row.population.site == sites[0]
+                                && row.role
+                                    == BoundaryRole::Iteration(
+                                        Primitive::IteratorProtocol,
+                                        "Iterator::next/for".to_owned(),
+                                    )
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(rows.len(), 1);
+                    let row = &rows[0].population;
+                    // At most J successful advances plus the terminating None;
+                    // a source break can only shorten this bound.
+                    assert_eq!(
+                        (
+                            row.per_validation.constant,
+                            row.per_validation.nodes,
+                            row.per_validation_upper,
+                            row.invocations_upper
+                        ),
+                        (1, 1, each, total)
+                    );
+                    assert_eq!(bounds.check_boundary_coverage(&fixture.recipe), Ok(()));
+                }
+            }
+
+            fn assert_function_boundaries(
+                bounds: &CoupledSearchBounds,
+                fixture: &Fixture,
+                owner: &str,
+                count: usize,
+                coefficient: (u64, u64),
+                maxima: (u64, u64),
+            ) {
+                let id = function(&fixture.recipe, owner);
+                let mut expected = Vec::new();
+                operations::model::walk(&fixture.recipe.functions[&id].body, &mut |op| {
+                    if let Some(role) = expected_boundary_role(op) {
+                        expected.push((op.site.clone(), role));
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(
+                    expected.len(),
+                    count,
+                    "independent source boundary census: {owner}"
+                );
+                let actual = bounds
+                    .boundary_sites
+                    .iter()
+                    .filter(|row| row.population.site.function == id)
+                    .collect::<Vec<_>>();
+                assert_eq!(actual.len(), count, "complete occurrence census: {owner}");
+                for (site, role) in expected {
+                    let rows = actual
+                        .iter()
+                        .filter(|row| row.population.site == site && row.role == role)
+                        .collect::<Vec<_>>();
+                    assert_eq!(rows.len(), 1, "one row per lexical boundary");
+                    let row = &rows[0].population;
+                    assert_eq!(
+                        (row.per_validation.constant, row.per_validation.nodes),
+                        coefficient
+                    );
+                    assert_eq!((row.per_validation_upper, row.invocations_upper), maxima);
+                }
+            }
+
+            fn expected_boundary_role(op: &Op) -> Option<BoundaryRole> {
+                match &op.kind {
+                    Kind::Primitive { lemma, callee, .. } => {
+                        Some(BoundaryRole::Direct(*lemma, callee.clone()))
+                    }
+                    Kind::Callback {
+                        protocol, callee, ..
+                    } => Some(BoundaryRole::Callback(*protocol, callee.clone())),
+                    Kind::Iterate {
+                        protocol, callee, ..
+                    } => Some(BoundaryRole::Iteration(*protocol, callee.clone())),
+                    _ => None,
+                }
+            }
+
+            fn assert_boundary_refusals(bounds: &CoupledSearchBounds, fixture: &Fixture) {
+                let input = bounds.input.input_partition.as_ref().unwrap();
+                let rows = &bounds.boundary_sites;
+                assert_eq!(bounds.check_boundary_coverage(&fixture.recipe), Ok(()));
+                assert!(!rows.is_empty());
+                assert!(!input.helper_calls.is_empty());
+                let mut missing = rows.clone();
+                missing.pop();
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, input, &missing),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                let mut duplicate = rows.clone();
+                duplicate.push(rows[0].clone());
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, input, &duplicate),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                let mut extra = rows.clone();
+                let mut foreign = rows[0].clone();
+                foreign.population.site = bounds.input.factory.programs[0].constructor.clone();
+                extra.push(foreign);
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, input, &extra),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                let mut wrong_owner = rows.clone();
+                wrong_owner[0].population.site.function = bounds.input.factory.root;
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, input, &wrong_owner),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                for whole in [false, true] {
+                    let mut incorrect = rows.clone();
+                    if whole {
+                        incorrect[0].population.invocations_upper += 1;
+                    } else {
+                        incorrect[0].population.per_validation_upper += 1;
+                    }
+                    assert_eq!(
+                        check_boundary_inventory(&fixture.recipe, input, &incorrect),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+                let mut overflow = rows.clone();
+                overflow[0].population.per_validation.constant = u64::MAX;
+                overflow[0].population.per_validation.nodes = 1;
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, input, &overflow),
+                    Err(CoupledRefusal::Overflow)
+                );
+                let mut missing_call = input.clone();
+                let mut wrong_role = rows.clone();
+                wrong_role[0].role = BoundaryRole::Direct(
+                    Primitive::StringAccess,
+                    "fake_missing_boundary".to_owned(),
+                );
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, input, &wrong_role),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                missing_call.helper_calls.pop();
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, &missing_call, rows),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                let mut duplicate_call = input.clone();
+                duplicate_call
+                    .helper_calls
+                    .push(input.helper_calls[0].clone());
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, &duplicate_call, rows),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                let mut wrong_call = input.clone();
+                wrong_call.helper_calls[0].target = bounds.input.factory.root;
+                assert_eq!(
+                    check_boundary_inventory(&fixture.recipe, &wrong_call, rows),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                // Mutant DATA only: two distinct definitions with the same
+                // site/role must refuse, not be treated as repeated execution.
+                let mut ambiguous = fixture.recipe.clone();
+                let entry = function(&ambiguous, ENTRY);
+                let mut duplicates = Vec::new();
+                operations::model::walk(&ambiguous.functions[&entry].body, &mut |op| {
+                    if matches!(&op.kind, Kind::Primitive { callee, .. } if callee == "Map::values")
+                    {
+                        duplicates.push(op.clone());
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(duplicates.len(), 1);
+                let Kind::Scope { steps, .. } =
+                    &mut ambiguous.functions.get_mut(&entry).unwrap().body.kind
+                else {
+                    panic!("entry scope");
+                };
+                steps.insert(0, duplicates.pop().unwrap());
+                assert_eq!(
+                    check_boundary_inventory(&ambiguous, input, rows),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+            }
+
+            fn assert_boundary_populations() {
+                for (cap, factories, validations, twice, all_twice, once, all_once) in [
+                    (7, 3, 2, 14, 28, 7, 14),
+                    (11, 3, 2, 22, 44, 11, 22),
+                    (7, 9, 2, 14, 28, 7, 14),
+                    (7, 3, 0, 14, 0, 7, 0),
+                ] {
+                    let fixture = repeated_helper_fixture();
+                    let population = CoupledPopulation {
+                        factories,
+                        validations,
+                    };
+                    let bounds = searches(&fixture, cap, population).unwrap();
+                    assert_eq!(bounds.boundary_sites.len(), 15);
+                    assert_function_boundaries(
+                        &bounds,
+                        &fixture,
+                        ENTRY,
+                        2,
+                        (1, 0),
+                        (1, validations),
+                    );
+                    assert_function_boundaries(
+                        &bounds,
+                        &fixture,
+                        STRING_LEAF,
+                        6,
+                        (0, 2),
+                        (twice, all_twice),
+                    );
+                    assert_function_boundaries(
+                        &bounds,
+                        &fixture,
+                        OTHER,
+                        6,
+                        (0, 1),
+                        (once, all_once),
+                    );
+                    assert_function_boundaries(
+                        &bounds,
+                        &fixture,
+                        SENTINEL,
+                        1,
+                        (0, 2),
+                        (twice, all_twice),
+                    );
+                    assert_function_boundaries(&bounds, &fixture, RESET, 0, (0, 0), (0, 0));
+                    assert_function_boundaries(
+                        &bounds,
+                        &fixture,
+                        PUBLIC_VALIDATION,
+                        0,
+                        (0, 0),
+                        (0, 0),
+                    );
+                    assert_boundary_refusals(&bounds, &fixture);
+                }
+            }
+
+            pub(super) fn assert_shared_site_boundary_roles(fixture: &Fixture) {
+                let entry = function(&fixture.recipe, ENTRY);
+                let mut paired = Vec::new();
+                operations::model::walk(&fixture.recipe.functions[&entry].body, &mut |op| {
+                    if let Kind::Primitive { lemma: Primitive::StringAccess, callee, arguments, .. } = &op.kind
+                        && callee == "str::pattern_decision"
+                    {
+                        let [operand] = arguments.as_slice() else { panic!("one string selector operand"); };
+                        assert!(matches!(&operand.kind, Kind::Primitive { lemma: Primitive::StringAccess, callee, .. } if callee == "String::as_str"));
+                        assert_eq!(op.site, operand.site);
+                        paired.push(op.site.clone());
+                    }
+                    Ok(())
+                }).unwrap();
+                assert_eq!(paired.len(), 1);
+                let site = &paired[0];
+                for (validations, total) in [(0, 0), (1, 11)] {
+                    let bounds = searches(
+                        fixture,
+                        11,
+                        CoupledPopulation {
+                            factories: 3,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(bounds.check_boundary_coverage(&fixture.recipe), Ok(()));
+                    let indices = bounds
+                        .boundary_sites
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row)| row.population.site == *site)
+                        .map(|(index, _)| index)
+                        .collect::<Vec<_>>();
+                    assert_eq!(indices.len(), 2);
+                    let mut roles = bounds
+                        .boundary_sites
+                        .iter()
+                        .filter(|row| row.population.site == *site)
+                        .map(|row| row.role.clone())
+                        .collect::<Vec<_>>();
+                    roles.sort();
+                    assert_eq!(
+                        roles,
+                        vec![
+                            BoundaryRole::Direct(
+                                Primitive::StringAccess,
+                                "String::as_str".to_owned()
+                            ),
+                            BoundaryRole::Direct(
+                                Primitive::StringAccess,
+                                "str::pattern_decision".to_owned()
+                            )
+                        ]
+                    );
+                    for index in indices {
+                        let row = &bounds.boundary_sites[index].population;
+                        assert_eq!(
+                            (
+                                row.per_validation.constant,
+                                row.per_validation.nodes,
+                                row.per_validation_upper,
+                                row.invocations_upper
+                            ),
+                            (0, 1, 11, total)
+                        );
+                        let input = bounds.input.input_partition.as_ref().unwrap();
+                        let mut missing = bounds.boundary_sites.clone();
+                        missing.remove(index);
+                        assert_eq!(
+                            check_boundary_inventory(&fixture.recipe, input, &missing),
+                            Err(CoupledRefusal::BoundaryCoverage)
+                        );
+                        let mut duplicate = bounds.boundary_sites.clone();
+                        duplicate.push(bounds.boundary_sites[index].clone());
+                        assert_eq!(
+                            check_boundary_inventory(&fixture.recipe, input, &duplicate),
+                            Err(CoupledRefusal::BoundaryCoverage)
+                        );
+                    }
+                }
             }
 
             fn items(fixture: &mut Fixture) -> &mut Vec<syn::Item> {
@@ -4828,6 +5230,7 @@ mod coupled_tests {
 
             #[test]
             fn repeated_helpers_and_distinct_sites_preserve_search_multiplicity() {
+                assert_boundary_populations();
                 let population = CoupledPopulation {
                     factories: 3,
                     validations: 2,
@@ -5504,6 +5907,7 @@ mod coupled_tests {
                     );
                 }
             }
+            search_tests::assert_shared_site_boundary_roles(&fixture);
         }
 
         fn assert_input_source_mutants(fixture: &Fixture, population: CoupledPopulation) {
