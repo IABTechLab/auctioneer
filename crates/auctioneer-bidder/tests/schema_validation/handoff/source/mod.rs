@@ -814,35 +814,37 @@ mod tests {
     }
 
     fn certificate_projection(
+        inputs: &SourceInputs<'_>,
         seed: &CapturedSeed,
         view: ValidationView<'_>,
-    ) -> Result<Vec<(String, String, HalfDirection)>, programs::Refusal> {
-        // Finite-history DATA only, not source-derived production caps.
-        let histories = view
-            .programs()
-            .enumerate()
-            .map(|(index, (identity, pattern, _))| programs::History {
-                identity,
-                pattern,
-                input_bytes: if identity == view.runtime_hostname().0 {
-                    255
-                } else {
-                    65_536
-                },
-                calls: index.checked_add(1),
-            })
-            .collect::<Vec<_>>();
-        programs::bind_current(seed, view, &histories).map(|rows| {
-            rows.into_iter()
-                .map(|row| {
-                    (
-                        row.identity.to_owned(),
-                        row.pattern.to_owned(),
-                        row.certificate.direction,
-                    )
+    ) -> Result<Vec<(String, String, HalfDirection)>, String> {
+        let bounded = work::source_search_histories(inputs, seed, view)
+            .map_err(|error| format!("{error:?}"))?;
+        let histories = bounded
+            .iter()
+            .map(|row| {
+                Ok(programs::History {
+                    identity: &row.identity,
+                    pattern: &row.pattern,
+                    input_bytes: usize::try_from(row.input_bytes)
+                        .map_err(|_| "history byte width")?,
+                    calls: Some(usize::try_from(row.calls).map_err(|_| "history call width")?),
                 })
-                .collect()
-        })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        programs::bind_current(seed, view, &histories)
+            .map_err(|error| format!("{error:?}"))
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| {
+                        (
+                            row.identity.to_owned(),
+                            row.pattern.to_owned(),
+                            row.certificate.direction,
+                        )
+                    })
+                    .collect()
+            })
     }
 
     #[test]
@@ -863,7 +865,7 @@ mod tests {
                     work::join_caller_sources(inputs, seed, view, 1),
                     work::join_caller_sources(inputs, seed, view, 0),
                 ]);
-                program_certificates = Some(certificate_projection(seed, view));
+                program_certificates = Some(certificate_projection(inputs, seed, view));
                 let manifest: Value = serde_json::from_slice(&seed.manifest_bytes).unwrap();
                 let lock_witness = manifest["identity"]["inputs"]
                     .as_array()

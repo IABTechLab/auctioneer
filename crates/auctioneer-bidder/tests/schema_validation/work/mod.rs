@@ -24,6 +24,7 @@
 mod caller;
 mod context;
 mod entropy;
+mod histories;
 pub(super) mod partition;
 mod prefix;
 use super::operations::{self, Primitive, model::Recipe};
@@ -37,6 +38,7 @@ pub(super) use caller::tests::{assert_consumed_projection, consumed_source_setup
 pub(super) use caller::{
     CallerUnit as CallerSourceUnit, join_consumed_sources as join_caller_sources,
 };
+pub(super) use histories::source_search_histories;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;
