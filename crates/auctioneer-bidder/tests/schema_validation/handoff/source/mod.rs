@@ -964,7 +964,25 @@ mod tests {
         let work::SourceHistories {
             searches: histories,
             declarations,
+            profiles,
         } = histories;
+        assert_eq!(profiles.len(), declarations.len());
+        for (profile, declaration) in profiles.iter().zip(&declarations) {
+            assert_eq!(profile.owner, declaration.owner);
+            assert_eq!(profile.marker, declaration.marker);
+            eprintln!(
+                "schema-helper-declaration/{}/{}: {} validation sites",
+                profile.owner,
+                profile.marker,
+                profile.sites.len()
+            );
+            for site in &profile.sites {
+                eprintln!(
+                    "schema-helper-site/{}/{}: {site:?}",
+                    profile.owner, profile.marker
+                );
+            }
+        }
         assert!(!expected_declarations.is_empty());
         let actual_declarations = declarations
             .iter()

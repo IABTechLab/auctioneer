@@ -42,6 +42,14 @@ pub(in crate::schema_validation) struct DeclarationHistory {
 pub(in crate::schema_validation) struct SourceHistories {
     pub(in crate::schema_validation) searches: Vec<SearchHistory>,
     pub(in crate::schema_validation) declarations: Vec<DeclarationHistory>,
+    pub(in crate::schema_validation) profiles: Vec<DeclarationProfiles>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct DeclarationProfiles {
+    pub(in crate::schema_validation) owner: String,
+    pub(in crate::schema_validation) marker: String,
+    pub(in crate::schema_validation) sites: Vec<partition::BoundaryProfile>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,21 +209,30 @@ pub(in crate::schema_validation) fn source_search_histories(
                     .check_own_source_populations()
                     .map_err(|_| Refusal::Source)?;
                 let populations = bounds.program_populations().map_err(|_| Refusal::Source)?;
-                bind_populations(
+                let declaration = bind_populations(
                     view.graph(),
                     body.owner,
                     body.marker,
                     populations.into_iter(),
                     schedule.limits.serialized_bytes,
                     hostname,
-                )
+                )?;
+                let profiles = DeclarationProfiles {
+                    owner: body.owner.to_owned(),
+                    marker: body.marker.to_owned(),
+                    sites: bounds
+                        .validation_boundary_profiles(classified.recipe())
+                        .map_err(|_| Refusal::Source)?,
+                };
+                Ok((declaration, profiles))
             })())
         })
         .map_err(|_| Refusal::Source)?;
         let mut rows = Vec::new();
         let mut declarations = Vec::new();
+        let mut profiles = Vec::new();
         for analysis in bodies.analyses() {
-            let declaration = analysis.as_ref().map_err(|error| *error)?;
+            let (declaration, declaration_profiles) = analysis.as_ref().map_err(|error| *error)?;
             rows.extend(
                 declaration
                     .programs
@@ -223,6 +240,7 @@ pub(in crate::schema_validation) fn source_search_histories(
                     .map(|program| program.history.clone()),
             );
             declarations.push(declaration.clone());
+            profiles.push(declaration_profiles.clone());
         }
         let (identity, pattern) = view.runtime_hostname();
         let (input_bytes, calls) = hostname_history(context.formats, pattern)?;
@@ -253,6 +271,7 @@ pub(in crate::schema_validation) fn source_search_histories(
         Ok(SourceHistories {
             searches: ordered,
             declarations,
+            profiles,
         })
     })();
     let closing_seed = handoff::check_seed(seed, view);

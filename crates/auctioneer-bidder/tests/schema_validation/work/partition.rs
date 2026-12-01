@@ -161,6 +161,19 @@ struct BoundarySiteBound {
     population: SitePopulationBound,
 }
 
+// Original Recipe metadata only, not a dependency cost or source authority.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct BoundaryProfile {
+    source_function: String,
+    site: Site,
+    role: BoundaryRole,
+    receiver: Option<Binding>,
+    arguments: Vec<(Binding, Option<Atom>)>,
+    parameters: Vec<Binding>,
+    result: Binding,
+    string_patterns: Vec<(Pattern, bool)>,
+}
+
 // Only our executable-node, decision and scalar-test contributions. These do
 // not price opaque bodies or make any other WorkLedger component zero.
 #[derive(Debug, Eq, PartialEq)]
@@ -250,6 +263,14 @@ impl CoupledSearchBounds {
             return Err(CoupledRefusal::BoundaryCoverage);
         }
         check_boundary_inventory(recipe, input, &self.boundary_sites)
+    }
+
+    pub(in crate::schema_validation) fn validation_boundary_profiles(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
+        self.check_boundary_coverage(recipe)?;
+        Err(CoupledRefusal::BoundaryCoverage)
     }
 
     // Preserve factory order and the independently bounded F and V populations.
@@ -4911,6 +4932,7 @@ mod coupled_tests {
                 model::{Kind, Op, Site},
             };
             use serde_json::json;
+            use std::collections::BTreeSet;
 
             const FIRST: &str = "__coupled_impl::PATTERN_0_REGEX";
             const SECOND: &str = "__coupled_impl::PATTERN_1_REGEX";
@@ -6090,8 +6112,115 @@ mod coupled_tests {
                 fixture
             }
 
+            fn assert_boundary_profiles() {
+                use crate::schema_validation::operations::model::{Atom, Pattern, Ty};
+
+                for validations in [2, 0] {
+                    let mut sample = super::super::fixture(false);
+                    *function_mut(&mut sample, "leaf").block = syn::parse_quote!({
+                        match instance {
+                            serde_json::Value::Number(n) => {
+                                jsonschema::__private::numeric::ge(n, 1u64)
+                            }
+                            serde_json::Value::Object(obj) => obj.contains_key("fake_\u{e9}"),
+                            serde_json::Value::String(subject) => match subject.as_str() {
+                                "fake_one" | "fake_two" => subject.starts_with("fake_"),
+                                _ => true,
+                            },
+                            _ => false,
+                        }
+                    });
+                    rebuild(&mut sample);
+                    let mut bounds = searches(
+                        &sample,
+                        7,
+                        CoupledPopulation {
+                            factories: 3,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let profiles = bounds.validation_boundary_profiles(&sample.recipe);
+                    assert_eq!(profiles.as_ref().map(|_| ()), Ok(()));
+                    let profiles = profiles.unwrap();
+                    assert_eq!(profiles.len(), bounds.boundary_sites.len());
+                    assert_eq!(
+                        profiles
+                            .iter()
+                            .map(|row| (
+                                row.site.function,
+                                row.site.lexical.clone(),
+                                row.role.clone()
+                            ))
+                            .collect::<BTreeSet<_>>()
+                            .len(),
+                        profiles.len()
+                    );
+                    let numeric = profiles
+                        .iter()
+                        .filter(|row| {
+                            matches!(&row.role, BoundaryRole::Direct(Primitive::Numeric, _))
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(numeric.len(), 1);
+                    let numeric = numeric[0];
+                    assert_eq!(numeric.source_function, "__coupled_impl::leaf");
+                    assert_eq!(numeric.receiver, None);
+                    assert_eq!(numeric.arguments.len(), 2);
+                    assert_eq!(numeric.arguments[0].0.ty, Ty::Number);
+                    assert!(numeric.arguments[0].0.borrowed);
+                    assert_eq!(numeric.arguments[0].1, None);
+                    assert_eq!(numeric.arguments[1].0.ty, Ty::Scalar);
+                    assert_eq!(
+                        numeric.arguments[1].1,
+                        Some(Atom::Scalar("1u64".to_owned()))
+                    );
+                    assert_eq!(numeric.result.ty, Ty::Bool);
+                    assert!(numeric.parameters.is_empty());
+                    assert!(numeric.string_patterns.is_empty());
+                    let contains = profiles
+                        .iter()
+                        .filter(|row| matches!(&row.role, BoundaryRole::Direct(Primitive::MapAccess, name) if name == "Map::contains_key"))
+                        .collect::<Vec<_>>();
+                    assert_eq!(contains.len(), 1);
+                    assert_eq!(contains[0].receiver.as_ref().unwrap().ty, Ty::Map);
+                    assert_eq!(
+                        contains[0].arguments[1].1,
+                        Some(Atom::String("fake_\u{e9}".to_owned()))
+                    );
+                    let decision = profiles
+                        .iter()
+                        .filter(|row| matches!(&row.role, BoundaryRole::Direct(Primitive::StringAccess, name) if name == "str::pattern_decision"))
+                        .collect::<Vec<_>>();
+                    assert_eq!(decision.len(), 1);
+                    assert_eq!(
+                        decision[0].string_patterns,
+                        vec![
+                            (
+                                Pattern::Or(vec![
+                                    Pattern::Literal("\"fake_one\"".to_owned()),
+                                    Pattern::Literal("\"fake_two\"".to_owned()),
+                                ]),
+                                false
+                            ),
+                            (Pattern::Wild, false),
+                        ]
+                    );
+                    assert!(profiles.iter().any(|row| matches!(
+                        &row.role,
+                        BoundaryRole::Iteration(Primitive::IteratorProtocol, _)
+                    ) && row.parameters.len() == 1));
+                    bounds.boundary_sites.pop().unwrap();
+                    assert_eq!(
+                        bounds.validation_boundary_profiles(&sample.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+            }
+
             #[test]
             fn repeated_helpers_and_distinct_sites_preserve_search_multiplicity() {
+                assert_boundary_profiles();
                 assert_boundary_populations();
                 let population = CoupledPopulation {
                     factories: 3,
