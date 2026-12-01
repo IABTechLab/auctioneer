@@ -172,6 +172,9 @@ pub(in crate::schema_validation) struct BoundaryProfile {
     parameters: Vec<Binding>,
     result: Binding,
     string_patterns: Vec<(Pattern, bool)>,
+    // Lexical free-place uses, not compiler capture fields, modes or layouts.
+    // Repeated uses retain their distinct source sites. None is not an empty closure.
+    callback_uses: Option<Vec<(Site, Binding)>>,
 }
 
 // Only our executable-node, decision and scalar-test contributions. These do
@@ -725,6 +728,7 @@ fn boundary_inventory(
                     parameters,
                     result: op.value.clone(),
                     string_patterns: Vec::new(),
+                    callback_uses: None,
                 });
             }
             Ok(())
@@ -6312,8 +6316,259 @@ mod coupled_tests {
                 }
             }
 
+            fn assert_profile_uses(
+                fixture: &Fixture,
+                validations: u64,
+                owner: &str,
+                callee: &str,
+                expected: &[&[&str]],
+            ) {
+                use crate::schema_validation::operations::model::Atom;
+
+                let bounds = searches(
+                    fixture,
+                    7,
+                    CoupledPopulation {
+                        factories: 3,
+                        validations,
+                    },
+                )
+                .unwrap();
+                let profiles = bounds
+                    .validation_boundary_profiles(&fixture.recipe)
+                    .unwrap();
+                for profile in &profiles {
+                    if matches!(&profile.role, BoundaryRole::Direct(_, _))
+                        || matches!(&profile.role, BoundaryRole::Iteration(_, name) if name == "Iterator::next/for")
+                    {
+                        assert_eq!(profile.callback_uses, None);
+                    }
+                }
+                let rows = profiles
+                    .iter()
+                    .filter(|profile| {
+                        profile.source_function == owner
+                            && match &profile.role {
+                                BoundaryRole::Callback(_, name)
+                                | BoundaryRole::Iteration(_, name) => name == callee,
+                                BoundaryRole::Direct(_, _) => false,
+                            }
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(rows.len(), expected.len(), "original callback population");
+                let source = &fixture.recipe.functions[&function(&fixture.recipe, owner)];
+                let mut places = Vec::new();
+                operations::model::walk(&source.body, &mut |op| {
+                    if matches!(&op.kind, Kind::Value(Atom::Place)) {
+                        places.push((op.site.clone(), op.value.clone()));
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                for (profile, expected) in rows.into_iter().zip(expected) {
+                    assert!(
+                        profile.callback_uses.is_some(),
+                        "missing callback source-use census"
+                    );
+                    let uses = profile.callback_uses.as_ref().unwrap();
+                    let mut names = uses
+                        .iter()
+                        .map(|(_, binding)| binding.place.as_str())
+                        .collect::<Vec<_>>();
+                    names.sort_unstable();
+                    let mut expected = expected.to_vec();
+                    expected.sort_unstable();
+                    assert_eq!(names, expected);
+                    let mut scope = profile.site.lexical.clone();
+                    scope.push(1);
+                    let mut unique = BTreeSet::new();
+                    for (site, binding) in uses {
+                        assert_eq!(site.function, profile.site.function);
+                        assert!(site.lexical.starts_with(&scope));
+                        assert!(unique.insert((site.function, site.lexical.clone())));
+                        assert!(
+                            places.contains(&(site.clone(), binding.clone())),
+                            "original place-use anchor must survive"
+                        );
+                        assert!(binding.declaration.as_ref().is_none_or(|declaration| {
+                            declaration.function != profile.site.function
+                                || !declaration.lexical.starts_with(&scope)
+                        }));
+                    }
+                }
+            }
+
+            fn assert_callback_source_uses() {
+                for validations in [2, 0] {
+                    let fixture = protocol_fixture(false);
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        ENTRY,
+                        "Iterator::all",
+                        &[&["__cache"]],
+                    );
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        STRING_LEAF,
+                        "Option::is_some_and",
+                        &[&["__cache", "__cache", "subject", "subject"]],
+                    );
+
+                    let fixture = eight_site_fixture();
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        STRING_LEAF,
+                        "Option::is_some_and",
+                        &[&[
+                            "__cache", "__cache", "__cache", "__cache", "__cache", "__cache",
+                            "__cache", "__cache", "__cache", "subject", "subject", "subject",
+                            "subject", "subject", "subject", "subject", "subject", "subject",
+                        ]],
+                    );
+
+                    let fixture = super::local_fixture();
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        ENTRY,
+                        "Iterator::all",
+                        &[&["__cache", "__cache", "__req_0"]],
+                    );
+
+                    let fixture = protocol_fixture(true);
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        ENTRY,
+                        "Iterator::all",
+                        &[&["__cache"]],
+                    );
+                    let bounds = searches(
+                        &fixture,
+                        7,
+                        CoupledPopulation {
+                            factories: 3,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let profiles = bounds
+                        .validation_boundary_profiles(&fixture.recipe)
+                        .unwrap();
+                    let loops = profiles.iter().filter(|row| matches!(&row.role, BoundaryRole::Iteration(_, name) if name == "Iterator::next/for")).collect::<Vec<_>>();
+                    assert_eq!(loops.len(), 1);
+                    assert_eq!(loops[0].callback_uses, None);
+
+                    let mut fixture = super::super::fixture(false);
+                    *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Array(items) => items.iter().all(|instance| true),
+                            _ => false,
+                        }
+                    });
+                    rebuild(&mut fixture);
+                    assert_profile_uses(&fixture, validations, ENTRY, "Iterator::all", &[&[]]);
+
+                    *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Array(items) => {
+                                items.iter().all(|instance| match instance {
+                                    serde_json::Value::Array(items) => {
+                                        items.iter().all(|instance| leaf(instance, __cache))
+                                    }
+                                    _ => true,
+                                })
+                            }
+                            _ => false,
+                        }
+                    });
+                    rebuild(&mut fixture);
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        ENTRY,
+                        "Iterator::all",
+                        &[&["__cache"], &["__cache"]],
+                    );
+
+                    let mut fixture = protocol_fixture(false);
+                    *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Object(obj) => {
+                                obj.iter().all(|(key, instance)| match instance {
+                                    serde_json::Value::Array(items) => {
+                                        items.iter().all(|instance| key_leaf(key, __cache))
+                                    }
+                                    _ => true,
+                                })
+                            }
+                            _ => false,
+                        }
+                    });
+                    rebuild(&mut fixture);
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        ENTRY,
+                        "Iterator::all",
+                        &[&["__cache"], &["__cache", "key"]],
+                    );
+
+                    let mut fixture = protocol_fixture(false);
+                    *function_mut(&mut fixture, "string_leaf").block = syn::parse_quote!({
+                        let ready = PATTERN_1_REGEX.as_ref().is_some();
+                        PATTERN_0_REGEX.as_ref().is_some_and(|regex| {
+                            PATTERN_1_REGEX.as_ref().is_some()
+                                && ready
+                                && sentinel(subject, __cache)
+                                && regex
+                                    .search_half_with(
+                                        &mut __cache.pattern_0_cache,
+                                        &__ra::Input::new(subject).earliest(true),
+                                    )
+                                    .is_some()
+                        })
+                    });
+                    rebuild(&mut fixture);
+                    let callback = super::super::site(&fixture.recipe, STRING_LEAF, |op| {
+                        matches!(&op.kind, Kind::Callback { .. })
+                    });
+                    let mut scope = callback.lexical.clone();
+                    scope.push(1);
+                    let source = &fixture.recipe.functions[&function(&fixture.recipe, STRING_LEAF)];
+                    let mut statics = 0;
+                    operations::model::walk(&source.body, &mut |op| {
+                        if matches!(
+                            &op.kind,
+                            Kind::Value(crate::schema_validation::operations::model::Atom::Place)
+                        ) && op.value.place == SECOND
+                            && op.site.lexical.starts_with(&scope)
+                        {
+                            statics += 1;
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                    assert_eq!(statics, 1, "in-body static before-state");
+                    assert_profile_uses(
+                        &fixture,
+                        validations,
+                        STRING_LEAF,
+                        "Option::is_some_and",
+                        &[&["__cache", "__cache", "subject", "subject", "ready"]],
+                    );
+                }
+            }
+
             #[test]
             fn repeated_helpers_and_distinct_sites_preserve_search_multiplicity() {
+                assert_callback_source_uses();
                 assert_boundary_profiles();
                 assert_boundary_populations();
                 let population = CoupledPopulation {
