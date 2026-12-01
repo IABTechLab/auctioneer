@@ -249,6 +249,13 @@ impl CoupledSearchBounds {
     }
 
     pub(super) fn check_boundary_coverage(&self, recipe: &Recipe) -> Result<(), CoupledRefusal> {
+        self.validation_boundary_profiles(recipe).map(|_| ())
+    }
+
+    pub(in crate::schema_validation) fn validation_boundary_profiles(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
         let input = self
             .input
             .input_partition
@@ -262,15 +269,7 @@ impl CoupledSearchBounds {
         {
             return Err(CoupledRefusal::BoundaryCoverage);
         }
-        check_boundary_inventory(recipe, input, &self.boundary_sites)
-    }
-
-    pub(in crate::schema_validation) fn validation_boundary_profiles(
-        &self,
-        recipe: &Recipe,
-    ) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
-        self.check_boundary_coverage(recipe)?;
-        Err(CoupledRefusal::BoundaryCoverage)
+        boundary_inventory(recipe, input, &self.boundary_sites)
     }
 
     // Preserve factory order and the independently bounded F and V populations.
@@ -605,6 +604,14 @@ fn check_boundary_inventory(
     input: &SourceBounds,
     sites: &[BoundarySiteBound],
 ) -> Result<(), CoupledRefusal> {
+    boundary_inventory(recipe, input, sites).map(|_| ())
+}
+
+fn boundary_inventory(
+    recipe: &Recipe,
+    input: &SourceBounds,
+    sites: &[BoundarySiteBound],
+) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
     let roots = input.roots.iter().copied().collect::<BTreeSet<_>>();
     if roots.is_empty() || roots.len() != input.roots.len() || input.cap.nodes == 0 {
         return Err(CoupledRefusal::BoundaryCoverage);
@@ -622,6 +629,8 @@ fn check_boundary_inventory(
     }
     let mut expected_calls = BTreeMap::new();
     let mut expected_sites = BTreeSet::new();
+    let mut profiles = Vec::new();
+    let mut string_patterns = BTreeMap::new();
     // Deriver already owns reachability/cycle checks. Inventory each checked
     // definition once; this neither repeats its graph analysis nor prices work.
     for id in &definitions {
@@ -631,6 +640,23 @@ fn check_boundary_inventory(
             .ok_or(CoupledRefusal::BoundaryCoverage)?;
         operations::model::walk(&function.body, &mut |op| {
             if op.site.function != *id {
+                return Err(operations::Refusal::UnsupportedSource);
+            }
+            if let Kind::Choice { selector, arms } = &op.kind
+                && matches!(
+                    &selector.kind,
+                    Kind::Primitive { lemma: Primitive::StringAccess, callee, .. }
+                        if callee == "str::pattern_decision"
+                )
+                && string_patterns
+                    .insert(
+                        (selector.site.function, selector.site.lexical.clone()),
+                        arms.iter()
+                            .map(|arm| (arm.pattern.clone(), arm.guard.is_some()))
+                            .collect::<Vec<_>>(),
+                    )
+                    .is_some()
+            {
                 return Err(operations::Refusal::UnsupportedSource);
             }
             if let Kind::Call { target, .. } = &op.kind
@@ -653,10 +679,53 @@ fn check_boundary_inventory(
                 } => Some(BoundaryRole::Iteration(*protocol, callee.clone())),
                 _ => None,
             };
-            if let Some(role) = role
-                && !expected_sites.insert((op.site.function, op.site.lexical.clone(), role))
-            {
-                return Err(operations::Refusal::UnsupportedSource);
+            if let Some(role) = role {
+                if !expected_sites.insert((op.site.function, op.site.lexical.clone(), role.clone()))
+                {
+                    return Err(operations::Refusal::UnsupportedSource);
+                }
+                let (receiver, arguments, parameters) = match &op.kind {
+                    Kind::Primitive {
+                        receiver,
+                        arguments,
+                        ..
+                    } => (
+                        receiver.clone(),
+                        arguments
+                            .iter()
+                            .map(|argument| {
+                                let literal = match &argument.kind {
+                                    Kind::Value(Atom::Place) => None,
+                                    Kind::Value(atom) => Some(atom.clone()),
+                                    _ => None,
+                                };
+                                (argument.value.clone(), literal)
+                            })
+                            .collect(),
+                        Vec::new(),
+                    ),
+                    Kind::Callback {
+                        receiver,
+                        parameters,
+                        ..
+                    }
+                    | Kind::Iterate {
+                        receiver,
+                        parameters,
+                        ..
+                    } => (Some(receiver.clone()), Vec::new(), parameters.clone()),
+                    _ => return Err(operations::Refusal::UnsupportedSource),
+                };
+                profiles.push(BoundaryProfile {
+                    source_function: function.identity.clone(),
+                    site: op.site.clone(),
+                    role,
+                    receiver,
+                    arguments,
+                    parameters,
+                    result: op.value.clone(),
+                    string_patterns: Vec::new(),
+                });
             }
             Ok(())
         })
@@ -687,7 +756,21 @@ fn check_boundary_inventory(
     if actual_sites != expected_sites {
         return Err(CoupledRefusal::BoundaryCoverage);
     }
-    Ok(())
+    for profile in &mut profiles {
+        if matches!(
+            &profile.role,
+            BoundaryRole::Direct(Primitive::StringAccess, callee)
+                if callee == "str::pattern_decision"
+        ) {
+            profile.string_patterns = string_patterns
+                .remove(&(profile.site.function, profile.site.lexical.clone()))
+                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        }
+    }
+    if !string_patterns.is_empty() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(profiles)
 }
 
 fn coupled_input_refusal(recipe: &Recipe, refusal: Refusal, root: usize) -> CoupledRefusal {
@@ -6144,17 +6227,28 @@ mod coupled_tests {
                     assert_eq!(profiles.as_ref().map(|_| ()), Ok(()));
                     let profiles = profiles.unwrap();
                     assert_eq!(profiles.len(), bounds.boundary_sites.len());
-                    assert_eq!(
-                        profiles
-                            .iter()
-                            .map(|row| (
+                    let profile_sites = profiles
+                        .iter()
+                        .map(|row| {
+                            (
                                 row.site.function,
                                 row.site.lexical.clone(),
-                                row.role.clone()
+                                row.role.clone(),
+                            )
+                        })
+                        .collect::<BTreeSet<_>>();
+                    assert_eq!(profile_sites.len(), profiles.len());
+                    assert_eq!(
+                        profile_sites,
+                        bounds
+                            .boundary_sites
+                            .iter()
+                            .map(|row| (
+                                row.population.site.function,
+                                row.population.site.lexical.clone(),
+                                row.role.clone(),
                             ))
                             .collect::<BTreeSet<_>>()
-                            .len(),
-                        profiles.len()
                     );
                     let numeric = profiles
                         .iter()
