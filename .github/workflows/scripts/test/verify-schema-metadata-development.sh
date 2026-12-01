@@ -145,6 +145,7 @@ validation_required=(
 )
 printf '%s\n' "${validation_required[@]}" > "$RUNNER_TEMP/schema-validation-required.names"
 for owner in schema_residency schema_validation; do
+  output_args=()
   names="$RUNNER_TEMP/$owner-selected.names"
   log="$RUNNER_TEMP/$owner-development.log"
   grep "^$owner::" "$RUNNER_TEMP/schema-residency-all.names" > "$names"
@@ -158,8 +159,9 @@ for owner in schema_residency schema_validation; do
   else
     frames=0
     required="$RUNNER_TEMP/schema-validation-required.names"
+    output_args+=(--show-output)
   fi
-  env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" "$owner::" -- --test-threads=1 2>&1 | tee "$log"
+  env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" "$owner::" -- --test-threads=1 "${output_args[@]}" 2>&1 | tee "$log"
   bash .github/workflows/scripts/test/check-libtest-result.sh "$log" "$((total - selected))" 1 "$selected"
   bash .github/workflows/scripts/test/check-schema-residency-dispatch.sh "$log" "$names" "$frames" "$required"
 done
