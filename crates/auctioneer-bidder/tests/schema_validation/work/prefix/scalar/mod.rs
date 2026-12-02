@@ -177,7 +177,7 @@ impl<'a> Sources<'a> {
                         ),
                     )
                 }),
-                unit,
+                &unit,
                 path.is_absolute().then_some(path.as_path()),
                 (
                     Refusal::MissingSource(unit),

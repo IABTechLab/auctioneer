@@ -341,7 +341,7 @@ impl ParsedSources {
                         (source.path, source.bytes, source.bytes, source.sha256),
                     )
                 }),
-                unit,
+                &unit,
                 Some(path),
                 (
                     Refusal::MissingSource(unit),

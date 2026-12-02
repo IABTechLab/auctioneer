@@ -73,9 +73,9 @@ type RecordData<'a, P> = (&'a P, &'a [u8], &'a [u8], &'a str);
 
 fn select_record<U: PartialEq, T>(
     records: impl Iterator<Item = (U, T)>,
-    unit: U,
+    unit: &U,
 ) -> Result<T, SelectionError> {
-    let mut matching = records.filter(|(candidate, _record)| *candidate == unit);
+    let mut matching = records.filter(|(candidate, _record)| candidate == unit);
     let (_, record) = matching.next().ok_or(SelectionError::Missing)?;
     if matching.next().is_some() {
         return Err(SelectionError::Duplicate);
@@ -105,7 +105,7 @@ impl SourceInputs<'_> {
         E,
     >(
         records: impl Iterator<Item = (U, RecordData<'a, P>)>,
-        unit: U,
+        unit: &U,
         expected_path: Option<&P>,
         (missing, duplicate, path, changed): (E, E, E, E),
     ) -> Result<(&'a P, &'a [u8], &'a str), E> {
@@ -137,7 +137,7 @@ impl SourceInputs<'_> {
         relative: &str,
     ) -> Option<(&Path, &[u8], &str)> {
         let expected =
-            select_record(source_roster().map(|spec| (spec.relative, spec)), relative).ok()?;
+            select_record(source_roster().map(|spec| (spec.relative, spec)), &relative).ok()?;
         let record = source_row(self.sources, expected.unit)?;
         Some((
             record.path.as_path(),
@@ -255,7 +255,7 @@ fn source_row(sources: &[SourceData], unit: SourceUnit) -> Option<&SourceData> {
     let name = format!("{unit:?}");
     select_record(
         sources.iter().map(|source| (source.unit.as_str(), source)),
-        name.as_str(),
+        &name.as_str(),
     )
     .ok()
 }

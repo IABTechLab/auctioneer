@@ -1056,7 +1056,7 @@ mod source {
                         ),
                     )
                 }),
-                unit,
+                &unit,
                 Some(path.as_path()),
                 (
                     Refusal::MissingSource(unit),
