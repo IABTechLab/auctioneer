@@ -634,6 +634,7 @@ fn boundary_inventory(
     let mut expected_sites = BTreeSet::new();
     let mut profiles = Vec::new();
     let mut string_patterns = BTreeMap::new();
+    let mut callback_uses = BTreeMap::<_, (Site, Vec<(Site, Binding)>)>::new();
     // Deriver already owns reachability/cycle checks. Inventory each checked
     // definition once; this neither repeats its graph analysis nor prices work.
     for id in &definitions {
@@ -644,6 +645,21 @@ fn boundary_inventory(
         operations::model::walk(&function.body, &mut |op| {
             if op.site.function != *id {
                 return Err(operations::Refusal::UnsupportedSource);
+            }
+            if matches!(&op.kind, Kind::Value(Atom::Place))
+                && !(op.value.declaration.is_none() && matches!(&op.value.origin, Origin::Static(_)))
+            {
+                for (scope, uses) in callback_uses.values_mut() {
+                    if op.site.function == scope.function
+                        && op.site.lexical.starts_with(&scope.lexical)
+                        && op.value.declaration.as_ref().is_none_or(|declaration| {
+                            declaration.function != scope.function
+                                || !declaration.lexical.starts_with(&scope.lexical)
+                        })
+                    {
+                        uses.push((op.site.clone(), op.value.clone()));
+                    }
+                }
             }
             if let Kind::Choice { selector, arms } = &op.kind
                 && matches!(
@@ -684,6 +700,15 @@ fn boundary_inventory(
             };
             if let Some(role) = role {
                 if !expected_sites.insert((op.site.function, op.site.lexical.clone(), role.clone()))
+                {
+                    return Err(operations::Refusal::UnsupportedSource);
+                }
+                if (matches!(&op.kind, Kind::Callback { .. })
+                    || matches!(&op.kind, Kind::Iterate { callee, .. } if callee == "Iterator::all"))
+                    && callback_uses.insert(
+                        (op.site.function, op.site.lexical.clone(), role.clone()),
+                        (coupled_child(&op.site, 1), Vec::new()),
+                    ).is_some()
                 {
                     return Err(operations::Refusal::UnsupportedSource);
                 }
@@ -761,6 +786,18 @@ fn boundary_inventory(
         return Err(CoupledRefusal::BoundaryCoverage);
     }
     for profile in &mut profiles {
+        if matches!(&profile.role, BoundaryRole::Callback(_, _))
+            || matches!(&profile.role, BoundaryRole::Iteration(_, name) if name == "Iterator::all")
+        {
+            let (_, uses) = callback_uses
+                .remove(&(
+                    profile.site.function,
+                    profile.site.lexical.clone(),
+                    profile.role.clone(),
+                ))
+                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+            profile.callback_uses = Some(uses);
+        }
         if matches!(
             &profile.role,
             BoundaryRole::Direct(Primitive::StringAccess, callee)
@@ -771,7 +808,7 @@ fn boundary_inventory(
                 .ok_or(CoupledRefusal::BoundaryCoverage)?;
         }
     }
-    if !string_patterns.is_empty() {
+    if !string_patterns.is_empty() || !callback_uses.is_empty() {
         return Err(CoupledRefusal::BoundaryCoverage);
     }
     Ok(profiles)
