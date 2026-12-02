@@ -57,7 +57,7 @@ fn program_effects(
     binding: &Binding<'_>,
     input: ProgramInputs,
 ) -> Result<ProgramEffects, EffectRefusal> {
-    validate(packet, binding, input.search_calls).map_err(EffectRefusal::Premise)?;
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
     let byte_limit = multiply(input.search_calls, packet.binding.caps.bytes)?;
     if input.nfa_states == 0
         || input.map_buckets == 0
@@ -155,7 +155,7 @@ fn scalar_effects(
     binding: &Binding<'_>,
     input: ScalarInputs,
 ) -> Result<WorkLedger, EffectRefusal> {
-    validate(packet, binding, 0).map_err(EffectRefusal::Premise)?;
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
     let c = &packet.constants;
     let events = add(
         add(
@@ -181,7 +181,7 @@ fn uuid_effects(
     length: u64,
     calls: u64,
 ) -> Result<WorkLedger, EffectRefusal> {
-    validate(packet, binding, calls).map_err(EffectRefusal::Premise)?;
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
     let c = &packet.constants;
     let length_guards = multiply(required(c.u1_length_guard, Premise::U1)?, calls)?;
     let parsed_calls = if length == required(c.u1_length, Premise::U1)? {
@@ -234,7 +234,7 @@ mod tests {
     fn program_effects_keep_units_and_intermediate_owners_disjoint() {
         let packet = packet();
         let binding = binding();
-        assert!(validate(&packet, &binding, 1).is_ok());
+        assert!(validate(&packet, &binding).is_ok());
         let result = program_effects(&packet, &binding, input());
         assert_eq!(result.as_ref().map(|_| ()), Ok(()));
         let effect = result.unwrap();

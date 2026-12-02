@@ -906,7 +906,7 @@ mod tests {
                     .to_owned();
                 let projection = dependencies.registry(&manifest);
                 registry_acceptance = Some(match &projection {
-                    Ok(registry) => premises::validate_registry(registry, 0),
+                    Ok(registry) => premises::validate_registry(registry),
                     Err(_) => Err(premises::Refusal::RegistryCoverage),
                 });
                 registry_projection = Some((projection, lock_witness));

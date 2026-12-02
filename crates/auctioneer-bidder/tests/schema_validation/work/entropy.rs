@@ -792,7 +792,7 @@ fn source_contract(
     expected_compiler: &CompilerData,
     invocations: &InvocationData,
 ) -> Result<SeedContract, Refusal> {
-    premises::validate(&data.premise, &data.binding, 0).map_err(Refusal::Premise)?;
+    premises::validate(&data.premise, &data.binding).map_err(Refusal::Premise)?;
     let hostname_caches = source::check(data, expected_compiler)?;
     // Exactly the existing validated SeedMultiplicity ceiling, including eager
     // inactive siblings; no private constructor or std service body is parsed.

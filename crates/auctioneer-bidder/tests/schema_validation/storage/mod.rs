@@ -4,6 +4,8 @@
 //! Evaluating them must never issue source-proof authority. Later source joins
 //! must reuse the existing MetaCache/BundleHeap owners, not duplicate them here.
 //! Success checks only the supplied accounting, never its source completeness.
+//! Intermediate states carry no hostname, callback, failure or unwind semantics;
+//! those source-bound lifecycle obligations remain with the actual owner proof.
 
 mod source;
 pub(super) use source::{OwnerSchedule, owner_schedule_data};
@@ -28,9 +30,7 @@ struct InlineBytes(u64);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SourceState {
     FreshConstruction,
-    Callback,
-    HostnameValidation,
-    PartialFailure,
+    Live,
     Released,
 }
 
@@ -47,17 +47,10 @@ impl Lifetime {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum HeapKind {
-    DisjointLiveOwner,
-    TransientRelocation,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HeapOwner {
     owner: OwnerId,
     allocation: AllocationId,
-    kind: HeapKind,
     bytes: HeapBytes,
     lifetime: Lifetime,
 }
@@ -355,9 +348,9 @@ fn evaluate_serial_facts_hypothetically(
 #[cfg(test)]
 mod tests {
     use super::{
-        AllocationId, CoverageObligation, CoveredBy, HeapBytes, HeapKind, HeapOwner,
-        HypotheticalPeak, InlineBytes, InlineWrapper, Lifetime, LifetimeTrace, OwnerId, Release,
-        SerialBoundary, SourceState, StateId, StorageError, evaluate_serial_facts_hypothetically,
+        AllocationId, CoverageObligation, CoveredBy, HeapBytes, HeapOwner, HypotheticalPeak,
+        InlineBytes, InlineWrapper, Lifetime, LifetimeTrace, OwnerId, Release, SerialBoundary,
+        SourceState, StateId, StorageError, evaluate_serial_facts_hypothetically,
         evaluate_supplied_facts_hypothetically,
     };
     use std::slice::from_ref;
@@ -382,7 +375,6 @@ mod tests {
         HeapOwner {
             owner,
             allocation: AllocationId(owner.0),
-            kind: HeapKind::DisjointLiveOwner,
             bytes: HeapBytes(bytes),
             lifetime: lifetime(first, released_at),
         }
@@ -400,17 +392,14 @@ mod tests {
         LifetimeTrace {
             states: vec![
                 SourceState::FreshConstruction,
-                SourceState::Callback,
+                SourceState::Live,
                 SourceState::Released,
             ],
             heap: vec![
                 heap_owner(META, 11, 0, 2),
                 heap_owner(SIBLING, 29, 0, 2),
                 heap_owner(CALLBACK, 13, 1, 2),
-                HeapOwner {
-                    kind: HeapKind::TransientRelocation,
-                    ..heap_owner(RELOCATION, 17, 1, 2)
-                },
+                heap_owner(RELOCATION, 17, 1, 2),
             ],
             wrapper: InlineWrapper {
                 owner: WRAPPER,
@@ -535,7 +524,6 @@ mod tests {
                 (
                     row.owner,
                     row.allocation.0,
-                    row.kind,
                     row.bytes.0,
                     row.lifetime.first.0,
                     row.lifetime.released_at.0,
@@ -545,17 +533,10 @@ mod tests {
         assert_eq!(
             supplied_heap,
             vec![
-                (META, META.0, HeapKind::DisjointLiveOwner, 11, 0, 2),
-                (SIBLING, SIBLING.0, HeapKind::DisjointLiveOwner, 29, 0, 2),
-                (CALLBACK, CALLBACK.0, HeapKind::DisjointLiveOwner, 13, 1, 2),
-                (
-                    RELOCATION,
-                    RELOCATION.0,
-                    HeapKind::TransientRelocation,
-                    17,
-                    1,
-                    2
-                ),
+                (META, META.0, 11, 0, 2),
+                (SIBLING, SIBLING.0, 29, 0, 2),
+                (CALLBACK, CALLBACK.0, 13, 1, 2),
+                (RELOCATION, RELOCATION.0, 17, 1, 2),
             ]
         );
         // Literal oracle: heap children 11 + 29, callback 13, relocation 17.
@@ -591,9 +572,8 @@ mod tests {
     }
 
     #[test]
-    fn hostname_overlaps_the_live_wrapper() {
+    fn an_added_live_owner_overlaps_siblings_and_inline_wrapper() {
         let mut original = hypothetical_trace();
-        original.states[1] = SourceState::HostnameValidation;
         original.heap.push(heap_owner(HOSTNAME, 19, 1, 2));
         original.releases.push(Release {
             owner: HOSTNAME,
@@ -634,12 +614,9 @@ mod tests {
     }
 
     #[test]
-    fn fresh_cache_construction_and_partial_failure_are_included() {
+    fn disjoint_phase_peaks_and_intermediate_release_are_enforced() {
         let mut fresh = hypothetical_trace();
-        fresh.heap.push(HeapOwner {
-            kind: HeapKind::TransientRelocation,
-            ..heap_owner(CONSTRUCTION, 41, 0, 1)
-        });
+        fresh.heap.push(heap_owner(CONSTRUCTION, 41, 0, 1));
         fresh.releases.push(Release {
             owner: CONSTRUCTION,
             at: StateId(1),
@@ -650,16 +627,15 @@ mod tests {
             Ok(peak(81, 7, 88))
         );
 
-        let mut partial_failure = fresh.clone();
-        partial_failure.states[1] = SourceState::PartialFailure;
-        set_heap_bytes(&mut partial_failure, RELOCATION, 61);
-        // Failure still owns 11 + 29 + 13 + 61 until the exact release state.
+        let mut later_peak = fresh.clone();
+        set_heap_bytes(&mut later_peak, RELOCATION, 61);
+        // Later owners total 11 + 29 + 13 + 61 until the exact release state.
         assert_eq!(
-            evaluate_supplied_facts_hypothetically(&partial_failure),
+            evaluate_supplied_facts_hypothetically(&later_peak),
             Ok(peak(114, 7, 121))
         );
 
-        let mut missing_release = partial_failure.clone();
+        let mut missing_release = later_peak.clone();
         let index = missing_release
             .releases
             .iter()
@@ -875,19 +851,16 @@ mod tests {
             Err(StorageError::MissingSourceProof)
         );
         for (states, expected) in [
+            (vec![SourceState::Live, SourceState::Released], StateId(0)),
             (
-                vec![SourceState::Callback, SourceState::Released],
-                StateId(0),
-            ),
-            (
-                vec![SourceState::FreshConstruction, SourceState::Callback],
+                vec![SourceState::FreshConstruction, SourceState::Live],
                 StateId(1),
             ),
             (
                 vec![
                     SourceState::FreshConstruction,
                     SourceState::Released,
-                    SourceState::Callback,
+                    SourceState::Live,
                     SourceState::Released,
                 ],
                 StateId(2),

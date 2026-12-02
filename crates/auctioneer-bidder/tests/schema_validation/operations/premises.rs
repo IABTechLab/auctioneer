@@ -149,7 +149,6 @@ pub(in crate::schema_validation) enum Refusal {
 // values constrain its retained DATA, not downloaded-source or call authority.
 pub(in crate::schema_validation) fn validate_registry(
     registry: &RegistryProjection,
-    _invocations: u64,
 ) -> Result<Qualification, Refusal> {
     let reviewed = [
         (
@@ -211,7 +210,6 @@ pub(in crate::schema_validation) fn validate_registry(
 pub(in crate::schema_validation) fn validate(
     packet: &PremiseData<'_>,
     binding: &Binding<'_>,
-    _invocations: u64,
 ) -> Result<Qualification, Refusal> {
     let actual = &packet.binding;
     for (value, bound) in [
@@ -368,132 +366,119 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn assert_registry_identity_controls() {
-        for invocations in [0, 1] {
-            assert_eq!(
-                validate_registry(&registry_fixture(), invocations),
-                Ok(Qualification::Unqualified)
-            );
-            let names = ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"];
-            for name in names {
-                for field in ["version", "checksum", "source"] {
-                    let valid_drift = match field {
-                        "version" => "99.0.0",
-                        "checksum" => {
-                            "1111111111111111111111111111111111111111111111111111111111111111"
-                        }
-                        "source" => "registry+https://example.invalid/index",
+        assert_eq!(
+            validate_registry(&registry_fixture()),
+            Ok(Qualification::Unqualified)
+        );
+        let names = ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"];
+        for name in names {
+            for field in ["version", "checksum", "source"] {
+                let valid_drift = match field {
+                    "version" => "99.0.0",
+                    "checksum" => {
+                        "1111111111111111111111111111111111111111111111111111111111111111"
+                    }
+                    "source" => "registry+https://example.invalid/index",
+                    _ => unreachable!(),
+                };
+                for replacement in ["changed_unreviewed_registry_field", valid_drift] {
+                    let mut changed = registry_fixture();
+                    let package = changed.packages.get_mut(name).unwrap();
+                    let slot = match field {
+                        "version" => &mut package.version,
+                        "checksum" => &mut package.checksum,
+                        "source" => &mut package.source,
                         _ => unreachable!(),
                     };
-                    for replacement in ["changed_unreviewed_registry_field", valid_drift] {
-                        let mut changed = registry_fixture();
-                        let package = changed.packages.get_mut(name).unwrap();
-                        let slot = match field {
-                            "version" => &mut package.version,
-                            "checksum" => &mut package.checksum,
-                            "source" => &mut package.source,
-                            _ => unreachable!(),
-                        };
-                        assert!(!slot.is_empty());
-                        assert_ne!(slot.as_str(), replacement);
-                        *slot = replacement.into();
-                        assert_eq!(
-                            validate_registry(&changed, invocations),
-                            Err(Refusal::Identity),
-                            "{name} {field}, V={invocations}"
-                        );
-                    }
+                    assert!(!slot.is_empty());
+                    assert_ne!(slot.as_str(), replacement);
+                    *slot = replacement.into();
+                    assert_eq!(
+                        validate_registry(&changed),
+                        Err(Refusal::Identity),
+                        "{name} {field}"
+                    );
                 }
-                let mut missing = registry_fixture();
-                assert!(missing.packages.remove(name).is_some());
-                assert_eq!(
-                    validate_registry(&missing, invocations),
-                    Err(Refusal::RegistryCoverage)
-                );
-                let mut renamed = registry_fixture();
-                let original = renamed.packages.remove(name).unwrap();
-                assert!(
-                    renamed
-                        .packages
-                        .insert("fake_other_dependency".into(), original)
-                        .is_none()
-                );
-                assert_eq!(renamed.packages.len(), 5);
-                assert_eq!(
-                    validate_registry(&renamed, invocations),
-                    Err(Refusal::RegistryCoverage)
-                );
             }
-            let mut extra = registry_fixture();
-            let duplicate = registry_fixture().packages.remove("itoa").unwrap();
+            let mut missing = registry_fixture();
+            assert!(missing.packages.remove(name).is_some());
+            assert_eq!(validate_registry(&missing), Err(Refusal::RegistryCoverage));
+            let mut renamed = registry_fixture();
+            let original = renamed.packages.remove(name).unwrap();
             assert!(
-                extra
+                renamed
                     .packages
-                    .insert("fake_extra_dependency".into(), duplicate)
+                    .insert("fake_other_dependency".into(), original)
                     .is_none()
             );
-            assert_eq!(
-                validate_registry(&extra, invocations),
-                Err(Refusal::RegistryCoverage)
-            );
+            assert_eq!(renamed.packages.len(), 5);
+            assert_eq!(validate_registry(&renamed), Err(Refusal::RegistryCoverage));
         }
+        let mut extra = registry_fixture();
+        let duplicate = registry_fixture().packages.remove("itoa").unwrap();
+        assert!(
+            extra
+                .packages
+                .insert("fake_extra_dependency".into(), duplicate)
+                .is_none()
+        );
+        assert_eq!(validate_registry(&extra), Err(Refusal::RegistryCoverage));
     }
 
     fn assert_registry_feature_controls() {
-        for invocations in [0, 1] {
-            assert_eq!(
-                validate_registry(&registry_fixture(), invocations),
-                Ok(Qualification::Unqualified)
-            );
-            for name in ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"] {
-                let original = registry_fixture();
-                for feature in &original.packages[name].features {
-                    let mut missing = registry_fixture();
-                    assert!(
-                        missing
-                            .packages
-                            .get_mut(name)
-                            .unwrap()
-                            .features
-                            .remove(feature)
-                    );
-                    assert_eq!(
-                        validate_registry(&missing, invocations),
-                        Err(Refusal::Features),
-                        "{name} missing {feature}, V={invocations}"
-                    );
-                }
-                let mut extra_controls = 0_usize;
-                for feature in [
-                    "preserve_order",
-                    "arbitrary_precision",
-                    "float_roundtrip",
-                    "unbounded_depth",
-                    "fake_new_feature",
-                ] {
-                    if original.packages[name].features.contains(feature) {
-                        continue;
-                    }
-                    let mut extra = registry_fixture();
-                    assert!(
-                        extra
-                            .packages
-                            .get_mut(name)
-                            .unwrap()
-                            .features
-                            .insert(feature.into())
-                    );
-                    assert_eq!(
-                        validate_registry(&extra, invocations),
-                        Err(Refusal::Features),
-                        "{name} extra {feature}, V={invocations}"
-                    );
-                    extra_controls += 1;
-                }
+        assert_eq!(
+            validate_registry(&registry_fixture()),
+            Ok(Qualification::Unqualified)
+        );
+        for name in ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"] {
+            let original = registry_fixture();
+            for feature in &original.packages[name].features {
+                let mut missing = registry_fixture();
                 assert!(
-                    extra_controls >= 4,
-                    "nonempty extra-feature controls for {name}"
+                    missing
+                        .packages
+                        .get_mut(name)
+                        .unwrap()
+                        .features
+                        .remove(feature)
+                );
+                assert_eq!(
+                    validate_registry(&missing),
+                    Err(Refusal::Features),
+                    "{name} missing {feature}"
                 );
             }
+            let mut extra_controls = 0_usize;
+            for feature in [
+                "preserve_order",
+                "arbitrary_precision",
+                "float_roundtrip",
+                "unbounded_depth",
+                "fake_new_feature",
+            ] {
+                if original.packages[name].features.contains(feature) {
+                    continue;
+                }
+                let mut extra = registry_fixture();
+                assert!(
+                    extra
+                        .packages
+                        .get_mut(name)
+                        .unwrap()
+                        .features
+                        .insert(feature.into())
+                );
+                assert_eq!(
+                    validate_registry(&extra),
+                    Err(Refusal::Features),
+                    "{name} extra {feature}"
+                );
+                extra_controls += 1;
+            }
+            assert!(
+                extra_controls >= 4,
+                "nonempty extra-feature controls for {name}"
+            );
         }
     }
 
@@ -593,10 +578,10 @@ pub(in crate::schema_validation) mod tests {
         }
     }
 
-    fn assert_valid(packet: &PremiseData<'_>, bound: &Binding<'_>, invocations: u64) {
+    fn assert_valid(packet: &PremiseData<'_>, bound: &Binding<'_>) {
         assert_eq!(packet.qualification, Qualification::Unqualified);
         assert_eq!(
-            validate(packet, bound, invocations),
+            validate(packet, bound),
             Ok(Qualification::Unqualified),
             "complete synthetic before-state must be accepted without qualification"
         );
@@ -606,14 +591,13 @@ pub(in crate::schema_validation) mod tests {
         original: &PremiseData<'static>,
         bound: &Binding<'static>,
         changed: &Binding<'static>,
-        invocations: u64,
         expected: Refusal,
     ) {
         assert_ne!(changed, bound, "each control must alter the before-state");
-        assert_eq!(validate(original, changed, invocations), Err(expected));
+        assert_eq!(validate(original, changed), Err(expected));
         let mut changed_packet = original.clone();
         changed_packet.binding = changed.clone();
-        assert_eq!(validate(&changed_packet, bound, invocations), Err(expected));
+        assert_eq!(validate(&changed_packet, bound), Err(expected));
     }
 
     fn neighboring_values(expected: u64) -> BTreeSet<u64> {
@@ -679,12 +663,11 @@ pub(in crate::schema_validation) mod tests {
         for (_, slot, expected) in constants() {
             assert_eq!(*slot(&mut original.constants), Some(expected));
         }
-        assert_valid(&original, &bound, 1);
-        assert_valid(&original, &bound, 0);
+        assert_valid(&original, &bound);
     }
 
     #[test]
-    fn packet_and_bound_identity_drift_refuse_even_at_zero_workload() {
+    fn packet_and_bound_identity_drift_refuse_without_workload_input() {
         let slots: [IdentitySlot; 8] = [
             |row| &mut row.premise_digest,
             |row| &mut row.vendor_tree_archive,
@@ -695,99 +678,79 @@ pub(in crate::schema_validation) mod tests {
             |row| &mut row.scalar_call_profile,
             |row| &mut row.uuid_dispatch_profile,
         ];
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for slot in slots {
-                let mut changed_packet = original.clone();
-                assert!(!slot(&mut changed_packet.binding).is_empty());
-                *slot(&mut changed_packet.binding) = "changed-unqualified-identity";
-                assert_eq!(
-                    validate(&changed_packet, &bound, invocations),
-                    Err(Refusal::Identity)
-                );
-                let mut changed_bound = bound.clone();
-                *slot(&mut changed_bound) = "changed-unqualified-identity";
-                assert_eq!(
-                    validate(&original, &changed_bound, invocations),
-                    Err(Refusal::Identity)
-                );
-            }
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for slot in slots {
+            let mut changed_packet = original.clone();
+            assert!(!slot(&mut changed_packet.binding).is_empty());
+            *slot(&mut changed_packet.binding) = "changed-unqualified-identity";
+            assert_eq!(validate(&changed_packet, &bound), Err(Refusal::Identity));
+            let mut changed_bound = bound.clone();
+            *slot(&mut changed_bound) = "changed-unqualified-identity";
+            assert_eq!(validate(&original, &changed_bound), Err(Refusal::Identity));
         }
     }
 
     #[test]
     fn dependency_versions_and_checksums_refuse_independently() {
         assert_registry_identity_controls();
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for slot in dependencies() {
-                let mut changed = bound.clone();
-                assert!(!slot(&mut changed.dependencies).version.is_empty());
-                slot(&mut changed.dependencies).version = "changed-version";
-                assert_binding_drift(&original, &bound, &changed, invocations, Refusal::Identity);
-                let mut changed = bound.clone();
-                assert!(!slot(&mut changed.dependencies).checksum.is_empty());
-                slot(&mut changed.dependencies).checksum = "changed-checksum";
-                assert_binding_drift(&original, &bound, &changed, invocations, Refusal::Identity);
-            }
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for slot in dependencies() {
+            let mut changed = bound.clone();
+            assert!(!slot(&mut changed.dependencies).version.is_empty());
+            slot(&mut changed.dependencies).version = "changed-version";
+            assert_binding_drift(&original, &bound, &changed, Refusal::Identity);
+            let mut changed = bound.clone();
+            assert!(!slot(&mut changed.dependencies).checksum.is_empty());
+            slot(&mut changed.dependencies).checksum = "changed-checksum";
+            assert_binding_drift(&original, &bound, &changed, Refusal::Identity);
         }
     }
 
     #[test]
     fn regex_and_compiler_patch_drift_refuse_independently() {
         let slots: [IdentitySlot; 2] = [|row| &mut row.regex_patch, |row| &mut row.compiler_patch];
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for slot in slots {
-                let mut changed = bound.clone();
-                assert!(!slot(&mut changed).is_empty());
-                *slot(&mut changed) = "changed-patch";
-                assert_binding_drift(&original, &bound, &changed, invocations, Refusal::Patch);
-            }
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for slot in slots {
+            let mut changed = bound.clone();
+            assert!(!slot(&mut changed).is_empty());
+            *slot(&mut changed) = "changed-patch";
+            assert_binding_drift(&original, &bound, &changed, Refusal::Patch);
         }
     }
 
     #[test]
-    fn dependency_features_require_exact_sets_even_at_zero_workload() {
+    fn dependency_features_require_exact_sets_without_workload_input() {
         assert_registry_feature_controls();
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for slot in dependencies() {
-                let mut extra = bound.clone();
-                assert!(
-                    slot(&mut extra.dependencies)
-                        .features
-                        .insert("unreviewed-feature")
-                );
-                assert_binding_drift(&original, &bound, &extra, invocations, Refusal::Features);
-                let mut snapshot = bound.clone();
-                let features = slot(&mut snapshot.dependencies).features.clone();
-                // Empty resolved feature sets have only an extra-feature control.
-                for feature in features {
-                    let mut missing = bound.clone();
-                    assert!(slot(&mut missing.dependencies).features.remove(feature));
-                    assert_binding_drift(
-                        &original,
-                        &bound,
-                        &missing,
-                        invocations,
-                        Refusal::Features,
-                    );
-                }
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for slot in dependencies() {
+            let mut extra = bound.clone();
+            assert!(
+                slot(&mut extra.dependencies)
+                    .features
+                    .insert("unreviewed-feature")
+            );
+            assert_binding_drift(&original, &bound, &extra, Refusal::Features);
+            let mut snapshot = bound.clone();
+            let features = slot(&mut snapshot.dependencies).features.clone();
+            // Empty resolved feature sets have only an extra-feature control.
+            for feature in features {
+                let mut missing = bound.clone();
+                assert!(slot(&mut missing.dependencies).features.remove(feature));
+                assert_binding_drift(&original, &bound, &missing, Refusal::Features);
             }
         }
     }
 
     #[test]
-    fn each_cap_drift_refuses_even_at_zero_workload() {
+    fn each_cap_drift_refuses_without_workload_input() {
         let slots: [(CapSlot, u64); 7] = [
             (|caps| &mut caps.bytes, 65_536),
             (|caps| &mut caps.nodes, 4_096),
@@ -797,96 +760,70 @@ pub(in crate::schema_validation) mod tests {
             (|caps| &mut caps.hybrid_bytes, 65_536),
             (|caps| &mut caps.pool, 1),
         ];
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for (slot, expected) in slots {
-                for replacement in neighboring_values(expected) {
-                    let mut changed = bound.clone();
-                    assert_eq!(*slot(&mut changed.caps), expected);
-                    *slot(&mut changed.caps) = replacement;
-                    assert_binding_drift(&original, &bound, &changed, invocations, Refusal::Cap);
-                }
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for (slot, expected) in slots {
+            for replacement in neighboring_values(expected) {
+                let mut changed = bound.clone();
+                assert_eq!(*slot(&mut changed.caps), expected);
+                *slot(&mut changed.caps) = replacement;
+                assert_binding_drift(&original, &bound, &changed, Refusal::Cap);
             }
         }
     }
 
     #[test]
     fn search_mode_dimensions_refuse_independently() {
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            assert_eq!(bound.search.match_kind, MatchKind::LeftmostFirst);
-            assert!(bound.search.earliest);
-            assert_eq!(bound.search.api, SearchApi::HalfExistence);
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        assert_eq!(bound.search.match_kind, MatchKind::LeftmostFirst);
+        assert!(bound.search.earliest);
+        assert_eq!(bound.search.api, SearchApi::HalfExistence);
+        let mut changed = bound.clone();
+        changed.search.match_kind = MatchKind::All;
+        assert_binding_drift(&original, &bound, &changed, Refusal::SearchMode);
+        let mut changed = bound.clone();
+        changed.search.earliest = false;
+        assert_binding_drift(&original, &bound, &changed, Refusal::SearchMode);
+        for api in [SearchApi::Iteration, SearchApi::Captures] {
             let mut changed = bound.clone();
-            changed.search.match_kind = MatchKind::All;
-            assert_binding_drift(
-                &original,
-                &bound,
-                &changed,
-                invocations,
-                Refusal::SearchMode,
-            );
-            let mut changed = bound.clone();
-            changed.search.earliest = false;
-            assert_binding_drift(
-                &original,
-                &bound,
-                &changed,
-                invocations,
-                Refusal::SearchMode,
-            );
-            for api in [SearchApi::Iteration, SearchApi::Captures] {
-                let mut changed = bound.clone();
-                changed.search.api = api;
-                assert_binding_drift(
-                    &original,
-                    &bound,
-                    &changed,
-                    invocations,
-                    Refusal::SearchMode,
-                );
-            }
+            changed.search.api = api;
+            assert_binding_drift(&original, &bound, &changed, Refusal::SearchMode);
         }
     }
 
     #[test]
-    fn missing_numeric_constants_refuse_even_at_zero_workload() {
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for (premise, slot, expected) in constants() {
-                let mut changed = original.clone();
-                assert_eq!(*slot(&mut changed.constants), Some(expected));
-                *slot(&mut changed.constants) = None;
-                assert_eq!(
-                    validate(&changed, &bound, invocations),
-                    Err(Refusal::MissingNumeric(premise))
-                );
-            }
+    fn missing_numeric_constants_refuse_without_workload_input() {
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for (premise, slot, expected) in constants() {
+            let mut changed = original.clone();
+            assert_eq!(*slot(&mut changed.constants), Some(expected));
+            *slot(&mut changed.constants) = None;
+            assert_eq!(
+                validate(&changed, &bound),
+                Err(Refusal::MissingNumeric(premise))
+            );
         }
     }
 
     #[test]
     fn changed_numeric_constants_require_rereview() {
-        for invocations in [0, 1] {
-            let original = packet();
-            let bound = binding();
-            assert_valid(&original, &bound, invocations);
-            for (premise, slot, expected) in constants() {
-                for replacement in neighboring_values(expected) {
-                    let mut changed = original.clone();
-                    assert_eq!(*slot(&mut changed.constants), Some(expected));
-                    *slot(&mut changed.constants) = Some(replacement);
-                    assert_eq!(
-                        validate(&changed, &bound, invocations),
-                        Err(Refusal::NumericChanged(premise))
-                    );
-                }
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for (premise, slot, expected) in constants() {
+            for replacement in neighboring_values(expected) {
+                let mut changed = original.clone();
+                assert_eq!(*slot(&mut changed.constants), Some(expected));
+                *slot(&mut changed.constants) = Some(replacement);
+                assert_eq!(
+                    validate(&changed, &bound),
+                    Err(Refusal::NumericChanged(premise))
+                );
             }
         }
     }

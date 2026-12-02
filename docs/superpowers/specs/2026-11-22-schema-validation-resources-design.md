@@ -178,6 +178,8 @@ U1 also proposes at most **one cached dispatch-selection event per length-36 cal
 
 Use checked arithmetic for every term and componentwise coefficient, including zero-call validation of technical identities. Freeze numbers, operation/covered-by scopes, cap/profile values and source/package/patch identities before any observations. Unsupported or incompatible technical rows remain refusals; unapproved changes remain a review-process blocker, not a constructible boolean in Rust. The complete proposal does not close any of the five actual derivations or change any final `CommonSourceComplete` assertion.
 
+**Review clarification, 2026-12-02:** Technical identity validation has no workload input. Its controls vary the identities, features, caps, modes and constants once each, without duplicate zero/nonzero loops. The separate effect/composition callers must perform that unconditional validation before any population multiplication; their zero-population and overflow controls establish the ordering guarantee. Removing an unused count from the identity API does not remove those composition obligations.
+
 ### 7.2.3. Proposed JSON-Object Lookup Premise
 
 **Maintainer amendment, 2026-11-29:** The maintainer authorized drafting this narrow additional premise in PR #268 for REVIEWER challenge and a separate maintainer decision, not implementing its numbers. **J1 is proposed, not approved; the common lookup bound remains Incomplete.** It neither changes nor reopens the eight approved rows in section 7.2.2. No other JSON/helper family is authorized by this proposal. This is a documentary approval gate only: future Rust validation checks missing/incompatible technical bounds, never an approval flag, review commit or GitHub-comment URL.

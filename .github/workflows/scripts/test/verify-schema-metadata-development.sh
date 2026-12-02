@@ -31,13 +31,13 @@ validation_required=(
   schema_validation::operations::tests::new_nested_literal_owner_requires_a_supported_proof
   schema_validation::operations::tests::cold_entropy_has_exact_identity_lifetime_and_nonfree_obligations
   schema_validation::operations::premises::tests::complete_synthetic_packet_is_accepted_but_unqualified
-  schema_validation::operations::premises::tests::packet_and_bound_identity_drift_refuse_even_at_zero_workload
+  schema_validation::operations::premises::tests::packet_and_bound_identity_drift_refuse_without_workload_input
   schema_validation::operations::premises::tests::dependency_versions_and_checksums_refuse_independently
   schema_validation::operations::premises::tests::regex_and_compiler_patch_drift_refuse_independently
-  schema_validation::operations::premises::tests::dependency_features_require_exact_sets_even_at_zero_workload
-  schema_validation::operations::premises::tests::each_cap_drift_refuses_even_at_zero_workload
+  schema_validation::operations::premises::tests::dependency_features_require_exact_sets_without_workload_input
+  schema_validation::operations::premises::tests::each_cap_drift_refuses_without_workload_input
   schema_validation::operations::premises::tests::search_mode_dimensions_refuse_independently
-  schema_validation::operations::premises::tests::missing_numeric_constants_refuse_even_at_zero_workload
+  schema_validation::operations::premises::tests::missing_numeric_constants_refuse_without_workload_input
   schema_validation::operations::premises::tests::changed_numeric_constants_require_rereview
   schema_validation::operations::premises::programs::tests::descriptor_order_and_exact_patterns_drive_certificate_construction
   schema_validation::operations::premises::programs::tests::every_program_requires_one_history_before_any_certificate_call
@@ -105,8 +105,8 @@ validation_required=(
   schema_validation::storage::source::tests::zero_cache_owner_still_requires_wrapper_and_callback_obligations
   schema_validation::storage::tests::fallback_is_covered_once
   schema_validation::storage::tests::heap_terms_and_inline_wrapper_vary_independently
-  schema_validation::storage::tests::hostname_overlaps_the_live_wrapper
-  schema_validation::storage::tests::fresh_cache_construction_and_partial_failure_are_included
+  schema_validation::storage::tests::an_added_live_owner_overlaps_siblings_and_inline_wrapper
+  schema_validation::storage::tests::disjoint_phase_peaks_and_intermediate_release_are_enforced
   schema_validation::storage::tests::exact_release_rejects_missing_early_late_and_duplicate_events
   schema_validation::storage::tests::serial_calls_do_not_multiply_peak
   schema_validation::storage::tests::overlap_change_invalidates_serial_composition
