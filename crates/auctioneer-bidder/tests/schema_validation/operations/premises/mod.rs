@@ -580,21 +580,21 @@ pub(in crate::schema_validation) mod tests {
         }
     }
 
-    pub(in crate::schema_validation) fn compiler_slot(
-        binding: &mut Binding<'static>,
-    ) -> &mut &'static str {
+    pub(in crate::schema_validation) fn compiler_slot<'a>(
+        binding: &'a mut Binding<'static>,
+    ) -> &'a mut &'static str {
         &mut binding.compiler
     }
 
-    pub(in crate::schema_validation) fn std_abi_allocator_service_slot(
-        binding: &mut Binding<'static>,
-    ) -> &mut &'static str {
+    pub(in crate::schema_validation) fn std_abi_allocator_service_slot<'a>(
+        binding: &'a mut Binding<'static>,
+    ) -> &'a mut &'static str {
         &mut binding.std_abi_allocator_service
     }
 
-    pub(in crate::schema_validation) fn packet_binding_mut(
-        packet: &mut PremiseData<'static>,
-    ) -> &mut Binding<'static> {
+    pub(in crate::schema_validation) fn packet_binding_mut<'a>(
+        packet: &'a mut PremiseData<'static>,
+    ) -> &'a mut Binding<'static> {
         &mut packet.binding
     }
 
