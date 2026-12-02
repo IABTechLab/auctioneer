@@ -55,6 +55,8 @@ pub(in crate::schema_validation) struct DeclarationProfiles {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     Source,
+    OpeningSeed,
+    ContextLimits,
     Dispatch,
     Hostname,
     Programs,
@@ -364,7 +366,10 @@ mod tests {
                 native: &native,
                 ..sources()
             };
-            assert_eq!(fresh_schedule(&supplied).err(), Some(Refusal::Source));
+            assert_eq!(
+                fresh_schedule(&supplied).err(),
+                Some(Refusal::ContextLimits)
+            );
         }
     }
 

@@ -38,6 +38,7 @@ enum DutyKind {
     Primitive(Primitive, String),
     Service(ServiceBinding),
     Cleanup,
+    CacheDrop { field: String, program: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -73,6 +74,8 @@ struct PartialCleanupPath {
     early_return: Site,
     path: ActivePath,
     initialized_fields: Vec<String>,
+    // Every activation is required, but drops are serial, not nested frames.
+    cache_drops: Vec<ActivePath>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -172,6 +175,7 @@ fn partial_cleanup_paths(
             early_return: early_return.clone(),
             path,
             initialized_fields: initialized_fields.to_vec(),
+            cache_drops: Vec::new(),
         });
     }
     Ok(result)
@@ -684,6 +688,9 @@ mod tests {
                     assert!(found);
                 }
                 DutyKind::Cleanup => assert!(expected_duties(recipe).contains(duty)),
+                DutyKind::CacheDrop { .. } => {
+                    panic!("partial-return drops do not belong to ordinary source paths");
+                }
             }
         }
     }
@@ -991,15 +998,42 @@ mod tests {
                     Ok(())
                 }).unwrap();
                 assert_eq!(exits.len(), 1);
+                let frames = vec![FrameKey::Function(outer), FrameKey::Function(edge.target)];
+                let calls = vec![edge.site.clone()];
+                let cache_drops = fields[..index]
+                    .iter()
+                    .map(|(field, initializer)| {
+                        assert!(matches!(
+                            &initializer.kind,
+                            Kind::Primitive { lemma: Primitive::CacheConstruction, callee, .. }
+                                if callee == "Regex::create_cache"
+                        ));
+                        let model::Origin::Static(program) = &initializer.value.origin else {
+                            panic!("prior initialized field retains its source program");
+                        };
+                        ActivePath {
+                            frames: frames.clone(),
+                            calls: calls.clone(),
+                            duties: vec![StackDuty {
+                                site: initializer.site.clone(),
+                                kind: DutyKind::CacheDrop {
+                                    field: field.clone(),
+                                    program: program.clone(),
+                                },
+                            }],
+                        }
+                    })
+                    .collect();
                 PartialCleanupPath {
                     initializer: value.site.clone(),
                     early_return: exits[0].clone(),
                     path: ActivePath {
-                        frames: vec![FrameKey::Function(outer), FrameKey::Function(edge.target)],
-                        calls: vec![edge.site.clone()],
+                        frames,
+                        calls,
                         duties: vec![],
                     },
                     initialized_fields: fields[..index].iter().map(|(name, _)| name.clone()).collect(),
+                    cache_drops,
                 }
             })
             .collect()
@@ -1099,6 +1133,7 @@ mod tests {
             let mut no_cache = 0_usize;
             let mut partial_paths = 0_usize;
             let mut nonempty_prefixes = 0_usize;
+            let mut three_field_controls = 0_usize;
             for analysis in checked.analyses() {
                 assert!(owners.insert(analysis.owner.as_str()));
                 let declaration = declarations
@@ -1142,6 +1177,42 @@ mod tests {
                 );
                 let expected =
                     expected_partial_cleanup(analysis.operations.recipe(), &analysis.marker);
+                for (index, path) in expected.iter().enumerate() {
+                    assert_eq!(path.initialized_fields.len(), index);
+                    assert_eq!(path.cache_drops.len(), index);
+                    assert!(
+                        path.path.duties.is_empty(),
+                        "the failed constructor is not active"
+                    );
+                    for (field, drop) in path.initialized_fields.iter().zip(&path.cache_drops) {
+                        assert_eq!(drop.frames, path.path.frames);
+                        assert_eq!(drop.calls, path.path.calls);
+                        let [duty] = drop.duties.as_slice() else {
+                            panic!("one active drop boundary, never a sum of sibling drops");
+                        };
+                        let DutyKind::CacheDrop {
+                            field: actual,
+                            program,
+                        } = &duty.kind
+                        else {
+                            panic!("each initialized cache requires its own drop slot");
+                        };
+                        assert_eq!(actual, field);
+                        assert!(!program.is_empty());
+                        assert_ne!(duty.site, path.initializer, "never drop the failed field");
+                    }
+                }
+                if expected.len() == 3 {
+                    three_field_controls += 1;
+                    assert_eq!(
+                        expected
+                            .iter()
+                            .map(|path| path.cache_drops.len())
+                            .collect::<Vec<_>>(),
+                        vec![0, 1, 2],
+                        "each partial-return prefix retains every prior cache"
+                    );
+                }
                 assert_eq!(analysis.partial_cleanup.as_deref(), Ok(expected.as_slice()));
                 let declared = declarations
                     .iter()
@@ -1172,6 +1243,10 @@ mod tests {
             }
             assert!(partial_paths > 0);
             assert!(nonempty_prefixes > 0);
+            assert!(
+                three_field_controls > 0,
+                "the zero/one/two-drop control must execute"
+            );
             assert_eq!(checked.recheck(view), Ok(()));
             Ok(())
         })

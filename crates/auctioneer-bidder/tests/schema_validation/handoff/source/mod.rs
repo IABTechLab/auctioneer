@@ -885,9 +885,21 @@ mod tests {
             let mut program_certificates = None;
             let mut registry_projection = None;
             let mut registry_acceptance = None;
+            let mut history_seed_refusal = None;
             let expected_programs = expected_programs(view);
+            let changed = CapturedSeed {
+                identity_sha256: seed.identity_sha256.clone(),
+                manifest_bytes: seed.manifest_bytes.clone(),
+                rust: [seed.rust.as_slice(), b" "].concat(),
+                build_root: seed.build_root.clone(),
+                out_dir: seed.out_dir.clone(),
+                snapshots: seed.snapshots.clone(),
+            };
+            assert_ne!(changed.rust, seed.rust);
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
+                history_seed_refusal =
+                    Some(work::source_search_histories(inputs, &changed, view).map(|_| ()));
                 caller_setup = Some(work::consumed_source_setup(inputs, seed, view));
                 caller_projection = Some([
                     work::join_caller_sources(inputs, seed, view, 1),
@@ -915,15 +927,6 @@ mod tests {
             assert_eq!(actual, Ok(24));
             assert_opening_coverage_control(seed, view, &data);
             assert_postcapture_control(seed, view, &data);
-            let changed = CapturedSeed {
-                identity_sha256: seed.identity_sha256.clone(),
-                manifest_bytes: seed.manifest_bytes.clone(),
-                rust: [seed.rust.as_slice(), b" "].concat(),
-                build_root: seed.build_root.clone(),
-                out_dir: seed.out_dir.clone(),
-                snapshots: seed.snapshots.clone(),
-            };
-            assert_ne!(changed.rust, seed.rust);
             assert_eq!(
                 programs::bind_current(&changed, view, &[]),
                 Err(programs::Refusal::Binding)
@@ -940,6 +943,7 @@ mod tests {
                 expected_programs,
                 registry_projection,
                 registry_acceptance,
+                history_seed_refusal,
             ))
         })
         .unwrap();
@@ -951,7 +955,12 @@ mod tests {
             expected_programs,
             registry_projection,
             registry_acceptance,
+            history_seed_refusal,
         ) = checked;
+        assert_eq!(
+            history_seed_refusal,
+            Some(Err(work::HistoryRefusal::OpeningSeed))
+        );
         assert_eq!(caller_setup, Some(Ok(())));
         work::assert_consumed_projection(caller_projection.unwrap());
         let attached = program_certificates.unwrap();
