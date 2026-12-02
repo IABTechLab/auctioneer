@@ -105,18 +105,20 @@ mod tests {
         (rows, expected)
     }
 
+    fn assert_program_heap_coverage(rows: &[ProgramHeapAnalysis], expected: &[String]) {
+        let expected_set = expected.iter().collect::<BTreeSet<_>>();
+        let actual_set = rows
+            .iter()
+            .map(|row| &row.identity)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(expected_set.len(), expected.len());
+        assert_eq!(actual_set.len(), rows.len());
+        assert_eq!(actual_set, expected_set, "exact graph plus runtime owner");
+    }
+
     fn assert_program_heaps((rows, expected): (Vec<ProgramHeapAnalysis>, Vec<String>)) {
         assert!(!expected.is_empty());
-        {
-            let expected_set = expected.iter().collect::<BTreeSet<_>>();
-            let actual_set = rows
-                .iter()
-                .map(|row| &row.identity)
-                .collect::<BTreeSet<_>>();
-            assert_eq!(expected_set.len(), expected.len());
-            assert_eq!(actual_set.len(), rows.len());
-            assert_eq!(actual_set, expected_set, "exact graph plus runtime owner");
-        }
+        assert_program_heap_coverage(&rows, &expected);
         let mut asymmetric = false;
         for row in rows {
             assert!(
