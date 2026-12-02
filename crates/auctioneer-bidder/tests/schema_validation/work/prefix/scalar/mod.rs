@@ -1,6 +1,6 @@
 //! Conditional own-source Counter/input facts, not dependency-cost authority.
 //!
-//! Only Auctioneer's native/input/json_size snapshots are matched here. Scalar
+//! Only Auctioneer's `native/input/json_size` snapshots are matched here. Scalar
 //! serialization and the provided std Write protocol cross the reviewed S1/S2
 //! boundary; no serde, formatter, string, slice or std body is interpreted.
 //! The Counter protocol below is conditional on that request protocol, not a
@@ -426,7 +426,7 @@ mod tests {
                     .to_token_stream()
                     .to_string()
             );
-            for (attempts, literal) in [(0, 0), (1, 65_536)] {
+            for (attempts, literal) in [(0, 0), (1, 0x0001_0000)] {
                 assert_eq!(
                     derive_scalar_sources(&equivalent, limits, attempts),
                     Ok(expected(literal))

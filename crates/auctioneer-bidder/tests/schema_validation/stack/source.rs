@@ -135,7 +135,7 @@ fn partial_cleanup_paths(
             if op.site == *early_return
                 && matches!(&op.kind, Kind::Exit(Exit::TryNone(target), _) if *target == inner.body.site)
             {
-                exits += 1;
+                exits = exits.checked_add(1).ok_or(operations::Refusal::Overflow)?;
             }
             Ok(())
         }).map_err(|_error| Refusal::PartialCleanup)?;
@@ -512,11 +512,11 @@ fn check_sources<'a>(
         let partial_cleanup = shape
             .as_ref()
             .map_err(|_error| Refusal::PartialCleanup)
-            .and_then(|shape| {
+            .and_then(|derived_shape| {
                 let schedule =
                     owner_schedule_data(operations.recipe(), view.graph(), body.owner, body.marker)
                         .map_err(|_error| Refusal::PartialCleanup)?;
-                partial_cleanup_paths(operations.recipe(), shape, &schedule)
+                partial_cleanup_paths(operations.recipe(), derived_shape, &schedule)
             });
         Ok(OwnerAnalysis {
             owner: body.owner.to_owned(),
@@ -531,8 +531,8 @@ fn check_sources<'a>(
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivePath, CallEdge, DutyKind, FrameKey, FrameSlot, PartialCleanupPath, Refusal,
-        StackDuty, StackShape, check_sources, derive_shape, partial_cleanup_paths,
+        ActivePath, CallEdge, DutyKind, FrameKey, FrameSlot, OwnerAnalysis, PartialCleanupPath,
+        Refusal, StackDuty, StackShape, check_sources, derive_shape, partial_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::with_current_descriptor;
@@ -546,7 +546,7 @@ mod tests {
             CallPath, DepthInputs, LogicalFormula, Refusal as StackRefusal, SourceHelper,
             TargetIdentity, evaluate_hypothetical,
         },
-        storage::owner_schedule_data,
+        storage::{OwnerSchedule, owner_schedule_data},
     };
     use serde_json::Value;
     use std::{collections::BTreeSet, slice};
@@ -1042,7 +1042,7 @@ mod tests {
     fn assert_partial_cleanup_controls(
         recipe: &Recipe,
         shape: &StackShape,
-        schedule: &crate::schema_validation::storage::OwnerSchedule,
+        schedule: &OwnerSchedule,
         expected: &[PartialCleanupPath],
     ) {
         assert_eq!(
@@ -1131,9 +1131,6 @@ mod tests {
             assert_eq!(checked.recheck(view), Ok(()));
             let mut owners = BTreeSet::new();
             let mut no_cache = 0_usize;
-            let mut partial_paths = 0_usize;
-            let mut nonempty_prefixes = 0_usize;
-            let mut three_field_controls = 0_usize;
             for analysis in checked.analyses() {
                 assert!(owners.insert(analysis.owner.as_str()));
                 let declaration = declarations
@@ -1166,91 +1163,109 @@ mod tests {
                 Err(handoff::Refusal::Binding)
             );
             assert_eq!(checked.recheck(view), Ok(()));
-            for analysis in checked.analyses() {
-                assert_eq!(
-                    analysis.shape.as_ref().map(|shape| &shape.roots),
-                    Ok(&analysis.operations.recipe().roots)
-                );
-                assert_inventory(
-                    analysis.operations.recipe(),
-                    analysis.shape.as_ref().unwrap(),
-                );
-                let expected =
-                    expected_partial_cleanup(analysis.operations.recipe(), &analysis.marker);
-                for (index, path) in expected.iter().enumerate() {
-                    assert_eq!(path.initialized_fields.len(), index);
-                    assert_eq!(path.cache_drops.len(), index);
-                    assert!(
-                        path.path.duties.is_empty(),
-                        "the failed constructor is not active"
-                    );
-                    for (field, drop) in path.initialized_fields.iter().zip(&path.cache_drops) {
-                        assert_eq!(drop.frames, path.path.frames);
-                        assert_eq!(drop.calls, path.path.calls);
-                        let [duty] = drop.duties.as_slice() else {
-                            panic!("one active drop boundary, never a sum of sibling drops");
-                        };
-                        let DutyKind::CacheDrop {
-                            field: actual,
-                            program,
-                        } = &duty.kind
-                        else {
-                            panic!("each initialized cache requires its own drop slot");
-                        };
-                        assert_eq!(actual, field);
-                        assert!(!program.is_empty());
-                        assert_ne!(duty.site, path.initializer, "never drop the failed field");
-                    }
-                }
-                if expected.len() == 3 {
-                    three_field_controls += 1;
-                    assert_eq!(
-                        expected
-                            .iter()
-                            .map(|path| path.cache_drops.len())
-                            .collect::<Vec<_>>(),
-                        vec![0, 1, 2],
-                        "each partial-return prefix retains every prior cache"
-                    );
-                }
-                assert_eq!(analysis.partial_cleanup.as_deref(), Ok(expected.as_slice()));
-                let declared = declarations
-                    .iter()
-                    .find(|row| row["owner"] == analysis.owner)
-                    .unwrap();
-                assert_eq!(
-                    expected.len(),
-                    declared["programs"].as_array().unwrap().len()
-                );
-                partial_paths += expected.len();
-                nonempty_prefixes += expected
-                    .iter()
-                    .filter(|row| !row.initialized_fields.is_empty())
-                    .count();
-                let schedule = owner_schedule_data(
-                    analysis.operations.recipe(),
-                    view.graph(),
-                    &analysis.owner,
-                    &analysis.marker,
-                )
-                .unwrap();
-                assert_partial_cleanup_controls(
-                    analysis.operations.recipe(),
-                    analysis.shape.as_ref().unwrap(),
-                    &schedule,
-                    &expected,
-                );
-            }
-            assert!(partial_paths > 0);
-            assert!(nonempty_prefixes > 0);
-            assert!(
-                three_field_controls > 0,
-                "the zero/one/two-drop control must execute"
-            );
+            assert_actual_partial_cleanup(checked.analyses(), declarations, view.graph());
             assert_eq!(checked.recheck(view), Ok(()));
             Ok(())
         })
         .unwrap();
+    }
+
+    fn assert_actual_partial_cleanup(
+        analyses: &[OwnerAnalysis],
+        declarations: &[Value],
+        graph: &Value,
+    ) {
+        let mut partial_paths = 0_usize;
+        let mut nonempty_prefixes = 0_usize;
+        let mut three_field_controls = 0_usize;
+        for analysis in analyses {
+            assert_eq!(
+                analysis.shape.as_ref().map(|shape| &shape.roots),
+                Ok(&analysis.operations.recipe().roots)
+            );
+            assert_inventory(
+                analysis.operations.recipe(),
+                analysis.shape.as_ref().unwrap(),
+            );
+            let expected = expected_partial_cleanup(analysis.operations.recipe(), &analysis.marker);
+            assert_partial_drop_paths(&expected);
+            if expected.len() == 3 {
+                three_field_controls = three_field_controls.checked_add(1).unwrap();
+                assert_eq!(
+                    expected
+                        .iter()
+                        .map(|path| path.cache_drops.len())
+                        .collect::<Vec<_>>(),
+                    vec![0, 1, 2],
+                    "each partial-return prefix retains every prior cache"
+                );
+            }
+            assert_eq!(analysis.partial_cleanup.as_deref(), Ok(expected.as_slice()));
+            let declared = declarations
+                .iter()
+                .find(|row| row["owner"] == analysis.owner)
+                .unwrap();
+            assert_eq!(
+                expected.len(),
+                declared["programs"].as_array().unwrap().len()
+            );
+            partial_paths = partial_paths.checked_add(expected.len()).unwrap();
+            nonempty_prefixes = nonempty_prefixes
+                .checked_add(
+                    expected
+                        .iter()
+                        .filter(|row| !row.initialized_fields.is_empty())
+                        .count(),
+                )
+                .unwrap();
+            let schedule = owner_schedule_data(
+                analysis.operations.recipe(),
+                graph,
+                &analysis.owner,
+                &analysis.marker,
+            )
+            .unwrap();
+            assert_partial_cleanup_controls(
+                analysis.operations.recipe(),
+                analysis.shape.as_ref().unwrap(),
+                &schedule,
+                &expected,
+            );
+        }
+        assert!(partial_paths > 0);
+        assert!(nonempty_prefixes > 0);
+        assert!(
+            three_field_controls > 0,
+            "the zero/one/two-drop control must execute"
+        );
+    }
+
+    fn assert_partial_drop_paths(expected: &[PartialCleanupPath]) {
+        for (index, path) in expected.iter().enumerate() {
+            assert_eq!(path.initialized_fields.len(), index);
+            assert_eq!(path.cache_drops.len(), index);
+            assert!(
+                path.path.duties.is_empty(),
+                "the failed constructor is not active"
+            );
+            for (field, drop) in path.initialized_fields.iter().zip(&path.cache_drops) {
+                assert_eq!(drop.frames, path.path.frames);
+                assert_eq!(drop.calls, path.path.calls);
+                let [duty] = drop.duties.as_slice() else {
+                    panic!("one active drop boundary, never a sum of sibling drops");
+                };
+                let DutyKind::CacheDrop {
+                    field: actual,
+                    program,
+                } = &duty.kind
+                else {
+                    panic!("each initialized cache requires its own drop slot");
+                };
+                assert_eq!(actual, field);
+                assert!(!program.is_empty());
+                assert_ne!(duty.site, path.initializer, "never drop the failed field");
+            }
+        }
     }
 
     fn call_fixture() -> BodyOperations {

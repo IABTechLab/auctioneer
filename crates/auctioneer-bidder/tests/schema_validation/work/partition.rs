@@ -18,6 +18,7 @@ use crate::schema_validation::{
     },
     storage::{OwnerSchedule, owner_schedule_data},
 };
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
@@ -148,7 +149,7 @@ struct SitePopulationBound {
 // distinguish them; they do not grant a dependency premise or numeric cost.
 // For-next populations include advances/None. Protocol setup, callbacks and
 // cleanup still need their own coverage; these are not closed work bounds.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 enum BoundaryRole {
     Direct(Primitive, String),
     Callback(Primitive, String),
@@ -162,7 +163,7 @@ struct BoundarySiteBound {
 }
 
 // Original Recipe metadata only, not a dependency cost or source authority.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct BoundaryProfile {
     source_function: String,
     site: Site,
@@ -202,7 +203,8 @@ impl OwnSourceBounds {
     ) -> Result<[(u64, u64); 3], CoupledRefusal> {
         let mut result = [(0, 0); 3];
         for (row, coefficient) in result.iter_mut().zip(self.coefficients()) {
-            let each = checked_bound(coefficient, cap).map_err(|_| CoupledRefusal::Overflow)?;
+            let each =
+                checked_bound(coefficient, cap).map_err(|_error| CoupledRefusal::Overflow)?;
             let total = each
                 .checked_mul(validations)
                 .ok_or(CoupledRefusal::Overflow)?;
@@ -630,11 +632,7 @@ fn boundary_inventory(
         }
         definitions.insert(call.target);
     }
-    let mut expected_calls = BTreeMap::new();
-    let mut expected_sites = BTreeSet::new();
-    let mut profiles = Vec::new();
-    let mut string_patterns = BTreeMap::new();
-    let mut callback_uses = BTreeMap::<_, (Site, Vec<(Site, Binding)>)>::new();
+    let mut census = BoundaryCensus::default();
     // Deriver already owns reachability/cycle checks. Inventory each checked
     // definition once; this neither repeats its graph analysis nor prices work.
     for id in &definitions {
@@ -646,121 +644,11 @@ fn boundary_inventory(
             if op.site.function != *id {
                 return Err(operations::Refusal::UnsupportedSource);
             }
-            if matches!(&op.kind, Kind::Value(Atom::Place))
-                && !(op.value.declaration.is_none() && matches!(&op.value.origin, Origin::Static(_)))
-            {
-                for (scope, uses) in callback_uses.values_mut() {
-                    if op.site.function == scope.function
-                        && op.site.lexical.starts_with(&scope.lexical)
-                        && op.value.declaration.as_ref().is_none_or(|declaration| {
-                            declaration.function != scope.function
-                                || !declaration.lexical.starts_with(&scope.lexical)
-                        })
-                    {
-                        uses.push((op.site.clone(), op.value.clone()));
-                    }
-                }
-            }
-            if let Kind::Choice { selector, arms } = &op.kind
-                && matches!(
-                    &selector.kind,
-                    Kind::Primitive { lemma: Primitive::StringAccess, callee, .. }
-                        if callee == "str::pattern_decision"
-                )
-                && string_patterns
-                    .insert(
-                        (selector.site.function, selector.site.lexical.clone()),
-                        arms.iter()
-                            .map(|arm| (arm.pattern.clone(), arm.guard.is_some()))
-                            .collect::<Vec<_>>(),
-                    )
-                    .is_some()
-            {
-                return Err(operations::Refusal::UnsupportedSource);
-            }
-            if let Kind::Call { target, .. } = &op.kind
-                && expected_calls
-                    .insert((op.site.function, op.site.lexical.clone()), *target)
-                    .is_some()
-            {
-                return Err(operations::Refusal::UnsupportedSource);
-            }
-            // Keep this raw Kind census independent of the counting hook.
-            let role = match &op.kind {
-                Kind::Primitive { lemma, callee, .. } => {
-                    Some(BoundaryRole::Direct(*lemma, callee.clone()))
-                }
-                Kind::Callback {
-                    protocol, callee, ..
-                } => Some(BoundaryRole::Callback(*protocol, callee.clone())),
-                Kind::Iterate {
-                    protocol, callee, ..
-                } => Some(BoundaryRole::Iteration(*protocol, callee.clone())),
-                _ => None,
-            };
-            if let Some(role) = role {
-                if !expected_sites.insert((op.site.function, op.site.lexical.clone(), role.clone()))
-                {
-                    return Err(operations::Refusal::UnsupportedSource);
-                }
-                if (matches!(&op.kind, Kind::Callback { .. })
-                    || matches!(&op.kind, Kind::Iterate { callee, .. } if callee == "Iterator::all"))
-                    && callback_uses.insert(
-                        (op.site.function, op.site.lexical.clone(), role.clone()),
-                        (coupled_child(&op.site, 1), Vec::new()),
-                    ).is_some()
-                {
-                    return Err(operations::Refusal::UnsupportedSource);
-                }
-                let (receiver, arguments, parameters) = match &op.kind {
-                    Kind::Primitive {
-                        receiver,
-                        arguments,
-                        ..
-                    } => (
-                        receiver.clone(),
-                        arguments
-                            .iter()
-                            .map(|argument| {
-                                let literal = match &argument.kind {
-                                    Kind::Value(Atom::Place) => None,
-                                    Kind::Value(atom) => Some(atom.clone()),
-                                    _ => None,
-                                };
-                                (argument.value.clone(), literal)
-                            })
-                            .collect(),
-                        Vec::new(),
-                    ),
-                    Kind::Callback {
-                        receiver,
-                        parameters,
-                        ..
-                    }
-                    | Kind::Iterate {
-                        receiver,
-                        parameters,
-                        ..
-                    } => (Some(receiver.clone()), Vec::new(), parameters.clone()),
-                    _ => return Err(operations::Refusal::UnsupportedSource),
-                };
-                profiles.push(BoundaryProfile {
-                    source_function: function.identity.clone(),
-                    site: op.site.clone(),
-                    role,
-                    receiver,
-                    arguments,
-                    parameters,
-                    result: op.value.clone(),
-                    string_patterns: Vec::new(),
-                    callback_uses: None,
-                });
-            }
-            Ok(())
+            census.record(function, op)
         })
         .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
     }
-    if calls != expected_calls {
+    if calls != census.expected_calls {
         return Err(CoupledRefusal::BoundaryCoverage);
     }
     let mut actual_sites = BTreeSet::new();
@@ -782,36 +670,200 @@ fn boundary_inventory(
             return Err(CoupledRefusal::BoundaryCoverage);
         }
     }
-    if actual_sites != expected_sites {
+    if actual_sites != census.expected_sites {
         return Err(CoupledRefusal::BoundaryCoverage);
     }
-    for profile in &mut profiles {
-        if matches!(&profile.role, BoundaryRole::Callback(_, _))
-            || matches!(&profile.role, BoundaryRole::Iteration(_, name) if name == "Iterator::all")
+    census.finish()
+}
+
+type BoundaryKey = (usize, Vec<usize>, BoundaryRole);
+
+#[derive(Default)]
+struct BoundaryCensus {
+    expected_calls: BTreeMap<(usize, Vec<usize>), usize>,
+    expected_sites: BTreeSet<BoundaryKey>,
+    profiles: Vec<BoundaryProfile>,
+    string_patterns: BTreeMap<(usize, Vec<usize>), Vec<(Pattern, bool)>>,
+    callback_uses: BTreeMap<BoundaryKey, (Site, Vec<(Site, Binding)>)>,
+}
+
+impl BoundaryCensus {
+    fn record(&mut self, function: &Function, op: &Op) -> Result<(), operations::Refusal> {
+        if matches!(&op.kind, Kind::Value(Atom::Place))
+            && !(op.value.declaration.is_none() && matches!(&op.value.origin, Origin::Static(_)))
         {
-            let (_, uses) = callback_uses
-                .remove(&(
-                    profile.site.function,
-                    profile.site.lexical.clone(),
-                    profile.role.clone(),
-                ))
-                .ok_or(CoupledRefusal::BoundaryCoverage)?;
-            profile.callback_uses = Some(uses);
+            for (scope, uses) in self.callback_uses.values_mut() {
+                if op.site.function == scope.function
+                    && op.site.lexical.starts_with(&scope.lexical)
+                    && op.value.declaration.as_ref().is_none_or(|declaration| {
+                        declaration.function != scope.function
+                            || !declaration.lexical.starts_with(&scope.lexical)
+                    })
+                {
+                    uses.push((op.site.clone(), op.value.clone()));
+                }
+            }
         }
-        if matches!(
-            &profile.role,
-            BoundaryRole::Direct(Primitive::StringAccess, callee)
-                if callee == "str::pattern_decision"
-        ) {
-            profile.string_patterns = string_patterns
-                .remove(&(profile.site.function, profile.site.lexical.clone()))
-                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        if let Kind::Choice { selector, arms } = &op.kind
+            && matches!(
+                &selector.kind,
+                Kind::Primitive { lemma: Primitive::StringAccess, callee, .. }
+                    if callee == "str::pattern_decision"
+            )
+            && self
+                .string_patterns
+                .insert(
+                    (selector.site.function, selector.site.lexical.clone()),
+                    arms.iter()
+                        .map(|arm| (arm.pattern.clone(), arm.guard.is_some()))
+                        .collect::<Vec<_>>(),
+                )
+                .is_some()
+        {
+            return Err(operations::Refusal::UnsupportedSource);
         }
+        if let Kind::Call { target, .. } = &op.kind
+            && self
+                .expected_calls
+                .insert((op.site.function, op.site.lexical.clone()), *target)
+                .is_some()
+        {
+            return Err(operations::Refusal::UnsupportedSource);
+        }
+        self.record_profile(function, op)
     }
-    if !string_patterns.is_empty() || !callback_uses.is_empty() {
-        return Err(CoupledRefusal::BoundaryCoverage);
+
+    fn record_profile(&mut self, function: &Function, op: &Op) -> Result<(), operations::Refusal> {
+        // Keep this raw Kind census independent of the counting hook.
+        let role = match &op.kind {
+            Kind::Primitive { lemma, callee, .. } => BoundaryRole::Direct(*lemma, callee.clone()),
+            Kind::Callback {
+                protocol, callee, ..
+            } => BoundaryRole::Callback(*protocol, callee.clone()),
+            Kind::Iterate {
+                protocol, callee, ..
+            } => BoundaryRole::Iteration(*protocol, callee.clone()),
+            Kind::Value(_)
+            | Kind::Scope { .. }
+            | Kind::Bind { .. }
+            | Kind::Evaluate(..)
+            | Kind::ScalarTest(..)
+            | Kind::Choice { .. }
+            | Kind::ShortCircuit(..)
+            | Kind::Call { .. }
+            | Kind::Service(_)
+            | Kind::Construct { .. }
+            | Kind::Exit(..) => return Ok(()),
+        };
+        if !self
+            .expected_sites
+            .insert((op.site.function, op.site.lexical.clone(), role.clone()))
+        {
+            return Err(operations::Refusal::UnsupportedSource);
+        }
+        if (matches!(&op.kind, Kind::Callback { .. })
+            || matches!(&op.kind, Kind::Iterate { callee, .. } if callee == "Iterator::all"))
+            && self
+                .callback_uses
+                .insert(
+                    (op.site.function, op.site.lexical.clone(), role.clone()),
+                    (coupled_child(&op.site, 1), Vec::new()),
+                )
+                .is_some()
+        {
+            return Err(operations::Refusal::UnsupportedSource);
+        }
+        self.profiles.push(boundary_profile(function, op, role)?);
+        Ok(())
     }
-    Ok(profiles)
+
+    fn finish(mut self) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
+        for profile in &mut self.profiles {
+            if matches!(&profile.role, BoundaryRole::Callback(_, _))
+                || matches!(&profile.role, BoundaryRole::Iteration(_, name) if name == "Iterator::all")
+            {
+                let (_, uses) = self
+                    .callback_uses
+                    .remove(&(
+                        profile.site.function,
+                        profile.site.lexical.clone(),
+                        profile.role.clone(),
+                    ))
+                    .ok_or(CoupledRefusal::BoundaryCoverage)?;
+                profile.callback_uses = Some(uses);
+            }
+            if matches!(
+                &profile.role,
+                BoundaryRole::Direct(Primitive::StringAccess, callee)
+                    if callee == "str::pattern_decision"
+            ) {
+                profile.string_patterns = self
+                    .string_patterns
+                    .remove(&(profile.site.function, profile.site.lexical.clone()))
+                    .ok_or(CoupledRefusal::BoundaryCoverage)?;
+            }
+        }
+        if !self.string_patterns.is_empty() || !self.callback_uses.is_empty() {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        Ok(self.profiles)
+    }
+}
+
+fn boundary_profile(
+    function: &Function,
+    op: &Op,
+    role: BoundaryRole,
+) -> Result<BoundaryProfile, operations::Refusal> {
+    let (receiver, arguments, parameters) = if let Kind::Primitive {
+        receiver,
+        arguments,
+        ..
+    } = &op.kind
+    {
+        (
+            receiver.clone(),
+            arguments
+                .iter()
+                .map(|argument| {
+                    let literal = if let Kind::Value(atom) = &argument.kind
+                        && !matches!(atom, Atom::Place)
+                    {
+                        Some(atom.clone())
+                    } else {
+                        None
+                    };
+                    (argument.value.clone(), literal)
+                })
+                .collect(),
+            Vec::new(),
+        )
+    } else if let Kind::Callback {
+        receiver,
+        parameters,
+        ..
+    }
+    | Kind::Iterate {
+        receiver,
+        parameters,
+        ..
+    } = &op.kind
+    {
+        (Some(receiver.clone()), Vec::new(), parameters.clone())
+    } else {
+        return Err(operations::Refusal::UnsupportedSource);
+    };
+    Ok(BoundaryProfile {
+        source_function: function.identity.clone(),
+        site: op.site.clone(),
+        role,
+        receiver,
+        arguments,
+        parameters,
+        result: op.value.clone(),
+        string_patterns: Vec::new(),
+        callback_uses: None,
+    })
 }
 
 fn coupled_input_refusal(recipe: &Recipe, refusal: Refusal, root: usize) -> CoupledRefusal {
@@ -1270,6 +1322,7 @@ struct SearchOccurrences {
     occurrences: Occurrences,
 }
 
+#[derive(Clone, Copy)]
 enum OwnEvent {
     SourceVisit,
     ControlVisit,
@@ -1679,7 +1732,7 @@ impl Deriver<'_> {
             OwnEvent::ControlVisit => &mut own.control_visits,
             OwnEvent::ScalarComparison => &mut own.scalar_comparisons,
         };
-        if let Err(error) = next.and_then(|next| slot.combine(next)) {
+        if let Err(error) = next.and_then(|occurrences| slot.combine(occurrences)) {
             self.own_source = Err(error);
         }
     }
@@ -1689,7 +1742,7 @@ impl Deriver<'_> {
             return;
         }
         let next = u64::try_from(repeats)
-            .map_err(|_| Refusal::Overflow)
+            .map_err(|_error| Refusal::Overflow)
             .and_then(|factor| self.occurrences()?.scaled(factor));
         self.record_own(event, next);
     }
@@ -1703,7 +1756,17 @@ impl Deriver<'_> {
             Kind::Iterate {
                 protocol, callee, ..
             } => BoundaryRole::Iteration(*protocol, callee.clone()),
-            _ => return Err(unsupported(op)),
+            Kind::Value(_)
+            | Kind::Scope { .. }
+            | Kind::Bind { .. }
+            | Kind::Evaluate(..)
+            | Kind::ScalarTest(..)
+            | Kind::Choice { .. }
+            | Kind::ShortCircuit(..)
+            | Kind::Call { .. }
+            | Kind::Service(_)
+            | Kind::Construct { .. }
+            | Kind::Exit(..) => return Err(unsupported(op)),
         };
         if let Some(prior) = self
             .boundaries
@@ -3033,11 +3096,14 @@ mod tests {
         assert_eq!(steps.len(), 1);
         let site = steps[0].site.clone();
         let mut unguarded = recipe.clone();
-        let Kind::Scope { steps, .. } = &mut unguarded.functions.get_mut(&root).unwrap().body.kind
+        let Kind::Scope {
+            steps: unguarded_steps,
+            ..
+        } = &mut unguarded.functions.get_mut(&root).unwrap().body.kind
         else {
             panic!("guarded fixture scope");
         };
-        let Kind::Choice { arms, .. } = &mut steps[0].kind else {
+        let Kind::Choice { arms, .. } = &mut unguarded_steps[0].kind else {
             panic!("guarded fixture choice");
         };
         assert!(matches!(&arms[0].pattern, model::Pattern::Or(_)));
@@ -5042,7 +5108,7 @@ mod coupled_tests {
 
         mod search_tests {
             use super::super::super::{
-                BoundaryRole, CoupledSearchBounds, NodeCapData, OwnSourceBounds,
+                BoundaryProfile, BoundaryRole, CoupledSearchBounds, NodeCapData, OwnSourceBounds,
                 ProgramSearchBound, Refusal, SourceBoundCoeff, check_boundary_inventory,
                 coupled_partition, coupled_search_bounds, partition_analysis, search_projection,
             };
@@ -5457,9 +5523,9 @@ mod coupled_tests {
                 ] {
                     let classified = operations::classify_source_body(&syntax, &[], &[]).unwrap();
                     let recipe = classified.recipe();
-                    for (cap, each, two) in cases {
+                    for (nodes, each, two) in cases {
                         for validations in [0, 2] {
-                            let cap = NodeCapData { nodes: cap };
+                            let cap = NodeCapData { nodes };
                             let analysis =
                                 partition_analysis(recipe, &recipe.roots, cap, validations, &[])
                                     .unwrap();
@@ -5527,11 +5593,11 @@ mod coupled_tests {
                 let recipe = classified.recipe();
                 let cap = NodeCapData { nodes: 0x8000_0000 };
                 for validations in [0, 1] {
-                    let analysis =
+                    let nested_analysis =
                         partition_analysis(recipe, &recipe.roots, cap, validations, &[]).unwrap();
-                    assert!(analysis.input.helper_calls.is_empty());
+                    assert!(nested_analysis.input.helper_calls.is_empty());
                     assert_eq!(
-                        analysis.input.iterator_callbacks_per_attempt,
+                        nested_analysis.input.iterator_callbacks_per_attempt,
                         SourceBoundCoeff {
                             constant: 0,
                             nodes: 0x8000_0000,
@@ -5539,35 +5605,52 @@ mod coupled_tests {
                     );
                     assert_eq!(
                         super::super::super::checked_bound(
-                            analysis.input.iterator_callbacks_per_attempt,
+                            nested_analysis.input.iterator_callbacks_per_attempt,
                             cap
                         ),
                         Ok(0x4000_0000_0000_0000),
                     );
                     assert_eq!(
-                        analysis.own_source.unwrap().checked(cap, validations),
+                        nested_analysis
+                            .own_source
+                            .unwrap()
+                            .checked(cap, validations),
                         Err(CoupledRefusal::Overflow),
                     );
                 }
+                assert_literal_own_projection_overflow();
+            }
+
+            fn assert_literal_own_projection_overflow() {
                 let literal: syn::File = syn::parse_quote! {
                     fn is_valid(instance: &serde_json::Value) -> bool { true }
                 };
-                let classified = operations::classify_source_body(&literal, &[], &[]).unwrap();
-                let recipe = classified.recipe();
-                let cap = NodeCapData { nodes: 7 };
-                let analysis =
-                    partition_analysis(recipe, &recipe.roots, cap, u64::MAX, &[]).unwrap();
-                assert_eq!(analysis.input.attempts, u64::MAX);
-                assert!(analysis.input.helper_calls.is_empty());
+                let literal_classified =
+                    operations::classify_source_body(&literal, &[], &[]).unwrap();
+                let literal_recipe = literal_classified.recipe();
+                let literal_cap = NodeCapData { nodes: 7 };
+                let literal_analysis = partition_analysis(
+                    literal_recipe,
+                    &literal_recipe.roots,
+                    literal_cap,
+                    u64::MAX,
+                    &[],
+                )
+                .unwrap();
+                assert_eq!(literal_analysis.input.attempts, u64::MAX);
+                assert!(literal_analysis.input.helper_calls.is_empty());
                 assert_eq!(
-                    analysis.input.iterator_callbacks_per_attempt,
+                    literal_analysis.input.iterator_callbacks_per_attempt,
                     SourceBoundCoeff {
                         constant: 0,
                         nodes: 0,
                     }
                 );
                 assert_eq!(
-                    analysis.own_source.unwrap().checked(cap, u64::MAX),
+                    literal_analysis
+                        .own_source
+                        .unwrap()
+                        .checked(literal_cap, u64::MAX),
                     Err(CoupledRefusal::Overflow),
                 );
             }
@@ -5816,7 +5899,17 @@ mod coupled_tests {
                     Kind::Iterate {
                         protocol, callee, ..
                     } => Some(BoundaryRole::Iteration(*protocol, callee.clone())),
-                    _ => None,
+                    Kind::Value(_)
+                    | Kind::Scope { .. }
+                    | Kind::Bind { .. }
+                    | Kind::Evaluate(..)
+                    | Kind::ScalarTest(..)
+                    | Kind::Choice { .. }
+                    | Kind::ShortCircuit(..)
+                    | Kind::Call { .. }
+                    | Kind::Service(_)
+                    | Kind::Construct { .. }
+                    | Kind::Exit(..) => None,
                 }
             }
 
@@ -5855,9 +5948,17 @@ mod coupled_tests {
                 for whole in [false, true] {
                     let mut incorrect = rows.clone();
                     if whole {
-                        incorrect[0].population.invocations_upper += 1;
+                        incorrect[0].population.invocations_upper = incorrect[0]
+                            .population
+                            .invocations_upper
+                            .checked_add(1)
+                            .unwrap();
                     } else {
-                        incorrect[0].population.per_validation_upper += 1;
+                        incorrect[0].population.per_validation_upper = incorrect[0]
+                            .population
+                            .per_validation_upper
+                            .checked_add(1)
+                            .unwrap();
                     }
                     assert_eq!(
                         check_boundary_inventory(&fixture.recipe, input, &incorrect),
@@ -5871,6 +5972,12 @@ mod coupled_tests {
                     check_boundary_inventory(&fixture.recipe, input, &overflow),
                     Err(CoupledRefusal::Overflow)
                 );
+                assert_boundary_call_refusals(bounds, fixture);
+            }
+
+            fn assert_boundary_call_refusals(bounds: &CoupledSearchBounds, fixture: &Fixture) {
+                let input = bounds.input.input_partition.as_ref().unwrap();
+                let rows = &bounds.boundary_sites;
                 let mut missing_call = input.clone();
                 let mut wrong_role = rows.clone();
                 wrong_role[0].role = BoundaryRole::Direct(
@@ -6010,7 +6117,7 @@ mod coupled_tests {
                         && callee == "str::pattern_decision"
                     {
                         let [operand] = arguments.as_slice() else { panic!("one string selector operand"); };
-                        assert!(matches!(&operand.kind, Kind::Primitive { lemma: Primitive::StringAccess, callee, .. } if callee == "String::as_str"));
+                        assert!(matches!(&operand.kind, Kind::Primitive { lemma: Primitive::StringAccess, callee: operand_callee, .. } if operand_callee == "String::as_str"));
                         assert_eq!(op.site, operand.site);
                         paired.push(op.site.clone());
                     }
@@ -6237,8 +6344,6 @@ mod coupled_tests {
             }
 
             fn assert_boundary_profiles() {
-                use crate::schema_validation::operations::model::{Atom, Pattern, Ty};
-
                 for validations in [2, 0] {
                     let mut sample = super::super::fixture(false);
                     *function_mut(&mut sample, "leaf").block = syn::parse_quote!({
@@ -6264,9 +6369,9 @@ mod coupled_tests {
                         },
                     )
                     .unwrap();
-                    let profiles = bounds.validation_boundary_profiles(&sample.recipe);
-                    assert_eq!(profiles.as_ref().map(|_| ()), Ok(()));
-                    let profiles = profiles.unwrap();
+                    let profile_result = bounds.validation_boundary_profiles(&sample.recipe);
+                    assert_eq!(profile_result.as_ref().map(|_| ()), Ok(()));
+                    let profiles = profile_result.unwrap();
                     assert_eq!(profiles.len(), bounds.boundary_sites.len());
                     let profile_sites = profiles
                         .iter()
@@ -6291,66 +6396,70 @@ mod coupled_tests {
                             ))
                             .collect::<BTreeSet<_>>()
                     );
-                    let numeric = profiles
-                        .iter()
-                        .filter(|row| {
-                            matches!(&row.role, BoundaryRole::Direct(Primitive::Numeric, _))
-                        })
-                        .collect::<Vec<_>>();
-                    assert_eq!(numeric.len(), 1);
-                    let numeric = numeric[0];
-                    assert_eq!(numeric.source_function, "__coupled_impl::leaf");
-                    assert_eq!(numeric.receiver, None);
-                    assert_eq!(numeric.arguments.len(), 2);
-                    assert_eq!(numeric.arguments[0].0.ty, Ty::Number);
-                    assert!(numeric.arguments[0].0.borrowed);
-                    assert_eq!(numeric.arguments[0].1, None);
-                    assert_eq!(numeric.arguments[1].0.ty, Ty::Scalar);
-                    assert_eq!(
-                        numeric.arguments[1].1,
-                        Some(Atom::Scalar("1u64".to_owned()))
-                    );
-                    assert_eq!(numeric.result.ty, Ty::Bool);
-                    assert!(numeric.parameters.is_empty());
-                    assert!(numeric.string_patterns.is_empty());
-                    let contains = profiles
-                        .iter()
-                        .filter(|row| matches!(&row.role, BoundaryRole::Direct(Primitive::MapAccess, name) if name == "Map::contains_key"))
-                        .collect::<Vec<_>>();
-                    assert_eq!(contains.len(), 1);
-                    assert_eq!(contains[0].receiver.as_ref().unwrap().ty, Ty::Map);
-                    assert_eq!(
-                        contains[0].arguments[1].1,
-                        Some(Atom::String("fake_\u{e9}".to_owned()))
-                    );
-                    let decision = profiles
-                        .iter()
-                        .filter(|row| matches!(&row.role, BoundaryRole::Direct(Primitive::StringAccess, name) if name == "str::pattern_decision"))
-                        .collect::<Vec<_>>();
-                    assert_eq!(decision.len(), 1);
-                    assert_eq!(
-                        decision[0].string_patterns,
-                        vec![
-                            (
-                                Pattern::Or(vec![
-                                    Pattern::Literal("\"fake_one\"".to_owned()),
-                                    Pattern::Literal("\"fake_two\"".to_owned()),
-                                ]),
-                                false
-                            ),
-                            (Pattern::Wild, false),
-                        ]
-                    );
-                    assert!(profiles.iter().any(|row| matches!(
-                        &row.role,
-                        BoundaryRole::Iteration(Primitive::IteratorProtocol, _)
-                    ) && row.parameters.len() == 1));
+                    assert_profile_contents(&profiles);
                     bounds.boundary_sites.pop().unwrap();
                     assert_eq!(
                         bounds.validation_boundary_profiles(&sample.recipe),
                         Err(CoupledRefusal::BoundaryCoverage)
                     );
                 }
+            }
+
+            fn assert_profile_contents(profiles: &[BoundaryProfile]) {
+                use crate::schema_validation::operations::model::{Atom, Pattern, Ty};
+
+                let numeric_profiles = profiles
+                    .iter()
+                    .filter(|row| matches!(&row.role, BoundaryRole::Direct(Primitive::Numeric, _)))
+                    .collect::<Vec<_>>();
+                assert_eq!(numeric_profiles.len(), 1);
+                let numeric = numeric_profiles[0];
+                assert_eq!(numeric.source_function, "__coupled_impl::leaf");
+                assert_eq!(numeric.receiver, None);
+                assert_eq!(numeric.arguments.len(), 2);
+                assert_eq!(numeric.arguments[0].0.ty, Ty::Number);
+                assert!(numeric.arguments[0].0.borrowed);
+                assert_eq!(numeric.arguments[0].1, None);
+                assert_eq!(numeric.arguments[1].0.ty, Ty::Scalar);
+                assert_eq!(
+                    numeric.arguments[1].1,
+                    Some(Atom::Scalar("1u64".to_owned()))
+                );
+                assert_eq!(numeric.result.ty, Ty::Bool);
+                assert!(numeric.parameters.is_empty());
+                assert!(numeric.string_patterns.is_empty());
+                let contains = profiles
+                        .iter()
+                        .filter(|row| matches!(&row.role, BoundaryRole::Direct(Primitive::MapAccess, name) if name == "Map::contains_key"))
+                        .collect::<Vec<_>>();
+                assert_eq!(contains.len(), 1);
+                assert_eq!(contains[0].receiver.as_ref().unwrap().ty, Ty::Map);
+                assert_eq!(
+                    contains[0].arguments[1].1,
+                    Some(Atom::String("fake_\u{e9}".to_owned()))
+                );
+                let decision = profiles
+                        .iter()
+                        .filter(|row| matches!(&row.role, BoundaryRole::Direct(Primitive::StringAccess, name) if name == "str::pattern_decision"))
+                        .collect::<Vec<_>>();
+                assert_eq!(decision.len(), 1);
+                assert_eq!(
+                    decision[0].string_patterns,
+                    vec![
+                        (
+                            Pattern::Or(vec![
+                                Pattern::Literal("\"fake_one\"".to_owned()),
+                                Pattern::Literal("\"fake_two\"".to_owned()),
+                            ]),
+                            false
+                        ),
+                        (Pattern::Wild, false),
+                    ]
+                );
+                assert!(profiles.iter().any(|row| matches!(
+                    &row.role,
+                    BoundaryRole::Iteration(Primitive::IteratorProtocol, _)
+                ) && row.parameters.len() == 1));
             }
 
             fn assert_profile_uses(
@@ -6402,7 +6511,7 @@ mod coupled_tests {
                     Ok(())
                 })
                 .unwrap();
-                for (profile, expected) in rows.into_iter().zip(expected) {
+                for (profile, expected_uses) in rows.into_iter().zip(expected) {
                     assert!(
                         profile.callback_uses.is_some(),
                         "missing callback source-use census"
@@ -6413,9 +6522,9 @@ mod coupled_tests {
                         .map(|(_, binding)| binding.place.as_str())
                         .collect::<Vec<_>>();
                     names.sort_unstable();
-                    let mut expected = expected.to_vec();
-                    expected.sort_unstable();
-                    assert_eq!(names, expected);
+                    let mut sorted_expected = expected_uses.to_vec();
+                    sorted_expected.sort_unstable();
+                    assert_eq!(names, sorted_expected);
                     let mut scope = profile.site.lexical.clone();
                     scope.push(1);
                     let mut unique = BTreeSet::new();
@@ -6437,170 +6546,178 @@ mod coupled_tests {
 
             fn assert_callback_source_uses() {
                 for validations in [2, 0] {
-                    let fixture = protocol_fixture(false);
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        ENTRY,
-                        "Iterator::all",
-                        &[&["__cache"]],
-                    );
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        STRING_LEAF,
-                        "Option::is_some_and",
-                        &[&["__cache", "__cache", "subject", "subject"]],
-                    );
-
-                    let fixture = eight_site_fixture();
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        STRING_LEAF,
-                        "Option::is_some_and",
-                        &[&[
-                            "__cache", "__cache", "__cache", "__cache", "__cache", "__cache",
-                            "__cache", "__cache", "__cache", "subject", "subject", "subject",
-                            "subject", "subject", "subject", "subject", "subject", "subject",
-                        ]],
-                    );
-
-                    let fixture = super::local_fixture();
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        ENTRY,
-                        "Iterator::all",
-                        &[&["__cache", "__cache", "__req_0"]],
-                    );
-
-                    let fixture = protocol_fixture(true);
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        ENTRY,
-                        "Iterator::all",
-                        &[&["__cache"]],
-                    );
-                    let bounds = searches(
-                        &fixture,
-                        7,
-                        CoupledPopulation {
-                            factories: 3,
-                            validations,
-                        },
-                    )
-                    .unwrap();
-                    let profiles = bounds
-                        .validation_boundary_profiles(&fixture.recipe)
-                        .unwrap();
-                    let loops = profiles.iter().filter(|row| matches!(&row.role, BoundaryRole::Iteration(_, name) if name == "Iterator::next/for")).collect::<Vec<_>>();
-                    assert_eq!(loops.len(), 1);
-                    assert_eq!(loops[0].callback_uses, None);
-
-                    let mut fixture = super::super::fixture(false);
-                    *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
-                        __cache.reset();
-                        match instance {
-                            serde_json::Value::Array(items) => items.iter().all(|instance| true),
-                            _ => false,
-                        }
-                    });
-                    rebuild(&mut fixture);
-                    assert_profile_uses(&fixture, validations, ENTRY, "Iterator::all", &[&[]]);
-
-                    *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
-                        __cache.reset();
-                        match instance {
-                            serde_json::Value::Array(items) => {
-                                items.iter().all(|instance| match instance {
-                                    serde_json::Value::Array(items) => {
-                                        items.iter().all(|instance| leaf(instance, __cache))
-                                    }
-                                    _ => true,
-                                })
-                            }
-                            _ => false,
-                        }
-                    });
-                    rebuild(&mut fixture);
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        ENTRY,
-                        "Iterator::all",
-                        &[&["__cache"], &["__cache"]],
-                    );
-
-                    let mut fixture = protocol_fixture(false);
-                    *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
-                        __cache.reset();
-                        match instance {
-                            serde_json::Value::Object(obj) => {
-                                obj.iter().all(|(key, instance)| match instance {
-                                    serde_json::Value::Array(items) => {
-                                        items.iter().all(|instance| key_leaf(key, __cache))
-                                    }
-                                    _ => true,
-                                })
-                            }
-                            _ => false,
-                        }
-                    });
-                    rebuild(&mut fixture);
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        ENTRY,
-                        "Iterator::all",
-                        &[&["__cache"], &["__cache", "key"]],
-                    );
-
-                    let mut fixture = protocol_fixture(false);
-                    *function_mut(&mut fixture, "string_leaf").block = syn::parse_quote!({
-                        let ready = PATTERN_1_REGEX.as_ref().is_some();
-                        PATTERN_0_REGEX.as_ref().is_some_and(|regex| {
-                            PATTERN_1_REGEX.as_ref().is_some()
-                                && ready
-                                && sentinel(subject, __cache)
-                                && regex
-                                    .search_half_with(
-                                        &mut __cache.pattern_0_cache,
-                                        &__ra::Input::new(subject).earliest(true),
-                                    )
-                                    .is_some()
-                        })
-                    });
-                    rebuild(&mut fixture);
-                    let callback = super::super::site(&fixture.recipe, STRING_LEAF, |op| {
-                        matches!(&op.kind, Kind::Callback { .. })
-                    });
-                    let mut scope = callback.lexical.clone();
-                    scope.push(1);
-                    let source = &fixture.recipe.functions[&function(&fixture.recipe, STRING_LEAF)];
-                    let mut statics = 0;
-                    operations::model::walk(&source.body, &mut |op| {
-                        if matches!(
-                            &op.kind,
-                            Kind::Value(crate::schema_validation::operations::model::Atom::Place)
-                        ) && op.value.place == SECOND
-                            && op.site.lexical.starts_with(&scope)
-                        {
-                            statics += 1;
-                        }
-                        Ok(())
-                    })
-                    .unwrap();
-                    assert_eq!(statics, 1, "in-body static before-state");
-                    assert_profile_uses(
-                        &fixture,
-                        validations,
-                        STRING_LEAF,
-                        "Option::is_some_and",
-                        &[&["__cache", "__cache", "subject", "subject", "ready"]],
-                    );
+                    assert_basic_callback_source_uses(validations);
+                    assert_nested_callback_source_uses(validations);
+                    assert_static_callback_source_uses(validations);
                 }
+            }
+
+            fn assert_basic_callback_source_uses(validations: u64) {
+                let fixture = protocol_fixture(false);
+                assert_profile_uses(
+                    &fixture,
+                    validations,
+                    ENTRY,
+                    "Iterator::all",
+                    &[&["__cache"]],
+                );
+                assert_profile_uses(
+                    &fixture,
+                    validations,
+                    STRING_LEAF,
+                    "Option::is_some_and",
+                    &[&["__cache", "__cache", "subject", "subject"]],
+                );
+
+                let eight = eight_site_fixture();
+                assert_profile_uses(
+                    &eight,
+                    validations,
+                    STRING_LEAF,
+                    "Option::is_some_and",
+                    &[&[
+                        "__cache", "__cache", "__cache", "__cache", "__cache", "__cache",
+                        "__cache", "__cache", "__cache", "subject", "subject", "subject",
+                        "subject", "subject", "subject", "subject", "subject", "subject",
+                    ]],
+                );
+
+                let local = super::local_fixture();
+                assert_profile_uses(
+                    &local,
+                    validations,
+                    ENTRY,
+                    "Iterator::all",
+                    &[&["__cache", "__cache", "__req_0"]],
+                );
+
+                let rescan = protocol_fixture(true);
+                assert_profile_uses(
+                    &rescan,
+                    validations,
+                    ENTRY,
+                    "Iterator::all",
+                    &[&["__cache"]],
+                );
+                let bounds = searches(
+                    &rescan,
+                    7,
+                    CoupledPopulation {
+                        factories: 3,
+                        validations,
+                    },
+                )
+                .unwrap();
+                let profiles = bounds.validation_boundary_profiles(&rescan.recipe).unwrap();
+                let loops = profiles.iter().filter(|row| matches!(&row.role, BoundaryRole::Iteration(_, name) if name == "Iterator::next/for")).collect::<Vec<_>>();
+                assert_eq!(loops.len(), 1);
+                assert_eq!(loops[0].callback_uses, None);
+            }
+
+            fn assert_nested_callback_source_uses(validations: u64) {
+                let mut fixture = super::super::fixture(false);
+                *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    match instance {
+                        serde_json::Value::Array(items) => items.iter().all(|instance| true),
+                        _ => false,
+                    }
+                });
+                rebuild(&mut fixture);
+                assert_profile_uses(&fixture, validations, ENTRY, "Iterator::all", &[&[]]);
+
+                *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    match instance {
+                        serde_json::Value::Array(items) => {
+                            items.iter().all(|instance| match instance {
+                                serde_json::Value::Array(items) => {
+                                    items.iter().all(|instance| leaf(instance, __cache))
+                                }
+                                _ => true,
+                            })
+                        }
+                        _ => false,
+                    }
+                });
+                rebuild(&mut fixture);
+                assert_profile_uses(
+                    &fixture,
+                    validations,
+                    ENTRY,
+                    "Iterator::all",
+                    &[&["__cache"], &["__cache"]],
+                );
+
+                let mut keys = protocol_fixture(false);
+                *function_mut(&mut keys, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    match instance {
+                        serde_json::Value::Object(obj) => {
+                            obj.iter().all(|(key, instance)| match instance {
+                                serde_json::Value::Array(items) => {
+                                    items.iter().all(|instance| key_leaf(key, __cache))
+                                }
+                                _ => true,
+                            })
+                        }
+                        _ => false,
+                    }
+                });
+                rebuild(&mut keys);
+                assert_profile_uses(
+                    &keys,
+                    validations,
+                    ENTRY,
+                    "Iterator::all",
+                    &[&["__cache"], &["__cache", "key"]],
+                );
+            }
+
+            fn assert_static_callback_source_uses(validations: u64) {
+                use crate::schema_validation::operations::model::Atom;
+
+                let mut fixture = protocol_fixture(false);
+                *function_mut(&mut fixture, "string_leaf").block = syn::parse_quote!({
+                    let ready = PATTERN_1_REGEX.as_ref().is_some();
+                    PATTERN_0_REGEX.as_ref().is_some_and(|regex| {
+                        PATTERN_1_REGEX.as_ref().is_some()
+                            && ready
+                            && sentinel(subject, __cache)
+                            && regex
+                                .search_half_with(
+                                    &mut __cache.pattern_0_cache,
+                                    &__ra::Input::new(subject).earliest(true),
+                                )
+                                .is_some()
+                    })
+                });
+                rebuild(&mut fixture);
+                let callback = super::super::site(&fixture.recipe, STRING_LEAF, |op| {
+                    matches!(&op.kind, Kind::Callback { .. })
+                });
+                let mut scope = callback.lexical.clone();
+                scope.push(1);
+                let source = &fixture.recipe.functions[&function(&fixture.recipe, STRING_LEAF)];
+                let mut statics = 0_u64;
+                operations::model::walk(&source.body, &mut |op| {
+                    if matches!(&op.kind, Kind::Value(Atom::Place))
+                        && op.value.place == SECOND
+                        && op.site.lexical.starts_with(&scope)
+                    {
+                        statics = statics.checked_add(1).unwrap();
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(statics, 1_u64, "in-body static before-state");
+                assert_profile_uses(
+                    &fixture,
+                    validations,
+                    STRING_LEAF,
+                    "Option::is_some_and",
+                    &[&["__cache", "__cache", "subject", "subject", "ready"]],
+                );
             }
 
             #[test]
@@ -6654,6 +6771,11 @@ mod coupled_tests {
                     (bounds.per_validation_upper, bounds.invocations_upper),
                     (21, 42)
                 );
+                assert_eight_site_multiplicity(population);
+                assert_hostname_multiplicity();
+            }
+
+            fn assert_eight_site_multiplicity(population: CoupledPopulation) {
                 let eight = eight_site_fixture();
                 let eight_bounds = searches(&eight, 7, population).unwrap();
                 assert_eq!(eight_bounds.programs.len(), 2);
@@ -6687,7 +6809,9 @@ mod coupled_tests {
                     ),
                     (56, 112)
                 );
+            }
 
+            fn assert_hostname_multiplicity() {
                 let mut hostname = repeated_helper_fixture();
                 *function_mut(&mut hostname, "string_leaf").block = syn::parse_quote!({
                     sentinel(subject, __cache)
@@ -6720,7 +6844,20 @@ mod coupled_tests {
                                 } if callee == "crate::schema::staging::formats::uuid" => {
                                     uuid_sites.push(op.site.clone());
                                 }
-                                _ => {}
+                                Kind::Value(_)
+                                | Kind::Scope { .. }
+                                | Kind::Bind { .. }
+                                | Kind::Evaluate(..)
+                                | Kind::ScalarTest(..)
+                                | Kind::Choice { .. }
+                                | Kind::ShortCircuit(..)
+                                | Kind::Call { .. }
+                                | Kind::Primitive { .. }
+                                | Kind::Service(_)
+                                | Kind::Iterate { .. }
+                                | Kind::Callback { .. }
+                                | Kind::Construct { .. }
+                                | Kind::Exit(..) => {}
                             }
                             Ok(())
                         },
@@ -6732,6 +6869,10 @@ mod coupled_tests {
                 assert_eq!(uuid_sites.len(), 1);
                 assert_ne!(hostname_sites[0], hostname_sites[1]);
                 assert_ne!(hostname_sites[0].function, hostname_sites[2].function);
+                assert_hostname_population_cases(&hostname, &hostname_sites);
+            }
+
+            fn assert_hostname_population_cases(hostname: &Fixture, hostname_sites: &[Site]) {
                 for (
                     cap,
                     factories,
@@ -6750,7 +6891,7 @@ mod coupled_tests {
                     (7, 0, 2, 14, 28, 7, 14, 35, 70),
                 ] {
                     let bounds = searches(
-                        &hostname,
+                        hostname,
                         cap,
                         CoupledPopulation {
                             factories,
@@ -6759,39 +6900,15 @@ mod coupled_tests {
                     )
                     .unwrap();
                     assert_eq!(bounds.check_boundary_coverage(&hostname.recipe), Ok(()));
-                    let rows = bounds
-                        .boundary_sites
-                        .iter()
-                        .filter(|row| {
-                            row.role
-                                == BoundaryRole::Direct(
-                                    Primitive::HostnameFormat,
-                                    "crate::schema::staging::formats::hostname".to_owned(),
-                                )
-                        })
-                        .collect::<Vec<_>>();
-                    assert_eq!(rows.len(), 3);
-                    for (site, (nodes, upper, invocations)) in hostname_sites.iter().zip([
-                        (2, twice, twice_total),
-                        (2, twice, twice_total),
-                        (1, once, once_total),
-                    ]) {
-                        let matching = rows
-                            .iter()
-                            .filter(|row| row.population.site == *site)
-                            .collect::<Vec<_>>();
-                        assert_eq!(matching.len(), 1);
-                        let row = &matching[0].population;
-                        assert_eq!(
-                            (
-                                row.per_validation.constant,
-                                row.per_validation.nodes,
-                                row.per_validation_upper,
-                                row.invocations_upper
-                            ),
-                            (0, nodes, upper, invocations)
-                        );
-                    }
+                    assert_hostname_boundary_rows(
+                        &bounds,
+                        hostname_sites,
+                        [
+                            (2, twice, twice_total),
+                            (2, twice, twice_total),
+                            (1, once, once_total),
+                        ],
+                    );
                     // The existing Deriver, not a second helper walk, owns repeats.
                     let sentinel = function(&hostname.recipe, SENTINEL);
                     let calls = bounds
@@ -6816,6 +6933,42 @@ mod coupled_tests {
                     assert_eq!(
                         bounds.hostname_populations(&hostname.recipe),
                         Ok((each, total))
+                    );
+                }
+            }
+
+            fn assert_hostname_boundary_rows(
+                bounds: &CoupledSearchBounds,
+                hostname_sites: &[Site],
+                expected: [(u64, u64, u64); 3],
+            ) {
+                let rows = bounds
+                    .boundary_sites
+                    .iter()
+                    .filter(|row| {
+                        row.role
+                            == BoundaryRole::Direct(
+                                Primitive::HostnameFormat,
+                                "crate::schema::staging::formats::hostname".to_owned(),
+                            )
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(rows.len(), 3);
+                for (site, (nodes, upper, invocations)) in hostname_sites.iter().zip(expected) {
+                    let matching = rows
+                        .iter()
+                        .filter(|row| row.population.site == *site)
+                        .collect::<Vec<_>>();
+                    assert_eq!(matching.len(), 1);
+                    let row = &matching[0].population;
+                    assert_eq!(
+                        (
+                            row.per_validation.constant,
+                            row.per_validation.nodes,
+                            row.per_validation_upper,
+                            row.invocations_upper
+                        ),
+                        (0, nodes, upper, invocations)
                     );
                 }
             }
@@ -6945,7 +7098,10 @@ mod coupled_tests {
                 input(&aggregate, 7, many).unwrap();
                 assert_eq!(searches(&aggregate, 7, many), Err(CoupledRefusal::Overflow));
                 assert_cross_program_overflow();
+                assert_hostname_refusals_and_overflow();
+            }
 
+            fn assert_hostname_refusals_and_overflow() {
                 let mut hostname = repeated_helper_fixture();
                 *function_mut(&mut hostname, "string_leaf").block = syn::parse_quote!({
                     crate::schema::staging::formats::hostname(subject)
@@ -6992,79 +7148,18 @@ mod coupled_tests {
                         positive.hostname_populations(&hostname.recipe),
                         Ok((35, total))
                     );
-                    for role in [
-                        BoundaryRole::Direct(
-                            Primitive::ValueAccess,
-                            "crate::schema::staging::formats::hostname".to_owned(),
-                        ),
-                        BoundaryRole::Direct(
-                            Primitive::HostnameFormat,
-                            "crate::schema::staging::formats::uuid".to_owned(),
-                        ),
-                        BoundaryRole::Callback(
-                            Primitive::HostnameFormat,
-                            "crate::schema::staging::formats::hostname".to_owned(),
-                        ),
-                        BoundaryRole::Iteration(
-                            Primitive::HostnameFormat,
-                            "crate::schema::staging::formats::hostname".to_owned(),
-                        ),
-                    ] {
-                        let mut changed = searches(&hostname, 7, population).unwrap();
-                        assert_eq!(
-                            changed.hostname_populations(&hostname.recipe),
-                            Ok((35, total))
-                        );
-                        let row = changed
-                            .boundary_sites
-                            .iter_mut()
-                            .find(|row| {
-                                row.population.site == hostname_sites[0]
-                                    && row.role == direct_hostname
-                            })
-                            .unwrap();
-                        assert_eq!(row.population.per_validation_upper, 14);
-                        assert_eq!(row.role, direct_hostname);
-                        row.role = role;
-                        assert_eq!(
-                            changed.check_boundary_coverage(&hostname.recipe),
-                            Err(CoupledRefusal::BoundaryCoverage)
-                        );
-                        assert_eq!(
-                            changed.hostname_populations(&hostname.recipe),
-                            Err(CoupledRefusal::BoundaryCoverage)
-                        );
-                    }
-
-                    // Every lexical row and the input sum fit; only the hostname sum overflows.
-                    let cap = 0x3800_0000_0000_0000_u64;
-                    assert_eq!(cap.checked_mul(2), Some(0x7000_0000_0000_0000));
-                    assert_eq!(cap.checked_mul(5), None);
-                    input(&hostname, cap, population).unwrap();
-                    let overflow = searches(&hostname, cap, population).unwrap();
-                    assert_eq!(overflow.check_boundary_coverage(&hostname.recipe), Ok(()));
-                    for (site, each) in hostname_sites.iter().zip([
-                        0x7000_0000_0000_0000_u64,
-                        0x7000_0000_0000_0000,
-                        0x3800_0000_0000_0000,
-                    ]) {
-                        let rows = overflow
-                            .boundary_sites
-                            .iter()
-                            .filter(|row| {
-                                row.population.site == *site && row.role == direct_hostname
-                            })
-                            .collect::<Vec<_>>();
-                        assert_eq!(rows.len(), 1);
-                        assert_eq!(rows[0].population.per_validation_upper, each);
-                        assert_eq!(
-                            rows[0].population.invocations_upper,
-                            each.checked_mul(validations).unwrap()
-                        );
-                    }
-                    assert_eq!(
-                        overflow.hostname_populations(&hostname.recipe),
-                        Err(CoupledRefusal::Overflow)
+                    assert_hostname_role_refusals(
+                        &hostname,
+                        &hostname_sites,
+                        &direct_hostname,
+                        population,
+                        total,
+                    );
+                    assert_hostname_sum_overflow(
+                        &hostname,
+                        &hostname_sites,
+                        &direct_hostname,
+                        population,
                     );
                 }
 
@@ -7080,6 +7175,94 @@ mod coupled_tests {
                 input(&hostname, 7, population).unwrap();
                 let overflow = searches(&hostname, 7, population).unwrap();
                 assert_eq!(overflow.check_boundary_coverage(&hostname.recipe), Ok(()));
+                assert_eq!(
+                    overflow.hostname_populations(&hostname.recipe),
+                    Err(CoupledRefusal::Overflow)
+                );
+            }
+
+            fn assert_hostname_role_refusals(
+                hostname: &Fixture,
+                hostname_sites: &[Site],
+                direct_hostname: &BoundaryRole,
+                population: CoupledPopulation,
+                total: u64,
+            ) {
+                for role in [
+                    BoundaryRole::Direct(
+                        Primitive::ValueAccess,
+                        "crate::schema::staging::formats::hostname".to_owned(),
+                    ),
+                    BoundaryRole::Direct(
+                        Primitive::HostnameFormat,
+                        "crate::schema::staging::formats::uuid".to_owned(),
+                    ),
+                    BoundaryRole::Callback(
+                        Primitive::HostnameFormat,
+                        "crate::schema::staging::formats::hostname".to_owned(),
+                    ),
+                    BoundaryRole::Iteration(
+                        Primitive::HostnameFormat,
+                        "crate::schema::staging::formats::hostname".to_owned(),
+                    ),
+                ] {
+                    let mut changed = searches(hostname, 7, population).unwrap();
+                    assert_eq!(
+                        changed.hostname_populations(&hostname.recipe),
+                        Ok((35, total))
+                    );
+                    let row = changed
+                        .boundary_sites
+                        .iter_mut()
+                        .find(|row| {
+                            row.population.site == hostname_sites[0] && row.role == *direct_hostname
+                        })
+                        .unwrap();
+                    assert_eq!(row.population.per_validation_upper, 14);
+                    assert_eq!(row.role, *direct_hostname);
+                    row.role = role;
+                    assert_eq!(
+                        changed.check_boundary_coverage(&hostname.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    assert_eq!(
+                        changed.hostname_populations(&hostname.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+            }
+
+            fn assert_hostname_sum_overflow(
+                hostname: &Fixture,
+                hostname_sites: &[Site],
+                direct_hostname: &BoundaryRole,
+                population: CoupledPopulation,
+            ) {
+                let validations = population.validations;
+                // Every lexical row and the input sum fit; only the hostname sum overflows.
+                let cap = 0x3800_0000_0000_0000_u64;
+                assert_eq!(cap.checked_mul(2), Some(0x7000_0000_0000_0000));
+                assert_eq!(cap.checked_mul(5), None);
+                input(hostname, cap, population).unwrap();
+                let overflow = searches(hostname, cap, population).unwrap();
+                assert_eq!(overflow.check_boundary_coverage(&hostname.recipe), Ok(()));
+                for (site, each) in hostname_sites.iter().zip([
+                    0x7000_0000_0000_0000_u64,
+                    0x7000_0000_0000_0000,
+                    0x3800_0000_0000_0000,
+                ]) {
+                    let rows = overflow
+                        .boundary_sites
+                        .iter()
+                        .filter(|row| row.population.site == *site && row.role == *direct_hostname)
+                        .collect::<Vec<_>>();
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].population.per_validation_upper, each);
+                    assert_eq!(
+                        rows[0].population.invocations_upper,
+                        each.checked_mul(validations).unwrap()
+                    );
+                }
                 assert_eq!(
                     overflow.hostname_populations(&hostname.recipe),
                     Err(CoupledRefusal::Overflow)

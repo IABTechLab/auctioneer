@@ -5,9 +5,10 @@
 //! and revisit the callee's entry/body on every execution, not once per symbol.
 
 use super::{BodyOperations, Primitive, Refusal, ServiceBinding, ServiceRequirement, WorkLedger};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) enum Ty {
     Value,
     String,
@@ -28,7 +29,7 @@ pub(in crate::schema_validation) enum Ty {
     Unit,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct Binding {
     pub ty: Ty,
     // A source place, not a parameter value: root + borrowed field/member path.
@@ -38,7 +39,7 @@ pub(in crate::schema_validation) struct Binding {
     pub declaration: Option<Site>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) enum Origin {
     Parameter { function: usize, ordinal: usize },
     Static(String),
@@ -46,7 +47,7 @@ pub(in crate::schema_validation) enum Origin {
     Projection { base: Box<Self>, member: String },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct Site {
     // A captured lexical anchor. Unresolved primitive source_calls reuse their
     // call-site anchor; they do not pretend their callee bodies were captured.
@@ -90,7 +91,7 @@ pub(in crate::schema_validation) struct Op {
     pub kind: Kind,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) enum Pattern {
     Wild,
     Binding(String),
@@ -107,7 +108,7 @@ pub(in crate::schema_validation) struct Arm {
     pub body: Op,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) enum Atom {
     Place,
     Bool(bool),

@@ -115,11 +115,11 @@ pub(in crate::schema_validation) struct Binding<'a> {
     dependencies: Dependencies<'a>,
     regex_patch: &'a str,
     vendor_tree_archive: &'a str,
-    pub(in crate::schema_validation) compiler: &'a str,
+    compiler: &'a str,
     compiler_patch: &'a str,
     compiler_options: &'a str,
     component_certificate: &'a str,
-    pub(in crate::schema_validation) std_abi_allocator_service: &'a str,
+    std_abi_allocator_service: &'a str,
     scalar_call_profile: &'a str,
     uuid_dispatch_profile: &'a str,
     caps: Caps,
@@ -129,7 +129,7 @@ pub(in crate::schema_validation) struct Binding<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct PremiseData<'a> {
     qualification: Qualification,
-    pub(in crate::schema_validation) binding: Binding<'a>,
+    binding: Binding<'a>,
     constants: RequiredConstants,
 }
 
@@ -292,7 +292,7 @@ pub(in crate::schema_validation) fn validate(
     ] {
         match value {
             None => return Err(Refusal::MissingNumeric(premise)),
-            Some(value) if value != approved => return Err(Refusal::NumericChanged(premise)),
+            Some(number) if number != approved => return Err(Refusal::NumericChanged(premise)),
             Some(_) => {}
         }
     }
@@ -365,31 +365,33 @@ pub(in crate::schema_validation) mod tests {
         }
     }
 
+    type RegistryIdentitySlot = fn(&mut RegistryPackage) -> &mut String;
+
     fn assert_registry_identity_controls() {
         assert_eq!(
             validate_registry(&registry_fixture()),
             Ok(Qualification::Unqualified)
         );
         let names = ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"];
+        let fields: [(&str, &str, RegistryIdentitySlot); 3] = [
+            ("version", "99.0.0", |package| &mut package.version),
+            (
+                "checksum",
+                "1111111111111111111111111111111111111111111111111111111111111111",
+                |package| &mut package.checksum,
+            ),
+            (
+                "source",
+                "registry+https://example.invalid/index",
+                |package| &mut package.source,
+            ),
+        ];
         for name in names {
-            for field in ["version", "checksum", "source"] {
-                let valid_drift = match field {
-                    "version" => "99.0.0",
-                    "checksum" => {
-                        "1111111111111111111111111111111111111111111111111111111111111111"
-                    }
-                    "source" => "registry+https://example.invalid/index",
-                    _ => unreachable!(),
-                };
+            for (field, valid_drift, select) in fields {
                 for replacement in ["changed_unreviewed_registry_field", valid_drift] {
                     let mut changed = registry_fixture();
                     let package = changed.packages.get_mut(name).unwrap();
-                    let slot = match field {
-                        "version" => &mut package.version,
-                        "checksum" => &mut package.checksum,
-                        "source" => &mut package.source,
-                        _ => unreachable!(),
-                    };
+                    let slot = select(package);
                     assert!(!slot.is_empty());
                     assert_ne!(slot.as_str(), replacement);
                     *slot = replacement.into();
@@ -473,7 +475,7 @@ pub(in crate::schema_validation) mod tests {
                     Err(Refusal::Features),
                     "{name} extra {feature}"
                 );
-                extra_controls += 1;
+                extra_controls = extra_controls.checked_add(1).unwrap();
             }
             assert!(
                 extra_controls >= 4,
@@ -527,12 +529,12 @@ pub(in crate::schema_validation) mod tests {
             scalar_call_profile: "synthetic-unqualified-prechecked-scalar-only",
             uuid_dispatch_profile: "synthetic-unqualified-warm-cold-dispatch",
             caps: Caps {
-                bytes: 65_536,
+                bytes: 0x0001_0000,
                 nodes: 4_096,
                 depth: 32,
                 hostname_bytes: 255,
-                nfa_bytes: 65_536,
-                hybrid_bytes: 65_536,
+                nfa_bytes: 0x0001_0000,
+                hybrid_bytes: 0x0001_0000,
                 pool: 1,
             },
             search: SearchProfile {
@@ -576,6 +578,24 @@ pub(in crate::schema_validation) mod tests {
                 u1_cold_initialization: Some(1),
             },
         }
+    }
+
+    pub(in crate::schema_validation) fn compiler_slot(
+        binding: &mut Binding<'static>,
+    ) -> &mut &'static str {
+        &mut binding.compiler
+    }
+
+    pub(in crate::schema_validation) fn std_abi_allocator_service_slot(
+        binding: &mut Binding<'static>,
+    ) -> &mut &'static str {
+        &mut binding.std_abi_allocator_service
+    }
+
+    pub(in crate::schema_validation) fn packet_binding_mut(
+        packet: &mut PremiseData<'static>,
+    ) -> &mut Binding<'static> {
+        &mut packet.binding
     }
 
     fn assert_valid(packet: &PremiseData<'_>, bound: &Binding<'_>) {
@@ -699,14 +719,14 @@ pub(in crate::schema_validation) mod tests {
         let bound = binding();
         assert_valid(&original, &bound);
         for slot in dependencies() {
-            let mut changed = bound.clone();
-            assert!(!slot(&mut changed.dependencies).version.is_empty());
-            slot(&mut changed.dependencies).version = "changed-version";
-            assert_binding_drift(&original, &bound, &changed, Refusal::Identity);
-            let mut changed = bound.clone();
-            assert!(!slot(&mut changed.dependencies).checksum.is_empty());
-            slot(&mut changed.dependencies).checksum = "changed-checksum";
-            assert_binding_drift(&original, &bound, &changed, Refusal::Identity);
+            let mut changed_version = bound.clone();
+            assert!(!slot(&mut changed_version.dependencies).version.is_empty());
+            slot(&mut changed_version.dependencies).version = "changed-version";
+            assert_binding_drift(&original, &bound, &changed_version, Refusal::Identity);
+            let mut changed_checksum = bound.clone();
+            assert!(!slot(&mut changed_checksum.dependencies).checksum.is_empty());
+            slot(&mut changed_checksum.dependencies).checksum = "changed-checksum";
+            assert_binding_drift(&original, &bound, &changed_checksum, Refusal::Identity);
         }
     }
 
@@ -752,12 +772,12 @@ pub(in crate::schema_validation) mod tests {
     #[test]
     fn each_cap_drift_refuses_without_workload_input() {
         let slots: [(CapSlot, u64); 7] = [
-            (|caps| &mut caps.bytes, 65_536),
+            (|caps| &mut caps.bytes, 0x0001_0000),
             (|caps| &mut caps.nodes, 4_096),
             (|caps| &mut caps.depth, 32),
             (|caps| &mut caps.hostname_bytes, 255),
-            (|caps| &mut caps.nfa_bytes, 65_536),
-            (|caps| &mut caps.hybrid_bytes, 65_536),
+            (|caps| &mut caps.nfa_bytes, 0x0001_0000),
+            (|caps| &mut caps.hybrid_bytes, 0x0001_0000),
             (|caps| &mut caps.pool, 1),
         ];
         let original = packet();
@@ -781,16 +801,16 @@ pub(in crate::schema_validation) mod tests {
         assert_eq!(bound.search.match_kind, MatchKind::LeftmostFirst);
         assert!(bound.search.earliest);
         assert_eq!(bound.search.api, SearchApi::HalfExistence);
-        let mut changed = bound.clone();
-        changed.search.match_kind = MatchKind::All;
-        assert_binding_drift(&original, &bound, &changed, Refusal::SearchMode);
-        let mut changed = bound.clone();
-        changed.search.earliest = false;
-        assert_binding_drift(&original, &bound, &changed, Refusal::SearchMode);
+        let mut changed_match_kind = bound.clone();
+        changed_match_kind.search.match_kind = MatchKind::All;
+        assert_binding_drift(&original, &bound, &changed_match_kind, Refusal::SearchMode);
+        let mut changed_earliest = bound.clone();
+        changed_earliest.search.earliest = false;
+        assert_binding_drift(&original, &bound, &changed_earliest, Refusal::SearchMode);
         for api in [SearchApi::Iteration, SearchApi::Captures] {
-            let mut changed = bound.clone();
-            changed.search.api = api;
-            assert_binding_drift(&original, &bound, &changed, Refusal::SearchMode);
+            let mut changed_api = bound.clone();
+            changed_api.search.api = api;
+            assert_binding_drift(&original, &bound, &changed_api, Refusal::SearchMode);
         }
     }
 

@@ -162,6 +162,7 @@ mod tests {
     use crate::schema_validation::operations::{
         self,
         model::{self, Kind, Origin},
+        premises::tests::{compiler_slot, packet_binding_mut, std_abi_allocator_service_slot},
     };
     use quote::{ToTokens as _, quote};
     use sha2::{Digest as _, Sha256};
@@ -478,26 +479,25 @@ mod tests {
             *count = 0;
         }
         zero.hostname.1 = 0;
-        let slots: [for<'a> fn(&'a mut premises::Binding<'static>) -> &'a mut &'static str; 2] = [
-            |binding| &mut binding.compiler,
-            |binding| &mut binding.std_abi_allocator_service,
-        ];
+        let slots: [for<'a> fn(&'a mut premises::Binding<'static>) -> &'a mut &'static str; 2] =
+            [compiler_slot, std_abi_allocator_service_slot];
         for calls in [&invocations, &zero] {
             for slot in slots {
-                let mut changed = data.clone();
-                assert!(!slot(&mut changed.binding).is_empty());
-                *slot(&mut changed.binding) = "changed-technical-identity";
-                assert_ne!(changed.binding, data.binding);
+                let mut changed_binding = data.clone();
+                assert!(!slot(&mut changed_binding.binding).is_empty());
+                *slot(&mut changed_binding.binding) = "changed-technical-identity";
+                assert_ne!(changed_binding.binding, data.binding);
                 assert_eq!(
-                    source_contract(&recipe, &changed, &compiler, calls),
+                    source_contract(&recipe, &changed_binding, &compiler, calls),
                     Err(Refusal::Premise(premises::Refusal::Identity))
                 );
-                let mut changed = data.clone();
-                assert!(!slot(&mut changed.premise.binding).is_empty());
-                *slot(&mut changed.premise.binding) = "changed-technical-identity";
-                assert_ne!(changed.premise, data.premise);
+                let mut changed_premise = data.clone();
+                assert!(!slot(packet_binding_mut(&mut changed_premise.premise)).is_empty());
+                *slot(packet_binding_mut(&mut changed_premise.premise)) =
+                    "changed-technical-identity";
+                assert_ne!(changed_premise.premise, data.premise);
                 assert_eq!(
-                    source_contract(&recipe, &changed, &compiler, calls),
+                    source_contract(&recipe, &changed_premise, &compiler, calls),
                     Err(Refusal::Premise(premises::Refusal::Identity))
                 );
             }
@@ -668,52 +668,90 @@ mod tests {
         );
     }
 
+    fn change_hostname_guard(syntax: &mut syn::File) {
+        let formats = syntax
+            .items
+            .iter_mut()
+            .find_map(|item| match item {
+                syn::Item::Mod(module) if module.ident == "formats" => module.content.as_mut(),
+                syn::Item::Const(_)
+                | syn::Item::Enum(_)
+                | syn::Item::ExternCrate(_)
+                | syn::Item::Fn(_)
+                | syn::Item::ForeignMod(_)
+                | syn::Item::Impl(_)
+                | syn::Item::Macro(_)
+                | syn::Item::Mod(_)
+                | syn::Item::Static(_)
+                | syn::Item::Struct(_)
+                | syn::Item::Trait(_)
+                | syn::Item::TraitAlias(_)
+                | syn::Item::Type(_)
+                | syn::Item::Union(_)
+                | syn::Item::Use(_)
+                | syn::Item::Verbatim(_)
+                | _ => None,
+            })
+            .unwrap();
+        let hostname = formats
+            .1
+            .iter_mut()
+            .find_map(|item| match item {
+                syn::Item::Fn(function) if function.sig.ident == "hostname" => Some(function),
+                syn::Item::Const(_)
+                | syn::Item::Enum(_)
+                | syn::Item::ExternCrate(_)
+                | syn::Item::Fn(_)
+                | syn::Item::ForeignMod(_)
+                | syn::Item::Impl(_)
+                | syn::Item::Macro(_)
+                | syn::Item::Mod(_)
+                | syn::Item::Static(_)
+                | syn::Item::Struct(_)
+                | syn::Item::Trait(_)
+                | syn::Item::TraitAlias(_)
+                | syn::Item::Type(_)
+                | syn::Item::Union(_)
+                | syn::Item::Use(_)
+                | syn::Item::Verbatim(_)
+                | _ => None,
+            })
+            .unwrap();
+        let expected: syn::Block = syn::parse_quote!({
+            value.len() < 256
+                && HOSTNAME_PATTERN.as_ref().is_some_and(|pattern| {
+                    let mut cache = pattern.create_cache();
+                    pattern
+                        .search_half_with(&mut cache, &Input::new(value).earliest(true))
+                        .is_some()
+                })
+        });
+        assert_eq!(
+            hostname.block.to_token_stream().to_string(),
+            expected.to_token_stream().to_string()
+        );
+        let mut changed = expected;
+        let syn::Stmt::Expr(syn::Expr::Binary(and), _) = &mut changed.stmts[0] else {
+            panic!("hostname short-circuit guard");
+        };
+        let syn::Expr::Binary(guard) = and.left.as_mut() else {
+            panic!("hostname length comparison");
+        };
+        *guard.right = syn::parse_quote!(257);
+        *hostname.block = changed;
+    }
+
     #[test]
     fn hostname_seed_work_accumulates_and_overflow_refuses() {
         let (recipe, data, compiler, mut invocations) = fixture();
         invocations.hostname.1 = 3;
         assert_contract(&recipe, &data, &compiler, &invocations, [2, 3, 10]);
         let mut changed_hostname = data.clone();
-        edit_source(&mut changed_hostname, SourceUnit::Hostname, |syntax| {
-            let formats = syntax
-                .items
-                .iter_mut()
-                .find_map(|item| match item {
-                    syn::Item::Mod(module) if module.ident == "formats" => module.content.as_mut(),
-                    _ => None,
-                })
-                .unwrap();
-            let hostname = formats
-                .1
-                .iter_mut()
-                .find_map(|item| match item {
-                    syn::Item::Fn(function) if function.sig.ident == "hostname" => Some(function),
-                    _ => None,
-                })
-                .unwrap();
-            let expected: syn::Block = syn::parse_quote!({
-                value.len() < 256
-                    && HOSTNAME_PATTERN.as_ref().is_some_and(|pattern| {
-                        let mut cache = pattern.create_cache();
-                        pattern
-                            .search_half_with(&mut cache, &Input::new(value).earliest(true))
-                            .is_some()
-                    })
-            });
-            assert_eq!(
-                hostname.block.to_token_stream().to_string(),
-                expected.to_token_stream().to_string()
-            );
-            let mut changed = expected;
-            let syn::Stmt::Expr(syn::Expr::Binary(and), _) = &mut changed.stmts[0] else {
-                panic!("hostname short-circuit guard");
-            };
-            let syn::Expr::Binary(guard) = and.left.as_mut() else {
-                panic!("hostname length comparison");
-            };
-            *guard.right = syn::parse_quote!(257);
-            hostname.block = Box::new(changed);
-        });
+        edit_source(
+            &mut changed_hostname,
+            SourceUnit::Hostname,
+            change_hostname_guard,
+        );
         assert_eq!(
             source_contract(&recipe, &changed_hostname, &compiler, &invocations),
             Err(Refusal::SourceShape(SourceUnit::Hostname))
@@ -985,7 +1023,7 @@ fn invocation_counts(
 // This consumes already-joined bytes, not a ConstructionData label, path or
 // new reader. The enclosing source owner still authenticates and closes them.
 pub(super) fn hostname_history(bytes: &[u8], pattern: &str) -> Result<(u64, u64), ()> {
-    source::borrowed_hostname(bytes, pattern).map_err(|_| ())
+    source::borrowed_hostname(bytes, pattern).map_err(|_error| ())
 }
 
 mod source {
@@ -1084,19 +1122,19 @@ mod source {
                     let mut actual: syn::Item = (**item).clone();
                     match &mut actual {
                         syn::Item::Type(value) => {
-                            value.attrs.retain(|attribute| !literal_doc(attribute))
+                            value.attrs.retain(|attribute| !literal_doc(attribute));
                         }
                         syn::Item::Use(value) => {
-                            value.attrs.retain(|attribute| !literal_doc(attribute))
+                            value.attrs.retain(|attribute| !literal_doc(attribute));
                         }
                         syn::Item::Static(value) => {
-                            value.attrs.retain(|attribute| !literal_doc(attribute))
+                            value.attrs.retain(|attribute| !literal_doc(attribute));
                         }
                         syn::Item::Const(value) => {
-                            value.attrs.retain(|attribute| !literal_doc(attribute))
+                            value.attrs.retain(|attribute| !literal_doc(attribute));
                         }
                         syn::Item::Mod(value) => {
-                            value.attrs.retain(|attribute| !literal_doc(attribute))
+                            value.attrs.retain(|attribute| !literal_doc(attribute));
                         }
                         syn::Item::Enum(_)
                         | syn::Item::ExternCrate(_)
@@ -1332,6 +1370,66 @@ mod source {
         nested.exact(unit, &quote!(#expected))
     }
 
+    fn hostname_input_limit(expression: &syn::Expr) -> Option<u64> {
+        match expression {
+            syn::Expr::Lit(literal) => match &literal.lit {
+                syn::Lit::Int(limit) => limit
+                    .base10_parse::<u64>()
+                    .ok()
+                    .and_then(|value| value.checked_sub(1)),
+                syn::Lit::Str(_)
+                | syn::Lit::ByteStr(_)
+                | syn::Lit::CStr(_)
+                | syn::Lit::Byte(_)
+                | syn::Lit::Char(_)
+                | syn::Lit::Float(_)
+                | syn::Lit::Bool(_)
+                | syn::Lit::Verbatim(_)
+                | _ => None,
+            },
+            syn::Expr::Array(_)
+            | syn::Expr::Assign(_)
+            | syn::Expr::Async(_)
+            | syn::Expr::Await(_)
+            | syn::Expr::Binary(_)
+            | syn::Expr::Block(_)
+            | syn::Expr::Break(_)
+            | syn::Expr::Call(_)
+            | syn::Expr::Cast(_)
+            | syn::Expr::Closure(_)
+            | syn::Expr::Const(_)
+            | syn::Expr::Continue(_)
+            | syn::Expr::Field(_)
+            | syn::Expr::ForLoop(_)
+            | syn::Expr::Group(_)
+            | syn::Expr::If(_)
+            | syn::Expr::Index(_)
+            | syn::Expr::Infer(_)
+            | syn::Expr::Let(_)
+            | syn::Expr::Loop(_)
+            | syn::Expr::Macro(_)
+            | syn::Expr::Match(_)
+            | syn::Expr::MethodCall(_)
+            | syn::Expr::Paren(_)
+            | syn::Expr::Path(_)
+            | syn::Expr::Range(_)
+            | syn::Expr::RawAddr(_)
+            | syn::Expr::Reference(_)
+            | syn::Expr::Repeat(_)
+            | syn::Expr::Return(_)
+            | syn::Expr::Struct(_)
+            | syn::Expr::Try(_)
+            | syn::Expr::TryBlock(_)
+            | syn::Expr::Tuple(_)
+            | syn::Expr::Unary(_)
+            | syn::Expr::Unsafe(_)
+            | syn::Expr::Verbatim(_)
+            | syn::Expr::While(_)
+            | syn::Expr::Yield(_)
+            | _ => None,
+        }
+    }
+
     fn hostname_function(items: &[syn::Item]) -> Result<HostnameHistory, Refusal> {
         struct Caches {
             count: Option<u64>,
@@ -1351,16 +1449,7 @@ mod source {
 
             fn visit_expr_binary_mut(&mut self, i: &mut syn::ExprBinary) {
                 if spelling(&i.left) == spelling(&quote!(value.len())) {
-                    self.input_bytes = match i.right.as_ref() {
-                        syn::Expr::Lit(literal) => match &literal.lit {
-                            syn::Lit::Int(limit) => limit
-                                .base10_parse::<u64>()
-                                .ok()
-                                .and_then(|value| value.checked_sub(1)),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
+                    self.input_bytes = hostname_input_limit(&i.right);
                 }
                 visit_mut::visit_expr_binary_mut(self, i);
             }

@@ -12,6 +12,7 @@ use crate::schema_validation::operations::source_syntax::{
 };
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
+use syn::token::Pound;
 use syn::visit_mut::{self, VisitMut};
 
 pub(super) fn check(
@@ -178,7 +179,7 @@ fn require_recipe(
 pub(super) fn fresh_dispatch(
     source: &[u8],
 ) -> Result<super::partition::CoupledPopulation, Refusal> {
-    let pound = syn::token::Pound::default();
+    let pound = Pound::default();
     // Nested quote bodies retain lexical spacing. Preserve the generator's
     // joint punctuation instead of weakening the existing token comparison.
     let question = proc_macro2::Punct::new('?', proc_macro2::Spacing::Joint);

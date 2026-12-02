@@ -8,6 +8,7 @@
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate, HalfSearchError};
+use crate::schema_validation::handoff::check_seed;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -130,10 +131,10 @@ pub(in crate::schema_validation) fn bind_current<'a>(
         &programs,
         histories,
         || {
-            let seed_result = crate::schema_validation::handoff::check_seed(seed, view);
+            let seed_result = check_seed(seed, view);
             let view_result = view.recheck();
-            seed_result.map_err(|_| Refusal::Binding)?;
-            view_result.map_err(|_| Refusal::Binding)
+            seed_result.map_err(|_error| Refusal::Binding)?;
+            view_result.map_err(|_error| Refusal::Binding)
         },
         |program, history| {
             HalfSearchCertificate::from_pattern(program.pattern, history.input_bytes, history.calls)
@@ -235,7 +236,12 @@ mod tests {
     fn every_program_requires_one_history_before_any_certificate_call() {
         let programs = programs();
         let histories = histories();
-        assert!(associate(&programs, &histories, witness).is_ok());
+        assert_eq!(
+            associate(&programs, &histories, witness)
+                .as_ref()
+                .map(|_| ()),
+            Ok(())
+        );
         let mut variants = vec![Vec::new()];
         for index in 0..2 {
             let mut missing = histories.to_vec();
@@ -279,14 +285,19 @@ mod tests {
     fn finite_histories_refuse_missing_zero_and_overflow_before_derivation() {
         let programs = programs();
         let histories = histories();
-        assert!(associate(&programs, &histories, witness).is_ok());
+        assert_eq!(
+            associate(&programs, &histories, witness)
+                .as_ref()
+                .map(|_| ()),
+            Ok(())
+        );
         for index in 0..2 {
             for (bytes, calls, reason) in [
                 (9, None, HalfSearchError::MissingSearchBudget),
                 (9, Some(0), HalfSearchError::InvalidSearchBudget),
                 (usize::MAX, Some(1), HalfSearchError::ProgressArithmetic),
                 (
-                    usize::MAX / 2 + 1,
+                    usize::MAX.checked_div(2).unwrap().checked_add(1).unwrap(),
                     Some(2),
                     HalfSearchError::ProgressArithmetic,
                 ),

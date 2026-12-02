@@ -17,16 +17,15 @@ const SYNTAX_CHECKSUM: &str = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9
 
 #[derive(Eq, PartialEq)]
 pub struct ResolvedRegexDependencies {
-    pub engine_features: Vec<String>,
-    pub syntax_root: PathBuf,
+    engine_features: Vec<String>,
+    syntax_root: PathBuf,
     metadata: Vec<u8>,
     lock: String,
 }
 
 impl fmt::Debug for ResolvedRegexDependencies {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ResolvedRegexDependencies")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolvedRegexDependencies")
             .field("engine_features", &self.engine_features)
             .field("syntax_root", &self.syntax_root)
             .finish_non_exhaustive()
@@ -62,6 +61,18 @@ pub enum RegistryRefusal {
 }
 
 impl ResolvedRegexDependencies {
+    pub fn engine_features(&self) -> &[String] {
+        &self.engine_features
+    }
+
+    pub fn syntax_root(&self) -> &Path {
+        &self.syntax_root
+    }
+
+    pub fn into_engine_features(self) -> Vec<String> {
+        self.engine_features
+    }
+
     /// Extracts registry DATA from the retained inputs bound to `manifest`.
     /// This does not verify downloaded source or frozen premise applicability.
     ///
@@ -188,13 +199,13 @@ fn registry_package(
         .and_then(Value::as_str)
         .filter(|source| source.starts_with("registry+"))
         .ok_or(refusal)?;
-    let mut matching = locked.iter().filter(|row| {
+    let mut matching_locked = locked.iter().filter(|row| {
         row.get("name").and_then(Toml::as_str) == Some(name)
             && row.get("version").and_then(Toml::as_str) == Some(version)
             && row.get("source").and_then(Toml::as_str) == Some(source)
     });
-    let row = matching.next().ok_or(refusal)?;
-    if matching.next().is_some() {
+    let row = matching_locked.next().ok_or(refusal)?;
+    if matching_locked.next().is_some() {
         return Err(refusal);
     }
     let checksum = row
@@ -225,8 +236,8 @@ fn registry_features(
         .and_then(Value::as_array)
         .ok_or(refusal)?;
     let mut unique = BTreeSet::new();
-    for feature in features {
-        let feature = feature
+    for value in features {
+        let feature = value
             .as_str()
             .filter(|feature| !feature.is_empty())
             .ok_or(refusal)?;
@@ -263,10 +274,10 @@ fn verify_registry_edge(
     let [kind] = kinds.as_slice() else {
         return Err(refusal);
     };
-    let kind = kind.as_object().ok_or(refusal)?;
-    if kind.len() != 2_usize
-        || !kind.get("kind").is_some_and(Value::is_null)
-        || !kind.get("target").is_some_and(Value::is_null)
+    let fields = kind.as_object().ok_or(refusal)?;
+    if fields.len() != 2_usize
+        || !fields.get("kind").is_some_and(Value::is_null)
+        || !fields.get("target").is_some_and(Value::is_null)
     {
         return Err(refusal);
     }
@@ -395,6 +406,7 @@ fn parse(bytes: &[u8], vendor: &Path, lock: &str) -> Result<ResolvedRegexDepende
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema_build::RegistryProjection;
     use serde_json::json;
     use sha2::Sha256;
 
@@ -462,14 +474,14 @@ mod tests {
             .unwrap()
             .extend(nodes.as_array().unwrap().iter().cloned());
         let mut lock = lock_fixture();
-        let packages = json!([
+        let locked_packages = json!([
             {"name":"vsimd","version":"0.8.0","checksum":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
             {"name":"itoa","version":"1.0.19","checksum":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
             {"name":"uuid-simd","version":"0.8.0","checksum":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
             {"name":"serde_json","version":"1.0.150","checksum":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
             {"name":"zmij","version":"1.0.23","checksum":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
         ]);
-        for mut package in packages.as_array().unwrap().iter().cloned() {
+        for mut package in locked_packages.as_array().unwrap().iter().cloned() {
             package["source"] = json!("registry+https://github.com/rust-lang/crates.io-index");
             lock["package"].as_array_mut().unwrap().push(package);
         }
@@ -551,8 +563,8 @@ mod tests {
 
     #[test]
     fn registry_data_projection_joins_exact_ids_and_reordered_lock_rows() {
-        let (metadata, lock) = registry_fixture();
-        let lock = toml::to_string(&lock).unwrap();
+        let (metadata, lock_document) = registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
         let dependencies = inspect_with_lock(&metadata, &lock).unwrap();
         assert_eq!(
             dependencies.metadata,
@@ -562,7 +574,7 @@ mod tests {
         let debug = format!("{dependencies:?}");
         assert!(!debug.contains("serde-json-id"));
         assert!(!debug.contains("checksum"));
-        let expected: crate::schema_build::RegistryProjection = RegistryProjection {
+        let expected: RegistryProjection = RegistryProjection {
             packages: expected_registry_packages(),
             lock_sha256: hex::encode(Sha256::digest(lock.as_bytes())),
         };
@@ -714,7 +726,7 @@ mod tests {
                 }
                 _ => {
                     fixture_row_mut(&mut changed_lock["package"], "name", name)["checksum"] =
-                        json!("not-sha256")
+                        json!("not-sha256");
                 }
             }
             let text = toml::to_string(&changed_lock).unwrap();
@@ -798,21 +810,21 @@ mod tests {
                 .registry(&manifest),
             Err(RegistryRefusal::Features(name))
         );
-        let mut changed = metadata.clone();
-        fixture_row_mut(&mut changed["resolve"]["nodes"], "id", id)["id"] = json!(name);
+        let mut renamed_node = metadata.clone();
+        fixture_row_mut(&mut renamed_node["resolve"]["nodes"], "id", id)["id"] = json!(name);
         assert_eq!(
-            inspect_with_lock(&changed, lock)
+            inspect_with_lock(&renamed_node, lock)
                 .unwrap()
                 .registry(&manifest),
             Err(RegistryRefusal::Features(name)),
             "node must join exact id, not name"
         );
         for collection in ["packages", "nodes"] {
-            let mut changed = metadata.clone();
+            let mut duplicate_id = metadata.clone();
             let rows = if collection == "packages" {
-                &mut changed["packages"]
+                &mut duplicate_id["packages"]
             } else {
-                &mut changed["resolve"]["nodes"]
+                &mut duplicate_id["resolve"]["nodes"]
             };
             let mut duplicate = fixture_row_mut(rows, "id", id).clone();
             if collection == "packages" {
@@ -820,7 +832,7 @@ mod tests {
             }
             rows.as_array_mut().unwrap().push(duplicate);
             assert_eq!(
-                inspect_with_lock(&changed, lock)
+                inspect_with_lock(&duplicate_id, lock)
                     .unwrap()
                     .registry(&manifest),
                 Err(RegistryRefusal::Metadata),
@@ -872,16 +884,16 @@ mod tests {
                         "substituted" => edge["pkg"] = json!("unrelated-id"),
                         "renamed" => edge["name"] = json!("unrelated"),
                         "build" | "dev" => {
-                            edge["dep_kinds"] = json!([{"kind":mutation,"target":null}])
+                            edge["dep_kinds"] = json!([{"kind":mutation,"target":null}]);
                         }
                         "target" => edge["dep_kinds"] = json!([{"kind":null,"target":"cfg(unix)"}]),
                         "normal plus extra" => {
                             edge["dep_kinds"] =
-                                json!([{"kind":null,"target":null},{"kind":"build","target":null}])
+                                json!([{"kind":null,"target":null},{"kind":"build","target":null}]);
                         }
                         "duplicate kinds" => {
                             edge["dep_kinds"] =
-                                json!([{"kind":null,"target":null},{"kind":null,"target":null}])
+                                json!([{"kind":null,"target":null},{"kind":null,"target":null}]);
                         }
                         "missing kind" => {
                             assert!(
@@ -916,8 +928,8 @@ mod tests {
 
     #[test]
     fn registry_data_features_and_helper_edges_require_exact_resolution() {
-        let (metadata, lock) = registry_fixture();
-        let lock = toml::to_string(&lock).unwrap();
+        let (metadata, lock_document) = registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
         for (name, id) in [
             ("serde_json", "serde-json-id"),
             ("itoa", "itoa-id"),
@@ -938,8 +950,8 @@ mod tests {
 
     #[test]
     fn registry_data_lock_witness_and_retained_documents_refuse_ambiguity() {
-        let (metadata, lock) = registry_fixture();
-        let lock = toml::to_string(&lock).unwrap();
+        let (metadata, lock_document) = registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
         let dependencies = inspect_with_lock(&metadata, &lock).unwrap();
         let manifest = registry_manifest(&lock);
         for mutation in [
@@ -983,10 +995,10 @@ mod tests {
                 "wrong id" => changed["identity"]["inputs"][1]["id"] = json!("other.lock"),
                 "wrong hash" => {
                     changed["identity"]["inputs"][1]["sha256"] =
-                        json!("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+                        json!("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
                 }
                 "wrong kind" => {
-                    changed["identity"]["inputs"][1]["kind"] = json!("WorkspaceManifest")
+                    changed["identity"]["inputs"][1]["kind"] = json!("WorkspaceManifest");
                 }
                 _ => {
                     let mut extra = witness;

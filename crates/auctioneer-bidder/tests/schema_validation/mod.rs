@@ -17,10 +17,15 @@ pub(crate) use report::current_report;
 #[cfg(test)]
 mod tests {
     use super::{handoff, operations, storage, work::partition};
+    use crate::schema_bundle_heap::CacheBundleHeap;
+    use crate::schema_heap_layout::HeapLayout;
+    use crate::schema_meta_heap::{MetaCacheHeap, MetaHeapError};
     use crate::schema_residency::{
         descriptor::ValidationView, expanded::DeclarationBody, with_current_descriptor,
     };
     use crate::schema_selection_source::{Lane, public_names};
+    use regex_automata::nfa::thompson::NFA;
+    use serde_json::Value;
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
     use std::ptr;
@@ -33,13 +38,12 @@ mod tests {
         factory: Option<Result<partition::CoupledFactoryBounds, partition::CoupledRefusal>>,
         input: Option<Result<partition::CoupledFactoryBounds, partition::CoupledRefusal>>,
         searches: Option<Result<partition::CoupledSearchBounds, partition::CoupledRefusal>>,
-        bundle: Option<Result<crate::schema_bundle_heap::CacheBundleHeap, String>>,
+        bundle: Option<Result<CacheBundleHeap, String>>,
     }
 
     struct ProgramHeapAnalysis {
         identity: String,
-        heap:
-            Result<crate::schema_meta_heap::MetaCacheHeap, crate::schema_meta_heap::MetaHeapError>,
+        heap: Result<MetaCacheHeap, MetaHeapError>,
         components: Result<[usize; 4], String>,
     }
 
@@ -50,10 +54,7 @@ mod tests {
 
     // Component integration only: existing independent literal cases own the
     // formulas. Reusing these child owners does not issue common-proof credit.
-    fn program_heap_components(
-        nfas: [&regex_automata::nfa::thompson::NFA; 2],
-        layout: crate::schema_heap_layout::HeapLayout,
-    ) -> Result<[usize; 4], String> {
+    fn program_heap_components(nfas: [&NFA; 2], layout: HeapLayout) -> Result<[usize; 4], String> {
         use crate::schema_fallback_heap::FallbackHeap;
         use crate::schema_hybrid_bounds::{HybridDirection, candidate_hybrid};
         use crate::schema_hybrid_heap::HybridHeap;
@@ -72,16 +73,14 @@ mod tests {
                 .total,
             project_direction(nfas[0], HybridDirection::Forward)?,
             project_direction(nfas[1], HybridDirection::Reverse)?,
-            FallbackHeap::from_nfa(nfas[0], layout, 65_536)
+            FallbackHeap::from_nfa(nfas[0], layout, 0x0001_0000)
                 .map_err(|error| format!("{error:?}"))?
                 .live_envelope,
         ])
     }
 
     fn inspect_program_heaps(view: ValidationView<'_>) -> (Vec<ProgramHeapAnalysis>, Vec<String>) {
-        use crate::schema_heap_layout::HeapLayout;
         use crate::schema_hybrid_prefix::for_meta_pattern;
-        use crate::schema_meta_heap::MetaCacheHeap;
 
         // Supplied native model DATA, not actual target/layout authority.
         let layout = HeapLayout::new(size_of::<usize>(), 16).unwrap();
@@ -89,7 +88,9 @@ mod tests {
             .programs()
             .map(|(identity, pattern, nfas)| ProgramHeapAnalysis {
                 identity: identity.to_owned(),
-                heap: MetaCacheHeap::from_nfas(nfas, 65_536, layout, || for_meta_pattern(pattern)),
+                heap: MetaCacheHeap::from_nfas(nfas, 0x0001_0000, layout, || {
+                    for_meta_pattern(pattern)
+                }),
                 components: program_heap_components(nfas, layout),
             })
             .collect();
@@ -114,8 +115,8 @@ mod tests {
                 .collect::<BTreeSet<_>>();
             assert_eq!(expected_set.len(), expected.len());
             assert_eq!(actual_set.len(), rows.len());
-            assert_eq!(actual_set, expected_set, "exact graph plus runtime owner");
-        }
+            assert_eq!(actual_set, expected_set, "exact graph plus runtime owner")
+        };
         let mut asymmetric = false;
         for row in rows {
             assert!(
@@ -224,7 +225,7 @@ mod tests {
         view: ValidationView<'_>,
         schedule: &storage::OwnerSchedule,
         heaps: &[ProgramHeapAnalysis],
-    ) -> Result<crate::schema_bundle_heap::CacheBundleHeap, String> {
+    ) -> Result<CacheBundleHeap, String> {
         use operations::Primitive;
         use regex_automata::meta::Cache;
 
@@ -297,7 +298,6 @@ mod tests {
         view: ValidationView<'_>,
         heaps: &[ProgramHeapAnalysis],
     ) -> Result<BTreeMap<String, [usize; 4]>, String> {
-        use crate::schema_bundle_heap::CacheBundleHeap;
         use regex_automata::meta::Cache;
 
         let mut by_identity = BTreeMap::new();
@@ -422,17 +422,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(view.recheck(), Ok(()));
 
-        let mut expected = BTreeMap::new();
-        for declaration in view.graph()["declarations"].as_array().unwrap() {
-            for program in declaration["programs"].as_array().unwrap() {
-                let id = program["identity"].as_str().unwrap();
-                let pattern = program["pattern"].as_str().unwrap();
-                assert!(
-                    expected.insert(id, pattern).is_none(),
-                    "duplicate graph program: {id}"
-                );
-            }
-        }
+        let mut expected = declared_program_patterns(view.graph());
         let (hostname, hostname_pattern) = view.runtime_hostname();
         assert!(expected.insert(hostname, hostname_pattern).is_none());
         assert!(!expected.is_empty());
@@ -454,10 +444,7 @@ mod tests {
             assert_eq!(pattern, again_pattern);
             assert!(ptr::eq(*id, *again_id));
             assert!(ptr::eq(*pattern, *again_pattern));
-            assert!(ptr::eq(nfas[0], again_nfas[0]));
-            assert!(ptr::eq(nfas[1], again_nfas[1]));
-            assert!(!nfas[0].is_reverse(), "forward borrow: {id}");
-            assert!(nfas[1].is_reverse(), "reverse borrow: {id}");
+            assert_program_nfa_borrows(id, *nfas, *again_nfas);
         }
         let expected_directions = expected
             .keys()
@@ -504,6 +491,28 @@ mod tests {
         // zero values or target facts discharge those source obligations.
     }
 
+    fn assert_program_nfa_borrows(id: &str, nfas: [&NFA; 2], again_nfas: [&NFA; 2]) {
+        assert!(ptr::eq(nfas[0], again_nfas[0]));
+        assert!(ptr::eq(nfas[1], again_nfas[1]));
+        assert!(!nfas[0].is_reverse(), "forward borrow: {id}");
+        assert!(nfas[1].is_reverse(), "reverse borrow: {id}");
+    }
+
+    fn declared_program_patterns(graph: &Value) -> BTreeMap<&str, &str> {
+        let mut expected = BTreeMap::new();
+        for declaration in graph["declarations"].as_array().unwrap() {
+            for program in declaration["programs"].as_array().unwrap() {
+                let id = program["identity"].as_str().unwrap();
+                let pattern = program["pattern"].as_str().unwrap();
+                assert!(
+                    expected.insert(id, pattern).is_none(),
+                    "duplicate graph program: {id}"
+                );
+            }
+        }
+        expected
+    }
+
     #[test]
     fn current_body_shapes_have_declared_operation_obligations() {
         let (document, projection_rows, bundle_rows, expected_bundles) =
@@ -532,10 +541,10 @@ mod tests {
                     .analyses()
                     .iter()
                     .map(|row| {
-                        let result = row.bundle.as_ref().expect("source owner schedule checked");
+                        let bundle = row.bundle.as_ref().expect("source owner schedule checked");
                         BundleAnalysis {
                             owner: row.owner.clone(),
-                            result: result
+                            result: bundle
                                 .as_ref()
                                 .map(|heap| {
                                     [

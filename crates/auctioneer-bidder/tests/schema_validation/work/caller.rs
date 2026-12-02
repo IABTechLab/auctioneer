@@ -276,7 +276,9 @@ fn check_context_receipt(
         | SourceRole::ExchangeLimits => return Ok(()),
     };
     if let Some(runtime) = runtime_receipt {
-        let receipt = &binding["runtime"][runtime];
+        let receipt = binding["runtime"]
+            .get(runtime)
+            .ok_or(Refusal::Context(super::Refusal::BindingMismatch))?;
         if receipt["path"].as_str() != Some(path) || receipt["sha256"].as_str() != Some(sha256) {
             return Err(Refusal::Context(super::Refusal::BindingMismatch));
         }
@@ -2139,7 +2141,8 @@ pub(super) mod tests {
                 };
                 let limits =
                     check_sources(&matched).map_err(|_error| "matched native source limits")?;
-                if (limits.serialized_bytes, limits.nodes, limits.depth) != (65_536, 4_096, 32) {
+                if (limits.serialized_bytes, limits.nodes, limits.depth) != (0x0001_0000, 4_096, 32)
+                {
                     return Err("independent native input limits");
                 }
             }

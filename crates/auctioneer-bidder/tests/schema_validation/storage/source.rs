@@ -892,6 +892,7 @@ mod tests {
         check_sources, derive_owner, native_roots,
     };
     use crate::schema_build::application::CapturedSeed;
+    use crate::schema_bundle_heap::CacheBundleHeap;
     use crate::schema_residency::with_current_descriptor;
     use crate::schema_validation::{
         handoff,
@@ -1173,7 +1174,7 @@ mod tests {
     fn fixture(with_fields: bool) -> BodyOperations {
         fixture_with_body(
             with_fields,
-            quote::quote! {
+            &quote::quote! {
                 match instance {
                     serde_json::Value::String(value) => crate::schema::staging::formats::hostname(value),
                     _ => true,
@@ -1182,7 +1183,7 @@ mod tests {
         )
     }
 
-    fn fixture_with_body(with_fields: bool, body: proc_macro2::TokenStream) -> BodyOperations {
+    fn fixture_with_body(with_fields: bool, body: &proc_macro2::TokenStream) -> BodyOperations {
         let fields = if with_fields {
             quote::quote! {
                 pattern_0_cache: __ra::meta::Cache,
@@ -1352,7 +1353,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            derive_owner(original, &roots()).map(|schedule| schedule.initializers),
+            derive_owner(original, &roots()).map(|derived| derived.initializers),
             Ok(vec![
                 FieldInitializer {
                     field: "pattern_0_cache".into(),
@@ -1433,8 +1434,8 @@ mod tests {
         inline: usize,
         format: usize,
         total: usize,
-    ) -> crate::schema_bundle_heap::CacheBundleHeap {
-        crate::schema_bundle_heap::CacheBundleHeap {
+    ) -> CacheBundleHeap {
+        CacheBundleHeap {
             pattern_bytes: patterns,
             inline_bytes: inline,
             format_bytes: format,
@@ -1444,12 +1445,12 @@ mod tests {
 
     fn assert_component_cost_refusals(
         schedule: &OwnerSchedule,
-        first: &str,
-        second: &str,
+        first_program: &str,
+        second_program: &str,
         costs: &[(String, usize)],
     ) {
-        let first = first.to_owned();
-        let second = second.to_owned();
+        let first = first_program.to_owned();
+        let second = second_program.to_owned();
         assert_eq!(
             schedule.component_bundle(&[(first.clone(), 11)], 7, Some(13)),
             Err(Refusal::MissingProgramCost(second.clone()))
@@ -1474,10 +1475,14 @@ mod tests {
         }
     }
 
-    fn assert_component_overflow(schedule: &OwnerSchedule, first: &str, second: &str) {
+    fn assert_component_overflow(
+        schedule: &OwnerSchedule,
+        first_program: &str,
+        second_program: &str,
+    ) {
         use crate::schema_bundle_heap::BundleHeapError;
-        let first = first.to_owned();
-        let second = second.to_owned();
+        let first = first_program.to_owned();
+        let second = second_program.to_owned();
         for (rows, inline, callback) in [
             (
                 vec![(first.clone(), usize::MAX), (second.clone(), 1)],
@@ -1505,7 +1510,7 @@ mod tests {
     fn assert_component_callback_shapes(costs: &[(String, usize)]) {
         let repeated_operations = fixture_with_body(
             true,
-            quote::quote! {
+            &quote::quote! {
                 match instance {
                     serde_json::Value::String(value) => {
                         crate::schema::staging::formats::hostname(value)
@@ -1523,7 +1528,7 @@ mod tests {
             Ok(bundle_literal(40, 7, 13, 60))
         );
 
-        let no_format_operations = fixture_with_body(true, quote::quote! { true });
+        let no_format_operations = fixture_with_body(true, &quote::quote! { true });
         let without_hostname = derive_owner(no_format_operations.recipe(), &roots()).unwrap();
         assert!(without_hostname.callbacks.is_empty());
         assert_eq!(
@@ -1536,7 +1541,7 @@ mod tests {
         );
         let uuid_operations = fixture_with_body(
             true,
-            quote::quote! {
+            &quote::quote! {
                 match instance {
                     serde_json::Value::String(value) => crate::schema::staging::formats::uuid(value),
                     _ => true,
@@ -1699,7 +1704,7 @@ mod tests {
         let schedule = derive_owner(original, &roots()).unwrap();
         assert_eq!(
             schedule.component_bundle(&[], 7, Some(13)),
-            Ok(crate::schema_bundle_heap::CacheBundleHeap {
+            Ok(CacheBundleHeap {
                 pattern_bytes: 0,
                 inline_bytes: 7,
                 format_bytes: 13,

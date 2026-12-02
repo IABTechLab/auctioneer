@@ -1097,6 +1097,10 @@ mod tests {
                 assert!(counts.unresolved_calls.contains(&"serde_json::to_writer"));
             }
         }
+        assert_input_source_mutations(&binding, sources);
+    }
+
+    fn assert_input_source_mutations(binding: &ContextBinding<'_>, sources: ContextSources<'_>) {
         let changed = edited(INPUT, "measure_schema_input", &mut |body| {
             assert_eq!(body.stmts.len(), 4);
             let guard = body.stmts.remove(0);
@@ -1111,7 +1115,7 @@ mod tests {
             Err(Refusal::SourceShape(SourceRole::Input))
         );
         assert_eq!(
-            bind_attempt_context(&binding, &changed_sources).map(|_| ()),
+            bind_attempt_context(binding, &changed_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::Input))
         );
         let json_changed = edited(JSON_SIZE, "serialized_json_bytes", &mut |body| {
@@ -1129,7 +1133,7 @@ mod tests {
             Err(Refusal::SourceShape(SourceRole::JsonSize))
         );
         assert_eq!(
-            bind_attempt_context(&binding, &json_sources).map(|_| ()),
+            bind_attempt_context(binding, &json_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::JsonSize))
         );
         let lexical = edited(INPUT, "measure_schema_input", &mut |_| {});
@@ -1141,13 +1145,13 @@ mod tests {
         assert_eq!(
             context::check_recipes(&lexical_sources),
             Ok(SchemaInputLimits {
-                serialized_bytes: 65_536,
+                serialized_bytes: 0x0001_0000,
                 nodes: 4_096,
                 depth: 32,
             })
         );
         assert_eq!(
-            bind_attempt_context(&binding, &lexical_sources).map(|_| ()),
+            bind_attempt_context(binding, &lexical_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::Input))
         );
     }
@@ -1215,6 +1219,10 @@ mod tests {
             NativePath::ValidatorPanicked,
             [1, 1, 1, 0, 2, 1, 1, 0, 0],
         );
+        assert_expiry_source_mutations(&binding, sources);
+    }
+
+    fn assert_expiry_source_mutations(binding: &ContextBinding<'_>, sources: ContextSources<'_>) {
         let changed = edited(NATIVE, "validate_native_parameters", &mut |body| {
             body.stmts.swap(0, 1);
         });
@@ -1227,7 +1235,7 @@ mod tests {
             Err(Refusal::SourceShape(SourceRole::Native))
         );
         assert_eq!(
-            bind_attempt_context(&binding, &changed_sources).map(|_| ()),
+            bind_attempt_context(binding, &changed_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::Native))
         );
         let budget_changed = edited(BUDGET, "evaluate", &mut |body| {
@@ -1253,7 +1261,7 @@ mod tests {
             Err(Refusal::SourceShape(SourceRole::Budget))
         );
         assert_eq!(
-            bind_attempt_context(&binding, &budget_sources).map(|_| ()),
+            bind_attempt_context(binding, &budget_sources).map(|_| ()),
             Err(Refusal::SourceShape(SourceRole::Budget))
         );
     }

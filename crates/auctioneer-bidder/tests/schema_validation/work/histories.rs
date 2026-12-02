@@ -25,31 +25,31 @@ pub(in crate::schema_validation) struct SearchHistory {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct ProgramPopulation {
-    pub(in crate::schema_validation) history: SearchHistory,
-    pub(in crate::schema_validation) cache_constructions_upper: u64,
+    pub history: SearchHistory,
+    pub cache_constructions_upper: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct DeclarationHistory {
-    pub(in crate::schema_validation) owner: String,
-    pub(in crate::schema_validation) marker: String,
-    pub(in crate::schema_validation) programs: Vec<ProgramPopulation>,
-    pub(in crate::schema_validation) hostname_callbacks_per_validation: u64,
-    pub(in crate::schema_validation) hostname_callbacks_upper: u64,
+    pub owner: String,
+    pub marker: String,
+    pub programs: Vec<ProgramPopulation>,
+    pub hostname_callbacks_per_validation: u64,
+    pub hostname_callbacks_upper: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct SourceHistories {
-    pub(in crate::schema_validation) searches: Vec<SearchHistory>,
-    pub(in crate::schema_validation) declarations: Vec<DeclarationHistory>,
-    pub(in crate::schema_validation) profiles: Vec<DeclarationProfiles>,
+    pub searches: Vec<SearchHistory>,
+    pub declarations: Vec<DeclarationHistory>,
+    pub profiles: Vec<DeclarationProfiles>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct DeclarationProfiles {
-    pub(in crate::schema_validation) owner: String,
-    pub(in crate::schema_validation) marker: String,
-    pub(in crate::schema_validation) sites: Vec<partition::BoundaryProfile>,
+    pub owner: String,
+    pub marker: String,
+    pub sites: Vec<partition::BoundaryProfile>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,8 +70,8 @@ struct FreshSchedule {
 
 fn fresh_schedule(sources: &ContextSources<'_>) -> Result<FreshSchedule, Refusal> {
     let population =
-        context::fresh_dispatch(sources.dispatch_generator).map_err(|_| Refusal::Dispatch)?;
-    let limits = context::check_sources(sources).map_err(|_| Refusal::Source)?;
+        context::fresh_dispatch(sources.dispatch_generator).map_err(|_error| Refusal::Dispatch)?;
+    let limits = context::check_sources(sources).map_err(|_error| Refusal::Source)?;
     Ok(FreshSchedule { limits, population })
 }
 
@@ -142,22 +142,20 @@ fn bind_populations<'a>(
     input_bytes: u64,
     hostname: (u64, u64),
 ) -> Result<DeclarationHistory, Refusal> {
-    let populations = populations.collect::<Vec<_>>();
+    let supplied = populations.collect::<Vec<_>>();
     let histories = bind_programs(
         graph,
         owner,
         marker,
-        populations
-            .iter()
-            .map(|&(program, _, calls)| (program, calls)),
+        supplied.iter().map(|&(program, _, calls)| (program, calls)),
         input_bytes,
     )?;
-    if histories.len() != populations.len() {
+    if histories.len() != supplied.len() {
         return Err(Refusal::Programs);
     }
     let programs = histories
         .into_iter()
-        .zip(populations)
+        .zip(supplied)
         .map(
             |(history, (_, cache_constructions_upper, _))| ProgramPopulation {
                 history,
@@ -181,20 +179,20 @@ pub(in crate::schema_validation) fn source_search_histories(
 ) -> Result<SourceHistories, Refusal> {
     let opening_seed = handoff::check_seed(seed, view);
     let opening_view = view.recheck();
-    opening_seed.map_err(|_| Refusal::Source)?;
-    opening_view.map_err(|_| Refusal::Source)?;
+    opening_seed.map_err(|_error| Refusal::Source)?;
+    opening_view.map_err(|_error| Refusal::Source)?;
     let provisional = (|| {
         let manifest: Value =
-            serde_json::from_slice(&seed.manifest_bytes).map_err(|_| Refusal::Source)?;
+            serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::Source)?;
         let context = caller::consumed_context_sources(inputs, &manifest, view.binding())
-            .map_err(|_| Refusal::Source)?;
+            .map_err(|_error| Refusal::Source)?;
         let schedule = fresh_schedule(&context)?;
         let bodies = handoff::checked_bodies(seed, view, |body| {
             // Keep semantic failures provisional so CheckedBodies still runs
             // its complete closing checks before any result is consumed.
             Ok((|| {
                 let classified = operations::classify_source_body(body.syntax, &[], &[])
-                    .map_err(|_| Refusal::Source)?;
+                    .map_err(|_error| Refusal::Source)?;
                 let bounds = partition::coupled_search_bounds(
                     classified.recipe(),
                     view.graph(),
@@ -203,14 +201,16 @@ pub(in crate::schema_validation) fn source_search_histories(
                     schedule.limits.nodes,
                     schedule.population,
                 )
-                .map_err(|_| Refusal::Source)?;
+                .map_err(|_error| Refusal::Source)?;
                 let hostname = bounds
                     .hostname_populations(classified.recipe())
-                    .map_err(|_| Refusal::Source)?;
+                    .map_err(|_error| Refusal::Source)?;
                 bounds
                     .check_own_source_populations()
-                    .map_err(|_| Refusal::Source)?;
-                let populations = bounds.program_populations().map_err(|_| Refusal::Source)?;
+                    .map_err(|_error| Refusal::Source)?;
+                let populations = bounds
+                    .program_populations()
+                    .map_err(|_error| Refusal::Source)?;
                 let declaration = bind_populations(
                     view.graph(),
                     body.owner,
@@ -224,12 +224,12 @@ pub(in crate::schema_validation) fn source_search_histories(
                     marker: body.marker.to_owned(),
                     sites: bounds
                         .validation_boundary_profiles(classified.recipe())
-                        .map_err(|_| Refusal::Source)?,
+                        .map_err(|_error| Refusal::Source)?,
                 };
                 Ok((declaration, profiles))
             })())
         })
-        .map_err(|_| Refusal::Source)?;
+        .map_err(|_error| Refusal::Source)?;
         let mut rows = Vec::new();
         let mut declarations = Vec::new();
         let mut profiles = Vec::new();
@@ -244,11 +244,11 @@ pub(in crate::schema_validation) fn source_search_histories(
             declarations.push(declaration.clone());
             profiles.push(declaration_profiles.clone());
         }
-        let (identity, pattern) = view.runtime_hostname();
-        let (input_bytes, calls) = hostname_history(context.formats, pattern)?;
+        let (hostname_identity, hostname_pattern) = view.runtime_hostname();
+        let (input_bytes, calls) = hostname_history(context.formats, hostname_pattern)?;
         rows.push(SearchHistory {
-            identity: identity.to_owned(),
-            pattern: pattern.to_owned(),
+            identity: hostname_identity.to_owned(),
+            pattern: hostname_pattern.to_owned(),
             input_bytes,
             calls,
         });
@@ -269,7 +269,7 @@ pub(in crate::schema_validation) fn source_search_histories(
         if !by_identity.is_empty() {
             return Err(Refusal::Programs);
         }
-        bodies.recheck(view).map_err(|_| Refusal::Source)?;
+        bodies.recheck(view).map_err(|_error| Refusal::Source)?;
         Ok(SourceHistories {
             searches: ordered,
             declarations,
@@ -278,8 +278,8 @@ pub(in crate::schema_validation) fn source_search_histories(
     })();
     let closing_seed = handoff::check_seed(seed, view);
     let closing_view = view.recheck();
-    closing_seed.map_err(|_| Refusal::Source)?;
-    closing_view.map_err(|_| Refusal::Source)?;
+    closing_seed.map_err(|_error| Refusal::Source)?;
+    closing_view.map_err(|_error| Refusal::Source)?;
     provisional
 }
 
@@ -288,6 +288,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::iter::empty;
+    use std::str::from_utf8;
 
     fn sources() -> ContextSources<'static> {
         ContextSources {
@@ -305,7 +306,7 @@ mod tests {
     }
 
     fn changed(source: &[u8], from: &str, to: &str) -> Vec<u8> {
-        let original = std::str::from_utf8(source).unwrap();
+        let original = from_utf8(source).unwrap();
         assert_eq!(original.matches(from).count(), 1, "unique source control");
         original.replacen(from, to, 1).into_bytes()
     }
@@ -319,7 +320,7 @@ mod tests {
                 schedule.limits.nodes,
                 schedule.limits.depth
             ),
-            (65_536, 4_096, 32)
+            (0x0001_0000, 4_096, 32)
         );
         assert_eq!(
             schedule.population,
@@ -449,95 +450,108 @@ mod tests {
         );
         let mut reverse = bounds;
         reverse.reverse();
-        let mut rows = bind(&graph(), &reverse).unwrap();
-        rows.sort_by(|left, right| left.identity.cmp(&right.identity));
-        assert_eq!((rows[0].calls, rows[1].calls), (7, 0));
+        let mut reversed = bind(&graph(), &reverse).unwrap();
+        reversed.sort_by(|left, right| left.identity.cmp(&right.identity));
+        assert_eq!((reversed[0].calls, reversed[1].calls), (7, 0));
         let mut no_programs = graph();
         no_programs["declarations"][0]["programs"] = json!([]);
         assert_eq!(bind(&no_programs, &[]), Ok(Vec::new()));
 
-        for (populations, hostname, expected) in [
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 7),
-                    ("__fake_impl::PATTERN_B", 3, 0),
-                ],
-                (5, 10),
-                (3, 7, 3, 0, 5, 10),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 9, 7),
-                    ("__fake_impl::PATTERN_B", 9, 0),
-                ],
-                (5, 10),
-                (9, 7, 9, 0, 5, 10),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 7),
-                    ("__fake_impl::PATTERN_B", 9, 0),
-                ],
-                (5, 10),
-                (3, 7, 9, 0, 5, 10),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 11),
-                    ("__fake_impl::PATTERN_B", 3, 0),
-                ],
-                (5, 10),
-                (3, 11, 3, 0, 5, 10),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 7),
-                    ("__fake_impl::PATTERN_B", 3, 0),
-                ],
-                (7, 14),
-                (3, 7, 3, 0, 7, 14),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 7),
-                    ("__fake_impl::PATTERN_B", 3, 0),
-                ],
-                (5, 15),
-                (3, 7, 3, 0, 5, 15),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 0, 7),
-                    ("__fake_impl::PATTERN_B", 0, 0),
-                ],
-                (5, 10),
-                (0, 7, 0, 0, 5, 10),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 0),
-                    ("__fake_impl::PATTERN_B", 3, 0),
-                ],
-                (5, 10),
-                (3, 0, 3, 0, 5, 10),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 7),
-                    ("__fake_impl::PATTERN_B", 3, 0),
-                ],
-                (0, 0),
-                (3, 7, 3, 0, 0, 0),
-            ),
-            (
-                [
-                    ("__fake_impl::PATTERN_A", 3, 7),
-                    ("__fake_impl::PATTERN_B", 3, 0),
-                ],
-                (5, 0),
-                (3, 7, 3, 0, 5, 0),
-            ),
-        ] {
+        assert_population_cases();
+        assert_population_order(&equal, &no_programs);
+    }
+
+    type PopulationCase = (
+        [(&'static str, u64, u64); 2],
+        (u64, u64),
+        (u64, u64, u64, u64, u64, u64),
+    );
+
+    const POPULATION_CASES: [PopulationCase; 10] = [
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 7),
+                ("__fake_impl::PATTERN_B", 3, 0),
+            ],
+            (5, 10),
+            (3, 7, 3, 0, 5, 10),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 9, 7),
+                ("__fake_impl::PATTERN_B", 9, 0),
+            ],
+            (5, 10),
+            (9, 7, 9, 0, 5, 10),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 7),
+                ("__fake_impl::PATTERN_B", 9, 0),
+            ],
+            (5, 10),
+            (3, 7, 9, 0, 5, 10),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 11),
+                ("__fake_impl::PATTERN_B", 3, 0),
+            ],
+            (5, 10),
+            (3, 11, 3, 0, 5, 10),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 7),
+                ("__fake_impl::PATTERN_B", 3, 0),
+            ],
+            (7, 14),
+            (3, 7, 3, 0, 7, 14),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 7),
+                ("__fake_impl::PATTERN_B", 3, 0),
+            ],
+            (5, 15),
+            (3, 7, 3, 0, 5, 15),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 0, 7),
+                ("__fake_impl::PATTERN_B", 0, 0),
+            ],
+            (5, 10),
+            (0, 7, 0, 0, 5, 10),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 0),
+                ("__fake_impl::PATTERN_B", 3, 0),
+            ],
+            (5, 10),
+            (3, 0, 3, 0, 5, 10),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 7),
+                ("__fake_impl::PATTERN_B", 3, 0),
+            ],
+            (0, 0),
+            (3, 7, 3, 0, 0, 0),
+        ),
+        (
+            [
+                ("__fake_impl::PATTERN_A", 3, 7),
+                ("__fake_impl::PATTERN_B", 3, 0),
+            ],
+            (5, 0),
+            (3, 7, 3, 0, 5, 0),
+        ),
+    ];
+
+    fn assert_population_cases() {
+        for (populations, hostname, expected) in POPULATION_CASES {
             assert_eq!(
                 bind_populations(
                     &graph(),
@@ -575,13 +589,15 @@ mod tests {
                 })
             );
         }
+    }
 
+    fn assert_population_order(equal: &Value, no_programs: &Value) {
         let populations = [
             ("__fake_impl::PATTERN_A", 3, 7),
             ("__fake_impl::PATTERN_B", 9, 0),
         ];
         let equal_rows = bind_populations(
-            &equal,
+            equal,
             "fake_schema",
             "StagedSchema7",
             populations.into_iter(),
@@ -629,7 +645,7 @@ mod tests {
         for (hostname, per_validation, total) in [((0, 0), 0, 0), ((5, 10), 5, 10)] {
             assert_eq!(
                 bind_populations(
-                    &no_programs,
+                    no_programs,
                     "fake_schema",
                     "StagedSchema7",
                     empty(),
@@ -680,18 +696,20 @@ mod tests {
                 Err(Refusal::Programs)
             );
         }
-        for bounds in [
+        for incomplete in [
             vec![("__fake_impl::PATTERN_A", 7)],
             vec![("__fake_impl::PATTERN_A", 7), ("__fake_impl::PATTERN_A", 0)],
             vec![("__fake_impl::PATTERN_A", 7), ("__fake_impl::OTHER", 0)],
         ] {
-            assert_eq!(bind(&graph(), &bounds), Err(Refusal::Programs));
+            assert_eq!(bind(&graph(), &incomplete), Err(Refusal::Programs));
             assert_eq!(
                 bind_populations(
                     &graph(),
                     "fake_schema",
                     "StagedSchema7",
-                    bounds.iter().map(|&(program, calls)| (program, 3, calls)),
+                    incomplete
+                        .iter()
+                        .map(|&(program, calls)| (program, 3, calls)),
                     29,
                     (5, 10),
                 ),
@@ -714,13 +732,17 @@ mod tests {
                 Err(Refusal::Programs)
             );
         }
+        assert_duplicate_programs(&bounds);
+    }
+
+    fn assert_duplicate_programs(bounds: &[(&str, u64)]) {
         let mut duplicate = graph();
         let declaration = duplicate["declarations"][0].clone();
         duplicate["declarations"]
             .as_array_mut()
             .unwrap()
             .push(declaration);
-        assert_eq!(bind(&duplicate, &bounds), Err(Refusal::Programs));
+        assert_eq!(bind(&duplicate, bounds), Err(Refusal::Programs));
         assert_eq!(
             bind_populations(
                 &duplicate,
@@ -733,13 +755,13 @@ mod tests {
             Err(Refusal::Programs)
         );
         for field in ["symbol", "identity"] {
-            let mut duplicate = graph();
-            duplicate["declarations"][0]["programs"][1][field] =
-                duplicate["declarations"][0]["programs"][0][field].clone();
-            assert_eq!(bind(&duplicate, &bounds), Err(Refusal::Programs));
+            let mut repeated_field = graph();
+            repeated_field["declarations"][0]["programs"][1][field] =
+                repeated_field["declarations"][0]["programs"][0][field].clone();
+            assert_eq!(bind(&repeated_field, bounds), Err(Refusal::Programs));
             assert_eq!(
                 bind_populations(
-                    &duplicate,
+                    &repeated_field,
                     "fake_schema",
                     "StagedSchema7",
                     bounds.iter().map(|&(program, calls)| (program, 3, calls)),
@@ -750,8 +772,8 @@ mod tests {
             );
         }
         for field in ["symbol", "identity"] {
-            let mut duplicate = graph();
-            let mut extra = duplicate["declarations"][0]["programs"][0].clone();
+            let mut extra_program = graph();
+            let mut extra = extra_program["declarations"][0]["programs"][0].clone();
             let mut supplied = bounds.to_vec();
             if field == "symbol" {
                 extra["identity"] = json!("fake:extra");
@@ -759,14 +781,14 @@ mod tests {
                 extra["symbol"] = json!("OTHER");
                 supplied.push(("__fake_impl::OTHER", 11));
             }
-            duplicate["declarations"][0]["programs"]
+            extra_program["declarations"][0]["programs"]
                 .as_array_mut()
                 .unwrap()
                 .push(extra);
-            assert_eq!(bind(&duplicate, &supplied), Err(Refusal::Programs));
+            assert_eq!(bind(&extra_program, &supplied), Err(Refusal::Programs));
             assert_eq!(
                 bind_populations(
-                    &duplicate,
+                    &extra_program,
                     "fake_schema",
                     "StagedSchema7",
                     supplied.iter().map(|&(program, calls)| (program, 3, calls)),

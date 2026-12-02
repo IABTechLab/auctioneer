@@ -939,7 +939,7 @@ mod tests {
         let dependencies: ResolvedRegexDependencies =
             schema_build::resolved_regex_dependencies(&source).unwrap();
         let features = dependencies
-            .engine_features
+            .engine_features()
             .iter()
             .cloned()
             .collect::<BTreeSet<_>>();
@@ -947,7 +947,7 @@ mod tests {
         let release = release_line.strip_prefix("release: ").unwrap();
         let sources = descriptor::Sources {
             workspace: &workspace,
-            syntax: &dependencies.syntax_root,
+            syntax: dependencies.syntax_root(),
             rust_release: release,
             features: &features,
         };

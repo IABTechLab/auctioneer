@@ -500,7 +500,7 @@ pub fn resolved_engine_features(
     source: &schema_regex_vendor::VerifiedSource,
 ) -> Result<Vec<String>, String> {
     let dependencies: ResolvedRegexDependencies = resolved_regex_dependencies(source)?;
-    Ok(dependencies.engine_features)
+    Ok(dependencies.into_engine_features())
 }
 
 pub fn verify_compiler_metadata(bytes: &[u8], vendor: &Path) -> Result<(), String> {

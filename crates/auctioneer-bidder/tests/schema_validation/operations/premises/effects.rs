@@ -234,7 +234,7 @@ mod tests {
     fn program_effects_keep_units_and_intermediate_owners_disjoint() {
         let packet = packet();
         let binding = binding();
-        assert!(validate(&packet, &binding).is_ok());
+        assert_eq!(validate(&packet, &binding).as_ref().map(|_| ()), Ok(()));
         let result = program_effects(&packet, &binding, input());
         assert_eq!(result.as_ref().map(|_| ()), Ok(()));
         let effect = result.unwrap();
@@ -272,20 +272,20 @@ mod tests {
     fn search_steps_and_cache_histories_vary_independently() {
         let packet = packet();
         let binding = binding();
-        let base = program_effects(&packet, &binding, input());
-        assert_eq!(base.as_ref().map(|_| ()), Ok(()));
-        let base = base.unwrap();
-        let mut changed = input();
-        changed.search_calls = 2;
-        let searches = program_effects(&packet, &binding, changed).unwrap();
+        let base_result = program_effects(&packet, &binding, input());
+        assert_eq!(base_result.as_ref().map(|_| ()), Ok(()));
+        let base = base_result.unwrap();
+        let mut changed_searches = input();
+        changed_searches.search_calls = 2;
+        let searches = program_effects(&packet, &binding, changed_searches).unwrap();
         assert_eq!(searches.ledger.search_transitions, Some(3_626));
         assert_eq!(searches.ledger.map_visits, Some(637));
         assert_eq!(searches.ledger.scanned_bytes, Some(8_061_544));
         assert_eq!(searches.ledger.relocated_bytes, Some(121));
         assert_eq!(searches.seed_entries, 2);
-        let mut changed = input();
-        changed.cache_histories = 3;
-        let histories = program_effects(&packet, &binding, changed).unwrap();
+        let mut changed_histories = input();
+        changed_histories.cache_histories = 3;
+        let histories = program_effects(&packet, &binding, changed_histories).unwrap();
         assert_eq!(
             histories.ledger.search_transitions,
             base.ledger.search_transitions
@@ -296,13 +296,13 @@ mod tests {
         assert_eq!(histories.ledger.cleanup_visits, Some(99));
         assert_eq!(histories.ledger.relocated_bytes, Some(363));
         assert_eq!(histories.seed_entries, 6);
-        let mut changed = input();
-        changed.nfa_states = 3;
-        let states = program_effects(&packet, &binding, changed).unwrap();
+        let mut changed_states = input();
+        changed_states.nfa_states = 3;
+        let states = program_effects(&packet, &binding, changed_states).unwrap();
         assert_eq!(states.ledger.search_transitions, Some(3_880));
-        let mut changed = input();
-        changed.branch_frames = 4;
-        let branches = program_effects(&packet, &binding, changed).unwrap();
+        let mut changed_branches = input();
+        changed_branches.branch_frames = 4;
+        let branches = program_effects(&packet, &binding, changed_branches).unwrap();
         assert_eq!(branches.ledger.search_transitions, Some(2_605));
     }
 
@@ -323,10 +323,10 @@ mod tests {
             program_effects(&packet, &binding, zero),
             Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::G)))
         );
-        let packet = super::super::tests::packet();
+        let complete_packet = super::super::tests::packet();
         zero.peak_bytes = u64::MAX;
         assert_eq!(
-            program_effects(&packet, &binding, zero),
+            program_effects(&complete_packet, &binding, zero),
             Err(EffectRefusal::Overflow)
         );
     }
@@ -335,7 +335,12 @@ mod tests {
     fn invalid_program_populations_and_each_overflow_refuse() {
         let packet = packet();
         let binding = binding();
-        assert!(program_effects(&packet, &binding, input()).is_ok());
+        assert_eq!(
+            program_effects(&packet, &binding, input())
+                .as_ref()
+                .map(|_| ()),
+            Ok(())
+        );
         for invalid in [
             ProgramInputs {
                 nfa_states: 0,
@@ -358,7 +363,7 @@ mod tests {
                 ..input()
             },
             ProgramInputs {
-                searched_bytes: 65_537,
+                searched_bytes: 0x0001_0001,
                 ..input()
             },
         ] {
@@ -410,9 +415,9 @@ mod tests {
             null_or_bool: 2,
             numbers: 4,
         };
-        let result = scalar_effects(&packet, &binding, input);
-        assert_eq!(result.as_ref().map(|_| ()), Ok(()));
-        let result = result.unwrap();
+        let scalar_result = scalar_effects(&packet, &binding, input);
+        assert_eq!(scalar_result.as_ref().map(|_| ()), Ok(()));
+        let result = scalar_result.unwrap();
         assert_eq!(result.source_visits, Some(694));
         assert_eq!(result.scanned_bytes, Some(694));
         assert_eq!(result.copied_bytes, Some(694));
@@ -485,9 +490,9 @@ mod tests {
     fn uuid_length_guard_precedes_dispatch_and_parse_effects() {
         let packet = packet();
         let binding = binding();
-        let accepted = uuid_effects(&packet, &binding, 36, 3);
-        assert_eq!(accepted.as_ref().map(|_| ()), Ok(()));
-        let accepted = accepted.unwrap();
+        let accepted_result = uuid_effects(&packet, &binding, 36, 3);
+        assert_eq!(accepted_result.as_ref().map(|_| ()), Ok(()));
+        let accepted = accepted_result.unwrap();
         assert_eq!(accepted.scalar_comparisons, Some(3));
         assert_eq!(accepted.scanned_bytes, Some(216));
         assert_eq!(accepted.copied_bytes, Some(48));

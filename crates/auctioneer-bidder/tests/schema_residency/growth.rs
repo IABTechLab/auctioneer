@@ -1319,7 +1319,7 @@ fn attach_source_recipes(
     let regex = schema_regex_vendor::verify(workspace).map_err(|error| error.to_string())?;
     let dependencies = schema_build::resolved_regex_dependencies(&regex)?;
     let features = dependencies
-        .engine_features
+        .engine_features()
         .iter()
         .cloned()
         .collect::<BTreeSet<_>>();
@@ -1336,7 +1336,7 @@ fn attach_source_recipes(
             &capture.graph,
             &descriptor::Sources {
                 workspace,
-                syntax: &dependencies.syntax_root,
+                syntax: dependencies.syntax_root(),
                 rust_release: release,
                 features: &features,
             },
@@ -1507,7 +1507,7 @@ pub(crate) fn with_current_descriptor<R>(
     let regex = schema_regex_vendor::verify(workspace).map_err(|error| error.to_string())?;
     let dependencies = schema_build::resolved_regex_dependencies(&regex)?;
     let features = dependencies
-        .engine_features
+        .engine_features()
         .iter()
         .cloned()
         .collect::<BTreeSet<_>>();
@@ -1522,7 +1522,7 @@ pub(crate) fn with_current_descriptor<R>(
         &capture.graph,
         &descriptor::Sources {
             workspace,
-            syntax: &dependencies.syntax_root,
+            syntax: dependencies.syntax_root(),
             rust_release: release,
             features: &features,
         },

@@ -633,8 +633,8 @@ mod tests {
             556_usize
         );
         let borrowed = source.nfas();
-        assert!(ptr::eq(borrowed[0], &source.forward));
-        assert!(ptr::eq(borrowed[1], &source.reverse));
+        assert!(ptr::eq(borrowed[0], &raw const source.forward));
+        assert!(ptr::eq(borrowed[1], &raw const source.reverse));
         assert!(!borrowed[0].is_reverse());
         assert!(borrowed[1].is_reverse());
         let again = source.nfas();

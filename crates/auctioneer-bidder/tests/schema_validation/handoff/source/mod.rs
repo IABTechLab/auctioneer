@@ -331,6 +331,7 @@ mod tests {
     use crate::schema_build::{
         RegistryProjection, application::CapturedSeed, selected::probe_compiler,
     };
+    use crate::schema_formats::HOSTNAME_SOURCE;
     use crate::schema_residency::{
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
@@ -342,7 +343,7 @@ mod tests {
     use sha2::{Digest as _, Sha256};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs::{self, File, OpenOptions};
-    use std::io::{self, Seek as _, Write as _};
+    use std::io::{self, Seek as _, Write as _, stderr};
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
     use std::{cell::RefCell, path::Path, rc::Rc};
 
@@ -834,8 +835,8 @@ mod tests {
                     identity: &row.identity,
                     pattern: &row.pattern,
                     input_bytes: usize::try_from(row.input_bytes)
-                        .map_err(|_| "history byte width")?,
-                    calls: Some(usize::try_from(row.calls).map_err(|_| "history call width")?),
+                        .map_err(|_error| "history byte width")?,
+                    calls: Some(usize::try_from(row.calls).map_err(|_error| "history call width")?),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -874,6 +875,17 @@ mod tests {
             })
     }
 
+    fn seed_with_changed_rust(seed: &CapturedSeed) -> CapturedSeed {
+        CapturedSeed {
+            identity_sha256: seed.identity_sha256.clone(),
+            manifest_bytes: seed.manifest_bytes.clone(),
+            rust: [seed.rust.as_slice(), b" "].concat(),
+            build_root: seed.build_root.clone(),
+            out_dir: seed.out_dir.clone(),
+            snapshots: seed.snapshots.clone(),
+        }
+    }
+
     #[test]
     fn actual_sources_are_consumed_inside_the_bound_window() {
         let checked = with_current_descriptor(|seed, descriptor, dependencies| {
@@ -887,14 +899,7 @@ mod tests {
             let mut registry_acceptance = None;
             let mut history_seed_refusal = None;
             let expected_programs = expected_programs(view);
-            let changed = CapturedSeed {
-                identity_sha256: seed.identity_sha256.clone(),
-                manifest_bytes: seed.manifest_bytes.clone(),
-                rust: [seed.rust.as_slice(), b" "].concat(),
-                build_root: seed.build_root.clone(),
-                out_dir: seed.out_dir.clone(),
-                snapshots: seed.snapshots.clone(),
-            };
+            let changed = seed_with_changed_rust(seed);
             assert_ne!(changed.rust, seed.rust);
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
@@ -965,86 +970,61 @@ mod tests {
         work::assert_consumed_projection(caller_projection.unwrap());
         let attached = program_certificates.unwrap();
         assert_eq!(attached.as_ref().map(|_| ()), Ok(()));
-        let ProgramProjection {
-            certificates: rows,
-            histories,
-            expected_declarations,
-        } = attached.unwrap();
-        let work::SourceHistories {
-            searches: histories,
-            declarations,
-            profiles,
-        } = histories;
+        assert_program_projection(attached.unwrap(), &expected_programs);
+        let (resolved_registry, lock_witness) = registry_projection.unwrap();
+        assert_eq!(resolved_registry.as_ref().map(|_| ()), Ok(()));
+        assert_registry_projection(&resolved_registry.unwrap(), &lock_witness);
+        assert_eq!(
+            registry_acceptance,
+            Some(Ok(premises::Qualification::Unqualified))
+        );
+    }
+
+    fn assert_profiles(histories: &work::SourceHistories) {
+        let profiles = &histories.profiles;
+        let declarations = &histories.declarations;
         assert_eq!(profiles.len(), declarations.len());
-        for (profile, declaration) in profiles.iter().zip(&declarations) {
+        for (profile, declaration) in profiles.iter().zip(declarations) {
             assert_eq!(profile.owner, declaration.owner);
             assert_eq!(profile.marker, declaration.marker);
-            eprintln!(
+            writeln!(
+                stderr().lock(),
                 "schema-helper-declaration/{}/{}: {} validation sites",
                 profile.owner,
                 profile.marker,
                 profile.sites.len()
-            );
+            )
+            .unwrap();
             for site in &profile.sites {
-                eprintln!(
-                    "schema-helper-site/{}/{}: {site:?}",
-                    profile.owner, profile.marker
-                );
+                writeln!(
+                    stderr().lock(),
+                    "schema-helper-site/{}/{}: {}",
+                    profile.owner,
+                    profile.marker,
+                    serde_json::to_string(site).unwrap()
+                )
+                .unwrap();
             }
         }
-        assert!(!expected_declarations.is_empty());
-        let actual_declarations = declarations
-            .iter()
-            .map(|row| (row.owner.clone(), row.marker.clone()))
-            .collect::<BTreeSet<_>>();
-        assert_eq!(actual_declarations.len(), declarations.len());
-        assert_eq!(actual_declarations, expected_declarations);
-        let populations = declarations
-            .iter()
-            .flat_map(|row| &row.programs)
-            .collect::<Vec<_>>();
-        assert_eq!(populations.len(), 4);
-        for row in &populations {
-            assert_eq!(row.cache_constructions_upper, 1);
-            assert!(histories.contains(&row.history));
-        }
-        for row in &declarations {
-            assert_eq!(
-                row.hostname_callbacks_per_validation,
-                row.hostname_callbacks_upper
-            );
-        }
-        // Each generated pattern occurs in one property pass. Three distinct
-        // arms use the shared digit pattern; the other patterns occur once.
-        // ECMA translation normalizes \\d to [0-9]; equal pattern text in
-        // separate owners must still retain the two different call bounds.
-        // These are cap-based upper bounds, not attained-input observations.
-        let hostname = histories
-            .iter()
-            .find(|row| row.pattern == crate::schema_formats::HOSTNAME_SOURCE)
-            .unwrap();
-        assert_eq!(hostname.input_bytes, 255);
-        assert_eq!(hostname.calls, 1);
-        assert_eq!(histories.len(), 5);
-        assert_eq!(
-            histories
-                .iter()
-                .filter(|row| row.identity != hostname.identity)
-                .map(|row| (row.pattern.as_str(), row.input_bytes, row.calls))
-                .collect::<BTreeSet<_>>(),
-            BTreeSet::from([
-                (r"^[0-9]+$", 65_536, 12_288),
-                (r"^[0-9]+$", 65_536, 4_096),
-                (r"\.[a-zA-Z]{2,3}$", 65_536, 4_096),
-                (r"^[0-9]+(\.[0-9]+)?$", 65_536, 4_096),
-            ])
-        );
+    }
+
+    fn assert_program_projection(
+        attached: ProgramProjection,
+        expected_programs: &BTreeMap<String, String>,
+    ) {
+        let ProgramProjection {
+            certificates: rows,
+            histories,
+            expected_declarations,
+        } = attached;
+        assert_profiles(&histories);
+        assert_search_histories(&histories, &expected_declarations);
         assert_eq!(rows.len(), 5, "independent current-program cross-check");
         assert_eq!(
             rows.iter()
                 .map(|(id, pattern, _)| (id.clone(), pattern.clone()))
                 .collect::<BTreeMap<_, _>>(),
-            expected_programs
+            *expected_programs
         );
         assert_eq!(
             rows.iter()
@@ -1058,12 +1038,60 @@ mod tests {
                 .count(),
             1
         );
-        let (registry_projection, lock_witness) = registry_projection.unwrap();
-        assert_eq!(registry_projection.as_ref().map(|_| ()), Ok(()));
-        assert_registry_projection(&registry_projection.unwrap(), &lock_witness);
+    }
+
+    fn assert_search_histories(
+        data: &work::SourceHistories,
+        expected_declarations: &BTreeSet<(String, String)>,
+    ) {
+        let declarations = &data.declarations;
+        let histories = &data.searches;
+        assert!(!expected_declarations.is_empty());
+        let actual_declarations = declarations
+            .iter()
+            .map(|row| (row.owner.clone(), row.marker.clone()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(actual_declarations.len(), declarations.len());
+        assert_eq!(actual_declarations, *expected_declarations);
+        let populations = declarations
+            .iter()
+            .flat_map(|row| &row.programs)
+            .collect::<Vec<_>>();
+        assert_eq!(populations.len(), 4);
+        for row in &populations {
+            assert_eq!(row.cache_constructions_upper, 1);
+            assert!(histories.contains(&row.history));
+        }
+        for row in declarations {
+            assert_eq!(
+                row.hostname_callbacks_per_validation,
+                row.hostname_callbacks_upper
+            );
+        }
+        // Each generated pattern occurs in one property pass. Three distinct
+        // arms use the shared digit pattern; the other patterns occur once.
+        // ECMA translation normalizes \\d to [0-9]; equal pattern text in
+        // separate owners must still retain the two different call bounds.
+        // These are cap-based upper bounds, not attained-input observations.
+        let hostname = histories
+            .iter()
+            .find(|row| row.pattern == HOSTNAME_SOURCE)
+            .unwrap();
+        assert_eq!(hostname.input_bytes, 255);
+        assert_eq!(hostname.calls, 1);
+        assert_eq!(histories.len(), 5);
         assert_eq!(
-            registry_acceptance,
-            Some(Ok(premises::Qualification::Unqualified))
+            histories
+                .iter()
+                .filter(|row| row.identity != hostname.identity)
+                .map(|row| (row.pattern.as_str(), row.input_bytes, row.calls))
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                ("^[0-9]+$", 0x0001_0000, 12_288),
+                ("^[0-9]+$", 0x0001_0000, 4_096),
+                (r"\.[a-zA-Z]{2,3}$", 0x0001_0000, 4_096),
+                (r"^[0-9]+(\.[0-9]+)?$", 0x0001_0000, 4_096),
+            ])
         );
     }
 

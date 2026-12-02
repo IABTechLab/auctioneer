@@ -35,6 +35,7 @@
 //! events. Explicit Rust predicates still count normally. This grouping does
 //! not assign zero CPU cost or establish an instruction/latency bound.
 
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod lower;
@@ -89,7 +90,7 @@ impl WorkLedger {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(super) enum Primitive {
     UuidFormat,
     StateMapConstruction,

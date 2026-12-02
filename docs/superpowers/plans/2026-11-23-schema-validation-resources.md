@@ -32,7 +32,7 @@ All commands below are future commands with expected, not executed, results. No 
 | `T/schema_validation/handoff/{mod.rs,source/mod.rs}` | Keep same-capture handoff and own-code source windows; delete internal-cost-only vendor/std rosters and consumers when their premise replacements land. |
 | `T/schema_validation/public_names.rs` | Keep exact executable-name/alias/schema-free disposition. |
 | `T/schema_validation/operations/{mod,model,lower,resolve,source_syntax}.rs` | Keep the generated/own-code recognizer and Recipe. Map known dependency calls to approved premises; do not interpret their private bodies. |
-| `T/schema_validation/operations/premises.rs` if a focused child module is needed | One private reviewed-packet/identity/applicability owner with inline controls, not another source deriver, registry or runtime config. |
+| `T/schema_validation/operations/premises/mod.rs` | One private reviewed-packet/identity/applicability owner with inline controls, not another source deriver, registry or runtime config. |
 | `T/schema_validation/work/{mod,context,caller,partition}.rs` | Own-code operation/caller/attempt bounds, provenance, search multiplicities and checked premise composition. |
 | `T/schema_validation/work/prefix/mod.rs` | Retain own input-prefix/Counter protocol and refusal proofs; replace dependency costs with premises. |
 | `T/schema_validation/work/prefix/scalar/{mod,fixture}.rs` | Retire third-party source interpretation. Preserve/move the own `json_size.rs`/Counter checks and necessary independent inputs to their sole retained owner. |
