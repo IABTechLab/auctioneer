@@ -12,6 +12,8 @@
 
 **Tech Stack:** Existing Rust workspace, `syn`/`quote`, checked typed arithmetic, `serde_json`, existing provenance/component and isolated allocation/artifact owners. No new dependency, crate, runtime setting, job, target, source checkout or capture/build plan.
 
+**Maintainer-authorized exception recorded, 2026-12-02:** Keep the separately requested SDK refresh `ac93bc4` in this PR as specified in spec section 2. Its exact EdgeZero/Fastly/provider-tool and lockfile changes are maintenance scope, not proof-only changes. This records the existing authorization, not a new upgrade or numeric-premise decision; retain the unchanged full hosted acceptance matrix and disclose the bundle in the PR Scope.
+
 ## Contract And Execution Gate
 
 **Maintainer amendment, 2026-11-28:** Issue [#47](https://github.com/IABTechLab/auctioneer/issues/47), epic [#9](https://github.com/IABTechLab/auctioneer/issues/9), merged planning PR #267, implementation PR #268. The original basis `8baf0a5e71bf685d3e8ae755d4adcbe0d2329525` and prior checkpoint evidence remain history, not an instruction to continue retired derivations. Read [development ownership](../../testing/development.md) and [crate rules](../../../crates/AGENTS.md).

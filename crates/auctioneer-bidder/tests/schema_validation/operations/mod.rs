@@ -1,4 +1,4 @@
-//! Task 3 finite source recognizer, not a common-source work certificate.
+//! Finite source recognizer for generated validator bodies, not a common-source work certificate.
 //!
 //! Fixtures use the selected emitter's call shapes. Supplied ASTs, identities
 //! and digests grant no source authority; the parent must join pristine bodies.

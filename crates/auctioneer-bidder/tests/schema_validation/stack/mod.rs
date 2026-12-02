@@ -1,4 +1,4 @@
-//! Hypothetical Task 6 composition, not an actual-source closure or frame certificate.
+//! Hypothetical logical stack composition, not an actual-source closure or frame certificate.
 //! Path witnesses, identities and numeric facts here carry no source authority.
 //! The authenticated operation-graph/source join remains a separate obligation.
 
