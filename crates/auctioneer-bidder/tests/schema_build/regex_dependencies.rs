@@ -17,6 +17,7 @@ const SYNTAX_CHECKSUM: &str = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9
 
 #[derive(Eq, PartialEq)]
 pub struct ResolvedRegexDependencies {
+    engine_source: schema_regex_vendor::VerifiedSource,
     engine_features: Vec<String>,
     syntax_root: PathBuf,
     metadata: Vec<u8>,
@@ -26,6 +27,7 @@ pub struct ResolvedRegexDependencies {
 impl fmt::Debug for ResolvedRegexDependencies {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ResolvedRegexDependencies")
+            .field("engine_source", &self.engine_source())
             .field("engine_features", &self.engine_features())
             .field("syntax_root", &self.syntax_root())
             .finish_non_exhaustive()
@@ -61,6 +63,11 @@ pub enum RegistryRefusal {
 }
 
 impl ResolvedRegexDependencies {
+    /// Retained input DATA, not a new verification or premise approval.
+    pub fn engine_source(&self) -> &schema_regex_vendor::VerifiedSource {
+        &self.engine_source
+    }
+
     pub fn engine_features(&self) -> &[String] {
         &self.engine_features
     }
@@ -400,6 +407,7 @@ fn parse(
         return Err(refused.into());
     }
     Ok(ResolvedRegexDependencies {
+        engine_source: source.clone(),
         engine_features,
         syntax_root,
         metadata: bytes.to_vec(),
@@ -1079,6 +1087,7 @@ mod tests {
     #[test]
     fn actual_metadata_selects_features_and_manifest_parent_together() {
         let dependencies = inspect(&fixture()).unwrap();
+        assert_eq!(dependencies.engine_source(), &source_fixture());
         assert_eq!(
             dependencies.syntax_root,
             Path::new("/fake/registry/regex-syntax-0.8.12")
