@@ -119,8 +119,57 @@ if bash "$script_dir/check-schema-residency-dispatch.sh" "$scratch/dispatch.log"
   printf 'missing required-roster argument accepted\n' >&2
   exit 1
 fi
+check_dispatch unreadable-roster-before-state pass "$plain" "$plain_names" 0
 if bash "$script_dir/check-schema-residency-dispatch.sh" "$scratch/dispatch.log" "$scratch/dispatch.names" 0 "$scratch/missing.names"; then
   printf 'unreadable required roster accepted\n' >&2
   exit 1
 fi
 printf 'schema residency dispatch controls: %s passed\n' "$dispatch_checked"
+
+# Exercise the real compiler-lane wrapper with deterministic command results.
+# A failed owner must not suppress the other owners or become a successful lane.
+compiler_checked=0
+for mode in none source source-summary controls controls-summary lint; do
+  temp="$scratch/compiler-$mode"
+  mkdir "$temp"
+  actual=0
+  (
+    export RUNNER_TEMP="$temp"
+    export AUCTIONEER__TEST__COMPILER_FAILURE="$mode"
+    cargo() {
+      local role filtered=0
+      case " $* " in
+        ' clippy '*) role=lint ;;
+        *' --test schema_source_conformance '*) role=source; filtered=6 ;;
+        *' --test schema_build_controls '*) role=controls ;;
+        *) return 99 ;;
+      esac
+      printf '%s\n' "$role" >> "$RUNNER_TEMP/invocations"
+      if [[ "$role" != lint ]]; then
+        printf 'running 1 test\n'
+        if [[ "$AUCTIONEER__TEST__COMPILER_FAILURE" == "$role-summary" ]]; then
+          printf 'test tests::fake_%s ... FAILED\n' "$role"
+          printf 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; %s filtered out; finished in 0.01s\n' "$filtered"
+        else
+          printf 'test tests::fake_%s ... ok\n' "$role"
+          printf 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; %s filtered out; finished in 0.01s\n' "$filtered"
+        fi
+      fi
+      if [[ "$AUCTIONEER__TEST__COMPILER_FAILURE" == "$role" ]]; then return 17; fi
+      return 0
+    }
+    export -f cargo
+    bash "$script_dir/verify-schema-compiler-conformance.sh" schema
+  ) > "$temp/output.log" 2>&1 || actual=$?
+  if [[ "$(cat "$temp/invocations")" != $'source\ncontrols\nlint' ]]; then
+    printf 'compiler continuation did not execute every owner: %s\n' "$mode" >&2
+    exit 1
+  fi
+  if [[ "$mode" == none ]]; then
+    test "$actual" -eq 0 || { printf 'passing compiler lane refused\n' >&2; exit 1; }
+  else
+    test "$actual" -ne 0 || { printf 'failed compiler owner accepted: %s\n' "$mode" >&2; exit 1; }
+  fi
+  compiler_checked=$((compiler_checked + 1))
+done
+printf 'schema compiler continuation controls: %s passed\n' "$compiler_checked"
