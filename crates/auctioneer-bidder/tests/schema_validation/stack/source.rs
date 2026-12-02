@@ -170,15 +170,45 @@ fn partial_cleanup_paths(
         // Prior fields need release, but the pending constructor cannot be live.
         let mut path = candidate.clone();
         path.duties.clear();
+        let cache_drops = partial_cache_drops(schedule, initializer, initialized_fields, &path)?;
         result.push(PartialCleanupPath {
             initializer: initializer.clone(),
             early_return: early_return.clone(),
             path,
             initialized_fields: initialized_fields.to_vec(),
-            cache_drops: Vec::new(),
+            cache_drops,
         });
     }
     Ok(result)
+}
+
+fn partial_cache_drops(
+    schedule: &OwnerSchedule,
+    initializer: &Site,
+    initialized_fields: &[String],
+    context: &ActivePath,
+) -> Result<Vec<ActivePath>, Refusal> {
+    let mut prefix = Vec::new();
+    let mut drops = Vec::new();
+    for (field, program, site, _) in schedule.initializers() {
+        if site == initializer {
+            if prefix.as_slice() != initialized_fields {
+                return Err(Refusal::PartialCleanup);
+            }
+            return Ok(drops);
+        }
+        prefix.push(field.to_owned());
+        let mut activation = context.clone();
+        activation.duties.push(StackDuty {
+            site: site.clone(),
+            kind: DutyKind::CacheDrop {
+                field: field.to_owned(),
+                program: program.to_owned(),
+            },
+        });
+        drops.push(activation);
+    }
+    Err(Refusal::PartialCleanup)
 }
 
 // The sole input is the checked body's canonical Recipe. These projections
@@ -958,7 +988,7 @@ mod tests {
 
     fn expected_partial_cleanup(recipe: &Recipe, marker: &str) -> Vec<PartialCleanupPath> {
         let outer = function(recipe, &format!("{marker}::new_search_cache"));
-        let calls = expected_calls(recipe)
+        let factory_calls = expected_calls(recipe)
             .into_iter()
             .filter(|edge| {
                 edge.site.function == outer
@@ -967,8 +997,8 @@ mod tests {
                         .ends_with("::new_search_cache")
             })
             .collect::<Vec<_>>();
-        assert_eq!(calls.len(), 1);
-        let edge = &calls[0];
+        assert_eq!(factory_calls.len(), 1);
+        let edge = &factory_calls[0];
         let inner = &recipe.functions[&edge.target];
         let Ty::Option(cache) = &inner.result else {
             panic!("source cache factory returns Option");

@@ -54,10 +54,22 @@ pub(in crate::schema_validation) struct DeclarationProfiles {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
-    Source,
     OpeningSeed,
+    OpeningView,
+    Manifest,
+    ContextBinding,
     ContextLimits,
     Dispatch,
+    BodyOperations,
+    SearchBounds,
+    HostnamePopulations,
+    OwnSourcePopulations,
+    ProgramPopulations,
+    BoundaryProfiles,
+    BodyWindow,
+    ClosingBodyWindow,
+    ClosingSeed,
+    ClosingView,
     Hostname,
     Programs,
 }
@@ -71,7 +83,7 @@ struct FreshSchedule {
 fn fresh_schedule(sources: &ContextSources<'_>) -> Result<FreshSchedule, Refusal> {
     let population =
         context::fresh_dispatch(sources.dispatch_generator).map_err(|_error| Refusal::Dispatch)?;
-    let limits = context::check_sources(sources).map_err(|_error| Refusal::Source)?;
+    let limits = context::check_sources(sources).map_err(|_error| Refusal::ContextLimits)?;
     Ok(FreshSchedule { limits, population })
 }
 
@@ -179,20 +191,20 @@ pub(in crate::schema_validation) fn source_search_histories(
 ) -> Result<SourceHistories, Refusal> {
     let opening_seed = handoff::check_seed(seed, view);
     let opening_view = view.recheck();
-    opening_seed.map_err(|_error| Refusal::Source)?;
-    opening_view.map_err(|_error| Refusal::Source)?;
+    opening_seed.map_err(|_error| Refusal::OpeningSeed)?;
+    opening_view.map_err(|_error| Refusal::OpeningView)?;
     let provisional = (|| {
         let manifest: Value =
-            serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::Source)?;
+            serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::Manifest)?;
         let context = caller::consumed_context_sources(inputs, &manifest, view.binding())
-            .map_err(|_error| Refusal::Source)?;
+            .map_err(|_error| Refusal::ContextBinding)?;
         let schedule = fresh_schedule(&context)?;
         let bodies = handoff::checked_bodies(seed, view, |body| {
             // Keep semantic failures provisional so CheckedBodies still runs
             // its complete closing checks before any result is consumed.
             Ok((|| {
                 let classified = operations::classify_source_body(body.syntax, &[], &[])
-                    .map_err(|_error| Refusal::Source)?;
+                    .map_err(|_error| Refusal::BodyOperations)?;
                 let bounds = partition::coupled_search_bounds(
                     classified.recipe(),
                     view.graph(),
@@ -201,16 +213,16 @@ pub(in crate::schema_validation) fn source_search_histories(
                     schedule.limits.nodes,
                     schedule.population,
                 )
-                .map_err(|_error| Refusal::Source)?;
+                .map_err(|_error| Refusal::SearchBounds)?;
                 let hostname = bounds
                     .hostname_populations(classified.recipe())
-                    .map_err(|_error| Refusal::Source)?;
+                    .map_err(|_error| Refusal::HostnamePopulations)?;
                 bounds
                     .check_own_source_populations()
-                    .map_err(|_error| Refusal::Source)?;
+                    .map_err(|_error| Refusal::OwnSourcePopulations)?;
                 let populations = bounds
                     .program_populations()
-                    .map_err(|_error| Refusal::Source)?;
+                    .map_err(|_error| Refusal::ProgramPopulations)?;
                 let declaration = bind_populations(
                     view.graph(),
                     body.owner,
@@ -224,12 +236,12 @@ pub(in crate::schema_validation) fn source_search_histories(
                     marker: body.marker.to_owned(),
                     sites: bounds
                         .validation_boundary_profiles(classified.recipe())
-                        .map_err(|_error| Refusal::Source)?,
+                        .map_err(|_error| Refusal::BoundaryProfiles)?,
                 };
                 Ok((declaration, profiles))
             })())
         })
-        .map_err(|_error| Refusal::Source)?;
+        .map_err(|_error| Refusal::BodyWindow)?;
         let mut rows = Vec::new();
         let mut declarations = Vec::new();
         let mut profiles = Vec::new();
@@ -269,7 +281,9 @@ pub(in crate::schema_validation) fn source_search_histories(
         if !by_identity.is_empty() {
             return Err(Refusal::Programs);
         }
-        bodies.recheck(view).map_err(|_error| Refusal::Source)?;
+        bodies
+            .recheck(view)
+            .map_err(|_error| Refusal::ClosingBodyWindow)?;
         Ok(SourceHistories {
             searches: ordered,
             declarations,
@@ -278,8 +292,8 @@ pub(in crate::schema_validation) fn source_search_histories(
     })();
     let closing_seed = handoff::check_seed(seed, view);
     let closing_view = view.recheck();
-    closing_seed.map_err(|_error| Refusal::Source)?;
-    closing_view.map_err(|_error| Refusal::Source)?;
+    closing_seed.map_err(|_error| Refusal::ClosingSeed)?;
+    closing_view.map_err(|_error| Refusal::ClosingView)?;
     provisional
 }
 
