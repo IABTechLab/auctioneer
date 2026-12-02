@@ -6,14 +6,15 @@
 //! bind the node cap to the existing caller context. Fixture caps are not
 //! installed limits. An origin spelling alone is never a partition witness.
 //! Ordinary primitive, cleanup, byte, frame and target obligations stay open.
-//! The old coarse counter is neither changed nor exposed as a fallback here.
+//! Pattern/Option event rules are shared with the operation model; neither
+//! consumer supplies an alternate completion or dependency-cost route.
 
 use crate::schema_validation::{
     operations::{
         self, Primitive,
         model::{
-            Action, Arm, Atom, Binding, Comparison, Function, IterationBound, Kind, Op, Origin,
-            Pattern, Recipe, Site, StopRule, Ty,
+            Action, Arm, Atom, Binding, Comparison, Decisions, Function, IterationBound, Kind, Op,
+            Origin, Pattern, Recipe, Site, StopRule, Ty, choice_decisions,
         },
     },
     storage::{OwnerSchedule, owner_schedule_data},
@@ -1902,7 +1903,14 @@ impl Deriver<'_> {
             return Err(unsupported(op));
         };
         self.visit(selector, bindings)?;
-        self.own_entry(OwnEvent::ControlVisit, 1);
+        let decisions = choice_decisions(selector, arms)
+            .map_err(|cause| Refusal::AtSource {
+                site: op.site.clone(),
+                cause,
+            })?
+            .ok_or_else(|| unsupported(op))?;
+        self.own_entry(OwnEvent::ControlVisit, decisions.controls);
+        self.own_entry(OwnEvent::ScalarComparison, decisions.scalar_tests);
         for (ordinal, arm) in arms.iter().enumerate() {
             if arm.guard.is_some() && super::pattern_has_alternatives(&arm.pattern) {
                 return Err(unsupported(op));
@@ -2340,6 +2348,13 @@ impl Deriver<'_> {
                 self.sequence(arguments, bindings)
             }
             Kind::Exit(exit, result) => {
+                if matches!(exit, operations::model::Exit::TryNone(_)) {
+                    self.own_entry(OwnEvent::ControlVisit, Decisions::OPTION_TRY.controls);
+                    self.own_entry(
+                        OwnEvent::ScalarComparison,
+                        Decisions::OPTION_TRY.scalar_tests,
+                    );
+                }
                 if let operations::model::Exit::Break(label) = exit
                     && (label.is_empty() || !self.labels.contains(label))
                 {

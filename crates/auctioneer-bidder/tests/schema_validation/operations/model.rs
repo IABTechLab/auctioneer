@@ -108,6 +108,106 @@ pub(in crate::schema_validation) struct Arm {
     pub body: Op,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::schema_validation) struct Decisions {
+    pub controls: usize,
+    pub scalar_tests: usize,
+}
+
+impl Decisions {
+    pub(in crate::schema_validation) const OPTION_TRY: Self = Self {
+        controls: 1,
+        scalar_tests: 1,
+    };
+
+    fn add(self, other: Self) -> Result<Self, Refusal> {
+        Ok(Self {
+            controls: self
+                .controls
+                .checked_add(other.controls)
+                .ok_or(Refusal::Overflow)?,
+            scalar_tests: self
+                .scalar_tests
+                .checked_add(other.scalar_tests)
+                .ok_or(Refusal::Overflow)?,
+        })
+    }
+}
+
+// Pattern tests are cumulative; callers separately retain guards and bodies.
+// String routing's opaque comparison work still belongs to its R1 boundary.
+pub(in crate::schema_validation) fn choice_decisions(
+    selector: &Op,
+    arms: &[Arm],
+) -> Result<Option<Decisions>, Refusal> {
+    if arms.is_empty() {
+        return Ok(None);
+    }
+    if selector.value.ty == Ty::Bool
+        && matches!(arms, [yes, no]
+            if yes.guard.is_none() && no.guard.is_none()
+            && matches!(&yes.pattern, Pattern::Literal(value) if value == "true")
+            && matches!(&no.pattern, Pattern::Literal(value) if value == "false"))
+    {
+        return Ok(Some(Decisions {
+            controls: 1,
+            scalar_tests: 0,
+        }));
+    }
+    let mut decisions = Decisions::default();
+    for arm in arms {
+        let Some(pattern) = pattern_decisions(&arm.pattern)? else {
+            return Ok(None);
+        };
+        decisions = decisions.add(pattern)?;
+    }
+    if matches!(
+        &selector.kind,
+        Kind::ScalarTest(Comparison::TypeDiscriminant, _)
+    ) {
+        // The selector already contributes the first discriminant comparison.
+        decisions.scalar_tests = decisions.scalar_tests.saturating_sub(1);
+    }
+    Ok(Some(decisions))
+}
+
+fn pattern_decisions(pattern: &Pattern) -> Result<Option<Decisions>, Refusal> {
+    match pattern {
+        Pattern::Wild | Pattern::Binding(_) => Ok(Some(Decisions::default())),
+        Pattern::Variant(_, fields) if fields.iter().all(irrefutable_payload) => {
+            Ok(Some(Decisions {
+                controls: 1,
+                scalar_tests: 1,
+            }))
+        }
+        Pattern::Tuple(fields) if fields.iter().all(irrefutable_payload) => {
+            Ok(Some(Decisions::default()))
+        }
+        Pattern::Literal(spelling) => {
+            let scalar_tests = match syn::parse_str::<syn::Lit>(spelling) {
+                Ok(syn::Lit::Bool(_) | syn::Lit::Int(_)) => 1,
+                Ok(syn::Lit::Str(_)) => 0,
+                _ => return Ok(None),
+            };
+            Ok(Some(Decisions {
+                controls: 1,
+                scalar_tests,
+            }))
+        }
+        Pattern::Or(alternatives) if !alternatives.is_empty() => {
+            let mut total = Decisions::default();
+            for alternative in alternatives {
+                let Some(decisions) = pattern_decisions(alternative)? else {
+                    return Ok(None);
+                };
+                total = total.add(decisions)?;
+            }
+            Ok(Some(total))
+        }
+        Pattern::Variant(_, _) | Pattern::Tuple(_) | Pattern::Or(_) => Ok(None),
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) enum Atom {
     Place,
@@ -439,44 +539,24 @@ impl Recipe {
             }
             Kind::Bind { value, .. } => self.events(value)?,
             Kind::Choice { selector, arms } => {
-                // Decision protocols with guards or several variant tests
-                // await their source lemma. No max-of-guards approximation.
-                if arms.iter().any(|arm| arm.guard.is_some())
-                    || arms.iter().any(|arm| match &arm.pattern {
-                        Pattern::Or(_) => true,
-                        Pattern::Literal(value) => value != "true" && value != "false",
-                        Pattern::Variant(_, fields) | Pattern::Tuple(fields) => {
-                            !fields.iter().all(irrefutable_payload)
-                        }
-                        Pattern::Wild | Pattern::Binding(_) => false,
-                    })
-                    || arms
-                        .iter()
-                        .filter(|arm| {
-                            matches!(arm.pattern, Pattern::Variant(_, _) | Pattern::Or(_))
-                        })
-                        .count()
-                        > 1
-                {
+                // A pattern profile alone does not bound the evaluation of
+                // failed guard prefixes; these whole-body ledgers stay unproved.
+                if arms.iter().any(|arm| arm.guard.is_some()) {
                     return Ok(WorkLedger::default());
                 }
-                own.control_visits = Some(1);
+                let Some(decisions) = choice_decisions(selector, arms)? else {
+                    return Ok(WorkLedger::default());
+                };
+                own.control_visits =
+                    Some(u64::try_from(decisions.controls).map_err(|_error| Refusal::Overflow)?);
+                own.scalar_comparisons = Some(
+                    u64::try_from(decisions.scalar_tests).map_err(|_error| Refusal::Overflow)?,
+                );
                 let mut alternatives = zero();
-                let mut decisions = zero();
                 for arm in arms {
-                    let guard = arm
-                        .guard
-                        .as_ref()
-                        .map_or(Ok(zero()), |guard| self.events(guard))?;
-                    // Failed guards precede the chosen arm. Only bodies are
-                    // exclusive. Guarded or-pattern protocol is unresolved.
-                    if arm.guard.is_some() && matches!(arm.pattern, Pattern::Or(_)) {
-                        return Ok(WorkLedger::default());
-                    }
-                    decisions = add(&decisions, &guard)?;
                     alternatives = maximum(&alternatives, &self.events(&arm.body)?);
                 }
-                add(&add(&self.events(selector)?, &decisions)?, &alternatives)?
+                add(&self.events(selector)?, &alternatives)?
             }
             Kind::ShortCircuit(_, operands) => {
                 own.control_visits =
@@ -492,9 +572,21 @@ impl Recipe {
                     .ok_or(Refusal::UnclassifiedCall)?;
                 add(&self.sequence(evaluation)?, &self.events(&function.body)?)?
             }
-            Kind::Exit(_, value) => value
-                .as_ref()
-                .map_or(Ok(zero()), |expression| self.events(expression))?,
+            Kind::Exit(exit, value) => {
+                if matches!(exit, Exit::TryNone(_)) {
+                    own.control_visits = Some(
+                        u64::try_from(Decisions::OPTION_TRY.controls)
+                            .map_err(|_error| Refusal::Overflow)?,
+                    );
+                    own.scalar_comparisons = Some(
+                        u64::try_from(Decisions::OPTION_TRY.scalar_tests)
+                            .map_err(|_error| Refusal::Overflow)?,
+                    );
+                }
+                value
+                    .as_ref()
+                    .map_or(Ok(zero()), |expression| self.events(expression))?
+            }
         };
         add(&own, &children)
     }
