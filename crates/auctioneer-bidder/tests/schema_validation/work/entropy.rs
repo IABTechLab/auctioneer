@@ -672,49 +672,27 @@ mod tests {
         let formats = syntax
             .items
             .iter_mut()
-            .find_map(|item| match item {
-                syn::Item::Mod(module) if module.ident == "formats" => module.content.as_mut(),
-                syn::Item::Const(_)
-                | syn::Item::Enum(_)
-                | syn::Item::ExternCrate(_)
-                | syn::Item::Fn(_)
-                | syn::Item::ForeignMod(_)
-                | syn::Item::Impl(_)
-                | syn::Item::Macro(_)
-                | syn::Item::Mod(_)
-                | syn::Item::Static(_)
-                | syn::Item::Struct(_)
-                | syn::Item::Trait(_)
-                | syn::Item::TraitAlias(_)
-                | syn::Item::Type(_)
-                | syn::Item::Union(_)
-                | syn::Item::Use(_)
-                | syn::Item::Verbatim(_)
-                | _ => None,
+            .find_map(|item| {
+                if let syn::Item::Mod(module) = item
+                    && module.ident == "formats"
+                {
+                    module.content.as_mut()
+                } else {
+                    None
+                }
             })
             .unwrap();
         let hostname = formats
             .1
             .iter_mut()
-            .find_map(|item| match item {
-                syn::Item::Fn(function) if function.sig.ident == "hostname" => Some(function),
-                syn::Item::Const(_)
-                | syn::Item::Enum(_)
-                | syn::Item::ExternCrate(_)
-                | syn::Item::Fn(_)
-                | syn::Item::ForeignMod(_)
-                | syn::Item::Impl(_)
-                | syn::Item::Macro(_)
-                | syn::Item::Mod(_)
-                | syn::Item::Static(_)
-                | syn::Item::Struct(_)
-                | syn::Item::Trait(_)
-                | syn::Item::TraitAlias(_)
-                | syn::Item::Type(_)
-                | syn::Item::Union(_)
-                | syn::Item::Use(_)
-                | syn::Item::Verbatim(_)
-                | _ => None,
+            .find_map(|item| {
+                if let syn::Item::Fn(function) = item
+                    && function.sig.ident == "hostname"
+                {
+                    Some(function)
+                } else {
+                    None
+                }
             })
             .unwrap();
         let expected: syn::Block = syn::parse_quote!({
@@ -1371,63 +1349,16 @@ mod source {
     }
 
     fn hostname_input_limit(expression: &syn::Expr) -> Option<u64> {
-        match expression {
-            syn::Expr::Lit(literal) => match &literal.lit {
-                syn::Lit::Int(limit) => limit
-                    .base10_parse::<u64>()
-                    .ok()
-                    .and_then(|value| value.checked_sub(1)),
-                syn::Lit::Str(_)
-                | syn::Lit::ByteStr(_)
-                | syn::Lit::CStr(_)
-                | syn::Lit::Byte(_)
-                | syn::Lit::Char(_)
-                | syn::Lit::Float(_)
-                | syn::Lit::Bool(_)
-                | syn::Lit::Verbatim(_)
-                | _ => None,
-            },
-            syn::Expr::Array(_)
-            | syn::Expr::Assign(_)
-            | syn::Expr::Async(_)
-            | syn::Expr::Await(_)
-            | syn::Expr::Binary(_)
-            | syn::Expr::Block(_)
-            | syn::Expr::Break(_)
-            | syn::Expr::Call(_)
-            | syn::Expr::Cast(_)
-            | syn::Expr::Closure(_)
-            | syn::Expr::Const(_)
-            | syn::Expr::Continue(_)
-            | syn::Expr::Field(_)
-            | syn::Expr::ForLoop(_)
-            | syn::Expr::Group(_)
-            | syn::Expr::If(_)
-            | syn::Expr::Index(_)
-            | syn::Expr::Infer(_)
-            | syn::Expr::Let(_)
-            | syn::Expr::Loop(_)
-            | syn::Expr::Macro(_)
-            | syn::Expr::Match(_)
-            | syn::Expr::MethodCall(_)
-            | syn::Expr::Paren(_)
-            | syn::Expr::Path(_)
-            | syn::Expr::Range(_)
-            | syn::Expr::RawAddr(_)
-            | syn::Expr::Reference(_)
-            | syn::Expr::Repeat(_)
-            | syn::Expr::Return(_)
-            | syn::Expr::Struct(_)
-            | syn::Expr::Try(_)
-            | syn::Expr::TryBlock(_)
-            | syn::Expr::Tuple(_)
-            | syn::Expr::Unary(_)
-            | syn::Expr::Unsafe(_)
-            | syn::Expr::Verbatim(_)
-            | syn::Expr::While(_)
-            | syn::Expr::Yield(_)
-            | _ => None,
-        }
+        let syn::Expr::Lit(literal) = expression else {
+            return None;
+        };
+        let syn::Lit::Int(limit) = &literal.lit else {
+            return None;
+        };
+        limit
+            .base10_parse::<u64>()
+            .ok()
+            .and_then(|value| value.checked_sub(1))
     }
 
     fn hostname_function(items: &[syn::Item]) -> Result<HostnameHistory, Refusal> {
