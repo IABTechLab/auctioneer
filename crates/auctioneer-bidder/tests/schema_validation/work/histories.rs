@@ -264,23 +264,7 @@ pub(in crate::schema_validation) fn source_search_histories(
             input_bytes,
             calls,
         });
-        let mut by_identity = BTreeMap::new();
-        for row in rows {
-            if by_identity.insert(row.identity.clone(), row).is_some() {
-                return Err(Refusal::Programs);
-            }
-        }
-        let mut ordered = Vec::new();
-        for (identity, pattern, _) in view.programs() {
-            let row = by_identity.remove(identity).ok_or(Refusal::Programs)?;
-            if row.pattern != pattern {
-                return Err(Refusal::Programs);
-            }
-            ordered.push(row);
-        }
-        if !by_identity.is_empty() {
-            return Err(Refusal::Programs);
-        }
+        let ordered = order_histories(rows, view)?;
         bodies
             .recheck(view)
             .map_err(|_error| Refusal::ClosingBodyWindow)?;
@@ -295,6 +279,30 @@ pub(in crate::schema_validation) fn source_search_histories(
     closing_seed.map_err(|_error| Refusal::ClosingSeed)?;
     closing_view.map_err(|_error| Refusal::ClosingView)?;
     provisional
+}
+
+fn order_histories(
+    rows: Vec<SearchHistory>,
+    view: ValidationView<'_>,
+) -> Result<Vec<SearchHistory>, Refusal> {
+    let mut by_identity = BTreeMap::new();
+    for row in rows {
+        if by_identity.insert(row.identity.clone(), row).is_some() {
+            return Err(Refusal::Programs);
+        }
+    }
+    let mut ordered = Vec::new();
+    for (identity, pattern, _) in view.programs() {
+        let row = by_identity.remove(identity).ok_or(Refusal::Programs)?;
+        if row.pattern != pattern {
+            return Err(Refusal::Programs);
+        }
+        ordered.push(row);
+    }
+    if !by_identity.is_empty() {
+        return Err(Refusal::Programs);
+    }
+    Ok(ordered)
 }
 
 #[cfg(test)]

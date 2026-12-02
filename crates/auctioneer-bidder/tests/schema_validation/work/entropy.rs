@@ -1355,10 +1355,8 @@ mod source {
         let syn::Lit::Int(limit) = &literal.lit else {
             return None;
         };
-        limit
-            .base10_parse::<u64>()
-            .ok()
-            .and_then(|value| value.checked_sub(1))
+        let value = limit.base10_parse::<u64>().ok()?;
+        value.checked_sub(1)
     }
 
     fn hostname_function(items: &[syn::Item]) -> Result<HostnameHistory, Refusal> {

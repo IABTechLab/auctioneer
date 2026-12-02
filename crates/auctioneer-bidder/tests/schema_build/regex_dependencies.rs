@@ -26,8 +26,8 @@ pub struct ResolvedRegexDependencies {
 impl fmt::Debug for ResolvedRegexDependencies {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ResolvedRegexDependencies")
-            .field("engine_features", &self.engine_features)
-            .field("syntax_root", &self.syntax_root)
+            .field("engine_features", &self.engine_features())
+            .field("syntax_root", &self.syntax_root())
             .finish_non_exhaustive()
     }
 }

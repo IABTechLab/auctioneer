@@ -115,8 +115,8 @@ mod tests {
                 .collect::<BTreeSet<_>>();
             assert_eq!(expected_set.len(), expected.len());
             assert_eq!(actual_set.len(), rows.len());
-            assert_eq!(actual_set, expected_set, "exact graph plus runtime owner")
-        };
+            assert_eq!(actual_set, expected_set, "exact graph plus runtime owner");
+        }
         let mut asymmetric = false;
         for row in rows {
             assert!(

@@ -677,13 +677,14 @@ fn boundary_inventory(
 }
 
 type BoundaryKey = (usize, Vec<usize>, BoundaryRole);
+type StringPatterns = BTreeMap<(usize, Vec<usize>), Vec<(Pattern, bool)>>;
 
 #[derive(Default)]
 struct BoundaryCensus {
     expected_calls: BTreeMap<(usize, Vec<usize>), usize>,
     expected_sites: BTreeSet<BoundaryKey>,
     profiles: Vec<BoundaryProfile>,
-    string_patterns: BTreeMap<(usize, Vec<usize>), Vec<(Pattern, bool)>>,
+    string_patterns: StringPatterns,
     callback_uses: BTreeMap<BoundaryKey, (Site, Vec<(Site, Binding)>)>,
 }
 
