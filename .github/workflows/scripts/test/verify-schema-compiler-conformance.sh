@@ -25,6 +25,20 @@ check_complete() {
   bash "$(dirname -- "${BASH_SOURCE[0]}")/check-libtest-result.sh" "$@"
 }
 
+failed=0
+record_status() {
+  printf '%s exit: %s\n' "$1" "$2"
+  if [[ "$2" != 0 ]]; then failed=1; fi
+  return 0
+}
+
+run_check() {
+  local label="$1" result=0
+  shift
+  "$@" || result=$?
+  record_status "$label" "$result"
+}
+
 if [[ "$lane" == all || "$lane" == settings ]]; then
   cargo test --locked -p auctioneer-bidder --test generated_settings -- \
     --test-threads=1 2>&1 | tee "$RUNNER_TEMP/generated-settings.log"
@@ -46,8 +60,8 @@ if [[ "$lane" == all || "$lane" == exports ]]; then
 fi
 
 if [[ "$lane" == all || "$lane" == schema ]]; then
-  # Fail fast on source regressions without bypassing compiler controls on a
-  # successful head. Keep each invocation paired with its result checker.
+  # Preserve the source failure while still executing controls and strict lint.
+  source_status=0
   cargo test --locked -p auctioneer-bidder --test schema_source_conformance -- \
     --test-threads=1 \
     --skip tests::actual_application_artifacts_axum_retain_every_selected_validator_in_both_feature_lanes \
@@ -56,12 +70,15 @@ if [[ "$lane" == all || "$lane" == schema ]]; then
     --skip tests::actual_application_artifacts_spin_retain_every_selected_validator_in_both_feature_lanes \
     --skip tests::compiler_private_layout_facts_cover_native_and_every_guest_abi \
     --skip tests::selected_schema_probe_links_and_executes_the_source_bound_cohort \
-    2>&1 | tee "$RUNNER_TEMP/schema-source-compiler.log"
-  check_complete "$RUNNER_TEMP/schema-source-compiler.log" 6
+    2>&1 | tee "$RUNNER_TEMP/schema-source-compiler.log" || source_status=$?
+  record_status schema-source "$source_status"
+  run_check schema-source-summary check_complete "$RUNNER_TEMP/schema-source-compiler.log" 6
 
+  controls_status=0
   cargo test --locked -p auctioneer-bidder --test schema_build_controls -- \
-    --test-threads=1 2>&1 | tee "$RUNNER_TEMP/schema-controls.log"
-  check_complete "$RUNNER_TEMP/schema-controls.log" 0
+    --test-threads=1 2>&1 | tee "$RUNNER_TEMP/schema-controls.log" || controls_status=$?
+  record_status schema-controls "$controls_status"
+  run_check schema-controls-summary check_complete "$RUNNER_TEMP/schema-controls.log" 0
 fi
 
 if [[ "$lane" == all || "$lane" == discovery ]]; then
@@ -79,4 +96,5 @@ clippy_targets=()
 for target in "${targets[@]}"; do
   clippy_targets+=(--test "$target")
 done
-cargo clippy --locked -p auctioneer-bidder "${clippy_targets[@]}" -- -D warnings
+run_check conformance-clippy cargo clippy --locked -p auctioneer-bidder "${clippy_targets[@]}" -- -D warnings
+exit "$failed"

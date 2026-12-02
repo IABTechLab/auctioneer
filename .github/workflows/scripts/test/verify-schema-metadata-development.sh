@@ -144,8 +144,9 @@ validation_required=(
   schema_validation::admission::tests::checked_arithmetic_refuses_overflow
 )
 printf '%s\n' "${validation_required[@]}" > "$RUNNER_TEMP/schema-validation-required.names"
-for owner in schema_residency schema_validation; do
-  output_args=()
+verify_owner() {
+  local owner="$1" names log selected frames required
+  local output_args=()
   names="$RUNNER_TEMP/$owner-selected.names"
   log="$RUNNER_TEMP/$owner-development.log"
   grep "^$owner::" "$RUNNER_TEMP/schema-residency-all.names" > "$names"
@@ -164,8 +165,8 @@ for owner in schema_residency schema_validation; do
   env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" "$owner::" -- --test-threads=1 "${output_args[@]}" 2>&1 | tee "$log"
   bash .github/workflows/scripts/test/check-libtest-result.sh "$log" "$((total - selected))" 1 "$selected"
   bash .github/workflows/scripts/test/check-schema-residency-dispatch.sh "$log" "$names" "$frames" "$required"
-done
-env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo clippy "${cargo_args[@]}" -- -D warnings
+}
+verify_owner schema_residency
 
 env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/schema-metadata-development-normal.log"
 test "$(grep -Ec '^running [0-9]+ tests?$' "$RUNNER_TEMP/schema-metadata-development-normal.log")" -eq 1
@@ -177,3 +178,6 @@ test "$(grep -Ec '^running [0-9]+ tests?$' "$RUNNER_TEMP/schema-metadata-develop
 grep -Fxq 'running 2 tests' "$RUNNER_TEMP/schema-metadata-development-staged.log"
 test "$(grep -c '^test result:' "$RUNNER_TEMP/schema-metadata-development-staged.log")" -eq 1
 grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$RUNNER_TEMP/schema-metadata-development-staged.log"
+
+env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo clippy "${cargo_args[@]}" -- -D warnings
+verify_owner schema_validation
