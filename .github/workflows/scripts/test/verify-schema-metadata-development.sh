@@ -32,6 +32,7 @@ validation_required=(
   schema_validation::operations::tests::new_nested_literal_owner_requires_a_supported_proof
   schema_validation::operations::tests::cold_entropy_has_exact_identity_lifetime_and_nonfree_obligations
   schema_validation::operations::premises::tests::complete_synthetic_packet_is_accepted_but_unqualified
+  schema_validation::operations::premises::tests::captured_engine_identity_and_features_require_the_frozen_dependency_profile
   schema_validation::operations::premises::tests::packet_and_bound_identity_drift_refuse_without_workload_input
   schema_validation::operations::premises::tests::dependency_versions_and_checksums_refuse_independently
   schema_validation::operations::premises::tests::regex_and_compiler_patch_drift_refuse_independently

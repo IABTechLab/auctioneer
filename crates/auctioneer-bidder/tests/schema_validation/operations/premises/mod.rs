@@ -8,7 +8,7 @@
 //! Effect arithmetic remains unqualified DATA; covered-by composition and
 //! actual-capture attachment are absent.
 
-use crate::schema_build::RegistryProjection;
+use crate::schema_build::{RegistryProjection, schema_regex_vendor::VerifiedSource};
 use std::collections::BTreeSet;
 
 mod effects;
@@ -147,8 +147,10 @@ pub(in crate::schema_validation) enum Refusal {
 
 // Registry extraction owns lock/metadata/edge correspondence. These reviewed
 // values constrain its retained DATA, not downloaded-source or call authority.
-pub(in crate::schema_validation) fn validate_registry(
+pub(in crate::schema_validation) fn validate_dependencies(
     registry: &RegistryProjection,
+    _engine: &VerifiedSource,
+    _engine_features: &[String],
 ) -> Result<Qualification, Refusal> {
     let reviewed = [
         (
@@ -301,13 +303,90 @@ pub(in crate::schema_validation) fn validate(
 
 #[cfg(test)]
 pub(in crate::schema_validation) mod tests {
-    use super::validate_registry;
+    use super::validate_dependencies;
     use super::{
         Binding, Caps, Dependencies, Dependency, MatchKind, Premise, PremiseData, Qualification,
         Refusal, RequiredConstants, SearchApi, SearchProfile, validate,
     };
     use crate::schema_build::{RegistryPackage, RegistryProjection};
     use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    fn engine_fixture() -> super::VerifiedSource {
+        super::VerifiedSource {
+            canonical_root: PathBuf::from("/fake/vendor/regex-automata"),
+            archive_sha256: "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+                .into(),
+            patch_sha256: "5d853f05430eda9b9e80fb1f359cddce730dcf86a61be32efa2605a46702e020".into(),
+            tree_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        }
+    }
+
+    fn engine_features_fixture() -> Vec<String> {
+        crate::schema_build::schema_regex_vendor::FEATURES
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn check_registry_fixture(registry: &RegistryProjection) -> Result<Qualification, Refusal> {
+        validate_dependencies(registry, &engine_fixture(), &engine_features_fixture())
+    }
+
+    #[test]
+    fn captured_engine_identity_and_features_require_the_frozen_dependency_profile() {
+        let registry = registry_fixture();
+        assert_eq!(
+            check_registry_fixture(&registry),
+            Ok(Qualification::Unqualified)
+        );
+        let mut reordered = engine_features_fixture();
+        reordered.reverse();
+        assert_ne!(reordered, engine_features_fixture());
+        assert_eq!(
+            validate_dependencies(&registry, &engine_fixture(), &reordered),
+            Ok(Qualification::Unqualified)
+        );
+        let mut results = Vec::new();
+        for mutation in ["archive", "patch", "missing", "extra", "duplicate"] {
+            let mut engine = engine_fixture();
+            let mut features = engine_features_fixture();
+            match mutation {
+                "archive" => {
+                    engine.archive_sha256 =
+                        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into();
+                    assert_ne!(engine, engine_fixture());
+                }
+                "patch" => {
+                    engine.patch_sha256 =
+                        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".into();
+                    assert_ne!(engine, engine_fixture());
+                }
+                "missing" => {
+                    assert_eq!(features.pop().unwrap(), "unicode-word-boundary");
+                }
+                "extra" => features.push("fake_unreviewed_feature".into()),
+                _ => {
+                    assert_eq!(features.first().unwrap(), "alloc");
+                    features.push("alloc".into());
+                }
+            }
+            results.push((
+                mutation,
+                validate_dependencies(&registry, &engine, &features),
+            ));
+        }
+        assert_eq!(
+            results,
+            [
+                ("archive", Err(Refusal::Identity)),
+                ("patch", Err(Refusal::Patch)),
+                ("missing", Err(Refusal::Features)),
+                ("extra", Err(Refusal::Features)),
+                ("duplicate", Err(Refusal::Features)),
+            ]
+        );
+    }
 
     fn registry_fixture() -> RegistryProjection {
         let rows = [
@@ -369,7 +448,7 @@ pub(in crate::schema_validation) mod tests {
 
     fn assert_registry_identity_controls() {
         assert_eq!(
-            validate_registry(&registry_fixture()),
+            check_registry_fixture(&registry_fixture()),
             Ok(Qualification::Unqualified)
         );
         let names = ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"];
@@ -396,7 +475,7 @@ pub(in crate::schema_validation) mod tests {
                     assert_ne!(slot.as_str(), replacement);
                     *slot = replacement.into();
                     assert_eq!(
-                        validate_registry(&changed),
+                        check_registry_fixture(&changed),
                         Err(Refusal::Identity),
                         "{name} {field}"
                     );
@@ -404,7 +483,10 @@ pub(in crate::schema_validation) mod tests {
             }
             let mut missing = registry_fixture();
             assert!(missing.packages.remove(name).is_some());
-            assert_eq!(validate_registry(&missing), Err(Refusal::RegistryCoverage));
+            assert_eq!(
+                check_registry_fixture(&missing),
+                Err(Refusal::RegistryCoverage)
+            );
             let mut renamed = registry_fixture();
             let original = renamed.packages.remove(name).unwrap();
             assert!(
@@ -414,7 +496,10 @@ pub(in crate::schema_validation) mod tests {
                     .is_none()
             );
             assert_eq!(renamed.packages.len(), 5);
-            assert_eq!(validate_registry(&renamed), Err(Refusal::RegistryCoverage));
+            assert_eq!(
+                check_registry_fixture(&renamed),
+                Err(Refusal::RegistryCoverage)
+            );
         }
         let mut extra = registry_fixture();
         let duplicate = registry_fixture().packages.remove("itoa").unwrap();
@@ -424,12 +509,15 @@ pub(in crate::schema_validation) mod tests {
                 .insert("fake_extra_dependency".into(), duplicate)
                 .is_none()
         );
-        assert_eq!(validate_registry(&extra), Err(Refusal::RegistryCoverage));
+        assert_eq!(
+            check_registry_fixture(&extra),
+            Err(Refusal::RegistryCoverage)
+        );
     }
 
     fn assert_registry_feature_controls() {
         assert_eq!(
-            validate_registry(&registry_fixture()),
+            check_registry_fixture(&registry_fixture()),
             Ok(Qualification::Unqualified)
         );
         for name in ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"] {
@@ -445,7 +533,7 @@ pub(in crate::schema_validation) mod tests {
                         .remove(feature)
                 );
                 assert_eq!(
-                    validate_registry(&missing),
+                    check_registry_fixture(&missing),
                     Err(Refusal::Features),
                     "{name} missing {feature}"
                 );
@@ -471,7 +559,7 @@ pub(in crate::schema_validation) mod tests {
                         .insert(feature.into())
                 );
                 assert_eq!(
-                    validate_registry(&extra),
+                    check_registry_fixture(&extra),
                     Err(Refusal::Features),
                     "{name} extra {feature}"
                 );

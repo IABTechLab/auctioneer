@@ -237,7 +237,8 @@ pub fn verify(root: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ADDED_FILES, ARCHIVE_PATH, PATCHED_FILES, VENDOR_PATH, published_files, sha256, verify,
+        ADDED_FILES, ARCHIVE_PATH, MAX_MEMBER_BYTES, PATCHED_FILES, VENDOR_PATH, published_files,
+        read_file, sha256, verify,
     };
     use std::fs;
     #[cfg(unix)]
@@ -266,6 +267,16 @@ mod tests {
         fs::create_dir_all(temporary.path().join("vendor")).unwrap();
         fs::copy(root.join(ARCHIVE_PATH), temporary.path().join(ARCHIVE_PATH)).unwrap();
         copy_tree(&root.join(VENDOR_PATH), &temporary.path().join(VENDOR_PATH));
+        fs::create_dir_all(temporary.path().join("vendor/patches")).unwrap();
+        for name in [
+            "jsonschema-macros-core-0.62.0-type-check.patch",
+            "jsonschema-macros-core-0.62.0-regex-initialization.patch",
+            "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch",
+        ] {
+            let relative = Path::new("vendor/patches").join(name);
+            let approved = read_file(&root.join(&relative), MAX_MEMBER_BYTES).unwrap();
+            fs::write(temporary.path().join(relative), approved).unwrap();
+        }
         assert_eq!(
             verify(temporary.path()).unwrap(),
             temporary.path().join(VENDOR_PATH).canonicalize().unwrap()
@@ -350,6 +361,44 @@ mod tests {
             let error = result.unwrap_err();
             assert!(error.contains("patched SHA-256"), "{name}: {error}");
             assert!(error.contains(name), "{error}");
+        }
+    }
+
+    #[test]
+    fn rejects_edits_to_each_active_compiler_patch_artifact() {
+        let temporary = fixture();
+        let mut results = Vec::new();
+        for entry_result in fs::read_dir(temporary.path().join("vendor/patches")).unwrap() {
+            let entry = entry_result.unwrap();
+            let path = entry.path();
+            let name = entry.file_name().into_string().unwrap();
+            let approved = read_file(&path, MAX_MEMBER_BYTES).unwrap();
+            let mut changed = approved.clone();
+            changed.push(b'\n');
+            fs::write(&path, changed).unwrap();
+            let result = verify(temporary.path());
+            fs::write(&path, approved).unwrap();
+            verify(temporary.path()).unwrap();
+            results.push((name, result));
+        }
+        let mut checked = results.iter().map(|row| row.0.as_str()).collect::<Vec<_>>();
+        checked.sort_unstable();
+        assert_eq!(
+            checked,
+            [
+                "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch",
+                "jsonschema-macros-core-0.62.0-regex-initialization.patch",
+                "jsonschema-macros-core-0.62.0-type-check.patch",
+            ]
+        );
+        for (name, result) in results {
+            assert_eq!(
+                result,
+                Err(format!(
+                    "compiler patch SHA-256 differs from approved patch: {name}"
+                )),
+                "{name}"
+            );
         }
     }
 
