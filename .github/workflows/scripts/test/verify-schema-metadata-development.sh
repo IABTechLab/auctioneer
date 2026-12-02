@@ -25,6 +25,7 @@ validation_required=(
   schema_validation::operations::tests::changed_branch_multiplicity_changes_the_recipe
   schema_validation::operations::tests::deep_boolean_source_preserves_every_occurrence
   schema_validation::operations::tests::non_regex_declaration_has_a_nonempty_closure
+  schema_validation::operations::model::tests::option_try_retains_each_tag_decision
   schema_validation::operations::tests::changed_primitive_semantics_is_not_approved_by_rehashing
   schema_validation::operations::tests::expiry_binding_is_explicit
   schema_validation::operations::tests::unknown_callback_is_not_a_free_source_edge

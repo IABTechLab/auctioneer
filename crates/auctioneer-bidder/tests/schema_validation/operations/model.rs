@@ -856,3 +856,91 @@ fn maximum(left: &WorkLedger, right: &WorkLedger) -> WorkLedger {
     };
     fields!(left, right, max)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn option_try(ordinal: usize) -> Op {
+        let site = Site {
+            function: 0,
+            lexical: vec![0, ordinal],
+        };
+        let result = Binding {
+            ty: Ty::Bool,
+            place: format!("fake_option_result_{ordinal}"),
+            borrowed: false,
+            origin: Origin::Temporary(site.clone()),
+            declaration: None,
+        };
+        let operand_site = Site {
+            function: 0,
+            lexical: vec![0, ordinal, 0],
+        };
+        let operand = Op {
+            value: Binding {
+                ty: Ty::Option(Box::new(Ty::Bool)),
+                place: format!("fake_option_operand_{ordinal}"),
+                borrowed: false,
+                origin: Origin::Temporary(operand_site.clone()),
+                declaration: None,
+            },
+            site: operand_site,
+            kind: Kind::Value(Atom::None),
+        };
+        assert_eq!(check_shape(&operand), Ok(()));
+        let operation = Op {
+            site,
+            value: result,
+            kind: Kind::Exit(
+                Exit::TryNone(Site {
+                    function: 0,
+                    lexical: vec![0],
+                }),
+                Some(Box::new(operand)),
+            ),
+        };
+        assert_eq!(check_shape(&operation), Ok(()));
+        operation
+    }
+
+    #[test]
+    fn option_try_retains_each_tag_decision() {
+        // Prefix-event DATA, not an admitted Rust root or a source receipt.
+        // In particular this does not widen partition's root signatures.
+        let recipe = Recipe {
+            roots: Vec::new(),
+            functions: BTreeMap::new(),
+            initialization: BTreeMap::new(),
+        };
+        let first = option_try(1);
+        let second = option_try(2);
+        assert_ne!(first.site, second.site);
+        let prefix = Op {
+            site: Site {
+                function: 0,
+                lexical: vec![0],
+            },
+            value: first.value.clone(),
+            kind: Kind::Scope {
+                label: None,
+                steps: vec![first.clone(), second],
+                locals: Vec::new(),
+            },
+        };
+        assert_eq!(check_shape(&prefix), Ok(()));
+        let cases = [(first, [2, 1, 1]), (prefix, [5, 2, 2])];
+        assert_eq!(cases.len(), 2);
+        for (operation, expected) in cases {
+            let events = recipe.events(&operation).unwrap();
+            assert_eq!(
+                [
+                    events.source_visits,
+                    events.control_visits,
+                    events.scalar_comparisons,
+                ],
+                expected.map(Some),
+            );
+        }
+    }
+}

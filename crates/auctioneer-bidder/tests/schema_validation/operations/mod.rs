@@ -669,6 +669,97 @@ mod tests {
         assert_nested_decisions_remain_unproved();
         assert_owned_cleanup_remains_required();
         assert_guard_prefix_is_retained();
+        assert_simple_pattern_events();
+    }
+
+    fn simple_pattern_event_cases() -> [(syn::File, [u64; 3]); 5] {
+        [
+            (
+                syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::String(_) => true,
+                            _ => false,
+                        }
+                    }
+                },
+                [5, 1, 1],
+            ),
+            (
+                syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::String(_) => true,
+                            serde_json::Value::Bool(_) => true,
+                            _ => false,
+                        }
+                    }
+                },
+                [5, 2, 2],
+            ),
+            (
+                syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::String(_) => true,
+                            serde_json::Value::Bool(_) => true,
+                            serde_json::Value::Null => true,
+                            _ => false,
+                        }
+                    }
+                },
+                [5, 3, 3],
+            ),
+            (
+                syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::String(_) | serde_json::Value::Bool(_) => true,
+                            _ => false,
+                        }
+                    }
+                },
+                [5, 2, 2],
+            ),
+            (
+                syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::String(_)
+                                | serde_json::Value::Bool(_)
+                                | serde_json::Value::Null => true,
+                            _ => false,
+                        }
+                    }
+                },
+                [5, 3, 3],
+            ),
+        ]
+    }
+
+    fn assert_simple_pattern_events() {
+        let cases = simple_pattern_event_cases();
+        assert_eq!(cases.len(), 5);
+        let mut checked = 0_usize;
+        for (syntax, expected) in cases {
+            let classified = classify_source_body(&syntax, &[], &[]).unwrap();
+            let recipe = classified.recipe();
+            assert_eq!(recipe.roots.len(), 1);
+            assert_eq!(recipe.functions.len(), 1);
+            assert!(recipe.initialization.is_empty());
+            assert!(classified.required_lemmas.is_empty());
+            let ledger = classified.ledger;
+            assert_eq!(
+                [
+                    ledger.source_visits,
+                    ledger.control_visits,
+                    ledger.scalar_comparisons
+                ],
+                expected.map(Some),
+            );
+            checked = checked.checked_add(1).unwrap();
+        }
+        assert_eq!(checked, 5);
     }
 
     fn assert_nested_decisions_remain_unproved() {

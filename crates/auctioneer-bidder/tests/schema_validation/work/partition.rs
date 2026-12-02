@@ -5436,6 +5436,116 @@ mod coupled_tests {
                         }
                     }
                 }
+                assert_own_pattern_events();
+            }
+
+            fn own_pattern_event_cases() -> [(syn::File, [u64; 3], [u64; 3]); 5] {
+                [
+                    (
+                        syn::parse_quote! {
+                            fn is_valid(instance: &serde_json::Value) -> bool {
+                                match instance {
+                                    serde_json::Value::String(_) => true,
+                                    _ => false,
+                                }
+                            }
+                        },
+                        [6, 1, 1],
+                        [18, 3, 3],
+                    ),
+                    (
+                        syn::parse_quote! {
+                            fn is_valid(instance: &serde_json::Value) -> bool {
+                                match instance {
+                                    serde_json::Value::String(_) => true,
+                                    serde_json::Value::Bool(_) => true,
+                                    _ => false,
+                                }
+                            }
+                        },
+                        [7, 2, 2],
+                        [21, 6, 6],
+                    ),
+                    (
+                        syn::parse_quote! {
+                            fn is_valid(instance: &serde_json::Value) -> bool {
+                                match instance {
+                                    serde_json::Value::String(_) => true,
+                                    serde_json::Value::Bool(_) => true,
+                                    serde_json::Value::Null => true,
+                                    _ => false,
+                                }
+                            }
+                        },
+                        [8, 3, 3],
+                        [24, 9, 9],
+                    ),
+                    (
+                        syn::parse_quote! {
+                            fn is_valid(instance: &serde_json::Value) -> bool {
+                                match instance {
+                                    serde_json::Value::String(_) | serde_json::Value::Bool(_) => true,
+                                    _ => false,
+                                }
+                            }
+                        },
+                        [6, 2, 2],
+                        [18, 6, 6],
+                    ),
+                    (
+                        syn::parse_quote! {
+                            fn is_valid(instance: &serde_json::Value) -> bool {
+                                match instance {
+                                    serde_json::Value::String(_)
+                                        | serde_json::Value::Bool(_)
+                                        | serde_json::Value::Null => true,
+                                    _ => false,
+                                }
+                            }
+                        },
+                        [6, 3, 3],
+                        [18, 9, 9],
+                    ),
+                ]
+            }
+
+            fn assert_own_pattern_events() {
+                let cases = own_pattern_event_cases();
+                assert_eq!(cases.len(), 5);
+                let mut checked = 0_usize;
+                for (syntax, each, three) in cases {
+                    let classified = operations::classify_source_body(&syntax, &[], &[]).unwrap();
+                    let recipe = classified.recipe();
+                    assert_eq!(recipe.roots.len(), 1);
+                    assert_eq!(recipe.functions.len(), 1);
+                    assert!(recipe.initialization.is_empty());
+                    for nodes in [7, 11] {
+                        for validations in [0, 3] {
+                            let cap = NodeCapData { nodes };
+                            let analysis =
+                                partition_analysis(recipe, &recipe.roots, cap, validations, &[])
+                                    .unwrap();
+                            assert_eq!(analysis.input.roots, recipe.roots);
+                            assert!(analysis.input.helper_calls.is_empty());
+                            let own_source = analysis.own_source.unwrap();
+                            assert_eq!(
+                                own_source.coefficients().map(|c| (c.constant, c.nodes)),
+                                each.map(|value| (value, 0)),
+                            );
+                            let totals = if validations == 0 { [0, 0, 0] } else { three };
+                            assert_eq!(
+                                own_source.checked(cap, validations),
+                                Ok([
+                                    (each[0], totals[0]),
+                                    (each[1], totals[1]),
+                                    (each[2], totals[2]),
+                                ]),
+                            );
+                            checked = checked.checked_add(1).unwrap();
+                        }
+                    }
+                }
+                assert_eq!(checked, 20);
             }
 
             fn assert_own_source_overflow() {
