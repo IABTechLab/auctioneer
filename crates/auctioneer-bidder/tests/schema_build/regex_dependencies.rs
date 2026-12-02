@@ -294,7 +294,7 @@ pub fn resolved_regex_dependencies(
         cargo(&workspace).args(["metadata", "--offline", "--locked", "--format-version", "1"]),
         Duration::from_secs(60_u64),
     )?;
-    let dependencies = parse(&metadata.stdout, &source.canonical_root, &lock)?;
+    let dependencies = parse(&metadata.stdout, source, &lock)?;
     let canonical = fs::canonicalize(&dependencies.syntax_root)
         .map_err(|_error| "resolved regex-syntax source missing")?;
     if canonical != dependencies.syntax_root {
@@ -330,8 +330,12 @@ fn verify_syntax_lock(lock: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse(bytes: &[u8], vendor: &Path, lock: &str) -> Result<ResolvedRegexDependencies, String> {
-    let engine_features = schema_regex_vendor::verify_metadata(bytes, vendor)?;
+fn parse(
+    bytes: &[u8],
+    source: &schema_regex_vendor::VerifiedSource,
+    lock: &str,
+) -> Result<ResolvedRegexDependencies, String> {
+    let engine_features = schema_regex_vendor::verify_metadata(bytes, &source.canonical_root)?;
     verify_syntax_lock(lock)?;
     let refused = REFUSAL;
     let document: Value = serde_json::from_slice(bytes).map_err(|_error| refused)?;
@@ -434,9 +438,42 @@ mod tests {
     fn inspect_with_lock(value: &Value, lock: &str) -> Result<ResolvedRegexDependencies, String> {
         parse(
             &serde_json::to_vec(value).map_err(|error| error.to_string())?,
-            Path::new("/fake/vendor/regex-automata"),
+            &source_fixture(),
             lock,
         )
+    }
+
+    fn source_fixture() -> schema_regex_vendor::VerifiedSource {
+        schema_regex_vendor::VerifiedSource {
+            canonical_root: PathBuf::from("/fake/vendor/regex-automata"),
+            archive_sha256: "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+                .into(),
+            patch_sha256: "5d853f05430eda9b9e80fb1f359cddce730dcf86a61be32efa2605a46702e020".into(),
+            tree_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        }
+    }
+
+    #[test]
+    fn resolved_source_identity_is_not_discarded() {
+        let metadata = serde_json::to_vec(&fixture()).unwrap();
+        let lock = toml::to_string(&lock_fixture()).unwrap();
+        let source = source_fixture();
+        let original = parse(&metadata, &source, &lock).unwrap();
+        let mut retained = Vec::new();
+        for field in ["archive", "patch", "tree"] {
+            let mut changed = source.clone();
+            let digest = match field {
+                "archive" => &mut changed.archive_sha256,
+                "patch" => &mut changed.patch_sha256,
+                _ => &mut changed.tree_sha256,
+            };
+            *digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into();
+            assert_ne!(source, changed);
+            assert_eq!(source.canonical_root, changed.canonical_root);
+            retained.push(original != parse(&metadata, &changed, &lock).unwrap());
+        }
+        // Same metadata and path must not erase three independent input identities.
+        assert_eq!(retained, [true, true, true]);
     }
 
     fn inspect(value: &Value) -> Result<ResolvedRegexDependencies, String> {
