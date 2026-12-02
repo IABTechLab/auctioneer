@@ -1007,12 +1007,12 @@ pub(super) fn hostname_history(bytes: &[u8], pattern: &str) -> Result<(u64, u64)
 mod source {
     use super::{CompilerData, ConstructionData, Refusal, SourceUnit};
     use crate::schema_build::schema_regex_vendor::FEATURES;
+    use crate::schema_validation::handoff::SourceInputs;
     use crate::schema_validation::operations::source_syntax::{
         literal_doc, literal_root_doc, parse_file, tokens as spelling,
     };
     use proc_macro2::TokenStream;
     use quote::quote;
-    use sha2::{Digest as _, Sha256};
     use std::collections::{BTreeMap, BTreeSet};
     use syn::visit_mut::{self, VisitMut};
 
@@ -1041,23 +1041,31 @@ mod source {
         }
         let mut files = BTreeMap::new();
         for unit in requirements() {
-            let mut records = data.sources.iter().filter(|record| record.unit == unit);
-            let record = records.next().ok_or(Refusal::MissingSource(unit))?;
-            if records.next().is_some() {
-                return Err(Refusal::DuplicateSource(unit));
-            }
             let path = data
                 .workspace
                 .join("crates/auctioneer-bidder/src/schema/staging.rs");
-            if record.path != path {
-                return Err(Refusal::SourcePath(unit));
-            }
-            if record.before != record.after
-                || record.sha256 != hex::encode(Sha256::digest(&record.before))
-            {
-                return Err(Refusal::SourceChanged(unit));
-            }
-            let file = parse(&record.before)?;
+            let (_, bytes, _) = SourceInputs::checked_record_data(
+                data.sources.iter().map(|record| {
+                    (
+                        record.unit,
+                        (
+                            record.path.as_path(),
+                            record.before.as_slice(),
+                            record.after.as_slice(),
+                            record.sha256.as_str(),
+                        ),
+                    )
+                }),
+                unit,
+                Some(path.as_path()),
+                (
+                    Refusal::MissingSource(unit),
+                    Refusal::DuplicateSource(unit),
+                    Refusal::SourcePath(unit),
+                    Refusal::SourceChanged(unit),
+                ),
+            )?;
+            let file = parse(bytes)?;
             files.insert(unit, file);
         }
         Ok(Sources(files))

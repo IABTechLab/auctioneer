@@ -11,8 +11,8 @@
 //! premise, not a theorem supplied by the Counter body or literal witnesses.
 //! The actual S1/S2 technical identity join remains missing even at zero calls.
 
+use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_validation::work::{AttemptContext, SchemaInputLimits};
-use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -109,7 +109,7 @@ pub(super) fn derive_prefix_sources(
         (SourceUnit::Input, context.sources.input),
         (SourceUnit::JsonSize, context.sources.json_size),
     ] {
-        if sources.bytes(unit)? != expected {
+        if sources.bytes(unit) != expected {
             return Err(Refusal::ContextSourceMismatch(unit));
         }
     }
@@ -153,59 +153,63 @@ fn derive_checked_sources(
     })
 }
 
-fn source_paths(roots: &Roots) -> [(SourceUnit, PathBuf); 3] {
-    [
-        (
-            SourceUnit::Native,
-            roots
-                .workspace
-                .join("crates/auctioneer-bidder/src/schema/native.rs"),
-        ),
-        (
-            SourceUnit::Input,
-            roots
-                .workspace
-                .join("crates/auctioneer-bidder/src/schema/input.rs"),
-        ),
-        (
-            SourceUnit::JsonSize,
-            roots
-                .workspace
-                .join("crates/auctioneer-runtime/src/json_size.rs"),
-        ),
-    ]
+struct Sources<'a> {
+    native: &'a [u8],
+    input: &'a [u8],
+    json_size: &'a [u8],
 }
-
-struct Sources<'a>(&'a [SourceData]);
 
 impl<'a> Sources<'a> {
     // Validate only supplied own-source windows. No registry/sysroot reader,
     // package resolver, feature selector or substitute premise is constructed.
     fn check(data: &'a ScalarData) -> Result<Self, Refusal> {
-        for (unit, path) in source_paths(&data.roots) {
-            let mut matching = data.sources.iter().filter(|source| source.unit == unit);
-            let source = matching.next().ok_or(Refusal::MissingSource(unit))?;
-            if matching.next().is_some() {
-                return Err(Refusal::DuplicateSource(unit));
-            }
-            if !path.is_absolute() || source.path != path {
-                return Err(Refusal::SourcePath(unit));
-            }
-            if source.before != source.after
-                || source.sha256 != hex::encode(Sha256::digest(&source.before))
-            {
-                return Err(Refusal::SourceChanged(unit));
-            }
-        }
-        Ok(Self(&data.sources))
+        let check = |unit, relative: &str| {
+            let path = data.roots.workspace.join(relative);
+            SourceInputs::checked_record_data(
+                data.sources.iter().map(|source| {
+                    (
+                        source.unit,
+                        (
+                            source.path.as_path(),
+                            source.before.as_slice(),
+                            source.after.as_slice(),
+                            source.sha256.as_str(),
+                        ),
+                    )
+                }),
+                unit,
+                path.is_absolute().then_some(path.as_path()),
+                (
+                    Refusal::MissingSource(unit),
+                    Refusal::DuplicateSource(unit),
+                    Refusal::SourcePath(unit),
+                    Refusal::SourceChanged(unit),
+                ),
+            )
+            .map(|(_, bytes, _)| bytes)
+        };
+        Ok(Self {
+            native: check(
+                SourceUnit::Native,
+                "crates/auctioneer-bidder/src/schema/native.rs",
+            )?,
+            input: check(
+                SourceUnit::Input,
+                "crates/auctioneer-bidder/src/schema/input.rs",
+            )?,
+            json_size: check(
+                SourceUnit::JsonSize,
+                "crates/auctioneer-runtime/src/json_size.rs",
+            )?,
+        })
     }
 
-    fn bytes(&self, unit: SourceUnit) -> Result<&[u8], Refusal> {
-        self.0
-            .iter()
-            .find(|source| source.unit == unit)
-            .map(|source| source.before.as_slice())
-            .ok_or(Refusal::MissingSource(unit))
+    fn bytes(&self, unit: SourceUnit) -> &[u8] {
+        match unit {
+            SourceUnit::Native => self.native,
+            SourceUnit::Input => self.input,
+            SourceUnit::JsonSize => self.json_size,
+        }
     }
 }
 
@@ -215,9 +219,9 @@ fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Ref
     // Other fixed context operands remain conditional owner data; this opens
     // no JSON binding, descriptor constructor or actual-source window.
     let context = ContextSources {
-        native: sources.bytes(SourceUnit::Native)?,
-        input: sources.bytes(SourceUnit::Input)?,
-        json_size: sources.bytes(SourceUnit::JsonSize)?,
+        native: sources.bytes(SourceUnit::Native),
+        input: sources.bytes(SourceUnit::Input),
+        json_size: sources.bytes(SourceUnit::JsonSize),
         budget: work::BUDGET,
         exchange_schema: work::EXCHANGE_SCHEMA,
         exchange_run: work::EXCHANGE_RUN,

@@ -18,7 +18,6 @@ use crate::schema_validation::operations::source_syntax::{
 };
 use quote::{ToTokens, quote};
 use serde_json::Value;
-use sha2::{Digest as _, Sha256};
 use std::mem;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -335,15 +334,23 @@ impl ParsedSources {
         let mut files = Vec::new();
         for (unit, path) in CALLER_PATHS {
             let owner = Owner::Caller(unit);
-            let mut matching = sources.iter().filter(|source| source.unit == unit);
-            let source = matching.next().ok_or(Refusal::MissingSource(unit))?;
-            if matching.next().is_some()
-                || source.path != path
-                || source.sha256 != hex::encode(Sha256::digest(source.bytes))
-            {
-                return Err(shape(owner));
-            }
-            let file = parse_file(source.bytes).map_err(|()| shape(owner))?;
+            let (_, bytes, _) = SourceInputs::checked_record_data(
+                sources.iter().map(|source| {
+                    (
+                        source.unit,
+                        (source.path, source.bytes, source.bytes, source.sha256),
+                    )
+                }),
+                unit,
+                Some(path),
+                (
+                    Refusal::MissingSource(unit),
+                    shape(owner),
+                    shape(owner),
+                    shape(owner),
+                ),
+            )?;
+            let file = parse_file(bytes).map_err(|()| shape(owner))?;
             if !root_attributes(&file) {
                 return Err(shape(owner));
             }

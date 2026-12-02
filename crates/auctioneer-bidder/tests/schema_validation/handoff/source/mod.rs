@@ -64,9 +64,65 @@ pub(in crate::schema_validation) struct SourceInputs<'a> {
     sources: &'a [SourceData],
 }
 
+enum SelectionError {
+    Missing,
+    Duplicate,
+}
+
+type RecordData<'a, P> = (&'a P, &'a [u8], &'a [u8], &'a str);
+
+fn select_record<U: PartialEq, T>(
+    records: impl Iterator<Item = (U, T)>,
+    unit: U,
+) -> Result<T, SelectionError> {
+    let mut matching = records.filter(|(candidate, _record)| *candidate == unit);
+    let (_, record) = matching.next().ok_or(SelectionError::Missing)?;
+    if matching.next().is_some() {
+        return Err(SelectionError::Duplicate);
+    }
+    Ok(record)
+}
+
+fn path_matches<P: PartialEq + ?Sized>(actual: &P, expected: Option<&P>) -> bool {
+    expected == Some(actual)
+}
+
+fn record_unchanged(before: &[u8], after: &[u8], sha256: &str) -> bool {
+    before == after && sha256 == source_digest(before)
+}
+
 // Borrowed consumed DATA only. There is no constructor, mutable access or
 // filesystem selection here; the existing window owns its fixed roster.
 impl SourceInputs<'_> {
+    // Conditional borrowed DATA, never a SourceInputs constructor or approval.
+    // Owner-supplied errors retain missing/duplicate/path/changed precedence.
+    // Path equality stays owner-specific (Path or literal str); None refuses
+    // a non-absolute expected path only after missing/duplicate selection.
+    pub(in crate::schema_validation) fn checked_record_data<
+        'a,
+        U: PartialEq,
+        P: PartialEq + ?Sized + 'a,
+        E,
+    >(
+        records: impl Iterator<Item = (U, RecordData<'a, P>)>,
+        unit: U,
+        expected_path: Option<&P>,
+        (missing, duplicate, path, changed): (E, E, E, E),
+    ) -> Result<(&'a P, &'a [u8], &'a str), E> {
+        let (actual, before, after, sha256) =
+            select_record(records, unit).map_err(|error| match error {
+                SelectionError::Missing => missing,
+                SelectionError::Duplicate => duplicate,
+            })?;
+        if !path_matches(actual, expected_path) {
+            return Err(path);
+        }
+        if !record_unchanged(before, after, sha256) {
+            return Err(changed);
+        }
+        Ok((actual, before, sha256))
+    }
+
     pub(in crate::schema_validation) fn compiler(&self) -> (&Path, &str) {
         (&self.compiler.executable, &self.compiler.verbose)
     }
@@ -80,17 +136,9 @@ impl SourceInputs<'_> {
         &self,
         relative: &str,
     ) -> Option<(&Path, &[u8], &str)> {
-        let mut declared = source_roster().filter(|spec| spec.relative == relative);
-        let expected = declared.next()?;
-        if declared.next().is_some() {
-            return None;
-        }
-        let unit = format!("{:?}", expected.unit);
-        let mut matching = self.sources.iter().filter(|source| source.unit == unit);
-        let record = matching.next()?;
-        if matching.next().is_some() {
-            return None;
-        }
+        let expected =
+            select_record(source_roster().map(|spec| (spec.relative, spec)), relative).ok()?;
+        let record = source_row(self.sources, expected.unit)?;
         Some((
             record.path.as_path(),
             record.bytes.as_slice(),
@@ -205,7 +253,11 @@ impl SourceReads for CurrentSources {
 
 fn source_row(sources: &[SourceData], unit: SourceUnit) -> Option<&SourceData> {
     let name = format!("{unit:?}");
-    sources.iter().find(|source| source.unit == name)
+    select_record(
+        sources.iter().map(|source| (source.unit.as_str(), source)),
+        name.as_str(),
+    )
+    .ok()
 }
 
 fn checked_sources<'a, E>(
@@ -218,22 +270,19 @@ fn checked_sources<'a, E>(
     let expected_count = source_roster().count();
     if sources.len() != expected_count
         || paths.len() != expected_count
-        || source_roster().any(|spec| {
-            let name = format!("{:?}", spec.unit);
-            sources.iter().filter(|source| source.unit == name).count() != 1
-        })
+        || source_roster().any(|spec| source_row(sources, spec.unit).is_none())
     {
         return Err(SourceError::SourceCoverage);
     }
     for (spec, path) in source_roster().zip(paths) {
         let source = source_row(sources, spec.unit).ok_or(SourceError::SourceCoverage)?;
-        if source.path != *path {
+        if !path_matches(source.path.as_path(), Some(path.as_path())) {
             return Err(SourceError::SourcePath(spec.unit));
         }
     }
     for spec in source_roster() {
         let source = source_row(sources, spec.unit).ok_or(SourceError::SourceCoverage)?;
-        if source.sha256 != source_digest(&source.bytes) {
+        if !record_unchanged(&source.bytes, &source.bytes, &source.sha256) {
             return Err(SourceError::SourceChanged(spec.unit));
         }
     }
