@@ -1,16 +1,16 @@
 {
   "manifest_version": 1,
-  "generated_at": "2026-11-26T16:37:31.314482162Z",
+  "generated_at": "2026-12-03T16:44:19.748711963Z",
   "retention": {
     "max_age_days": 180
   },
   "oversize_bundle_ack": false,
   "gcl": {
     "path": "gcl.json",
-    "sha256": "fa4c198fbec9a3cdb64aac400863e4c79323922cac162ad21b379de37b56f2be",
-    "last_updated": "2026-11-26T16:00:22Z",
-    "fetched_at": "2026-11-26T16:37:28.642102993Z",
-    "cache_max_age_secs": 603520
+    "sha256": "e6ea3cb2f8ebfc14ed85a37d7820b77176ccab8bd224eeb48983d08fa3b75c04",
+    "last_updated": "2026-12-03T16:00:22Z",
+    "fetched_at": "2026-12-03T16:44:16.216375421Z",
+    "cache_max_age_secs": 602981
   },
   "entries": [
     {
@@ -23,13 +23,21 @@
     },
     {
       "spec": 3,
+      "vendor_list_version": 188,
+      "tcf_policy_version": 5,
+      "last_updated": "2026-12-03T16:00:19Z",
+      "path": "spec3/vendor-list-v188.json",
+      "sha256": "0e8db6c631987b8aee50b061e28f93ef5279861744fba6309eb2cd35a60fb1c1",
+      "fetched_at": "2026-12-03T16:44:16.006999877Z",
+      "cache_max_age_secs": 602233
+    },
+    {
+      "spec": 3,
       "vendor_list_version": 187,
       "tcf_policy_version": 5,
       "last_updated": "2026-11-26T16:00:19Z",
       "path": "spec3/vendor-list-v187.json",
-      "sha256": "cdb1026586b226635760507b516a5f62e6d559f111ff20dfcbdce28ff496b2a0",
-      "fetched_at": "2026-11-26T16:37:28.361939328Z",
-      "cache_max_age_secs": 602610
+      "sha256": "cdb1026586b226635760507b516a5f62e6d559f111ff20dfcbdce28ff496b2a0"
     },
     {
       "spec": 3,
@@ -182,22 +190,6 @@
       "last_updated": "2026-07-16T16:00:18Z",
       "path": "spec3/vendor-list-v168.json",
       "sha256": "10aaeebbf99f0cf405b3b536196ccb679ef1e8cf7d812d7ee5f9d6ced87c699b"
-    },
-    {
-      "spec": 3,
-      "vendor_list_version": 167,
-      "tcf_policy_version": 5,
-      "last_updated": "2026-07-09T16:00:18Z",
-      "path": "spec3/vendor-list-v167.json",
-      "sha256": "0fc5da2a15393441bcf7785c5bdddf659ee1478a59dd242d5ab8601824d87d6e"
-    },
-    {
-      "spec": 3,
-      "vendor_list_version": 166,
-      "tcf_policy_version": 5,
-      "last_updated": "2026-07-02T16:00:18Z",
-      "path": "spec3/vendor-list-v166.json",
-      "sha256": "c950f41f5f35fcf42592df4edca4079f6462b14e82d7dc48addf2b05d58fe566"
     }
   ]
 }
