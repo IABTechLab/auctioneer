@@ -1133,6 +1133,8 @@ mod tests {
         names.sort();
         let mut expected = [
             ("Native", "validate_native_parameters"),
+            ("Native", "native_schema_required"),
+            ("Native", "native_schema_available"),
             ("Budget", "SchemaWorkBudget::new"),
             ("Budget", "SchemaWorkBudget::remaining"),
             ("Budget", "SchemaWorkBudget::evaluate"),
@@ -1152,7 +1154,7 @@ mod tests {
         ]
         .map(|(role, name)| (role.to_owned(), name.to_owned()));
         expected.sort();
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 19);
         assert_eq!(names, expected);
         assert_context_original_items();
     }
@@ -1791,6 +1793,7 @@ mod tests {
 
     #[test]
     fn branches_and_callbacks_have_source_derived_multiplicity() {
+        assert_native_entrypoint_recipes();
         assert_error_source_recipe();
         let descriptor = json!({"identity":"fixture_capture_a"});
         let roots = json!({"fixture":"caller_roots"});
@@ -1831,6 +1834,56 @@ mod tests {
         assert!(counts.unresolved.contains(&Primitive::IteratorProtocol));
         assert_guarded_alternatives(operations.recipe());
         assert_search_multiplicity(&context, dimensions);
+    }
+
+    fn assert_native_entrypoint_recipes() {
+        let native_profiles: [(&str, syn::Expr); 2] = [
+            (
+                "native_schema_required",
+                syn::parse_quote!(super::staging::native_required(name)),
+            ),
+            (
+                "native_schema_available",
+                syn::parse_quote!(super::staging::native_owner(name).is_some()),
+            ),
+        ];
+        let original = sources();
+        let mut results = Vec::new();
+        for (name, native) in native_profiles {
+            let function = syn::parse_str::<syn::Ident>(name).unwrap();
+            let replacements: [syn::Block; 4] = [
+                syn::parse_quote!({ false }),
+                syn::parse_quote!({ true }),
+                syn::parse_quote!({ #function(name) }),
+                syn::parse_quote!({
+                    #[cfg(not(target_arch = "wasm32"))]
+                    { #native }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        let _: &str = name;
+                        true
+                    }
+                }),
+            ];
+            for replacement in replacements {
+                let changed = edited(NATIVE, name, &mut |body| {
+                    *body = replacement.clone();
+                });
+                assert_ne!(changed, NATIVE);
+                let supplied = ContextSources {
+                    native: &changed,
+                    ..original
+                };
+                results.push(context::check_recipes(&supplied).map(|_| ()));
+            }
+        }
+        assert_eq!(results.len(), 8);
+        assert_eq!(
+            results,
+            repeat_with(|| Err(Refusal::SourceShape(SourceRole::Native)))
+                .take(8)
+                .collect::<Vec<_>>()
+        );
     }
 
     fn assert_error_source_recipe() {
