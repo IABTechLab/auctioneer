@@ -813,6 +813,7 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeSet;
     use std::fmt::Debug;
+    use std::iter::repeat_with;
     use syn::visit_mut::{self, VisitMut};
 
     fn sources() -> ContextSources<'static> {
@@ -1690,6 +1691,7 @@ mod tests {
 
     #[test]
     fn branches_and_callbacks_have_source_derived_multiplicity() {
+        assert_error_source_recipe();
         let descriptor = json!({"identity":"fixture_capture_a"});
         let roots = json!({"fixture":"caller_roots"});
         let census = json!({"fixture":"existing_compiled_source_provenance"});
@@ -1729,6 +1731,74 @@ mod tests {
         assert!(counts.unresolved.contains(&Primitive::IteratorProtocol));
         assert_guarded_alternatives(operations.recipe());
         assert_search_multiplicity(&context, dimensions);
+    }
+
+    fn assert_error_source_recipe() {
+        let original = sources();
+        assert_eq!(
+            context::check_recipes(&original),
+            Ok(SchemaInputLimits {
+                serialized_bytes: 0x0001_0000,
+                nodes: 4_096,
+                depth: 32
+            })
+        );
+        let replacements: [syn::Block; 4] = [
+            syn::parse_quote!({
+                ErrorEntry {
+                    code: 2,
+                    message: "changed fixed message".into(),
+                }
+            }),
+            syn::parse_quote!({
+                let (code, message) = match reason {
+                    NativeSchemaError::InvalidParameters => (9, "invalid bidder parameters"),
+                    NativeSchemaError::Unavailable => (5, "bidder schema unavailable"),
+                    NativeSchemaError::Resource => {
+                        (5, "bidder schema resource allowance exhausted")
+                    }
+                    NativeSchemaError::Deadline => (5, "bidder schema deadline expired"),
+                };
+                ErrorEntry {
+                    code,
+                    message: message.into(),
+                }
+            }),
+            syn::parse_quote!({ error(reason) }),
+            syn::parse_quote!({
+                let (code, message) = match reason {
+                    NativeSchemaError::InvalidParameters => (2, "invalid bidder parameters"),
+                    NativeSchemaError::Unavailable => (5, "bidder schema unavailable"),
+                    NativeSchemaError::Resource => {
+                        (5, "bidder schema resource allowance exhausted")
+                    }
+                    NativeSchemaError::Deadline => (5, "bidder schema deadline expired"),
+                };
+                ErrorEntry {
+                    code,
+                    message: message.repeat(2),
+                }
+            }),
+        ];
+        let mut results = Vec::new();
+        for replacement in replacements {
+            let changed = edited(EXCHANGE_SCHEMA, "error", &mut |body| {
+                *body = replacement.clone();
+            });
+            assert_ne!(changed, EXCHANGE_SCHEMA);
+            let supplied = ContextSources {
+                exchange_schema: &changed,
+                ..original
+            };
+            results.push(context::check_recipes(&supplied).map(|_| ()));
+        }
+        assert_eq!(results.len(), 4);
+        assert_eq!(
+            results,
+            repeat_with(|| Err(Refusal::SourceShape(SourceRole::ExchangeSchema)))
+                .take(4)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
