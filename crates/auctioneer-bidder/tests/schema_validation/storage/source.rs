@@ -1204,6 +1204,14 @@ mod tests {
     }
 
     fn fixture_with_body(with_fields: bool, body: &proc_macro2::TokenStream) -> BodyOperations {
+        fixture_with_readiness(with_fields, body, &quote::quote! { true })
+    }
+
+    fn fixture_with_readiness(
+        with_fields: bool,
+        body: &proc_macro2::TokenStream,
+        readiness: &proc_macro2::TokenStream,
+    ) -> BodyOperations {
         let fields = if with_fields {
             quote::quote! {
                 pattern_0_cache: __ra::meta::Cache,
@@ -1245,7 +1253,7 @@ mod tests {
                 use std::sync::LazyLock as __Lazy;
                 #programs
                 struct __SearchCache { #fields }
-                fn initialize_regexes() -> bool { true }
+                fn initialize_regexes() -> bool { #readiness }
                 fn new_search_cache() -> Option<__SearchCache> {
                     if !initialize_regexes() { return None; }
                     Some(__SearchCache { #initializers })
@@ -1624,6 +1632,57 @@ mod tests {
         });
     }
 
+    fn assert_readiness_cache_ownership_is_not_hidden() {
+        let plain = fixture_with_readiness(true, &quote::quote! { true }, &quote::quote! { true });
+        assert!(derive_owner(plain.recipe(), &roots()).is_ok());
+
+        let changed = fixture_with_readiness(
+            true,
+            &quote::quote! { true },
+            &quote::quote! {
+                PATTERN_0_REGEX.as_ref().is_some_and(|pattern| {
+                    let orphan_cache = pattern.create_cache();
+                    true
+                })
+            },
+        );
+        let recipe = changed.recipe();
+        let readiness = recipe
+            .functions
+            .values()
+            .find(|function| function.identity == "__fakemarker_impl::initialize_regexes")
+            .expect("reached readiness helper");
+        let mut constructors = Vec::new();
+        let mut owned_locals = Vec::new();
+        model::walk(&readiness.body, &mut |op| {
+            if let Kind::Primitive {
+                lemma: Primitive::CacheConstruction,
+                callee,
+                ..
+            } = &op.kind
+            {
+                assert_eq!(callee, "Regex::create_cache");
+                constructors.push(op.site.clone());
+            }
+            if let Kind::Scope { locals, .. } = &op.kind {
+                owned_locals.extend(
+                    locals
+                        .iter()
+                        .filter(|binding| matches!(&binding.ty, Ty::Cache(_)) && !binding.borrowed)
+                        .cloned(),
+                );
+            }
+            Ok(())
+        })
+        .expect("classified readiness body");
+        assert_eq!(constructors.len(), 1);
+        assert_eq!(owned_locals.len(), 1);
+        assert_eq!(owned_locals[0].place, "orphan_cache");
+        // This owner has normal/unwind cleanup, but no generated field identity
+        // or completed-sibling entry. It cannot inherit a field's release proof.
+        assert_eq!(derive_owner(recipe, &roots()), Err(Refusal::CacheRebind));
+    }
+
     #[test]
     fn cache_escape_reset_clone_and_rebind_are_refused() {
         let operations = fixture(true);
@@ -1669,6 +1728,7 @@ mod tests {
             )
         });
         assert_eq!(derive_owner(&rebind, &roots()), Err(Refusal::CacheRebind));
+        assert_readiness_cache_ownership_is_not_hidden();
     }
 
     #[test]
