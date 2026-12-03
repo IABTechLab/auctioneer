@@ -5128,6 +5128,9 @@ mod coupled_tests {
                 ProgramSearchBound, Refusal, SourceBoundCoeff, check_boundary_inventory,
                 coupled_partition, coupled_search_bounds, partition_analysis, search_projection,
             };
+            use super::super::{
+                FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
+            };
             use super::{
                 CoupledPopulation, CoupledRefusal, ENTRY, Fixture, LEAF, MARKER, OWNER,
                 PUBLIC_VALIDATION, RESET, Recipe, SENTINEL, STRING_LEAF, factory_fixture, function,
@@ -7225,6 +7228,107 @@ mod coupled_tests {
                 assert_eq!(searches(&aggregate, 7, many), Err(CoupledRefusal::Overflow));
                 assert_cross_program_overflow();
                 assert_hostname_refusals_and_overflow();
+
+                let no_regex = factory_fixture(false);
+                let with_regex = factory_fixture(true);
+                let mut factory_results = Vec::new();
+                for population in [
+                    CoupledPopulation {
+                        factories: 0,
+                        validations: 0,
+                    },
+                    CoupledPopulation {
+                        factories: 2,
+                        validations: 1,
+                    },
+                ] {
+                    let mut missing = searches(&no_regex, 7, population).unwrap();
+                    assert_eq!(missing.check_boundary_coverage(&no_regex.recipe), Ok(()));
+                    assert_eq!(missing.input.factory.programs.len(), 0);
+                    assert_eq!(missing.input.factory.helpers.len(), 2);
+                    assert_eq!(
+                        missing.input.factory.helpers,
+                        vec![
+                            helper(
+                                &no_regex.recipe,
+                                PUBLIC_FACTORY,
+                                FACTORY,
+                                population.factories
+                            ),
+                            helper(&no_regex.recipe, FACTORY, INITIALIZER, population.factories),
+                        ]
+                    );
+                    let removed = missing.input.factory.helpers.remove(1);
+                    assert_eq!(removed.target, function(&no_regex.recipe, INITIALIZER));
+                    assert_eq!(missing.input.factory.helpers.len(), 1);
+                    factory_results.push(missing.check_boundary_coverage(&no_regex.recipe));
+
+                    let mut wrong_map = searches(&no_regex, 7, population).unwrap();
+                    assert_eq!(wrong_map.check_boundary_coverage(&no_regex.recipe), Ok(()));
+                    assert_eq!(
+                        wrong_map.input.factory.wrapper_map.site,
+                        site(&no_regex.recipe, PUBLIC_FACTORY, |op| {
+                            matches!(&op.kind,
+                                Kind::Callback { protocol: Primitive::ValueAccess, callee, .. }
+                                    if callee == "Option::map")
+                        })
+                    );
+                    let initializer = function(&no_regex.recipe, INITIALIZER);
+                    assert_ne!(
+                        wrong_map.input.factory.wrapper_map.site.function,
+                        initializer
+                    );
+                    wrong_map.input.factory.wrapper_map.site.function = initializer;
+                    factory_results.push(wrong_map.check_boundary_coverage(&no_regex.recipe));
+
+                    // The no-regex control has no constructor/probe rows to corrupt.
+                    for (ordinal, (field, program)) in
+                        [("pattern_0_cache", FIRST), ("pattern_1_cache", SECOND)]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        for probe in [false, true] {
+                            let mut wrong_anchor = searches(&with_regex, 7, population).unwrap();
+                            assert_eq!(
+                                wrong_anchor.check_boundary_coverage(&with_regex.recipe),
+                                Ok(())
+                            );
+                            assert_eq!(wrong_anchor.input.factory.programs.len(), 2);
+                            assert_eq!(
+                                wrong_anchor.input.factory.programs,
+                                program_bounds(&with_regex.recipe, true, population.factories)
+                            );
+                            let row = &mut wrong_anchor.input.factory.programs[ordinal];
+                            assert_eq!(row.field, field);
+                            assert_eq!(row.program, program);
+                            let anchor = if probe {
+                                assert_eq!(
+                                    row.initializer_probe.function,
+                                    function(&with_regex.recipe, INITIALIZER)
+                                );
+                                &mut row.initializer_probe
+                            } else {
+                                assert_eq!(
+                                    row.constructor.function,
+                                    function(&with_regex.recipe, FACTORY)
+                                );
+                                &mut row.constructor
+                            };
+                            let validation = function(&with_regex.recipe, PUBLIC_VALIDATION);
+                            assert_ne!(anchor.function, validation);
+                            anchor.function = validation;
+                            factory_results
+                                .push(wrong_anchor.check_boundary_coverage(&with_regex.recipe));
+                        }
+                    }
+                }
+                assert_eq!(factory_results.len(), 12);
+                assert_eq!(
+                    factory_results,
+                    (0..12)
+                        .map(|_| Err(CoupledRefusal::BoundaryCoverage))
+                        .collect::<Vec<_>>()
+                );
             }
 
             fn assert_hostname_refusals_and_overflow() {
