@@ -618,7 +618,8 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 mod tests {
     use super::{
         Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, ResolvedRegexDependencies,
-        check_current_report, current_report, describe_validation, qualification_refusal,
+        check_current_report, check_program_context, current_report, describe_validation,
+        qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -923,9 +924,95 @@ mod tests {
         }
     }
 
+    fn assert_current_program_correspondence(seed: &CapturedSeed, view: ValidationView<'_>) {
+        use crate::schema_cache_bounds::NfaDimensions;
+        type DimensionSlot = fn(&mut NfaDimensions) -> &mut usize;
+
+        let mut programs = handoff::with_current_sources(seed, view, |inputs| {
+            operations::premises::programs::current_programs(inputs, seed, view)
+        })
+        .unwrap();
+        assert_eq!(check_program_context(view, &programs), Ok(()));
+        let original = programs
+            .certificates
+            .first()
+            .unwrap()
+            .certificate
+            .work_dimensions
+            .nfa;
+        let donor = view
+            .programs()
+            .flat_map(|(_, _, nfas)| nfas)
+            .map(|nfa| NfaDimensions::from_nfa(nfa).unwrap())
+            .find(|dimensions| *dimensions != original)
+            .expect("actual retained programs have distinct NFA dimensions");
+        assert_ne!(donor, original);
+        programs
+            .certificates
+            .first_mut()
+            .unwrap()
+            .certificate
+            .work_dimensions
+            .nfa = donor;
+        let donated = check_program_context(view, &programs);
+        programs
+            .certificates
+            .first_mut()
+            .unwrap()
+            .certificate
+            .work_dimensions
+            .nfa = original;
+
+        let slots: [DimensionSlot; 5] = [
+            |row| &mut row.states,
+            |row| &mut row.patterns,
+            |row| &mut row.slots,
+            |row| &mut row.branch_frames,
+            |row| &mut row.capture_states,
+        ];
+        let mut altered = Vec::new();
+        for slot in slots {
+            let mut changed = original;
+            let value = slot(&mut changed);
+            *value = value.checked_add(1).unwrap();
+            assert_ne!(changed, original);
+            programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .work_dimensions
+                .nfa = changed;
+            altered.push(check_program_context(view, &programs));
+            programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .work_dimensions
+                .nfa = original;
+        }
+        let original_pattern = programs.certificates.first().unwrap().pattern;
+        let donor_pattern = view
+            .programs()
+            .map(|(_, pattern, _)| pattern)
+            .find(|pattern| *pattern != original_pattern)
+            .expect("distinct actual program patterns");
+        assert_ne!(donor_pattern, original_pattern);
+        programs.certificates.first_mut().unwrap().pattern = donor_pattern;
+        let substituted_pattern = check_program_context(view, &programs);
+        programs.certificates.first_mut().unwrap().pattern = original_pattern;
+        assert_eq!(check_program_context(view, &programs), Ok(()));
+        assert_eq!(view.recheck(), Ok(()));
+        assert_eq!(donated, Err(Refusal::ProgramProfile));
+        assert_eq!(altered, vec![Err(Refusal::ProgramProfile); 5]);
+        assert_eq!(substituted_pattern, Err(Refusal::ProgramProfile));
+    }
+
     #[test]
     fn current_source_covers_every_discovered_owner() {
         with_case(|seed, view, bodies, census, coverage, dependencies| {
+            assert_current_program_correspondence(seed, view);
             assert_eq!(
                 describe_validation(seed, view, bodies, census, coverage)
                     .map(|report| report.document),
