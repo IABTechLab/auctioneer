@@ -904,7 +904,7 @@ fn measurement_identity(
         "measurement_lock_sha256":expanded::digest(&read_regular(&workspace.join("Cargo.lock"))?),
         "measurement_sources":sources,"regex_source":regex,"regex_features":features,
         "compiler_source":{"root":compiler.canonical_root(),
-            "archive_sha256":compiler.archive_sha256,"patches":compiler.patches,
+            "archive_sha256":compiler.archive_sha256(),"patches":compiler.patches(),
             "inputs":compiler_inputs},
         "generator_options":CANDIDATE_OPTIONS,
         "build_outputs":{"schema-staging.json":file_witness(CURRENT_MANIFEST),

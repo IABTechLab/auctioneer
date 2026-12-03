@@ -19,12 +19,23 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct FieldInitializer {
+pub(in crate::schema_validation) struct FieldInitializer {
     field: String,
     program: String,
     site: Site,
     early_return: Site,
     completed_siblings: Vec<String>,
+}
+
+impl FieldInitializer {
+    pub(in crate::schema_validation) fn parts(&self) -> (&str, &str, &Site, &[String]) {
+        (
+            &self.field,
+            &self.program,
+            &self.site,
+            &self.completed_siblings,
+        )
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -91,14 +102,7 @@ impl OwnerSchedule {
     pub(in crate::schema_validation) fn initializers(
         &self,
     ) -> impl Iterator<Item = (&str, &str, &Site, &[String])> + '_ {
-        self.initializers.iter().map(|row| {
-            (
-                row.field.as_str(),
-                row.program.as_str(),
-                &row.site,
-                row.completed_siblings.as_slice(),
-            )
-        })
+        self.initializers.iter().map(FieldInitializer::parts)
     }
 
     pub(in crate::schema_validation) fn callbacks(
@@ -560,6 +564,22 @@ fn field_schedule(
         return Err(Refusal::Constructor);
     }
     Ok(initializers)
+}
+
+// Factory-only DATA from the same matchers, without a graph or validation walk.
+pub(in crate::schema_validation) fn factory_initializers_data(
+    recipe: &Recipe,
+    root: usize,
+) -> Result<Vec<FieldInitializer>, Refusal> {
+    let function = recipe.functions.get(&root).ok_or(Refusal::MissingRoot)?;
+    let Ty::Option(result) = &function.result else {
+        return Err(Refusal::Constructor);
+    };
+    let Ty::Cache(wrapper) = result.as_ref() else {
+        return Err(Refusal::Constructor);
+    };
+    let (factory, inner) = factory_link(recipe, root, wrapper)?;
+    field_schedule(recipe, factory, inner)
 }
 
 fn validation_entry(

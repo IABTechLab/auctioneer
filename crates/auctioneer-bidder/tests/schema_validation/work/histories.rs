@@ -52,6 +52,7 @@ pub(in crate::schema_validation) struct DeclarationProfiles {
     pub owner: String,
     pub marker: String,
     pub sites: Vec<partition::BoundaryProfile>,
+    pub factory_sites: Vec<partition::BoundaryProfile>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -242,6 +243,9 @@ pub(in crate::schema_validation) fn source_search_histories(
                     marker: body.marker.to_owned(),
                     sites: bounds
                         .validation_boundary_profiles(classified.recipe())
+                        .map_err(|_error| Refusal::BoundaryProfiles)?,
+                    factory_sites: bounds
+                        .factory_boundary_profiles(classified.recipe())
                         .map_err(|_error| Refusal::BoundaryProfiles)?,
                 };
                 Ok((declaration, profiles))

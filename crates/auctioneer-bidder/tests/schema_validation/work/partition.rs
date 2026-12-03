@@ -17,7 +17,7 @@ use crate::schema_validation::{
             Origin, Pattern, Recipe, Site, StopRule, Ty, choice_decisions,
         },
     },
-    storage::{OwnerSchedule, owner_schedule_data},
+    storage::{FieldInitializer, factory_initializers_data, owner_schedule_data},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -255,7 +255,26 @@ impl CoupledSearchBounds {
     }
 
     pub(super) fn check_boundary_coverage(&self, recipe: &Recipe) -> Result<(), CoupledRefusal> {
-        self.validation_boundary_profiles(recipe).map(|_| ())
+        self.boundary_profiles(recipe).map(|_| ())
+    }
+
+    pub(in crate::schema_validation) fn boundary_profiles(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
+        let mut profiles = self.validation_boundary_profiles(recipe)?;
+        profiles.extend(self.factory_boundary_profiles(recipe)?);
+        Ok(profiles)
+    }
+
+    pub(in crate::schema_validation) fn factory_boundary_profiles(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
+        if self.input.roots != recipe.roots || self.input.initialization != recipe.initialization {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        factory_boundary_inventory(recipe, &self.input)
     }
 
     pub(in crate::schema_validation) fn validation_boundary_profiles(
@@ -371,7 +390,7 @@ pub(in crate::schema_validation) fn coupled_factory_bounds(
     }
     let projection = factory_projection(recipe, factory_root, initializer)?;
     let probes = initializer_probes(recipe, initializer, programs)?;
-    let program_sites = factory_program_sites(&schedule, &probes)?;
+    let program_sites = factory_program_sites(schedule.initializers(), &probes)?;
 
     // All source checks precede even zero-population arithmetic. F and V are
     // independent supplied ceilings; no caller-lifetime relation is proved.
@@ -384,13 +403,7 @@ pub(in crate::schema_validation) fn coupled_factory_bounds(
         .factories
         .checked_mul(probe_count)
         .ok_or(CoupledRefusal::Overflow)?;
-    let completed_prefixes = program_sites
-        .iter()
-        .map(|row| row.completed_siblings.clone())
-        .chain(once(
-            program_sites.iter().map(|row| row.field.clone()).collect(),
-        ))
-        .collect();
+    let completed_prefixes = factory_completed_prefixes(&program_sites);
     let bounded_programs = program_sites
         .into_iter()
         .map(|row| ProgramFactoryBound {
@@ -637,17 +650,7 @@ fn boundary_inventory(
     // Deriver already owns reachability/cycle checks. Inventory each checked
     // definition once; this neither repeats its graph analysis nor prices work.
     for id in &definitions {
-        let function = recipe
-            .functions
-            .get(id)
-            .ok_or(CoupledRefusal::BoundaryCoverage)?;
-        operations::model::walk(&function.body, &mut |op| {
-            if op.site.function != *id {
-                return Err(operations::Refusal::UnsupportedSource);
-            }
-            census.record(function, op)
-        })
-        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+        census.record_function(recipe, *id)?;
     }
     if calls != census.expected_calls {
         return Err(CoupledRefusal::BoundaryCoverage);
@@ -677,6 +680,104 @@ fn boundary_inventory(
     census.finish()
 }
 
+fn factory_boundary_inventory(
+    recipe: &Recipe,
+    input: &CoupledFactoryBounds,
+) -> Result<Vec<BoundaryProfile>, CoupledRefusal> {
+    let validation = recipe
+        .functions
+        .get(&input.validation_root)
+        .ok_or(CoupledRefusal::BoundaryCoverage)?;
+    let Some((marker, "is_valid")) = validation.identity.rsplit_once("::") else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let (root, validation_root) =
+        coupled_roots(recipe, marker).map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    if input.factory.root != root || input.validation_root != validation_root {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let (initializer, initializer_programs) = coupled_initialization(recipe, marker)
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    let projection = factory_projection(recipe, root, initializer)
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    let probes = initializer_probes(recipe, initializer, initializer_programs)
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    let initializers = factory_initializers_data(recipe, root)
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    let program_sites =
+        factory_program_sites(initializers.iter().map(FieldInitializer::parts), &probes)
+            .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    check_factory_metadata(input, &projection, &program_sites)?;
+
+    let mut census = BoundaryCensus::default();
+    // These three definitions come from the checked factory projection, not a
+    // second reachability analysis or an input-tree derivation of zero-arg roots.
+    let definitions = once(root)
+        .chain(projection.helpers.iter().map(|(_, target)| *target))
+        .collect::<BTreeSet<_>>();
+    for id in definitions {
+        census.record_function(recipe, id)?;
+    }
+    let calls = projection
+        .helpers
+        .iter()
+        .map(|(site, target)| ((site.function, site.lexical.clone()), *target))
+        .collect::<BTreeMap<_, _>>();
+    if census.expected_calls != calls {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    census.finish()
+}
+
+fn check_factory_metadata(
+    input: &CoupledFactoryBounds,
+    projection: &FactoryProjection,
+    programs: &[FactoryProgramSites],
+) -> Result<(), CoupledRefusal> {
+    let factory = &input.factory;
+    if factory.helpers.len() != projection.helpers.len()
+        || factory
+            .helpers
+            .iter()
+            .zip(&projection.helpers)
+            .any(|(row, (site, target))| row.site != *site || row.target != *target)
+        || factory.wrapper_map.site != projection.wrapper_map
+        || factory.programs.len() != programs.len()
+        || factory.programs.iter().zip(programs).any(|(row, source)| {
+            row.field != source.field
+                || row.program != source.program
+                || row.initializer_probe != source.initializer_probe
+                || row.constructor != source.constructor
+                || row.completed_siblings != source.completed_siblings
+        })
+        || factory.completed_prefixes != factory_completed_prefixes(programs)
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    // Structural checks do not vanish at F=0; F never substitutes for V.
+    let factories = input.population.factories;
+    let root_entries = factories
+        .checked_add(input.population.validations)
+        .ok_or(CoupledRefusal::Overflow)?;
+    let probe_count = u64::try_from(programs.len()).map_err(|_error| CoupledRefusal::Overflow)?;
+    let initializer_checks = factories
+        .checked_mul(probe_count)
+        .ok_or(CoupledRefusal::Overflow)?;
+    if input.root_entries_upper != root_entries
+        || factory.entries_upper != factories
+        || factory.helpers.iter().any(|row| row.upper != factories)
+        || factory.wrapper_map.minimum != 0
+        || factory.wrapper_map.maximum != factories
+        || factory.initializer_checks_upper != initializer_checks
+        || factory.programs.iter().any(|row| {
+            row.initializer_checks_upper != factories || row.constructor_calls_upper != factories
+        })
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
 type BoundaryKey = (usize, Vec<usize>, BoundaryRole);
 type StringPatterns = BTreeMap<(usize, Vec<usize>), Vec<(Pattern, bool)>>;
 
@@ -690,6 +791,20 @@ struct BoundaryCensus {
 }
 
 impl BoundaryCensus {
+    fn record_function(&mut self, recipe: &Recipe, id: usize) -> Result<(), CoupledRefusal> {
+        let function = recipe
+            .functions
+            .get(&id)
+            .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        operations::model::walk(&function.body, &mut |op| {
+            if op.site.function != id {
+                return Err(operations::Refusal::UnsupportedSource);
+            }
+            self.record(function, op)
+        })
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)
+    }
+
     fn record(&mut self, function: &Function, op: &Op) -> Result<(), operations::Refusal> {
         if matches!(&op.kind, Kind::Value(Atom::Place))
             && !(op.value.declaration.is_none() && matches!(&op.value.origin, Origin::Static(_)))
@@ -1202,12 +1317,11 @@ struct FactoryProgramSites {
     completed_siblings: Vec<String>,
 }
 
-fn factory_program_sites(
-    schedule: &OwnerSchedule,
+fn factory_program_sites<'a>(
+    initializers: impl Iterator<Item = (&'a str, &'a str, &'a Site, &'a [String])>,
     probes: &BTreeMap<String, Site>,
 ) -> Result<Vec<FactoryProgramSites>, CoupledRefusal> {
-    schedule
-        .initializers()
+    initializers
         .map(|(field, program, constructor, prior)| {
             Ok(FactoryProgramSites {
                 field: field.to_owned(),
@@ -1220,6 +1334,14 @@ fn factory_program_sites(
                 completed_siblings: prior.to_vec(),
             })
         })
+        .collect()
+}
+
+fn factory_completed_prefixes(programs: &[FactoryProgramSites]) -> Vec<Vec<String>> {
+    programs
+        .iter()
+        .map(|row| row.completed_siblings.clone())
+        .chain(once(programs.iter().map(|row| row.field.clone()).collect()))
         .collect()
 }
 
@@ -5142,6 +5264,7 @@ mod coupled_tests {
             };
             use serde_json::json;
             use std::collections::BTreeSet;
+            use std::iter;
 
             const FIRST: &str = "__coupled_impl::PATTERN_0_REGEX";
             const SECOND: &str = "__coupled_impl::PATTERN_1_REGEX";
@@ -7228,7 +7351,10 @@ mod coupled_tests {
                 assert_eq!(searches(&aggregate, 7, many), Err(CoupledRefusal::Overflow));
                 assert_cross_program_overflow();
                 assert_hostname_refusals_and_overflow();
+                assert_factory_boundary_refusals();
+            }
 
+            fn assert_factory_boundary_refusals() {
                 let no_regex = factory_fixture(false);
                 let with_regex = factory_fixture(true);
                 let mut factory_results = Vec::new();
@@ -7242,93 +7368,205 @@ mod coupled_tests {
                         validations: 1,
                     },
                 ] {
-                    let mut missing = searches(&no_regex, 7, population).unwrap();
-                    assert_eq!(missing.check_boundary_coverage(&no_regex.recipe), Ok(()));
-                    assert_eq!(missing.input.factory.programs.len(), 0);
-                    assert_eq!(missing.input.factory.helpers.len(), 2);
-                    assert_eq!(
-                        missing.input.factory.helpers,
-                        vec![
-                            helper(
-                                &no_regex.recipe,
-                                PUBLIC_FACTORY,
-                                FACTORY,
-                                population.factories
-                            ),
-                            helper(&no_regex.recipe, FACTORY, INITIALIZER, population.factories),
-                        ]
-                    );
-                    let removed = missing.input.factory.helpers.remove(1);
-                    assert_eq!(removed.target, function(&no_regex.recipe, INITIALIZER));
-                    assert_eq!(missing.input.factory.helpers.len(), 1);
-                    factory_results.push(missing.check_boundary_coverage(&no_regex.recipe));
-
-                    let mut wrong_map = searches(&no_regex, 7, population).unwrap();
-                    assert_eq!(wrong_map.check_boundary_coverage(&no_regex.recipe), Ok(()));
-                    assert_eq!(
-                        wrong_map.input.factory.wrapper_map.site,
-                        site(&no_regex.recipe, PUBLIC_FACTORY, |op| {
-                            matches!(&op.kind,
-                                Kind::Callback { protocol: Primitive::ValueAccess, callee, .. }
-                                    if callee == "Option::map")
-                        })
-                    );
-                    let initializer = function(&no_regex.recipe, INITIALIZER);
-                    assert_ne!(
-                        wrong_map.input.factory.wrapper_map.site.function,
-                        initializer
-                    );
-                    wrong_map.input.factory.wrapper_map.site.function = initializer;
-                    factory_results.push(wrong_map.check_boundary_coverage(&no_regex.recipe));
-
-                    // The no-regex control has no constructor/probe rows to corrupt.
-                    for (ordinal, (field, program)) in
-                        [("pattern_0_cache", FIRST), ("pattern_1_cache", SECOND)]
-                            .into_iter()
-                            .enumerate()
-                    {
-                        for probe in [false, true] {
-                            let mut wrong_anchor = searches(&with_regex, 7, population).unwrap();
-                            assert_eq!(
-                                wrong_anchor.check_boundary_coverage(&with_regex.recipe),
-                                Ok(())
-                            );
-                            assert_eq!(wrong_anchor.input.factory.programs.len(), 2);
-                            assert_eq!(
-                                wrong_anchor.input.factory.programs,
-                                program_bounds(&with_regex.recipe, true, population.factories)
-                            );
-                            let row = &mut wrong_anchor.input.factory.programs[ordinal];
-                            assert_eq!(row.field, field);
-                            assert_eq!(row.program, program);
-                            let anchor = if probe {
-                                assert_eq!(
-                                    row.initializer_probe.function,
-                                    function(&with_regex.recipe, INITIALIZER)
-                                );
-                                &mut row.initializer_probe
-                            } else {
-                                assert_eq!(
-                                    row.constructor.function,
-                                    function(&with_regex.recipe, FACTORY)
-                                );
-                                &mut row.constructor
-                            };
-                            let validation = function(&with_regex.recipe, PUBLIC_VALIDATION);
-                            assert_ne!(anchor.function, validation);
-                            anchor.function = validation;
-                            factory_results
-                                .push(wrong_anchor.check_boundary_coverage(&with_regex.recipe));
-                        }
-                    }
+                    assert_factory_profiles(&no_regex, population, [1, 0, 0]);
+                    assert_factory_profiles(&with_regex, population, [1, 4, 4]);
+                    factory_results.push(factory_helper_refusal(&no_regex, population));
+                    factory_results.push(factory_map_refusal(&no_regex, population));
+                    append_factory_anchor_refusals(&with_regex, population, &mut factory_results);
                 }
                 assert_eq!(factory_results.len(), 12);
                 assert_eq!(
                     factory_results,
-                    (0..12)
-                        .map(|_| Err(CoupledRefusal::BoundaryCoverage))
+                    iter::repeat_with(|| Err(CoupledRefusal::BoundaryCoverage))
+                        .take(12)
                         .collect::<Vec<_>>()
                 );
+            }
+
+            fn factory_helper_refusal(
+                no_regex: &Fixture,
+                population: CoupledPopulation,
+            ) -> Result<(), CoupledRefusal> {
+                let mut missing = searches(no_regex, 7, population).unwrap();
+                assert_eq!(missing.check_boundary_coverage(&no_regex.recipe), Ok(()));
+                assert_eq!(missing.input.factory.programs.len(), 0);
+                assert_eq!(missing.input.factory.helpers.len(), 2);
+                assert_eq!(
+                    missing.input.factory.helpers,
+                    vec![
+                        helper(
+                            &no_regex.recipe,
+                            PUBLIC_FACTORY,
+                            FACTORY,
+                            population.factories
+                        ),
+                        helper(&no_regex.recipe, FACTORY, INITIALIZER, population.factories),
+                    ]
+                );
+                let removed = missing.input.factory.helpers.remove(1);
+                assert_eq!(removed.target, function(&no_regex.recipe, INITIALIZER));
+                assert_eq!(missing.input.factory.helpers.len(), 1);
+                missing.check_boundary_coverage(&no_regex.recipe)
+            }
+
+            fn assert_factory_profiles(
+                fixture: &Fixture,
+                population: CoupledPopulation,
+                counts: [usize; 3],
+            ) {
+                let mut bounds = searches(fixture, 7, population).unwrap();
+                let validation = bounds
+                    .validation_boundary_profiles(&fixture.recipe)
+                    .unwrap();
+                let profiles = bounds.boundary_profiles(&fixture.recipe).unwrap();
+                assert_eq!(&profiles[..validation.len()], validation.as_slice());
+                let factory = &profiles[validation.len()..];
+                assert_eq!(
+                    factory,
+                    bounds.factory_boundary_profiles(&fixture.recipe).unwrap()
+                );
+                assert_eq!(factory.len(), counts.iter().sum::<usize>());
+                for (owner, count) in [PUBLIC_FACTORY, FACTORY, INITIALIZER]
+                    .into_iter()
+                    .zip(counts)
+                {
+                    assert_eq!(
+                        factory
+                            .iter()
+                            .filter(|row| row.source_function == owner)
+                            .count(),
+                        count
+                    );
+                }
+                let maps = factory
+                    .iter()
+                    .filter(|row| matches!(&row.role, BoundaryRole::Callback(_, _)))
+                    .collect::<Vec<_>>();
+                assert_eq!(maps.len(), 1);
+                assert_owned_factory_map(fixture, maps[0]);
+                for row in factory {
+                    if matches!(&row.role, BoundaryRole::Direct(_, _)) {
+                        assert_eq!(row.callback_uses, None);
+                    }
+                }
+                assert_eq!(
+                    bounds.input.factory.root,
+                    function(&fixture.recipe, PUBLIC_FACTORY)
+                );
+                bounds.input.factory.root = function(&fixture.recipe, PUBLIC_VALIDATION);
+                assert_eq!(
+                    bounds.factory_boundary_profiles(&fixture.recipe),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+                assert_eq!(
+                    bounds.check_boundary_coverage(&fixture.recipe),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+            }
+
+            fn assert_owned_factory_map(fixture: &Fixture, profile: &BoundaryProfile) {
+                assert_eq!(
+                    profile.role,
+                    BoundaryRole::Callback(Primitive::ValueAccess, "Option::map".to_owned())
+                );
+                assert_eq!(profile.callback_uses, Some(vec![]));
+                assert!(profile.arguments.is_empty());
+                assert!(profile.string_patterns.is_empty());
+                let root = function(&fixture.recipe, PUBLIC_FACTORY);
+                let mut found = 0_usize;
+                operations::model::walk(&fixture.recipe.functions[&root].body, &mut |op| {
+                    if let Kind::Callback {
+                        callee,
+                        receiver,
+                        parameters,
+                        ..
+                    } = &op.kind
+                        && callee == "Option::map"
+                    {
+                        found += 1;
+                        assert_eq!(profile.site, op.site);
+                        assert_eq!(profile.receiver.as_ref(), Some(receiver));
+                        assert_eq!(&profile.parameters, parameters);
+                        assert_eq!(profile.result, op.value);
+                        assert!(!receiver.borrowed);
+                        assert_eq!(parameters.len(), 1);
+                        assert!(!parameters[0].borrowed);
+                        assert!(!profile.result.borrowed);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(found, 1);
+            }
+
+            fn factory_map_refusal(
+                no_regex: &Fixture,
+                population: CoupledPopulation,
+            ) -> Result<(), CoupledRefusal> {
+                let mut wrong_map = searches(no_regex, 7, population).unwrap();
+                assert_eq!(wrong_map.check_boundary_coverage(&no_regex.recipe), Ok(()));
+                assert_eq!(
+                    wrong_map.input.factory.wrapper_map.site,
+                    site(&no_regex.recipe, PUBLIC_FACTORY, |op| {
+                        matches!(&op.kind,
+                            Kind::Callback { protocol: Primitive::ValueAccess, callee, .. }
+                                if callee == "Option::map")
+                    })
+                );
+                let initializer = function(&no_regex.recipe, INITIALIZER);
+                assert_ne!(
+                    wrong_map.input.factory.wrapper_map.site.function,
+                    initializer
+                );
+                wrong_map.input.factory.wrapper_map.site.function = initializer;
+                wrong_map.check_boundary_coverage(&no_regex.recipe)
+            }
+
+            fn append_factory_anchor_refusals(
+                with_regex: &Fixture,
+                population: CoupledPopulation,
+                factory_results: &mut Vec<Result<(), CoupledRefusal>>,
+            ) {
+                // The no-regex control has no constructor/probe rows to corrupt.
+                for (ordinal, (field, program)) in
+                    [("pattern_0_cache", FIRST), ("pattern_1_cache", SECOND)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    for probe in [false, true] {
+                        let mut wrong_anchor = searches(with_regex, 7, population).unwrap();
+                        assert_eq!(
+                            wrong_anchor.check_boundary_coverage(&with_regex.recipe),
+                            Ok(())
+                        );
+                        assert_eq!(wrong_anchor.input.factory.programs.len(), 2);
+                        assert_eq!(
+                            wrong_anchor.input.factory.programs,
+                            program_bounds(&with_regex.recipe, true, population.factories)
+                        );
+                        let row = &mut wrong_anchor.input.factory.programs[ordinal];
+                        assert_eq!(row.field, field);
+                        assert_eq!(row.program, program);
+                        let anchor = if probe {
+                            assert_eq!(
+                                row.initializer_probe.function,
+                                function(&with_regex.recipe, INITIALIZER)
+                            );
+                            &mut row.initializer_probe
+                        } else {
+                            assert_eq!(
+                                row.constructor.function,
+                                function(&with_regex.recipe, FACTORY)
+                            );
+                            &mut row.constructor
+                        };
+                        let validation = function(&with_regex.recipe, PUBLIC_VALIDATION);
+                        assert_ne!(anchor.function, validation);
+                        anchor.function = validation;
+                        factory_results
+                            .push(wrong_anchor.check_boundary_coverage(&with_regex.recipe));
+                    }
+                }
             }
 
             fn assert_hostname_refusals_and_overflow() {

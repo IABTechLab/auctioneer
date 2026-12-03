@@ -74,6 +74,7 @@ pub(super) enum Refusal {
     RegistryBinding,
     SourceWindow,
     FormatProfile,
+    ProgramProfile,
     DependencyProfile(operations::premises::Refusal),
 }
 
@@ -296,11 +297,16 @@ pub(crate) fn current_report(
             let primitive = handoff::with_current_sources(seed, view, |inputs| {
                 let (_, bytes, _) = inputs
                     .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
-                    .ok_or(operations::Refusal::PrimitiveSemanticsChanged)?;
-                operations::current_uuid_primitive(bytes)
+                    .ok_or(Refusal::FormatProfile)?;
+                let primitive = operations::current_uuid_primitive(bytes)
+                    .map_err(|_error| Refusal::FormatProfile)?;
+                let programs = operations::premises::programs::current_programs(inputs, seed, view)
+                    .map_err(|_error| Refusal::ProgramProfile)?;
+                check_program_context(view, &programs)?;
+                Ok(primitive)
             })
             .map_err(|error| match error {
-                handoff::SourceError::Interpretation(_) => Refusal::FormatProfile,
+                handoff::SourceError::Interpretation(error) => error,
                 handoff::SourceError::Binding
                 | handoff::SourceError::CompilerBinding
                 | handoff::SourceError::SourceCoverage
@@ -329,6 +335,58 @@ pub(crate) fn current_report(
     describe().map_err(|error| format!("canonical validation report refused: {error:?}"))
 }
 
+// Consume the actual declared configuration and source-proved dimensions,
+// not defaults reconstructed by the certificate builder or fixture bindings.
+fn check_program_context(
+    view: ValidationView<'_>,
+    programs: &operations::premises::programs::CurrentPrograms<'_>,
+) -> Result<(), Refusal> {
+    let limits = programs.histories.input_limits;
+    if (limits.serialized_bytes, limits.nodes, limits.depth) != (0x0001_0000, 4_096, 32) {
+        return Err(Refusal::DependencyProfile(
+            operations::premises::Refusal::Cap,
+        ));
+    }
+    let expected = view
+        .programs()
+        .map(|(id, _, _)| id)
+        .collect::<BTreeSet<_>>();
+    let certificates = programs
+        .certificates
+        .iter()
+        .map(|row| row.identity)
+        .collect::<BTreeSet<_>>();
+    let configurations = programs
+        .configurations
+        .iter()
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>();
+    if expected.is_empty()
+        || certificates != expected
+        || configurations != expected
+        || programs.certificates.len() != expected.len()
+        || programs.configurations.len() != expected.len()
+    {
+        return Err(Refusal::ProgramProfile);
+    }
+    for (_, config) in &programs.configurations {
+        if config.get_nfa_size_limit() != Some(0x0001_0000)
+            || config.get_hybrid_cache_capacity() != 0x0001_0000
+            || config.get_pool_capacity() != 1
+        {
+            return Err(Refusal::DependencyProfile(
+                operations::premises::Refusal::Cap,
+            ));
+        }
+        if config.get_match_kind() != regex_automata::MatchKind::LeftmostFirst {
+            return Err(Refusal::DependencyProfile(
+                operations::premises::Refusal::SearchMode,
+            ));
+        }
+    }
+    Ok(())
+}
+
 // Consume the original retained metadata; this neither resolves packages again
 // nor treats a passing dependency profile as completion of any derivation.
 fn check_dependency_context(
@@ -352,8 +410,8 @@ fn check_dependency_context(
     let compiler = view.compiler();
     let compiler_identity = json!({
         "canonical_root":compiler.canonical_root(),
-        "archive_sha256":compiler.archive_sha256,
-        "patches":compiler.patches,
+        "archive_sha256":compiler.archive_sha256(),
+        "patches":compiler.patches(),
         "verified_by":"schema_vendor::verify",
         "verifier_source":"crates/auctioneer-bidder/tests/schema_vendor/mod.rs"
     });

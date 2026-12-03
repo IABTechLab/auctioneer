@@ -884,43 +884,23 @@ mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<ProgramProjection, String> {
-        let bounded = work::source_search_histories(inputs, seed, view)
-            .map_err(|error| format!("{error:?}"))?;
-        let histories = bounded
-            .searches
-            .iter()
-            .map(|row| {
-                Ok(programs::History {
-                    identity: &row.identity,
-                    pattern: &row.pattern,
-                    input_bytes: usize::try_from(row.input_bytes)
-                        .map_err(|_error| "history byte width")?,
-                    calls: Some(usize::try_from(row.calls).map_err(|_error| "history call width")?),
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        programs::bind_current(seed, view, &histories)
+        programs::current_programs(inputs, seed, view)
             .map_err(|error| format!("{error:?}"))
-            .map(|rows| {
-                rows.into_iter()
+            .map(|data| ProgramProjection {
+                certificates: data
+                    .certificates
+                    .into_iter()
                     .map(|row| {
-                        let dimensions = &row.certificate.work_dimensions;
-                        if dimensions.nfa.states == 0 || dimensions.map_buckets == 0 {
-                            return Err("missing positive work dimensions".to_owned());
-                        }
-                        Ok((
+                        (
                             row.identity.to_owned(),
                             row.pattern.to_owned(),
                             row.certificate,
-                        ))
+                        )
                     })
-                    .collect::<Result<Vec<_>, String>>()
-            })
-            .and_then(|result| result)
-            .map(|certificates| ProgramProjection {
-                certificates,
-                configurations: view
-                    .program_configurations()
+                    .collect(),
+                configurations: data
+                    .configurations
+                    .into_iter()
                     .map(|(identity, config)| ProgramConfiguration {
                         identity: identity.to_owned(),
                         match_kind: config.get_match_kind(),
@@ -929,7 +909,7 @@ mod tests {
                         pool: config.get_pool_capacity(),
                     })
                     .collect(),
-                histories: bounded,
+                histories: data.histories,
                 expected_declarations: view.graph()["declarations"]
                     .as_array()
                     .unwrap()
@@ -1057,9 +1037,22 @@ mod tests {
         let profiles = &histories.profiles;
         let declarations = &histories.declarations;
         assert_eq!(profiles.len(), declarations.len());
+        // Sixteen public wrapper maps plus four programs' constructor,
+        // readiness accessor and initializer accessor/probe sites.
+        assert_eq!(
+            profiles
+                .iter()
+                .map(|row| row.factory_sites.len())
+                .sum::<usize>(),
+            32
+        );
         for (profile, declaration) in profiles.iter().zip(declarations) {
             assert_eq!(profile.owner, declaration.owner);
             assert_eq!(profile.marker, declaration.marker);
+            assert!(
+                !profile.factory_sites.is_empty(),
+                "zero-regex factories still map their owned wrapper"
+            );
             writeln!(
                 stderr().lock(),
                 "schema-helper-declaration/{}/{}: {} validation sites",
@@ -1072,6 +1065,16 @@ mod tests {
                 writeln!(
                     stderr().lock(),
                     "schema-helper-site/{}/{}: {}",
+                    profile.owner,
+                    profile.marker,
+                    serde_json::to_string(site).unwrap()
+                )
+                .unwrap();
+            }
+            for site in &profile.factory_sites {
+                writeln!(
+                    stderr().lock(),
+                    "schema-factory-site/{}/{}: {}",
                     profile.owner,
                     profile.marker,
                     serde_json::to_string(site).unwrap()
@@ -1111,7 +1114,7 @@ mod tests {
             assert_eq!(config.match_kind, regex_automata::MatchKind::LeftmostFirst);
             assert_eq!(
                 (config.nfa_bytes, config.hybrid_bytes, config.pool),
-                (Some(65_536), 65_536, 1)
+                (Some(0x0001_0000), 0x0001_0000, 1)
             );
         }
         assert_profiles(&histories);

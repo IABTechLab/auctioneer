@@ -78,14 +78,22 @@ const MAX_MEMBERS: usize = 512;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedSource {
     canonical_root: PathBuf,
-    pub archive_sha256: String,
-    pub patches: BTreeMap<String, String>,
+    archive_sha256: String,
+    patches: BTreeMap<String, String>,
 }
 
 impl VerifiedSource {
     /// Canonical root of the verified extracted compiler tree.
     pub fn canonical_root(&self) -> &Path {
         &self.canonical_root
+    }
+
+    pub fn archive_sha256(&self) -> &str {
+        &self.archive_sha256
+    }
+
+    pub fn patches(&self) -> &BTreeMap<String, String> {
+        &self.patches
     }
 }
 
@@ -168,15 +176,8 @@ fn published_files(raw: &[u8]) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
     Ok(files)
 }
 
-pub fn verify(root: &Path) -> Result<VerifiedSource, String> {
-    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
-    directory(&canonical_root.join("vendor"))?;
-    let raw = read_file(&canonical_root.join(ARCHIVE_PATH), MAX_BYTES)?;
-    let archive_sha256 = sha256(&raw);
-    if archive_sha256 != ARCHIVE_SHA256 {
-        return Err("archive SHA-256 differs from approved crates.io archive".into());
-    }
-    let patch_root = canonical_root.join("vendor/patches");
+fn verified_patches(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let patch_root = root.join("vendor/patches");
     directory(&patch_root)?;
     let mut patches = BTreeMap::new();
     for (name, expected_sha256) in ACTIVE_PATCHES {
@@ -188,6 +189,18 @@ pub fn verify(root: &Path) -> Result<VerifiedSource, String> {
         }
         patches.insert(name.to_owned(), actual_sha256);
     }
+    Ok(patches)
+}
+
+pub fn verify(root: &Path) -> Result<VerifiedSource, String> {
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    directory(&canonical_root.join("vendor"))?;
+    let raw = read_file(&canonical_root.join(ARCHIVE_PATH), MAX_BYTES)?;
+    let archive_sha256 = sha256(&raw);
+    if archive_sha256 != ARCHIVE_SHA256 {
+        return Err("archive SHA-256 differs from approved crates.io archive".into());
+    }
+    let patches = verified_patches(&canonical_root)?;
     // Every published member must remain present; only individually pinned bytes may differ.
     let mut expected = published_files(&raw)?;
     let mut added: BTreeMap<_, _> = ADDED_FILES

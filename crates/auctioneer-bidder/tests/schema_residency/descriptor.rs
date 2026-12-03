@@ -614,7 +614,7 @@ pub(crate) fn describe(
         "runtime":runtime.report(),"regex_features":sources.features,
         "rust_release":sources.rust_release,"syntax_source":syntax_source,
         "schema_compiler":{"canonical_root":compiler_source,
-            "archive_sha256":compiler.archive_sha256,"patches":compiler.patches,
+            "archive_sha256":compiler.archive_sha256(),"patches":compiler.patches(),
             "verified_by":"schema_vendor::verify",
             "verifier_source":"crates/auctioneer-bidder/tests/schema_vendor/mod.rs"},
         "syntax_rank_source":{"path":"src/rank.rs",

@@ -256,9 +256,14 @@ pub(in crate::schema_validation) fn current_uuid_primitive(
     bytes: &[u8],
 ) -> Result<PrimitiveSource, Refusal> {
     let file = source_syntax::parse_file(bytes).map_err(|()| Refusal::UnsupportedSource)?;
-    let mut modules = file.items.iter().filter_map(|item| match item {
-        syn::Item::Mod(module) if module.ident == "formats" => Some(module),
-        _ => None,
+    let mut modules = file.items.iter().filter_map(|item| {
+        if let syn::Item::Mod(module) = item
+            && module.ident == "formats"
+        {
+            Some(module)
+        } else {
+            None
+        }
     });
     let module = modules.next().ok_or(Refusal::PrimitiveSemanticsChanged)?;
     if modules.next().is_some() {
@@ -268,9 +273,14 @@ pub(in crate::schema_validation) fn current_uuid_primitive(
         .content
         .as_ref()
         .ok_or(Refusal::PrimitiveSemanticsChanged)?;
-    let mut functions = items.iter().filter_map(|item| match item {
-        syn::Item::Fn(function) if function.sig.ident == "uuid" => Some(function),
-        _ => None,
+    let mut functions = items.iter().filter_map(|item| {
+        if let syn::Item::Fn(function) = item
+            && function.sig.ident == "uuid"
+        {
+            Some(function)
+        } else {
+            None
+        }
     });
     let function = functions.next().ok_or(Refusal::PrimitiveSemanticsChanged)?;
     if functions.next().is_some()
@@ -895,8 +905,8 @@ mod tests {
         let source: syn::File = syn::parse_quote! {
             mod formats { #published }
         };
-        let read = |source: &syn::File| {
-            super::current_uuid_primitive(source.to_token_stream().to_string().as_bytes())
+        let read = |candidate: &syn::File| {
+            super::current_uuid_primitive(candidate.to_token_stream().to_string().as_bytes())
                 .map(|profile| profile.source_sha256)
         };
         assert_eq!(read(&source), Ok(fingerprint(original)));

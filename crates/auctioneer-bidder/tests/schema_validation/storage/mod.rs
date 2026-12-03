@@ -8,7 +8,9 @@
 //! those source-bound lifecycle obligations remain with the actual owner proof.
 
 mod source;
-pub(super) use source::{OwnerSchedule, owner_schedule_data};
+pub(super) use source::{
+    FieldInitializer, OwnerSchedule, factory_initializers_data, owner_schedule_data,
+};
 
 use std::iter::once;
 

@@ -345,17 +345,12 @@ pub fn manifest(root_manifest: &Value) -> Result<String, String> {
     }
     let vendor = schema_vendor::verify(&root())?;
     let engine = schema_regex_vendor::verify(&root()).map_err(|error| error.to_string())?;
+    let compiler_path = vendor
+        .canonical_root()
+        .to_str()
+        .ok_or("non UTF-8 compiler path")?;
     let mut compiler = toml::Table::new();
-    compiler.insert(
-        "path".into(),
-        Value::String(
-            vendor
-                .canonical_root()
-                .to_str()
-                .ok_or("non UTF-8 compiler path")?
-                .into(),
-        ),
-    );
+    compiler.insert("path".into(), Value::String(compiler_path.into()));
     let mut patches = toml::Table::new();
     patches.insert("jsonschema-macros-core".into(), Value::Table(compiler));
     let mut declaration = toml::Table::new();

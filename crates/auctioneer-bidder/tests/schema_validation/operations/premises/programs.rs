@@ -8,7 +8,11 @@
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate, HalfSearchError};
-use crate::schema_validation::handoff::check_seed;
+use crate::schema_validation::{
+    handoff::{SourceInputs, check_seed},
+    work,
+};
+use regex_automata::meta::Config;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,10 +36,20 @@ pub(in crate::schema_validation) struct Association<'a, C> {
     pub certificate: C,
 }
 
+// Original, conditional input DATA. Native certificate byte/layout values
+// remain native-only; this structure neither prices work nor certifies guests.
+pub(in crate::schema_validation) struct CurrentPrograms<'a> {
+    pub histories: work::SourceHistories,
+    pub certificates: Vec<Association<'a, HalfSearchCertificate>>,
+    pub configurations: Vec<(&'a str, &'a Config)>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     Binding,
     Coverage,
+    SourceHistory(work::HistoryRefusal),
+    HistoryWidth,
     Pattern(String),
     History {
         program: String,
@@ -45,6 +59,40 @@ pub(in crate::schema_validation) enum Refusal {
         program: String,
         reason: HalfSearchError,
     },
+}
+
+pub(in crate::schema_validation) fn current_programs<'a>(
+    inputs: &SourceInputs<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'a>,
+) -> Result<CurrentPrograms<'a>, Refusal> {
+    let histories =
+        work::source_search_histories(inputs, seed, view).map_err(Refusal::SourceHistory)?;
+    let supplied = histories
+        .searches
+        .iter()
+        .map(|row| {
+            Ok(History {
+                identity: &row.identity,
+                pattern: &row.pattern,
+                input_bytes: usize::try_from(row.input_bytes)
+                    .map_err(|_error| Refusal::HistoryWidth)?,
+                calls: Some(usize::try_from(row.calls).map_err(|_error| Refusal::HistoryWidth)?),
+            })
+        })
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    let certificates = bind_current(seed, view, &supplied)?;
+    if certificates.iter().any(|row| {
+        row.certificate.work_dimensions.nfa.states == 0
+            || row.certificate.work_dimensions.map_buckets == 0
+    }) {
+        return Err(Refusal::Coverage);
+    }
+    Ok(CurrentPrograms {
+        histories,
+        certificates,
+        configurations: view.program_configurations().collect(),
+    })
 }
 
 fn associate<'a, C>(
