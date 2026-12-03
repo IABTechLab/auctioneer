@@ -658,6 +658,7 @@ mod tests {
         sources: &descriptor::Sources<'_>,
         release_line: &str,
         lane: super::schema_selection_source::Lane,
+        dependencies: &super::schema_build::ResolvedRegexDependencies,
     ) -> Result<(Value, descriptor::ActualSourceDescriptor, Value), String> {
         let manifest: Value =
             serde_json::from_slice(&seed.manifest_bytes).map_err(|error| error.to_string())?;
@@ -686,6 +687,7 @@ mod tests {
                 .validation_view()
                 .map_err(|error| format!("actual validation view refused: {error:?}"))?,
             &public_census,
+            dependencies,
         )?;
         Ok((graph, recipe, validation_report))
     }
@@ -960,8 +962,13 @@ mod tests {
                 &cohort.manifest,
                 development,
                 |seed| {
-                    let (mut graph, recipe, validation_report) =
-                        application_source_descriptor(seed, &sources, &release_line, lane)?;
+                    let (mut graph, recipe, validation_report) = application_source_descriptor(
+                        seed,
+                        &sources,
+                        &release_line,
+                        lane,
+                        &dependencies,
+                    )?;
                     let descriptor_report = recipe.report();
                     let assignments = actual_validation_assignments(&descriptor_report)?;
                     assert_actual_descriptor_controls(

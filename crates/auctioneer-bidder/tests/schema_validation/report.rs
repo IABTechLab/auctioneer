@@ -7,11 +7,13 @@
 //! No historical reader, component assembler, source loader or build is added.
 
 use super::{handoff, operations, public_names};
+use crate::schema_build::ResolvedRegexDependencies;
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
 use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
 
 type Bodies<'a> = handoff::CheckedBodies<
     'a,
@@ -69,6 +71,10 @@ pub(super) enum Refusal {
     RetiredCandidate,
     NonCanonicalField,
     IncompleteSource,
+    RegistryBinding,
+    SourceWindow,
+    FormatProfile,
+    DependencyProfile(operations::premises::Refusal),
 }
 
 impl ContextRole {
@@ -281,14 +287,31 @@ pub(crate) fn current_report(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
     census: &PublicNameCensus,
+    dependencies: &ResolvedRegexDependencies,
 ) -> Result<Value, String> {
     let describe = || {
         recheck(seed, view, None)?;
         let result = (|| {
+            check_dependency_context(seed, view, dependencies)?;
+            let primitive = handoff::with_current_sources(seed, view, |inputs| {
+                let (_, bytes, _) = inputs
+                    .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
+                    .ok_or(operations::Refusal::PrimitiveSemanticsChanged)?;
+                operations::current_uuid_primitive(bytes)
+            })
+            .map_err(|error| match error {
+                handoff::SourceError::Interpretation(_) => Refusal::FormatProfile,
+                handoff::SourceError::Binding
+                | handoff::SourceError::CompilerBinding
+                | handoff::SourceError::SourceCoverage
+                | handoff::SourceError::SourcePath(_)
+                | handoff::SourceError::SourceRead(_)
+                | handoff::SourceError::SourceChanged(_) => Refusal::SourceWindow,
+            })?;
             let bodies = handoff::checked_bodies(seed, view, |body| {
                 Ok((
                     body.owner.to_owned(),
-                    operations::classify_source_body(body.syntax, &[], &[]),
+                    operations::classify_source_body(body.syntax, slice::from_ref(&primitive), &[]),
                 ))
             })
             .map_err(|_error| Refusal::Binding)?;
@@ -304,6 +327,44 @@ pub(crate) fn current_report(
         result
     };
     describe().map_err(|error| format!("canonical validation report refused: {error:?}"))
+}
+
+// Consume the original retained metadata; this neither resolves packages again
+// nor treats a passing dependency profile as completion of any derivation.
+fn check_dependency_context(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    dependencies: &ResolvedRegexDependencies,
+) -> Result<(), Refusal> {
+    let manifest: Value =
+        serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::RegistryBinding)?;
+    let registry = dependencies
+        .registry(&manifest)
+        .map_err(|_error| Refusal::RegistryBinding)?;
+    operations::premises::validate_dependencies(
+        &registry,
+        dependencies.engine_source(),
+        dependencies.engine_features(),
+    )
+    .map_err(Refusal::DependencyProfile)?;
+    let features = serde_json::to_value(dependencies.engine_features())
+        .map_err(|_error| Refusal::RegistryBinding)?;
+    let compiler = view.compiler();
+    let compiler_identity = json!({
+        "canonical_root":compiler.canonical_root(),
+        "archive_sha256":compiler.archive_sha256,
+        "patches":compiler.patches,
+        "verified_by":"schema_vendor::verify",
+        "verifier_source":"crates/auctioneer-bidder/tests/schema_vendor/mod.rs"
+    });
+    if view.binding().get("regex_features") != Some(&features)
+        || view.binding().get("schema_compiler") != Some(&compiler_identity)
+        || view.binding().get("syntax_source").and_then(Value::as_str)
+            != dependencies.syntax_root().to_str()
+    {
+        return Err(Refusal::RegistryBinding);
+    }
+    Ok(())
 }
 
 // An in-memory output-format check, never deserialization of source authority.
@@ -498,8 +559,8 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, check_current_report,
-        current_report, describe_validation, qualification_refusal,
+        Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, ResolvedRegexDependencies,
+        check_current_report, current_report, describe_validation, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -629,9 +690,10 @@ mod tests {
             &Bodies<'_>,
             &PublicNameCensus,
             &CoverageData,
+            &ResolvedRegexDependencies,
         ),
     ) {
-        with_current_descriptor(|seed, descriptor, _dependencies| {
+        with_current_descriptor(|seed, descriptor, dependencies| {
             let view = descriptor.validation_view().unwrap();
             handoff::check_seed(seed, view).expect("accepted current capture before report setup");
             let bodies = handoff::checked_bodies(seed, view, |body| {
@@ -664,7 +726,7 @@ mod tests {
                 contexts: contexts(),
             };
             assert_child_inventory(view, &coverage);
-            inspect(seed, view, &bodies, &census, &coverage);
+            inspect(seed, view, &bodies, &census, &coverage, dependencies);
             assert_eq!(bodies.recheck(view), Ok(()));
             Ok(())
         })
@@ -805,7 +867,7 @@ mod tests {
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        with_case(|seed, view, bodies, census, coverage| {
+        with_case(|seed, view, bodies, census, coverage, dependencies| {
             assert_eq!(
                 describe_validation(seed, view, bodies, census, coverage)
                     .map(|report| report.document),
@@ -813,7 +875,7 @@ mod tests {
             );
             assert_children_refuse(seed, view, bodies, census, coverage);
             assert_contexts_refuse(seed, view, bodies, census, coverage);
-            let report = current_report(seed, view, census).unwrap();
+            let report = current_report(seed, view, census, dependencies).unwrap();
             assert_eq!(report["binding"], *view.binding());
             assert_eq!(check_current_report(&report), Ok(()));
             // The diagnostic above is not delivery. The real source entrypoint
@@ -1002,7 +1064,7 @@ mod tests {
 
     #[test]
     fn canonical_report_rejects_retired_and_hybrid_fields() {
-        with_case(|_seed, view, _bodies, census, _coverage| {
+        with_case(|_seed, view, _bodies, census, _coverage, _dependencies| {
             let current = expected_document(view, census);
             assert_fieldset(&current);
             assert_eq!(check_current_report(&current), Ok(()));
@@ -1797,7 +1859,7 @@ mod tests {
 
     #[test]
     fn unqualified_source_never_grants_serving_permission() {
-        with_case(|seed, view, bodies, census, coverage| {
+        with_case(|seed, view, bodies, census, coverage, _dependencies| {
             let result = describe_validation(seed, view, bodies, census, coverage);
             assert_eq!(
                 result.as_ref().map(|report| &report.document),

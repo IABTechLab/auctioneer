@@ -149,9 +149,10 @@ pub(in crate::schema_validation) enum Refusal {
 // values constrain its retained DATA, not downloaded-source or call authority.
 pub(in crate::schema_validation) fn validate_dependencies(
     registry: &RegistryProjection,
-    _engine: &VerifiedSource,
-    _engine_features: &[String],
+    engine: &VerifiedSource,
+    engine_features: &[String],
 ) -> Result<Qualification, Refusal> {
+    validate_engine(engine, engine_features)?;
     let reviewed = [
         (
             "serde_json",
@@ -207,6 +208,47 @@ pub(in crate::schema_validation) fn validate_dependencies(
         }
     }
     Ok(Qualification::Unqualified)
+}
+
+fn validate_engine(engine: &VerifiedSource, features: &[String]) -> Result<(), Refusal> {
+    if engine.archive_sha256 != "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158" {
+        return Err(Refusal::Identity);
+    }
+    if engine.patch_sha256 != "5d853f05430eda9b9e80fb1f359cddce730dcf86a61be32efa2605a46702e020" {
+        return Err(Refusal::Patch);
+    }
+    let reviewed = BTreeSet::from([
+        "alloc",
+        "dfa-onepass",
+        "dfa-search",
+        "hybrid",
+        "meta",
+        "nfa",
+        "nfa-backtrack",
+        "nfa-pikevm",
+        "nfa-thompson",
+        "perf",
+        "perf-inline",
+        "perf-literal",
+        "perf-literal-multisubstring",
+        "perf-literal-substring",
+        "std",
+        "syntax",
+        "unicode",
+        "unicode-age",
+        "unicode-bool",
+        "unicode-case",
+        "unicode-gencat",
+        "unicode-perl",
+        "unicode-script",
+        "unicode-segment",
+        "unicode-word-boundary",
+    ]);
+    let actual = features.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    if actual.len() != features.len() || actual != reviewed {
+        return Err(Refusal::Features);
+    }
+    Ok(())
 }
 
 pub(in crate::schema_validation) fn validate(
@@ -308,7 +350,7 @@ pub(in crate::schema_validation) mod tests {
         Binding, Caps, Dependencies, Dependency, MatchKind, Premise, PremiseData, Qualification,
         Refusal, RequiredConstants, SearchApi, SearchProfile, validate,
     };
-    use crate::schema_build::{RegistryPackage, RegistryProjection};
+    use crate::schema_build::{RegistryPackage, RegistryProjection, schema_regex_vendor};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
@@ -323,7 +365,7 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn engine_features_fixture() -> Vec<String> {
-        crate::schema_build::schema_regex_vendor::FEATURES
+        schema_regex_vendor::FEATURES
             .into_iter()
             .map(str::to_owned)
             .collect()

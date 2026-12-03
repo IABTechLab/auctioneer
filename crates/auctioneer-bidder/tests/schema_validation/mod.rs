@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn current_body_shapes_have_declared_operation_obligations() {
         let (document, projection_rows, bundle_rows, expected_bundles) =
-            with_current_descriptor(|seed, descriptor, _dependencies| {
+            with_current_descriptor(|seed, descriptor, dependencies| {
                 let view = descriptor.validation_view().unwrap();
                 let heap_results = inspect_program_heaps(view);
                 let result = handoff::checked_bodies(seed, view, |body| {
@@ -570,7 +570,7 @@ mod tests {
                     Lane::Secure
                 };
                 let census = public_names::discover(Path::new(env!("CARGO_MANIFEST_DIR")), lane)?;
-                let report = super::current_report(seed, view, &census)?;
+                let report = super::current_report(seed, view, &census, dependencies)?;
                 assert_eq!(super::report::check_current_report(&report), Ok(()));
                 for field in [
                     "resource_qualification",

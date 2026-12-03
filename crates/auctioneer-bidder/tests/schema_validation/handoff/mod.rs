@@ -1,7 +1,7 @@
 //! Exact child and caller-context correspondence, not numeric proof authority.
 
 mod source;
-pub(super) use source::SourceInputs;
+pub(super) use source::{SourceError, SourceInputs, with_current_sources};
 
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::{

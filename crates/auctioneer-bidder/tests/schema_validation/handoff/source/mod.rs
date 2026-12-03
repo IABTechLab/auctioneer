@@ -17,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SourceUnit {
+pub(in crate::schema_validation) enum SourceUnit {
     Context(SourceRole),
     Caller(CallerSourceUnit),
 }
@@ -161,7 +161,7 @@ trait SourceReads {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-enum SourceError<E> {
+pub(in crate::schema_validation) enum SourceError<E> {
     Binding,
     CompilerBinding,
     SourceCoverage,
@@ -290,7 +290,7 @@ fn checked_sources<'a, E>(
 }
 
 // The facade only supplies real I/O to the same kernel as the private data seam.
-fn with_current_sources<T, E>(
+pub(in crate::schema_validation) fn with_current_sources<T, E>(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
     interpret: impl FnOnce(&SourceInputs<'_>) -> Result<T, E>,
@@ -384,10 +384,11 @@ mod tests {
     use crate::schema_residency::{
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
-    use crate::schema_selected_half_search::HalfDirection;
+    use crate::schema_selected_half_search::{HalfDirection, HalfSearchCertificate};
     use crate::schema_validation::handoff;
     use crate::schema_validation::operations::premises::{self, programs};
     use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
+    use auctioneer_bidder::schema::SchemaInputLimits;
     use serde_json::Value;
     use sha2::{Digest as _, Sha256};
     use std::collections::{BTreeMap, BTreeSet};
@@ -864,9 +865,18 @@ mod tests {
     }
 
     struct ProgramProjection {
-        certificates: Vec<(String, String, HalfDirection)>,
+        certificates: Vec<(String, String, HalfSearchCertificate)>,
+        configurations: Vec<ProgramConfiguration>,
         histories: work::SourceHistories,
         expected_declarations: BTreeSet<(String, String)>,
+    }
+
+    struct ProgramConfiguration {
+        identity: String,
+        match_kind: regex_automata::MatchKind,
+        nfa_bytes: Option<usize>,
+        hybrid_bytes: usize,
+        pool: usize,
     }
 
     fn certificate_projection(
@@ -901,7 +911,7 @@ mod tests {
                         Ok((
                             row.identity.to_owned(),
                             row.pattern.to_owned(),
-                            row.certificate.direction,
+                            row.certificate,
                         ))
                     })
                     .collect::<Result<Vec<_>, String>>()
@@ -909,6 +919,16 @@ mod tests {
             .and_then(|result| result)
             .map(|certificates| ProgramProjection {
                 certificates,
+                configurations: view
+                    .program_configurations()
+                    .map(|(identity, config)| ProgramConfiguration {
+                        identity: identity.to_owned(),
+                        match_kind: config.get_match_kind(),
+                        nfa_bytes: config.get_nfa_size_limit(),
+                        hybrid_bytes: config.get_hybrid_cache_capacity(),
+                        pool: config.get_pool_capacity(),
+                    })
+                    .collect(),
                 histories: bounded,
                 expected_declarations: view.graph()["declarations"]
                     .as_array()
@@ -1067,9 +1087,33 @@ mod tests {
     ) {
         let ProgramProjection {
             certificates: rows,
+            configurations,
             histories,
             expected_declarations,
         } = attached;
+        assert_eq!(
+            histories.input_limits,
+            SchemaInputLimits {
+                serialized_bytes: 0x0001_0000,
+                nodes: 4_096,
+                depth: 32,
+            }
+        );
+        assert_eq!(configurations.len(), expected_programs.len());
+        assert_eq!(
+            configurations
+                .iter()
+                .map(|row| row.identity.as_str())
+                .collect::<BTreeSet<_>>(),
+            expected_programs.keys().map(String::as_str).collect()
+        );
+        for config in configurations {
+            assert_eq!(config.match_kind, regex_automata::MatchKind::LeftmostFirst);
+            assert_eq!(
+                (config.nfa_bytes, config.hybrid_bytes, config.pool),
+                (Some(65_536), 65_536, 1)
+            );
+        }
         assert_profiles(&histories);
         assert_search_histories(&histories, &expected_declarations);
         assert_eq!(rows.len(), 5, "independent current-program cross-check");
@@ -1081,13 +1125,15 @@ mod tests {
         );
         assert_eq!(
             rows.iter()
-                .filter(|(_, _, direction)| *direction == HalfDirection::CoreForward)
+                .filter(|(_, _, certificate)| certificate.direction == HalfDirection::CoreForward)
                 .count(),
             4
         );
         assert_eq!(
             rows.iter()
-                .filter(|(_, _, direction)| *direction == HalfDirection::ReverseAnchored)
+                .filter(
+                    |(_, _, certificate)| certificate.direction == HalfDirection::ReverseAnchored
+                )
                 .count(),
             1
         );

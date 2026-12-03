@@ -1508,7 +1508,7 @@ fn cache_field(program: &str) -> Result<String, Refusal> {
     Ok(field)
 }
 
-fn check_primitives(primitives: &[PrimitiveSource]) -> Result<(), Refusal> {
+pub(super) fn check_primitives(primitives: &[PrimitiveSource]) -> Result<(), Refusal> {
     let mut seen = BTreeSet::new();
     for source in primitives {
         if !seen.insert(source.primitive) {

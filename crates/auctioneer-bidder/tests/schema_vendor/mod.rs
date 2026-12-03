@@ -13,6 +13,20 @@ const ARCHIVE_PATH: &str = "vendor/jsonschema-macros-core-0.62.0.crate";
 const VENDOR_PATH: &str = "vendor/jsonschema-macros-core";
 const ARCHIVE_PREFIX: &str = "jsonschema-macros-core-0.62.0/";
 const ARCHIVE_SHA256: &str = "e869997df6b45ae196cfa9261861bd21f0b6cc786fc12e8e041e2f0ccf8690f7";
+const ACTIVE_PATCHES: [(&str, &str); 3] = [
+    (
+        "jsonschema-macros-core-0.62.0-type-check.patch",
+        "66ff2840a027d5a1b311ff68b66eeb0fd7a9220febb0e58a62109b54257632c5",
+    ),
+    (
+        "jsonschema-macros-core-0.62.0-regex-initialization.patch",
+        "781eed59d8ccabdbd0f848ba34f3a434899cc0508080927294878cae056cd4d6",
+    ),
+    (
+        "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch",
+        "3a2176665de3cb2a51d4992e71de5b3181c819586e17cc7de637647737589992",
+    ),
+];
 const PATCHED_FILES: [(&str, &str); 9] = [
     (
         "Cargo.toml",
@@ -59,6 +73,21 @@ const LICENSE_SHA256: &str = "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_MEMBER_BYTES: u64 = 512 * 1024;
 const MAX_MEMBERS: usize = 512;
+
+/// Identity of the verified compiler archive, active patches and extracted tree.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedSource {
+    canonical_root: PathBuf,
+    pub archive_sha256: String,
+    pub patches: BTreeMap<String, String>,
+}
+
+impl VerifiedSource {
+    /// Canonical root of the verified extracted compiler tree.
+    pub fn canonical_root(&self) -> &Path {
+        &self.canonical_root
+    }
+}
 
 fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -139,12 +168,25 @@ fn published_files(raw: &[u8]) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
     Ok(files)
 }
 
-pub fn verify(root: &Path) -> Result<PathBuf, String> {
+pub fn verify(root: &Path) -> Result<VerifiedSource, String> {
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
     directory(&canonical_root.join("vendor"))?;
     let raw = read_file(&canonical_root.join(ARCHIVE_PATH), MAX_BYTES)?;
-    if sha256(&raw) != ARCHIVE_SHA256 {
+    let archive_sha256 = sha256(&raw);
+    if archive_sha256 != ARCHIVE_SHA256 {
         return Err("archive SHA-256 differs from approved crates.io archive".into());
+    }
+    let patch_root = canonical_root.join("vendor/patches");
+    directory(&patch_root)?;
+    let mut patches = BTreeMap::new();
+    for (name, expected_sha256) in ACTIVE_PATCHES {
+        let actual_sha256 = sha256(&read_file(&patch_root.join(name), MAX_MEMBER_BYTES)?);
+        if actual_sha256 != expected_sha256 {
+            return Err(format!(
+                "compiler patch SHA-256 differs from approved patch: {name}"
+            ));
+        }
+        patches.insert(name.to_owned(), actual_sha256);
     }
     // Every published member must remain present; only individually pinned bytes may differ.
     let mut expected = published_files(&raw)?;
@@ -231,7 +273,11 @@ pub fn verify(root: &Path) -> Result<PathBuf, String> {
     if !license_seen {
         return Err("missing LICENSE".into());
     }
-    vendor.canonicalize().map_err(|error| error.to_string())
+    Ok(VerifiedSource {
+        canonical_root: vendor.canonicalize().map_err(|error| error.to_string())?,
+        archive_sha256,
+        patches,
+    })
 }
 
 #[cfg(test)]
@@ -240,6 +286,7 @@ mod tests {
         ADDED_FILES, ARCHIVE_PATH, MAX_MEMBER_BYTES, PATCHED_FILES, VENDOR_PATH, published_files,
         read_file, sha256, verify,
     };
+    use std::collections::BTreeMap;
     use std::fs;
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
@@ -278,18 +325,50 @@ mod tests {
             fs::write(temporary.path().join(relative), approved).unwrap();
         }
         assert_eq!(
-            verify(temporary.path()).unwrap(),
-            temporary.path().join(VENDOR_PATH).canonicalize().unwrap()
+            verify(temporary.path()).unwrap().canonical_root(),
+            temporary
+                .path()
+                .join(VENDOR_PATH)
+                .canonicalize()
+                .unwrap()
+                .as_path()
         );
         temporary
     }
 
     #[test]
-    fn approved_fixture_returns_only_the_canonical_vendor_path() {
+    fn approved_fixture_returns_the_canonical_vendor_path_and_reviewed_identities() {
         let temporary = fixture();
+        let source = verify(&temporary.path().join("vendor/..")).unwrap();
         assert_eq!(
-            verify(&temporary.path().join("vendor/..")).unwrap(),
-            temporary.path().join(VENDOR_PATH).canonicalize().unwrap()
+            source.canonical_root(),
+            temporary
+                .path()
+                .join(VENDOR_PATH)
+                .canonicalize()
+                .unwrap()
+                .as_path()
+        );
+        assert_eq!(
+            source.archive_sha256,
+            "e869997df6b45ae196cfa9261861bd21f0b6cc786fc12e8e041e2f0ccf8690f7"
+        );
+        assert_eq!(
+            source.patches,
+            BTreeMap::from([
+                (
+                    "jsonschema-macros-core-0.62.0-type-check.patch".to_owned(),
+                    "66ff2840a027d5a1b311ff68b66eeb0fd7a9220febb0e58a62109b54257632c5".to_owned(),
+                ),
+                (
+                    "jsonschema-macros-core-0.62.0-regex-initialization.patch".to_owned(),
+                    "781eed59d8ccabdbd0f848ba34f3a434899cc0508080927294878cae056cd4d6".to_owned(),
+                ),
+                (
+                    "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch".to_owned(),
+                    "3a2176665de3cb2a51d4992e71de5b3181c819586e17cc7de637647737589992".to_owned(),
+                ),
+            ])
         );
     }
 

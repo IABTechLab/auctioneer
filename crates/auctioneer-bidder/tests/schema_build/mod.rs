@@ -348,7 +348,13 @@ pub fn manifest(root_manifest: &Value) -> Result<String, String> {
     let mut compiler = toml::Table::new();
     compiler.insert(
         "path".into(),
-        Value::String(vendor.to_str().ok_or("non UTF-8 compiler path")?.into()),
+        Value::String(
+            vendor
+                .canonical_root()
+                .to_str()
+                .ok_or("non UTF-8 compiler path")?
+                .into(),
+        ),
     );
     let mut patches = toml::Table::new();
     patches.insert("jsonschema-macros-core".into(), Value::Table(compiler));
@@ -1154,7 +1160,10 @@ fn verify_probe_workspace(directory: &Path) -> Result<(), String> {
         cargo(directory).args(["metadata", "--offline", "--format-version", "1"]),
         Duration::from_secs(60),
     )?;
-    verify_compiler_metadata(&metadata.stdout, &schema_vendor::verify(&root())?)?;
+    verify_compiler_metadata(
+        &metadata.stdout,
+        schema_vendor::verify(&root())?.canonical_root(),
+    )?;
     let engine = schema_regex_vendor::verify(&root()).map_err(|error| error.to_string())?;
     schema_regex_vendor::verify_metadata(&metadata.stdout, &engine.canonical_root)?;
     let lock =
@@ -1868,8 +1877,11 @@ mod tests {
                 .unwrap(),
             super::schema_regex_vendor::FEATURES
         );
-        super::verify_compiler_metadata(&metadata.stdout, &schema_vendor::verify(&root).unwrap())
-            .unwrap();
+        super::verify_compiler_metadata(
+            &metadata.stdout,
+            schema_vendor::verify(&root).unwrap().canonical_root(),
+        )
+        .unwrap();
     }
 
     #[test]

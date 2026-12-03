@@ -36,7 +36,9 @@
 //! not assign zero CPU cost or establish an instruction/latency bound.
 
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
 
 mod lower;
 pub(super) mod model;
@@ -246,6 +248,52 @@ pub(super) fn classify_source_body(
     let index = resolve::Index::collect(syntax)?;
     let recipe = lower::recognize(&index, primitives, services)?;
     recipe.project()
+}
+
+// Own-source semantic DATA only. The enclosing capture/window still proves
+// which file and module these bytes belong to; this grants no dependency cost.
+pub(in crate::schema_validation) fn current_uuid_primitive(
+    bytes: &[u8],
+) -> Result<PrimitiveSource, Refusal> {
+    let file = source_syntax::parse_file(bytes).map_err(|()| Refusal::UnsupportedSource)?;
+    let mut modules = file.items.iter().filter_map(|item| match item {
+        syn::Item::Mod(module) if module.ident == "formats" => Some(module),
+        _ => None,
+    });
+    let module = modules.next().ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    if modules.next().is_some() {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    let (_, items) = module
+        .content
+        .as_ref()
+        .ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    let mut functions = items.iter().filter_map(|item| match item {
+        syn::Item::Fn(function) if function.sig.ident == "uuid" => Some(function),
+        _ => None,
+    });
+    let function = functions.next().ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    if functions.next().is_some()
+        || !function.attrs.is_empty()
+        || !matches!(&function.vis, syn::Visibility::Restricted(scope)
+            if scope.in_token.is_none() && scope.path.is_ident("super"))
+    {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    // Visibility is established above; the existing semantic recognizer owns
+    // the unchanged function signature/body, independent of its publication.
+    let mut body = function.clone();
+    body.vis = syn::Visibility::Inherited;
+    let source_sha256 = hex::encode(Sha256::digest(source_syntax::tokens(&body).as_bytes()));
+    let source = PrimitiveSource {
+        primitive: Primitive::UuidFormat,
+        callee: "crate::schema::staging::formats::uuid",
+        receiver: "str",
+        body,
+        source_sha256,
+    };
+    lower::check_primitives(slice::from_ref(&source))?;
+    Ok(source)
 }
 
 #[cfg(test)]
@@ -841,6 +889,72 @@ mod tests {
         assert_eq!(booleans, BTreeSet::from([false, true]));
     }
 
+    fn assert_current_uuid_source(original: &syn::ItemFn) {
+        let mut published = original.clone();
+        published.vis = syn::parse_quote!(pub(super));
+        let source: syn::File = syn::parse_quote! {
+            mod formats { #published }
+        };
+        let read = |source: &syn::File| {
+            super::current_uuid_primitive(source.to_token_stream().to_string().as_bytes())
+                .map(|profile| profile.source_sha256)
+        };
+        assert_eq!(read(&source), Ok(fingerprint(original)));
+        let mut checked = 0_usize;
+        for mutation in [
+            "module",
+            "duplicate-module",
+            "function",
+            "duplicate-function",
+            "visibility",
+            "cfg",
+            "body",
+        ] {
+            let mut changed = source.clone();
+            mutate_uuid_source(&mut changed, mutation);
+            assert_ne!(
+                changed.to_token_stream().to_string(),
+                source.to_token_stream().to_string()
+            );
+            assert_eq!(
+                read(&changed),
+                Err(Refusal::PrimitiveSemanticsChanged),
+                "{mutation}"
+            );
+            checked = checked.checked_add(1).unwrap();
+        }
+        assert_eq!(checked, 7);
+    }
+
+    fn mutate_uuid_source(source: &mut syn::File, mutation: &str) {
+        if mutation == "duplicate-module" {
+            source.items.push(source.items[0].clone());
+            return;
+        }
+        let syn::Item::Mod(module) = source.items.first_mut().unwrap() else {
+            panic!("owning formats fixture module");
+        };
+        if mutation == "module" {
+            module.ident = syn::parse_quote!(other_formats);
+            return;
+        }
+        let (_, items) = module.content.as_mut().unwrap();
+        if mutation == "duplicate-function" {
+            items.push(items[0].clone());
+            return;
+        }
+        let syn::Item::Fn(function) = items.first_mut().unwrap() else {
+            panic!("owning UUID fixture function");
+        };
+        match mutation {
+            "function" => function.sig.ident = syn::parse_quote!(other_uuid),
+            "visibility" => function.vis = syn::parse_quote!(pub(crate)),
+            "cfg" => function.attrs.push(syn::parse_quote!(#[cfg(any())])),
+            "body" => function.block = syn::parse_quote!({ true }),
+            _ => panic!("undeclared source control"),
+        }
+    }
+
     #[test]
     fn changed_primitive_semantics_is_not_approved_by_rehashing() {
         let syntax: syn::File = syn::parse_quote! {
@@ -853,6 +967,7 @@ mod tests {
                 uuid_simd::parse_hyphenated(value.as_bytes(), decoded.as_out()).is_ok()
             }
         };
+        assert_current_uuid_source(&original);
         let mut primitive = PrimitiveSource {
             primitive: Primitive::UuidFormat,
             callee: "crate::schema::staging::formats::uuid",

@@ -98,6 +98,9 @@ impl SourceRecipe {
     pub(crate) fn pattern(&self) -> &str {
         &self.pattern
     }
+    pub(super) fn config(&self) -> &Config {
+        &self.config
+    }
     pub(crate) fn required_facts(&self) -> &BTreeSet<String> {
         &self.required_facts
     }

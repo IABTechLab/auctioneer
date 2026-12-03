@@ -14,6 +14,7 @@ use crate::schema_validation::{
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct SearchHistory {
@@ -40,6 +41,7 @@ pub(in crate::schema_validation) struct DeclarationHistory {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct SourceHistories {
+    pub input_limits: SchemaInputLimits,
     pub searches: Vec<SearchHistory>,
     pub declarations: Vec<DeclarationHistory>,
     pub profiles: Vec<DeclarationProfiles>,
@@ -59,6 +61,7 @@ pub(in crate::schema_validation) enum Refusal {
     Manifest,
     ContextBinding,
     ContextLimits,
+    FormatPrimitive,
     Dispatch,
     BodyOperations,
     SearchBounds,
@@ -199,12 +202,15 @@ pub(in crate::schema_validation) fn source_search_histories(
         let context = caller::consumed_context_sources(inputs, &manifest, view.binding())
             .map_err(|_error| Refusal::ContextBinding)?;
         let schedule = fresh_schedule(&context)?;
+        let primitive = operations::current_uuid_primitive(context.formats)
+            .map_err(|_error| Refusal::FormatPrimitive)?;
         let bodies = handoff::checked_bodies(seed, view, |body| {
             // Keep semantic failures provisional so CheckedBodies still runs
             // its complete closing checks before any result is consumed.
             Ok((|| {
-                let classified = operations::classify_source_body(body.syntax, &[], &[])
-                    .map_err(|_error| Refusal::BodyOperations)?;
+                let classified =
+                    operations::classify_source_body(body.syntax, slice::from_ref(&primitive), &[])
+                        .map_err(|_error| Refusal::BodyOperations)?;
                 let bounds = partition::coupled_search_bounds(
                     classified.recipe(),
                     view.graph(),
@@ -269,6 +275,7 @@ pub(in crate::schema_validation) fn source_search_histories(
             .recheck(view)
             .map_err(|_error| Refusal::ClosingBodyWindow)?;
         Ok(SourceHistories {
+            input_limits: schedule.limits,
             searches: ordered,
             declarations,
             profiles,
