@@ -288,6 +288,26 @@ fn native_recipe() -> syn::File {
         };
         use super::{SchemaWorkBudget, SchemaWorkLimits};
         use serde_json::Value;
+        #[must_use]
+        pub fn native_schema_required(name: &str) -> bool {
+            #[cfg(not(target_arch = "wasm32"))]
+            { super::staging::native_required(name) }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: &str = name;
+                false
+            }
+        }
+        #[must_use]
+        pub fn native_schema_available(name: &str) -> bool {
+            #[cfg(not(target_arch = "wasm32"))]
+            { super::staging::native_owner(name).is_some() }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: &str = name;
+                false
+            }
+        }
         pub fn validate_native_parameters<F>(
             name: &str,
             value: &Value,
