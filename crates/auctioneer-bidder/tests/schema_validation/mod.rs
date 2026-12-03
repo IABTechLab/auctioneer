@@ -16,6 +16,7 @@ pub(crate) use report::current_report;
 
 #[cfg(test)]
 mod tests {
+    use super::operations::model::{Recipe, Site};
     use super::{handoff, operations, storage, work::partition};
     use crate::schema_bundle_heap::CacheBundleHeap;
     use crate::schema_heap_layout::HeapLayout;
@@ -38,7 +39,23 @@ mod tests {
         factory: Option<Result<partition::CoupledFactoryBounds, partition::CoupledRefusal>>,
         input: Option<Result<partition::CoupledFactoryBounds, partition::CoupledRefusal>>,
         searches: Option<Result<partition::CoupledSearchBounds, partition::CoupledRefusal>>,
-        bundle: Option<Result<CacheBundleHeap, String>>,
+        bundle: Option<Result<BundleInspection, String>>,
+    }
+
+    // Owned observations only; no Recipe, lifecycle borrow or source authority escapes.
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct PhaseObservation {
+        field: String,
+        program: String,
+        initializer: Site,
+        none_at: Site,
+        unwind_region: Site,
+        bytes: [usize; 3],
+    }
+
+    struct BundleInspection {
+        bundle: CacheBundleHeap,
+        phases: Vec<PhaseObservation>,
     }
 
     struct ProgramHeapAnalysis {
@@ -50,6 +67,7 @@ mod tests {
     struct BundleAnalysis {
         owner: String,
         result: Result<[usize; 4], String>,
+        phases: Result<Vec<PhaseObservation>, String>,
     }
 
     // Component integration only: existing independent literal cases own the
@@ -206,7 +224,14 @@ mod tests {
         });
         let bundle = schedule.as_ref().and_then(|scheduled| {
             let owner_schedule = scheduled.as_ref().ok()?;
-            Some(inspect_bundle(body, view, owner_schedule, heaps))
+            let classified = operations.as_ref().ok()?;
+            Some(inspect_bundle(
+                body,
+                view,
+                classified.recipe(),
+                owner_schedule,
+                heaps,
+            ))
         });
         BodyAnalysis {
             owner: body.owner.to_owned(),
@@ -225,9 +250,10 @@ mod tests {
     fn inspect_bundle(
         body: &DeclarationBody<'_>,
         view: ValidationView<'_>,
+        recipe: &Recipe,
         schedule: &storage::OwnerSchedule,
         heaps: &[ProgramHeapAnalysis],
-    ) -> Result<CacheBundleHeap, String> {
+    ) -> Result<BundleInspection, String> {
         use operations::Primitive;
         use regex_automata::meta::Cache;
 
@@ -276,9 +302,39 @@ mod tests {
             .len()
             .checked_mul(size_of::<Cache>())
             .ok_or("wrapper inline overflow")?;
-        schedule
-            .component_bundle(&costs, inline, hostname)
-            .map_err(|error| format!("{error:?}"))
+        let phases = schedule
+            .cache_component_phases(recipe, &costs, inline, hostname)
+            .map_err(|error| format!("{error:?}"))?;
+        let source_order = schedule.initializers().collect::<Vec<_>>();
+        let observations = phases
+            .initializers
+            .iter()
+            .map(|phase| {
+                let mut matching = source_order
+                    .iter()
+                    .filter(|(_, _, site, _)| *site == phase.initializer);
+                let (field, program, _, _) = *matching.next().ok_or("unknown phase initializer")?;
+                if matching.next().is_some() {
+                    return Err("duplicate source initializer".to_owned());
+                }
+                Ok(PhaseObservation {
+                    field: field.to_owned(),
+                    program: program.to_owned(),
+                    initializer: phase.initializer.clone(),
+                    none_at: phase.cleanup.on_none().0.clone(),
+                    unwind_region: phase.cleanup.on_unwind_in_region().0.clone(),
+                    bytes: [
+                        phase.completed_bytes,
+                        phase.constructor_bytes,
+                        phase.peak_bytes,
+                    ],
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(BundleInspection {
+            bundle: phases.bundle,
+            phases: observations,
+        })
     }
 
     fn program_peak(heaps: &[ProgramHeapAnalysis], identity: &str) -> Result<usize, String> {
@@ -359,6 +415,83 @@ mod tests {
             }
         }
         Ok(bundles)
+    }
+
+    // Independent expected rows use descriptor IDs and existing heap/schedule DATA,
+    // never the phase API, its supplied cost rows or its observed prefix arithmetic.
+    fn expected_cache_phases(
+        analyses: &[BodyAnalysis],
+        view: ValidationView<'_>,
+        heaps: &[ProgramHeapAnalysis],
+    ) -> Result<BTreeMap<String, Vec<PhaseObservation>>, String> {
+        let mut by_identity = BTreeMap::new();
+        for row in heaps {
+            let heap = row.heap.as_ref().map_err(|error| format!("{error:?}"))?;
+            if by_identity
+                .insert(row.identity.as_str(), heap.peak)
+                .is_some()
+            {
+                return Err("duplicate expected phase program".into());
+            }
+        }
+        let declarations = view.graph()["declarations"]
+            .as_array()
+            .ok_or("declarations")?;
+        let mut expected = BTreeMap::new();
+        for analysis in analyses {
+            let scheduled = analysis.schedule.as_ref().ok_or("missing phase schedule")?;
+            let schedule = scheduled.as_ref().map_err(Clone::clone)?;
+            let mut matching = declarations.iter().filter(|row| {
+                row["owner"].as_str() == Some(analysis.owner.as_str())
+                    && row["marker"].as_str() == Some(analysis.marker.as_str())
+            });
+            let declaration = matching.next().ok_or("missing phase declaration")?;
+            if matching.next().is_some() {
+                return Err("duplicate phase declaration".into());
+            }
+            let mut programs = BTreeMap::new();
+            for program in declaration["programs"].as_array().ok_or("programs")? {
+                let symbol = program["symbol"].as_str().ok_or("program symbol")?;
+                let identity = program["identity"].as_str().ok_or("program identity")?;
+                if programs.insert(symbol, identity).is_some() {
+                    return Err("duplicate expected phase symbol".into());
+                }
+            }
+            let mut rows = Vec::new();
+            let mut completed = 0_usize;
+            let mut failures = schedule.failed_initializers();
+            for (field, program, site, _) in schedule.initializers() {
+                let (region, none_at, _) = failures.next().ok_or("missing phase failure site")?;
+                if region != site {
+                    return Err("phase failure order".into());
+                }
+                let symbol = program.rsplit_once("::").ok_or("phase program name")?.1;
+                let identity = programs.remove(symbol).ok_or("undeclared phase program")?;
+                let constructor = *by_identity.get(identity).ok_or("missing phase heap")?;
+                let peak = completed
+                    .checked_add(constructor)
+                    .ok_or("phase prefix overflow")?;
+                rows.push(PhaseObservation {
+                    field: field.to_owned(),
+                    program: program.to_owned(),
+                    initializer: site.clone(),
+                    none_at: none_at.clone(),
+                    unwind_region: region.clone(),
+                    bytes: [completed, constructor, peak],
+                });
+                completed = peak;
+            }
+            if !programs.is_empty() || failures.next().is_some() {
+                return Err("incomplete expected phase population".into());
+            }
+            if expected.insert(analysis.owner.clone(), rows).is_some() {
+                return Err("duplicate expected phase owner".into());
+            }
+        }
+        if expected.len() != declarations.len() {
+            return Err("incomplete expected phase owners".into());
+        }
+        Ok(expected)
     }
 
     fn assert_body_setup(analyses: &[BodyAnalysis], view: ValidationView<'_>) {
@@ -517,7 +650,7 @@ mod tests {
 
     #[test]
     fn current_body_shapes_have_declared_operation_obligations() {
-        let (document, projection_rows, bundle_rows, expected_bundles) =
+        let (document, projection_rows, bundle_rows, expected_bundles, expected_phases) =
             with_current_descriptor(|seed, descriptor, dependencies| {
                 let view = descriptor.validation_view().unwrap();
                 let heap_results = inspect_program_heaps(view);
@@ -548,7 +681,8 @@ mod tests {
                             owner: row.owner.clone(),
                             result: bundle
                                 .as_ref()
-                                .map(|heap| {
+                                .map(|inspection| {
+                                    let heap = &inspection.bundle;
                                     [
                                         heap.pattern_bytes,
                                         heap.inline_bytes,
@@ -557,9 +691,15 @@ mod tests {
                                     ]
                                 })
                                 .map_err(Clone::clone),
+                            phases: bundle
+                                .as_ref()
+                                .map(|inspection| inspection.phases.clone())
+                                .map_err(Clone::clone),
                         }
                     })
                     .collect::<Vec<_>>();
+                let expected_phases =
+                    expected_cache_phases(bodies.analyses(), view, &heap_results.0);
                 let expected_bundles = expected_cache_bundles(view, &heap_results.0);
                 assert_eq!(view.recheck(), Ok(()));
                 // Keep whole-feature completion last so an unfinished derivation
@@ -579,11 +719,18 @@ mod tests {
                 ] {
                     assert_eq!(report[field], false);
                 }
-                Ok((report, heap_results, bundle_results, expected_bundles))
+                Ok((
+                    report,
+                    heap_results,
+                    bundle_results,
+                    expected_bundles,
+                    expected_phases,
+                ))
             })
             .unwrap();
         // New result assertions follow both inner and outer capture checks.
         assert_program_heaps(projection_rows);
+        assert_actual_phases(&bundle_rows, &expected_phases.unwrap());
         assert_actual_bundles(bundle_rows, &expected_bundles.unwrap());
         assert_eq!(document["status"], "CommonSourceComplete");
     }
@@ -604,7 +751,7 @@ mod tests {
         let mut no_patterns = false;
         let mut with_patterns = false;
         let mut with_callback = false;
-        for BundleAnalysis { owner, result } in bundle_rows {
+        for BundleAnalysis { owner, result, .. } in bundle_rows {
             assert!(
                 result.is_ok(),
                 "source-scheduled component bundle {owner}: {result:?}"
@@ -623,6 +770,43 @@ mod tests {
         assert!(
             no_patterns && with_patterns && with_callback,
             "nondegenerate actual source population"
+        );
+    }
+
+    fn assert_actual_phases(
+        rows: &[BundleAnalysis],
+        expected: &BTreeMap<String, Vec<PhaseObservation>>,
+    ) {
+        assert!(!rows.is_empty());
+        assert_eq!(rows.len(), expected.len());
+        let mut owners = BTreeSet::new();
+        let mut with_fields = false;
+        let mut without_fields = false;
+        for row in rows {
+            assert!(owners.insert(row.owner.as_str()), "duplicate phase owner");
+            assert!(
+                row.phases.is_ok(),
+                "source-bound component phases {}: {:?}",
+                row.owner,
+                row.phases
+            );
+            let phases = row.phases.as_ref().unwrap();
+            assert_eq!(
+                phases,
+                expected.get(&row.owner).unwrap(),
+                "actual initializer coverage/order, identities and component prefixes: {}",
+                row.owner
+            );
+            with_fields |= !phases.is_empty();
+            without_fields |= phases.is_empty();
+        }
+        assert_eq!(
+            owners,
+            expected.keys().map(String::as_str).collect::<BTreeSet<_>>()
+        );
+        assert!(
+            with_fields && without_fields,
+            "nondegenerate actual phase population"
         );
     }
 

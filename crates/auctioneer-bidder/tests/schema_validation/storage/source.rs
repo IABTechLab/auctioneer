@@ -134,6 +134,28 @@ impl<'a> GeneratedFieldLifecycle<'a> {
     }
 }
 
+// Cache-component evidence only, conditional on the supplied component envelopes.
+// Helpers/Option::map, callback cleanup, entropy and external release stay missing.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct InitializerComponentPhase<'a> {
+    pub(in crate::schema_validation) initializer: &'a Site,
+    pub(in crate::schema_validation) cleanup: PrefixCleanup<'a>,
+    // Only completed siblings are owned on the current initializer's None path.
+    pub(in crate::schema_validation) completed_bytes: usize,
+    // The current program's full-lifecycle envelope conservatively funds construction.
+    pub(in crate::schema_validation) constructor_bytes: usize,
+    // Completed siblings plus the current constructor; no wrapper/hostname here.
+    pub(in crate::schema_validation) peak_bytes: usize,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CacheComponentPhases<'a> {
+    pub(in crate::schema_validation) lifecycle: GeneratedFieldLifecycle<'a>,
+    pub(in crate::schema_validation) initializers: Vec<InitializerComponentPhase<'a>>,
+    // Existing full wrapper/hostname overlap envelope, not callback lifetime proof.
+    pub(in crate::schema_validation) bundle: CacheBundleHeap,
+}
+
 impl OwnerSchedule {
     pub(in crate::schema_validation) fn generated_field_lifecycle<'a>(
         &'a self,
@@ -199,6 +221,20 @@ impl OwnerSchedule {
             initializers,
             wrapper_drop: SerialFieldDrops(&self.initializers),
         })
+    }
+
+    // Tests-first refusal: check the original roots/lifecycle and component
+    // inputs, but do not issue phase evidence until the derivation is implemented.
+    pub(in crate::schema_validation) fn cache_component_phases<'a>(
+        &'a self,
+        recipe: &'a Recipe,
+        program_peaks: &[(String, usize)],
+        wrapper_inline: usize,
+        hostname_peak: Option<usize>,
+    ) -> Result<CacheComponentPhases<'a>, Refusal> {
+        self.generated_field_lifecycle(recipe)?;
+        self.component_bundle(program_peaks, wrapper_inline, hostname_peak)?;
+        Err(Refusal::NotDerived)
     }
 
     // Conditional component DATA only. A successful projection does not price
@@ -1110,7 +1146,7 @@ mod tests {
         check_sources, derive_owner, native_roots,
     };
     use crate::schema_build::application::CapturedSeed;
-    use crate::schema_bundle_heap::CacheBundleHeap;
+    use crate::schema_bundle_heap::{BundleHeapError, CacheBundleHeap};
     use crate::schema_residency::with_current_descriptor;
     use crate::schema_validation::{
         handoff,
@@ -1121,6 +1157,7 @@ mod tests {
     };
     use serde_json::Value;
     use std::collections::{BTreeMap, BTreeSet};
+    use std::ptr;
 
     fn row_string<'a>(row: &'a Value, key: &str) -> &'a str {
         row.get(key)
@@ -1836,6 +1873,238 @@ mod tests {
         assert_component_cost_refusals(&schedule, &first, &second, &costs);
         assert_component_overflow(&schedule, &first, &second);
         assert_component_callback_shapes(&costs);
+        assert_component_phases(recipe, &schedule, &costs);
+    }
+
+    fn component_phase_numbers(
+        phases: &super::CacheComponentPhases<'_>,
+    ) -> (Vec<[usize; 3]>, [usize; 4]) {
+        (
+            phases
+                .initializers
+                .iter()
+                .map(|phase| {
+                    [
+                        phase.completed_bytes,
+                        phase.constructor_bytes,
+                        phase.peak_bytes,
+                    ]
+                })
+                .collect(),
+            [
+                phases.bundle.pattern_bytes,
+                phases.bundle.inline_bytes,
+                phases.bundle.format_bytes,
+                phases.bundle.peak,
+            ],
+        )
+    }
+
+    fn assert_component_phases(
+        recipe: &Recipe,
+        schedule: &OwnerSchedule,
+        costs: &[(String, usize)],
+    ) {
+        assert_eq!(schedule.initializers.len(), 2);
+        let first = schedule.initializers[0].program.clone();
+        let second = schedule.initializers[1].program.clone();
+        assert_component_phase_refusals(recipe, schedule, &first, &second, costs);
+        assert_component_phase_drift(recipe, schedule, costs);
+        let result = schedule.cache_component_phases(recipe, costs, 7, Some(13));
+        assert_eq!(
+            result.as_ref().map(component_phase_numbers),
+            Ok((vec![[0, 11, 11], [11, 29, 40]], [40, 7, 13, 60])),
+            "source-bound cache-component phases must be derived"
+        );
+        let phases = result.unwrap();
+        assert_component_phase_sources(recipe, schedule, &phases);
+        let forward_order = vec![(first.clone(), 11), (second.clone(), 29)];
+        assert_ne!(costs, forward_order.as_slice());
+        assert_eq!(
+            schedule
+                .cache_component_phases(recipe, &forward_order, 7, Some(13))
+                .as_ref(),
+            Ok(&phases),
+            "source order, not supplied component order"
+        );
+        for (rows, inline, hostname, prefixes, bundle) in [
+            (
+                vec![(first.clone(), 17), (second.clone(), 29)],
+                7,
+                13,
+                [[0, 17, 17], [17, 29, 46]],
+                [46, 7, 13, 66],
+            ),
+            (
+                vec![(first, 11), (second, 31)],
+                7,
+                13,
+                [[0, 11, 11], [11, 31, 42]],
+                [42, 7, 13, 62],
+            ),
+            (
+                costs.to_vec(),
+                19,
+                13,
+                [[0, 11, 11], [11, 29, 40]],
+                [40, 19, 13, 72],
+            ),
+            (
+                costs.to_vec(),
+                7,
+                23,
+                [[0, 11, 11], [11, 29, 40]],
+                [40, 7, 23, 70],
+            ),
+        ] {
+            assert_eq!(
+                schedule
+                    .cache_component_phases(recipe, &rows, inline, Some(hostname))
+                    .as_ref()
+                    .map(component_phase_numbers),
+                Ok((prefixes.to_vec(), bundle))
+            );
+        }
+    }
+
+    fn assert_component_phase_sources(
+        recipe: &Recipe,
+        schedule: &OwnerSchedule,
+        phases: &super::CacheComponentPhases<'_>,
+    ) {
+        let lifecycle = schedule.generated_field_lifecycle(recipe).unwrap();
+        assert_eq!(phases.lifecycle, lifecycle);
+        let validation =
+            super::single_expression(&recipe.functions[&schedule.validation_root].body).unwrap();
+        assert!(ptr::eq(
+            phases.lifecycle.validation_borrow(),
+            &validation.site
+        ));
+        assert_eq!(phases.initializers.len(), schedule.initializers.len());
+        for ((phase, field), cleanup) in phases
+            .initializers
+            .iter()
+            .zip(&schedule.initializers)
+            .zip(lifecycle.field_initializers())
+        {
+            assert!(ptr::eq(phase.initializer, &field.site));
+            assert_eq!(phase.cleanup, cleanup);
+            let (none, none_drops) = phase.cleanup.on_none();
+            let (region, unwind_drops) = phase.cleanup.on_unwind_in_region();
+            assert!(ptr::eq(none, &field.early_return));
+            assert!(ptr::eq(region, &field.site));
+            for duties in [none_drops, unwind_drops] {
+                assert_eq!(
+                    duties
+                        .duties()
+                        .map(|(name, _, _)| name.to_owned())
+                        .collect::<Vec<_>>(),
+                    field.completed_siblings
+                );
+            }
+        }
+    }
+
+    fn assert_component_phase_refusals(
+        recipe: &Recipe,
+        schedule: &OwnerSchedule,
+        first: &str,
+        second: &str,
+        costs: &[(String, usize)],
+    ) {
+        for (missing, rows) in [
+            (first, vec![(second.to_owned(), 29)]),
+            (second, vec![(first.to_owned(), 11)]),
+        ] {
+            assert_eq!(
+                schedule.cache_component_phases(recipe, &rows, 7, Some(13)),
+                Err(Refusal::MissingProgramCost(missing.to_owned()))
+            );
+        }
+        for duplicate in [first, second] {
+            let mut rows = costs.to_vec();
+            rows.push((duplicate.to_owned(), 0));
+            assert_eq!(
+                schedule.cache_component_phases(recipe, &rows, 7, Some(13)),
+                Err(Refusal::DuplicateProgramCost(duplicate.to_owned()))
+            );
+        }
+        let mut extra = costs.to_vec();
+        extra.push(("fake_unowned_program".into(), 0));
+        assert_eq!(
+            schedule.cache_component_phases(recipe, &extra, 7, Some(13)),
+            Err(Refusal::UnexpectedProgramCost(
+                "fake_unowned_program".into()
+            ))
+        );
+        for absent in [None, Some(0)] {
+            assert_eq!(
+                schedule.cache_component_phases(recipe, costs, 7, absent),
+                Err(Refusal::CallbackCost)
+            );
+        }
+        for (first_peak, second_peak, inline) in
+            [(usize::MAX, 1, 0), (usize::MAX, 0, 1), (usize::MAX, 0, 0)]
+        {
+            let rows = vec![
+                (first.to_owned(), first_peak),
+                (second.to_owned(), second_peak),
+            ];
+            assert_eq!(
+                schedule.cache_component_phases(recipe, &rows, inline, Some(13)),
+                Err(Refusal::ComponentHeap(BundleHeapError::Arithmetic))
+            );
+        }
+    }
+
+    fn assert_component_phase_drift(
+        recipe: &Recipe,
+        schedule: &OwnerSchedule,
+        costs: &[(String, usize)],
+    ) {
+        assert_eq!(schedule.initializers.len(), 2);
+        for root in [schedule.factory_root, schedule.validation_root] {
+            let mut missing = recipe.clone();
+            let position = missing.roots.iter().position(|id| *id == root).unwrap();
+            assert_eq!(missing.roots.remove(position), root);
+            assert_eq!(
+                schedule.cache_component_phases(&missing, costs, 7, Some(13)),
+                Err(Refusal::MissingRoot)
+            );
+        }
+        let mut reordered = recipe.clone();
+        fields_mut(&mut reordered).swap(0, 1);
+        assert_eq!(
+            schedule.cache_component_phases(&reordered, costs, 7, Some(13)),
+            Err(Refusal::InitializerOrder)
+        );
+        let mut renamed = recipe.clone();
+        let fields = fields_mut(&mut renamed);
+        assert_eq!(fields[0].0, "pattern_0_cache");
+        fields[0].0 = "fake_renamed_cache".into();
+        assert_eq!(
+            schedule.cache_component_phases(&renamed, costs, 7, Some(13)),
+            Err(Refusal::Constructor)
+        );
+        for change_site in [false, true] {
+            let mut stale = derive_owner(recipe, &roots()).unwrap();
+            assert_eq!(stale, *schedule);
+            assert_eq!(stale.initializers.len(), 2);
+            if change_site {
+                stale.initializers[0].site.lexical.push(99);
+            } else {
+                assert_eq!(
+                    stale.initializers[1].completed_siblings,
+                    ["pattern_0_cache"]
+                );
+                stale.initializers[1].completed_siblings.clear();
+            }
+            assert_ne!(stale, *schedule);
+            assert_eq!(
+                stale.cache_component_phases(recipe, costs, 7, Some(13)),
+                Err(Refusal::Constructor)
+            );
+        }
     }
 
     fn bundle_literal(
@@ -2264,5 +2533,24 @@ mod tests {
                 .count(),
             0
         );
+        let mut no_roots = original.clone();
+        assert!(!no_roots.roots.is_empty());
+        no_roots.roots.clear();
+        assert_eq!(
+            schedule.cache_component_phases(&no_roots, &[], 7, Some(13)),
+            Err(Refusal::MissingRoot)
+        );
+        assert_eq!(
+            schedule.cache_component_phases(original, &[], usize::MAX, Some(13)),
+            Err(Refusal::ComponentHeap(BundleHeapError::Arithmetic))
+        );
+        let phase_result = schedule.cache_component_phases(original, &[], 7, Some(13));
+        assert_eq!(
+            phase_result.as_ref().map(component_phase_numbers),
+            Ok((vec![], [0, 7, 13, 20])),
+            "zero fields still require source-bound wrapper/hostname component phases"
+        );
+        let phases = phase_result.unwrap();
+        assert_component_phase_sources(original, &schedule, &phases);
     }
 }
