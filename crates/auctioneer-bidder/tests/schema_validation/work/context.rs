@@ -181,14 +181,8 @@ fn require_recipe(
             (syn::Item::Enum(left), syn::Item::Enum(right)) => left.ident == right.ident,
             (syn::Item::Impl(left), syn::Item::Impl(right)) => {
                 tokens(&left.self_ty) == tokens(&right.self_ty)
-                    && left
-                        .trait_
-                        .as_ref()
-                        .map(|(negative, path, _)| (negative.is_some(), tokens(path)))
-                        == right
-                            .trait_
-                            .as_ref()
-                            .map(|(negative, path, _)| (negative.is_some(), tokens(path)))
+                    && left.trait_.as_ref().map(|(path, _)| tokens(path))
+                        == right.trait_.as_ref().map(|(path, _)| tokens(path))
             }
             (syn::Item::Use(_), syn::Item::Use(_)) => tokens(*item) == tokens(&expected),
             _ => false,

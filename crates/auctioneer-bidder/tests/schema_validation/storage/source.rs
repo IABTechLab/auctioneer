@@ -138,22 +138,46 @@ impl<'a> GeneratedFieldLifecycle<'a> {
 // Helpers/Option::map, callback cleanup, entropy and external release stay missing.
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct InitializerComponentPhase<'a> {
-    pub(in crate::schema_validation) initializer: &'a Site,
-    pub(in crate::schema_validation) cleanup: PrefixCleanup<'a>,
+    initializer: &'a Site,
+    cleanup: PrefixCleanup<'a>,
     // Only completed siblings are owned on the current initializer's None path.
-    pub(in crate::schema_validation) completed_bytes: usize,
+    completed_bytes: usize,
     // The current program's full-lifecycle envelope conservatively funds construction.
-    pub(in crate::schema_validation) constructor_bytes: usize,
+    constructor_bytes: usize,
     // Completed siblings plus the current constructor; no wrapper/hostname here.
-    pub(in crate::schema_validation) peak_bytes: usize,
+    peak_bytes: usize,
+}
+
+impl<'a> InitializerComponentPhase<'a> {
+    pub(in crate::schema_validation) fn parts(&self) -> (&'a Site, PrefixCleanup<'a>, [usize; 3]) {
+        (
+            self.initializer,
+            self.cleanup,
+            [
+                self.completed_bytes,
+                self.constructor_bytes,
+                self.peak_bytes,
+            ],
+        )
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CacheComponentPhases<'a> {
-    pub(in crate::schema_validation) lifecycle: GeneratedFieldLifecycle<'a>,
-    pub(in crate::schema_validation) initializers: Vec<InitializerComponentPhase<'a>>,
+    lifecycle: GeneratedFieldLifecycle<'a>,
+    initializers: Vec<InitializerComponentPhase<'a>>,
     // Existing full wrapper/hostname overlap envelope, not callback lifetime proof.
-    pub(in crate::schema_validation) bundle: CacheBundleHeap,
+    bundle: CacheBundleHeap,
+}
+
+impl<'a> CacheComponentPhases<'a> {
+    pub(in crate::schema_validation) fn initializers(&self) -> &[InitializerComponentPhase<'a>] {
+        &self.initializers
+    }
+
+    pub(in crate::schema_validation) fn into_bundle(self) -> CacheBundleHeap {
+        self.bundle
+    }
 }
 
 impl OwnerSchedule {

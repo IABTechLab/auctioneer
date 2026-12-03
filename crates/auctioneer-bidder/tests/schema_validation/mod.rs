@@ -307,12 +307,13 @@ mod tests {
             .map_err(|error| format!("{error:?}"))?;
         let source_order = schedule.initializers().collect::<Vec<_>>();
         let observations = phases
-            .initializers
+            .initializers()
             .iter()
             .map(|phase| {
+                let (initializer, cleanup, bytes) = phase.parts();
                 let mut matching = source_order
                     .iter()
-                    .filter(|(_, _, site, _)| *site == phase.initializer);
+                    .filter(|(_, _, site, _)| *site == initializer);
                 let (field, program, _, _) = *matching.next().ok_or("unknown phase initializer")?;
                 if matching.next().is_some() {
                     return Err("duplicate source initializer".to_owned());
@@ -320,19 +321,15 @@ mod tests {
                 Ok(PhaseObservation {
                     field: field.to_owned(),
                     program: program.to_owned(),
-                    initializer: phase.initializer.clone(),
-                    none_at: phase.cleanup.on_none().0.clone(),
-                    unwind_region: phase.cleanup.on_unwind_in_region().0.clone(),
-                    bytes: [
-                        phase.completed_bytes,
-                        phase.constructor_bytes,
-                        phase.peak_bytes,
-                    ],
+                    initializer: initializer.clone(),
+                    none_at: cleanup.on_none().0.clone(),
+                    unwind_region: cleanup.on_unwind_in_region().0.clone(),
+                    bytes,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
         Ok(BundleInspection {
-            bundle: phases.bundle,
+            bundle: phases.into_bundle(),
             phases: observations,
         })
     }
