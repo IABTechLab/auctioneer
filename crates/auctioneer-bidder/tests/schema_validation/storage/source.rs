@@ -599,7 +599,18 @@ fn readiness_without_cache_owners(recipe: &Recipe, root: usize) -> Result<(), Re
                 Kind::Bind { bindings, .. } => {
                     bindings.iter().any(|binding| cache_type(&binding.ty))
                 }
-                _ => false,
+                Kind::Value(_)
+                | Kind::Evaluate(..)
+                | Kind::ScalarTest(..)
+                | Kind::Choice { .. }
+                | Kind::ShortCircuit(..)
+                | Kind::Call { .. }
+                | Kind::Primitive { .. }
+                | Kind::Service(_)
+                | Kind::Iterate { .. }
+                | Kind::Callback { .. }
+                | Kind::Construct { .. }
+                | Kind::Exit(..) => false,
             };
             if cache_type(&op.value.ty) || cache_binding {
                 return Err(Refusal::CacheRebind);
@@ -1775,7 +1786,7 @@ mod tests {
             lifecycle.initial_readiness().on_unwind_in_region().0,
             &anchors["initial_region"]
         );
-        let validation = recipe.functions.get(&schedule.validation_root).unwrap();
+        let validation = &recipe.functions[&schedule.validation_root];
         let mut calls = Vec::new();
         model::walk(&validation.body, &mut |op| {
             if matches!(&op.kind, Kind::Call { .. }) {
@@ -2004,7 +2015,10 @@ mod tests {
 
     fn assert_readiness_cache_ownership_is_not_hidden() {
         let plain = fixture_with_readiness(true, &quote::quote! { true }, &quote::quote! { true });
-        assert!(derive_owner(plain.recipe(), &roots()).is_ok());
+        assert_eq!(
+            derive_owner(plain.recipe(), &roots()).as_ref().map(|_| ()),
+            Ok(())
+        );
 
         let changed = fixture_with_readiness(
             true,

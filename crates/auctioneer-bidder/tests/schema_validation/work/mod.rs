@@ -1170,21 +1170,26 @@ mod tests {
 
     fn assert_json_field_borrow_recipe() {
         let parsed = source_syntax::parse_file(JSON_FIELD).unwrap();
-        let mut implementations = parsed.items.iter().filter_map(|item| match item {
-            syn::Item::Impl(implementation)
-                if implementation.trait_.is_none()
-                    && implementation.self_ty.to_token_stream().to_string()
-                        == "JsonField < T >" =>
+        let mut implementations = parsed.items.iter().filter_map(|item| {
+            if let syn::Item::Impl(implementation) = item
+                && implementation.trait_.is_none()
+                && implementation.self_ty.to_token_stream().to_string() == "JsonField < T >"
             {
                 Some(implementation)
+            } else {
+                None
             }
-            _ => None,
         });
         let original = implementations.next().unwrap();
         assert!(implementations.next().is_none());
-        let mut methods = original.items.iter().filter_map(|item| match item {
-            syn::ImplItem::Fn(function) if function.sig.ident == "as_ref" => Some(function),
-            _ => None,
+        let mut methods = original.items.iter().filter_map(|item| {
+            if let syn::ImplItem::Fn(function) = item
+                && function.sig.ident == "as_ref"
+            {
+                Some(function)
+            } else {
+                None
+            }
         });
         let method = methods.next().unwrap();
         assert!(methods.next().is_none());
@@ -1200,7 +1205,7 @@ mod tests {
         );
         for changed in [
             edited(JSON_FIELD, "as_ref", &mut |body| {
-                *body = syn::parse_quote!({ None })
+                *body = syn::parse_quote!({ None });
             }),
             edited(JSON_FIELD, "as_ref", &mut |body| {
                 body.stmts
@@ -1216,6 +1221,43 @@ mod tests {
                 context::check_recipes(&supplied),
                 Err(Refusal::SourceShape(SourceRole::JsonField)),
                 "the original caller accessor, not just its digest, must match"
+            );
+        }
+        let mut absent = parsed.clone();
+        absent.items.retain(|item| {
+            !matches!(item,
+            syn::Item::Enum(declaration) if declaration.ident == "JsonField")
+        });
+        assert_eq!(absent.items.len().checked_add(1), Some(parsed.items.len()));
+        let mut duplicate = parsed.clone();
+        duplicate.items.push(syn::Item::Impl(original.clone()));
+        let mut changed_layout = parsed.clone();
+        let mut declarations = 0_usize;
+        for item in &mut changed_layout.items {
+            if let syn::Item::Enum(declaration) = item
+                && declaration.ident == "JsonField"
+            {
+                assert!(
+                    !declaration
+                        .attrs
+                        .iter()
+                        .any(|attribute| attribute.path().is_ident("repr"))
+                );
+                declaration.attrs.push(syn::parse_quote!(#[repr(u8)]));
+                declarations = declarations.checked_add(1).unwrap();
+            }
+        }
+        assert_eq!(declarations, 1);
+        for changed in [absent, duplicate, changed_layout] {
+            let bytes = changed.to_token_stream().to_string().into_bytes();
+            assert_ne!(bytes, JSON_FIELD);
+            let supplied = ContextSources {
+                json_field: &bytes,
+                ..sources()
+            };
+            assert_eq!(
+                context::check_recipes(&supplied),
+                Err(Refusal::SourceShape(SourceRole::JsonField))
             );
         }
     }

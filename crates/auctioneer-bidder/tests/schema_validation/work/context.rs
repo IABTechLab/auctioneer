@@ -41,6 +41,7 @@ pub(super) fn check_sources(sources: &ContextSources<'_>) -> Result<SchemaInputL
         (SourceRole::Budget, sources.budget, super::BUDGET),
         (SourceRole::Input, sources.input, super::INPUT),
         (SourceRole::JsonSize, sources.json_size, super::JSON_SIZE),
+        (SourceRole::JsonField, sources.json_field, super::JSON_FIELD),
         (
             SourceRole::ExchangeSchema,
             sources.exchange_schema,
@@ -94,6 +95,11 @@ pub(super) fn matched_definitions(
         (SourceRole::Budget, sources.budget, budget_recipe()),
         (SourceRole::Input, sources.input, input_recipe()),
         (SourceRole::JsonSize, sources.json_size, json_size_recipe()),
+        (
+            SourceRole::JsonField,
+            sources.json_field,
+            json_field_recipe(),
+        ),
         (
             SourceRole::ExchangeSchema,
             sources.exchange_schema,
@@ -172,8 +178,17 @@ fn require_recipe(
             (syn::Item::Fn(left), syn::Item::Fn(right)) => left.sig.ident == right.sig.ident,
             (syn::Item::Const(left), syn::Item::Const(right)) => left.ident == right.ident,
             (syn::Item::Struct(left), syn::Item::Struct(right)) => left.ident == right.ident,
+            (syn::Item::Enum(left), syn::Item::Enum(right)) => left.ident == right.ident,
             (syn::Item::Impl(left), syn::Item::Impl(right)) => {
                 tokens(&left.self_ty) == tokens(&right.self_ty)
+                    && left
+                        .trait_
+                        .as_ref()
+                        .map(|(negative, path, _)| (negative.is_some(), tokens(path)))
+                        == right
+                            .trait_
+                            .as_ref()
+                            .map(|(negative, path, _)| (negative.is_some(), tokens(path)))
             }
             (syn::Item::Use(_), syn::Item::Use(_)) => tokens(*item) == tokens(&expected),
             _ => false,
@@ -513,6 +528,37 @@ fn json_size_recipe() -> syn::File {
             let mut counter = Counter::default();
             serde_json::to_writer(&mut counter, value)?;
             Ok(counter.0)
+        }
+    }
+}
+
+fn json_field_recipe() -> syn::File {
+    syn::parse_quote! {
+        #[derive(Clone, Debug, Default, PartialEq, Eq)]
+        pub enum JsonField<T> {
+            #[default]
+            Missing,
+            Null,
+            Value(T),
+        }
+        impl<T> JsonField<T> {
+            #[must_use]
+            pub fn is_missing(&self) -> bool {
+                matches!(self, Self::Missing)
+            }
+            #[must_use]
+            pub fn as_ref(&self) -> Option<&T> {
+                match self {
+                    Self::Value(value) => Some(value),
+                    Self::Missing | Self::Null => None,
+                }
+            }
+            pub fn as_mut(&mut self) -> Option<&mut T> {
+                match self {
+                    Self::Value(value) => Some(value),
+                    Self::Missing | Self::Null => None,
+                }
+            }
         }
     }
 }
