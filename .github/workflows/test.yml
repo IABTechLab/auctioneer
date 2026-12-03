@@ -493,23 +493,23 @@ jobs:
 
       # Normal/staged and secure/development are distinct sequential builds.
       - name: Verify core schema artifacts (secure normal and staged)
-        if: matrix.lane == 'schema'
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-core-secure.sh
 
       - name: Verify schema artifact metadata (secure normal and staged)
-        if: matrix.lane == 'schema'
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-metadata-secure.sh
 
       - name: Verify core schema artifacts (development normal and staged)
-        if: matrix.lane == 'schema'
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-core-development.sh
 
       - name: Verify schema artifact metadata (development normal and staged)
-        # Preserve a compiler-step failure while still observing development RED.
-        if: ${{ !cancelled() && matrix.lane == 'schema' && (success() || steps.schema-conformance.outcome == 'failure') }}
+        # Keep observing all feature lanes after any preceding check fails.
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-metadata-development.sh
 

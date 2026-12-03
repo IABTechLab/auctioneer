@@ -473,7 +473,16 @@ pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
     )?;
     let binding = document.get("binding").ok_or(Refusal::NonCanonicalField)?;
     let coverage = document.get("coverage").ok_or(Refusal::NonCanonicalField)?;
-    if !binding.is_object() || document != &incomplete_document(binding, coverage) {
+    if !binding.is_object() {
+        return Err(Refusal::NonCanonicalField);
+    }
+    check_report_policy(document)?;
+    let status = derivation_report_status(
+        document
+            .get("derivations")
+            .ok_or(Refusal::NonCanonicalField)?,
+    )?;
+    if document.get("status").and_then(Value::as_str) != Some(status) {
         return Err(Refusal::NonCanonicalField);
     }
     exact_fields(
@@ -505,6 +514,90 @@ pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
             .ok_or(Refusal::NonCanonicalField)?,
     )?;
     check_context_document(coverage.get("contexts").ok_or(Refusal::ContextCoverage)?)
+}
+
+fn check_report_policy(document: &Value) -> Result<(), Refusal> {
+    for (field, expected) in [
+        ("schema_version", json!(1_u8)),
+        ("kind", json!("schema_validation_resources")),
+        (
+            "premises",
+            json!({
+                "input_caps":"caller_source_join_required",
+                "fresh_serial_lifetime":"source_proof_required",
+                "allocation_success":"matched_allocator_and_artifact_fact_required"
+            }),
+        ),
+        (
+            "source_exclusions",
+            json!([{
+                "kind":"terminal_allocation_failure_diagnostics",
+                "conditional_on":"allocation_success",
+                "ordinary_error_unwind_cleanup_excluded":false
+            }]),
+        ),
+        (
+            "required_target_facts",
+            json!([
+                "matched_artifact_layout_and_frames",
+                "allocator_allocation_success",
+                "clock_service_facts",
+                "entropy_service_facts",
+                "target_policy_and_funding_acceptance"
+            ]),
+        ),
+        (
+            "observations",
+            json!({"status":"not_collected", "scope":"non_qualifying", "rows":[]}),
+        ),
+        ("numeric_policy_adequacy", json!("not_evaluated")),
+        ("attempted_work_funding", json!("not_established")),
+        ("target_status", json!("TargetIncomplete")),
+        ("resource_qualification", json!(false)),
+        ("physical_fit", json!(false)),
+        ("serving_permission", json!(false)),
+    ] {
+        if document.get(field) != Some(&expected) {
+            return Err(Refusal::NonCanonicalField);
+        }
+    }
+    Ok(())
+}
+
+// Classifies report DATA only; this does not verify or construct a source proof.
+fn derivation_report_status(rows: &Value) -> Result<&'static str, Refusal> {
+    let owners = [
+        ("storage", "storage_lifecycle_not_closed"),
+        ("work", "ordinary_primitive_work_not_closed"),
+        ("structural_stack", "primitive_stack_not_closed"),
+        (
+            "shape_correspondence",
+            "source_affine_coefficients_not_closed",
+        ),
+        ("attempted_work", "caller_attempt_closure_not_closed"),
+    ];
+    let names = owners.map(|(name, _)| name);
+    exact_fields(rows, &names, Refusal::NonCanonicalField)?;
+    let mut all_complete = true;
+    for (name, reason) in owners {
+        let row = rows.get(name).ok_or(Refusal::NonCanonicalField)?;
+        match row.get("status").and_then(Value::as_str) {
+            Some("Complete") => exact_fields(row, &["status"], Refusal::NonCanonicalField)?,
+            Some("Incomplete") => {
+                exact_fields(row, &["status", "reason"], Refusal::NonCanonicalField)?;
+                if row.get("reason").and_then(Value::as_str) != Some(reason) {
+                    return Err(Refusal::NonCanonicalField);
+                }
+                all_complete = false;
+            }
+            _ => return Err(Refusal::NonCanonicalField),
+        }
+    }
+    Ok(if all_complete {
+        "CommonSourceComplete"
+    } else {
+        "Incomplete"
+    })
 }
 
 fn exact_fields(value: &Value, expected: &[&str], refusal: Refusal) -> Result<(), Refusal> {

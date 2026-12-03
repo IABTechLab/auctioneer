@@ -336,6 +336,8 @@ Preserve the approved allocation-success premise and terminal allocation-failure
 
 **Maintainer amendment, 2026-11-29:** Keep one strict canonical report, the existing status names and all final `CommonSourceComplete` assertions. Add the explicit trust boundary and frozen technical premise identity, not GitHub approval metadata, to its current contract; do not add a legacy reader or alternate writer. `Incomplete` remains a diagnostic, never delivery of #47.
 
+**Maintainer direction, 2026-12-02 (execution priority):** Connect each report row to its actual owner result and close storage and structural-stack composition before more helper-premise or census work. Keep the twelve existing helper families in one decision packet, not sequential family approvals. Intermediate report rows must reflect real closed or missing derivations; neither a JSON status label nor a successful format check is proof. The top-level status stays `Incomplete` until all five actual derivations close, with every existing final assertion unchanged.
+
 | Derivation | What closes it under this boundary | What does not close it |
 | --- | --- | --- |
 | Storage | Source-proved fresh/partial/callback/release schedule and checked disjoint composition of every existing reviewed component/premise, with fallback covered once and entropy retention/overlap correctly owned. | Cache-cap value alone, missing component coverage, a native observation or an unjoined inventory. |

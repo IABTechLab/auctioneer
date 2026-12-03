@@ -22,6 +22,8 @@ This amendment overrides the prior tasks that required private regex/std/seriali
 
 All commands below are future commands with expected, not executed, results. No local Cargo/compiler/test/Clippy/proof/mutation/CI execution is authorized. Pinned rustfmt remains editing only. Existing GitHub owners run RED/GREEN and the full unchanged matrix after the relevant publication approval. Keep this PR draft until all five derivations close; do not weaken any final assertion or infer implementation approval from the documentation commit.
 
+**Maintainer direction, 2026-12-02 (execution priority):** Wire actual per-derivation results through Task 8's canonical report first, then close Tasks 5 and 6's storage and structural-stack source/formula composition before more helper-premise or census work. Keep the complete twelve-family helper packet together for one review and maintainer decision: J1/A1/R1/I1/N1 plus the seven coordinator families already listed in spec section 7.2.5. Do not add a succession of family-specific approval rounds. This changes sequencing, not any numeric premise, completion requirement, target-fact boundary or final assertion; a format-only acceptance control is not an actual source derivation.
+
 ## File And Test Ownership
 
 **Maintainer amendment, 2026-11-28:** `T` below means `crates/auctioneer-bidder/tests/`. Keep one owner per contribution. Add no second specification or test target.
@@ -228,6 +230,8 @@ After implementation, report actual `git diff --numstat`, deleted paths, replace
 ## Task 9: Preserve Existing Hosted Execution Ownership
 
 **Maintainer amendment, 2026-11-28:** No workflow scheduling, job, target, feature-mode, timeout or six-heavy-exclusion change is authorized by this amendment.
+
+**Maintainer direction, 2026-12-02 (failure-independent follow-up checks):** Run the existing secure core, secure metadata and development core steps with `always() && !cancelled()` in the schema lane after source/compiler failure; use that same condition for the existing development metadata step so a different preceding failure cannot skip it. These normal/staged and secure/development checks keep their exact commands, assertions, order, jobs and timeouts. A failed source/compiler step remains failed; later successes cannot overwrite it. This narrow condition change is authorized by the maintainer's follow-up, not by the earlier amendment.
 
 - [ ] Keep the explicit source-conformance/compiler-control and strict-lint owners; `test = false` still requires their existing targeted commands. Preserve development's complete `--list` census, separate residency/validation selections and exact normal/staged coverage, with zero V growth frames versus one residency growth frame.
 - [ ] For deleted internal-case names only, migrate the minimum required roster to the corresponding real premise/refusal controls and publish the mapping. Preserve nonempty/unique/listed-selected-executed equality, exact filtered remainder, one result summary, no ignored/failed case, and every existing checker refusal assertion. Do not retain old-case aliases or weaken the census.
