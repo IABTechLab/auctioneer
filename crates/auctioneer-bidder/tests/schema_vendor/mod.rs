@@ -363,12 +363,12 @@ mod tests {
                 .as_path()
         );
         assert_eq!(
-            source.archive_sha256,
+            source.archive_sha256(),
             "e869997df6b45ae196cfa9261861bd21f0b6cc786fc12e8e041e2f0ccf8690f7"
         );
         assert_eq!(
-            source.patches,
-            BTreeMap::from([
+            source.patches(),
+            &BTreeMap::from([
                 (
                     "jsonschema-macros-core-0.62.0-type-check.patch".to_owned(),
                     "66ff2840a027d5a1b311ff68b66eeb0fd7a9220febb0e58a62109b54257632c5".to_owned(),
