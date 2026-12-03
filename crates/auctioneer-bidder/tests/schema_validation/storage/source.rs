@@ -139,10 +139,66 @@ impl OwnerSchedule {
         &'a self,
         recipe: &'a Recipe,
     ) -> Result<GeneratedFieldLifecycle<'a>, Refusal> {
-        if !recipe.functions.contains_key(&self.factory_root) {
-            return Err(Refusal::MissingRoot);
+        let function = |id| recipe.functions.get(&id).ok_or(Refusal::MissingRoot);
+        let roots = NativeRoots {
+            factory: Some(function(self.factory_root)?.identity.clone()),
+            validation: Some(function(self.validation_root)?.identity.clone()),
+            wrapper: Some(self.wrapper.clone()),
+        };
+        if derive_owner(recipe, &roots)? != *self {
+            return Err(Refusal::Constructor);
         }
-        Err(Refusal::NotDerived)
+        let (factory, _) = factory_link(recipe, self.factory_root, &self.wrapper)?;
+        let Kind::Scope { steps, .. } = &function(factory)?.body.kind else {
+            return Err(Refusal::Constructor);
+        };
+        let [guard, success] = steps.as_slice() else {
+            return Err(Refusal::Constructor);
+        };
+        let Kind::Choice { arms, .. } = &guard.kind else {
+            return Err(Refusal::Constructor);
+        };
+        let [failure, _] = arms.as_slice() else {
+            return Err(Refusal::Constructor);
+        };
+        let none = single_expression(&failure.body)?;
+        let [(_, inner)] = constructed_fields(success)? else {
+            return Err(Refusal::Constructor);
+        };
+        let mapped = single_expression(&function(self.factory_root)?.body)?;
+        let Kind::Callback { body, .. } = &mapped.kind else {
+            return Err(Refusal::Constructor);
+        };
+        let wrapped = single_expression(body)?;
+        let validation = single_expression(&function(self.validation_root)?.body)?;
+        let initializers = self
+            .initializers
+            .iter()
+            .enumerate()
+            .map(|(ordinal, field)| {
+                let prefix = self
+                    .initializers
+                    .get(..ordinal)
+                    .ok_or(Refusal::Constructor)?;
+                Ok(PrefixCleanup {
+                    none_at: &field.early_return,
+                    unwind_region: &field.site,
+                    initialized: SerialFieldDrops(prefix),
+                })
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        Ok(GeneratedFieldLifecycle {
+            transfers: [&inner.site, &success.site, &wrapped.site],
+            pending_option_map: &mapped.site,
+            validation_borrow: &validation.site,
+            initial_readiness: PrefixCleanup {
+                none_at: &none.site,
+                unwind_region: &guard.site,
+                initialized: SerialFieldDrops(&[]),
+            },
+            initializers,
+            wrapper_drop: SerialFieldDrops(&self.initializers),
+        })
     }
 
     // Conditional component DATA only. A successful projection does not price
@@ -515,6 +571,44 @@ fn readiness_guard(
         || !matches!(&no.body.kind, Kind::Value(Atom::Unit))
     {
         return Err(Refusal::Constructor);
+    }
+    readiness_without_cache_owners(recipe, *target)
+}
+
+// Readiness precedes the generated fields. Cache owners in its own call
+// closure cannot inherit those fields' component or release obligations.
+fn readiness_without_cache_owners(recipe: &Recipe, root: usize) -> Result<(), Refusal> {
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let function = recipe.functions.get(&id).ok_or(Refusal::Constructor)?;
+        if cache_type(&function.result)
+            || function
+                .parameters
+                .iter()
+                .any(|parameter| cache_type(&parameter.ty))
+        {
+            return Err(Refusal::CacheRebind);
+        }
+        inspect(&function.body, |op| {
+            let cache_binding = match &op.kind {
+                Kind::Scope { locals, .. } => locals.iter().any(|local| cache_type(&local.ty)),
+                Kind::Bind { bindings, .. } => {
+                    bindings.iter().any(|binding| cache_type(&binding.ty))
+                }
+                _ => false,
+            };
+            if cache_type(&op.value.ty) || cache_binding {
+                return Err(Refusal::CacheRebind);
+            }
+            if let Kind::Call { target, .. } = &op.kind {
+                pending.push(*target);
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -1015,7 +1109,7 @@ mod tests {
         },
     };
     use serde_json::Value;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn row_string<'a>(row: &'a Value, key: &str) -> &'a str {
         row.get(key)
@@ -1305,6 +1399,15 @@ mod tests {
         body: &proc_macro2::TokenStream,
         readiness: &proc_macro2::TokenStream,
     ) -> BodyOperations {
+        fixture_with_readiness_helpers(with_fields, body, readiness, &quote::quote! {})
+    }
+
+    fn fixture_with_readiness_helpers(
+        with_fields: bool,
+        body: &proc_macro2::TokenStream,
+        readiness: &proc_macro2::TokenStream,
+        helpers: &proc_macro2::TokenStream,
+    ) -> BodyOperations {
         let fields = if with_fields {
             quote::quote! {
                 pattern_0_cache: __ra::meta::Cache,
@@ -1345,6 +1448,7 @@ mod tests {
                 use regex_automata as __ra;
                 use std::sync::LazyLock as __Lazy;
                 #programs
+                #helpers
                 struct __SearchCache { #fields }
                 fn initialize_regexes() -> bool { #readiness }
                 fn new_search_cache() -> Option<__SearchCache> {
@@ -1524,6 +1628,8 @@ mod tests {
     }
 
     fn assert_generated_field_lifecycle(recipe: &Recipe, anchors: &[Site], readiness: &[Site]) {
+        assert_eq!(anchors.len(), 2);
+        assert_eq!(readiness.len(), 2);
         let schedule = derive_owner(recipe, &roots()).unwrap();
         let result = schedule.generated_field_lifecycle(recipe);
         assert_eq!(result.as_ref().map(|_lifecycle| ()), Ok(()));
@@ -1612,7 +1718,7 @@ mod tests {
         schedule: &OwnerSchedule,
         lifecycle: &super::GeneratedFieldLifecycle<'_>,
     ) {
-        let mut anchors = std::collections::BTreeMap::new();
+        let mut anchors = BTreeMap::new();
         for function in recipe.functions.values() {
             model::walk(&function.body, &mut |op| {
                 let role = match (&op.kind, &op.value.ty) {
@@ -1645,8 +1751,8 @@ mod tests {
                     }
                     _ => None,
                 };
-                if let Some(role) = role {
-                    assert!(anchors.insert(role, op.site.clone()).is_none());
+                if let Some(anchor_role) = role {
+                    assert!(anchors.insert(anchor_role, op.site.clone()).is_none());
                 }
                 Ok(())
             })
@@ -1945,6 +2051,67 @@ mod tests {
         // This owner has normal/unwind cleanup, but no generated field identity
         // or completed-sibling entry. It cannot inherit a field's release proof.
         assert_eq!(derive_owner(recipe, &roots()), Err(Refusal::CacheRebind));
+        assert_transitive_readiness_ownership();
+    }
+
+    fn assert_transitive_readiness_ownership() {
+        let mut results = Vec::new();
+        let mut constructor_counts = Vec::new();
+        for helper_body in [
+            quote::quote! { true },
+            quote::quote! {
+                PATTERN_0_REGEX.as_ref().is_some_and(|pattern| {
+                    let orphan_cache = pattern.create_cache();
+                    true
+                })
+            },
+        ] {
+            let operations = fixture_with_readiness_helpers(
+                true,
+                &quote::quote! { true },
+                &quote::quote! { probe_ready() },
+                &quote::quote! { fn probe_ready() -> bool { #helper_body } },
+            );
+            let recipe = operations.recipe();
+            let root = recipe
+                .functions
+                .values()
+                .find(|function| function.identity == "__fakemarker_impl::initialize_regexes")
+                .unwrap();
+            let (leaf_id, leaf) = recipe
+                .functions
+                .iter()
+                .find(|(_, function)| function.identity == "__fakemarker_impl::probe_ready")
+                .unwrap();
+            let mut targets = Vec::new();
+            model::walk(&root.body, &mut |op| {
+                if let Kind::Call { target, .. } = &op.kind {
+                    targets.push(*target);
+                }
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(targets, [*leaf_id]);
+            let mut constructors = Vec::new();
+            model::walk(&leaf.body, &mut |op| {
+                if matches!(
+                    &op.kind,
+                    Kind::Primitive {
+                        lemma: Primitive::CacheConstruction,
+                        ..
+                    }
+                ) {
+                    constructors.push(op.site.clone());
+                }
+                Ok(())
+            })
+            .unwrap();
+            constructor_counts.push(constructors.len());
+            results
+                .push(derive_owner(recipe, &roots()).map(|schedule| schedule.initializers.len()));
+        }
+        assert_eq!(constructor_counts, [0, 1]);
+        assert_eq!(results, [Ok(2), Err(Refusal::CacheRebind)]);
     }
 
     #[test]
