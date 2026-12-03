@@ -1223,6 +1223,127 @@ mod tests {
         );
     }
 
+    // Format DATA only: accepted JSON cannot construct a source/target receipt.
+    fn assert_derivation_formats(current: &Value) {
+        let names = [
+            "storage",
+            "work",
+            "structural_stack",
+            "shape_correspondence",
+            "attempted_work",
+        ];
+        let mut partial_results = Vec::new();
+        for name in names {
+            assert_eq!(current["derivations"][name]["status"], "Incomplete");
+            let mut partial = current.clone();
+            partial["derivations"][name] = json!({"status":"Complete"});
+            assert_ne!(partial["derivations"][name], current["derivations"][name]);
+            assert_eq!(partial["status"], "Incomplete");
+            partial_results.push(check_current_report(&partial));
+            let mut premature = partial.clone();
+            premature["status"] = json!("CommonSourceComplete");
+            assert_eq!(
+                check_current_report(&premature),
+                Err(Refusal::NonCanonicalField)
+            );
+            assert_derivation_refusals(current, name);
+        }
+        let mut mixed_results = Vec::new();
+        for mask in 1_u8..31 {
+            if mask.count_ones() <= 1 {
+                continue;
+            }
+            let mut mixed = current.clone();
+            for (index, name) in names.into_iter().enumerate() {
+                if mask & (1 << index) != 0 {
+                    mixed["derivations"][name] = json!({"status":"Complete"});
+                }
+            }
+            mixed_results.push(check_current_report(&mixed));
+            mixed["status"] = json!("CommonSourceComplete");
+            assert_eq!(
+                check_current_report(&mixed),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        assert_eq!(mixed_results.len(), 25);
+        let mut unknown_status = current.clone();
+        unknown_status["status"] = json!("fake_unknown_state");
+        assert_eq!(
+            check_current_report(&unknown_status),
+            Err(Refusal::NonCanonicalField)
+        );
+        let mut complete = current.clone();
+        for name in names {
+            complete["derivations"][name] = json!({"status":"Complete"});
+        }
+        assert_eq!(
+            check_current_report(&complete),
+            Err(Refusal::NonCanonicalField)
+        );
+        complete["status"] = json!("CommonSourceComplete");
+        let complete_result = check_current_report(&complete);
+        for flag in [
+            "resource_qualification",
+            "physical_fit",
+            "serving_permission",
+        ] {
+            assert_eq!(complete[flag], false);
+            let mut qualified = complete.clone();
+            qualified[flag] = json!(true);
+            assert_eq!(
+                check_current_report(&qualified),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        let mut extra = current.clone();
+        extra["derivations"]["fake_extra_derivation"] = json!({"status":"Complete"});
+        assert_eq!(
+            check_current_report(&extra),
+            Err(Refusal::NonCanonicalField)
+        );
+        assert_eq!(partial_results, vec![Ok(()); 5]);
+        assert_eq!(mixed_results, vec![Ok(()); 25]);
+        assert_eq!(complete_result, Ok(()));
+    }
+
+    fn assert_derivation_refusals(current: &Value, name: &str) {
+        let other_reason = if name == "storage" {
+            "ordinary_primitive_work_not_closed"
+        } else {
+            "storage_lifecycle_not_closed"
+        };
+        assert_ne!(current["derivations"][name]["reason"], other_reason);
+        for replacement in [
+            json!({"status":"Complete","reason":"storage_lifecycle_not_closed"}),
+            json!({"status":"Complete","fake_extra":false}),
+            json!({"status":"Incomplete","reason":"fake_unknown_gap"}),
+            json!({"status":"Incomplete","reason":other_reason}),
+            json!({"status":"Incomplete"}),
+            json!({"reason":current["derivations"][name]["reason"]}),
+            json!({"status":"fake_unknown_state"}),
+        ] {
+            let mut changed = current.clone();
+            changed["derivations"][name] = replacement;
+            assert_eq!(
+                check_current_report(&changed),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        let mut missing = current.clone();
+        assert!(
+            missing["derivations"]
+                .as_object_mut()
+                .unwrap()
+                .remove(name)
+                .is_some()
+        );
+        assert_eq!(
+            check_current_report(&missing),
+            Err(Refusal::NonCanonicalField)
+        );
+    }
+
     #[test]
     fn canonical_report_rejects_retired_and_hybrid_fields() {
         with_case(|_seed, view, _bodies, census, _coverage, _dependencies| {
@@ -1231,6 +1352,7 @@ mod tests {
             assert_eq!(check_current_report(&current), Ok(()));
             assert_report_mutants(&current);
             assert_program_mutants(&current);
+            assert_derivation_formats(&current);
         });
     }
 
