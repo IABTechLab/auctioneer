@@ -87,43 +87,34 @@ pub(super) struct MatchedDefinitions {
 pub(super) fn matched_definitions(
     sources: &ContextSources<'_>,
 ) -> Result<MatchedDefinitions, Refusal> {
-    Ok(MatchedDefinitions {
-        limits: check_recipes(sources)?,
-        definitions: Vec::new(),
-    })
-}
-
-pub(super) fn check_recipes(sources: &ContextSources<'_>) -> Result<SchemaInputLimits, Refusal> {
     // Literal recipes stay independent of the include_bytes! identities.
-    let mut native = parse(sources.native, SourceRole::Native)?;
-    require_recipe(&native, native_recipe(), SourceRole::Native)?;
-    require_recipe(
-        &parse(sources.budget, SourceRole::Budget)?,
-        budget_recipe(),
-        SourceRole::Budget,
-    )?;
-    require_recipe(
-        &parse(sources.input, SourceRole::Input)?,
-        input_recipe(),
-        SourceRole::Input,
-    )?;
-    require_recipe(
-        &parse(sources.json_size, SourceRole::JsonSize)?,
-        json_size_recipe(),
-        SourceRole::JsonSize,
-    )?;
-    require_recipe(
-        &parse(sources.exchange_schema, SourceRole::ExchangeSchema)?,
-        exchange_recipe(),
-        SourceRole::ExchangeSchema,
-    )?;
+    let mut definitions = Vec::new();
+    for (role, bytes, supported) in [
+        (SourceRole::Native, sources.native, native_recipe()),
+        (SourceRole::Budget, sources.budget, budget_recipe()),
+        (SourceRole::Input, sources.input, input_recipe()),
+        (SourceRole::JsonSize, sources.json_size, json_size_recipe()),
+        (
+            SourceRole::ExchangeSchema,
+            sources.exchange_schema,
+            exchange_recipe(),
+        ),
+    ] {
+        let parsed = parse(bytes, role)?;
+        definitions.extend(
+            require_recipe(&parsed, supported, role)?
+                .into_iter()
+                .map(|item| (role, item)),
+        );
+    }
 
     let mut extraction = NativeLimits {
         hits: Some(0),
         limits: None,
     };
-    for item in &mut native.items {
-        if let syn::Item::Fn(function) = item
+    for (role, item) in &mut definitions {
+        if *role == SourceRole::Native
+            && let syn::Item::Fn(function) = item
             && function.sig.ident == "validate_native_parameters"
         {
             extraction.visit_block_mut(&mut function.block);
@@ -132,9 +123,17 @@ pub(super) fn check_recipes(sources: &ContextSources<'_>) -> Result<SchemaInputL
     if extraction.hits != Some(1) {
         return Err(Refusal::SourceShape(SourceRole::Native));
     }
-    extraction
+    let limits = extraction
         .limits
-        .ok_or(Refusal::SourceShape(SourceRole::Native))
+        .ok_or(Refusal::SourceShape(SourceRole::Native))?;
+    Ok(MatchedDefinitions {
+        limits,
+        definitions,
+    })
+}
+
+pub(super) fn check_recipes(sources: &ContextSources<'_>) -> Result<SchemaInputLimits, Refusal> {
+    matched_definitions(sources).map(|matched| matched.limits)
 }
 
 fn nonempty_collection(value: &Value) -> bool {
@@ -166,7 +165,8 @@ fn require_recipe(
     actual: &syn::File,
     supported: syn::File,
     role: SourceRole,
-) -> Result<(), Refusal> {
+) -> Result<Vec<syn::Item>, Refusal> {
+    let mut selected = Vec::new();
     for expected in supported.items {
         let mut candidates = actual.items.iter().filter(|item| match (*item, &expected) {
             (syn::Item::Fn(left), syn::Item::Fn(right)) => left.sig.ident == right.sig.ident,
@@ -186,8 +186,9 @@ fn require_recipe(
         {
             return Err(Refusal::SourceShape(role));
         }
+        selected.push(candidate.clone());
     }
-    Ok(())
+    Ok(selected)
 }
 
 // One local cache is constructed and exclusively borrowed by one validation
@@ -232,11 +233,11 @@ pub(super) fn fresh_dispatch(
             }
         }
     };
-    require_recipe(
+    drop(require_recipe(
         &parse(source, SourceRole::DispatchGenerator)?,
         expected,
         SourceRole::DispatchGenerator,
-    )?;
+    )?);
     Ok(super::partition::CoupledPopulation {
         factories: 1,
         validations: 1,

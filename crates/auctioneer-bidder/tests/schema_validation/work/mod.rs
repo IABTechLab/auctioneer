@@ -1117,7 +1117,8 @@ mod tests {
         for (role, item) in &matched.definitions {
             if let syn::Item::Fn(function) = item {
                 names.push((format!("{role:?}"), function.sig.ident.to_string()));
-            } else if let syn::Item::Impl(implementation) = item {
+            }
+            if let syn::Item::Impl(implementation) = item {
                 let owner = implementation.self_ty.to_token_stream().to_string();
                 for member in &implementation.items {
                     if let syn::ImplItem::Fn(function) = member {

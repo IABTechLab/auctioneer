@@ -305,7 +305,7 @@ pub(crate) fn current_report(
                 check_program_context(view, &programs)?;
                 Ok(primitive)
             })
-            .map_err(|error| match error {
+            .map_err(|failure| match failure {
                 handoff::SourceError::Interpretation(error) => error,
                 handoff::SourceError::Binding
                 | handoff::SourceError::CompilerBinding

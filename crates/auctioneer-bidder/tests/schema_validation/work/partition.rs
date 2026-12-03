@@ -7370,8 +7370,14 @@ mod coupled_tests {
                 ] {
                     assert_factory_profiles(&no_regex, population, [1, 0, 0]);
                     assert_factory_profiles(&with_regex, population, [1, 4, 4]);
-                    factory_results.push(factory_helper_refusal(&no_regex, population));
-                    factory_results.push(factory_map_refusal(&no_regex, population));
+                    factory_results.push(
+                        missing_factory_helper(&no_regex, population)
+                            .check_boundary_coverage(&no_regex.recipe),
+                    );
+                    factory_results.push(
+                        misbound_factory_map(&no_regex, population)
+                            .check_boundary_coverage(&no_regex.recipe),
+                    );
                     append_factory_anchor_refusals(&with_regex, population, &mut factory_results);
                 }
                 assert_eq!(factory_results.len(), 12);
@@ -7383,10 +7389,10 @@ mod coupled_tests {
                 );
             }
 
-            fn factory_helper_refusal(
+            fn missing_factory_helper(
                 no_regex: &Fixture,
                 population: CoupledPopulation,
-            ) -> Result<(), CoupledRefusal> {
+            ) -> CoupledSearchBounds {
                 let mut missing = searches(no_regex, 7, population).unwrap();
                 assert_eq!(missing.check_boundary_coverage(&no_regex.recipe), Ok(()));
                 assert_eq!(missing.input.factory.programs.len(), 0);
@@ -7406,7 +7412,7 @@ mod coupled_tests {
                 let removed = missing.input.factory.helpers.remove(1);
                 assert_eq!(removed.target, function(&no_regex.recipe, INITIALIZER));
                 assert_eq!(missing.input.factory.helpers.len(), 1);
-                missing.check_boundary_coverage(&no_regex.recipe)
+                missing
             }
 
             fn assert_factory_profiles(
@@ -7483,7 +7489,7 @@ mod coupled_tests {
                     } = &op.kind
                         && callee == "Option::map"
                     {
-                        found += 1;
+                        found = found.checked_add(1).unwrap();
                         assert_eq!(profile.site, op.site);
                         assert_eq!(profile.receiver.as_ref(), Some(receiver));
                         assert_eq!(&profile.parameters, parameters);
@@ -7499,10 +7505,10 @@ mod coupled_tests {
                 assert_eq!(found, 1);
             }
 
-            fn factory_map_refusal(
+            fn misbound_factory_map(
                 no_regex: &Fixture,
                 population: CoupledPopulation,
-            ) -> Result<(), CoupledRefusal> {
+            ) -> CoupledSearchBounds {
                 let mut wrong_map = searches(no_regex, 7, population).unwrap();
                 assert_eq!(wrong_map.check_boundary_coverage(&no_regex.recipe), Ok(()));
                 assert_eq!(
@@ -7519,7 +7525,7 @@ mod coupled_tests {
                     initializer
                 );
                 wrong_map.input.factory.wrapper_map.site.function = initializer;
-                wrong_map.check_boundary_coverage(&no_regex.recipe)
+                wrong_map
             }
 
             fn append_factory_anchor_refusals(
