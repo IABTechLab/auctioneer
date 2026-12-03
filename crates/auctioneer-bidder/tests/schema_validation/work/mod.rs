@@ -809,6 +809,7 @@ fn source_duties(recipe: &Recipe) -> Result<BTreeSet<Primitive>, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema_validation::operations::source_syntax;
     use quote::ToTokens as _;
     use serde_json::json;
     use std::collections::BTreeSet;
@@ -1047,6 +1048,7 @@ mod tests {
 
     #[test]
     fn dimensions_vary_independently() {
+        assert_matched_context_definitions();
         let descriptor = json!({"identity":"fixture_capture_a"});
         let roots = json!({"fixture":"caller_roots"});
         let census = json!({"fixture":"existing_compiled_source_provenance"});
@@ -1099,6 +1101,103 @@ mod tests {
             }
         }
         assert_input_source_mutations(&binding, sources);
+    }
+
+    fn assert_matched_context_definitions() {
+        let matched = context::matched_definitions(&sources()).unwrap();
+        assert_eq!(
+            matched.limits,
+            SchemaInputLimits {
+                serialized_bytes: 0x0001_0000,
+                nodes: 4_096,
+                depth: 32,
+            }
+        );
+        let mut names = Vec::new();
+        for (role, item) in &matched.definitions {
+            if let syn::Item::Fn(function) = item {
+                names.push((format!("{role:?}"), function.sig.ident.to_string()));
+            } else if let syn::Item::Impl(implementation) = item {
+                let owner = implementation.self_ty.to_token_stream().to_string();
+                for member in &implementation.items {
+                    if let syn::ImplItem::Fn(function) = member {
+                        names.push((
+                            format!("{role:?}"),
+                            format!("{owner}::{}", function.sig.ident),
+                        ));
+                    }
+                }
+            }
+        }
+        names.sort();
+        let mut expected = [
+            ("Native", "validate_native_parameters"),
+            ("Budget", "SchemaWorkBudget::new"),
+            ("Budget", "SchemaWorkBudget::remaining"),
+            ("Budget", "SchemaWorkBudget::evaluate"),
+            ("Input", "measure_schema_input"),
+            ("Input", "InputMeasurement::charge_bytes"),
+            ("Input", "InputMeasurement::charge_node"),
+            ("Input", "InputMeasurement::check_string_len"),
+            ("Input", "InputMeasurement::charge_string"),
+            ("Input", "InputMeasurement::enter_container"),
+            ("Input", "InputMeasurement::visit"),
+            ("JsonSize", "Counter::write"),
+            ("JsonSize", "Counter::flush"),
+            ("JsonSize", "serialized_json_bytes"),
+            ("ExchangeSchema", "admit"),
+            ("ExchangeSchema", "retain_valid"),
+            ("ExchangeSchema", "error"),
+        ]
+        .map(|(role, name)| (role.to_owned(), name.to_owned()));
+        expected.sort();
+        assert_eq!(names.len(), 17);
+        assert_eq!(names, expected);
+        assert_context_original_items();
+    }
+
+    fn assert_context_original_items() {
+        let mut file = source_syntax::parse_file(INPUT).unwrap();
+        let witness: syn::Attribute = syn::parse_quote!(#[doc = "fake_original_context_document"]);
+        let mut changed = 0_usize;
+        for item in &mut file.items {
+            if let syn::Item::Fn(function) = item
+                && function.sig.ident == "measure_schema_input"
+            {
+                function.attrs.push(witness.clone());
+                changed = changed.checked_add(1).unwrap();
+            }
+        }
+        assert_eq!(changed, 1);
+        file.items.push(syn::parse_quote!(
+            fn fake_unused_context_noise() {
+                unknown_helper();
+            }
+        ));
+        let input = file.to_token_stream().to_string().into_bytes();
+        assert_ne!(input, INPUT);
+        let supplied = ContextSources {
+            input: &input,
+            ..sources()
+        };
+        let matched = context::matched_definitions(&supplied).unwrap();
+        let mut originals = 0_usize;
+        for (role, item) in &matched.definitions {
+            if let syn::Item::Fn(function) = item {
+                assert_ne!(function.sig.ident, "fake_unused_context_noise");
+                if *role == SourceRole::Input && function.sig.ident == "measure_schema_input" {
+                    assert!(function.attrs.iter().any(|attribute| {
+                        attribute.to_token_stream().to_string()
+                            == witness.to_token_stream().to_string()
+                    }));
+                    originals = originals.checked_add(1).unwrap();
+                }
+            }
+        }
+        assert_eq!(
+            originals, 1,
+            "retain the matched original item, not the supported recipe clone"
+        );
     }
 
     fn assert_input_source_mutations(binding: &ContextBinding<'_>, sources: ContextSources<'_>) {

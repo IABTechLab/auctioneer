@@ -77,6 +77,22 @@ pub(super) fn check_sources(sources: &ContextSources<'_>) -> Result<SchemaInputL
 
 // Conditional semantic DATA only. Actual callers still need check_sources'
 // complete identity join; this kernel cannot construct an AttemptContext.
+pub(super) struct MatchedDefinitions {
+    pub limits: SchemaInputLimits,
+    pub definitions: Vec<(SourceRole, syn::Item)>,
+}
+
+// Selected syntax DATA only; the existing reader/window still owns its bytes.
+// No source authority, helper price, capture layout or qualification is issued.
+pub(super) fn matched_definitions(
+    sources: &ContextSources<'_>,
+) -> Result<MatchedDefinitions, Refusal> {
+    Ok(MatchedDefinitions {
+        limits: check_recipes(sources)?,
+        definitions: Vec::new(),
+    })
+}
+
 pub(super) fn check_recipes(sources: &ContextSources<'_>) -> Result<SchemaInputLimits, Refusal> {
     // Literal recipes stay independent of the include_bytes! identities.
     let mut native = parse(sources.native, SourceRole::Native)?;
@@ -481,6 +497,9 @@ fn json_size_recipe() -> syn::File {
 }
 
 fn exchange_recipe() -> syn::File {
+    let resource: syn::Arm = syn::parse_quote!(
+        NativeSchemaError::Resource => (5, "bidder schema resource allowance exhausted"),
+    );
     syn::parse_quote! {
         use super::{AuctionContext, ErrorEntry, MakeRequestsOutput, PerBidderRequest, TmaxResolution};
         use auctioneer_bidder::schema::{
@@ -489,6 +508,15 @@ fn exchange_recipe() -> syn::File {
         };
         use auctioneer_openrtb::types::bid_request::BidRequest;
         use serde_json::Value;
+        fn error(reason: NativeSchemaError) -> ErrorEntry {
+            let (code, message) = match reason {
+                NativeSchemaError::InvalidParameters => (2, "invalid bidder parameters"),
+                NativeSchemaError::Unavailable => (5, "bidder schema unavailable"),
+                #resource
+                NativeSchemaError::Deadline => (5, "bidder schema deadline expired"),
+            };
+            ErrorEntry { code, message: message.into(), }
+        }
         pub(super) fn admit(
             ctx: &AuctionContext<'_>,
             pbr: &mut PerBidderRequest,
