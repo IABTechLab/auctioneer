@@ -208,6 +208,18 @@ fn uuid_effects(
     })
 }
 
+// Conditional per-serialization DATA. The caller must retain the original
+// scalar-only source recipe, precheck, Counter protocol and dependency join.
+// This is neither a work charge nor a claim about unbounded generic Serialize.
+fn counter_serialization_upper(
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    _usize_bits: u32,
+) -> Result<u64, EffectRefusal> {
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    Err(EffectRefusal::Inputs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +419,7 @@ mod tests {
 
     #[test]
     fn scalar_effects_cover_only_reached_prechecked_operands() {
+        assert_counter_prefix_bounds();
         let packet = packet();
         let binding = binding();
         let input = ScalarInputs {
@@ -483,6 +496,45 @@ mod tests {
         assert_eq!(
             scalar_effects(&missing, &binding, empty),
             Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::S1)))
+        );
+    }
+
+    fn assert_counter_prefix_bounds() {
+        let packet = packet();
+        let binding = binding();
+        for bits in [32, 64] {
+            assert_eq!(
+                counter_serialization_upper(&packet, &binding, bits),
+                Ok(458_741)
+            );
+        }
+        for (bytes, expected) in [(0, 160), (1, 160), (2, 160), (31, 206)] {
+            let mut changed = packet.clone();
+            let mut changed_binding = binding.clone();
+            changed.binding.caps.bytes = bytes;
+            changed_binding.caps.bytes = bytes;
+            assert_eq!(
+                counter_serialization_upper(&changed, &changed_binding, 64),
+                Ok(expected)
+            );
+        }
+        assert_eq!(
+            counter_serialization_upper(&packet, &binding, 128),
+            Err(EffectRefusal::Inputs)
+        );
+        let mut missing = packet.clone();
+        missing.constants.s2_number = None;
+        assert_eq!(
+            counter_serialization_upper(&missing, &binding, 64),
+            Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::S2)))
+        );
+        let mut changed = packet.clone();
+        changed.binding.caps.bytes = u64::MAX;
+        let mut changed_binding = binding.clone();
+        changed_binding.caps.bytes = u64::MAX;
+        assert_eq!(
+            counter_serialization_upper(&changed, &changed_binding, 64),
+            Err(EffectRefusal::Overflow)
         );
     }
 
