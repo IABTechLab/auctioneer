@@ -78,11 +78,23 @@ struct PartialCleanupPath {
     cache_drops: Vec<ActivePath>,
 }
 
+// At this point the throwing argument/constructor has unwound. Only our
+// factory frames remain; completed sibling drops are serial alternatives.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct UnwindCleanupPath {
+    region: Site,
+    retained: ActivePath,
+    cache_drops: Vec<ActivePath>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 enum Refusal {
     MissingCallee(usize),
     Cycle(usize),
     PartialCleanup,
+    UnwindSource,
+    UnwindShape,
+    NotDerived,
 }
 
 struct OwnerAnalysis {
@@ -91,6 +103,21 @@ struct OwnerAnalysis {
     operations: BodyOperations,
     shape: Result<StackShape, Refusal>,
     partial_cleanup: Result<Vec<PartialCleanupPath>, Refusal>,
+    unwind_cleanup: Result<Vec<UnwindCleanupPath>, Refusal>,
+}
+
+fn unwind_cleanup_paths(
+    recipe: &Recipe,
+    shape: &StackShape,
+    schedule: &OwnerSchedule,
+) -> Result<Vec<UnwindCleanupPath>, Refusal> {
+    let _lifecycle = schedule
+        .generated_field_lifecycle(recipe)
+        .map_err(|_error| Refusal::UnwindSource)?;
+    if *shape != derive_shape(recipe)? {
+        return Err(Refusal::UnwindShape);
+    }
+    Err(Refusal::NotDerived)
 }
 
 fn partial_cleanup_paths(
@@ -548,14 +575,23 @@ fn check_sources<'a>(
         let operations = operations::classify_source_body(body.syntax, &[], &[])
             .map_err(|_error| handoff::Refusal::BodiesUnavailable)?;
         let shape = derive_shape(operations.recipe());
+        let schedule =
+            owner_schedule_data(operations.recipe(), view.graph(), body.owner, body.marker);
         let partial_cleanup = shape
             .as_ref()
             .map_err(|_error| Refusal::PartialCleanup)
             .and_then(|derived_shape| {
-                let schedule =
-                    owner_schedule_data(operations.recipe(), view.graph(), body.owner, body.marker)
-                        .map_err(|_error| Refusal::PartialCleanup)?;
-                partial_cleanup_paths(operations.recipe(), derived_shape, &schedule)
+                let schedule = schedule
+                    .as_ref()
+                    .map_err(|_error| Refusal::PartialCleanup)?;
+                partial_cleanup_paths(operations.recipe(), derived_shape, schedule)
+            });
+        let unwind_cleanup = shape
+            .as_ref()
+            .map_err(|_error| Refusal::UnwindShape)
+            .and_then(|derived_shape| {
+                let schedule = schedule.as_ref().map_err(|_error| Refusal::UnwindSource)?;
+                unwind_cleanup_paths(operations.recipe(), derived_shape, schedule)
             });
         Ok(OwnerAnalysis {
             owner: body.owner.to_owned(),
@@ -563,6 +599,7 @@ fn check_sources<'a>(
             operations,
             shape,
             partial_cleanup,
+            unwind_cleanup,
         })
     })
 }
@@ -571,7 +608,8 @@ fn check_sources<'a>(
 mod tests {
     use super::{
         ActivePath, CallEdge, DutyKind, FrameKey, FrameSlot, OwnerAnalysis, PartialCleanupPath,
-        Refusal, StackDuty, StackShape, check_sources, derive_shape, partial_cleanup_paths,
+        Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources, derive_shape,
+        partial_cleanup_paths, unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::with_current_descriptor;
@@ -1270,12 +1308,141 @@ mod tests {
                 &schedule,
                 &expected,
             );
+            assert_actual_unwind_cleanup(analysis, &schedule, &expected);
         }
         assert!(partial_paths > 0);
         assert!(nonempty_prefixes > 0);
         assert!(
             three_field_controls > 0,
             "the zero/one/two-drop control must execute"
+        );
+    }
+
+    fn expected_unwind_cleanup(
+        recipe: &Recipe,
+        marker: &str,
+        partial: &[PartialCleanupPath],
+    ) -> Vec<UnwindCleanupPath> {
+        let outer = function(recipe, &format!("{marker}::new_search_cache"));
+        let calls = expected_calls(recipe)
+            .into_iter()
+            .filter(|edge| {
+                edge.site.function == outer
+                    && recipe.functions[&edge.target]
+                        .identity
+                        .ends_with("::new_search_cache")
+            })
+            .collect::<Vec<_>>();
+        let [edge] = calls.as_slice() else {
+            panic!("one inner factory before the outer Option::map callback");
+        };
+        let Kind::Scope { steps, .. } = &recipe.functions[&edge.target].body.kind else {
+            panic!("the original inner factory has a lexical scope");
+        };
+        let guard = steps.first().unwrap();
+        assert!(matches!(&guard.kind, Kind::Choice { .. }));
+        let retained = ActivePath {
+            frames: vec![FrameKey::Function(outer), FrameKey::Function(edge.target)],
+            calls: vec![edge.site.clone()],
+            duties: vec![],
+        };
+        let mut expected = vec![UnwindCleanupPath {
+            region: guard.site.clone(),
+            retained,
+            cache_drops: vec![],
+        }];
+        expected.extend(partial.iter().map(|row| UnwindCleanupPath {
+            region: row.initializer.clone(),
+            retained: row.path.clone(),
+            cache_drops: row.cache_drops.clone(),
+        }));
+        expected
+    }
+
+    fn assert_actual_unwind_cleanup(
+        analysis: &OwnerAnalysis,
+        schedule: &OwnerSchedule,
+        partial: &[PartialCleanupPath],
+    ) {
+        let recipe = analysis.operations.recipe();
+        let shape = analysis.shape.as_ref().unwrap();
+        let expected = expected_unwind_cleanup(recipe, &analysis.marker, partial);
+        assert_eq!(analysis.unwind_cleanup.as_deref(), Ok(expected.as_slice()));
+        assert_eq!(expected.len(), partial.len().checked_add(1).unwrap());
+        assert!(
+            expected[0].cache_drops.is_empty(),
+            "readiness precedes all fields"
+        );
+        if partial.len() == 3 {
+            assert_eq!(
+                expected
+                    .iter()
+                    .map(|row| row.cache_drops.len())
+                    .collect::<Vec<_>>(),
+                vec![0, 0, 1, 2],
+                "initial readiness and the zero/one/two completed-sibling prefixes"
+            );
+        }
+        for row in &expected {
+            assert_eq!(row.retained.frames.len(), 2);
+            assert_eq!(row.retained.calls.len(), 1);
+            assert!(
+                row.retained.duties.is_empty(),
+                "the throwing callee has unwound"
+            );
+            for activation in &row.cache_drops {
+                assert_eq!(activation.frames, row.retained.frames);
+                assert_eq!(activation.calls, row.retained.calls);
+                let [duty] = activation.duties.as_slice() else {
+                    panic!("sibling drops are serial, never simultaneously active");
+                };
+                assert!(matches!(&duty.kind, DutyKind::CacheDrop { .. }));
+                assert_ne!(duty.site, row.region, "never drop the failed field");
+            }
+        }
+        assert_unwind_refusals(recipe, shape, schedule);
+    }
+
+    fn assert_unwind_refusals(recipe: &Recipe, shape: &StackShape, schedule: &OwnerSchedule) {
+        assert!(!shape.paths.is_empty());
+        let mut missing = shape.clone();
+        missing.paths.remove(0);
+        assert_eq!(
+            unwind_cleanup_paths(recipe, &missing, schedule),
+            Err(Refusal::UnwindShape)
+        );
+        let mut duplicate = shape.clone();
+        duplicate.paths.push(shape.paths[0].clone());
+        assert_eq!(
+            unwind_cleanup_paths(recipe, &duplicate, schedule),
+            Err(Refusal::UnwindShape)
+        );
+        let mut detached = shape.clone();
+        detached.roots.clear();
+        assert_eq!(
+            unwind_cleanup_paths(recipe, &detached, schedule),
+            Err(Refusal::UnwindShape)
+        );
+        let mut retained_constructor = shape.clone();
+        retained_constructor.paths[0].duties.push(StackDuty {
+            site: Site {
+                function: schedule.roots().0,
+                lexical: vec![],
+            },
+            kind: DutyKind::Primitive(
+                Primitive::CacheConstruction,
+                "Regex::create_cache".to_owned(),
+            ),
+        });
+        assert_eq!(
+            unwind_cleanup_paths(recipe, &retained_constructor, schedule),
+            Err(Refusal::UnwindShape)
+        );
+        let mut stale = recipe.clone();
+        stale.functions.get_mut(&schedule.roots().0).unwrap().result = Ty::Bool;
+        assert_eq!(
+            unwind_cleanup_paths(&stale, shape, schedule),
+            Err(Refusal::UnwindSource)
         );
     }
 
