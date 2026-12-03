@@ -247,8 +247,8 @@ impl OwnerSchedule {
         })
     }
 
-    // Tests-first refusal: check the original roots/lifecycle and component
-    // inputs, but do not issue phase evidence until the derivation is implemented.
+    // Source-ordered cache components only. The complete bundle conservatively
+    // funds every prefix; other helper/service lifetimes remain separate duties.
     pub(in crate::schema_validation) fn cache_component_phases<'a>(
         &'a self,
         recipe: &'a Recipe,
@@ -256,9 +256,38 @@ impl OwnerSchedule {
         wrapper_inline: usize,
         hostname_peak: Option<usize>,
     ) -> Result<CacheComponentPhases<'a>, Refusal> {
-        self.generated_field_lifecycle(recipe)?;
-        self.component_bundle(program_peaks, wrapper_inline, hostname_peak)?;
-        Err(Refusal::NotDerived)
+        let lifecycle = self.generated_field_lifecycle(recipe)?;
+        let bundle = self.component_bundle(program_peaks, wrapper_inline, hostname_peak)?;
+        let supplied: BTreeMap<_, _> = program_peaks
+            .iter()
+            .map(|(program, peak)| (program.as_str(), *peak))
+            .collect();
+        let mut completed_bytes = 0_usize;
+        let mut initializers = Vec::new();
+        for (field, cleanup) in self.initializers.iter().zip(lifecycle.field_initializers()) {
+            let constructor_bytes = supplied
+                .get(field.program.as_str())
+                .copied()
+                .ok_or_else(|| Refusal::MissingProgramCost(field.program.clone()))?;
+            // The nonnegative full sum was already checked by component_bundle;
+            // retain checked intermediate arithmetic rather than rely on wrapping.
+            let peak_bytes = completed_bytes
+                .checked_add(constructor_bytes)
+                .ok_or(Refusal::ComponentHeap(BundleHeapError::Arithmetic))?;
+            initializers.push(InitializerComponentPhase {
+                initializer: &field.site,
+                cleanup,
+                completed_bytes,
+                constructor_bytes,
+                peak_bytes,
+            });
+            completed_bytes = peak_bytes;
+        }
+        Ok(CacheComponentPhases {
+            lifecycle,
+            initializers,
+            bundle,
+        })
     }
 
     // Conditional component DATA only. A successful projection does not price
@@ -2002,7 +2031,7 @@ mod tests {
             super::single_expression(&recipe.functions[&schedule.validation_root].body).unwrap();
         assert!(ptr::eq(
             phases.lifecycle.validation_borrow(),
-            &validation.site
+            ptr::from_ref(&validation.site)
         ));
         assert_eq!(phases.initializers.len(), schedule.initializers.len());
         for ((phase, field), cleanup) in phases
@@ -2011,12 +2040,12 @@ mod tests {
             .zip(&schedule.initializers)
             .zip(lifecycle.field_initializers())
         {
-            assert!(ptr::eq(phase.initializer, &field.site));
+            assert!(ptr::eq(phase.initializer, ptr::from_ref(&field.site)));
             assert_eq!(phase.cleanup, cleanup);
             let (none, none_drops) = phase.cleanup.on_none();
             let (region, unwind_drops) = phase.cleanup.on_unwind_in_region();
-            assert!(ptr::eq(none, &field.early_return));
-            assert!(ptr::eq(region, &field.site));
+            assert!(ptr::eq(none, ptr::from_ref(&field.early_return)));
+            assert!(ptr::eq(region, ptr::from_ref(&field.site)));
             for duties in [none_drops, unwind_drops] {
                 assert_eq!(
                     duties
@@ -2557,6 +2586,10 @@ mod tests {
                 .count(),
             0
         );
+        assert_zero_field_component_phases(original, &schedule);
+    }
+
+    fn assert_zero_field_component_phases(original: &Recipe, schedule: &OwnerSchedule) {
         let mut no_roots = original.clone();
         assert!(!no_roots.roots.is_empty());
         no_roots.roots.clear();
@@ -2575,6 +2608,6 @@ mod tests {
             "zero fields still require source-bound wrapper/hostname component phases"
         );
         let phases = phase_result.unwrap();
-        assert_component_phase_sources(original, &schedule, &phases);
+        assert_component_phase_sources(original, schedule, &phases);
     }
 }
