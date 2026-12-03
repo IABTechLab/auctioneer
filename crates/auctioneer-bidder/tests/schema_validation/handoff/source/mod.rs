@@ -548,7 +548,7 @@ mod tests {
             )
         );
         assert_eq!(inputs.sources, data.sources.as_slice());
-        assert_eq!(inputs.source_count(), 24);
+        assert_eq!(inputs.source_count(), 25);
         for (source, spec) in inputs.sources.iter().zip(source_roster()) {
             assert_eq!(source.unit, format!("{:?}", spec.unit));
             assert!(source.path.is_absolute());
@@ -596,7 +596,7 @@ mod tests {
         ]
     }
 
-    const INDEPENDENT_SOURCE_ROSTER: [(SourceUnit, &str); 24] = [
+    const INDEPENDENT_SOURCE_ROSTER: [(SourceUnit, &str); 25] = [
         (
             SourceUnit::Context(SourceRole::Native),
             "crates/auctioneer-bidder/src/schema/native.rs",
@@ -612,6 +612,10 @@ mod tests {
         (
             SourceUnit::Context(SourceRole::JsonSize),
             "crates/auctioneer-runtime/src/json_size.rs",
+        ),
+        (
+            SourceUnit::Context(SourceRole::JsonField),
+            "crates/auctioneer-openrtb/src/types/field.rs",
         ),
         (
             SourceUnit::Context(SourceRole::ExchangeSchema),
@@ -704,13 +708,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             INDEPENDENT_SOURCE_ROSTER
         );
-        assert_eq!(complete.len(), 24);
+        assert_eq!(complete.len(), 25);
         assert_eq!(
             complete
                 .iter()
                 .filter(|spec| matches!(spec.unit, SourceUnit::Context(_)))
                 .count(),
-            10
+            11
         );
         assert_eq!(
             complete
@@ -724,8 +728,8 @@ mod tests {
             .map(|spec| format!("{:?}", spec.unit))
             .collect();
         let paths: BTreeSet<_> = complete.iter().map(|spec| spec.relative).collect();
-        assert_eq!(units.len(), 24);
-        assert_eq!(paths.len(), 24);
+        assert_eq!(units.len(), 25);
+        assert_eq!(paths.len(), 25);
     }
 
     fn assert_opening_coverage_control(
@@ -734,7 +738,7 @@ mod tests {
         data: &Fixture,
     ) {
         let mut reads = replay(data);
-        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(24));
+        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(25));
         assert_eq!(*reads.events.borrow(), expected_events());
         // Missing own-source coverage gates consumer entry and retains
         // every closing check.
@@ -982,7 +986,7 @@ mod tests {
                 registry_projection = Some((projection, lock_witness));
                 Ok::<_, ConsumerError>(count)
             });
-            assert_eq!(actual, Ok(24));
+            assert_eq!(actual, Ok(25));
             assert_opening_coverage_control(seed, view, &data);
             assert_postcapture_control(seed, view, &data);
             assert_eq!(
@@ -1262,7 +1266,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(24));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(25));
             for phase in [Phase::Before, Phase::After] {
                 for change_path in [true, false] {
                     let mut reads = replay(&data);
@@ -1455,7 +1459,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(24));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(25));
             assert_coverage_controls(seed, view, &data);
             assert_hash_controls(seed, view, &data);
             for (index, spec) in source_roster().enumerate() {
@@ -1519,7 +1523,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut positive = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(24));
+            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(25));
             assert_eq!(*positive.events.borrow(), expected_events());
             let mut refused = replay(&data);
             assert_eq!(

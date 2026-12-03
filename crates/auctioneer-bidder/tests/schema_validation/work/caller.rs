@@ -246,6 +246,7 @@ pub(super) fn consumed_context_sources<'a>(
         budget: source(SourceRole::Budget)?,
         input: source(SourceRole::Input)?,
         json_size: source(SourceRole::JsonSize)?,
+        json_field: source(SourceRole::JsonField)?,
         exchange_schema: source(SourceRole::ExchangeSchema)?,
         exchange_run: source(SourceRole::ExchangeRun)?,
         exchange_split: source(SourceRole::ExchangeSplit)?,
@@ -269,6 +270,7 @@ fn check_context_receipt(
         SourceRole::Budget
         | SourceRole::Input
         | SourceRole::JsonSize
+        | SourceRole::JsonField
         | SourceRole::ExchangeSchema
         | SourceRole::ExchangeRun
         | SourceRole::ExchangeSplit
@@ -1973,7 +1975,7 @@ pub(super) mod tests {
     use crate::schema_validation::handoff::SourceInputs;
     use crate::schema_validation::work::{
         BUDGET, ContextBinding, ContextSources, DISPATCH_GENERATOR, EXCHANGE_LIMITS, EXCHANGE_RUN,
-        EXCHANGE_SCHEMA, EXCHANGE_SPLIT, FORMATS, INPUT, JSON_SIZE, NATIVE, SourceRole,
+        EXCHANGE_SCHEMA, EXCHANGE_SPLIT, FORMATS, INPUT, JSON_FIELD, JSON_SIZE, NATIVE, SourceRole,
         bind_attempt_context, context_source_paths,
     };
     use quote::{ToTokens as _, quote};
@@ -2102,6 +2104,7 @@ pub(super) mod tests {
             budget: BUDGET,
             input: INPUT,
             json_size: JSON_SIZE,
+            json_field: JSON_FIELD,
             exchange_schema: EXCHANGE_SCHEMA,
             exchange_run: EXCHANGE_RUN,
             exchange_split: EXCHANGE_SPLIT,
@@ -2118,7 +2121,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 24 {
+        if inputs.source_count() != 25 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -2409,6 +2412,7 @@ pub(super) mod tests {
                 SourceRole::Budget => context.budget,
                 SourceRole::Input => context.input,
                 SourceRole::JsonSize => context.json_size,
+                SourceRole::JsonField => context.json_field,
                 SourceRole::ExchangeSchema => context.exchange_schema,
                 SourceRole::ExchangeRun => context.exchange_run,
                 SourceRole::ExchangeSplit => context.exchange_split,

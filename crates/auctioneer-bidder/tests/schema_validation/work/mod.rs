@@ -56,6 +56,7 @@ context_source_data! {
     BUDGET: Budget => "crates/auctioneer-bidder/src/schema/mod.rs",
     INPUT: Input => "crates/auctioneer-bidder/src/schema/input.rs",
     JSON_SIZE: JsonSize => "crates/auctioneer-runtime/src/json_size.rs",
+    JSON_FIELD: JsonField => "crates/auctioneer-openrtb/src/types/field.rs",
     EXCHANGE_SCHEMA: ExchangeSchema => "crates/auctioneer-exchange/src/run/schema.rs",
     EXCHANGE_RUN: ExchangeRun => "crates/auctioneer-exchange/src/run/mod.rs",
     EXCHANGE_SPLIT: ExchangeSplit => "crates/auctioneer-exchange/src/split/mod.rs",
@@ -83,6 +84,7 @@ pub(super) struct ContextSources<'a> {
     budget: &'a [u8],
     input: &'a [u8],
     json_size: &'a [u8],
+    json_field: &'a [u8],
     exchange_schema: &'a [u8],
     exchange_run: &'a [u8],
     exchange_split: &'a [u8],
@@ -104,6 +106,7 @@ pub(super) enum SourceRole {
     Budget,
     Input,
     JsonSize,
+    JsonField,
     ExchangeSchema,
     ExchangeRun,
     ExchangeSplit,
@@ -823,6 +826,7 @@ mod tests {
             budget: BUDGET,
             input: INPUT,
             json_size: JSON_SIZE,
+            json_field: JSON_FIELD,
             exchange_schema: EXCHANGE_SCHEMA,
             exchange_run: EXCHANGE_RUN,
             exchange_split: EXCHANGE_SPLIT,
@@ -848,6 +852,7 @@ mod tests {
             (SourceRole::Budget, sources.budget, BUDGET),
             (SourceRole::Input, sources.input, INPUT),
             (SourceRole::JsonSize, sources.json_size, JSON_SIZE),
+            (SourceRole::JsonField, sources.json_field, JSON_FIELD),
             (
                 SourceRole::ExchangeSchema,
                 sources.exchange_schema,
@@ -1104,6 +1109,7 @@ mod tests {
     }
 
     fn assert_matched_context_definitions() {
+        assert_json_field_borrow_recipe();
         let matched = context::matched_definitions(&sources()).unwrap();
         assert_eq!(
             matched.limits,
@@ -1148,15 +1154,70 @@ mod tests {
             ("JsonSize", "Counter::write"),
             ("JsonSize", "Counter::flush"),
             ("JsonSize", "serialized_json_bytes"),
+            ("JsonField", "JsonField < T >::is_missing"),
+            ("JsonField", "JsonField < T >::as_ref"),
+            ("JsonField", "JsonField < T >::as_mut"),
             ("ExchangeSchema", "admit"),
             ("ExchangeSchema", "retain_valid"),
             ("ExchangeSchema", "error"),
         ]
         .map(|(role, name)| (role.to_owned(), name.to_owned()));
         expected.sort();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 22);
         assert_eq!(names, expected);
         assert_context_original_items();
+    }
+
+    fn assert_json_field_borrow_recipe() {
+        let parsed = source_syntax::parse_file(JSON_FIELD).unwrap();
+        let mut implementations = parsed.items.iter().filter_map(|item| match item {
+            syn::Item::Impl(implementation)
+                if implementation.trait_.is_none()
+                    && implementation.self_ty.to_token_stream().to_string()
+                        == "JsonField < T >" =>
+            {
+                Some(implementation)
+            }
+            _ => None,
+        });
+        let original = implementations.next().unwrap();
+        assert!(implementations.next().is_none());
+        let mut methods = original.items.iter().filter_map(|item| match item {
+            syn::ImplItem::Fn(function) if function.sig.ident == "as_ref" => Some(function),
+            _ => None,
+        });
+        let method = methods.next().unwrap();
+        assert!(methods.next().is_none());
+        let expected: syn::Block = syn::parse_quote!({
+            match self {
+                Self::Value(value) => Some(value),
+                Self::Missing | Self::Null => None,
+            }
+        });
+        assert_eq!(
+            method.block.to_token_stream().to_string(),
+            expected.to_token_stream().to_string()
+        );
+        for changed in [
+            edited(JSON_FIELD, "as_ref", &mut |body| {
+                *body = syn::parse_quote!({ None })
+            }),
+            edited(JSON_FIELD, "as_ref", &mut |body| {
+                body.stmts
+                    .insert(0, syn::parse_quote!(fake_hidden_owner();));
+            }),
+        ] {
+            assert_ne!(changed, JSON_FIELD);
+            let supplied = ContextSources {
+                json_field: &changed,
+                ..sources()
+            };
+            assert_eq!(
+                context::check_recipes(&supplied),
+                Err(Refusal::SourceShape(SourceRole::JsonField)),
+                "the original caller accessor, not just its digest, must match"
+            );
+        }
     }
 
     fn assert_context_original_items() {

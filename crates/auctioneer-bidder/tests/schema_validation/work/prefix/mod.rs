@@ -103,9 +103,9 @@ fn scalar_error(error: ScalarRefusal) -> Refusal {
 mod tests {
     use super::super::{
         AttemptContext, BUDGET, CallerFacts, ContextBinding, ContextSources, DISPATCH_GENERATOR,
-        EXCHANGE_LIMITS, EXCHANGE_RUN, EXCHANGE_SCHEMA, EXCHANGE_SPLIT, FORMATS, INPUT, JSON_SIZE,
-        NATIVE, NativePath, Population, PrefixCounts, Refusal, SchemaInputError, SchemaInputStats,
-        SourceRole, bind_attempt_context, measure_schema_input, prefix_counts,
+        EXCHANGE_LIMITS, EXCHANGE_RUN, EXCHANGE_SCHEMA, EXCHANGE_SPLIT, FORMATS, INPUT, JSON_FIELD,
+        JSON_SIZE, NATIVE, NativePath, Population, PrefixCounts, Refusal, SchemaInputError,
+        SchemaInputStats, SourceRole, bind_attempt_context, measure_schema_input, prefix_counts,
     };
     use super::scalar::SourceUnit as ScalarSourceUnit;
     use super::{ScalarData, ScalarRefusal, attach_bounds, scalar_fixture};
@@ -130,6 +130,7 @@ mod tests {
             budget: BUDGET,
             input: INPUT,
             json_size: JSON_SIZE,
+            json_field: JSON_FIELD,
             exchange_schema: EXCHANGE_SCHEMA,
             exchange_run: EXCHANGE_RUN,
             exchange_split: EXCHANGE_SPLIT,
@@ -694,6 +695,7 @@ mod tests {
             SourceRole::JsonSize => sources.json_size = changed,
             SourceRole::Native
             | SourceRole::Budget
+            | SourceRole::JsonField
             | SourceRole::ExchangeSchema
             | SourceRole::ExchangeRun
             | SourceRole::ExchangeSplit

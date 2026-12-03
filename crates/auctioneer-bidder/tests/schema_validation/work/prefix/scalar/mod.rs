@@ -222,6 +222,7 @@ fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Ref
         native: sources.bytes(SourceUnit::Native),
         input: sources.bytes(SourceUnit::Input),
         json_size: sources.bytes(SourceUnit::JsonSize),
+        json_field: work::JSON_FIELD,
         budget: work::BUDGET,
         exchange_schema: work::EXCHANGE_SCHEMA,
         exchange_run: work::EXCHANGE_RUN,
@@ -238,6 +239,7 @@ fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Ref
         }
         work::Refusal::SourceShape(
             SourceRole::Budget
+            | SourceRole::JsonField
             | SourceRole::ExchangeSchema
             | SourceRole::ExchangeRun
             | SourceRole::ExchangeSplit

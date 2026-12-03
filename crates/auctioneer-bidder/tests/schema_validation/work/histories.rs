@@ -329,6 +329,7 @@ mod tests {
             budget: super::super::BUDGET,
             input: super::super::INPUT,
             json_size: super::super::JSON_SIZE,
+            json_field: super::super::JSON_FIELD,
             exchange_schema: super::super::EXCHANGE_SCHEMA,
             exchange_run: super::super::EXCHANGE_RUN,
             exchange_split: super::super::EXCHANGE_SPLIT,

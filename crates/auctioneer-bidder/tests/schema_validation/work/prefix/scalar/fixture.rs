@@ -5,7 +5,7 @@ use crate::schema_residency::read_regular;
 use crate::schema_validation::work::context::check_sources;
 use crate::schema_validation::work::{
     BUDGET, ContextSources, DISPATCH_GENERATOR, EXCHANGE_LIMITS, EXCHANGE_RUN, EXCHANGE_SCHEMA,
-    EXCHANGE_SPLIT, FORMATS, INPUT, JSON_SIZE, NATIVE,
+    EXCHANGE_SPLIT, FORMATS, INPUT, JSON_FIELD, JSON_SIZE, NATIVE,
 };
 use quote::ToTokens as _;
 use sha2::{Digest as _, Sha256};
@@ -62,6 +62,7 @@ fn native_limits() -> SchemaInputLimits {
         budget: BUDGET,
         input: INPUT,
         json_size: JSON_SIZE,
+        json_field: JSON_FIELD,
         exchange_schema: EXCHANGE_SCHEMA,
         exchange_run: EXCHANGE_RUN,
         exchange_split: EXCHANGE_SPLIT,
