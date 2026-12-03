@@ -214,10 +214,25 @@ fn uuid_effects(
 fn counter_serialization_upper(
     packet: &PremiseData<'_>,
     binding: &Binding<'_>,
-    _usize_bits: u32,
+    usize_bits: u32,
 ) -> Result<u64, EffectRefusal> {
     validate(packet, binding).map_err(EffectRefusal::Premise)?;
-    Err(EffectRefusal::Inputs)
+    if !matches!(usize_bits, 32 | 64) {
+        return Err(EffectRefusal::Inputs);
+    }
+    let c = &packet.constants;
+    // The matched precheck precedes every string serializer. Tiny byte caps
+    // exclude that call, not scalar calls whose subsequent charge can refuse.
+    let string = match packet.binding.caps.bytes.checked_sub(2) {
+        Some(raw) => add(
+            multiply(required(c.s1_raw, Premise::S1)?, raw)?,
+            required(c.s1_framing, Premise::S1)?,
+        )?,
+        None => 0,
+    };
+    Ok(string
+        .max(required(c.s1_null_bool, Premise::S1)?)
+        .max(required(c.s2_number, Premise::S2)?))
 }
 
 #[cfg(test)]
