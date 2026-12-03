@@ -9,7 +9,9 @@
 use super::{handoff, operations, public_names};
 use crate::schema_build::ResolvedRegexDependencies;
 use crate::schema_build::application::CapturedSeed;
+use crate::schema_cache_bounds::NfaDimensions;
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
+use crate::schema_selected_half_search::HalfDirection;
 use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -347,10 +349,11 @@ fn check_program_context(
             operations::premises::Refusal::Cap,
         ));
     }
-    let expected = view
+    let retained = view
         .programs()
-        .map(|(id, _, _)| id)
-        .collect::<BTreeSet<_>>();
+        .map(|(id, pattern, nfas)| (id, (pattern, nfas)))
+        .collect::<BTreeMap<_, _>>();
+    let expected = retained.keys().copied().collect::<BTreeSet<_>>();
     let certificates = programs
         .certificates
         .iter()
@@ -368,6 +371,19 @@ fn check_program_context(
         || programs.configurations.len() != expected.len()
     {
         return Err(Refusal::ProgramProfile);
+    }
+    for row in &programs.certificates {
+        let &(pattern, [forward, reverse]) =
+            retained.get(row.identity).ok_or(Refusal::ProgramProfile)?;
+        let active = match row.certificate.direction {
+            HalfDirection::CoreForward => forward,
+            HalfDirection::ReverseAnchored => reverse,
+        };
+        let dimensions =
+            NfaDimensions::from_nfa(active).map_err(|_error| Refusal::ProgramProfile)?;
+        if row.pattern != pattern || row.certificate.work_dimensions.nfa != dimensions {
+            return Err(Refusal::ProgramProfile);
+        }
     }
     for (_, config) in &programs.configurations {
         if config.get_nfa_size_limit() != Some(0x0001_0000)
