@@ -113,8 +113,17 @@ fn partial_cleanup_paths(
     {
         return Err(Refusal::PartialCleanup);
     }
+    let lifecycle = schedule
+        .generated_field_lifecycle(recipe)
+        .map_err(|_error| Refusal::PartialCleanup)?;
     let mut result = Vec::new();
-    for (initializer, early_return, initialized_fields) in schedule.failed_initializers() {
+    for prefix in lifecycle.field_initializers() {
+        let (early_return, drops) = prefix.on_none();
+        let (initializer, _) = prefix.on_unwind_in_region();
+        let initialized_fields = drops
+            .duties()
+            .map(|(field, _, _)| field.to_owned())
+            .collect::<Vec<_>>();
         let inner = recipe
             .functions
             .get(&initializer.function)
@@ -170,12 +179,12 @@ fn partial_cleanup_paths(
         // Prior fields need release, but the pending constructor cannot be live.
         let mut path = candidate.clone();
         path.duties.clear();
-        let cache_drops = partial_cache_drops(schedule, initializer, initialized_fields, &path)?;
+        let cache_drops = partial_cache_drops(schedule, initializer, &initialized_fields, &path)?;
         result.push(PartialCleanupPath {
             initializer: initializer.clone(),
             early_return: early_return.clone(),
             path,
-            initialized_fields: initialized_fields.to_vec(),
+            initialized_fields,
             cache_drops,
         });
     }

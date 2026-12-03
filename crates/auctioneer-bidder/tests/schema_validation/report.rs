@@ -6,7 +6,7 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::{handoff, operations, public_names};
+use super::{handoff, operations, public_names, storage};
 use crate::schema_build::ResolvedRegexDependencies;
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_cache_bounds::NfaDimensions;
@@ -20,6 +20,7 @@ use std::slice;
 type Bodies<'a> = handoff::CheckedBodies<
     'a,
     (
+        String,
         String,
         Result<operations::BodyOperations, operations::Refusal>,
     ),
@@ -73,6 +74,7 @@ pub(super) enum Refusal {
     RetiredCandidate,
     NonCanonicalField,
     IncompleteSource,
+    StorageLifecycle,
     RegistryBinding,
     SourceWindow,
     FormatProfile,
@@ -268,8 +270,23 @@ fn describe_validation(
         check_contexts(&coverage.contexts)?;
         public_names::check_public_dispositions(seed, view, census)
             .map_err(|_error| Refusal::Binding)?;
-        if bodies.analyses().iter().any(|(_, body)| body.is_err()) {
-            return Err(Refusal::IncompleteSource);
+        let classified = bodies
+            .analyses()
+            .iter()
+            .map(|(owner, marker, analysis)| {
+                analysis
+                    .as_ref()
+                    .map(|body| (owner, marker, body))
+                    .map_err(|_error| Refusal::IncompleteSource)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (owner, marker, body) in classified {
+            let schedule = storage::owner_schedule_data(body.recipe(), view.graph(), owner, marker)
+                .map_err(|_error| Refusal::StorageLifecycle)?;
+            schedule
+                .generated_field_lifecycle(body.recipe())
+                .map(|_lifecycle| ())
+                .map_err(|_error| Refusal::StorageLifecycle)?;
         }
         let document = incomplete_document(view.binding(), &coverage_document(view, census));
         check_current_report(&document)?;
@@ -319,6 +336,7 @@ pub(crate) fn current_report(
             let bodies = handoff::checked_bodies(seed, view, |body| {
                 Ok((
                     body.owner.to_owned(),
+                    body.marker.to_owned(),
                     operations::classify_source_body(body.syntax, slice::from_ref(&primitive), &[]),
                 ))
             })
@@ -867,6 +885,7 @@ mod tests {
             let bodies = handoff::checked_bodies(seed, view, |body| {
                 Ok((
                     body.owner.to_owned(),
+                    body.marker.to_owned(),
                     operations::classify_source_body(body.syntax, &[], &[]),
                 ))
             })
@@ -876,7 +895,7 @@ mod tests {
                 bodies.analyses().len(),
                 view.graph()["declarations"].as_array().unwrap().len()
             );
-            assert!(bodies.analyses().iter().all(|(_, body)| body.is_ok()));
+            assert!(bodies.analyses().iter().all(|(_, _, body)| body.is_ok()));
             let lane = if cfg!(feature = "insecure-bidders") {
                 Lane::Development
             } else {

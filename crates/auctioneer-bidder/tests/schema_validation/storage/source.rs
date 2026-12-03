@@ -54,7 +54,97 @@ pub(in crate::schema_validation) struct OwnerSchedule {
     callbacks: Vec<CallbackOverlap>,
 }
 
+// Generated fields only. Default Rust drop invokes these duties serially;
+// iterator order is membership order, not a destructor-order claim.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct SerialFieldDrops<'a>(&'a [FieldInitializer]);
+
+impl<'a> SerialFieldDrops<'a> {
+    pub(in crate::schema_validation) fn duties(
+        self,
+    ) -> impl ExactSizeIterator<Item = (&'a str, &'a str, &'a Site)> + 'a {
+        self.0
+            .iter()
+            .map(|field| (field.field.as_str(), field.program.as_str(), &field.site))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct PrefixCleanup<'a> {
+    none_at: &'a Site,
+    unwind_region: &'a Site,
+    initialized: SerialFieldDrops<'a>,
+}
+
+impl<'a> PrefixCleanup<'a> {
+    pub(in crate::schema_validation) fn on_none(self) -> (&'a Site, SerialFieldDrops<'a>) {
+        (self.none_at, self.initialized)
+    }
+
+    // Whole initializer region: readiness/argument evaluation and constructor.
+    // Not an active callee: stack must retain argument-before-callee exclusion.
+    pub(in crate::schema_validation) fn on_unwind_in_region(
+        self,
+    ) -> (&'a Site, SerialFieldDrops<'a>) {
+        (self.unwind_region, self.initialized)
+    }
+}
+
+// Local default-drop implication, not proof that a caller drops its return.
+// Dependency constructor/drop internals, callbacks and other owners are outside.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedFieldLifecycle<'a> {
+    transfers: [&'a Site; 3],
+    pending_option_map: &'a Site,
+    validation_borrow: &'a Site,
+    initial_readiness: PrefixCleanup<'a>,
+    initializers: Vec<PrefixCleanup<'a>>,
+    wrapper_drop: SerialFieldDrops<'a>,
+}
+
+impl<'a> GeneratedFieldLifecycle<'a> {
+    // Source aggregates only: inner cache, inner Some, outer wrapper.
+    pub(in crate::schema_validation) fn transfer_sites(&self) -> [&'a Site; 3] {
+        self.transfers
+    }
+
+    // Pending helper protocol boundary; no ownership or unwind proof is issued.
+    pub(in crate::schema_validation) fn pending_option_map_boundary(&self) -> &'a Site {
+        self.pending_option_map
+    }
+
+    pub(in crate::schema_validation) fn validation_borrow(&self) -> &'a Site {
+        self.validation_borrow
+    }
+
+    pub(in crate::schema_validation) fn initial_readiness(&self) -> PrefixCleanup<'a> {
+        self.initial_readiness
+    }
+
+    pub(in crate::schema_validation) fn field_initializers(
+        &self,
+    ) -> impl ExactSizeIterator<Item = PrefixCleanup<'a>> + '_ {
+        self.initializers.iter().copied()
+    }
+
+    // One duty per initialized field when the returned wrapper is destroyed,
+    // normally or during supported ordinary unwind; no caller release assertion.
+    pub(in crate::schema_validation) fn on_wrapper_drop(&self) -> SerialFieldDrops<'a> {
+        self.wrapper_drop
+    }
+}
+
 impl OwnerSchedule {
+    pub(in crate::schema_validation) fn generated_field_lifecycle<'a>(
+        &'a self,
+        recipe: &'a Recipe,
+    ) -> Result<GeneratedFieldLifecycle<'a>, Refusal> {
+        if !recipe.functions.contains_key(&self.factory_root) {
+            return Err(Refusal::MissingRoot);
+        }
+        Err(Refusal::NotDerived)
+    }
+
     // Conditional component DATA only. A successful projection does not price
     // cache construction, cleanup, ordinary helpers or complete call frames.
     pub(in crate::schema_validation) fn component_bundle(
@@ -894,6 +984,9 @@ pub(super) fn check_sources<'a>(
             .and_then(|operations| {
                 let roots = native_roots(view.graph(), body.owner, body.marker);
                 let schedule = derive_owner(operations.recipe(), &roots)?;
+                schedule
+                    .generated_field_lifecycle(operations.recipe())
+                    .map(|_lifecycle| ())?;
                 Ok(OwnerAnalysis {
                     owner: body.owner.to_owned(),
                     marker: body.marker.to_owned(),
@@ -1415,6 +1508,177 @@ mod tests {
         assert_eq!(fields.len(), 3);
         assert_eq!(derive_owner(&extra, &roots()), Err(Refusal::Constructor));
         assert_component_bundle(original);
+        assert_generated_field_lifecycle(original, &anchors, &readiness);
+        assert_eq!(
+            schedule
+                .generated_field_lifecycle(&reordered)
+                .map(|_lifecycle| ()),
+            Err(Refusal::InitializerOrder)
+        );
+        assert_eq!(
+            schedule
+                .generated_field_lifecycle(&extra)
+                .map(|_lifecycle| ()),
+            Err(Refusal::Constructor)
+        );
+    }
+
+    fn assert_generated_field_lifecycle(recipe: &Recipe, anchors: &[Site], readiness: &[Site]) {
+        let schedule = derive_owner(recipe, &roots()).unwrap();
+        let result = schedule.generated_field_lifecycle(recipe);
+        assert_eq!(result.as_ref().map(|_lifecycle| ()), Ok(()));
+        let lifecycle = result.unwrap();
+        let duties = lifecycle
+            .on_wrapper_drop()
+            .duties()
+            .map(|(field, program, site)| (field.to_owned(), program.to_owned(), site.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            duties,
+            vec![
+                (
+                    "pattern_0_cache".to_owned(),
+                    "__fakemarker_impl::PATTERN_0_REGEX".to_owned(),
+                    anchors[0].clone(),
+                ),
+                (
+                    "pattern_1_cache".to_owned(),
+                    "__fakemarker_impl::PATTERN_1_REGEX".to_owned(),
+                    anchors[1].clone(),
+                ),
+            ]
+        );
+        let failures = lifecycle
+            .field_initializers()
+            .map(|failure| {
+                let (none, none_drops) = failure.on_none();
+                let (unwind_region, unwind_drops) = failure.on_unwind_in_region();
+                let none_fields = none_drops
+                    .duties()
+                    .map(|(field, _, _)| field.to_owned())
+                    .collect::<Vec<_>>();
+                let unwind_fields = unwind_drops
+                    .duties()
+                    .map(|(field, _, _)| field.to_owned())
+                    .collect::<Vec<_>>();
+                (
+                    none.clone(),
+                    unwind_region.clone(),
+                    none_fields,
+                    unwind_fields,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            failures,
+            vec![
+                (readiness[0].clone(), anchors[0].clone(), vec![], vec![]),
+                (
+                    readiness[1].clone(),
+                    anchors[1].clone(),
+                    vec!["pattern_0_cache".to_owned()],
+                    vec!["pattern_0_cache".to_owned()],
+                ),
+            ]
+        );
+        assert_eq!(
+            lifecycle.initial_readiness().on_none().1.duties().count(),
+            0
+        );
+        assert_eq!(
+            lifecycle
+                .initial_readiness()
+                .on_unwind_in_region()
+                .1
+                .duties()
+                .count(),
+            0
+        );
+        assert_lifecycle_anchors(recipe, &schedule, &lifecycle);
+        let mut stale = derive_owner(recipe, &roots()).unwrap();
+        assert_eq!(
+            stale.initializers[1].completed_siblings,
+            ["pattern_0_cache"]
+        );
+        stale.initializers[1].completed_siblings.clear();
+        assert_eq!(
+            stale.generated_field_lifecycle(recipe).map(|_lifecycle| ()),
+            Err(Refusal::Constructor)
+        );
+    }
+
+    fn assert_lifecycle_anchors(
+        recipe: &Recipe,
+        schedule: &OwnerSchedule,
+        lifecycle: &super::GeneratedFieldLifecycle<'_>,
+    ) {
+        let mut anchors = std::collections::BTreeMap::new();
+        for function in recipe.functions.values() {
+            model::walk(&function.body, &mut |op| {
+                let role = match (&op.kind, &op.value.ty) {
+                    (Kind::Construct { .. }, Ty::Cache(name))
+                        if name == "__fakemarker_impl::__SearchCache" =>
+                    {
+                        Some("inner")
+                    }
+                    (Kind::Construct { .. }, Ty::Cache(name))
+                        if name == "FakeMarkerSearchCache" =>
+                    {
+                        Some("wrapper")
+                    }
+                    (Kind::Construct { .. }, Ty::Option(inner))
+                        if **inner == Ty::Cache("__fakemarker_impl::__SearchCache".into()) =>
+                    {
+                        Some("some")
+                    }
+                    (Kind::Callback { callee, .. }, _) if callee == "Option::map" => Some("map"),
+                    (Kind::Choice { .. }, _)
+                        if function.identity == "__fakemarker_impl::new_search_cache" =>
+                    {
+                        Some("initial_region")
+                    }
+                    (Kind::Exit(Exit::Return(_), Some(value)), _)
+                        if function.identity == "__fakemarker_impl::new_search_cache"
+                            && matches!(&value.kind, Kind::Value(Atom::None)) =>
+                    {
+                        Some("initial_none")
+                    }
+                    _ => None,
+                };
+                if let Some(role) = role {
+                    assert!(anchors.insert(role, op.site.clone()).is_none());
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            lifecycle.transfer_sites().map(Clone::clone),
+            [
+                anchors["inner"].clone(),
+                anchors["some"].clone(),
+                anchors["wrapper"].clone(),
+            ]
+        );
+        assert_eq!(lifecycle.pending_option_map_boundary(), &anchors["map"]);
+        assert_eq!(
+            lifecycle.initial_readiness().on_none().0,
+            &anchors["initial_none"]
+        );
+        assert_eq!(
+            lifecycle.initial_readiness().on_unwind_in_region().0,
+            &anchors["initial_region"]
+        );
+        let validation = recipe.functions.get(&schedule.validation_root).unwrap();
+        let mut calls = Vec::new();
+        model::walk(&validation.body, &mut |op| {
+            if matches!(&op.kind, Kind::Call { .. }) {
+                calls.push(op.site.clone());
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, [lifecycle.validation_borrow().clone()]);
     }
 
     fn assert_component_bundle(recipe: &Recipe) {
@@ -1800,6 +2064,24 @@ mod tests {
             Err(Refusal::UnexpectedProgramCost(
                 "fake_unowned_program".into()
             ))
+        );
+        let result = schedule.generated_field_lifecycle(original);
+        assert_eq!(result.as_ref().map(|_lifecycle| ()), Ok(()));
+        let lifecycle = result.unwrap();
+        assert_eq!(lifecycle.on_wrapper_drop().duties().count(), 0);
+        assert_eq!(lifecycle.field_initializers().count(), 0);
+        assert_eq!(
+            lifecycle.initial_readiness().on_none().1.duties().count(),
+            0
+        );
+        assert_eq!(
+            lifecycle
+                .initial_readiness()
+                .on_unwind_in_region()
+                .1
+                .duties()
+                .count(),
+            0
         );
     }
 }
