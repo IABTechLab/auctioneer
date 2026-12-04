@@ -3270,6 +3270,25 @@ mod tests {
                 })
             );
         }
+        let mut plain = recipe.clone();
+        let Kind::Scope { steps, .. } = &mut plain.functions.get_mut(&root).unwrap().body.kind
+        else {
+            panic!("guarded fixture scope");
+        };
+        let Kind::Choice { arms, .. } = &mut steps[0].kind else {
+            panic!("guarded fixture choice");
+        };
+        assert!(arms[0].guard.is_some());
+        arms[0].pattern = model::Pattern::Literal("true".to_owned());
+        for attempts in [0, 1] {
+            assert_eq!(
+                derive_source_bounds(&plain, NodeCapData { nodes: 7 }, attempts),
+                Err(Refusal::AtSource {
+                    site: site.clone(),
+                    cause: operations::Refusal::UnsupportedSource,
+                }),
+            );
+        }
     }
 
     // Fixture-shaped projection only, not another source parser or validator.
@@ -5260,7 +5279,7 @@ mod coupled_tests {
             };
             use crate::schema_validation::operations::{
                 Primitive,
-                model::{Kind, Op, Site},
+                model::{Atom, Exit, Kind, Op, Origin, Site, Ty},
             };
             use serde_json::json;
             use std::collections::BTreeSet;
@@ -5579,6 +5598,76 @@ mod coupled_tests {
                     }
                 }
                 assert_own_pattern_events();
+                assert_own_try_events();
+            }
+
+            fn assert_own_try_events() {
+                let syntax = syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool { true }
+                };
+                let classified = operations::classify_source_body(&syntax, &[], &[]).unwrap();
+                let template = classified.recipe();
+                assert_eq!(template.roots.len(), 1);
+                let root = template.roots[0];
+                let Kind::Scope { steps, .. } = &template.functions[&root].body.kind else {
+                    panic!("try fixture scope");
+                };
+                assert_eq!(steps.len(), 1);
+                let seed = steps[0].clone();
+                // Prefix-event DATA only, not admitted Rust or source authority.
+                let make_try = |ordinal| {
+                    let mut op = seed.clone();
+                    op.site.lexical = vec![0, ordinal];
+                    op.value.origin = Origin::Temporary(op.site.clone());
+                    let mut operand = op.clone();
+                    operand.site.lexical.push(0);
+                    operand.value.ty = Ty::Option(Box::new(Ty::Bool));
+                    operand.value.origin = Origin::Temporary(operand.site.clone());
+                    operand.kind = Kind::Value(Atom::None);
+                    op.kind = Kind::Exit(
+                        Exit::TryNone(template.functions[&root].body.site.clone()),
+                        Some(Box::new(operand)),
+                    );
+                    op
+                };
+                let cases: [(Vec<Op>, [u64; 3], [u64; 3]); 2] = [
+                    (vec![make_try(0)], [3, 1, 1], [9, 3, 3]),
+                    (vec![make_try(0), make_try(1)], [5, 2, 2], [15, 6, 6]),
+                ];
+                let mut checked = 0_usize;
+                for (prefix, each, three) in cases {
+                    let mut recipe = template.clone();
+                    let Kind::Scope { steps, .. } =
+                        &mut recipe.functions.get_mut(&root).unwrap().body.kind
+                    else {
+                        panic!("try fixture scope");
+                    };
+                    *steps = prefix;
+                    for nodes in [7, 11] {
+                        for validations in [0, 3] {
+                            let cap = NodeCapData { nodes };
+                            let bounds =
+                                partition_analysis(&recipe, &recipe.roots, cap, validations, &[])
+                                    .unwrap();
+                            let own_source = bounds.own_source.unwrap();
+                            assert_eq!(
+                                own_source.coefficients().map(|c| (c.constant, c.nodes)),
+                                each.map(|n| (n, 0))
+                            );
+                            let totals = if validations == 0 { [0, 0, 0] } else { three };
+                            assert_eq!(
+                                own_source.checked(cap, validations),
+                                Ok([
+                                    (each[0], totals[0]),
+                                    (each[1], totals[1]),
+                                    (each[2], totals[2])
+                                ])
+                            );
+                            checked = checked.checked_add(1).unwrap();
+                        }
+                    }
+                }
+                assert_eq!(checked, 8);
             }
 
             fn own_pattern_event_cases() -> [(syn::File, [u64; 3], [u64; 3]); 5] {

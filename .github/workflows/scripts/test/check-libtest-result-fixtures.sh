@@ -173,3 +173,97 @@ for mode in none source source-summary controls controls-summary lint; do
   compiler_checked=$((compiler_checked + 1))
 done
 printf 'schema compiler continuation controls: %s passed\n' "$compiler_checked"
+
+# Exercise the real development wrapper, including its summary/roster checkers.
+# The fake executable is needed because that wrapper invokes cargo through env.
+development_checked=0
+for mode in lint none residency residency-summary residency-dispatch normal normal-summary staged staged-summary validation validation-summary validation-dispatch validation-roster; do
+  temp="$scratch/development-$mode"
+  mkdir -p "$temp/bin"
+  sed -n 's/^  \(schema_validation::[^[:space:]]*\)$/\1/p' \
+    "$script_dir/verify-schema-metadata-development.sh" > "$temp/required.names"
+  test -s "$temp/required.names"
+  cat > "$temp/bin/cargo" <<'CARGO'
+#!/usr/bin/env bash
+set -euo pipefail
+role=''
+case " $* " in
+  ' clippy '*) role=lint ;;
+  *' --list '*) role=list ;;
+  *' schema_residency:: '*) role=residency ;;
+  *' schema_validation:: '*) role=validation ;;
+  *' tests::staged_ '*)
+    case " $* " in
+      *insecure-bidders,auctioneer-bidder/schema-artifact-staging*) role=staged ;;
+      *) role=normal ;;
+    esac
+    ;;
+  *) exit 99 ;;
+esac
+printf '%s\n' "$role" >> "$RUNNER_TEMP/invocations"
+selected_names="$RUNNER_TEMP/required.names"
+if [[ "$AUCTIONEER__TEST__DEVELOPMENT_FAILURE" == validation-roster ]]; then
+  selected_names="$RUNNER_TEMP/incomplete-required.names"
+  sed '$d' "$RUNNER_TEMP/required.names" > "$selected_names"
+fi
+validation_count=$(wc -l < "$selected_names" | tr -d ' ')
+if [[ "$role" == list ]]; then
+  printf 'schema_residency::fake_growth: test\n'
+  sed 's/$/: test/' "$selected_names"
+  exit 0
+fi
+if [[ "$role" != lint ]]; then
+  count=2
+  filtered=0
+  case "$role" in
+    residency) count=1; filtered="$validation_count" ;;
+    validation) count="$validation_count"; filtered=1 ;;
+  esac
+  printf 'running %s tests\n' "$count"
+  case "$role" in
+    residency)
+      if [[ "$AUCTIONEER__TEST__DEVELOPMENT_FAILURE" != residency-dispatch ]]; then
+        printf 'test schema_residency::fake_growth ... AUCTIONEER_SCHEMA_GROWTH_BEGIN/development\n'
+        printf '{"fake_growth":true}\nAUCTIONEER_SCHEMA_GROWTH_END/development\nok\n'
+      fi
+      ;;
+    validation)
+      selected="$selected_names"
+      if [[ "$AUCTIONEER__TEST__DEVELOPMENT_FAILURE" == validation-dispatch ]]; then
+        sed '$d' "$selected" > "$RUNNER_TEMP/incomplete.names"
+        selected="$RUNNER_TEMP/incomplete.names"
+      fi
+      sed 's/^/test /; s/$/ ... ok/' "$selected"
+      ;;
+    *) printf 'test tests::staged_fake_first ... ok\ntest tests::staged_fake_second ... ok\n' ;;
+  esac
+  if [[ "$AUCTIONEER__TEST__DEVELOPMENT_FAILURE" == "$role-summary" ]]; then
+    printf 'test result: FAILED. %s passed; 1 failed; 0 ignored; 0 measured; %s filtered out; finished in 0.01s\n' "$((count - 1))" "$filtered"
+  else
+    printf 'test result: ok. %s passed; 0 failed; 0 ignored; 0 measured; %s filtered out; finished in 0.01s\n' "$count" "$filtered"
+  fi
+fi
+if [[ "$AUCTIONEER__TEST__DEVELOPMENT_FAILURE" == "$role" ]]; then exit 17; fi
+CARGO
+  chmod +x "$temp/bin/cargo"
+  actual=0
+  PATH="$temp/bin:$PATH" RUNNER_TEMP="$temp" AUCTIONEER__TEST__DEVELOPMENT_FAILURE="$mode" \
+    bash "$script_dir/verify-schema-metadata-development.sh" > "$temp/output.log" 2>&1 || actual=$?
+  if [[ "$(cat "$temp/invocations")" != $'list\nresidency\nnormal\nstaged\nlint\nvalidation' ]]; then
+    printf 'development continuation did not execute every owner: %s\n' "$mode" >&2
+    exit 1
+  fi
+  for label in residency-test residency-summary residency-dispatch normal-test normal-summary staged-test staged-summary conformance-clippy validation-test validation-summary validation-dispatch; do
+    test "$(grep -Ec "^$label exit: [0-9]+$" "$temp/output.log")" -eq 1 || {
+      printf 'development result was not recorded: %s/%s\n' "$mode" "$label" >&2
+      exit 1
+    }
+  done
+  if [[ "$mode" == none ]]; then
+    test "$actual" -eq 0 || { printf 'passing development lane refused\n' >&2; exit 1; }
+  else
+    test "$actual" -ne 0 || { printf 'failed development owner accepted: %s\n' "$mode" >&2; exit 1; }
+  fi
+  development_checked=$((development_checked + 1))
+done
+printf 'schema development continuation controls: %s passed\n' "$development_checked"

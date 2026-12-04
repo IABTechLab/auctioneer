@@ -2386,6 +2386,83 @@ mod tests {
         let expected = expected_input_stack();
         assert_eq!(actual.as_ref(), Ok(&expected));
         assert_input_definition_refusals(&definitions, &expected);
+        assert_input_profile_refusals(&definitions, &expected);
+    }
+
+    fn assert_input_profile_refusals(
+        definitions: &[(SourceRole, syn::Item)],
+        expected: &InputStackContract,
+    ) {
+        for (method_control, refusal) in [
+            (true, InputFunction::CounterFlush),
+            (false, InputFunction::SerializedBytes),
+        ] {
+            let mut changed = definitions.to_vec();
+            let mut edits = 0_usize;
+            for (role, item) in &mut changed {
+                if *role != SourceRole::JsonSize {
+                    continue;
+                }
+                let attributes = if method_control
+                    && let syn::Item::Impl(implementation) = item
+                    && implementation.self_ty.to_token_stream().to_string() == "Counter"
+                {
+                    implementation.items.iter_mut().find_map(|member| {
+                        if let syn::ImplItem::Fn(function) = member
+                            && function.sig.ident == "flush"
+                        {
+                            Some(&mut function.attrs)
+                        } else {
+                            None
+                        }
+                    })
+                } else if !method_control
+                    && let syn::Item::Struct(structure) = item
+                    && structure.ident == "Counter"
+                {
+                    Some(&mut structure.attrs)
+                } else {
+                    None
+                };
+                if let Some(attributes) = attributes {
+                    attributes.push(if method_control {
+                        syn::parse_quote!(#[inline(never)])
+                    } else {
+                        syn::parse_quote!(#[repr(C)])
+                    });
+                    edits = edits.checked_add(1).unwrap();
+                }
+            }
+            assert_eq!(edits, 1);
+            for (function, _) in &expected.frames {
+                let (role, owner, name) = input_definition_identity(*function);
+                let original = work::input_stack_function(definitions, role, owner, name)
+                    .unwrap_or_else(|_| panic!("unique original function"));
+                let source = work::input_stack_function(&changed, role, owner, name)
+                    .unwrap_or_else(|_| panic!("unique changed function"));
+                assert!(original.matches_profile());
+                assert_eq!(
+                    source.body().to_token_stream().to_string(),
+                    original.body().to_token_stream().to_string(),
+                );
+                assert_eq!(
+                    source.matches_profile(),
+                    !method_control || *function != InputFunction::CounterFlush,
+                );
+            }
+            assert!(work::input_stack_profile_matches(
+                &changed,
+                SourceRole::Input
+            ));
+            assert!(!work::input_stack_profile_matches(
+                &changed,
+                SourceRole::JsonSize
+            ));
+            assert_eq!(
+                derive_input_stack(&changed),
+                Err(InputStackRefusal::SourceDrift(refusal)),
+            );
+        }
     }
 
     fn classified(syntax: &syn::File) -> BodyOperations {
