@@ -31,6 +31,19 @@ pub(in crate::schema_validation) fn original_calls(
     census.calls
 }
 
+pub(in crate::schema_validation) fn original_expression_calls(
+    function: &str,
+    expression: &syn::Expr,
+) -> Vec<OriginalCall> {
+    let mut syntax = expression.clone();
+    let mut census = OriginalCalls {
+        function,
+        calls: Vec::new(),
+    };
+    census.visit_expr_mut(&mut syntax);
+    census.calls
+}
+
 struct OriginalCalls<'a> {
     function: &'a str,
     calls: Vec<OriginalCall>,

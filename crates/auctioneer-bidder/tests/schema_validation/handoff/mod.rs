@@ -8,6 +8,7 @@ use crate::schema_residency::descriptor::{
     ValidationAssignment, ValidationView, exact_assignments,
 };
 use crate::schema_residency::expanded::{self, DeclarationBody};
+use quote::ToTokens as _;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
@@ -46,6 +47,10 @@ impl<T> CheckedBodies<'_, T> {
         &self.auxiliary
     }
 
+    pub(super) fn into_analyses(self) -> Vec<T> {
+        self.analyses
+    }
+
     pub(super) fn recheck(&self, view: ValidationView<'_>) -> Result<(), Refusal> {
         self.view.recheck().map_err(|_error| Refusal::Binding)?;
         view.recheck().map_err(|_error| Refusal::Binding)?;
@@ -54,6 +59,24 @@ impl<T> CheckedBodies<'_, T> {
         }
         check_seed(self.seed, view)?;
         if self.receipts != expected_bodies(view)? || self.analyses.len() != self.receipts.len() {
+            return Err(Refusal::BodyCoverage);
+        }
+        let expected_auxiliary = view
+            .graph()
+            .get("auxiliary_syntax_sha256")
+            .and_then(Value::as_array)
+            .ok_or(Refusal::BodyCoverage)?;
+        if expected_auxiliary.len() != self.auxiliary.len()
+            || expected_auxiliary
+                .iter()
+                .zip(&self.auxiliary)
+                .any(|(expected, item)| {
+                    let hash = hex::encode(Sha256::digest(
+                        item.to_token_stream().to_string().as_bytes(),
+                    ));
+                    expected.as_str() != Some(hash.as_str())
+                })
+        {
             return Err(Refusal::BodyCoverage);
         }
         Ok(())
@@ -67,7 +90,7 @@ pub(super) fn checked_bodies<'a, T>(
 ) -> Result<CheckedBodies<'a, T>, Refusal> {
     view.recheck().map_err(|_error| Refusal::Binding)?;
     check_seed(seed, view)?;
-    let (graph, provisional) = expanded::visit_bodies(seed, |body| {
+    let (graph, provisional, auxiliary) = expanded::visit_bodies(seed, |body| {
         let receipt = BodyReceipt {
             owner: body.owner.into(),
             marker: body.marker.into(),
@@ -90,7 +113,7 @@ pub(super) fn checked_bodies<'a, T>(
         view,
         receipts,
         analyses,
-        auxiliary: Vec::new(),
+        auxiliary,
     };
     bodies.recheck(view)?;
     Ok(bodies)
@@ -195,7 +218,7 @@ mod tests {
         BodyReceipt, ContextRoot, Refusal, check_children, check_contexts, checked_bodies,
     };
     use crate::schema_build::application::CapturedSeed;
-    use crate::schema_residency::descriptor::ValidationAssignment;
+    use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
     use crate::schema_residency::expanded::{self, DeclarationBody};
     use crate::schema_residency::with_current_descriptor;
     use quote::ToTokens as _;
@@ -535,7 +558,7 @@ mod tests {
 
     fn assert_auxiliary_observation_is_bound<T>(
         bodies: &mut super::CheckedBodies<'_, T>,
-        view: crate::schema_residency::descriptor::ValidationView<'_>,
+        view: ValidationView<'_>,
     ) {
         let mut names = Vec::new();
         for item in bodies.auxiliary() {

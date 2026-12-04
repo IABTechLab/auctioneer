@@ -34,7 +34,13 @@ pub(super) fn check(
 
 // Source correspondence only; this deliberately accepts no JSON binding.
 pub(super) fn check_sources(sources: &ContextSources<'_>) -> Result<SchemaInputLimits, Refusal> {
-    let limits = check_recipes(sources)?;
+    checked_definitions(sources).map(|matched| matched.limits)
+}
+
+pub(super) fn checked_definitions(
+    sources: &ContextSources<'_>,
+) -> Result<MatchedDefinitions, Refusal> {
+    let matched = matched_definitions(sources)?;
 
     // Identity-only binding. This does not prove the full run/split/generator/
     // format closure, caller caps or any common runtime primitive cost.
@@ -75,7 +81,7 @@ pub(super) fn check_sources(sources: &ContextSources<'_>) -> Result<SchemaInputL
             return Err(Refusal::SourceShape(role));
         }
     }
-    Ok(limits)
+    Ok(matched)
 }
 
 // Conditional semantic DATA only. Actual callers still need check_sources'
@@ -84,6 +90,7 @@ pub(super) struct MatchedDefinitions {
     pub limits: SchemaInputLimits,
     pub definitions: Vec<(SourceRole, syn::Item)>,
     pub calls: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+    pub forwarding: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
 }
 
 // Selected syntax DATA only; the existing reader/window still owns its bytes.
@@ -93,6 +100,7 @@ pub(super) fn matched_definitions(
 ) -> Result<MatchedDefinitions, Refusal> {
     // Literal recipes stay independent of the include_bytes! identities.
     let mut definitions = Vec::new();
+    let mut forwarding = BTreeMap::new();
     for (role, bytes, supported) in [
         (SourceRole::Native, sources.native, native_recipe()),
         (SourceRole::Budget, sources.budget, budget_recipe()),
@@ -110,6 +118,20 @@ pub(super) fn matched_definitions(
         ),
     ] {
         let parsed = parse(bytes, role)?;
+        if role == SourceRole::Native {
+            let selected = parsed
+                .items
+                .iter()
+                .filter(|item| {
+                    matches!(item,
+                syn::Item::Fn(function) if function.sig.ident == "initialize_native_schemas"
+                    || function.sig.ident == "initialize_native_schemas_with_cell")
+                })
+                .cloned()
+                .map(|item| (role, item))
+                .collect::<Vec<_>>();
+            forwarding = original_definition_calls(&selected)?;
+        }
         if matches!(role, SourceRole::Input | SourceRole::JsonSize) {
             require_input_ownership(&parsed, &supported, role)?;
         }
@@ -143,6 +165,7 @@ pub(super) fn matched_definitions(
         limits,
         definitions,
         calls,
+        forwarding,
     })
 }
 

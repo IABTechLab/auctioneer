@@ -319,21 +319,37 @@ pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, 
         .content
         .as_ref()
         .ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    let mut functions = BTreeMap::new();
+    collect_format_calls(&file.items, "", &mut functions)?;
+    collect_format_calls(items, "formats::", &mut functions)?;
     Ok(FormatInspection {
-        functions: items
-            .iter()
-            .filter_map(|item| {
-                if let syn::Item::Fn(function) = item {
-                    let identity = format!("formats::{}", function.sig.ident);
-                    let calls = source_syntax::original_calls(&identity, &function.block);
-                    Some((identity, calls))
-                } else {
-                    None
-                }
-            })
-            .collect(),
+        functions,
         uuid: uuid_primitive(items),
     })
+}
+
+fn collect_format_calls(
+    items: &[syn::Item],
+    prefix: &str,
+    functions: &mut BTreeMap<String, Vec<source_syntax::OriginalCall>>,
+) -> Result<(), Refusal> {
+    for item in items {
+        let (identity, calls) = if let syn::Item::Fn(function) = item {
+            let identity = format!("{prefix}{}", function.sig.ident);
+            let calls = source_syntax::original_calls(&identity, &function.block);
+            (identity, calls)
+        } else if let syn::Item::Static(initializer) = item {
+            let identity = format!("{prefix}{}::<initializer>", initializer.ident);
+            let calls = source_syntax::original_expression_calls(&identity, &initializer.expr);
+            (identity, calls)
+        } else {
+            continue;
+        };
+        if functions.insert(identity, calls).is_some() {
+            return Err(Refusal::PrimitiveSemanticsChanged);
+        }
+    }
+    Ok(())
 }
 
 fn uuid_primitive(items: &[syn::Item]) -> Result<PrimitiveSource, Refusal> {

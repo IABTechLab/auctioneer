@@ -183,7 +183,7 @@ fn expand_declaration<T>(
 }
 
 pub(crate) fn expand(seed: &CapturedSeed) -> Result<Value, String> {
-    visit_bodies(seed, |_body| ()).map(|(graph, _analyses)| graph)
+    visit_bodies(seed, |_body| ()).map(|(graph, _analyses, _auxiliary)| graph)
 }
 
 /// One expansion kernel supplies immutable pristine bodies and the checked graph.
@@ -191,7 +191,7 @@ pub(crate) fn expand(seed: &CapturedSeed) -> Result<Value, String> {
 pub(crate) fn visit_bodies<T>(
     seed: &CapturedSeed,
     mut visit: impl FnMut(DeclarationBody<'_>) -> T,
-) -> Result<(Value, Vec<T>), String> {
+) -> Result<(Value, Vec<T>, Vec<syn::Item>), String> {
     let manifest = manifest(seed)?;
     let expected = declarations(&manifest, seed)?;
     let syntax = syn::parse_file(str::from_utf8(&seed.rust).map_err(|error| error.to_string())?)
@@ -258,6 +258,7 @@ pub(crate) fn visit_bodies<T>(
             "dispatch_edges":classified.dispatch_edges},"qualification":"Unqualified",
         "resource_qualification":false,"source_completeness":"owner-graph-only"}),
         body_results,
+        auxiliary.into_iter().cloned().collect(),
     ))
 }
 

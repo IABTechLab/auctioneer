@@ -7,6 +7,7 @@ use super::{
 };
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
+use crate::schema_residency::expanded::DeclarationBody;
 use crate::schema_validation::{
     handoff::{self, SourceInputs},
     operations,
@@ -106,13 +107,20 @@ pub(in crate::schema_validation) enum Refusal {
 struct FreshSchedule {
     limits: SchemaInputLimits,
     population: CoupledPopulation,
+    coordinator: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+    forwarding: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 }
 
 fn fresh_schedule(sources: &ContextSources<'_>) -> Result<FreshSchedule, Refusal> {
     let population =
         context::fresh_dispatch(sources.dispatch_generator).map_err(|_error| Refusal::Dispatch)?;
-    let limits = context::check_sources(sources).map_err(|_error| Refusal::ContextLimits)?;
-    Ok(FreshSchedule { limits, population })
+    let matched = context::checked_definitions(sources).map_err(|_error| Refusal::ContextLimits)?;
+    Ok(FreshSchedule {
+        limits: matched.limits,
+        population,
+        coordinator: matched.calls,
+        forwarding: matched.forwarding,
+    })
 }
 
 fn hostname_history(source: &[u8], pattern: &str) -> Result<(u64, u64), Refusal> {
@@ -225,106 +233,74 @@ pub(in crate::schema_validation) fn inspect_source_histories(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
 ) -> Result<HistoryInspection, Refusal> {
-    // Tests-first boundary: do not fabricate calls from successful Recipes.
-    let histories = derive_source_histories(inputs, seed, view);
-    if let Err(error) = &histories
-        && matches!(
-            error,
-            Refusal::OpeningSeed
-                | Refusal::OpeningView
-                | Refusal::Manifest
-                | Refusal::ContextBinding
-                | Refusal::BodyWindow
-                | Refusal::ClosingBodyWindow
-                | Refusal::ClosingSeed
-                | Refusal::ClosingView
-        )
-    {
-        return Err(*error);
-    }
-    Ok(HistoryInspection {
-        calls: SourceCallCensus::default(),
-        histories,
-    })
-}
-
-fn derive_source_histories(
-    inputs: &SourceInputs<'_>,
-    seed: &CapturedSeed,
-    view: ValidationView<'_>,
-) -> Result<SourceHistories, Refusal> {
     let opening_seed = handoff::check_seed(seed, view);
     let opening_view = view.recheck();
     opening_seed.map_err(|_error| Refusal::OpeningSeed)?;
     opening_view.map_err(|_error| Refusal::OpeningView)?;
-    let provisional = (|| {
-        let manifest: Value =
-            serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::Manifest)?;
-        let context = caller::consumed_context_sources(inputs, &manifest, view.binding())
-            .map_err(|_error| Refusal::ContextBinding)?;
-        let schedule = fresh_schedule(&context)?;
-        let primitive = operations::current_uuid_primitive(context.formats)
-            .map_err(|_error| Refusal::FormatPrimitive)?;
-        let bodies = handoff::checked_bodies(seed, view, |body| {
-            // Keep semantic failures provisional so CheckedBodies still runs
-            // its complete closing checks before any result is consumed.
-            Ok((|| {
-                let classified =
-                    operations::classify_source_body(body.syntax, slice::from_ref(&primitive), &[])
-                        .map_err(|_error| Refusal::BodyOperations)?;
-                let bounds = partition::coupled_search_bounds(
-                    classified.recipe(),
-                    view.graph(),
-                    body.owner,
-                    body.marker,
-                    schedule.limits.nodes,
-                    schedule.population,
-                )
-                .map_err(|_error| Refusal::SearchBounds)?;
-                let hostname = bounds
-                    .hostname_populations(classified.recipe())
-                    .map_err(|_error| Refusal::HostnamePopulations)?;
-                bounds
-                    .check_own_source_populations()
-                    .map_err(|_error| Refusal::OwnSourcePopulations)?;
-                let populations = bounds
-                    .program_populations()
-                    .map_err(|_error| Refusal::ProgramPopulations)?;
-                let declaration = bind_populations(
-                    view.graph(),
-                    body.owner,
-                    body.marker,
-                    populations.into_iter(),
-                    schedule.limits.serialized_bytes,
-                    hostname,
-                )?;
-                let profiles = DeclarationProfiles {
-                    owner: body.owner.to_owned(),
-                    marker: body.marker.to_owned(),
-                    sites: bounds
-                        .validation_boundary_profiles(classified.recipe())
-                        .map_err(|_error| Refusal::BoundaryProfiles)?,
-                    factory_sites: bounds
-                        .factory_boundary_profiles(classified.recipe())
-                        .map_err(|_error| Refusal::BoundaryProfiles)?,
-                };
-                Ok((declaration, profiles))
-            })())
-        })
-        .map_err(|_error| Refusal::BodyWindow)?;
+    let provisional = inspect_bound_histories(inputs, seed, view);
+    let closing_seed = handoff::check_seed(seed, view);
+    let closing_view = view.recheck();
+    closing_seed.map_err(|_error| Refusal::ClosingSeed)?;
+    closing_view.map_err(|_error| Refusal::ClosingView)?;
+    provisional
+}
+
+fn inspect_bound_histories(
+    inputs: &SourceInputs<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+) -> Result<HistoryInspection, Refusal> {
+    let manifest: Value =
+        serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::Manifest)?;
+    let context = caller::consumed_context_sources(inputs, &manifest, view.binding())
+        .map_err(|_error| Refusal::ContextBinding)?;
+    let schedule = fresh_schedule(&context)?;
+    let formats = operations::inspect_current_formats(context.formats)
+        .map_err(|_error| Refusal::FormatPrimitive)?;
+    let bodies = handoff::checked_bodies(seed, view, |body| {
+        Ok(inspect_declaration(
+            &body,
+            formats.uuid.as_ref().ok(),
+            &schedule,
+            view.graph(),
+        ))
+    })
+    .map_err(|_error| Refusal::BodyWindow)?;
+    let mut dispatch = BTreeMap::new();
+    for item in bodies.auxiliary() {
+        if let syn::Item::Fn(function) = item {
+            let identity = function.sig.ident.to_string();
+            let calls = operations::source_syntax::original_calls(&identity, &function.block);
+            if dispatch.insert(identity, calls).is_some() {
+                return Err(Refusal::BodyWindow);
+            }
+        }
+    }
+    bodies
+        .recheck(view)
+        .map_err(|_error| Refusal::ClosingBodyWindow)?;
+    let mut declaration_calls = Vec::new();
+    let mut results = Vec::new();
+    // Retain every observation before choosing any semantic failure.
+    for (calls, result) in bodies.into_analyses() {
+        declaration_calls.push(calls);
+        results.push(result);
+    }
+    let histories = (|| {
+        formats.uuid.map_err(|_error| Refusal::FormatPrimitive)?;
         let mut rows = Vec::new();
         let mut declarations = Vec::new();
         let mut profiles = Vec::new();
-        for analysis in bodies.analyses() {
-            let (declaration, declaration_profiles) = analysis.as_ref().map_err(|error| *error)?;
+        for result in results {
+            let (declaration, profile) = result?;
             rows.extend(
                 declaration
                     .programs
                     .iter()
                     .map(|program| program.history.clone()),
             );
-            declarations.push(declaration.clone());
-            profiles.push(declaration_profiles.clone());
+            declarations.push(declaration);
+            profiles.push(profile);
         }
         let (hostname_identity, hostname_pattern) = view.runtime_hostname();
         let (input_bytes, calls) = hostname_history(context.formats, hostname_pattern)?;
@@ -334,22 +310,102 @@ fn derive_source_histories(
             input_bytes,
             calls,
         });
-        let ordered = order_histories(rows, view)?;
-        bodies
-            .recheck(view)
-            .map_err(|_error| Refusal::ClosingBodyWindow)?;
         Ok(SourceHistories {
             input_limits: schedule.limits,
-            searches: ordered,
+            searches: order_histories(rows, view)?,
             declarations,
             profiles,
         })
     })();
-    let closing_seed = handoff::check_seed(seed, view);
-    let closing_view = view.recheck();
-    closing_seed.map_err(|_error| Refusal::ClosingSeed)?;
-    closing_view.map_err(|_error| Refusal::ClosingView)?;
-    provisional
+    Ok(HistoryInspection {
+        calls: SourceCallCensus {
+            declarations: declaration_calls,
+            coordinator: schedule.coordinator,
+            formats: formats.functions,
+            dispatch,
+            forwarding: schedule.forwarding,
+        },
+        histories,
+    })
+}
+
+fn inspect_declaration(
+    body: &DeclarationBody<'_>,
+    primitive: Option<&operations::PrimitiveSource>,
+    schedule: &FreshSchedule,
+    graph: &Value,
+) -> (
+    DeclarationCalls,
+    Result<(DeclarationHistory, DeclarationProfiles), Refusal>,
+) {
+    let (functions, result) = match operations::inspect_source_body(
+        body.syntax,
+        primitive.map_or(&[][..], slice::from_ref),
+        &[],
+    ) {
+        Ok(inspected) => (
+            Ok(inspected.functions),
+            inspected
+                .classified
+                .map_err(|_error| Refusal::BodyOperations)
+                .and_then(|classified| declaration_history(body, &classified, schedule, graph)),
+        ),
+        Err(error) => (Err(error), Err(Refusal::BodyOperations)),
+    };
+    (
+        DeclarationCalls {
+            owner: body.owner.to_owned(),
+            marker: body.marker.to_owned(),
+            expansion_sha256: body.expansion_sha256.to_owned(),
+            functions,
+        },
+        result,
+    )
+}
+
+fn declaration_history(
+    body: &DeclarationBody<'_>,
+    classified: &operations::BodyOperations,
+    schedule: &FreshSchedule,
+    graph: &Value,
+) -> Result<(DeclarationHistory, DeclarationProfiles), Refusal> {
+    let bounds = partition::coupled_search_bounds(
+        classified.recipe(),
+        graph,
+        body.owner,
+        body.marker,
+        schedule.limits.nodes,
+        schedule.population,
+    )
+    .map_err(|_error| Refusal::SearchBounds)?;
+    let hostname = bounds
+        .hostname_populations(classified.recipe())
+        .map_err(|_error| Refusal::HostnamePopulations)?;
+    bounds
+        .check_own_source_populations()
+        .map_err(|_error| Refusal::OwnSourcePopulations)?;
+    let populations = bounds
+        .program_populations()
+        .map_err(|_error| Refusal::ProgramPopulations)?;
+    let declaration = bind_populations(
+        graph,
+        body.owner,
+        body.marker,
+        populations.into_iter(),
+        schedule.limits.serialized_bytes,
+        hostname,
+    )?;
+    let profiles = DeclarationProfiles {
+        owner: body.owner.to_owned(),
+        marker: body.marker.to_owned(),
+        sites: bounds
+            .validation_boundary_profiles(classified.recipe())
+            .map_err(|_error| Refusal::BoundaryProfiles)?,
+        factory_sites: bounds
+            .factory_boundary_profiles(classified.recipe())
+            .map_err(|_error| Refusal::BoundaryProfiles)?,
+    };
+    Ok((declaration, profiles))
 }
 
 fn order_histories(

@@ -387,6 +387,7 @@ mod tests {
     use crate::schema_selected_half_search::{HalfDirection, HalfSearchCertificate};
     use crate::schema_validation::handoff;
     use crate::schema_validation::operations::premises::{self, programs};
+    use crate::schema_validation::operations::source_syntax::OriginalCall;
     use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
     use auctioneer_bidder::schema::SchemaInputLimits;
     use serde_json::Value;
@@ -1085,10 +1086,7 @@ mod tests {
     fn assert_current_call_census(
         census: &work::SourceCallCensus,
         projection: &ProgramProjection,
-        caller: &BTreeMap<
-            String,
-            Vec<crate::schema_validation::operations::source_syntax::OriginalCall>,
-        >,
+        caller: &BTreeMap<String, Vec<OriginalCall>>,
     ) {
         let expected = &projection.expected_declarations;
         assert!(!expected.is_empty());
@@ -1227,7 +1225,7 @@ mod tests {
             configurations,
             histories,
             expected_declarations,
-            expected_expansions: _,
+            ..
         } = attached;
         assert_eq!(
             histories.input_limits,
