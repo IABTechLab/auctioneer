@@ -42,6 +42,25 @@ pub(in crate::schema_validation) fn without_docs(mut item: syn::Item) -> syn::It
         constant.attrs.retain(|attribute| !literal_doc(attribute));
         return item;
     }
+    if let syn::Item::Struct(structure) = &mut item {
+        structure.attrs.retain(|attribute| !literal_doc(attribute));
+        for field in &mut structure.fields {
+            field.attrs.retain(|attribute| !literal_doc(attribute));
+        }
+        return item;
+    }
+    if let syn::Item::Enum(enumeration) = &mut item {
+        enumeration
+            .attrs
+            .retain(|attribute| !literal_doc(attribute));
+        for variant in &mut enumeration.variants {
+            variant.attrs.retain(|attribute| !literal_doc(attribute));
+            for field in &mut variant.fields {
+                field.attrs.retain(|attribute| !literal_doc(attribute));
+            }
+        }
+        return item;
+    }
     if let syn::Item::Impl(implementation) = &mut item {
         implementation
             .attrs

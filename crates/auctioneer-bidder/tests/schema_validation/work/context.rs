@@ -8,10 +8,11 @@
 
 use super::{ContextBinding, ContextSources, Refusal, SourceRole};
 use crate::schema_validation::operations::source_syntax::{
-    literal_root_doc, parse_file, tokens, without_docs,
+    literal_doc, literal_root_doc, parse_file, tokens, without_docs,
 };
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
+use syn::ext::IdentExt;
 use syn::token::Pound;
 use syn::visit_mut::{self, VisitMut};
 
@@ -107,6 +108,9 @@ pub(super) fn matched_definitions(
         ),
     ] {
         let parsed = parse(bytes, role)?;
+        if matches!(role, SourceRole::Input | SourceRole::JsonSize) {
+            require_input_ownership(&parsed, &supported, role)?;
+        }
         definitions.extend(
             require_recipe(&parsed, supported, role)?
                 .into_iter()
@@ -147,6 +151,106 @@ fn nonempty_collection(value: &Value) -> bool {
         Value::Array(items) => !items.is_empty(),
         Value::Object(items) => !items.is_empty(),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
+    }
+}
+
+// Selection cannot erase an impl, declaration, binding or expansion that can
+// change the implicit cleanup of the matched input/Counter types. Test-only
+// modules cannot affect this production closure; unused functions may remain
+// only when their syntax introduces no additional items or macro effects.
+fn require_input_ownership(
+    actual: &syn::File,
+    supported: &syn::File,
+    role: SourceRole,
+) -> Result<(), Refusal> {
+    let test_attribute: syn::Attribute = syn::parse_quote!(#[cfg(test)]);
+    for item in &actual.items {
+        if supported
+            .items
+            .iter()
+            .any(|expected| recipe_item_matches(item, expected))
+        {
+            continue;
+        }
+        if let syn::Item::Mod(module) = item
+            && module.attrs.len() == 1
+            && module
+                .attrs
+                .first()
+                .is_some_and(|attribute| tokens(attribute) == tokens(&test_attribute))
+        {
+            continue;
+        }
+        if let syn::Item::Fn(function) = item
+            && unmatched_input_function(function, supported)
+        {
+            continue;
+        }
+        return Err(Refusal::SourceShape(role));
+    }
+    Ok(())
+}
+
+fn unmatched_input_function(function: &syn::ItemFn, supported: &syn::File) -> bool {
+    let mut referenced = ReferencedInputName {
+        candidate: function.sig.ident.unraw(),
+        found: false,
+    };
+    // The enabled traversal API is VisitMut; scan scratch clones so neither
+    // the original source items nor the independent profile can be rewritten.
+    referenced.visit_file_mut(&mut supported.clone());
+    if referenced.found {
+        return false;
+    }
+    if function
+        .attrs
+        .iter()
+        .any(|attribute| !literal_doc(attribute))
+    {
+        return false;
+    }
+    let mut noise = UnexpandedInputNoise { closed: true };
+    noise.visit_signature_mut(&mut function.sig.clone());
+    noise.visit_block_mut(&mut function.block.clone());
+    noise.closed
+}
+
+// Conservatively forbid every profile name, not only its explicit free calls:
+// an additional function can also shadow prelude constructors such as Ok/Err.
+struct ReferencedInputName {
+    candidate: syn::Ident,
+    found: bool,
+}
+
+impl VisitMut for ReferencedInputName {
+    fn visit_ident_mut(&mut self, identifier: &mut syn::Ident) {
+        if identifier.unraw() == self.candidate {
+            self.found = true;
+        }
+    }
+}
+
+struct UnexpandedInputNoise {
+    closed: bool,
+}
+
+impl VisitMut for UnexpandedInputNoise {
+    fn visit_token_stream_mut(&mut self, _tokens: &mut proc_macro2::TokenStream) {
+        self.closed = false;
+    }
+
+    fn visit_item_mut(&mut self, _item: &mut syn::Item) {
+        self.closed = false;
+    }
+
+    fn visit_macro_mut(&mut self, _macro: &mut syn::Macro) {
+        self.closed = false;
+    }
+
+    fn visit_attribute_mut(&mut self, attribute: &mut syn::Attribute) {
+        if !literal_doc(attribute) {
+            self.closed = false;
+        }
     }
 }
 
@@ -537,8 +641,33 @@ fn budget_recipe() -> syn::File {
     }
 }
 
-fn input_recipe() -> syn::File {
+fn input_type_recipe() -> syn::File {
     syn::parse_quote! {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct SchemaInputLimits {
+            pub serialized_bytes: u64,
+            pub nodes: u64,
+            pub depth: u32,
+        }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct SchemaInputStats {
+            pub serialized_bytes: u64,
+            pub nodes: u64,
+            pub max_depth: u32,
+        }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum SchemaInputError {
+            Bytes,
+            Nodes,
+            Depth,
+            Representation,
+            InvalidDepthLimit,
+        }
+    }
+}
+
+fn input_recipe() -> syn::File {
+    let mut profile: syn::File = syn::parse_quote! {
         use auctioneer_runtime::serialized_json_bytes;
         use serde_json::Value;
         pub const MAX_SCHEMA_INPUT_DEPTH: u32 = 32;
@@ -626,7 +755,9 @@ fn input_recipe() -> syn::File {
                 }
             }
         }
-    }
+    };
+    profile.items.extend(input_type_recipe().items);
+    profile
 }
 
 fn json_size_recipe() -> syn::File {

@@ -1408,7 +1408,52 @@ mod tests {
         for (role, additional) in additions {
             assert_added_input_items(role, additional);
         }
+        assert_input_expansion_ownership();
         assert_input_field_ownership();
+    }
+
+    fn assert_input_expansion_ownership() {
+        // syn retains this unsupported stable-Rust syntax as opaque tokens.
+        assert_added_input_items(
+            SourceRole::Input,
+            vec![syn::parse_quote! {
+                fn fake_unused_context_noise() {
+                    become { fake_generated_drop!(); loop {} };
+                }
+            }],
+        );
+        assert_added_input_items(
+            SourceRole::JsonSize,
+            vec![syn::parse_quote! {
+                fn Ok<T, E>(value: T) -> std::result::Result<T, E> {
+                    let _owner = std::hint::black_box(std::boxed::Box::new(0_u8));
+                    std::result::Result::Ok(value)
+                }
+            }],
+        );
+        assert_added_input_items(
+            SourceRole::Input,
+            vec![syn::parse_quote! {
+                fn r#Err<T, E>(value: E) -> std::result::Result<T, E> {
+                    let _owner = std::hint::black_box(std::boxed::Box::new(0_u8));
+                    std::result::Result::Err(value)
+                }
+            }],
+        );
+        assert_added_input_items(
+            SourceRole::JsonSize,
+            vec![syn::parse_quote! {
+                fn fake_unused_context_noise() {
+                    impl Drop for Counter { fn drop(&mut self) { fake_drop(); } }
+                }
+            }],
+        );
+        assert_added_input_items(
+            SourceRole::Input,
+            vec![syn::parse_quote! {
+                fn fake_unused_context_noise() { fake_generated_drop!(); }
+            }],
+        );
     }
 
     fn assert_added_input_items(role: SourceRole, additional: Vec<syn::Item>) {
