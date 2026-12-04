@@ -1002,8 +1002,8 @@ mod tests {
         };
         let classified = classify_source_body(&guarded, &[], &[])
             .expect("guard prefix must be retained, not maxed away");
-        assert_eq!(classified.ledger.control_visits, None);
-        assert_eq!(classified.ledger.scalar_comparisons, None);
+        assert_eq!(classified.ledger.control_visits, Some(4));
+        assert_eq!(classified.ledger.scalar_comparisons, Some(2));
         let mut guards = 0_usize;
         let mut booleans = BTreeSet::new();
         for function in classified.recipe().functions.values() {

@@ -3129,7 +3129,7 @@ mod tests {
         })
         .unwrap();
         // Check owned census DATA only after the source and outer capture close.
-        assert!(guarded > 0, "current generated guard applicability");
+        assert_eq!(guarded, 0, "patched current generated guard census");
     }
 
     fn current_guard_count(analyses: &[OwnerAnalysis]) -> usize {

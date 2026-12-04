@@ -539,24 +539,35 @@ impl Recipe {
             }
             Kind::Bind { value, .. } => self.events(value)?,
             Kind::Choice { selector, arms } => {
-                // A pattern profile alone does not bound the evaluation of
-                // failed guard prefixes; these whole-body ledgers stay unproved.
-                if arms.iter().any(|arm| arm.guard.is_some()) {
+                // An or-pattern can retry the same guard. Simple arms need
+                // every failed guard prefix, not only the selected body.
+                if arms
+                    .iter()
+                    .any(|arm| arm.guard.is_some() && matches!(&arm.pattern, Pattern::Or(_)))
+                {
                     return Ok(WorkLedger::default());
                 }
                 let Some(decisions) = choice_decisions(selector, arms)? else {
                     return Ok(WorkLedger::default());
                 };
+                let controls = decisions
+                    .controls
+                    .checked_add(arms.iter().filter(|arm| arm.guard.is_some()).count())
+                    .ok_or(Refusal::Overflow)?;
                 own.control_visits =
-                    Some(u64::try_from(decisions.controls).map_err(|_error| Refusal::Overflow)?);
+                    Some(u64::try_from(controls).map_err(|_error| Refusal::Overflow)?);
                 own.scalar_comparisons = Some(
                     u64::try_from(decisions.scalar_tests).map_err(|_error| Refusal::Overflow)?,
                 );
+                let mut prefix = self.events(selector)?;
                 let mut alternatives = zero();
                 for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        prefix = add(&prefix, &self.events(guard)?)?;
+                    }
                     alternatives = maximum(&alternatives, &self.events(&arm.body)?);
                 }
-                add(&self.events(selector)?, &alternatives)?
+                add(&prefix, &alternatives)?
             }
             Kind::ShortCircuit(_, operands) => {
                 own.control_visits =
