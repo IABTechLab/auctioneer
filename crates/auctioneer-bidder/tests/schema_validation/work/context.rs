@@ -12,7 +12,7 @@ use crate::schema_validation::operations::source_syntax::{
 };
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
-use syn::ext::IdentExt;
+use syn::ext::IdentExt as _;
 use syn::token::Pound;
 use syn::visit_mut::{self, VisitMut};
 
@@ -223,8 +223,8 @@ struct ReferencedInputName {
 }
 
 impl VisitMut for ReferencedInputName {
-    fn visit_ident_mut(&mut self, identifier: &mut syn::Ident) {
-        if identifier.unraw() == self.candidate {
+    fn visit_ident_mut(&mut self, i: &mut syn::Ident) {
+        if i.unraw() == self.candidate {
             self.found = true;
         }
     }
@@ -247,8 +247,8 @@ impl VisitMut for UnexpandedInputNoise {
         self.closed = false;
     }
 
-    fn visit_attribute_mut(&mut self, attribute: &mut syn::Attribute) {
-        if !literal_doc(attribute) {
+    fn visit_attribute_mut(&mut self, i: &mut syn::Attribute) {
+        if !literal_doc(i) {
             self.closed = false;
         }
     }
