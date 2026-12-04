@@ -12,6 +12,7 @@ use crate::schema_validation::{
         model::{self, Exit, Kind, Op, Recipe, Site},
     },
     storage::{OwnerSchedule, owner_schedule_data},
+    work::SourceRole,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
@@ -651,15 +652,193 @@ fn check_sources<'a>(
     })
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InputFunction {
+    Measure,
+    Visit,
+    EnterContainer,
+    ChargeNode,
+    ChargeBytes,
+    CheckStringLen,
+    ChargeString,
+    SerializedBytes,
+    CounterWrite,
+    CounterFlush,
+}
+
+// The original expression plus its lexical occurrence disambiguates equal
+// expressions in different match arms; ownership is never a method name alone.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputSite {
+    function: InputFunction,
+    expression: String,
+    occurrence: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputDependency {
+    site: InputSite,
+    operation: &'static str,
+    bytes: Option<FrameBytes>,
+}
+
+// Each operation is a separate required whole-operation slot, not private
+// iterator frames. Construction/next return before the serial loop body;
+// retirement follows the body's return/error/unwind, never its live callee.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputIteration {
+    site: InputSite,
+    construction: InputDependency,
+    next: InputDependency,
+    retirement: InputDependency,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InputExit {
+    PropagateError,
+    TailReturn,
+    Return,
+    Unwind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputCall {
+    site: InputSite,
+    target: InputFunction,
+    // These finish before the target frame is live, not under that frame.
+    arguments: Vec<InputDependency>,
+    exit: InputExit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InputChild {
+    ArrayElement,
+    ObjectValueNotKey,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputDescent {
+    call: InputSite,
+    container_entry: InputSite,
+    child: InputChild,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InputVisitBound {
+    // Root visit plus at most D entered containers. A rejected container
+    // still has a visit frame, including D=0; keys add no visit/depth level.
+    ContainerLimitPlusRoot,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputRecurrence {
+    entry: InputSite,
+    descents: Vec<InputDescent>,
+    increment: InputSite,
+    rejection: InputSite,
+    // Recurse only after enter_container returns this checked depth.
+    returned_depth: InputSite,
+    bound: InputVisitBound,
+    depth_zero_scalar: Vec<InputFunction>,
+    depth_zero_rejected_container: Vec<InputFunction>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum InputFrame {
+    Own(InputFunction),
+    WholeOperation(InputSite),
+    OwnCallback(InputSite),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputOwnCallback {
+    site: InputSite,
+    bytes: Option<FrameBytes>,
+    // Our closure body is source-owned, never swallowed by the adapter slot.
+    body: InputSite,
+    adapter: InputDependency,
+    // Extend the original caller path at Own(owner). CounterWrite inherits
+    // its live serialization slot; map_err runs after serialization returns.
+    active_suffix: Vec<InputFrame>,
+    // These calls/retirements occur under both adapter and own callback frames.
+    nested_slots: Vec<InputDependency>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CounterCallback {
+    Write,
+    // Available implementation, not a claim that to_writer calls flush.
+    FlushProtocolOnly,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputSerialization {
+    slot: InputDependency,
+    callers: Vec<Vec<InputFunction>>,
+    // Append to each caller path: one whole-operation slot, then our own
+    // callback frame. No private serde/std frames or nested writer slots.
+    callbacks: Vec<(CounterCallback, Vec<InputFrame>)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InputRelease {
+    BorrowedArrayIterator,
+    BorrowedObjectIterator,
+    CounterLocal,
+    MappedSerializationError,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputCleanup {
+    site: InputSite,
+    retained: Vec<InputFrame>,
+    release: InputRelease,
+    exits: Vec<InputExit>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct InputStackContract {
+    // Only the schema-input walk, never whole-request preflight as a P root.
+    root: InputFunction,
+    frames: Vec<(InputFunction, Option<FrameBytes>)>,
+    calls: Vec<InputCall>,
+    recurrence: InputRecurrence,
+    serialization: InputSerialization,
+    own_callbacks: Vec<InputOwnCallback>,
+    dependencies: Vec<InputDependency>,
+    iterations: Vec<InputIteration>,
+    cleanup: Vec<InputCleanup>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum InputStackRefusal {
+    NotDerived,
+    MissingFunction(InputFunction),
+    DuplicateFunction(InputFunction),
+    SourceDrift(InputFunction),
+    UnsupportedOwnCall(InputSite),
+}
+
+fn derive_input_stack(
+    _definitions: &[(SourceRole, syn::Item)],
+) -> Result<InputStackContract, InputStackRefusal> {
+    // TESTS FIRST: await hosted assertion RED before implementing derivation.
+    Err(InputStackRefusal::NotDerived)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivePath, CallEdge, DutyKind, FrameKey, FrameSlot, OwnerAnalysis, PartialCleanupPath,
-        Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources, derive_shape,
-        partial_cleanup_paths, unwind_cleanup_paths,
+        ActivePath, CallEdge, CounterCallback, DutyKind, FrameKey, FrameSlot, InputCall,
+        InputChild, InputCleanup, InputDependency, InputDescent, InputExit, InputFrame,
+        InputFunction, InputIteration, InputOwnCallback, InputRecurrence, InputRelease,
+        InputSerialization, InputSite, InputStackContract, InputStackRefusal, InputVisitBound,
+        OwnerAnalysis, PartialCleanupPath, Refusal, StackDuty, StackShape, UnwindCleanupPath,
+        check_sources, derive_input_stack, derive_shape, partial_cleanup_paths,
+        unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
-    use crate::schema_residency::with_current_descriptor;
+    use crate::schema_residency::{descriptor::ValidationView, with_current_descriptor};
     use crate::schema_validation::{
         handoff,
         operations::{
@@ -671,9 +850,816 @@ mod tests {
             TargetIdentity, evaluate_hypothetical,
         },
         storage::{OwnerSchedule, owner_schedule_data},
+        work::{self, SourceRole},
     };
+    use quote::ToTokens as _;
     use serde_json::Value;
     use std::{collections::BTreeSet, slice};
+
+    fn input_site(function: InputFunction, expression: syn::Expr, occurrence: usize) -> InputSite {
+        InputSite {
+            function,
+            expression: expression.into_token_stream().to_string(),
+            occurrence,
+        }
+    }
+
+    fn input_dependency(
+        function: InputFunction,
+        expression: syn::Expr,
+        operation: &'static str,
+    ) -> InputDependency {
+        InputDependency {
+            site: input_site(function, expression, 0),
+            operation,
+            bytes: None,
+        }
+    }
+
+    fn input_call(
+        owner: InputFunction,
+        expression: syn::Expr,
+        occurrence: usize,
+        target: InputFunction,
+        exit: InputExit,
+    ) -> InputCall {
+        InputCall {
+            site: input_site(owner, expression, occurrence),
+            target,
+            exit,
+            arguments: if target == InputFunction::CheckStringLen {
+                vec![input_dependency(
+                    owner,
+                    syn::parse_quote!(text.len()),
+                    "str::len",
+                )]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn expected_input_calls() -> Vec<InputCall> {
+        use InputExit::{PropagateError, TailReturn};
+        use InputFunction::{
+            ChargeBytes, ChargeString, CheckStringLen, EnterContainer, Measure, SerializedBytes,
+            Visit,
+        };
+        let mut calls = vec![input_call(
+            Measure,
+            syn::parse_quote!(measurement.visit(value, 0)),
+            0,
+            Visit,
+            PropagateError,
+        )];
+        calls.extend(expected_visit_calls());
+        let helpers: [(InputFunction, syn::Expr, InputFunction, InputExit); 4] = [
+            (
+                EnterContainer,
+                syn::parse_quote!(self.charge_bytes(2)),
+                ChargeBytes,
+                PropagateError,
+            ),
+            (
+                ChargeString,
+                syn::parse_quote!(self.check_string_len(text.len())),
+                CheckStringLen,
+                PropagateError,
+            ),
+            (
+                ChargeString,
+                syn::parse_quote!(serialized_json_bytes(text)),
+                SerializedBytes,
+                PropagateError,
+            ),
+            (
+                ChargeString,
+                syn::parse_quote!(self.charge_bytes(bytes)),
+                ChargeBytes,
+                TailReturn,
+            ),
+        ];
+        calls.extend(
+            helpers
+                .into_iter()
+                .map(|(owner, expression, target, exit)| {
+                    input_call(owner, expression, 0, target, exit)
+                }),
+        );
+        calls
+    }
+
+    fn expected_visit_calls() -> Vec<InputCall> {
+        use InputExit::{PropagateError, TailReturn};
+        use InputFunction::{
+            ChargeBytes, ChargeNode, ChargeString, EnterContainer, SerializedBytes, Visit,
+        };
+        let rows: [(syn::Expr, usize, InputFunction, InputExit); 13] = [
+            (
+                syn::parse_quote!(self.charge_node()),
+                0,
+                ChargeNode,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.enter_container(parent_depth)),
+                0,
+                EnterContainer,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.charge_bytes(1)),
+                0,
+                ChargeBytes,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.visit(item, depth)),
+                0,
+                Visit,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.enter_container(parent_depth)),
+                1,
+                EnterContainer,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.charge_bytes(1)),
+                1,
+                ChargeBytes,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.charge_node()),
+                1,
+                ChargeNode,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.charge_string(key)),
+                0,
+                ChargeString,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.charge_bytes(1)),
+                2,
+                ChargeBytes,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.visit(item, depth)),
+                1,
+                Visit,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.charge_string(text)),
+                0,
+                ChargeString,
+                TailReturn,
+            ),
+            (
+                syn::parse_quote!(serialized_json_bytes(value)),
+                0,
+                SerializedBytes,
+                PropagateError,
+            ),
+            (
+                syn::parse_quote!(self.charge_bytes(bytes)),
+                0,
+                ChargeBytes,
+                TailReturn,
+            ),
+        ];
+        rows.into_iter()
+            .map(|(expression, occurrence, target, exit)| {
+                input_call(Visit, expression, occurrence, target, exit)
+            })
+            .collect()
+    }
+
+    fn expected_input_recurrence() -> InputRecurrence {
+        use InputFunction::{EnterContainer, Measure, Visit};
+        InputRecurrence {
+            entry: input_site(Measure, syn::parse_quote!(measurement.visit(value, 0)), 0),
+            descents: [InputChild::ArrayElement, InputChild::ObjectValueNotKey]
+                .into_iter()
+                .enumerate()
+                .map(|(occurrence, child)| InputDescent {
+                    call: input_site(
+                        Visit,
+                        syn::parse_quote!(self.visit(item, depth)),
+                        occurrence,
+                    ),
+                    container_entry: input_site(
+                        Visit,
+                        syn::parse_quote!(self.enter_container(parent_depth)),
+                        occurrence,
+                    ),
+                    child,
+                })
+                .collect(),
+            increment: input_site(
+                EnterContainer,
+                syn::parse_quote!(parent_depth.checked_add(1)),
+                0,
+            ),
+            rejection: input_site(
+                EnterContainer,
+                syn::parse_quote!(depth > self.limits.depth),
+                0,
+            ),
+            returned_depth: input_site(EnterContainer, syn::parse_quote!(Ok(depth)), 0),
+            bound: InputVisitBound::ContainerLimitPlusRoot,
+            depth_zero_scalar: vec![Measure, Visit],
+            depth_zero_rejected_container: vec![Measure, Visit, EnterContainer],
+        }
+    }
+
+    fn expected_input_serialization() -> InputSerialization {
+        use InputFunction::{
+            ChargeString, CounterFlush, CounterWrite, Measure, SerializedBytes, Visit,
+        };
+        let slot = input_dependency(
+            SerializedBytes,
+            syn::parse_quote!(serde_json::to_writer(&mut counter, value)),
+            "serde_json::to_writer (including provided Write protocol)",
+        );
+        InputSerialization {
+            callbacks: [
+                (CounterCallback::Write, CounterWrite),
+                (CounterCallback::FlushProtocolOnly, CounterFlush),
+            ]
+            .into_iter()
+            .map(|(kind, function)| {
+                (
+                    kind,
+                    vec![
+                        InputFrame::WholeOperation(slot.site.clone()),
+                        InputFrame::Own(function),
+                    ],
+                )
+            })
+            .collect(),
+            slot,
+            callers: vec![
+                vec![Measure, Visit, SerializedBytes],
+                vec![Measure, Visit, ChargeString, SerializedBytes],
+            ],
+        }
+    }
+
+    fn expected_input_dependencies() -> Vec<InputDependency> {
+        use InputFunction::{
+            ChargeBytes, ChargeNode, CheckStringLen, CounterWrite, EnterContainer, SerializedBytes,
+        };
+        // Named requirements, NOT helper work prices or missing-target zeros.
+        [
+            (
+                ChargeBytes,
+                syn::parse_quote!(self.stats.serialized_bytes.checked_add(bytes)),
+                "u64::checked_add / Option::ok_or",
+            ),
+            (
+                ChargeNode,
+                syn::parse_quote!(self.stats.nodes.checked_add(1)),
+                "u64::checked_add / Option::ok_or",
+            ),
+            (
+                CheckStringLen,
+                syn::parse_quote!(u64::try_from(raw_len).ok()),
+                "u64::try_from / Result::ok",
+            ),
+            (
+                CheckStringLen,
+                syn::parse_quote!(
+                    u64::try_from(raw_len)
+                        .ok()
+                        .and_then(|length| length.checked_add(2))
+                        .ok_or(SchemaInputError::Bytes)
+                ),
+                "Option::ok_or",
+            ),
+            (
+                CheckStringLen,
+                syn::parse_quote!(
+                    self.limits
+                        .serialized_bytes
+                        .checked_sub(self.stats.serialized_bytes)
+                ),
+                "u64::checked_sub / Option::ok_or",
+            ),
+            (
+                EnterContainer,
+                syn::parse_quote!(parent_depth.checked_add(1)),
+                "u32::checked_add / Option::ok_or",
+            ),
+            (
+                EnterContainer,
+                syn::parse_quote!(self.stats.max_depth.max(depth)),
+                "u32::max",
+            ),
+            (
+                SerializedBytes,
+                syn::parse_quote!(Counter::default()),
+                "Counter::default (fresh zero)",
+            ),
+            (
+                CounterWrite,
+                syn::parse_quote!(u64::try_from(buf.len()).ok()),
+                "slice::len / u64::try_from / Result::ok",
+            ),
+        ]
+        .into_iter()
+        .map(|(owner, expression, operation)| input_dependency(owner, expression, operation))
+        .chain([InputDependency {
+            site: input_site(CounterWrite, syn::parse_quote!(buf.len()), 1),
+            operation: "slice::len",
+            bytes: None,
+        }])
+        .collect()
+    }
+
+    fn input_callback(
+        owner: InputFunction,
+        adapter_expression: syn::Expr,
+        operation: &'static str,
+        closure: syn::Expr,
+        body: syn::Expr,
+        nested_slots: Vec<InputDependency>,
+    ) -> InputOwnCallback {
+        let site = input_site(owner, closure, 0);
+        let adapter = input_dependency(owner, adapter_expression, operation);
+        InputOwnCallback {
+            active_suffix: vec![
+                InputFrame::Own(owner),
+                InputFrame::WholeOperation(adapter.site.clone()),
+                InputFrame::OwnCallback(site.clone()),
+            ],
+            site,
+            bytes: None,
+            body: input_site(owner, body, 0),
+            adapter,
+            nested_slots,
+        }
+    }
+
+    fn expected_input_callbacks() -> Vec<InputOwnCallback> {
+        use InputFunction::{CheckStringLen, CounterWrite};
+        let mut callbacks = vec![
+            input_callback(
+                CheckStringLen,
+                syn::parse_quote!(
+                    u64::try_from(raw_len)
+                        .ok()
+                        .and_then(|length| length.checked_add(2))
+                ),
+                "Option::and_then",
+                syn::parse_quote!(|length| length.checked_add(2)),
+                syn::parse_quote!(length.checked_add(2)),
+                vec![input_dependency(
+                    CheckStringLen,
+                    syn::parse_quote!(length.checked_add(2)),
+                    "u64::checked_add",
+                )],
+            ),
+            input_callback(
+                CounterWrite,
+                syn::parse_quote!(
+                    u64::try_from(buf.len())
+                        .ok()
+                        .and_then(|len| self.0.checked_add(len))
+                ),
+                "Option::and_then",
+                syn::parse_quote!(|len| self.0.checked_add(len)),
+                syn::parse_quote!(self.0.checked_add(len)),
+                vec![input_dependency(
+                    CounterWrite,
+                    syn::parse_quote!(self.0.checked_add(len)),
+                    "u64::checked_add",
+                )],
+            ),
+            input_callback(
+                CounterWrite,
+                syn::parse_quote!(
+                    u64::try_from(buf.len())
+                        .ok()
+                        .and_then(|len| self.0.checked_add(len))
+                        .ok_or_else(|| io::Error::other("JSON size overflow"))
+                ),
+                "Option::ok_or_else",
+                syn::parse_quote!(|| io::Error::other("JSON size overflow")),
+                syn::parse_quote!(io::Error::other("JSON size overflow")),
+                vec![input_dependency(
+                    CounterWrite,
+                    syn::parse_quote!(io::Error::other("JSON size overflow")),
+                    "io::Error::other",
+                )],
+            ),
+        ];
+        callbacks.extend(expected_input_error_callbacks());
+        callbacks
+    }
+
+    fn expected_input_error_callbacks() -> Vec<InputOwnCallback> {
+        use InputFunction::{ChargeString, Visit};
+        let adapters: [(InputFunction, syn::Expr); 2] = [
+            (
+                ChargeString,
+                syn::parse_quote!(
+                    serialized_json_bytes(text)
+                        .map_err(|_serialization| SchemaInputError::Representation)
+                ),
+            ),
+            (
+                Visit,
+                syn::parse_quote!(
+                    serialized_json_bytes(value)
+                        .map_err(|_serialization| SchemaInputError::Representation)
+                ),
+            ),
+        ];
+        adapters
+            .into_iter()
+            .map(|(owner, adapter)| {
+                input_callback(
+                    owner,
+                    adapter,
+                    "Result::map_err",
+                    syn::parse_quote!(|_serialization| SchemaInputError::Representation),
+                    syn::parse_quote!(SchemaInputError::Representation),
+                    vec![input_dependency(
+                        owner,
+                        syn::parse_quote!(|_serialization| SchemaInputError::Representation),
+                        "serde_json::Error retirement at callback exit",
+                    )],
+                )
+            })
+            .collect()
+    }
+
+    fn expected_input_cleanup() -> Vec<InputCleanup> {
+        use InputFunction::{ChargeString, Measure, SerializedBytes, Visit};
+        let mut result = Vec::new();
+        for (expression, release) in [
+            (
+                syn::parse_quote!(for item in items {
+                    if !first {
+                        self.charge_bytes(1)?;
+                    }
+                    first = false;
+                    self.visit(item, depth)?;
+                }),
+                InputRelease::BorrowedArrayIterator,
+            ),
+            (
+                syn::parse_quote!(for (key, item) in properties {
+                    if !first {
+                        self.charge_bytes(1)?;
+                    }
+                    first = false;
+                    self.charge_node()?;
+                    self.charge_string(key)?;
+                    self.charge_bytes(1)?;
+                    self.visit(item, depth)?;
+                }),
+                InputRelease::BorrowedObjectIterator,
+            ),
+        ] {
+            result.push(InputCleanup {
+                site: input_site(Visit, expression, 0),
+                retained: vec![InputFrame::Own(Measure), InputFrame::Own(Visit)],
+                release,
+                exits: vec![
+                    InputExit::Return,
+                    InputExit::PropagateError,
+                    InputExit::Unwind,
+                ],
+            });
+        }
+        result.push(InputCleanup {
+            site: input_site(
+                SerializedBytes,
+                syn::parse_quote!(serde_json::to_writer(&mut counter, value)),
+                0,
+            ),
+            retained: vec![InputFrame::Own(SerializedBytes)],
+            release: InputRelease::CounterLocal,
+            exits: vec![
+                InputExit::Return,
+                InputExit::PropagateError,
+                InputExit::Unwind,
+            ],
+        });
+        for (owner, operand, path_frames) in [
+            (
+                Visit,
+                syn::parse_quote!(
+                    serialized_json_bytes(value)
+                        .map_err(|_serialization| SchemaInputError::Representation)
+                ),
+                vec![InputFrame::Own(Measure), InputFrame::Own(Visit)],
+            ),
+            (
+                ChargeString,
+                syn::parse_quote!(
+                    serialized_json_bytes(text)
+                        .map_err(|_serialization| SchemaInputError::Representation)
+                ),
+                vec![
+                    InputFrame::Own(Measure),
+                    InputFrame::Own(Visit),
+                    InputFrame::Own(ChargeString),
+                ],
+            ),
+        ] {
+            let mut retained_frames = path_frames;
+            retained_frames.push(InputFrame::WholeOperation(input_site(
+                owner,
+                operand.clone(),
+                0,
+            )));
+            retained_frames.push(InputFrame::OwnCallback(input_site(
+                owner,
+                syn::parse_quote!(|_serialization| SchemaInputError::Representation),
+                0,
+            )));
+            result.push(InputCleanup {
+                site: input_site(owner, operand, 0),
+                retained: retained_frames,
+                release: InputRelease::MappedSerializationError,
+                exits: vec![InputExit::PropagateError, InputExit::Unwind],
+            });
+        }
+        result
+    }
+
+    fn expected_input_stack() -> InputStackContract {
+        use InputFunction::{
+            ChargeBytes, ChargeNode, ChargeString, CheckStringLen, CounterFlush, CounterWrite,
+            EnterContainer, Measure, SerializedBytes, Visit,
+        };
+        InputStackContract {
+            root: Measure,
+            frames: [
+                Measure,
+                Visit,
+                EnterContainer,
+                ChargeNode,
+                ChargeBytes,
+                CheckStringLen,
+                ChargeString,
+                SerializedBytes,
+                CounterWrite,
+                CounterFlush,
+            ]
+            .into_iter()
+            .map(|function| (function, None))
+            .collect(),
+            calls: expected_input_calls(),
+            recurrence: expected_input_recurrence(),
+            serialization: expected_input_serialization(),
+            own_callbacks: expected_input_callbacks(),
+            dependencies: expected_input_dependencies(),
+            iterations: expected_input_iterations(),
+            cleanup: expected_input_cleanup(),
+        }
+    }
+
+    fn expected_input_iterations() -> Vec<InputIteration> {
+        // Reuse only the literal loop anchors, never the actual deriver's output.
+        expected_input_cleanup()
+            .into_iter()
+            .filter_map(|cleanup| {
+                let (construction, next, retirement) = match cleanup.release {
+                    InputRelease::BorrowedArrayIterator => (
+                        "IntoIterator::into_iter(&[Value])",
+                        "Iterator::next (borrowed array slice)",
+                        "borrowed array iterator retirement",
+                    ),
+                    InputRelease::BorrowedObjectIterator => (
+                        "IntoIterator::into_iter(&serde_json::Map)",
+                        "Iterator::next (borrowed serde_json::Map entries)",
+                        "borrowed object iterator retirement",
+                    ),
+                    InputRelease::CounterLocal | InputRelease::MappedSerializationError => {
+                        return None;
+                    }
+                };
+                let slot = |operation| InputDependency {
+                    site: cleanup.site.clone(),
+                    operation,
+                    bytes: None,
+                };
+                Some(InputIteration {
+                    construction: slot(construction),
+                    next: slot(next),
+                    retirement: slot(retirement),
+                    site: cleanup.site,
+                })
+            })
+            .collect()
+    }
+
+    #[derive(Clone, Copy)]
+    enum InputDefinitionEdit {
+        Missing,
+        Duplicate,
+        Drift,
+        UnknownCall,
+    }
+
+    fn input_definition_identity(
+        function: InputFunction,
+    ) -> (SourceRole, Option<&'static str>, &'static str) {
+        use InputFunction::{
+            ChargeBytes, ChargeNode, ChargeString, CheckStringLen, CounterFlush, CounterWrite,
+            EnterContainer, Measure, SerializedBytes, Visit,
+        };
+        match function {
+            Measure => (SourceRole::Input, None, "measure_schema_input"),
+            Visit => (SourceRole::Input, Some("InputMeasurement"), "visit"),
+            EnterContainer => (
+                SourceRole::Input,
+                Some("InputMeasurement"),
+                "enter_container",
+            ),
+            ChargeNode => (SourceRole::Input, Some("InputMeasurement"), "charge_node"),
+            ChargeBytes => (SourceRole::Input, Some("InputMeasurement"), "charge_bytes"),
+            CheckStringLen => (
+                SourceRole::Input,
+                Some("InputMeasurement"),
+                "check_string_len",
+            ),
+            ChargeString => (SourceRole::Input, Some("InputMeasurement"), "charge_string"),
+            SerializedBytes => (SourceRole::JsonSize, None, "serialized_json_bytes"),
+            CounterWrite => (SourceRole::JsonSize, Some("Counter"), "write"),
+            CounterFlush => (SourceRole::JsonSize, Some("Counter"), "flush"),
+        }
+    }
+
+    fn edit_input_block(block: &mut syn::Block, edit: InputDefinitionEdit) {
+        assert!(!block.stmts.is_empty());
+        match edit {
+            InputDefinitionEdit::Drift => {
+                let replacement: syn::Block = syn::parse_quote!({ loop {} });
+                assert_ne!(
+                    block.to_token_stream().to_string(),
+                    replacement.to_token_stream().to_string()
+                );
+                *block = replacement;
+            }
+            InputDefinitionEdit::UnknownCall => {
+                let unknown: syn::Stmt = syn::parse_quote!(self.unknown_input_stack_call()?;);
+                assert!(
+                    !block
+                        .stmts
+                        .iter()
+                        .any(|statement| statement.to_token_stream().to_string()
+                            == unknown.to_token_stream().to_string())
+                );
+                block.stmts.insert(0, unknown);
+            }
+            InputDefinitionEdit::Missing | InputDefinitionEdit::Duplicate => {
+                panic!("definition edit, not block edit")
+            }
+        }
+    }
+
+    // Negative controls edit already-matched original syntax DATA only. This
+    // is not a second source reader/matcher or a replacement generated Recipe.
+    fn edited_input_definition(
+        definitions: &[(SourceRole, syn::Item)],
+        function: InputFunction,
+        edit: InputDefinitionEdit,
+    ) -> Vec<(SourceRole, syn::Item)> {
+        let (role, owner, name) = input_definition_identity(function);
+        let indices: Vec<_> = definitions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (actual_role, source_item))| {
+                if *actual_role != role {
+                    return None;
+                }
+                match (owner, source_item) {
+                    (None, syn::Item::Fn(selected_fn)) if selected_fn.sig.ident == name => {
+                        Some(index)
+                    }
+                    (Some(expected_owner), syn::Item::Impl(selected_impl))
+                        if selected_impl.self_ty.to_token_stream().to_string()
+                            == expected_owner =>
+                    {
+                        Some(index)
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        assert_eq!(indices.len(), 1, "original source owner before-state");
+        let index = indices[0];
+        let mut changed = definitions.to_vec();
+        if let syn::Item::Impl(implementation) = &mut changed[index].1 {
+            let methods: Vec<_> = implementation
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(method_index, item)| {
+                    matches!(item, syn::ImplItem::Fn(method) if method.sig.ident == name)
+                        .then_some(method_index)
+                })
+                .collect();
+            assert_eq!(methods.len(), 1, "original method before-state");
+            let method = methods[0];
+            match edit {
+                InputDefinitionEdit::Missing => {
+                    implementation.items.remove(method);
+                }
+                InputDefinitionEdit::Duplicate => {
+                    implementation
+                        .items
+                        .push(implementation.items[method].clone());
+                }
+                InputDefinitionEdit::Drift | InputDefinitionEdit::UnknownCall => {
+                    let syn::ImplItem::Fn(selected) = &mut implementation.items[method] else {
+                        panic!("selected method");
+                    };
+                    edit_input_block(&mut selected.block, edit);
+                }
+            }
+        } else {
+            match edit {
+                InputDefinitionEdit::Missing => {
+                    changed.remove(index);
+                }
+                InputDefinitionEdit::Duplicate => {
+                    changed.push(changed[index].clone());
+                }
+                InputDefinitionEdit::Drift | InputDefinitionEdit::UnknownCall => {
+                    let syn::Item::Fn(selected) = &mut changed[index].1 else {
+                        panic!("selected function");
+                    };
+                    edit_input_block(&mut selected.block, edit);
+                }
+            }
+        }
+        changed
+    }
+
+    fn assert_input_definition_refusals(
+        definitions: &[(SourceRole, syn::Item)],
+        expected: &InputStackContract,
+    ) {
+        for (function, _) in &expected.frames {
+            for (edit, refusal) in [
+                (
+                    InputDefinitionEdit::Missing,
+                    InputStackRefusal::MissingFunction(*function),
+                ),
+                (
+                    InputDefinitionEdit::Duplicate,
+                    InputStackRefusal::DuplicateFunction(*function),
+                ),
+                (
+                    InputDefinitionEdit::Drift,
+                    InputStackRefusal::SourceDrift(*function),
+                ),
+            ] {
+                let changed = edited_input_definition(definitions, *function, edit);
+                assert_eq!(derive_input_stack(&changed), Err(refusal));
+            }
+        }
+        let changed = edited_input_definition(
+            definitions,
+            InputFunction::Visit,
+            InputDefinitionEdit::UnknownCall,
+        );
+        assert_eq!(
+            derive_input_stack(&changed),
+            Err(InputStackRefusal::UnsupportedOwnCall(input_site(
+                InputFunction::Visit,
+                syn::parse_quote!(self.unknown_input_stack_call()),
+                0
+            ),))
+        );
+    }
+
+    fn assert_actual_input_stack(seed: &CapturedSeed, view: ValidationView<'_>) {
+        let (definitions, actual) = handoff::with_current_sources(seed, view, |inputs| {
+            work::matched_context_definitions(inputs, seed, view).map(|definitions| {
+                let actual = derive_input_stack(&definitions);
+                (definitions, actual)
+            })
+        })
+        .unwrap();
+        // Compare only after the source owner's closing checks. Literal DATA
+        // is the oracle, not evidence that the original graph has been derived.
+        let expected = expected_input_stack();
+        assert_eq!(actual.as_ref(), Ok(&expected));
+        assert_input_definition_refusals(&definitions, &expected);
+    }
 
     fn classified(syntax: &syn::File) -> BodyOperations {
         operations::classify_source_body(syntax, &[], &[]).unwrap()
@@ -1288,6 +2274,8 @@ mod tests {
             );
             assert_eq!(checked.recheck(view), Ok(()));
             assert_actual_partial_cleanup(checked.analyses(), declarations, view.graph());
+            assert_eq!(checked.recheck(view), Ok(()));
+            assert_actual_input_stack(seed, view);
             assert_eq!(checked.recheck(view), Ok(()));
             Ok(())
         })

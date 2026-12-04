@@ -69,6 +69,22 @@ pub(super) fn context_source_paths() -> &'static [(SourceRole, &'static str)] {
     CONTEXT_PATHS
 }
 
+// Test-only syntax DATA from the existing consumed-source owner and matcher.
+// Preserve original selected items; this issues no stack/completeness authority.
+#[cfg(test)]
+pub(super) fn matched_context_definitions(
+    inputs: &super::handoff::SourceInputs<'_>,
+    seed: &crate::schema_build::application::CapturedSeed,
+    view: crate::schema_residency::descriptor::ValidationView<'_>,
+) -> Result<Vec<(SourceRole, syn::Item)>, caller::Refusal> {
+    let manifest: Value = serde_json::from_slice(&seed.manifest_bytes)
+        .map_err(|_error| caller::Refusal::Context(Refusal::BindingMismatch))?;
+    let sources = caller::consumed_context_sources(inputs, &manifest, view.binding())?;
+    context::matched_definitions(&sources)
+        .map(|matched| matched.definitions)
+        .map_err(caller::Refusal::Context)
+}
+
 // Borrow existing parent provenance; none of these values creates authority.
 #[derive(Debug)]
 pub(super) struct ContextBinding<'a> {
