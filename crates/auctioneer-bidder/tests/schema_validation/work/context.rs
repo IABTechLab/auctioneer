@@ -256,8 +256,8 @@ fn input_function_members<'a>(
         (None, syn::Item::Fn(function)) if function.sig.ident == name => {
             vec![(&function.block, item.clone())]
         }
-        (Some(owner), syn::Item::Impl(implementation))
-            if tokens(&implementation.self_ty) == owner =>
+        (Some(owner_name), syn::Item::Impl(implementation))
+            if tokens(&implementation.self_ty) == owner_name =>
         {
             implementation
                 .items

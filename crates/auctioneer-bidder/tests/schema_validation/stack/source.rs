@@ -989,7 +989,29 @@ mod input_derivation {
                 }
             }
             Expr::Lit(_) | Expr::Path(_) => {}
-            _ => return Err(InputStackRefusal::SourceDrift(owner)),
+            Expr::Array(_)
+            | Expr::Async(_)
+            | Expr::Await(_)
+            | Expr::Break(_)
+            | Expr::Cast(_)
+            | Expr::Const(_)
+            | Expr::Continue(_)
+            | Expr::Group(_)
+            | Expr::Index(_)
+            | Expr::Infer(_)
+            | Expr::Let(_)
+            | Expr::Loop(_)
+            | Expr::Macro(_)
+            | Expr::Paren(_)
+            | Expr::Range(_)
+            | Expr::RawAddr(_)
+            | Expr::Repeat(_)
+            | Expr::TryBlock(_)
+            | Expr::Unsafe(_)
+            | Expr::Verbatim(_)
+            | Expr::While(_)
+            | Expr::Yield(_)
+            | _ => return Err(InputStackRefusal::SourceDrift(owner)),
         }
         let expression_tokens = tokens(expression);
         let occurrence = nodes
@@ -1009,10 +1031,12 @@ mod input_derivation {
     }
 
     fn callee(expression: &Expr) -> Option<String> {
-        match expression {
-            Expr::MethodCall(call) => Some(call.method.to_string()),
-            Expr::Call(call) => Some(tokens(&call.func)),
-            _ => None,
+        if let Expr::MethodCall(call) = expression {
+            Some(call.method.to_string())
+        } else if let Expr::Call(call) = expression {
+            Some(tokens(&call.func))
+        } else {
+            None
         }
     }
 
@@ -1155,21 +1179,19 @@ mod input_derivation {
     fn own_target(node: &Node<'_>) -> Option<InputFunction> {
         FUNCTIONS.iter().copied().find(|function| {
             let (_, owner, name) = identity(*function);
-            match node.expression {
-                Expr::MethodCall(call) => {
-                    let receiver = tokens(&call.receiver);
-                    let original_binding = (node.site.function == InputFunction::Measure
-                        && receiver == "measurement")
-                        || (identity(node.site.function).1 == Some("InputMeasurement")
-                            && receiver == "self");
-                    original_binding && owner == Some("InputMeasurement") && call.method == name
-                }
-                Expr::Call(call) => {
-                    identity(node.site.function).0 == SourceRole::Input
-                        && owner.is_none()
-                        && tokens(&call.func) == name
-                }
-                _ => false,
+            if let Expr::MethodCall(call) = node.expression {
+                let receiver = tokens(&call.receiver);
+                let original_binding = (node.site.function == InputFunction::Measure
+                    && receiver == "measurement")
+                    || (identity(node.site.function).1 == Some("InputMeasurement")
+                        && receiver == "self");
+                original_binding && owner == Some("InputMeasurement") && call.method == name
+            } else if let Expr::Call(call) = node.expression {
+                identity(node.site.function).0 == SourceRole::Input
+                    && owner.is_none()
+                    && tokens(&call.func) == name
+            } else {
+                false
             }
         })
     }
@@ -1277,10 +1299,12 @@ mod input_derivation {
                         container_entry: container_entry
                             .clone()
                             .ok_or(InputStackRefusal::SourceDrift(InputFunction::Visit))?,
-                        child: match iteration.pat.as_ref() {
-                            syn::Pat::Ident(_) => InputChild::ArrayElement,
-                            syn::Pat::Tuple(_) => InputChild::ObjectValueNotKey,
-                            _ => return Err(InputStackRefusal::SourceDrift(InputFunction::Visit)),
+                        child: if matches!(iteration.pat.as_ref(), syn::Pat::Ident(_)) {
+                            InputChild::ArrayElement
+                        } else if matches!(iteration.pat.as_ref(), syn::Pat::Tuple(_)) {
+                            InputChild::ObjectValueNotKey
+                        } else {
+                            return Err(InputStackRefusal::SourceDrift(InputFunction::Visit));
                         },
                     });
                 }
@@ -1487,24 +1511,27 @@ mod input_derivation {
             let Expr::ForLoop(iteration) = node.expression else {
                 continue;
             };
-            let (release, construction, next, retirement) = match iteration.pat.as_ref() {
-                // The slice label names only the protocol. The exact Value::Array
-                // binding is &Vec<Value>; its IntoIterator forwarding, construction,
-                // next and retirement all remain in these unpriced whole operations.
-                syn::Pat::Ident(_) => (
-                    InputRelease::BorrowedArrayIterator,
-                    "IntoIterator::into_iter(&[Value])",
-                    "Iterator::next (borrowed array slice)",
-                    "borrowed array iterator retirement",
-                ),
-                syn::Pat::Tuple(_) => (
-                    InputRelease::BorrowedObjectIterator,
-                    "IntoIterator::into_iter(&serde_json::Map)",
-                    "Iterator::next (borrowed serde_json::Map entries)",
-                    "borrowed object iterator retirement",
-                ),
-                _ => return Err(InputStackRefusal::SourceDrift(InputFunction::Visit)),
-            };
+            let (release, construction, next, retirement) =
+                if matches!(iteration.pat.as_ref(), syn::Pat::Ident(_)) {
+                    // The slice label names only the protocol. The exact Value::Array
+                    // binding is &Vec<Value>; its IntoIterator forwarding, construction,
+                    // next and retirement all remain in these unpriced whole operations.
+                    (
+                        InputRelease::BorrowedArrayIterator,
+                        "IntoIterator::into_iter(&[Value])",
+                        "Iterator::next (borrowed array slice)",
+                        "borrowed array iterator retirement",
+                    )
+                } else if matches!(iteration.pat.as_ref(), syn::Pat::Tuple(_)) {
+                    (
+                        InputRelease::BorrowedObjectIterator,
+                        "IntoIterator::into_iter(&serde_json::Map)",
+                        "Iterator::next (borrowed serde_json::Map entries)",
+                        "borrowed object iterator retirement",
+                    )
+                } else {
+                    return Err(InputStackRefusal::SourceDrift(InputFunction::Visit));
+                };
             iterations.push(InputIteration {
                 site: node.site.clone(),
                 construction: dependency(node, construction),
