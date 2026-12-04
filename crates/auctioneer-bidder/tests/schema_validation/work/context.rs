@@ -12,6 +12,7 @@ use crate::schema_validation::operations::source_syntax::{
 };
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use syn::ext::IdentExt as _;
 use syn::token::Pound;
 use syn::visit_mut::{self, VisitMut};
@@ -82,6 +83,7 @@ pub(super) fn check_sources(sources: &ContextSources<'_>) -> Result<SchemaInputL
 pub(super) struct MatchedDefinitions {
     pub limits: SchemaInputLimits,
     pub definitions: Vec<(SourceRole, syn::Item)>,
+    pub calls: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
 }
 
 // Selected syntax DATA only; the existing reader/window still owns its bytes.
@@ -139,6 +141,7 @@ pub(super) fn matched_definitions(
     Ok(MatchedDefinitions {
         limits,
         definitions,
+        calls: BTreeMap::new(),
     })
 }
 

@@ -1190,6 +1190,22 @@ mod tests {
         expected.sort();
         assert_eq!(names.len(), 22);
         assert_eq!(names, expected);
+        let expected_call_owners = expected
+            .iter()
+            .map(|(role, name)| format!("{role}::{name}"))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            matched.calls.keys().cloned().collect::<BTreeSet<_>>(),
+            expected_call_owners,
+            "the coordinator census must cover the actual selected functions"
+        );
+        assert_eq!(matched.calls["JsonSize::Counter::flush"].len(), 1);
+        assert_eq!(matched.calls["JsonSize::Counter::flush"][0].callee, "Ok");
+        assert!(
+            matched.calls["Native::native_schema_available"]
+                .iter()
+                .any(|call| call.callee == "is_some")
+        );
         assert_context_original_items();
     }
 

@@ -48,6 +48,11 @@ impl<'a> Index<'a> {
         self.functions.get(id)
     }
 
+    // Selected declaration-scope syntax, not a reachable invocation census.
+    pub(super) fn sources(&self) -> impl Iterator<Item = &SourceFunction<'a>> {
+        self.functions.iter()
+    }
+
     pub(super) fn roots(&self) -> &[usize] {
         &self.roots
     }

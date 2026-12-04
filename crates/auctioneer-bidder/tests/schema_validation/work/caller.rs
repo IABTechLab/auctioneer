@@ -18,6 +18,7 @@ use crate::schema_validation::operations::source_syntax::{
 };
 use quote::{ToTokens, quote};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::mem;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +123,11 @@ pub(in crate::schema_validation) struct CallerContract {
     compiled_artifact_binding: Option<String>,
 }
 
+pub(in crate::schema_validation) struct CallerInspection {
+    pub functions: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+    pub contract: Result<CallerContract, Refusal>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     MissingSource(CallerUnit),
@@ -204,6 +210,15 @@ pub(in crate::schema_validation) fn join_consumed_sources(
     view: ValidationView<'_>,
     attempts: u64,
 ) -> Result<CallerContract, Refusal> {
+    inspect_consumed_sources(inputs, seed, view, attempts)?.contract
+}
+
+pub(in crate::schema_validation) fn inspect_consumed_sources(
+    inputs: &SourceInputs<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    attempts: u64,
+) -> Result<CallerInspection, Refusal> {
     let manifest: Value = serde_json::from_slice(&seed.manifest_bytes)
         .map_err(|_error| Refusal::Context(super::Refusal::BindingMismatch))?;
     let context = consumed_context_sources(inputs, &manifest, view.binding())?;
@@ -221,7 +236,7 @@ pub(in crate::schema_validation) fn join_consumed_sources(
             })
         })
         .collect::<Result<Vec<_>, Refusal>>()?;
-    derive_caller_sources(&context, &sources, attempts)
+    inspect_caller_sources(&context, &sources, attempts)
 }
 
 pub(super) fn consumed_context_sources<'a>(
@@ -1913,27 +1928,47 @@ fn expressions(
 fn derive_caller_sources(
     context: &ContextSources<'_>,
     sources: &[BorrowedCallerSource<'_>],
-    _attempts: u64,
+    attempts: u64,
 ) -> Result<CallerContract, Refusal> {
+    inspect_caller_sources(context, sources, attempts)?.contract
+}
+
+fn inspect_caller_sources(
+    context: &ContextSources<'_>,
+    sources: &[BorrowedCallerSource<'_>],
+    _attempts: u64,
+) -> Result<CallerInspection, Refusal> {
     super::context::check_sources(context).map_err(Refusal::Context)?;
     let parsed = ParsedSources::new(context, sources)?;
     core_bindings(&parsed)?;
     runtime_bindings(&parsed)?;
     let matched = match_rules(&parsed)?;
-    core_gates(&matched)?;
-    policy_gates(&matched)?;
-    storage_gates(&matched)?;
-    operation_gates(&matched)?;
-    split_gates(&matched)?;
-    run_locals(&matched)?;
+    let functions = BTreeMap::new();
+    let contract = derive_matched_caller(&parsed, &matched);
+    Ok(CallerInspection {
+        functions,
+        contract,
+    })
+}
+
+fn derive_matched_caller(
+    parsed: &ParsedSources,
+    matched: &[Matched],
+) -> Result<CallerContract, Refusal> {
+    core_gates(matched)?;
+    policy_gates(matched)?;
+    storage_gates(matched)?;
+    operation_gates(matched)?;
+    split_gates(matched)?;
+    run_locals(matched)?;
     exact_body(
-        &matched,
+        matched,
         context_anchor(super::SourceRole::ExchangeRun, "scrub_bidder_requests"),
         &scope_gate(),
     )?;
-    let scope_guards = schema_scope_gates(&matched)?;
+    let scope_guards = schema_scope_gates(matched)?;
     let (original_impressions_upper, effective_bidder_cap, scoped_nodes_upper) =
-        expressions(&parsed, &matched)?;
+        expressions(parsed, matched)?;
     Ok(CallerContract {
         original_impressions_upper,
         effective_bidder_cap,
@@ -3278,5 +3313,89 @@ pub(super) mod tests {
         assert_rehashed_import_redirects(&context, &rows);
         assert_impl_kind_selection();
         assert_consumed_receipt_controls();
+        assert_original_caller_calls(&context, &rows);
+    }
+
+    fn assert_original_caller_calls(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        use std::collections::BTreeSet;
+        let borrowed = rows
+            .iter()
+            .map(|row| BorrowedCallerSource {
+                unit: row.unit,
+                path: row.path,
+                bytes: &row.bytes,
+                sha256: &row.sha256,
+            })
+            .collect::<Vec<_>>();
+        let inspected = super::inspect_caller_sources(context, &borrowed, 0).unwrap();
+        assert_eq!(inspected.contract, Ok(expected()));
+        let expected_functions = expected_source_chain()
+            .iter()
+            .map(|anchor| format!("{:?}::{}", anchor.owner, anchor.item))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            inspected.functions.keys().cloned().collect::<BTreeSet<_>>(),
+            expected_functions,
+            "caller calls require every selected source function"
+        );
+        let run = &inspected.functions["Context(ExchangeRun)::run_auction"];
+        assert!(run.iter().any(|call| call.callee == "entry"));
+        assert!(run.iter().any(|call| call.callee == "clone"));
+        assert!(run.windows(2).all(|pair| pair[0].ordinal < pair[1].ordinal));
+        assert_late_caller_refusal_retains_calls(context, rows);
+    }
+
+    fn assert_late_caller_refusal_retains_calls(
+        context: &ContextSources<'_>,
+        rows: &[CallerSource],
+    ) {
+        let mut changed = rows.to_vec();
+        let row = changed
+            .iter_mut()
+            .find(|row| row.unit == CallerUnit::CorePrepare)
+            .unwrap();
+        let mut file = syntax(&row.bytes);
+        let mut functions = file.items.iter_mut().filter_map(|item| {
+            if let syn::Item::Fn(function) = item
+                && function.sig.ident == "prepare_auction"
+            {
+                Some(function)
+            } else {
+                None
+            }
+        });
+        let function = functions.next().unwrap();
+        assert!(functions.next().is_none());
+        let original = function.block.clone();
+        *function.block = syn::parse_quote!({
+            fake_census_before();
+            let fake_result = #original;
+            fake_census_after();
+            fake_result
+        });
+        row.bytes = file.to_token_stream().to_string().into_bytes();
+        row.sha256 = digest(&row.bytes);
+        let borrowed = changed
+            .iter()
+            .map(|row| BorrowedCallerSource {
+                unit: row.unit,
+                path: row.path,
+                bytes: &row.bytes,
+                sha256: &row.sha256,
+            })
+            .collect::<Vec<_>>();
+        let inspected = super::inspect_caller_sources(context, &borrowed, 0).unwrap();
+        assert_eq!(
+            inspected.contract,
+            Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+        );
+        let calls = &inspected.functions["Caller(CorePrepare)::prepare_auction"];
+        let markers = calls
+            .iter()
+            .filter(|call| call.callee.starts_with("fake_census_"))
+            .map(|call| call.callee.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(markers, ["fake_census_before", "fake_census_after"]);
+        assert!(calls.last().unwrap().ordinal > calls.first().unwrap().ordinal);
     }
 }

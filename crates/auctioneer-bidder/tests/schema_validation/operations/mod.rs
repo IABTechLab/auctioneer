@@ -204,6 +204,18 @@ pub(super) struct BodyOperations {
     services: Vec<ServiceRequirement>,
 }
 
+// Retain original syntax DATA even when this body's semantic lowering refuses.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct SourceInspection {
+    pub functions: BTreeMap<String, Vec<source_syntax::OriginalCall>>,
+    pub classified: Result<BodyOperations, Refusal>,
+}
+
+pub(super) struct FormatInspection {
+    pub functions: BTreeMap<String, Vec<source_syntax::OriginalCall>>,
+    pub uuid: Result<PrimitiveSource, Refusal>,
+}
+
 impl BodyOperations {
     pub(super) fn recipe(&self) -> &model::Recipe {
         &self.recipe
@@ -246,7 +258,32 @@ pub(super) fn classify_source_body(
     services: &[ServiceBinding],
 ) -> Result<BodyOperations, Refusal> {
     let index = resolve::Index::collect(syntax)?;
-    let recipe = lower::recognize(&index, primitives, services)?;
+    classify_index(&index, primitives, services)
+}
+
+pub(super) fn inspect_source_body(
+    syntax: &syn::File,
+    primitives: &[PrimitiveSource],
+    services: &[ServiceBinding],
+) -> Result<SourceInspection, Refusal> {
+    let index = resolve::Index::collect(syntax)?;
+    let functions = index
+        .sources()
+        .map(|function| (function.identity.clone(), Vec::new()))
+        .collect();
+    let classified = classify_index(&index, primitives, services);
+    Ok(SourceInspection {
+        functions,
+        classified,
+    })
+}
+
+fn classify_index(
+    index: &resolve::Index<'_>,
+    primitives: &[PrimitiveSource],
+    services: &[ServiceBinding],
+) -> Result<BodyOperations, Refusal> {
+    let recipe = lower::recognize(index, primitives, services)?;
     recipe.project()
 }
 
@@ -255,6 +292,10 @@ pub(super) fn classify_source_body(
 pub(in crate::schema_validation) fn current_uuid_primitive(
     bytes: &[u8],
 ) -> Result<PrimitiveSource, Refusal> {
+    inspect_current_formats(bytes)?.uuid
+}
+
+pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, Refusal> {
     let file = source_syntax::parse_file(bytes).map_err(|()| Refusal::UnsupportedSource)?;
     let mut modules = file.items.iter().filter_map(|item| {
         if let syn::Item::Mod(module) = item
@@ -273,6 +314,13 @@ pub(in crate::schema_validation) fn current_uuid_primitive(
         .content
         .as_ref()
         .ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    Ok(FormatInspection {
+        functions: BTreeMap::new(),
+        uuid: uuid_primitive(items),
+    })
+}
+
+fn uuid_primitive(items: &[syn::Item]) -> Result<PrimitiveSource, Refusal> {
     let mut functions = items.iter().filter_map(|item| {
         if let syn::Item::Fn(function) = item
             && function.sig.ident == "uuid"
@@ -475,6 +523,23 @@ mod tests {
         assert_eq!(second[0].function, "fake_other");
         assert_eq!(second[0].ordinal, 0);
         assert_eq!(second[0].callee, "fake_other_call");
+        let inspected = super::inspect_source_body(&syntax, &[], &[]).unwrap();
+        assert_eq!(inspected.classified, Err(Refusal::UnclassifiedCall));
+        assert_eq!(
+            inspected
+                .functions
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["fake_other", "is_valid"]
+        );
+        assert_eq!(
+            inspected.functions["is_valid"].len(),
+            11,
+            "original generated calls must survive the semantic refusal"
+        );
+        assert_eq!(inspected.functions["is_valid"], calls);
+        assert_eq!(inspected.functions["fake_other"], second);
     }
 
     fn assert_coupled_source_contract() {
@@ -1030,6 +1095,35 @@ mod tests {
         let source: syn::File = syn::parse_quote! {
             mod formats { #published }
         };
+        let inspected =
+            super::inspect_current_formats(source.to_token_stream().to_string().as_bytes())
+                .unwrap();
+        assert!(inspected.uuid.is_ok());
+        assert_eq!(
+            inspected
+                .functions
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["formats::uuid"]
+        );
+        let uuid_calls = &inspected.functions["formats::uuid"];
+        assert_eq!(uuid_calls.len(), 7);
+        assert_eq!(
+            uuid_calls
+                .iter()
+                .map(|call| call.callee.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "any",
+                "bytes",
+                "is_ascii_uppercase",
+                "is_ok",
+                "uuid_simd :: parse_hyphenated",
+                "as_bytes",
+                "as_out"
+            ]
+        );
         let read = |candidate: &syn::File| {
             super::current_uuid_primitive(candidate.to_token_stream().to_string().as_bytes())
                 .map(|profile| profile.source_sha256)
