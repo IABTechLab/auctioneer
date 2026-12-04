@@ -2024,7 +2024,10 @@ impl Deriver<'_> {
         let Kind::Choice { selector, arms } = &op.kind else {
             return Err(unsupported(op));
         };
-        if arms.iter().any(|arm| arm.guard.is_some()) {
+        if arms
+            .iter()
+            .any(|arm| arm.guard.is_some() && matches!(&arm.pattern, Pattern::Or(_)))
+        {
             return Err(unsupported(op));
         }
         self.visit(selector, bindings)?;
@@ -2054,6 +2057,12 @@ impl Deriver<'_> {
                 | Pattern::Variant(_, _)
                 | Pattern::Tuple(_)
                 | Pattern::Or(_) => return Err(unsupported(op)),
+            }
+            // Every failed guard can precede the selected arm. Its decision
+            // and complete prefix remain additive, not an exclusive body.
+            if let Some(guard) = &arm.guard {
+                self.own_entry(OwnEvent::ControlVisit, 1);
+                self.visit(guard, &branch)?;
             }
             self.visit(&arm.body, &branch)?;
         }
