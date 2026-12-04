@@ -1354,7 +1354,7 @@ mod tests {
                 InputExit::Unwind,
             ],
         });
-        for (owner, operand, path_frames) in [
+        let error_paths: [(InputFunction, syn::Expr, Vec<InputFrame>); 2] = [
             (
                 Visit,
                 syn::parse_quote!(
@@ -1375,7 +1375,8 @@ mod tests {
                     InputFrame::Own(ChargeString),
                 ],
             ),
-        ] {
+        ];
+        for (owner, operand, path_frames) in error_paths {
             let mut retained_frames = path_frames;
             retained_frames.push(InputFrame::WholeOperation(input_site(
                 owner,
