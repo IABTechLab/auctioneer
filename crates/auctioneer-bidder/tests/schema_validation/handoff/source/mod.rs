@@ -873,6 +873,7 @@ mod tests {
         configurations: Vec<ProgramConfiguration>,
         histories: work::SourceHistories,
         expected_declarations: BTreeSet<(String, String)>,
+        expected_expansions: BTreeMap<(String, String), String>,
     }
 
     struct ProgramConfiguration {
@@ -883,12 +884,20 @@ mod tests {
         pool: usize,
     }
 
+    struct ProgramInspection {
+        calls: work::SourceCallCensus,
+        projection: Result<ProgramProjection, String>,
+    }
+
     fn certificate_projection(
         inputs: &SourceInputs<'_>,
         seed: &CapturedSeed,
         view: ValidationView<'_>,
-    ) -> Result<ProgramProjection, String> {
-        programs::current_programs(inputs, seed, view)
+    ) -> Result<ProgramInspection, String> {
+        let inspection = programs::inspect_current_programs(inputs, seed, view)
+            .map_err(|error| format!("{error:?}"))?;
+        let projection = inspection
+            .programs
             .map_err(|error| format!("{error:?}"))
             .map(|data| ProgramProjection {
                 certificates: data
@@ -914,6 +923,20 @@ mod tests {
                     })
                     .collect(),
                 histories: data.histories,
+                expected_expansions: view.graph()["declarations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        (
+                            (
+                                row["owner"].as_str().unwrap().to_owned(),
+                                row["marker"].as_str().unwrap().to_owned(),
+                            ),
+                            row["expansion_sha256"].as_str().unwrap().to_owned(),
+                        )
+                    })
+                    .collect(),
                 expected_declarations: view.graph()["declarations"]
                     .as_array()
                     .unwrap()
@@ -925,7 +948,11 @@ mod tests {
                         )
                     })
                     .collect(),
-            })
+            });
+        Ok(ProgramInspection {
+            calls: inspection.calls,
+            projection,
+        })
     }
 
     fn seed_with_changed_rust(seed: &CapturedSeed) -> CapturedSeed {
@@ -947,6 +974,7 @@ mod tests {
             assert_roster();
             let mut caller_setup = None;
             let mut caller_projection = None;
+            let mut caller_calls = None;
             let mut program_certificates = None;
             let mut registry_projection = None;
             let mut registry_acceptance = None;
@@ -959,21 +987,21 @@ mod tests {
                 history_seed_refusal =
                     Some(work::source_search_histories(inputs, &changed, view).map(|_| ()));
                 caller_setup = Some(work::consumed_source_setup(inputs, seed, view));
+                let caller = work::inspect_caller_sources(inputs, seed, view, 1);
+                let first_projection = match caller {
+                    Ok(inspection) => {
+                        caller_calls = Some(inspection.functions);
+                        inspection.contract
+                    }
+                    Err(error) => Err(error),
+                };
                 caller_projection = Some([
-                    work::join_caller_sources(inputs, seed, view, 1),
+                    first_projection,
                     work::join_caller_sources(inputs, seed, view, 0),
                 ]);
                 program_certificates = Some(certificate_projection(inputs, seed, view));
                 let manifest: Value = serde_json::from_slice(&seed.manifest_bytes).unwrap();
-                let lock_witness = manifest["identity"]["inputs"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|row| row["kind"] == "Lockfile" && row["id"] == "Cargo.lock")
-                    .unwrap()["sha256"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned();
+                let lock_witness = manifest_lock_witness(&manifest).to_owned();
                 let projection = dependencies.registry(&manifest);
                 registry_acceptance = Some(match &projection {
                     Ok(registry) => premises::validate_dependencies(
@@ -1001,6 +1029,7 @@ mod tests {
             Ok((
                 caller_setup,
                 caller_projection,
+                caller_calls,
                 program_certificates,
                 expected_programs,
                 registry_projection,
@@ -1013,6 +1042,7 @@ mod tests {
         let (
             caller_setup,
             caller_projection,
+            caller_calls,
             program_certificates,
             expected_programs,
             registry_projection,
@@ -1027,13 +1057,113 @@ mod tests {
         work::assert_consumed_projection(caller_projection.unwrap());
         let attached = program_certificates.unwrap();
         assert_eq!(attached.as_ref().map(|_| ()), Ok(()));
-        assert_program_projection(attached.unwrap(), &expected_programs);
+        let inspection = attached.unwrap();
+        assert_eq!(inspection.projection.as_ref().map(|_| ()), Ok(()));
+        let projection = inspection.projection.unwrap();
+        assert_current_call_census(&inspection.calls, &projection, &caller_calls.unwrap());
+        assert_program_projection(projection, &expected_programs);
         let (resolved_registry, lock_witness) = registry_projection.unwrap();
         assert_eq!(resolved_registry.as_ref().map(|_| ()), Ok(()));
         assert_registry_projection(&resolved_registry.unwrap(), &lock_witness);
         assert_eq!(
             registry_acceptance,
             Some(Ok(premises::Qualification::Unqualified))
+        );
+    }
+
+    fn manifest_lock_witness(manifest: &Value) -> &str {
+        manifest["identity"]["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "Lockfile" && row["id"] == "Cargo.lock")
+            .unwrap()["sha256"]
+            .as_str()
+            .unwrap()
+    }
+
+    fn assert_current_call_census(
+        census: &work::SourceCallCensus,
+        projection: &ProgramProjection,
+        caller: &BTreeMap<
+            String,
+            Vec<crate::schema_validation::operations::source_syntax::OriginalCall>,
+        >,
+    ) {
+        let expected = &projection.expected_declarations;
+        assert!(!expected.is_empty());
+        assert_eq!(
+            census.declarations.len(),
+            expected.len(),
+            "all selected declaration call observations must cross the closing window"
+        );
+        assert_eq!(
+            census
+                .declarations
+                .iter()
+                .map(|row| (row.owner.clone(), row.marker.clone()))
+                .collect::<BTreeSet<_>>(),
+            *expected
+        );
+        for declaration in &census.declarations {
+            assert_eq!(
+                Some(&declaration.expansion_sha256),
+                projection
+                    .expected_expansions
+                    .get(&(declaration.owner.clone(), declaration.marker.clone()))
+            );
+            let functions = declaration.functions.as_ref().unwrap();
+            assert!(!functions.is_empty());
+            assert!(functions.keys().any(|name| name.ends_with("::is_valid")));
+            for (function, calls) in functions {
+                for (ordinal, call) in calls.iter().enumerate() {
+                    assert_eq!(call.function, *function);
+                    assert_eq!(call.ordinal, ordinal);
+                }
+            }
+        }
+        assert_eq!(census.coordinator.len(), 22);
+        assert_eq!(census.formats["formats::uuid"].len(), 7);
+        assert!(
+            census.formats["formats::uuid"]
+                .iter()
+                .any(|call| call.callee == "as_out")
+        );
+        assert!(
+            census.formats["formats::uuid"]
+                .iter()
+                .any(|call| call.callee == "is_ok")
+        );
+        assert!(
+            census
+                .formats
+                .contains_key("formats::HOSTNAME_PATTERN::<initializer>")
+        );
+        assert!(census.formats.contains_key("formats::hostname"));
+        assert!(census.formats.contains_key("initialize_native"));
+        assert!(
+            census
+                .forwarding
+                .contains_key("Native::initialize_native_schemas")
+        );
+        assert!(
+            census.forwarding["Native::initialize_native_schemas_with_cell"]
+                .iter()
+                .any(|call| call.callee == "get_or_init")
+        );
+        assert_eq!(
+            census.dispatch["initialize_native"]
+                .iter()
+                .filter(|call| call.callee.ends_with("initialize_regexes"))
+                .count(),
+            expected.len()
+        );
+        assert!(census.dispatch.contains_key("validate_native"));
+        assert_eq!(caller.len(), 26);
+        assert!(
+            caller["Context(ExchangeRun)::run_auction"]
+                .iter()
+                .any(|call| call.callee == "entry")
         );
     }
 
@@ -1097,6 +1227,7 @@ mod tests {
             configurations,
             histories,
             expected_declarations,
+            expected_expansions: _,
         } = attached;
         assert_eq!(
             histories.input_limits,

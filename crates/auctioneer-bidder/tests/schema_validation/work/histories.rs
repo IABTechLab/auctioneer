@@ -55,6 +55,30 @@ pub(in crate::schema_validation) struct DeclarationProfiles {
     pub factory_sites: Vec<partition::BoundaryProfile>,
 }
 
+// Owned diagnostic DATA, not resolved edges, costs or a source receipt.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct DeclarationCalls {
+    pub owner: String,
+    pub marker: String,
+    pub expansion_sha256: String,
+    pub functions:
+        Result<BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>, operations::Refusal>,
+}
+
+#[derive(Default)]
+pub(in crate::schema_validation) struct SourceCallCensus {
+    pub declarations: Vec<DeclarationCalls>,
+    pub coordinator: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+    pub formats: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+    pub dispatch: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+    pub forwarding: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+}
+
+pub(in crate::schema_validation) struct HistoryInspection {
+    pub calls: SourceCallCensus,
+    pub histories: Result<SourceHistories, Refusal>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     OpeningSeed,
@@ -189,6 +213,42 @@ fn bind_populations<'a>(
 }
 
 pub(in crate::schema_validation) fn source_search_histories(
+    inputs: &SourceInputs<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+) -> Result<SourceHistories, Refusal> {
+    inspect_source_histories(inputs, seed, view)?.histories
+}
+
+pub(in crate::schema_validation) fn inspect_source_histories(
+    inputs: &SourceInputs<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+) -> Result<HistoryInspection, Refusal> {
+    // Tests-first boundary: do not fabricate calls from successful Recipes.
+    let histories = derive_source_histories(inputs, seed, view);
+    if let Err(error) = &histories
+        && matches!(
+            error,
+            Refusal::OpeningSeed
+                | Refusal::OpeningView
+                | Refusal::Manifest
+                | Refusal::ContextBinding
+                | Refusal::BodyWindow
+                | Refusal::ClosingBodyWindow
+                | Refusal::ClosingSeed
+                | Refusal::ClosingView
+        )
+    {
+        return Err(*error);
+    }
+    Ok(HistoryInspection {
+        calls: SourceCallCensus::default(),
+        histories,
+    })
+}
+
+fn derive_source_histories(
     inputs: &SourceInputs<'_>,
     seed: &CapturedSeed,
     view: ValidationView<'_>,

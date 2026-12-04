@@ -1169,6 +1169,54 @@ mod tests {
             checked = checked.checked_add(1).unwrap();
         }
         assert_eq!(checked, 7);
+        assert_format_call_scopes(&published);
+    }
+
+    fn assert_format_call_scopes(uuid: &syn::ItemFn) {
+        let syntax: syn::File = syn::parse_quote! {
+            fn fake_forward(value: &str) -> bool { formats::uuid(value) }
+            mod formats {
+                #uuid
+                static FAKE_FORMAT: std::sync::LazyLock<bool> =
+                    std::sync::LazyLock::new(|| fake_initialize());
+                fn fake_format(value: &str) -> bool {
+                    fake_before(value) && fake_after(value)
+                }
+            }
+        };
+        let inspected =
+            super::inspect_current_formats(syntax.to_token_stream().to_string().as_bytes())
+                .unwrap();
+        assert_eq!(inspected.uuid.as_ref().map(|_profile| ()), Ok(()));
+        assert_eq!(
+            inspected
+                .functions
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "fake_forward",
+                "formats::FAKE_FORMAT::<initializer>",
+                "formats::fake_format",
+                "formats::uuid"
+            ]
+        );
+        let forward = &inspected.functions["fake_forward"];
+        assert_eq!(forward.len(), 1);
+        assert_eq!(forward[0].callee, "formats :: uuid");
+        let initializer = &inspected.functions["formats::FAKE_FORMAT::<initializer>"];
+        assert_eq!(initializer.len(), 2);
+        assert_eq!(initializer[0].callee, "std :: sync :: LazyLock :: new");
+        assert_eq!(initializer[1].callee, "fake_initialize");
+        let format = &inspected.functions["formats::fake_format"];
+        assert_eq!(format.len(), 2);
+        assert_eq!(
+            format
+                .iter()
+                .map(|call| call.callee.as_str())
+                .collect::<Vec<_>>(),
+            ["fake_before", "fake_after"]
+        );
     }
 
     fn mutate_uuid_source(source: &mut syn::File, mutation: &str) {

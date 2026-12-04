@@ -34,11 +34,16 @@ pub(super) struct CheckedBodies<'a, T> {
     view: ValidationView<'a>,
     receipts: Vec<BodyReceipt>,
     analyses: Vec<T>,
+    auxiliary: Vec<syn::Item>,
 }
 
 impl<T> CheckedBodies<'_, T> {
     pub(super) fn analyses(&self) -> &[T] {
         &self.analyses
+    }
+
+    pub(super) fn auxiliary(&self) -> &[syn::Item] {
+        &self.auxiliary
     }
 
     pub(super) fn recheck(&self, view: ValidationView<'_>) -> Result<(), Refusal> {
@@ -85,6 +90,7 @@ pub(super) fn checked_bodies<'a, T>(
         view,
         receipts,
         analyses,
+        auxiliary: Vec::new(),
     };
     bodies.recheck(view)?;
     Ok(bodies)
@@ -521,9 +527,48 @@ mod tests {
                 bodies.receipts[index] = original;
             }
             assert_eq!(bodies.recheck(view), Ok(()));
+            assert_auxiliary_observation_is_bound(&mut bodies, view);
             Ok(())
         })
         .unwrap();
+    }
+
+    fn assert_auxiliary_observation_is_bound<T>(
+        bodies: &mut super::CheckedBodies<'_, T>,
+        view: crate::schema_residency::descriptor::ValidationView<'_>,
+    ) {
+        let mut names = Vec::new();
+        for item in bodies.auxiliary() {
+            if let syn::Item::Fn(function) = item {
+                names.push(function.sig.ident.to_string());
+            }
+        }
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "initialize_native",
+                "native_owner",
+                "native_required",
+                "retain_for_inspection",
+                "validate_native"
+            ]
+        );
+        assert!(!bodies.auxiliary.is_empty());
+        for ordinal in 0..bodies.auxiliary.len() {
+            let original = bodies.auxiliary[ordinal].clone();
+            bodies.auxiliary[ordinal] = syn::parse_quote! {
+                fn fake_unreviewed_auxiliary() { fake_unreviewed_call(); }
+            };
+            assert_eq!(bodies.recheck(view), Err(Refusal::BodyCoverage));
+            bodies.auxiliary[ordinal] = original;
+            assert_eq!(bodies.recheck(view), Ok(()));
+        }
+        let original = bodies.auxiliary.clone();
+        bodies.auxiliary.clear();
+        assert_eq!(bodies.recheck(view), Err(Refusal::BodyCoverage));
+        bodies.auxiliary = original;
+        assert_eq!(bodies.recheck(view), Ok(()));
     }
 
     #[test]

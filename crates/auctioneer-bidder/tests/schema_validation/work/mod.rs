@@ -36,6 +36,7 @@ use auctioneer_bidder::schema::{
     SchemaEvaluationError, SchemaInputError, SchemaInputLimits, SchemaInputStats,
     measure_schema_input,
 };
+pub(super) use caller::inspect_consumed_sources as inspect_caller_sources;
 pub(super) use caller::source_paths as caller_source_paths;
 #[cfg(test)]
 pub(super) use caller::tests::{assert_consumed_projection, consumed_source_setup};
@@ -46,7 +47,10 @@ pub(super) use caller::{
 pub(super) use context::{
     InputSelectionRefusal, input_stack_function, input_stack_profile_matches,
 };
-pub(super) use histories::{Refusal as HistoryRefusal, SourceHistories, source_search_histories};
+pub(super) use histories::{
+    Refusal as HistoryRefusal, SourceCallCensus, SourceHistories, inspect_source_histories,
+    source_search_histories,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;

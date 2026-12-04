@@ -44,6 +44,11 @@ pub(in crate::schema_validation) struct CurrentPrograms<'a> {
     pub configurations: Vec<(&'a str, &'a Config)>,
 }
 
+pub(in crate::schema_validation) struct CurrentProgramInspection<'a> {
+    pub calls: work::SourceCallCensus,
+    pub programs: Result<CurrentPrograms<'a>, Refusal>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     Binding,
@@ -66,8 +71,28 @@ pub(in crate::schema_validation) fn current_programs<'a>(
     seed: &CapturedSeed,
     view: ValidationView<'a>,
 ) -> Result<CurrentPrograms<'a>, Refusal> {
-    let histories =
-        work::source_search_histories(inputs, seed, view).map_err(Refusal::SourceHistory)?;
+    inspect_current_programs(inputs, seed, view)?.programs
+}
+
+pub(in crate::schema_validation) fn inspect_current_programs<'a>(
+    inputs: &SourceInputs<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'a>,
+) -> Result<CurrentProgramInspection<'a>, Refusal> {
+    let inspection =
+        work::inspect_source_histories(inputs, seed, view).map_err(Refusal::SourceHistory)?;
+    Ok(CurrentProgramInspection {
+        calls: inspection.calls,
+        programs: bind_inspected_programs(seed, view, inspection.histories),
+    })
+}
+
+fn bind_inspected_programs<'a>(
+    seed: &CapturedSeed,
+    view: ValidationView<'a>,
+    source_histories: Result<work::SourceHistories, work::HistoryRefusal>,
+) -> Result<CurrentPrograms<'a>, Refusal> {
+    let histories = source_histories.map_err(Refusal::SourceHistory)?;
     let supplied = histories
         .searches
         .iter()
