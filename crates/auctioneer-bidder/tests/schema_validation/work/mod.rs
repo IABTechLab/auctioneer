@@ -1130,6 +1130,7 @@ mod tests {
             }
         }
         assert_input_source_mutations(&binding, sources);
+        assert_input_type_ownership();
     }
 
     fn assert_matched_context_definitions() {
@@ -1328,6 +1329,153 @@ mod tests {
             originals, 1,
             "retain the matched original item, not the supported recipe clone"
         );
+    }
+
+    fn assert_input_type_ownership() {
+        let additions: [(SourceRole, Vec<syn::Item>); 10] = [
+            (
+                SourceRole::Input,
+                vec![syn::parse_quote! {
+                    impl Drop for InputMeasurement { fn drop(&mut self) { fake_drop(); } }
+                }],
+            ),
+            (
+                SourceRole::Input,
+                vec![syn::parse_quote! {
+                    impl Drop for SchemaInputLimits { fn drop(&mut self) { fake_drop(); } }
+                }],
+            ),
+            (
+                SourceRole::Input,
+                vec![syn::parse_quote! {
+                    impl Drop for SchemaInputStats { fn drop(&mut self) { fake_drop(); } }
+                }],
+            ),
+            (
+                SourceRole::Input,
+                vec![syn::parse_quote! {
+                    impl Drop for SchemaInputError { fn drop(&mut self) { fake_drop(); } }
+                }],
+            ),
+            (
+                SourceRole::JsonSize,
+                vec![syn::parse_quote! {
+                    impl Drop for Counter { fn drop(&mut self) { fake_drop(); } }
+                }],
+            ),
+            (
+                SourceRole::JsonSize,
+                vec![
+                    syn::parse_quote!(
+                        use std::ops::Drop as FakeDrop;
+                    ),
+                    syn::parse_quote! {
+                        impl FakeDrop for Counter { fn drop(&mut self) { fake_drop(); } }
+                    },
+                ],
+            ),
+            (
+                SourceRole::JsonSize,
+                vec![
+                    syn::parse_quote!(
+                        type FakeCounter = Counter;
+                    ),
+                    syn::parse_quote! {
+                        impl Drop for FakeCounter { fn drop(&mut self) { fake_drop(); } }
+                    },
+                ],
+            ),
+            (
+                SourceRole::JsonSize,
+                vec![syn::parse_quote! {
+                    mod fake_nested {
+                        use super::*;
+                        impl Drop for Counter { fn drop(&mut self) { fake_drop(); } }
+                    }
+                }],
+            ),
+            (
+                SourceRole::Input,
+                vec![syn::parse_quote!(fake_generated_drop!();)],
+            ),
+            (
+                SourceRole::Input,
+                vec![syn::parse_quote!(
+                    use fake_types::u64;
+                )],
+            ),
+        ];
+        for (role, additional) in additions {
+            assert_added_input_items(role, additional);
+        }
+        assert_input_field_ownership();
+    }
+
+    fn assert_added_input_items(role: SourceRole, additional: Vec<syn::Item>) {
+        let original = if role == SourceRole::Input {
+            INPUT
+        } else {
+            JSON_SIZE
+        };
+        let mut syntax = source_syntax::parse_file(original).unwrap();
+        let before = syntax.items.len();
+        assert!(!additional.is_empty());
+        syntax.items.extend(additional);
+        assert!(syntax.items.len() > before);
+        let changed = syntax.to_token_stream().to_string().into_bytes();
+        let supplied = if role == SourceRole::Input {
+            ContextSources {
+                input: &changed,
+                ..sources()
+            }
+        } else {
+            ContextSources {
+                json_size: &changed,
+                ..sources()
+            }
+        };
+        assert_eq!(
+            context::matched_definitions(&supplied).map(|_| ()),
+            Err(Refusal::SourceShape(role)),
+            "extra ownership-affecting syntax must not disappear during selection: {role:?}",
+        );
+    }
+
+    fn assert_input_field_ownership() {
+        for name in ["SchemaInputLimits", "SchemaInputStats"] {
+            let mut syntax = source_syntax::parse_file(INPUT).unwrap();
+            let mut changed_fields = 0_usize;
+            for item in &mut syntax.items {
+                if let syn::Item::Struct(structure) = item
+                    && structure.ident == name
+                {
+                    let field = structure
+                        .fields
+                        .iter_mut()
+                        .find(|field| {
+                            field
+                                .ident
+                                .as_ref()
+                                .is_some_and(|field_name| field_name == "nodes")
+                        })
+                        .unwrap();
+                    assert_eq!(field.ty.to_token_stream().to_string(), "u64");
+                    field.ty = syn::parse_quote!(Box<u64>);
+                    changed_fields = changed_fields.checked_add(1).unwrap();
+                }
+            }
+            assert_eq!(changed_fields, 1);
+            let changed = syntax.to_token_stream().to_string().into_bytes();
+            assert_eq!(
+                context::matched_definitions(&ContextSources {
+                    input: &changed,
+                    ..sources()
+                })
+                .map(|_| ()),
+                Err(Refusal::SourceShape(SourceRole::Input)),
+                "owned field drift must not be discarded from {name}",
+            );
+        }
     }
 
     fn assert_input_source_mutations(binding: &ContextBinding<'_>, sources: ContextSources<'_>) {
