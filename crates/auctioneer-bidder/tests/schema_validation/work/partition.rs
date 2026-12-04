@@ -2024,6 +2024,9 @@ impl Deriver<'_> {
         let Kind::Choice { selector, arms } = &op.kind else {
             return Err(unsupported(op));
         };
+        if arms.iter().any(|arm| arm.guard.is_some()) {
+            return Err(unsupported(op));
+        }
         self.visit(selector, bindings)?;
         let decisions = choice_decisions(selector, arms)
             .map_err(|cause| Refusal::AtSource {
@@ -2034,9 +2037,6 @@ impl Deriver<'_> {
         self.own_entry(OwnEvent::ControlVisit, decisions.controls);
         self.own_entry(OwnEvent::ScalarComparison, decisions.scalar_tests);
         for (ordinal, arm) in arms.iter().enumerate() {
-            if arm.guard.is_some() && super::pattern_has_alternatives(&arm.pattern) {
-                return Err(unsupported(op));
-            }
             let mut branch = bindings.to_vec();
             match &arm.pattern {
                 Pattern::Variant(name, fields)
@@ -2054,10 +2054,6 @@ impl Deriver<'_> {
                 | Pattern::Variant(_, _)
                 | Pattern::Tuple(_)
                 | Pattern::Or(_) => return Err(unsupported(op)),
-            }
-            if let Some(guard) = &arm.guard {
-                self.own_entry(OwnEvent::ControlVisit, 1);
-                self.visit(guard, &branch)?;
             }
             self.visit(&arm.body, &branch)?;
         }
@@ -3271,15 +3267,20 @@ mod tests {
             );
         }
         let mut plain = recipe.clone();
-        let Kind::Scope { steps, .. } = &mut plain.functions.get_mut(&root).unwrap().body.kind
+        let Kind::Scope {
+            steps: plain_steps, ..
+        } = &mut plain.functions.get_mut(&root).unwrap().body.kind
         else {
             panic!("guarded fixture scope");
         };
-        let Kind::Choice { arms, .. } = &mut steps[0].kind else {
+        let Kind::Choice {
+            arms: plain_arms, ..
+        } = &mut plain_steps[0].kind
+        else {
             panic!("guarded fixture choice");
         };
-        assert!(arms[0].guard.is_some());
-        arms[0].pattern = model::Pattern::Literal("true".to_owned());
+        assert!(plain_arms[0].guard.is_some());
+        plain_arms[0].pattern = model::Pattern::Literal("true".to_owned());
         for attempts in [0, 1] {
             assert_eq!(
                 derive_source_bounds(&plain, NodeCapData { nodes: 7 }, attempts),
@@ -5637,12 +5638,14 @@ mod coupled_tests {
                 let mut checked = 0_usize;
                 for (prefix, each, three) in cases {
                     let mut recipe = template.clone();
-                    let Kind::Scope { steps, .. } =
-                        &mut recipe.functions.get_mut(&root).unwrap().body.kind
+                    let Kind::Scope {
+                        steps: prefix_steps,
+                        ..
+                    } = &mut recipe.functions.get_mut(&root).unwrap().body.kind
                     else {
                         panic!("try fixture scope");
                     };
-                    *steps = prefix;
+                    *prefix_steps = prefix;
                     for nodes in [7, 11] {
                         for validations in [0, 3] {
                             let cap = NodeCapData { nodes };

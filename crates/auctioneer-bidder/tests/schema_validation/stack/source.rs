@@ -2424,8 +2424,8 @@ mod tests {
                 } else {
                     None
                 };
-                if let Some(attributes) = attributes {
-                    attributes.push(if method_control {
+                if let Some(selected_attrs) = attributes {
+                    selected_attrs.push(if method_control {
                         syn::parse_quote!(#[inline(never)])
                     } else {
                         syn::parse_quote!(#[repr(C)])

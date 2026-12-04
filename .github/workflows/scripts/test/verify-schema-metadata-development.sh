@@ -146,16 +146,36 @@ validation_required=(
   schema_validation::admission::tests::checked_arithmetic_refuses_overflow
 )
 printf '%s\n' "${validation_required[@]}" > "$RUNNER_TEMP/schema-validation-required.names"
+failed=0
+record_status() {
+  printf '%s exit: %s\n' "$1" "$2"
+  if [[ "$2" != 0 ]]; then failed=1; fi
+  return 0
+}
+
+run_check() {
+  local label="$1" result=0
+  shift
+  "$@" || result=$?
+  record_status "$label" "$result"
+}
+
 verify_owner() {
-  local owner="$1" names log selected frames required
+  local owner="$1" names log selected frames required result=0 label
   local output_args=()
+  label="${owner#schema_}"
   names="$RUNNER_TEMP/$owner-selected.names"
   log="$RUNNER_TEMP/$owner-development.log"
-  grep "^$owner::" "$RUNNER_TEMP/schema-residency-all.names" > "$names"
-  selected=$(wc -l < "$names" | tr -d ' ')
-  test "$selected" -gt 0
-  test "$total" -ge "$selected"
-  test "$(LC_ALL=C sort -u "$names" | wc -l | tr -d ' ')" -eq "$selected"
+  if ! {
+    grep "^$owner::" "$RUNNER_TEMP/schema-residency-all.names" > "$names" &&
+      selected=$(wc -l < "$names" | tr -d ' ') &&
+      test "$selected" -gt 0 &&
+      test "$total" -ge "$selected" &&
+      test "$(LC_ALL=C sort -u "$names" | wc -l | tr -d ' ')" -eq "$selected"
+  }; then
+    record_status "$label-selection" 1
+    return 0
+  fi
   if [[ "$owner" == schema_residency ]]; then
     frames=1
     required="$names"
@@ -164,22 +184,34 @@ verify_owner() {
     required="$RUNNER_TEMP/schema-validation-required.names"
     output_args+=(--show-output)
   fi
-  env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" "$owner::" -- --test-threads=1 "${output_args[@]}" 2>&1 | tee "$log"
-  bash .github/workflows/scripts/test/check-libtest-result.sh "$log" "$((total - selected))" 1 "$selected"
-  bash .github/workflows/scripts/test/check-schema-residency-dispatch.sh "$log" "$names" "$frames" "$required"
+  env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" "$owner::" -- --test-threads=1 "${output_args[@]}" 2>&1 | tee "$log" || result=$?
+  record_status "$label-test" "$result"
+  run_check "$label-summary" bash .github/workflows/scripts/test/check-libtest-result.sh "$log" "$((total - selected))" 1 "$selected"
+  run_check "$label-dispatch" bash .github/workflows/scripts/test/check-schema-residency-dispatch.sh "$log" "$names" "$frames" "$required"
 }
+
+check_staged_summary() {
+  test "$(grep -Ec '^running [0-9]+ tests?$' "$1")" -eq 1 &&
+    grep -Fxq 'running 2 tests' "$1" &&
+    test "$(grep -c '^test result:' "$1")" -eq 1 &&
+    grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$1"
+}
+
+verify_staged() {
+  local mode="$1" log result=0
+  log="$RUNNER_TEMP/schema-metadata-development-$mode.log"
+  if [[ "$mode" == normal ]]; then
+    env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
+  else
+    env AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-bidder --features insecure-bidders,auctioneer-bidder/schema-artifact-staging --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
+  fi
+  record_status "$mode-test" "$result"
+  run_check "$mode-summary" check_staged_summary "$log"
+}
+
 verify_owner schema_residency
-
-env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/schema-metadata-development-normal.log"
-test "$(grep -Ec '^running [0-9]+ tests?$' "$RUNNER_TEMP/schema-metadata-development-normal.log")" -eq 1
-grep -Fxq 'running 2 tests' "$RUNNER_TEMP/schema-metadata-development-normal.log"
-test "$(grep -c '^test result:' "$RUNNER_TEMP/schema-metadata-development-normal.log")" -eq 1
-grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$RUNNER_TEMP/schema-metadata-development-normal.log"
-env AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-bidder --features insecure-bidders,auctioneer-bidder/schema-artifact-staging --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/schema-metadata-development-staged.log"
-test "$(grep -Ec '^running [0-9]+ tests?$' "$RUNNER_TEMP/schema-metadata-development-staged.log")" -eq 1
-grep -Fxq 'running 2 tests' "$RUNNER_TEMP/schema-metadata-development-staged.log"
-test "$(grep -c '^test result:' "$RUNNER_TEMP/schema-metadata-development-staged.log")" -eq 1
-grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$RUNNER_TEMP/schema-metadata-development-staged.log"
-
-env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo clippy "${cargo_args[@]}" -- -D warnings
+verify_staged normal
+verify_staged staged
+run_check conformance-clippy env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo clippy "${cargo_args[@]}" -- -D warnings
 verify_owner schema_validation
+exit "$failed"
