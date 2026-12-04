@@ -767,7 +767,7 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 mod tests {
     use super::{
         Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, ReportInspection,
-        ResolvedRegexDependencies, check_current_report, check_program_context, current_report,
+        ResolvedRegexDependencies, check_current_report, check_program_context,
         describe_validation, inspect_current_report, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
