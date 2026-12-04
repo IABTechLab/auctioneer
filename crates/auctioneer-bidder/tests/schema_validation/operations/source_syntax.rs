@@ -2,6 +2,7 @@
 
 use quote::ToTokens;
 use std::str::from_utf8;
+use syn::visit_mut::{self, VisitMut as _};
 
 // Lexical DATA, not resolved calls, invocation counts or resource authority.
 // Full expression tokens retain generics, nested operands and callback bodies.
@@ -16,10 +17,53 @@ pub(in crate::schema_validation) struct OriginalCall {
 }
 
 pub(in crate::schema_validation) fn original_calls(
-    _function: &str,
-    _body: &syn::Block,
+    function: &str,
+    body: &syn::Block,
 ) -> Vec<OriginalCall> {
-    Vec::new()
+    // Visit a syntax-only clone without rewriting it. Classification refusal
+    // cannot truncate this separate lexical observation of the selected body.
+    let mut syntax = body.clone();
+    let mut census = OriginalCalls {
+        function,
+        calls: Vec::new(),
+    };
+    census.visit_block_mut(&mut syntax);
+    census.calls
+}
+
+struct OriginalCalls<'a> {
+    function: &'a str,
+    calls: Vec<OriginalCall>,
+}
+
+impl visit_mut::VisitMut for OriginalCalls<'_> {
+    fn visit_expr_call_mut(&mut self, i: &mut syn::ExprCall) {
+        self.calls.push(OriginalCall {
+            function: self.function.to_owned(),
+            ordinal: self.calls.len(),
+            expression: tokens(i),
+            callee: tokens(&i.func),
+            receiver: None,
+            arguments: i.args.iter().map(tokens).collect(),
+        });
+        visit_mut::visit_expr_call_mut(self, i);
+    }
+
+    fn visit_expr_method_call_mut(&mut self, i: &mut syn::ExprMethodCall) {
+        self.calls.push(OriginalCall {
+            function: self.function.to_owned(),
+            ordinal: self.calls.len(),
+            expression: tokens(i),
+            callee: i.method.to_string(),
+            receiver: Some(tokens(&i.receiver)),
+            arguments: i.args.iter().map(tokens).collect(),
+        });
+        visit_mut::visit_expr_method_call_mut(self, i);
+    }
+
+    // A declaration is not an invocation in the enclosing function. Its own
+    // body needs an independently selected function identity and ordinal.
+    fn visit_item_mut(&mut self, _i: &mut syn::Item) {}
 }
 
 pub(in crate::schema_validation) fn parse_file(bytes: &[u8]) -> Result<syn::File, ()> {
