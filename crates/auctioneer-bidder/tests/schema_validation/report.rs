@@ -6,7 +6,8 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::{handoff, operations, public_names, storage};
+use super::operations::source_syntax::OriginalCall;
+use super::{handoff, operations, public_names, storage, work};
 use crate::schema_build::ResolvedRegexDependencies;
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_cache_bounds::NfaDimensions;
@@ -62,6 +63,13 @@ struct CoverageData {
 #[derive(Debug, Eq, PartialEq)]
 struct CurrentReport {
     document: Value,
+}
+
+// Owned diagnostic DATA, consumed only after the existing closing checks.
+struct ReportInspection {
+    document: Value,
+    calls: work::SourceCallCensus,
+    caller: BTreeMap<String, Vec<OriginalCall>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -353,6 +361,20 @@ pub(crate) fn current_report(
         result
     };
     describe().map_err(|error| format!("canonical validation report refused: {error:?}"))
+}
+
+fn inspect_current_report(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    census: &PublicNameCensus,
+    dependencies: &ResolvedRegexDependencies,
+) -> Result<ReportInspection, String> {
+    // Tests-first interface; the existing report kernel remains unchanged.
+    current_report(seed, view, census, dependencies).map(|document| ReportInspection {
+        document,
+        calls: work::SourceCallCensus::default(),
+        caller: BTreeMap::new(),
+    })
 }
 
 // Consume the actual declared configuration and source-proved dimensions,
@@ -744,9 +766,9 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, ResolvedRegexDependencies,
-        check_current_report, check_program_context, current_report, describe_validation,
-        qualification_refusal,
+        Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, ReportInspection,
+        ResolvedRegexDependencies, check_current_report, check_program_context, current_report,
+        describe_validation, inspect_current_report, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -1137,6 +1159,99 @@ mod tests {
         assert_eq!(substituted_pattern, Err(Refusal::ProgramProfile));
     }
 
+    fn assert_report_call_inventory(inspection: &ReportInspection, view: ValidationView<'_>) {
+        let expected = view.graph()["declarations"].as_array().unwrap();
+        assert!(!expected.is_empty());
+        assert_eq!(
+            inspection.calls.declarations.len(),
+            expected.len(),
+            "report must retain every original declaration through its closing window"
+        );
+        let expected_identities = expected
+            .iter()
+            .map(|row| {
+                (
+                    row["owner"].as_str().unwrap(),
+                    row["marker"].as_str().unwrap(),
+                    row["expansion_sha256"].as_str().unwrap(),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            inspection
+                .calls
+                .declarations
+                .iter()
+                .map(|row| (
+                    row.owner.as_str(),
+                    row.marker.as_str(),
+                    row.expansion_sha256.as_str(),
+                ))
+                .collect::<BTreeSet<_>>(),
+            expected_identities
+        );
+        for declaration in &inspection.calls.declarations {
+            let functions = declaration.functions.as_ref().unwrap();
+            assert!(!functions.is_empty());
+            for (function, calls) in functions {
+                for (ordinal, call) in calls.iter().enumerate() {
+                    assert_eq!(call.function, *function);
+                    assert_eq!(call.ordinal, ordinal);
+                }
+            }
+        }
+        assert_eq!(inspection.calls.coordinator.len(), 22);
+        assert_eq!(inspection.calls.formats["formats::uuid"].len(), 7);
+        assert!(
+            inspection
+                .calls
+                .formats
+                .contains_key("formats::HOSTNAME_PATTERN::<initializer>")
+        );
+        assert!(
+            inspection
+                .calls
+                .forwarding
+                .contains_key("Native::initialize_native_schemas_with_cell")
+        );
+        assert_eq!(
+            inspection.calls.dispatch["initialize_native"]
+                .iter()
+                .filter(|call| call.callee.ends_with("initialize_regexes"))
+                .count(),
+            expected.len()
+        );
+        assert_eq!(inspection.caller.len(), 26);
+        assert!(
+            inspection.caller["Context(ExchangeRun)::run_auction"]
+                .iter()
+                .any(|call| call.callee == "entry")
+        );
+    }
+
+    fn original_call_document(inspection: &ReportInspection) -> Value {
+        let declarations = inspection
+            .calls
+            .declarations
+            .iter()
+            .map(|row| {
+                json!({
+                    "owner":row.owner, "marker":row.marker, "expansion_sha256":row.expansion_sha256,
+                    "functions":row.functions.as_ref().unwrap(),
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "scope":"original-source-data-not-reachability-or-cost",
+            "generated_function_bodies":declarations,
+            "coordinator":inspection.calls.coordinator,
+            "formats_declaration_scope":inspection.calls.formats,
+            "native_initialization_forwarding":inspection.calls.forwarding,
+            "captured_dispatch":inspection.calls.dispatch,
+            "caller":inspection.caller,
+        })
+    }
+
     #[test]
     fn current_source_covers_every_discovered_owner() {
         with_case(|seed, view, bodies, census, coverage, dependencies| {
@@ -1148,14 +1263,17 @@ mod tests {
             );
             assert_children_refuse(seed, view, bodies, census, coverage);
             assert_contexts_refuse(seed, view, bodies, census, coverage);
-            let report = current_report(seed, view, census, dependencies).unwrap();
+            let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+            assert_report_call_inventory(&inspection, view);
+            let diagnostics = original_call_document(&inspection);
+            let report = inspection.document;
             assert_eq!(report["binding"], *view.binding());
             assert_eq!(check_current_report(&report), Ok(()));
             // The diagnostic above is not delivery. The real source entrypoint
             // must finish every common derivation without inventing target facts.
             assert_eq!(
                 report["status"], "CommonSourceComplete",
-                "the current-source completion gate cannot accept an incomplete diagnostic"
+                "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics}"
             );
             for derivation in [
                 "storage",

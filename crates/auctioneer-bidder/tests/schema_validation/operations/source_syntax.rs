@@ -1,12 +1,13 @@
 //! Syntax DATA only. Parsing does not establish source identity or semantics.
 
 use quote::ToTokens;
+use serde::Serialize;
 use std::str::from_utf8;
 use syn::visit_mut::{self, VisitMut as _};
 
 // Lexical DATA, not resolved calls, invocation counts or resource authority.
 // Full expression tokens retain generics, nested operands and callback bodies.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct OriginalCall {
     pub function: String,
     pub ordinal: usize,
