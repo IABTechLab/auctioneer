@@ -14,6 +14,7 @@ use crate::schema_validation::{
     storage::{OwnerSchedule, owner_schedule_data},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::once;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum FrameKey {
@@ -67,7 +68,7 @@ struct StackShape {
 }
 
 // Per-field returned-None paths only. The fields retain initialization order,
-// not a destruction-order claim; ordinary unwind remains an open obligation.
+// not a destruction-order claim. Ordinary unwind has its own source region.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PartialCleanupPath {
     initializer: Site,
@@ -94,7 +95,6 @@ enum Refusal {
     PartialCleanup,
     UnwindSource,
     UnwindShape,
-    NotDerived,
 }
 
 struct OwnerAnalysis {
@@ -111,13 +111,58 @@ fn unwind_cleanup_paths(
     shape: &StackShape,
     schedule: &OwnerSchedule,
 ) -> Result<Vec<UnwindCleanupPath>, Refusal> {
-    let _lifecycle = schedule
+    let lifecycle = schedule
         .generated_field_lifecycle(recipe)
         .map_err(|_error| Refusal::UnwindSource)?;
     if *shape != derive_shape(recipe)? {
         return Err(Refusal::UnwindShape);
     }
-    Err(Refusal::NotDerived)
+    let factory_root = schedule.roots().0;
+    let mut result = Vec::new();
+    for prefix in once(lifecycle.initial_readiness()).chain(lifecycle.field_initializers()) {
+        let (region, initialized) = prefix.on_unwind_in_region();
+        let mut links = shape
+            .calls
+            .iter()
+            .filter(|edge| edge.site.function == factory_root && edge.target == region.function);
+        let link = links.next().ok_or(Refusal::UnwindShape)?;
+        if links.next().is_some() {
+            return Err(Refusal::UnwindShape);
+        }
+        let retained = ActivePath {
+            frames: vec![
+                FrameKey::Function(factory_root),
+                FrameKey::Function(region.function),
+            ],
+            calls: vec![link.site.clone()],
+            duties: Vec::new(),
+        };
+        if shape.paths.iter().filter(|path| **path == retained).count() != 1 {
+            return Err(Refusal::UnwindShape);
+        }
+        // Called frames have unwound before these local field drops run.
+        // A partially constructed current cache stays in its library slot.
+        let cache_drops = initialized
+            .duties()
+            .map(|(field, program, site)| {
+                let mut activation = retained.clone();
+                activation.duties.push(StackDuty {
+                    site: site.clone(),
+                    kind: DutyKind::CacheDrop {
+                        field: field.to_owned(),
+                        program: program.to_owned(),
+                    },
+                });
+                activation
+            })
+            .collect();
+        result.push(UnwindCleanupPath {
+            region: region.clone(),
+            retained,
+            cache_drops,
+        });
+    }
+    Ok(result)
 }
 
 fn partial_cleanup_paths(
@@ -575,13 +620,13 @@ fn check_sources<'a>(
         let operations = operations::classify_source_body(body.syntax, &[], &[])
             .map_err(|_error| handoff::Refusal::BodiesUnavailable)?;
         let shape = derive_shape(operations.recipe());
-        let schedule =
+        let schedule_result =
             owner_schedule_data(operations.recipe(), view.graph(), body.owner, body.marker);
         let partial_cleanup = shape
             .as_ref()
             .map_err(|_error| Refusal::PartialCleanup)
             .and_then(|derived_shape| {
-                let schedule = schedule
+                let schedule = schedule_result
                     .as_ref()
                     .map_err(|_error| Refusal::PartialCleanup)?;
                 partial_cleanup_paths(operations.recipe(), derived_shape, schedule)
@@ -590,7 +635,9 @@ fn check_sources<'a>(
             .as_ref()
             .map_err(|_error| Refusal::UnwindShape)
             .and_then(|derived_shape| {
-                let schedule = schedule.as_ref().map_err(|_error| Refusal::UnwindSource)?;
+                let schedule = schedule_result
+                    .as_ref()
+                    .map_err(|_error| Refusal::UnwindSource)?;
                 unwind_cleanup_paths(operations.recipe(), derived_shape, schedule)
             });
         Ok(OwnerAnalysis {
