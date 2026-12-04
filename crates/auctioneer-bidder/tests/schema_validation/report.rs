@@ -6,7 +6,6 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::operations::source_syntax::OriginalCall;
 use super::{handoff, operations, public_names, storage, work};
 use crate::schema_build::ResolvedRegexDependencies;
 use crate::schema_build::application::CapturedSeed;
@@ -69,7 +68,7 @@ struct CurrentReport {
 struct ReportInspection {
     document: Value,
     calls: work::SourceCallCensus,
-    caller: BTreeMap<String, Vec<OriginalCall>>,
+    caller: Result<work::CallerInspection, work::CallerRefusal>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -317,20 +316,36 @@ pub(crate) fn current_report(
     census: &PublicNameCensus,
     dependencies: &ResolvedRegexDependencies,
 ) -> Result<Value, String> {
+    inspect_current_report(seed, view, census, dependencies).map(|inspection| inspection.document)
+}
+
+fn inspect_current_report(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    census: &PublicNameCensus,
+    dependencies: &ResolvedRegexDependencies,
+) -> Result<ReportInspection, String> {
     let describe = || {
         recheck(seed, view, None)?;
         let result = (|| {
             check_dependency_context(seed, view, dependencies)?;
-            let primitive = handoff::with_current_sources(seed, view, |inputs| {
+            let (primitive, calls, caller) = handoff::with_current_sources(seed, view, |inputs| {
                 let (_, bytes, _) = inputs
                     .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
                     .ok_or(Refusal::FormatProfile)?;
                 let primitive = operations::current_uuid_primitive(bytes)
                     .map_err(|_error| Refusal::FormatProfile)?;
-                let programs = operations::premises::programs::current_programs(inputs, seed, view)
+                let inspection =
+                    operations::premises::programs::inspect_current_programs(inputs, seed, view)
+                        .map_err(|_error| Refusal::ProgramProfile)?;
+                let programs = inspection
+                    .programs
                     .map_err(|_error| Refusal::ProgramProfile)?;
                 check_program_context(view, &programs)?;
-                Ok(primitive)
+                // Caller matching remains conditional DATA. Its outer and inner
+                // refusals do not change the strict report's existing order.
+                let caller = work::inspect_caller_sources(inputs, seed, view, 0);
+                Ok((primitive, inspection.calls, caller))
             })
             .map_err(|failure| match failure {
                 handoff::SourceError::Interpretation(error) => error,
@@ -354,27 +369,17 @@ pub(crate) fn current_report(
                 children: view.assignments().to_vec(),
                 contexts: required_contexts(),
             };
-            describe_validation(seed, view, &bodies, census, &coverage)
-                .map(|report| report.document)
+            let document = describe_validation(seed, view, &bodies, census, &coverage)?.document;
+            Ok(ReportInspection {
+                document,
+                calls,
+                caller,
+            })
         })();
         recheck(seed, view, None)?;
         result
     };
     describe().map_err(|error| format!("canonical validation report refused: {error:?}"))
-}
-
-fn inspect_current_report(
-    seed: &CapturedSeed,
-    view: ValidationView<'_>,
-    census: &PublicNameCensus,
-    dependencies: &ResolvedRegexDependencies,
-) -> Result<ReportInspection, String> {
-    // Tests-first interface; the existing report kernel remains unchanged.
-    current_report(seed, view, census, dependencies).map(|document| ReportInspection {
-        document,
-        calls: work::SourceCallCensus::default(),
-        caller: BTreeMap::new(),
-    })
 }
 
 // Consume the actual declared configuration and source-proved dimensions,
@@ -891,7 +896,7 @@ mod tests {
         );
     }
 
-    fn with_case(
+    fn with_case<T>(
         inspect: impl FnOnce(
             &CapturedSeed,
             ValidationView<'_>,
@@ -899,8 +904,8 @@ mod tests {
             &PublicNameCensus,
             &CoverageData,
             &ResolvedRegexDependencies,
-        ),
-    ) {
+        ) -> T,
+    ) -> T {
         with_current_descriptor(|seed, descriptor, dependencies| {
             let view = descriptor.validation_view().unwrap();
             handoff::check_seed(seed, view).expect("accepted current capture before report setup");
@@ -935,11 +940,11 @@ mod tests {
                 contexts: contexts(),
             };
             assert_child_inventory(view, &coverage);
-            inspect(seed, view, &bodies, &census, &coverage, dependencies);
+            let result = inspect(seed, view, &bodies, &census, &coverage, dependencies);
             assert_eq!(bodies.recheck(view), Ok(()));
-            Ok(())
+            Ok(result)
         })
-        .unwrap();
+        .unwrap()
     }
 
     fn expected_coverage(view: ValidationView<'_>, census: &PublicNameCensus) -> Value {
@@ -1221,15 +1226,17 @@ mod tests {
                 .count(),
             expected.len()
         );
-        assert_eq!(inspection.caller.len(), 26);
+        let caller = inspection.caller.as_ref().unwrap();
+        assert_eq!(caller.functions.len(), 26);
         assert!(
-            inspection.caller["Context(ExchangeRun)::run_auction"]
+            caller.functions["Context(ExchangeRun)::run_auction"]
                 .iter()
                 .any(|call| call.callee == "entry")
         );
     }
 
     fn original_call_document(inspection: &ReportInspection) -> Value {
+        let caller = inspection.caller.as_ref().unwrap();
         let declarations = inspection
             .calls
             .declarations
@@ -1248,56 +1255,59 @@ mod tests {
             "formats_declaration_scope":inspection.calls.formats,
             "native_initialization_forwarding":inspection.calls.forwarding,
             "captured_dispatch":inspection.calls.dispatch,
-            "caller":inspection.caller,
+            "caller":caller.functions,
+            "caller_contract_refusal":caller.contract.as_ref().err().map(|error| format!("{error:?}")),
         })
     }
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        with_case(|seed, view, bodies, census, coverage, dependencies| {
-            assert_current_program_correspondence(seed, view);
-            assert_eq!(
-                describe_validation(seed, view, bodies, census, coverage)
-                    .map(|report| report.document),
-                Ok(expected_document(view, census))
-            );
-            assert_children_refuse(seed, view, bodies, census, coverage);
-            assert_contexts_refuse(seed, view, bodies, census, coverage);
-            let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
-            assert_report_call_inventory(&inspection, view);
-            let diagnostics = original_call_document(&inspection);
-            let report = inspection.document;
-            assert_eq!(report["binding"], *view.binding());
-            assert_eq!(check_current_report(&report), Ok(()));
-            // The diagnostic above is not delivery. The real source entrypoint
-            // must finish every common derivation without inventing target facts.
-            assert_eq!(
-                report["status"], "CommonSourceComplete",
-                "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics}"
-            );
-            for derivation in [
-                "storage",
-                "work",
-                "structural_stack",
-                "shape_correspondence",
-                "attempted_work",
-            ] {
+        let (report, diagnostics) =
+            with_case(|seed, view, bodies, census, coverage, dependencies| {
+                assert_current_program_correspondence(seed, view);
                 assert_eq!(
-                    report["derivations"][derivation]["status"], "Complete",
-                    "missing common derivation: {derivation}"
+                    describe_validation(seed, view, bodies, census, coverage)
+                        .map(|report| report.document),
+                    Ok(expected_document(view, census))
                 );
-            }
-            assert_eq!(report["numeric_policy_adequacy"], "not_evaluated");
-            assert_eq!(report["attempted_work_funding"], "not_established");
-            assert_eq!(report["target_status"], "TargetIncomplete");
-            for flag in [
-                "resource_qualification",
-                "physical_fit",
-                "serving_permission",
-            ] {
-                assert_eq!(report[flag], false, "common proof cannot grant {flag}");
-            }
-        });
+                assert_children_refuse(seed, view, bodies, census, coverage);
+                assert_contexts_refuse(seed, view, bodies, census, coverage);
+                let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                assert_report_call_inventory(&inspection, view);
+                let diagnostics = original_call_document(&inspection);
+                let report = inspection.document;
+                assert_eq!(report["binding"], *view.binding());
+                assert_eq!(check_current_report(&report), Ok(()));
+                (report, diagnostics)
+            });
+        // Outer capture closing checks precede diagnostic publication too.
+        // The inventory is not delivery or a substitute for any derivation.
+        assert_eq!(
+            report["status"], "CommonSourceComplete",
+            "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"
+        );
+        for derivation in [
+            "storage",
+            "work",
+            "structural_stack",
+            "shape_correspondence",
+            "attempted_work",
+        ] {
+            assert_eq!(
+                report["derivations"][derivation]["status"], "Complete",
+                "missing common derivation: {derivation}"
+            );
+        }
+        assert_eq!(report["numeric_policy_adequacy"], "not_evaluated");
+        assert_eq!(report["attempted_work_funding"], "not_established");
+        assert_eq!(report["target_status"], "TargetIncomplete");
+        for flag in [
+            "resource_qualification",
+            "physical_fit",
+            "serving_permission",
+        ] {
+            assert_eq!(report[flag], false, "common proof cannot grant {flag}");
+        }
     }
 
     fn assert_fieldset(current: &Value) {

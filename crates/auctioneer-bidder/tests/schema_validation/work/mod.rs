@@ -41,7 +41,8 @@ pub(super) use caller::source_paths as caller_source_paths;
 #[cfg(test)]
 pub(super) use caller::tests::{assert_consumed_projection, consumed_source_setup};
 pub(super) use caller::{
-    CallerUnit as CallerSourceUnit, join_consumed_sources as join_caller_sources,
+    CallerInspection, CallerUnit as CallerSourceUnit, Refusal as CallerRefusal,
+    join_consumed_sources as join_caller_sources,
 };
 #[cfg(test)]
 pub(super) use context::{
@@ -1211,6 +1212,85 @@ mod tests {
                 .any(|call| call.callee == "is_some")
         );
         assert_context_original_items();
+        assert_native_initialization_forwarding(&matched);
+    }
+
+    fn assert_native_initialization_forwarding(matched: &context::MatchedDefinitions) {
+        assert_eq!(matched.forwarding.len(), 3);
+        assert_eq!(
+            matched
+                .forwarding
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "Native::initialize_native_schemas",
+                "Native::initialize_native_schemas_with_cell",
+                "Native::native_schema_funded",
+            ],
+            "initialization forwarding must include the original funding function",
+        );
+        let original = from_utf8(NATIVE).unwrap();
+        for (name, before, after) in [
+            (
+                "bypassed cell callback",
+                "*cell.get_or_init(initialize)",
+                "*cell.get_or_init(|| true)",
+            ),
+            (
+                "bypassed staging initializer",
+                "super::staging::initialize_native,",
+                "|| true,",
+            ),
+            (
+                "different initialization cell",
+                "&INITIALIZED,",
+                "&OnceLock::new(),",
+            ),
+            (
+                "preinitialized readiness boolean",
+                "static INITIALIZED: OnceLock<bool> = OnceLock::new();",
+                "static INITIALIZED: OnceLock<bool> = OnceLock::from(true);",
+            ),
+            (
+                "shadowed standard OnceLock import",
+                "use std::sync::OnceLock;",
+                "use fake_sync::OnceLock;",
+            ),
+            (
+                "removed initialization guard",
+                "    if !native_schema_funded(costs) || staging_only {\n        return false;\n    }\n",
+                "",
+            ),
+            (
+                "bypassed funding guard",
+                "if !native_schema_funded(costs) || staging_only {",
+                "if staging_only {",
+            ),
+            (
+                "bypassed staging guard",
+                "if !native_schema_funded(costs) || staging_only {",
+                "if !native_schema_funded(costs) {",
+            ),
+            (
+                "changed funding comparison",
+                "costs.resident_bytes >= NATIVE_CATALOG_RESIDENT_BYTES",
+                "costs.resident_bytes > NATIVE_CATALOG_RESIDENT_BYTES",
+            ),
+        ] {
+            assert_eq!(original.matches(before).count(), 1, "unique source: {name}");
+            let changed = original.replacen(before, after, 1).into_bytes();
+            assert_ne!(changed, NATIVE, "changed original source: {name}");
+            assert_eq!(
+                context::matched_definitions(&ContextSources {
+                    native: &changed,
+                    ..sources()
+                })
+                .map(|_| ()),
+                Err(Refusal::SourceShape(SourceRole::Native)),
+                "semantic initialization forwarding must refuse: {name}",
+            );
+        }
     }
 
     fn assert_json_field_borrow_recipe() {
