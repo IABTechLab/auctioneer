@@ -1943,7 +1943,14 @@ fn inspect_caller_sources(
     core_bindings(&parsed)?;
     runtime_bindings(&parsed)?;
     let matched = match_rules(&parsed)?;
-    let functions = BTreeMap::new();
+    let mut functions = BTreeMap::new();
+    for function in &matched {
+        let identity = format!("{:?}::{}", function.anchor.owner, function.anchor.item);
+        let original = super::operations::source_syntax::original_calls(&identity, &function.body);
+        if functions.insert(identity, original).is_some() {
+            return Err(shape(function.anchor.owner));
+        }
+    }
     let contract = derive_matched_caller(&parsed, &matched);
     Ok(CallerInspection {
         functions,
@@ -3341,7 +3348,10 @@ pub(super) mod tests {
         let run = &inspected.functions["Context(ExchangeRun)::run_auction"];
         assert!(run.iter().any(|call| call.callee == "entry"));
         assert!(run.iter().any(|call| call.callee == "clone"));
-        assert!(run.windows(2).all(|pair| pair[0].ordinal < pair[1].ordinal));
+        assert!(
+            run.windows(2)
+                .all(|pair| { matches!(pair, [first, second] if first.ordinal < second.ordinal) })
+        );
         assert_late_caller_refusal_retains_calls(context, rows);
     }
 
@@ -3350,11 +3360,11 @@ pub(super) mod tests {
         rows: &[CallerSource],
     ) {
         let mut changed = rows.to_vec();
-        let row = changed
+        let changed_source = changed
             .iter_mut()
             .find(|row| row.unit == CallerUnit::CorePrepare)
             .unwrap();
-        let mut file = syntax(&row.bytes);
+        let mut file = syntax(&changed_source.bytes);
         let mut functions = file.items.iter_mut().filter_map(|item| {
             if let syn::Item::Fn(function) = item
                 && function.sig.ident == "prepare_auction"
@@ -3373,8 +3383,8 @@ pub(super) mod tests {
             fake_census_after();
             fake_result
         });
-        row.bytes = file.to_token_stream().to_string().into_bytes();
-        row.sha256 = digest(&row.bytes);
+        changed_source.bytes = file.to_token_stream().to_string().into_bytes();
+        changed_source.sha256 = digest(&changed_source.bytes);
         let borrowed = changed
             .iter()
             .map(|row| BorrowedCallerSource {

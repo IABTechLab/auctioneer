@@ -138,11 +138,44 @@ pub(super) fn matched_definitions(
     let limits = extraction
         .limits
         .ok_or(Refusal::SourceShape(SourceRole::Native))?;
+    let calls = original_definition_calls(&definitions)?;
     Ok(MatchedDefinitions {
         limits,
         definitions,
-        calls: BTreeMap::new(),
+        calls,
     })
+}
+
+fn original_definition_calls(
+    definitions: &[(SourceRole, syn::Item)],
+) -> Result<BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>, Refusal> {
+    let mut calls = BTreeMap::new();
+    for (role, item) in definitions {
+        if let syn::Item::Fn(function) = item {
+            let identity = format!("{role:?}::{}", function.sig.ident);
+            let original =
+                super::operations::source_syntax::original_calls(&identity, &function.block);
+            if calls.insert(identity, original).is_some() {
+                return Err(Refusal::SourceShape(*role));
+            }
+        }
+        if let syn::Item::Impl(implementation) = item {
+            let owner = tokens(&implementation.self_ty);
+            for member in &implementation.items {
+                if let syn::ImplItem::Fn(function) = member {
+                    let identity = format!("{role:?}::{owner}::{}", function.sig.ident);
+                    let original = super::operations::source_syntax::original_calls(
+                        &identity,
+                        &function.block,
+                    );
+                    if calls.insert(identity, original).is_some() {
+                        return Err(Refusal::SourceShape(*role));
+                    }
+                }
+            }
+        }
+    }
+    Ok(calls)
 }
 
 pub(super) fn check_recipes(sources: &ContextSources<'_>) -> Result<SchemaInputLimits, Refusal> {

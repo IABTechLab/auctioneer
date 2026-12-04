@@ -269,7 +269,12 @@ pub(super) fn inspect_source_body(
     let index = resolve::Index::collect(syntax)?;
     let functions = index
         .sources()
-        .map(|function| (function.identity.clone(), Vec::new()))
+        .map(|function| {
+            (
+                function.identity.clone(),
+                source_syntax::original_calls(&function.identity, function.body),
+            )
+        })
         .collect();
     let classified = classify_index(&index, primitives, services);
     Ok(SourceInspection {
@@ -315,7 +320,18 @@ pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, 
         .as_ref()
         .ok_or(Refusal::PrimitiveSemanticsChanged)?;
     Ok(FormatInspection {
-        functions: BTreeMap::new(),
+        functions: items
+            .iter()
+            .filter_map(|item| {
+                if let syn::Item::Fn(function) = item {
+                    let identity = format!("formats::{}", function.sig.ident);
+                    let calls = source_syntax::original_calls(&identity, &function.block);
+                    Some((identity, calls))
+                } else {
+                    None
+                }
+            })
+            .collect(),
         uuid: uuid_primitive(items),
     })
 }
@@ -1098,7 +1114,7 @@ mod tests {
         let inspected =
             super::inspect_current_formats(source.to_token_stream().to_string().as_bytes())
                 .unwrap();
-        assert!(inspected.uuid.is_ok());
+        assert_eq!(inspected.uuid.as_ref().map(|_profile| ()), Ok(()));
         assert_eq!(
             inspected
                 .functions
