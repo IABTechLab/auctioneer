@@ -28,6 +28,10 @@ mod histories;
 pub(super) mod partition;
 mod prefix;
 use super::operations::{self, Primitive, model::Recipe};
+#[cfg(test)]
+use crate::schema_build::application::CapturedSeed;
+#[cfg(test)]
+use crate::schema_residency::descriptor::ValidationView;
 use auctioneer_bidder::schema::{
     SchemaEvaluationError, SchemaInputError, SchemaInputLimits, SchemaInputStats,
     measure_schema_input,
@@ -37,6 +41,10 @@ pub(super) use caller::source_paths as caller_source_paths;
 pub(super) use caller::tests::{assert_consumed_projection, consumed_source_setup};
 pub(super) use caller::{
     CallerUnit as CallerSourceUnit, join_consumed_sources as join_caller_sources,
+};
+#[cfg(test)]
+pub(super) use context::{
+    InputSelectionRefusal, input_stack_function, input_stack_profile_matches,
 };
 pub(super) use histories::{Refusal as HistoryRefusal, SourceHistories, source_search_histories};
 use serde_json::Value;
@@ -74,8 +82,8 @@ pub(super) fn context_source_paths() -> &'static [(SourceRole, &'static str)] {
 #[cfg(test)]
 pub(super) fn matched_context_definitions(
     inputs: &super::handoff::SourceInputs<'_>,
-    seed: &crate::schema_build::application::CapturedSeed,
-    view: crate::schema_residency::descriptor::ValidationView<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
 ) -> Result<Vec<(SourceRole, syn::Item)>, caller::Refusal> {
     let manifest: Value = serde_json::from_slice(&seed.manifest_bytes)
         .map_err(|_error| caller::Refusal::Context(Refusal::BindingMismatch))?;

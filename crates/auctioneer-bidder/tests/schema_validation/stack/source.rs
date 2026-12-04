@@ -812,18 +812,717 @@ struct InputStackContract {
 
 #[derive(Debug, Eq, PartialEq)]
 enum InputStackRefusal {
-    NotDerived,
     MissingFunction(InputFunction),
     DuplicateFunction(InputFunction),
     SourceDrift(InputFunction),
     UnsupportedOwnCall(InputSite),
 }
 
-fn derive_input_stack(
-    _definitions: &[(SourceRole, syn::Item)],
-) -> Result<InputStackContract, InputStackRefusal> {
-    // TESTS FIRST: await hosted assertion RED before implementing derivation.
-    Err(InputStackRefusal::NotDerived)
+#[cfg(test)]
+use input_derivation::derive_input_stack;
+
+// This is a projection of the two existing exact profiles, not a Rust body
+// classifier. No unsupported syntax acquires a meaning or a dependency price.
+// Profile selection does not prove absence of extra own Drop impls or close
+// transitive field types. Those remain obligations before whole-stack cleanup
+// can be complete; the source window's byte identity is not that semantic proof.
+#[cfg(test)]
+mod input_derivation {
+    use super::{
+        CounterCallback, InputCall, InputChild, InputCleanup, InputDependency, InputDescent,
+        InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback, InputRecurrence,
+        InputRelease, InputSerialization, InputSite, InputStackContract, InputStackRefusal,
+        InputVisitBound, SourceRole,
+    };
+    use crate::schema_validation::{
+        operations::source_syntax::tokens,
+        work::{InputSelectionRefusal, input_stack_function, input_stack_profile_matches},
+    };
+    use std::ptr;
+    use syn::{Block, Expr, Stmt};
+
+    const FUNCTIONS: &[InputFunction] = &[
+        InputFunction::Measure,
+        InputFunction::Visit,
+        InputFunction::EnterContainer,
+        InputFunction::ChargeNode,
+        InputFunction::ChargeBytes,
+        InputFunction::CheckStringLen,
+        InputFunction::ChargeString,
+        InputFunction::SerializedBytes,
+        InputFunction::CounterWrite,
+        InputFunction::CounterFlush,
+    ];
+
+    fn identity(function: InputFunction) -> (SourceRole, Option<&'static str>, &'static str) {
+        match function {
+            InputFunction::Measure => (SourceRole::Input, None, "measure_schema_input"),
+            InputFunction::Visit => (SourceRole::Input, Some("InputMeasurement"), "visit"),
+            InputFunction::EnterContainer => (
+                SourceRole::Input,
+                Some("InputMeasurement"),
+                "enter_container",
+            ),
+            InputFunction::ChargeNode => {
+                (SourceRole::Input, Some("InputMeasurement"), "charge_node")
+            }
+            InputFunction::ChargeBytes => {
+                (SourceRole::Input, Some("InputMeasurement"), "charge_bytes")
+            }
+            InputFunction::CheckStringLen => (
+                SourceRole::Input,
+                Some("InputMeasurement"),
+                "check_string_len",
+            ),
+            InputFunction::ChargeString => {
+                (SourceRole::Input, Some("InputMeasurement"), "charge_string")
+            }
+            InputFunction::SerializedBytes => (SourceRole::JsonSize, None, "serialized_json_bytes"),
+            InputFunction::CounterWrite => (SourceRole::JsonSize, Some("Counter"), "write"),
+            InputFunction::CounterFlush => (SourceRole::JsonSize, Some("Counter"), "flush"),
+        }
+    }
+
+    struct Node<'a> {
+        expression: &'a Expr,
+        site: InputSite,
+        exit: InputExit,
+    }
+
+    // Lexical occurrences belong to the original function, including arguments
+    // and closure bodies. No expression here is constructed from oracle data.
+    fn block_nodes<'a>(
+        owner: InputFunction,
+        block: &'a Block,
+        exit: InputExit,
+        nodes: &mut Vec<Node<'a>>,
+    ) -> Result<(), InputStackRefusal> {
+        for statement in &block.stmts {
+            match statement {
+                Stmt::Local(local) => {
+                    if let Some(init) = &local.init {
+                        expr_nodes(owner, &init.expr, InputExit::Return, nodes)?;
+                    }
+                }
+                Stmt::Expr(expression, semicolon) => expr_nodes(
+                    owner,
+                    expression,
+                    if semicolon.is_none() {
+                        exit
+                    } else {
+                        InputExit::Return
+                    },
+                    nodes,
+                )?,
+                Stmt::Item(_) | Stmt::Macro(_) => {
+                    return Err(InputStackRefusal::SourceDrift(owner));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn expr_nodes<'a>(
+        owner: InputFunction,
+        expression: &'a Expr,
+        exit: InputExit,
+        nodes: &mut Vec<Node<'a>>,
+    ) -> Result<(), InputStackRefusal> {
+        let ordinary = InputExit::Return;
+        match expression {
+            Expr::Try(value) => expr_nodes(owner, &value.expr, InputExit::PropagateError, nodes)?,
+            Expr::Call(call) => {
+                expr_nodes(owner, &call.func, ordinary, nodes)?;
+                for argument in &call.args {
+                    expr_nodes(owner, argument, ordinary, nodes)?;
+                }
+            }
+            Expr::MethodCall(call) => {
+                expr_nodes(owner, &call.receiver, exit, nodes)?;
+                for argument in &call.args {
+                    expr_nodes(owner, argument, ordinary, nodes)?;
+                }
+            }
+            Expr::Block(value) => block_nodes(owner, &value.block, exit, nodes)?,
+            Expr::If(value) => {
+                expr_nodes(owner, &value.cond, ordinary, nodes)?;
+                block_nodes(owner, &value.then_branch, exit, nodes)?;
+                if let Some((_, branch)) = &value.else_branch {
+                    expr_nodes(owner, branch, exit, nodes)?;
+                }
+            }
+            Expr::Match(value) => {
+                expr_nodes(owner, &value.expr, ordinary, nodes)?;
+                for arm in &value.arms {
+                    expr_nodes(owner, &arm.body, exit, nodes)?;
+                }
+            }
+            Expr::ForLoop(value) => {
+                expr_nodes(owner, &value.expr, ordinary, nodes)?;
+                block_nodes(owner, &value.body, ordinary, nodes)?;
+            }
+            Expr::Return(value) => {
+                if let Some(returned_expression) = &value.expr {
+                    expr_nodes(owner, returned_expression, ordinary, nodes)?;
+                }
+            }
+            Expr::Closure(value) => expr_nodes(owner, &value.body, ordinary, nodes)?,
+            Expr::Assign(value) => {
+                expr_nodes(owner, &value.left, ordinary, nodes)?;
+                expr_nodes(owner, &value.right, ordinary, nodes)?;
+            }
+            Expr::Binary(value) => {
+                expr_nodes(owner, &value.left, ordinary, nodes)?;
+                expr_nodes(owner, &value.right, ordinary, nodes)?;
+            }
+            Expr::Field(value) => expr_nodes(owner, &value.base, ordinary, nodes)?,
+            Expr::Reference(value) => expr_nodes(owner, &value.expr, ordinary, nodes)?,
+            Expr::Unary(value) => expr_nodes(owner, &value.expr, ordinary, nodes)?,
+            Expr::Struct(value) => {
+                for field in &value.fields {
+                    expr_nodes(owner, &field.expr, ordinary, nodes)?;
+                }
+            }
+            Expr::Tuple(value) => {
+                for element in &value.elems {
+                    expr_nodes(owner, element, ordinary, nodes)?;
+                }
+            }
+            Expr::Lit(_) | Expr::Path(_) => {}
+            _ => return Err(InputStackRefusal::SourceDrift(owner)),
+        }
+        let expression_tokens = tokens(expression);
+        let occurrence = nodes
+            .iter()
+            .filter(|node| node.site.expression == expression_tokens)
+            .count();
+        nodes.push(Node {
+            expression,
+            site: InputSite {
+                function: owner,
+                expression: expression_tokens,
+                occurrence,
+            },
+            exit,
+        });
+        Ok(())
+    }
+
+    fn callee(expression: &Expr) -> Option<String> {
+        match expression {
+            Expr::MethodCall(call) => Some(call.method.to_string()),
+            Expr::Call(call) => Some(tokens(&call.func)),
+            _ => None,
+        }
+    }
+
+    fn method(expression: &Expr, name: &str) -> bool {
+        matches!(expression, Expr::MethodCall(call) if call.method == name)
+    }
+
+    fn dependency(node: &Node<'_>, operation: &'static str) -> InputDependency {
+        InputDependency {
+            site: node.site.clone(),
+            operation,
+            bytes: None,
+        }
+    }
+
+    fn selected<'a, 'b>(
+        nodes: &'a [Node<'b>],
+        owner: InputFunction,
+        predicate: impl Fn(&Node<'b>) -> bool,
+    ) -> Result<&'a Node<'b>, InputStackRefusal> {
+        let mut matching = nodes
+            .iter()
+            .filter(|node| node.site.function == owner && predicate(node));
+        let node = matching
+            .next()
+            .ok_or(InputStackRefusal::SourceDrift(owner))?;
+        if matching.next().is_some() {
+            return Err(InputStackRefusal::SourceDrift(owner));
+        }
+        Ok(node)
+    }
+
+    fn original<'a, 'b>(
+        nodes: &'a [Node<'b>],
+        owner: InputFunction,
+        expression: &Expr,
+    ) -> Result<&'a Node<'b>, InputStackRefusal> {
+        selected(nodes, owner, |node| {
+            ptr::eq(ptr::from_ref(node.expression), ptr::from_ref(expression))
+        })
+    }
+
+    pub(super) fn derive_input_stack(
+        definitions: &[(SourceRole, syn::Item)],
+    ) -> Result<InputStackContract, InputStackRefusal> {
+        let mut functions = Vec::new();
+        // Census every function before classifying any body. An impl's other
+        // methods cannot mask a missing/duplicate member or change its owner.
+        for function in FUNCTIONS {
+            let (role, owner, name) = identity(*function);
+            let source =
+                input_stack_function(definitions, role, owner, name).map_err(
+                    |error| match error {
+                        InputSelectionRefusal::Missing => {
+                            InputStackRefusal::MissingFunction(*function)
+                        }
+                        InputSelectionRefusal::Duplicate => {
+                            InputStackRefusal::DuplicateFunction(*function)
+                        }
+                    },
+                )?;
+            functions.push((*function, source));
+        }
+        let mut nodes = Vec::new();
+        for (function, source) in &functions {
+            let mut actual = Vec::new();
+            block_nodes(*function, source.body(), InputExit::TailReturn, &mut actual)?;
+            let mut profile = Vec::new();
+            block_nodes(
+                *function,
+                source.profile_body(),
+                InputExit::TailReturn,
+                &mut profile,
+            )?;
+            // Callee names are diagnostic only. Exact signatures, receivers,
+            // arguments, bindings and bodies must still match the owner profile.
+            for node in &actual {
+                if let Some(name) = callee(node.expression)
+                    && !profile
+                        .iter()
+                        .any(|candidate| callee(candidate.expression).as_ref() == Some(&name))
+                {
+                    return Err(InputStackRefusal::UnsupportedOwnCall(node.site.clone()));
+                }
+            }
+            if !source.matches_profile() {
+                return Err(InputStackRefusal::SourceDrift(*function));
+            }
+            nodes.extend(actual);
+        }
+        for (role, owner) in [
+            (SourceRole::Input, InputFunction::Measure),
+            (SourceRole::JsonSize, InputFunction::SerializedBytes),
+        ] {
+            if !input_stack_profile_matches(definitions, role) {
+                return Err(InputStackRefusal::SourceDrift(owner));
+            }
+        }
+        let calls = project_calls(&nodes)?;
+        let recurrence = project_recurrence(&nodes, &calls)?;
+        let serialization = project_serialization(&nodes, &calls)?;
+        let own_callbacks = project_callbacks(&nodes)?;
+        let (iterations, mut cleanup) = project_iterations(&nodes, &calls)?;
+        cleanup.push(InputCleanup {
+            site: serialization.slot.site.clone(),
+            retained: vec![InputFrame::Own(InputFunction::SerializedBytes)],
+            release: InputRelease::CounterLocal,
+            exits: returning_exits(),
+        });
+        for owner in [InputFunction::Visit, InputFunction::ChargeString] {
+            for callback in own_callbacks.iter().filter(|callback| {
+                callback.site.function == owner && callback.adapter.operation == "Result::map_err"
+            }) {
+                let mut retained = path_to(&calls, owner)?
+                    .into_iter()
+                    .map(InputFrame::Own)
+                    .collect::<Vec<_>>();
+                retained.extend(callback.active_suffix.iter().skip(1).cloned());
+                cleanup.push(InputCleanup {
+                    site: callback.adapter.site.clone(),
+                    retained,
+                    release: InputRelease::MappedSerializationError,
+                    exits: vec![InputExit::PropagateError, InputExit::Unwind],
+                });
+            }
+        }
+        Ok(InputStackContract {
+            root: InputFunction::Measure,
+            frames: FUNCTIONS.iter().map(|function| (*function, None)).collect(),
+            calls,
+            recurrence,
+            serialization,
+            own_callbacks,
+            dependencies: project_dependencies(&nodes),
+            iterations,
+            cleanup,
+        })
+    }
+
+    fn own_target(node: &Node<'_>) -> Option<InputFunction> {
+        FUNCTIONS.iter().copied().find(|function| {
+            let (_, owner, name) = identity(*function);
+            match node.expression {
+                Expr::MethodCall(call) => {
+                    let receiver = tokens(&call.receiver);
+                    let original_binding = (node.site.function == InputFunction::Measure
+                        && receiver == "measurement")
+                        || (identity(node.site.function).1 == Some("InputMeasurement")
+                            && receiver == "self");
+                    original_binding && owner == Some("InputMeasurement") && call.method == name
+                }
+                Expr::Call(call) => {
+                    identity(node.site.function).0 == SourceRole::Input
+                        && owner.is_none()
+                        && tokens(&call.func) == name
+                }
+                _ => false,
+            }
+        })
+    }
+
+    fn project_calls(nodes: &[Node<'_>]) -> Result<Vec<InputCall>, InputStackRefusal> {
+        let mut calls = Vec::new();
+        for node in nodes {
+            let Some(target) = own_target(node) else {
+                continue;
+            };
+            let mut arguments = Vec::new();
+            if let Expr::MethodCall(call) = node.expression {
+                for argument in &call.args {
+                    if method(argument, "len") {
+                        arguments.push(dependency(
+                            original(nodes, node.site.function, argument)?,
+                            "str::len",
+                        ));
+                    }
+                }
+            }
+            calls.push(InputCall {
+                site: node.site.clone(),
+                target,
+                arguments,
+                exit: node.exit,
+            });
+        }
+        Ok(calls)
+    }
+
+    fn paths_to(calls: &[InputCall], target: InputFunction) -> Vec<Vec<InputFunction>> {
+        // Canonical caller suffixes only. Repeated Visit frames and both child
+        // descents are retained separately by the checked recurrence record.
+        let mut pending = vec![vec![InputFunction::Measure]];
+        let mut result = Vec::new();
+        while let Some(path) = pending.pop() {
+            let Some(owner) = path.last() else {
+                continue;
+            };
+            if *owner == target {
+                if !result.contains(&path) {
+                    result.push(path);
+                }
+                continue;
+            }
+            for call in calls
+                .iter()
+                .filter(|call| call.site.function == *owner && !path.contains(&call.target))
+            {
+                let mut next = path.clone();
+                next.push(call.target);
+                pending.push(next);
+            }
+        }
+        result.sort_by_key(Vec::len);
+        result
+    }
+
+    fn path_to(
+        calls: &[InputCall],
+        target: InputFunction,
+    ) -> Result<Vec<InputFunction>, InputStackRefusal> {
+        paths_to(calls, target)
+            .into_iter()
+            .next()
+            .ok_or(InputStackRefusal::SourceDrift(target))
+    }
+
+    fn project_recurrence(
+        nodes: &[Node<'_>],
+        calls: &[InputCall],
+    ) -> Result<InputRecurrence, InputStackRefusal> {
+        let entry = calls
+            .iter()
+            .find(|call| {
+                call.site.function == InputFunction::Measure && call.target == InputFunction::Visit
+            })
+            .ok_or(InputStackRefusal::SourceDrift(InputFunction::Measure))?;
+        let mut descents = Vec::new();
+        let mut container_entry = None;
+        for node in nodes
+            .iter()
+            .filter(|node| node.site.function == InputFunction::Visit)
+        {
+            if own_target(node) == Some(InputFunction::EnterContainer) {
+                container_entry = Some(node.site.clone());
+            }
+            if let Expr::ForLoop(iteration) = node.expression {
+                let mut body = Vec::new();
+                block_nodes(
+                    InputFunction::Visit,
+                    &iteration.body,
+                    InputExit::Return,
+                    &mut body,
+                )?;
+                for child_call in body
+                    .iter()
+                    .filter(|child| own_target(child) == Some(InputFunction::Visit))
+                {
+                    descents.push(InputDescent {
+                        call: original(nodes, InputFunction::Visit, child_call.expression)?
+                            .site
+                            .clone(),
+                        container_entry: container_entry
+                            .clone()
+                            .ok_or(InputStackRefusal::SourceDrift(InputFunction::Visit))?,
+                        child: match iteration.pat.as_ref() {
+                            syn::Pat::Ident(_) => InputChild::ArrayElement,
+                            syn::Pat::Tuple(_) => InputChild::ObjectValueNotKey,
+                            _ => return Err(InputStackRefusal::SourceDrift(InputFunction::Visit)),
+                        },
+                    });
+                }
+            }
+        }
+        let enter = InputFunction::EnterContainer;
+        Ok(InputRecurrence {
+            entry: entry.site.clone(),
+            descents,
+            increment: selected(nodes, enter, |node| method(node.expression, "checked_add"))?
+                .site
+                .clone(),
+            rejection: selected(nodes, enter, |node| {
+                matches!(node.expression, Expr::Binary(_))
+            })?
+            .site
+            .clone(),
+            returned_depth: selected(nodes, enter, |node| {
+                callee(node.expression).as_deref() == Some("Ok")
+            })?
+            .site
+            .clone(),
+            // The exact checked-add/reject/return profile establishes D+1,
+            // including a rejected container's visit at D=0. Keys never recurse.
+            bound: InputVisitBound::ContainerLimitPlusRoot,
+            depth_zero_scalar: path_to(calls, InputFunction::Visit)?,
+            depth_zero_rejected_container: path_to(calls, enter)?,
+        })
+    }
+
+    fn project_serialization(
+        nodes: &[Node<'_>],
+        calls: &[InputCall],
+    ) -> Result<InputSerialization, InputStackRefusal> {
+        let writer = selected(nodes, InputFunction::SerializedBytes, |node| {
+            callee(node.expression).as_deref() == Some("serde_json :: to_writer")
+        })?;
+        let slot = dependency(
+            writer,
+            "serde_json::to_writer (including provided Write protocol)",
+        );
+        Ok(InputSerialization {
+            callers: paths_to(calls, InputFunction::SerializedBytes),
+            callbacks: [
+                (CounterCallback::Write, InputFunction::CounterWrite),
+                (
+                    CounterCallback::FlushProtocolOnly,
+                    InputFunction::CounterFlush,
+                ),
+            ]
+            .into_iter()
+            .map(|(kind, function)| {
+                (
+                    kind,
+                    vec![
+                        InputFrame::WholeOperation(slot.site.clone()),
+                        InputFrame::Own(function),
+                    ],
+                )
+            })
+            .collect(),
+            slot,
+        })
+    }
+
+    fn project_callbacks(nodes: &[Node<'_>]) -> Result<Vec<InputOwnCallback>, InputStackRefusal> {
+        let mut callbacks = Vec::new();
+        for owner in [
+            InputFunction::CheckStringLen,
+            InputFunction::CounterWrite,
+            InputFunction::ChargeString,
+            InputFunction::Visit,
+        ] {
+            // Receiver evaluation finishes before adapter/callback activation.
+            // In particular map_err cannot retain a returned serializer frame.
+            for node in nodes.iter().filter(|node| node.site.function == owner) {
+                let Expr::MethodCall(call) = node.expression else {
+                    continue;
+                };
+                let operation = match call.method.to_string().as_str() {
+                    "and_then" => "Option::and_then",
+                    "ok_or_else" => "Option::ok_or_else",
+                    "map_err" => "Result::map_err",
+                    _ => continue,
+                };
+                let Some(Expr::Closure(closure)) = call.args.first() else {
+                    return Err(InputStackRefusal::SourceDrift(owner));
+                };
+                let closure_expression = call
+                    .args
+                    .first()
+                    .ok_or(InputStackRefusal::SourceDrift(owner))?;
+                let site = original(nodes, owner, closure_expression)?.site.clone();
+                let body = original(nodes, owner, &closure.body)?;
+                let nested = match operation {
+                    "Option::and_then" => dependency(body, "u64::checked_add"),
+                    "Option::ok_or_else" => dependency(body, "io::Error::other"),
+                    _ => dependency(
+                        original(nodes, owner, closure_expression)?,
+                        "serde_json::Error retirement at callback exit",
+                    ),
+                };
+                callbacks.push(InputOwnCallback {
+                    active_suffix: vec![
+                        InputFrame::Own(owner),
+                        InputFrame::WholeOperation(node.site.clone()),
+                        InputFrame::OwnCallback(site.clone()),
+                    ],
+                    site,
+                    bytes: None,
+                    body: body.site.clone(),
+                    adapter: dependency(node, operation),
+                    nested_slots: vec![nested],
+                });
+            }
+        }
+        Ok(callbacks)
+    }
+
+    fn project_dependencies(nodes: &[Node<'_>]) -> Vec<InputDependency> {
+        let mut dependencies = Vec::new();
+        for owner in [
+            InputFunction::ChargeBytes,
+            InputFunction::ChargeNode,
+            InputFunction::CheckStringLen,
+            InputFunction::EnterContainer,
+            InputFunction::SerializedBytes,
+            InputFunction::CounterWrite,
+        ] {
+            for node in nodes.iter().filter(|node| node.site.function == owner) {
+                let operation = match owner {
+                    InputFunction::ChargeBytes | InputFunction::ChargeNode => {
+                        method(node.expression, "checked_add")
+                            .then_some("u64::checked_add / Option::ok_or")
+                    }
+                    InputFunction::CheckStringLen => string_dependency(node.expression),
+                    InputFunction::EnterContainer => {
+                        if method(node.expression, "checked_add") {
+                            Some("u32::checked_add / Option::ok_or")
+                        } else if method(node.expression, "max") {
+                            Some("u32::max")
+                        } else {
+                            None
+                        }
+                    }
+                    InputFunction::SerializedBytes => (callee(node.expression).as_deref()
+                        == Some("Counter :: default"))
+                    .then_some("Counter::default (fresh zero)"),
+                    InputFunction::CounterWrite => {
+                        if method(node.expression, "ok") {
+                            Some("slice::len / u64::try_from / Result::ok")
+                        } else if method(node.expression, "len") && node.site.occurrence != 0 {
+                            Some("slice::len")
+                        } else {
+                            None
+                        }
+                    }
+                    InputFunction::Measure
+                    | InputFunction::Visit
+                    | InputFunction::ChargeString
+                    | InputFunction::CounterFlush => None,
+                };
+                if let Some(operation_name) = operation {
+                    dependencies.push(dependency(node, operation_name));
+                }
+            }
+        }
+        dependencies
+    }
+
+    fn string_dependency(expression: &Expr) -> Option<&'static str> {
+        let Expr::MethodCall(call) = expression else {
+            return None;
+        };
+        if call.method == "ok" {
+            Some("u64::try_from / Result::ok")
+        } else if call.method == "ok_or" && method(&call.receiver, "and_then") {
+            Some("Option::ok_or")
+        } else if call.method == "checked_sub" {
+            Some("u64::checked_sub / Option::ok_or")
+        } else {
+            None
+        }
+    }
+
+    fn returning_exits() -> Vec<InputExit> {
+        vec![
+            InputExit::Return,
+            InputExit::PropagateError,
+            InputExit::Unwind,
+        ]
+    }
+
+    fn project_iterations(
+        nodes: &[Node<'_>],
+        calls: &[InputCall],
+    ) -> Result<(Vec<InputIteration>, Vec<InputCleanup>), InputStackRefusal> {
+        let mut iterations = Vec::new();
+        let mut cleanup = Vec::new();
+        for node in nodes
+            .iter()
+            .filter(|node| node.site.function == InputFunction::Visit)
+        {
+            let Expr::ForLoop(iteration) = node.expression else {
+                continue;
+            };
+            let (release, construction, next, retirement) = match iteration.pat.as_ref() {
+                // The slice label names only the protocol. The exact Value::Array
+                // binding is &Vec<Value>; its IntoIterator forwarding, construction,
+                // next and retirement all remain in these unpriced whole operations.
+                syn::Pat::Ident(_) => (
+                    InputRelease::BorrowedArrayIterator,
+                    "IntoIterator::into_iter(&[Value])",
+                    "Iterator::next (borrowed array slice)",
+                    "borrowed array iterator retirement",
+                ),
+                syn::Pat::Tuple(_) => (
+                    InputRelease::BorrowedObjectIterator,
+                    "IntoIterator::into_iter(&serde_json::Map)",
+                    "Iterator::next (borrowed serde_json::Map entries)",
+                    "borrowed object iterator retirement",
+                ),
+                _ => return Err(InputStackRefusal::SourceDrift(InputFunction::Visit)),
+            };
+            iterations.push(InputIteration {
+                site: node.site.clone(),
+                construction: dependency(node, construction),
+                next: dependency(node, next),
+                retirement: dependency(node, retirement),
+            });
+            cleanup.push(InputCleanup {
+                site: node.site.clone(),
+                release,
+                retained: path_to(calls, InputFunction::Visit)?
+                    .into_iter()
+                    .map(InputFrame::Own)
+                    .collect(),
+                exits: returning_exits(),
+            });
+        }
+        Ok((iterations, cleanup))
+    }
 }
 
 #[cfg(test)]

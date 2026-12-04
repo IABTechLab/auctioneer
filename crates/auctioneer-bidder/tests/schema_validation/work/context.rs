@@ -190,14 +190,144 @@ fn require_recipe(
         let Some(candidate) = candidates.next() else {
             return Err(Refusal::SourceShape(role));
         };
-        if candidates.next().is_some()
-            || tokens(&without_docs(candidate.clone())) != tokens(&without_docs(expected))
-        {
+        if candidates.next().is_some() || !recipe_item_matches(candidate, &expected) {
             return Err(Refusal::SourceShape(role));
         }
         selected.push(candidate.clone());
     }
     Ok(selected)
+}
+
+// Narrow test-only access to the existing profiles. The body is borrowed from
+// the original selected item; narrowed clones are used only for comparison.
+#[cfg(test)]
+pub(in crate::schema_validation) struct InputStackFunction<'a> {
+    body: &'a syn::Block,
+    profile_body: syn::Block,
+    actual: syn::Item,
+    supported: syn::Item,
+}
+
+#[cfg(test)]
+impl<'a> InputStackFunction<'a> {
+    pub fn body(&self) -> &'a syn::Block {
+        self.body
+    }
+
+    pub fn profile_body(&self) -> &syn::Block {
+        &self.profile_body
+    }
+
+    pub fn matches_profile(&self) -> bool {
+        recipe_item_matches(&self.actual, &self.supported)
+    }
+}
+
+#[cfg(test)]
+pub(in crate::schema_validation) enum InputSelectionRefusal {
+    Missing,
+    Duplicate,
+}
+
+#[cfg(test)]
+fn input_profile(role: SourceRole) -> Option<syn::File> {
+    match role {
+        SourceRole::Input => Some(input_recipe()),
+        SourceRole::JsonSize => Some(json_size_recipe()),
+        SourceRole::Native
+        | SourceRole::Budget
+        | SourceRole::JsonField
+        | SourceRole::ExchangeSchema
+        | SourceRole::ExchangeRun
+        | SourceRole::ExchangeSplit
+        | SourceRole::ExchangeLimits
+        | SourceRole::DispatchGenerator
+        | SourceRole::Formats => None,
+    }
+}
+
+#[cfg(test)]
+fn input_function_members<'a>(
+    item: &'a syn::Item,
+    owner: Option<&str>,
+    name: &str,
+) -> Vec<(&'a syn::Block, syn::Item)> {
+    match (owner, item) {
+        (None, syn::Item::Fn(function)) if function.sig.ident == name => {
+            vec![(&function.block, item.clone())]
+        }
+        (Some(owner), syn::Item::Impl(implementation))
+            if tokens(&implementation.self_ty) == owner =>
+        {
+            implementation
+                .items
+                .iter()
+                .filter_map(|member| {
+                    let syn::ImplItem::Fn(function) = member else {
+                        return None;
+                    };
+                    if function.sig.ident != name {
+                        return None;
+                    }
+                    let mut selected = implementation.clone();
+                    selected.items = vec![member.clone()];
+                    Some((&function.block, syn::Item::Impl(selected)))
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+pub(in crate::schema_validation) fn input_stack_function<'a>(
+    definitions: &'a [(SourceRole, syn::Item)],
+    role: SourceRole,
+    owner: Option<&str>,
+    name: &str,
+) -> Result<InputStackFunction<'a>, InputSelectionRefusal> {
+    let mut candidates = definitions
+        .iter()
+        .filter(|(actual_role, _)| *actual_role == role)
+        .flat_map(|(_, item)| input_function_members(item, owner, name));
+    let (body, actual) = candidates.next().ok_or(InputSelectionRefusal::Missing)?;
+    if candidates.next().is_some() {
+        return Err(InputSelectionRefusal::Duplicate);
+    }
+    let profile = input_profile(role).ok_or(InputSelectionRefusal::Missing)?;
+    let (profile_body, supported) = profile
+        .items
+        .iter()
+        .flat_map(|item| input_function_members(item, owner, name))
+        .next()
+        .ok_or(InputSelectionRefusal::Missing)?;
+    Ok(InputStackFunction {
+        body,
+        profile_body: profile_body.clone(),
+        actual,
+        supported,
+    })
+}
+
+#[cfg(test)]
+pub(in crate::schema_validation) fn input_stack_profile_matches(
+    definitions: &[(SourceRole, syn::Item)],
+    role: SourceRole,
+) -> bool {
+    let Some(profile) = input_profile(role) else {
+        return false;
+    };
+    let mut actual = profile.clone();
+    actual.items = definitions
+        .iter()
+        .filter(|(selected, _)| *selected == role)
+        .map(|(_, item)| item.clone())
+        .collect();
+    require_recipe(&actual, profile, role).is_ok()
+}
+
+fn recipe_item_matches(actual: &syn::Item, supported: &syn::Item) -> bool {
+    tokens(&without_docs(actual.clone())) == tokens(&without_docs(supported.clone()))
 }
 
 // One local cache is constructed and exclusively borrowed by one validation
