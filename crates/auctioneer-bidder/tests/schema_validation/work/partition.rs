@@ -3266,30 +3266,6 @@ mod tests {
                 })
             );
         }
-        let mut plain = recipe.clone();
-        let Kind::Scope {
-            steps: plain_steps, ..
-        } = &mut plain.functions.get_mut(&root).unwrap().body.kind
-        else {
-            panic!("guarded fixture scope");
-        };
-        let Kind::Choice {
-            arms: plain_arms, ..
-        } = &mut plain_steps[0].kind
-        else {
-            panic!("guarded fixture choice");
-        };
-        assert!(plain_arms[0].guard.is_some());
-        plain_arms[0].pattern = model::Pattern::Literal("true".to_owned());
-        for attempts in [0, 1] {
-            assert_eq!(
-                derive_source_bounds(&plain, NodeCapData { nodes: 7 }, attempts),
-                Err(Refusal::AtSource {
-                    site: site.clone(),
-                    cause: operations::Refusal::UnsupportedSource,
-                }),
-            );
-        }
     }
 
     // Fixture-shaped projection only, not another source parser or validator.
@@ -5600,6 +5576,66 @@ mod coupled_tests {
                 }
                 assert_own_pattern_events();
                 assert_own_try_events();
+                assert_own_guard_events();
+            }
+
+            fn assert_own_guard_events() {
+                let cases: [(syn::File, [u64; 3], [u64; 3]); 2] = [
+                    (
+                        syn::parse_quote! {
+                            fn is_valid(instance: &serde_json::Value) -> bool {
+                                match instance {
+                                    serde_json::Value::String(_) if false => true,
+                                    _ => false,
+                                }
+                            }
+                        },
+                        [7, 2, 1],
+                        [21, 6, 3],
+                    ),
+                    (
+                        syn::parse_quote! {
+                            fn is_valid(instance: &serde_json::Value) -> bool {
+                                match instance {
+                                    serde_json::Value::String(_) if false => true,
+                                    serde_json::Value::String(_) if true => false,
+                                    _ => true,
+                                }
+                            }
+                        },
+                        [9, 4, 2],
+                        [27, 12, 6],
+                    ),
+                ];
+                let mut checked = 0_usize;
+                for (syntax, each, three) in cases {
+                    let classified = operations::classify_source_body(&syntax, &[], &[]).unwrap();
+                    let recipe = classified.recipe();
+                    for nodes in [7, 11] {
+                        for validations in [0, 3] {
+                            let cap = NodeCapData { nodes };
+                            let analysis =
+                                partition_analysis(recipe, &recipe.roots, cap, validations, &[]);
+                            assert_eq!(analysis.as_ref().map(|_| ()), Ok(()));
+                            let own_source = analysis.unwrap().own_source.unwrap();
+                            assert_eq!(
+                                own_source.coefficients().map(|c| (c.constant, c.nodes)),
+                                each.map(|n| (n, 0))
+                            );
+                            let totals = if validations == 0 { [0, 0, 0] } else { three };
+                            assert_eq!(
+                                own_source.checked(cap, validations),
+                                Ok([
+                                    (each[0], totals[0]),
+                                    (each[1], totals[1]),
+                                    (each[2], totals[2])
+                                ])
+                            );
+                            checked = checked.checked_add(1).unwrap();
+                        }
+                    }
+                }
+                assert_eq!(checked, 8);
             }
 
             fn assert_own_try_events() {

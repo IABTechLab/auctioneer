@@ -2387,6 +2387,50 @@ mod tests {
         assert_eq!(actual.as_ref(), Ok(&expected));
         assert_input_definition_refusals(&definitions, &expected);
         assert_input_profile_refusals(&definitions, &expected);
+        assert_input_type_profile_refuses(&definitions, &expected);
+    }
+
+    fn assert_input_type_profile_refuses(
+        definitions: &[(SourceRole, syn::Item)],
+        expected: &InputStackContract,
+    ) {
+        let mut changed = definitions.to_vec();
+        let mut edits = 0_usize;
+        for (role, item) in &mut changed {
+            if *role == SourceRole::Input
+                && let syn::Item::Struct(structure) = item
+                && structure.ident == "InputMeasurement"
+            {
+                structure.attrs.push(syn::parse_quote!(#[repr(C)]));
+                edits = edits.checked_add(1).unwrap();
+            }
+        }
+        assert_eq!(edits, 1);
+        for (function, _) in &expected.frames {
+            let (role, owner, name) = input_definition_identity(*function);
+            let original = work::input_stack_function(definitions, role, owner, name)
+                .unwrap_or_else(|_| panic!("unique original function"));
+            let source = work::input_stack_function(&changed, role, owner, name)
+                .unwrap_or_else(|_| panic!("unique changed function"));
+            assert!(original.matches_profile());
+            assert!(source.matches_profile());
+            assert_eq!(
+                source.body().to_token_stream().to_string(),
+                original.body().to_token_stream().to_string(),
+            );
+        }
+        assert!(!work::input_stack_profile_matches(
+            &changed,
+            SourceRole::Input
+        ));
+        assert!(work::input_stack_profile_matches(
+            &changed,
+            SourceRole::JsonSize
+        ));
+        assert_eq!(
+            derive_input_stack(&changed),
+            Err(InputStackRefusal::SourceDrift(InputFunction::Measure)),
+        );
     }
 
     fn assert_input_profile_refusals(
@@ -3027,7 +3071,7 @@ mod tests {
 
     #[test]
     fn actual_stack_roots_and_call_sites_match_the_capture() {
-        with_current_descriptor(|seed, descriptor, _dependencies| {
+        let guarded = with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             assert_eq!(view.check_handoff(view.assignments()), Ok(()));
             let declarations = view
@@ -3081,9 +3125,29 @@ mod tests {
             assert_eq!(checked.recheck(view), Ok(()));
             assert_actual_input_stack(seed, view);
             assert_eq!(checked.recheck(view), Ok(()));
-            Ok(())
+            Ok(current_guard_count(checked.analyses()))
         })
         .unwrap();
+        // Check owned census DATA only after the source and outer capture close.
+        assert!(guarded > 0, "current generated guard applicability");
+    }
+
+    fn current_guard_count(analyses: &[OwnerAnalysis]) -> usize {
+        let mut guards = 0_usize;
+        for analysis in analyses {
+            for function in analysis.operations.recipe().functions.values() {
+                model::walk(&function.body, &mut |op| {
+                    if let Kind::Choice { arms, .. } = &op.kind {
+                        guards = guards
+                            .checked_add(arms.iter().filter(|arm| arm.guard.is_some()).count())
+                            .unwrap();
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+        guards
     }
 
     fn assert_actual_partial_cleanup(

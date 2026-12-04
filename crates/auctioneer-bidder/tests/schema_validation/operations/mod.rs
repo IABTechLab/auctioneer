@@ -728,6 +728,50 @@ mod tests {
         assert_owned_cleanup_remains_required();
         assert_guard_prefix_is_retained();
         assert_simple_pattern_events();
+        assert_guarded_pattern_events();
+    }
+
+    fn assert_guarded_pattern_events() {
+        let cases: [(syn::File, [u64; 3]); 2] = [
+            (
+                syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::String(_) if false => true,
+                            _ => false,
+                        }
+                    }
+                },
+                [6, 2, 1],
+            ),
+            (
+                syn::parse_quote! {
+                    fn is_valid(instance: &serde_json::Value) -> bool {
+                        match instance {
+                            serde_json::Value::String(_) if false => true,
+                            serde_json::Value::String(_) if true => false,
+                            _ => true,
+                        }
+                    }
+                },
+                [7, 4, 2],
+            ),
+        ];
+        let mut checked = 0_usize;
+        for (syntax, expected) in cases {
+            let classified = classify_source_body(&syntax, &[], &[]).unwrap();
+            let ledger = classified.ledger;
+            assert_eq!(
+                [
+                    ledger.source_visits,
+                    ledger.control_visits,
+                    ledger.scalar_comparisons
+                ],
+                expected.map(Some),
+            );
+            checked = checked.checked_add(1).unwrap();
+        }
+        assert_eq!(checked, 2);
     }
 
     fn simple_pattern_event_cases() -> [(syn::File, [u64; 3]); 5] {
