@@ -3,6 +3,25 @@
 use quote::ToTokens;
 use std::str::from_utf8;
 
+// Lexical DATA, not resolved calls, invocation counts or resource authority.
+// Full expression tokens retain generics, nested operands and callback bodies.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct OriginalCall {
+    pub function: String,
+    pub ordinal: usize,
+    pub expression: String,
+    pub callee: String,
+    pub receiver: Option<String>,
+    pub arguments: Vec<String>,
+}
+
+pub(in crate::schema_validation) fn original_calls(
+    _function: &str,
+    _body: &syn::Block,
+) -> Vec<OriginalCall> {
+    Vec::new()
+}
+
 pub(in crate::schema_validation) fn parse_file(bytes: &[u8]) -> Result<syn::File, ()> {
     let source = from_utf8(bytes).map_err(|_error| ())?;
     syn::parse_file(source).map_err(|_error| ())

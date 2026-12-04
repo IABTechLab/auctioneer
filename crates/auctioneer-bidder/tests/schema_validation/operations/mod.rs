@@ -394,6 +394,87 @@ mod tests {
         );
         assert_coupled_source_contract();
         assert_call_refusals(&original);
+        assert_original_calls_survive_semantic_refusal();
+    }
+
+    fn assert_original_calls_survive_semantic_refusal() {
+        let mut syntax: syn::File = syn::parse_quote! {
+            fn is_valid(instance: &serde_json::Value) -> bool {
+                fake_unknown(instance);
+                instance.as_array().map(|items| {
+                    items.iter().any(|item| fake_after(item))
+                });
+                if fake_left(instance) {
+                    fake_repeat(instance);
+                } else {
+                    fake_repeat(instance);
+                }
+                fn fake_unreached() { fake_noise(); }
+                fake_last(fake_nested::<bool>(instance))
+            }
+            fn fake_other(instance: &serde_json::Value) -> bool {
+                fake_other_call(instance)
+            }
+        };
+        assert_eq!(
+            classify_source_body(&syntax, &[], &[]),
+            Err(Refusal::UnclassifiedCall)
+        );
+        let syn::Item::Fn(function) = &syntax.items[0] else {
+            panic!("original census fixture function");
+        };
+        let calls = super::source_syntax::original_calls("is_valid", &function.block);
+        assert_eq!(
+            calls.len(),
+            11,
+            "refusal must not truncate the original calls"
+        );
+        let expected = [
+            "fake_unknown",
+            "map",
+            "as_array",
+            "any",
+            "iter",
+            "fake_after",
+            "fake_left",
+            "fake_repeat",
+            "fake_repeat",
+            "fake_last",
+            "fake_nested :: < bool >",
+        ];
+        for (ordinal, (call, callee)) in calls.iter().zip(expected).enumerate() {
+            assert_eq!(call.function, "is_valid");
+            assert_eq!(call.ordinal, ordinal);
+            assert_eq!(call.callee, callee);
+            assert!(!call.expression.is_empty());
+        }
+        let receiver: syn::Expr = syn::parse_quote!(instance.as_array());
+        assert_eq!(
+            calls[1].receiver,
+            Some(receiver.to_token_stream().to_string())
+        );
+        let receiver_argument: syn::Expr = syn::parse_quote!(instance);
+        assert_eq!(
+            calls[0].arguments,
+            vec![receiver_argument.to_token_stream().to_string()]
+        );
+        let nested: syn::Expr = syn::parse_quote!(fake_nested::<bool>(instance));
+        assert_eq!(
+            calls[9].arguments,
+            vec![nested.to_token_stream().to_string()]
+        );
+        assert_eq!(calls[10].expression, nested.to_token_stream().to_string());
+        let mut first_body = root(&mut syntax).block.clone();
+        first_body.stmts.clear();
+        assert!(super::source_syntax::original_calls("is_valid", &first_body).is_empty());
+        let syn::Item::Fn(other) = &syntax.items[1] else {
+            panic!("separate census fixture function");
+        };
+        let second = super::source_syntax::original_calls("fake_other", &other.block);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].function, "fake_other");
+        assert_eq!(second[0].ordinal, 0);
+        assert_eq!(second[0].callee, "fake_other_call");
     }
 
     fn assert_coupled_source_contract() {
