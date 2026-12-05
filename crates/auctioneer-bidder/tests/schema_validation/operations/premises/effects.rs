@@ -1,0 +1,630 @@
+//! Checked effect DATA for the approved packet, not source or qualification.
+//!
+//! Inputs require the real program certificate and own invocation/lifetime
+//! proofs at their caller. Unmentioned ledger components remain unproved.
+//! No engine/private-standard-library body is interpreted here.
+
+use super::{Binding, Premise, PremiseData, Refusal, validate};
+use crate::schema_validation::operations::WorkLedger;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ProgramInputs {
+    search_calls: u64,
+    searched_bytes: u64,
+    nfa_states: u64,
+    branch_frames: u64,
+    fresh_bytes: u64,
+    peak_bytes: u64,
+    map_buckets: u64,
+    cache_histories: u64,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct ProgramEffects {
+    ledger: WorkLedger,
+    seed_entries: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ScalarInputs {
+    raw_utf8_bytes: u64,
+    strings: u64,
+    null_or_bool: u64,
+    numbers: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EffectRefusal {
+    Premise(Refusal),
+    Inputs,
+    Overflow,
+}
+
+fn required(value: Option<u64>, premise: Premise) -> Result<u64, EffectRefusal> {
+    value.ok_or(EffectRefusal::Premise(Refusal::MissingNumeric(premise)))
+}
+
+fn add(left: u64, right: u64) -> Result<u64, EffectRefusal> {
+    left.checked_add(right).ok_or(EffectRefusal::Overflow)
+}
+
+fn multiply(left: u64, right: u64) -> Result<u64, EffectRefusal> {
+    left.checked_mul(right).ok_or(EffectRefusal::Overflow)
+}
+
+fn program_effects(
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    input: ProgramInputs,
+) -> Result<ProgramEffects, EffectRefusal> {
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    let byte_limit = multiply(input.search_calls, packet.binding.caps.bytes)?;
+    if input.nfa_states == 0
+        || input.map_buckets == 0
+        || input.fresh_bytes == 0
+        || input.fresh_bytes > input.peak_bytes
+        || (input.search_calls != 0 && input.cache_histories == 0)
+        || input.searched_bytes > byte_limit
+    {
+        return Err(EffectRefusal::Inputs);
+    }
+    let c = &packet.constants;
+    let steps = add(
+        input.searched_bytes,
+        multiply(required(c.p1_entry_eoi, Premise::P1)?, input.search_calls)?,
+    )?;
+    let edges = add(
+        multiply(required(c.p1_byte_edges, Premise::P1)?, input.nfa_states)?,
+        multiply(
+            required(c.p1_branch_edges, Premise::P1)?,
+            input.branch_frames,
+        )?,
+    )?;
+    let per_step = add(
+        add(
+            required(c.p1_lookup, Premise::P1)?,
+            multiply(required(c.p1_state, Premise::P1)?, input.nfa_states)?,
+        )?,
+        edges,
+    )?;
+
+    // Validate each history's bounds before multiplying by its population.
+    let resize_passes = input
+        .peak_bytes
+        .checked_div(required(c.g_capacity_increment, Premise::G)?)
+        .ok_or(EffectRefusal::Overflow)?;
+    let relocated_per_history = multiply(resize_passes, input.peak_bytes)?;
+    let rehash_per_history = multiply(
+        resize_passes,
+        multiply(input.map_buckets, input.map_buckets)?,
+    )?;
+    let hashed_per_history = multiply(
+        resize_passes,
+        add(
+            packet.binding.caps.hybrid_bytes,
+            multiply(required(c.g_length_prefix, Premise::G)?, input.map_buckets)?,
+        )?,
+    )?;
+    let constructed_per_history = add(
+        multiply(required(c.p2_construct, Premise::P2)?, input.fresh_bytes)?,
+        resize_passes,
+    )?;
+    let cleanup_per_history = add(
+        multiply(required(c.p2_drop, Premise::P2)?, input.peak_bytes)?,
+        resize_passes,
+    )?;
+    let probes = multiply(
+        multiply(required(c.probe_factor, Premise::ProbeFactor)?, steps)?,
+        input.map_buckets,
+    )?;
+    let hashed = multiply(
+        add(
+            multiply(required(c.g_key_hash, Premise::G)?, steps)?,
+            multiply(
+                multiply(required(c.g_key_comparison, Premise::G)?, steps)?,
+                input.map_buckets,
+            )?,
+        )?,
+        packet.binding.caps.hybrid_bytes,
+    )?;
+    Ok(ProgramEffects {
+        ledger: WorkLedger {
+            map_visits: Some(add(
+                probes,
+                multiply(rehash_per_history, input.cache_histories)?,
+            )?),
+            scanned_bytes: Some(add(
+                hashed,
+                multiply(hashed_per_history, input.cache_histories)?,
+            )?),
+            construction_visits: Some(multiply(constructed_per_history, input.cache_histories)?),
+            relocated_bytes: Some(multiply(relocated_per_history, input.cache_histories)?),
+            cleanup_visits: Some(multiply(cleanup_per_history, input.cache_histories)?),
+            search_transitions: Some(multiply(steps, per_step)?),
+            ..WorkLedger::default()
+        },
+        seed_entries: multiply(
+            required(c.seed_entries, Premise::SeedMultiplicity)?,
+            input.cache_histories,
+        )?,
+    })
+}
+
+fn scalar_effects(
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    input: ScalarInputs,
+) -> Result<WorkLedger, EffectRefusal> {
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    let c = &packet.constants;
+    let events = add(
+        add(
+            multiply(required(c.s1_raw, Premise::S1)?, input.raw_utf8_bytes)?,
+            multiply(required(c.s1_framing, Premise::S1)?, input.strings)?,
+        )?,
+        add(
+            multiply(required(c.s1_null_bool, Premise::S1)?, input.null_or_bool)?,
+            multiply(required(c.s2_number, Premise::S2)?, input.numbers)?,
+        )?,
+    )?;
+    Ok(WorkLedger {
+        source_visits: Some(events),
+        scanned_bytes: Some(events),
+        copied_bytes: Some(events),
+        ..WorkLedger::default()
+    })
+}
+
+fn uuid_effects(
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    length: u64,
+    calls: u64,
+) -> Result<WorkLedger, EffectRefusal> {
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    let c = &packet.constants;
+    let length_guards = multiply(required(c.u1_length_guard, Premise::U1)?, calls)?;
+    let parsed_calls = if length == required(c.u1_length, Premise::U1)? {
+        calls
+    } else {
+        0
+    };
+    Ok(WorkLedger {
+        scalar_comparisons: Some(length_guards),
+        source_visits: Some(multiply(
+            required(c.u1_cached_dispatch, Premise::U1)?,
+            parsed_calls,
+        )?),
+        scanned_bytes: Some(multiply(
+            required(c.u1_scanned, Premise::U1)?,
+            parsed_calls,
+        )?),
+        copied_bytes: Some(multiply(required(c.u1_copied, Premise::U1)?, parsed_calls)?),
+        construction_visits: Some(multiply(
+            required(c.u1_cold_initialization, Premise::U1)?,
+            parsed_calls,
+        )?),
+        ..WorkLedger::default()
+    })
+}
+
+// Conditional per-serialization DATA. The caller must retain the original
+// scalar-only source recipe, precheck, Counter protocol and dependency join.
+// This is neither a work charge nor a claim about unbounded generic Serialize.
+fn counter_serialization_upper(
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_>,
+    usize_bits: u32,
+) -> Result<u64, EffectRefusal> {
+    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    if !matches!(usize_bits, 32 | 64) {
+        return Err(EffectRefusal::Inputs);
+    }
+    let c = &packet.constants;
+    // The matched precheck precedes every string serializer. Tiny byte caps
+    // exclude that call, not scalar calls whose subsequent charge can refuse.
+    let string = match packet.binding.caps.bytes.checked_sub(2) {
+        Some(raw) => add(
+            multiply(required(c.s1_raw, Premise::S1)?, raw)?,
+            required(c.s1_framing, Premise::S1)?,
+        )?,
+        None => 0,
+    };
+    Ok(string
+        .max(required(c.s1_null_bool, Premise::S1)?)
+        .max(required(c.s2_number, Premise::S2)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema_validation::operations::premises::{
+        Premise,
+        tests::{binding, packet},
+        validate,
+    };
+
+    fn input() -> ProgramInputs {
+        ProgramInputs {
+            search_calls: 1,
+            searched_bytes: 3,
+            nfa_states: 2,
+            branch_frames: 1,
+            fresh_bytes: 9,
+            peak_bytes: 11,
+            map_buckets: 7,
+            cache_histories: 1,
+        }
+    }
+
+    #[test]
+    fn program_effects_keep_units_and_intermediate_owners_disjoint() {
+        let packet = packet();
+        let binding = binding();
+        assert_eq!(validate(&packet, &binding).as_ref().map(|_| ()), Ok(()));
+        let result = program_effects(&packet, &binding, input());
+        assert_eq!(result.as_ref().map(|_| ()), Ok(()));
+        let effect = result.unwrap();
+        assert_eq!(effect.ledger.search_transitions, Some(2_590));
+        assert_eq!(effect.ledger.map_visits, Some(609));
+        assert_eq!(effect.ledger.scanned_bytes, Some(5_964_392));
+        assert_eq!(effect.ledger.construction_visits, Some(29));
+        assert_eq!(effect.ledger.cleanup_visits, Some(33));
+        assert_eq!(effect.ledger.relocated_bytes, Some(121));
+        assert_eq!(effect.seed_entries, 2);
+        assert_eq!(effect.ledger.source_visits, None);
+        assert_eq!(effect.ledger.copied_bytes, None);
+        assert_eq!(
+            effect.ledger.components(),
+            [
+                None,
+                None,
+                None,
+                Some(609),
+                None,
+                None,
+                Some(5_964_392),
+                None,
+                None,
+                None,
+                Some(29),
+                Some(121),
+                Some(33),
+                Some(2_590),
+            ]
+        );
+    }
+
+    #[test]
+    fn search_steps_and_cache_histories_vary_independently() {
+        let packet = packet();
+        let binding = binding();
+        let base_result = program_effects(&packet, &binding, input());
+        assert_eq!(base_result.as_ref().map(|_| ()), Ok(()));
+        let base = base_result.unwrap();
+        let mut changed_searches = input();
+        changed_searches.search_calls = 2;
+        let searches = program_effects(&packet, &binding, changed_searches).unwrap();
+        assert_eq!(searches.ledger.search_transitions, Some(3_626));
+        assert_eq!(searches.ledger.map_visits, Some(637));
+        assert_eq!(searches.ledger.scanned_bytes, Some(8_061_544));
+        assert_eq!(searches.ledger.relocated_bytes, Some(121));
+        assert_eq!(searches.seed_entries, 2);
+        let mut changed_histories = input();
+        changed_histories.cache_histories = 3;
+        let histories = program_effects(&packet, &binding, changed_histories).unwrap();
+        assert_eq!(
+            histories.ledger.search_transitions,
+            base.ledger.search_transitions
+        );
+        assert_eq!(histories.ledger.map_visits, Some(1_687));
+        assert_eq!(histories.ledger.scanned_bytes, Some(7_407_416));
+        assert_eq!(histories.ledger.construction_visits, Some(87));
+        assert_eq!(histories.ledger.cleanup_visits, Some(99));
+        assert_eq!(histories.ledger.relocated_bytes, Some(363));
+        assert_eq!(histories.seed_entries, 6);
+        let mut changed_states = input();
+        changed_states.nfa_states = 3;
+        let states = program_effects(&packet, &binding, changed_states).unwrap();
+        assert_eq!(states.ledger.search_transitions, Some(3_880));
+        let mut changed_branches = input();
+        changed_branches.branch_frames = 4;
+        let branches = program_effects(&packet, &binding, changed_branches).unwrap();
+        assert_eq!(branches.ledger.search_transitions, Some(2_605));
+    }
+
+    #[test]
+    fn zero_work_still_requires_the_packet_and_per_history_bounds() {
+        let mut packet = packet();
+        let binding = binding();
+        let mut zero = input();
+        zero.search_calls = 0;
+        zero.searched_bytes = 0;
+        zero.cache_histories = 0;
+        let empty = program_effects(&packet, &binding, zero);
+        assert_eq!(empty.as_ref().map(|_| ()), Ok(()));
+        assert_eq!(empty.unwrap().seed_entries, 0);
+        assert_eq!(packet.constants.g_key_hash, Some(2));
+        packet.constants.g_key_hash = None;
+        assert_eq!(
+            program_effects(&packet, &binding, zero),
+            Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::G)))
+        );
+        let complete_packet = super::super::tests::packet();
+        zero.peak_bytes = u64::MAX;
+        assert_eq!(
+            program_effects(&complete_packet, &binding, zero),
+            Err(EffectRefusal::Overflow)
+        );
+    }
+
+    #[test]
+    fn invalid_program_populations_and_each_overflow_refuse() {
+        let packet = packet();
+        let binding = binding();
+        assert_eq!(
+            program_effects(&packet, &binding, input())
+                .as_ref()
+                .map(|_| ()),
+            Ok(())
+        );
+        for invalid in [
+            ProgramInputs {
+                nfa_states: 0,
+                ..input()
+            },
+            ProgramInputs {
+                map_buckets: 0,
+                ..input()
+            },
+            ProgramInputs {
+                fresh_bytes: 0,
+                ..input()
+            },
+            ProgramInputs {
+                fresh_bytes: 12,
+                ..input()
+            },
+            ProgramInputs {
+                cache_histories: 0,
+                ..input()
+            },
+            ProgramInputs {
+                searched_bytes: 0x0001_0001,
+                ..input()
+            },
+        ] {
+            assert_eq!(
+                program_effects(&packet, &binding, invalid),
+                Err(EffectRefusal::Inputs)
+            );
+        }
+        for overflow in [
+            ProgramInputs {
+                nfa_states: u64::MAX,
+                ..input()
+            },
+            ProgramInputs {
+                branch_frames: u64::MAX,
+                ..input()
+            },
+            ProgramInputs {
+                map_buckets: u64::MAX,
+                ..input()
+            },
+            ProgramInputs {
+                peak_bytes: u64::MAX,
+                ..input()
+            },
+            ProgramInputs {
+                cache_histories: u64::MAX,
+                ..input()
+            },
+            ProgramInputs {
+                search_calls: u64::MAX,
+                ..input()
+            },
+        ] {
+            assert_eq!(
+                program_effects(&packet, &binding, overflow),
+                Err(EffectRefusal::Overflow)
+            );
+        }
+    }
+
+    #[test]
+    fn scalar_effects_cover_only_reached_prechecked_operands() {
+        assert_counter_prefix_bounds();
+        let packet = packet();
+        let binding = binding();
+        let input = ScalarInputs {
+            raw_utf8_bytes: 5,
+            strings: 3,
+            null_or_bool: 2,
+            numbers: 4,
+        };
+        let scalar_result = scalar_effects(&packet, &binding, input);
+        assert_eq!(scalar_result.as_ref().map(|_| ()), Ok(()));
+        let result = scalar_result.unwrap();
+        assert_eq!(result.source_visits, Some(694));
+        assert_eq!(result.scanned_bytes, Some(694));
+        assert_eq!(result.copied_bytes, Some(694));
+        assert_eq!(result.map_visits, None);
+        assert_eq!(result.search_transitions, None);
+        assert_eq!(
+            result.components(),
+            [
+                Some(694),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(694),
+                Some(694),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ]
+        );
+        for changed in [
+            ScalarInputs {
+                raw_utf8_bytes: u64::MAX,
+                ..input
+            },
+            ScalarInputs {
+                strings: u64::MAX,
+                ..input
+            },
+            ScalarInputs {
+                null_or_bool: u64::MAX,
+                ..input
+            },
+            ScalarInputs {
+                numbers: u64::MAX,
+                ..input
+            },
+        ] {
+            assert_eq!(
+                scalar_effects(&packet, &binding, changed),
+                Err(EffectRefusal::Overflow)
+            );
+        }
+        let empty = ScalarInputs {
+            raw_utf8_bytes: 0,
+            strings: 0,
+            null_or_bool: 0,
+            numbers: 0,
+        };
+        assert_eq!(
+            scalar_effects(&packet, &binding, empty)
+                .as_ref()
+                .map(|_| ()),
+            Ok(())
+        );
+        assert_eq!(packet.constants.s1_raw, Some(7));
+        let mut missing = packet;
+        missing.constants.s1_raw = None;
+        assert_eq!(
+            scalar_effects(&missing, &binding, empty),
+            Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::S1)))
+        );
+    }
+
+    fn assert_counter_prefix_bounds() {
+        let packet = packet();
+        let binding = binding();
+        for bits in [32, 64] {
+            assert_eq!(
+                counter_serialization_upper(&packet, &binding, bits),
+                Ok(458_741)
+            );
+        }
+        for (bytes, expected) in [(0, 160), (1, 160), (2, 160), (31, 206)] {
+            let mut changed = packet.clone();
+            let mut changed_binding = binding.clone();
+            changed.binding.caps.bytes = bytes;
+            changed_binding.caps.bytes = bytes;
+            assert_eq!(
+                counter_serialization_upper(&changed, &changed_binding, 64),
+                Ok(expected)
+            );
+        }
+        assert_eq!(
+            counter_serialization_upper(&packet, &binding, 128),
+            Err(EffectRefusal::Inputs)
+        );
+        let mut missing = packet.clone();
+        missing.constants.s2_number = None;
+        assert_eq!(
+            counter_serialization_upper(&missing, &binding, 64),
+            Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::S2)))
+        );
+        let mut changed = packet.clone();
+        changed.binding.caps.bytes = u64::MAX;
+        let mut changed_binding = binding.clone();
+        changed_binding.caps.bytes = u64::MAX;
+        assert_eq!(
+            counter_serialization_upper(&changed, &changed_binding, 64),
+            Err(EffectRefusal::Overflow)
+        );
+    }
+
+    #[test]
+    fn uuid_length_guard_precedes_dispatch_and_parse_effects() {
+        let packet = packet();
+        let binding = binding();
+        let accepted_result = uuid_effects(&packet, &binding, 36, 3);
+        assert_eq!(accepted_result.as_ref().map(|_| ()), Ok(()));
+        let accepted = accepted_result.unwrap();
+        assert_eq!(accepted.scalar_comparisons, Some(3));
+        assert_eq!(accepted.scanned_bytes, Some(216));
+        assert_eq!(accepted.copied_bytes, Some(48));
+        assert_eq!(accepted.source_visits, Some(3));
+        assert_eq!(accepted.construction_visits, Some(3));
+        assert_eq!(
+            accepted.components(),
+            [
+                Some(3),
+                None,
+                None,
+                None,
+                None,
+                Some(3),
+                Some(216),
+                Some(48),
+                None,
+                None,
+                Some(3),
+                None,
+                None,
+                None,
+            ]
+        );
+        for length in [0, 35, 37, u64::MAX] {
+            let wrong = uuid_effects(&packet, &binding, length, 3).unwrap();
+            assert_eq!(wrong.scalar_comparisons, Some(3));
+            assert_eq!(wrong.scanned_bytes, Some(0));
+            assert_eq!(wrong.copied_bytes, Some(0));
+            assert_eq!(wrong.source_visits, Some(0));
+            assert_eq!(wrong.construction_visits, Some(0));
+            assert_eq!(
+                wrong.components(),
+                [
+                    Some(0),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(3),
+                    Some(0),
+                    Some(0),
+                    None,
+                    None,
+                    Some(0),
+                    None,
+                    None,
+                    None,
+                ]
+            );
+        }
+        assert_eq!(
+            uuid_effects(&packet, &binding, 36, u64::MAX),
+            Err(EffectRefusal::Overflow)
+        );
+        assert_eq!(
+            uuid_effects(&packet, &binding, 35, 0).as_ref().map(|_| ()),
+            Ok(())
+        );
+        assert_eq!(packet.constants.u1_scanned, Some(72));
+        let mut missing = packet;
+        missing.constants.u1_scanned = None;
+        assert_eq!(
+            uuid_effects(&missing, &binding, 35, 0),
+            Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::U1)))
+        );
+    }
+}

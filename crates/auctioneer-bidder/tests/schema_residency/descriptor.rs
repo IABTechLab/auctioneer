@@ -11,6 +11,7 @@ use crate::schema_program_heap::{
 use crate::schema_vendor;
 use auctioneer_bidder::catalog::CatalogOwner;
 use regex_automata::meta::Config;
+use regex_automata::nfa::thompson::NFA;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
@@ -61,9 +62,82 @@ pub(crate) struct ActualSourceDescriptor {
     graph: Value,
     selection: Value,
     runtime: runtime_sources::Witness,
+    compiler: schema_vendor::VerifiedSource,
     programs: Vec<Program>,
     groups: Vec<LinkedGroup>,
     validation: Vec<ValidationAssignment>,
+}
+
+/// A borrow of checked source identity, not a cost or qualification receipt.
+#[derive(Clone, Copy)]
+pub(crate) struct ValidationView<'a> {
+    descriptor: &'a ActualSourceDescriptor,
+}
+
+impl<'a> ValidationView<'a> {
+    /// Original verified compiler inputs; this borrow performs no new capture.
+    pub(crate) fn compiler(self) -> &'a schema_vendor::VerifiedSource {
+        &self.descriptor.compiler
+    }
+
+    /// Borrow checked program identity, pattern and retained NFAs in
+    /// forward/reverse order; no construction or target-layout evaluation.
+    pub(crate) fn programs(
+        self,
+    ) -> impl ExactSizeIterator<Item = (&'a str, &'a str, [&'a NFA; 2])> + 'a {
+        self.descriptor.programs.iter().map(|program| {
+            (
+                program.id.as_str(),
+                program.pattern.as_str(),
+                program.retained.nfas(),
+            )
+        })
+    }
+
+    /// Borrow configurations already checked by each program's constructor owner.
+    pub(crate) fn program_configurations(
+        self,
+    ) -> impl ExactSizeIterator<Item = (&'a str, &'a Config)> + 'a {
+        self.descriptor
+            .programs
+            .iter()
+            .map(|program| (program.id.as_str(), program.constructor.config()))
+    }
+
+    /// The separately authenticated runtime owner, not an emitted graph row.
+    pub(crate) fn runtime_hostname(self) -> (&'a str, &'a str) {
+        (
+            runtime_sources::HOSTNAME,
+            self.descriptor.runtime.hostname(),
+        )
+    }
+}
+
+impl ValidationView<'_> {
+    pub(crate) fn binding(&self) -> &Value {
+        &self.descriptor.binding
+    }
+
+    pub(crate) fn graph(&self) -> &Value {
+        &self.descriptor.graph
+    }
+
+    pub(crate) fn selection(&self) -> &Value {
+        &self.descriptor.selection
+    }
+
+    pub(crate) fn assignments(&self) -> &[ValidationAssignment] {
+        &self.descriptor.validation
+    }
+
+    pub(crate) fn check_handoff(self, rows: &[ValidationAssignment]) -> Result<(), Refusal> {
+        self.recheck()?;
+        self.descriptor.check_validation_handoff(rows)
+    }
+
+    pub(crate) fn recheck(self) -> Result<(), Refusal> {
+        self.descriptor.runtime.recheck()
+    }
 }
 
 /// Conditional premises, supplied by the target evidence owner, never defaults.
@@ -460,7 +534,8 @@ fn validation_assignments(
     Ok(rows)
 }
 
-fn exact_assignments(
+/// Data correspondence only; this cannot construct descriptor authority.
+pub(crate) fn exact_assignments(
     expected: &[ValidationAssignment],
     actual: &[ValidationAssignment],
 ) -> Result<(), Refusal> {
@@ -529,6 +604,7 @@ pub(crate) fn describe(
         .to_str()
         .ok_or(Refusal::RuntimeSource("syntax source UTF-8"))?;
     let compiler_source = compiler
+        .canonical_root()
         .to_str()
         .ok_or(Refusal::RuntimeSource("compiler source UTF-8"))?;
     let binding = json!({"identity":seed.identity_sha256,
@@ -538,6 +614,7 @@ pub(crate) fn describe(
         "runtime":runtime.report(),"regex_features":sources.features,
         "rust_release":sources.rust_release,"syntax_source":syntax_source,
         "schema_compiler":{"canonical_root":compiler_source,
+            "archive_sha256":compiler.archive_sha256(),"patches":compiler.patches(),
             "verified_by":"schema_vendor::verify",
             "verifier_source":"crates/auctioneer-bidder/tests/schema_vendor/mod.rs"},
         "syntax_rank_source":{"path":"src/rank.rs",
@@ -556,6 +633,7 @@ pub(crate) fn describe(
         graph,
         selection: manifest.get("selection").cloned().unwrap_or(Value::Null),
         runtime,
+        compiler,
         programs,
         groups,
         validation,
@@ -563,6 +641,12 @@ pub(crate) fn describe(
 }
 
 impl ActualSourceDescriptor {
+    pub(crate) fn validation_view(&self) -> Result<ValidationView<'_>, Refusal> {
+        let view = ValidationView { descriptor: self };
+        view.recheck()?;
+        Ok(view)
+    }
+
     /// Stable data projection for the existing pure consumer; not a receipt.
     pub(crate) fn projection(&self) -> Value {
         let programs = self

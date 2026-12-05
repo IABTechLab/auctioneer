@@ -15,7 +15,7 @@
 //! Complete non-quitting capacity/ID proofs exclude clears and fallback, not
 //! construction of the inactive cache, captures, one-pass scratch or prefilters.
 
-use crate::schema_cache_bounds::{BoundsError, forward_nfa, reverse_nfa};
+use crate::schema_cache_bounds::{BoundsError, NfaDimensions, forward_nfa, reverse_nfa};
 use crate::schema_heap_layout::HeapLayout;
 use crate::schema_hybrid_bounds::{HybridDirection, candidate_hybrid};
 use crate::schema_hybrid_capacity::ReportedCapacityProof;
@@ -91,7 +91,14 @@ impl CounterBound {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ProgramWorkDimensions {
+    pub nfa: NfaDimensions,
+    pub map_buckets: usize,
+}
+
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct HalfSearchCertificate {
+    pub work_dimensions: ProgramWorkDimensions,
     pub direction: HalfDirection,
     pub eager_bytes: usize,
     pub active_peak: usize,
@@ -145,12 +152,17 @@ impl HalfSearchCertificate {
             HalfDirection::CoreForward => (&forward, HybridDirection::Forward),
             HalfDirection::ReverseAnchored => (&reverse, HybridDirection::Reverse),
         };
-        let capacity = ReportedCapacityProof::from_non_quitting_dfa(active).map_err(|reason| {
+        let bound = ReportedCapacityProof::derive_non_quitting(active).map_err(|reason| {
             HalfSearchError::Meta(MetaHeapError::Capacity {
                 direction: active_direction,
                 reason,
             })
         })?;
+        let work_dimensions = ProgramWorkDimensions {
+            nfa: NfaDimensions::from_nfa(active.get_nfa())
+                .map_err(|reason| projection(ProjectionStage::Composition, reason))?,
+            map_buckets: bound.map_buckets,
+        };
         let (eager_bytes, active_peak, inactive_fresh_peak) = match direction {
             HalfDirection::CoreForward => {
                 // Its forward complete-graph heap is already a history-wide
@@ -170,13 +182,14 @@ impl HalfSearchCertificate {
             .and_then(|bytes| bytes.checked_add(inactive_fresh_peak))
             .ok_or_else(|| projection(ProjectionStage::Composition, BoundsError::Arithmetic))?;
         Ok(Self {
+            work_dimensions,
             direction,
             eager_bytes,
             active_peak,
             inactive_fresh_peak,
             peak,
             counters,
-            capacity,
+            capacity: bound.capacity,
         })
     }
 }
@@ -248,7 +261,7 @@ fn reverse_heap_parts(
         .map_err(|reason| projection(ProjectionStage::Layout, BoundsError::from(reason)))?;
     let eager = CoreEagerHeap::from_nfa(forward.get_nfa(), layout)
         .map_err(|reason| projection(ProjectionStage::Eager, reason))?;
-    let active = HybridHeap::from_complete_dfa(reverse)
+    let active = HybridHeap::from_complete_dfa(reverse, layout)
         .map_err(|reason| {
             HalfSearchError::Meta(MetaHeapError::Heap {
                 direction: HybridDirection::Reverse,
@@ -312,7 +325,9 @@ pub(crate) fn assert_source_components(
         HalfDirection::ReverseAnchored => (&reverse, &forward),
     };
     let capacity = ReportedCapacityProof::from_non_quitting_dfa(active).unwrap();
-    let active_heap = HybridHeap::from_complete_dfa(active).unwrap().unwrap();
+    let active_heap = HybridHeap::from_complete_dfa(active, layout)
+        .unwrap()
+        .unwrap();
     let cold_heap = HybridHeap::from_fresh_dfa(inactive, layout).unwrap();
     assert_eq!(certificate.capacity, capacity);
     assert_eq!(capacity.configured, 0x0001_0000);
@@ -487,6 +502,7 @@ mod tests {
 
     #[test]
     fn selected_half_search_counter_accepts_exact_finite_histories() {
+        assert_work_dimension_correspondence();
         for (bytes, calls) in [(0_usize, 1_usize), (255, 1), (0x0001_0000, 2)] {
             assert_eq!(
                 CounterBound::new(bytes, Some(calls), usize::MAX),
@@ -523,6 +539,40 @@ mod tests {
             HalfSearchCertificate::from_pattern("^a+$", 0x0001_0000, None),
             Err(HalfSearchError::MissingSearchBudget)
         );
+    }
+
+    fn assert_work_dimension_correspondence() {
+        use super::{
+            HalfDirection, HybridDirection, NfaDimensions, ReportedCapacityProof, candidate_hybrid,
+            forward_nfa, reverse_nfa,
+        };
+        for (pattern, direction) in [
+            ("^a+$", HalfDirection::CoreForward),
+            (r"\.[a-zA-Z]{2,3}$", HalfDirection::ReverseAnchored),
+        ] {
+            let certificate = HalfSearchCertificate::from_pattern(pattern, 17, Some(3)).unwrap();
+            assert_eq!(certificate.direction, direction);
+            let forward = forward_nfa(pattern).unwrap();
+            let reverse = reverse_nfa(pattern).unwrap();
+            let forward_shape = NfaDimensions::from_nfa(&forward).unwrap();
+            let reverse_shape = NfaDimensions::from_nfa(&reverse).unwrap();
+            assert_ne!(
+                forward_shape, reverse_shape,
+                "direction control must be asymmetric"
+            );
+            let (nfa, expected, hybrid_direction) = match direction {
+                HalfDirection::CoreForward => (forward, forward_shape, HybridDirection::Forward),
+                HalfDirection::ReverseAnchored => {
+                    (reverse, reverse_shape, HybridDirection::Reverse)
+                }
+            };
+            assert_eq!(certificate.work_dimensions.nfa, expected);
+            let active = candidate_hybrid(&nfa, hybrid_direction).unwrap();
+            let bound = ReportedCapacityProof::derive_non_quitting(&active).unwrap();
+            assert!(bound.map_buckets >= 8);
+            assert_eq!(certificate.work_dimensions.map_buckets, bound.map_buckets);
+            assert_eq!(certificate.capacity, bound.capacity);
+        }
     }
 
     #[test]

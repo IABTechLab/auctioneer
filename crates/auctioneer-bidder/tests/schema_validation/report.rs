@@ -1,0 +1,2599 @@
+//! Canonical CURRENT report, not a completeness or serving receipt.
+//!
+//! Only the sealed view and same-capture checked bodies supply source authority.
+//! Coverage candidates, caller-duty labels and rendered JSON remain DATA. Caller
+//! roots are separate from descriptor children; their duties are not discharged
+//! by listing them. Common derivations and matched target facts remain missing.
+//! No historical reader, component assembler, source loader or build is added.
+
+use super::{handoff, operations, public_names, storage, work};
+use crate::schema_build::application::CapturedSeed;
+use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
+use crate::schema_cache_bounds::NfaDimensions;
+use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
+use crate::schema_selected_half_search::{CounterBound, HalfDirection};
+use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
+
+type Bodies<'a> = handoff::CheckedBodies<
+    'a,
+    (
+        String,
+        String,
+        Result<operations::BodyOperations, operations::Refusal>,
+    ),
+>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ContextRole {
+    InputMeasurement,
+    ValidationCoordination,
+}
+
+// Report obligations, not additional work units or priced source events.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Duty {
+    Work,
+    RequestedStorage,
+    StructuralStack,
+    OrdinaryCleanup,
+    Attempts,
+    ExternalServices,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ContextDuty {
+    role: ContextRole,
+    source_owner: String,
+    duties: Vec<Duty>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CoverageData {
+    binding: Value,
+    children: Vec<ValidationAssignment>,
+    contexts: Vec<ContextDuty>,
+}
+
+// Private diagnostic output only. There is deliberately no Deserialize, cost
+// conversion, common-completion constructor or qualified receipt in this API.
+#[derive(Debug, Eq, PartialEq)]
+struct CurrentReport {
+    document: Value,
+}
+
+// Owned diagnostic DATA, consumed only after the existing closing checks.
+struct ReportInspection {
+    document: Value,
+    calls: work::SourceCallCensus,
+    caller: Result<work::CallerInspection, work::CallerRefusal>,
+    scalar: Result<work::ScalarContract, work::ScalarRefusal>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Refusal {
+    Binding,
+    ChildCoverage,
+    ProgramCoverage,
+    ContextCoverage,
+    ContextDuties(ContextRole),
+    RetiredCandidate,
+    NonCanonicalField,
+    IncompleteSource,
+    StorageLifecycle,
+    RegistryBinding,
+    SourceWindow,
+    FormatProfile,
+    ProgramProfile,
+    DependencyProfile(operations::premises::Refusal),
+}
+
+impl ContextRole {
+    fn name(self) -> &'static str {
+        match self {
+            Self::InputMeasurement => "input_measurement",
+            Self::ValidationCoordination => "validation_coordination",
+        }
+    }
+
+    fn source_owner(self) -> &'static str {
+        match self {
+            Self::InputMeasurement => "auctioneer_bidder::schema::measure_schema_input",
+            Self::ValidationCoordination => "auctioneer_bidder::schema::validate_native_parameters",
+        }
+    }
+
+    fn duties(self) -> &'static [Duty] {
+        match self {
+            Self::InputMeasurement => &[
+                Duty::Work,
+                Duty::RequestedStorage,
+                Duty::StructuralStack,
+                Duty::OrdinaryCleanup,
+                Duty::Attempts,
+            ],
+            Self::ValidationCoordination => &[
+                Duty::Work,
+                Duty::RequestedStorage,
+                Duty::StructuralStack,
+                Duty::OrdinaryCleanup,
+                Duty::Attempts,
+                Duty::ExternalServices,
+            ],
+        }
+    }
+}
+
+impl Duty {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Work => "work",
+            Self::RequestedStorage => "requested_storage",
+            Self::StructuralStack => "structural_stack",
+            Self::OrdinaryCleanup => "ordinary_cleanup",
+            Self::Attempts => "attempts",
+            Self::ExternalServices => "external_services",
+        }
+    }
+}
+
+fn required_contexts() -> Vec<ContextDuty> {
+    [
+        ContextRole::InputMeasurement,
+        ContextRole::ValidationCoordination,
+    ]
+    .into_iter()
+    .map(|role| ContextDuty {
+        role,
+        source_owner: role.source_owner().to_owned(),
+        duties: role.duties().to_vec(),
+    })
+    .collect()
+}
+
+fn check_contexts(contexts: &[ContextDuty]) -> Result<(), Refusal> {
+    let expected = required_contexts();
+    if contexts.len() != expected.len() {
+        return Err(Refusal::ContextCoverage);
+    }
+    for required in expected {
+        let mut matching = contexts.iter().filter(|row| row.role == required.role);
+        let actual = matching.next().ok_or(Refusal::ContextCoverage)?;
+        if matching.next().is_some() || actual.source_owner != required.source_owner {
+            return Err(Refusal::ContextCoverage);
+        }
+        if actual.duties.len() != required.duties.len()
+            || required
+                .duties
+                .iter()
+                .any(|duty| !actual.duties.contains(duty))
+        {
+            return Err(Refusal::ContextDuties(required.role));
+        }
+    }
+    Ok(())
+}
+
+fn context_document() -> Vec<Value> {
+    required_contexts()
+        .into_iter()
+        .map(|context| {
+            let duties: Vec<_> = context.duties.into_iter().map(Duty::name).collect();
+            json!({
+                "role":context.role.name(), "source_owner":context.source_owner,
+                "duties":duties, "source_proof":"not_established"
+            })
+        })
+        .collect()
+}
+
+// Program identities are projected from the descriptor's owned cache duties,
+// not reconstructed from a selected cohort or a component heap observation.
+fn coverage_document(view: ValidationView<'_>, census: &PublicNameCensus) -> Value {
+    let programs: BTreeSet<_> = view
+        .assignments()
+        .iter()
+        .filter(|row| row.role == "cache")
+        .map(|row| row.source_owner.as_str())
+        .collect();
+    let children: Vec<_> = view
+        .assignments()
+        .iter()
+        .map(|row| json!({"child":row.child, "source_owner":row.source_owner, "role":row.role}))
+        .collect();
+    let names: Vec<_> = census
+        .names
+        .iter()
+        .map(|name| {
+            let (disposition, owner) = match &name.disposition {
+                Disposition::SchemaOwner(owner) => ("schema_owner", Some(owner)),
+                Disposition::LocalSchemaFree => ("local_schema_free", None),
+            };
+            json!({"name":name.name, "disposition":disposition, "source_owner":owner})
+        })
+        .collect();
+    json!({"programs":programs, "children":children, "public_names":names, "contexts":context_document()})
+}
+
+fn incomplete_document(binding: &Value, coverage: &Value) -> Value {
+    json!({
+        "schema_version":1_u8, "kind":"schema_validation_resources", "binding":binding,
+        "status":"Incomplete", "coverage":coverage,
+        "premises":{
+            "input_caps":"caller_source_join_required", "fresh_serial_lifetime":"source_proof_required",
+            "allocation_success":"matched_allocator_and_artifact_fact_required"
+        },
+        "source_exclusions":[{"kind":"terminal_allocation_failure_diagnostics",
+            "conditional_on":"allocation_success", "ordinary_error_unwind_cleanup_excluded":false}],
+        "derivations":{
+            "storage":{"status":"Incomplete","reason":"storage_lifecycle_not_closed"},
+            "work":{"status":"Incomplete","reason":"ordinary_primitive_work_not_closed"},
+            "structural_stack":{"status":"Incomplete","reason":"primitive_stack_not_closed"},
+            "shape_correspondence":{"status":"Incomplete","reason":"source_affine_coefficients_not_closed"},
+            "attempted_work":{"status":"Incomplete","reason":"caller_attempt_closure_not_closed"}
+        },
+        "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
+            "clock_service_facts","entropy_service_facts","target_policy_and_funding_acceptance"],
+        "observations":{"status":"not_collected","scope":"non_qualifying","rows":[]},
+        "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established",
+        "target_status":"TargetIncomplete", "resource_qualification":false,
+        "physical_fit":false, "serving_permission":false
+    })
+}
+
+fn recheck(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    bodies: Option<&Bodies<'_>>,
+) -> Result<(), Refusal> {
+    // Run every closing check before selecting a refusal. Binding failures
+    // take precedence over provisional analysis, format or coverage results.
+    let seed_result = handoff::check_seed(seed, view);
+    let view_result = view.recheck();
+    let body_result = bodies.map(|checked| checked.recheck(view));
+    seed_result.map_err(|_error| Refusal::Binding)?;
+    view_result.map_err(|_error| Refusal::Binding)?;
+    if let Some(result) = body_result {
+        result.map_err(|_error| Refusal::Binding)?;
+    }
+    Ok(())
+}
+
+fn describe_validation(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    bodies: &Bodies<'_>,
+    census: &PublicNameCensus,
+    coverage: &CoverageData,
+) -> Result<CurrentReport, Refusal> {
+    recheck(seed, view, Some(bodies))?;
+    let result = (|| {
+        if coverage.binding != *view.binding() {
+            return Err(Refusal::Binding);
+        }
+        view.check_handoff(&coverage.children)
+            .map_err(|_error| Refusal::ChildCoverage)?;
+        check_contexts(&coverage.contexts)?;
+        public_names::check_public_dispositions(seed, view, census)
+            .map_err(|_error| Refusal::Binding)?;
+        let classified = bodies
+            .analyses()
+            .iter()
+            .map(|(owner, marker, analysis)| {
+                analysis
+                    .as_ref()
+                    .map(|body| (owner, marker, body))
+                    .map_err(|_error| Refusal::IncompleteSource)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (owner, marker, body) in classified {
+            let schedule = storage::owner_schedule_data(body.recipe(), view.graph(), owner, marker)
+                .map_err(|_error| Refusal::StorageLifecycle)?;
+            schedule
+                .generated_field_lifecycle(body.recipe())
+                .map(|_lifecycle| ())
+                .map_err(|_error| Refusal::StorageLifecycle)?;
+        }
+        let document = incomplete_document(view.binding(), &coverage_document(view, census));
+        check_current_report(&document)?;
+        Ok(CurrentReport { document })
+    })();
+    recheck(seed, view, Some(bodies))?;
+    result
+}
+
+/// Describe the current capture without issuing completeness or qualification.
+///
+/// The census must come from the existing independent discovery owner for this
+/// capture's lane. It is checked against the sealed graph, not accepted as proof.
+///
+/// # Errors
+/// Refuses mismatched source/body/name coverage or a failed closing check.
+pub(crate) fn current_report(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    census: &PublicNameCensus,
+    dependencies: &ResolvedRegexDependencies,
+) -> Result<Value, String> {
+    inspect_current_report(seed, view, census, dependencies).map(|inspection| inspection.document)
+}
+
+fn inspect_current_report(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    census: &PublicNameCensus,
+    dependencies: &ResolvedRegexDependencies,
+) -> Result<ReportInspection, String> {
+    let describe = || -> Result<ReportInspection, Refusal> {
+        recheck(seed, view, None)?;
+        let result = (|| {
+            let (registry, manifest) = check_dependency_context(seed, view, dependencies)?;
+            let (primitive, calls, caller, scalar) =
+                handoff::with_current_sources(seed, view, |inputs| {
+                    let (_, bytes, _) = inputs
+                        .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
+                        .ok_or(Refusal::FormatProfile)?;
+                    let primitive = operations::current_uuid_primitive(bytes)
+                        .map_err(|_error| Refusal::FormatProfile)?;
+                    let inspection = operations::premises::programs::inspect_current_programs(
+                        inputs, seed, view,
+                    )
+                    .map_err(|_error| Refusal::ProgramProfile)?;
+                    let programs = inspection
+                        .programs
+                        .map_err(|_error| Refusal::ProgramProfile)?;
+                    check_program_context(view, &programs)?;
+                    // Caller matching remains conditional DATA. Its outer and inner
+                    // refusals do not change the strict report's existing order.
+                    let caller = work::inspect_caller_sources(inputs, seed, view, 0);
+                    let scalar = work::derive_current_scalar_sources(
+                        inputs,
+                        &manifest,
+                        view,
+                        &registry,
+                        dependencies,
+                        0,
+                    );
+                    Ok((primitive, inspection.calls, caller, scalar))
+                })
+                .map_err(|failure| match failure {
+                    handoff::SourceError::Interpretation(error) => error,
+                    handoff::SourceError::Binding
+                    | handoff::SourceError::CompilerBinding
+                    | handoff::SourceError::SourceCoverage
+                    | handoff::SourceError::SourcePath(_)
+                    | handoff::SourceError::SourceRead(_)
+                    | handoff::SourceError::SourceChanged(_) => Refusal::SourceWindow,
+                })?;
+            let bodies = handoff::checked_bodies(seed, view, |body| {
+                Ok((
+                    body.owner.to_owned(),
+                    body.marker.to_owned(),
+                    operations::classify_source_body(body.syntax, slice::from_ref(&primitive), &[]),
+                ))
+            })
+            .map_err(|_error| Refusal::Binding)?;
+            let coverage = CoverageData {
+                binding: view.binding().clone(),
+                children: view.assignments().to_vec(),
+                contexts: required_contexts(),
+            };
+            let document = describe_validation(seed, view, &bodies, census, &coverage)?.document;
+            Ok(ReportInspection {
+                document,
+                calls,
+                caller,
+                scalar,
+            })
+        })();
+        recheck(seed, view, None)?;
+        result
+    };
+    describe().map_err(|error| format!("canonical validation report refused: {error:?}"))
+}
+
+// Consume the actual declared configuration and source-proved dimensions,
+// not defaults reconstructed by the certificate builder or fixture bindings.
+fn check_program_context(
+    view: ValidationView<'_>,
+    programs: &operations::premises::programs::CurrentPrograms<'_>,
+) -> Result<(), Refusal> {
+    let limits = programs.histories.input_limits;
+    if (limits.serialized_bytes, limits.nodes, limits.depth) != (0x0001_0000, 4_096, 32) {
+        return Err(Refusal::DependencyProfile(
+            operations::premises::Refusal::Cap,
+        ));
+    }
+    let retained = view
+        .programs()
+        .map(|(id, pattern, nfas)| (id, (pattern, nfas)))
+        .collect::<BTreeMap<_, _>>();
+    let expected = retained.keys().copied().collect::<BTreeSet<_>>();
+    let certificates = programs
+        .certificates
+        .iter()
+        .map(|row| row.identity)
+        .collect::<BTreeSet<_>>();
+    let configurations = programs
+        .configurations
+        .iter()
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>();
+    let histories = programs
+        .histories
+        .searches
+        .iter()
+        .map(|row| (row.identity.as_str(), row))
+        .collect::<BTreeMap<_, _>>();
+    let history_ids = histories.keys().copied().collect::<BTreeSet<_>>();
+    if expected.is_empty()
+        || certificates != expected
+        || configurations != expected
+        || history_ids != expected
+        || programs.certificates.len() != expected.len()
+        || programs.configurations.len() != expected.len()
+        || programs.histories.searches.len() != expected.len()
+    {
+        return Err(Refusal::ProgramProfile);
+    }
+    for row in &programs.certificates {
+        let &(pattern, [forward, reverse]) =
+            retained.get(row.identity).ok_or(Refusal::ProgramProfile)?;
+        let history = histories.get(row.identity).ok_or(Refusal::ProgramProfile)?;
+        let input_bytes =
+            usize::try_from(history.input_bytes).map_err(|_error| Refusal::ProgramProfile)?;
+        let calls = usize::try_from(history.calls).map_err(|_error| Refusal::ProgramProfile)?;
+        let counters = CounterBound::new(input_bytes, Some(calls), usize::MAX)
+            .map_err(|_error| Refusal::ProgramProfile)?;
+        let active = match row.certificate.direction {
+            HalfDirection::CoreForward => forward,
+            HalfDirection::ReverseAnchored => reverse,
+        };
+        let dimensions =
+            NfaDimensions::from_nfa(active).map_err(|_error| Refusal::ProgramProfile)?;
+        if row.pattern != pattern
+            || history.pattern != pattern
+            || row.certificate.counters != counters
+            || row.certificate.work_dimensions.nfa != dimensions
+        {
+            return Err(Refusal::ProgramProfile);
+        }
+    }
+    for (_, config) in &programs.configurations {
+        if config.get_nfa_size_limit() != Some(0x0001_0000)
+            || config.get_hybrid_cache_capacity() != 0x0001_0000
+            || config.get_pool_capacity() != 1
+        {
+            return Err(Refusal::DependencyProfile(
+                operations::premises::Refusal::Cap,
+            ));
+        }
+        if config.get_match_kind() != regex_automata::MatchKind::LeftmostFirst {
+            return Err(Refusal::DependencyProfile(
+                operations::premises::Refusal::SearchMode,
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Consume the original retained metadata; this neither resolves packages again
+// nor treats a passing dependency profile as completion of any derivation.
+fn check_dependency_context(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    dependencies: &ResolvedRegexDependencies,
+) -> Result<(RegistryProjection, Value), Refusal> {
+    let manifest: Value =
+        serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::RegistryBinding)?;
+    let registry = dependencies
+        .registry(&manifest)
+        .map_err(|_error| Refusal::RegistryBinding)?;
+    operations::premises::validate_dependencies(
+        &registry,
+        dependencies.engine_source(),
+        dependencies.engine_features(),
+    )
+    .map_err(Refusal::DependencyProfile)?;
+    let features = serde_json::to_value(dependencies.engine_features())
+        .map_err(|_error| Refusal::RegistryBinding)?;
+    let compiler = view.compiler();
+    let compiler_identity = json!({
+        "canonical_root":compiler.canonical_root(),
+        "archive_sha256":compiler.archive_sha256(),
+        "patches":compiler.patches(),
+        "verified_by":"schema_vendor::verify",
+        "verifier_source":"crates/auctioneer-bidder/tests/schema_vendor/mod.rs"
+    });
+    if view.binding().get("regex_features") != Some(&features)
+        || view.binding().get("schema_compiler") != Some(&compiler_identity)
+        || view.binding().get("syntax_source").and_then(Value::as_str)
+            != dependencies.syntax_root().to_str()
+    {
+        return Err(Refusal::RegistryBinding);
+    }
+    Ok((registry, manifest))
+}
+
+// An in-memory output-format check, never deserialization of source authority.
+pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
+    if document.get("native_cache_heap_candidate").is_some()
+        || document.get("kind").and_then(Value::as_str)
+            == Some("conditional_native_schema_cache_heap_candidate")
+    {
+        return Err(Refusal::RetiredCandidate);
+    }
+    exact_fields(
+        document,
+        &[
+            "schema_version",
+            "kind",
+            "binding",
+            "status",
+            "coverage",
+            "premises",
+            "source_exclusions",
+            "derivations",
+            "required_target_facts",
+            "observations",
+            "numeric_policy_adequacy",
+            "attempted_work_funding",
+            "target_status",
+            "resource_qualification",
+            "physical_fit",
+            "serving_permission",
+        ],
+        Refusal::NonCanonicalField,
+    )?;
+    let binding = document.get("binding").ok_or(Refusal::NonCanonicalField)?;
+    let coverage = document.get("coverage").ok_or(Refusal::NonCanonicalField)?;
+    if !binding.is_object() {
+        return Err(Refusal::NonCanonicalField);
+    }
+    check_report_policy(document)?;
+    let status = derivation_report_status(
+        document
+            .get("derivations")
+            .ok_or(Refusal::NonCanonicalField)?,
+    )?;
+    if document.get("status").and_then(Value::as_str) != Some(status) {
+        return Err(Refusal::NonCanonicalField);
+    }
+    exact_fields(
+        coverage,
+        &["programs", "children", "public_names", "contexts"],
+        Refusal::NonCanonicalField,
+    )?;
+    let program_owners = check_children(coverage.get("children").ok_or(Refusal::ChildCoverage)?)?;
+    let programs = coverage
+        .get("programs")
+        .and_then(Value::as_array)
+        .ok_or(Refusal::ProgramCoverage)?;
+    let mut identities = BTreeSet::new();
+    for program in programs {
+        let identity = program
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or(Refusal::ProgramCoverage)?;
+        if !identities.insert(identity) {
+            return Err(Refusal::ProgramCoverage);
+        }
+    }
+    if identities.is_empty() || identities != program_owners {
+        return Err(Refusal::ProgramCoverage);
+    }
+    check_public_names(
+        coverage
+            .get("public_names")
+            .ok_or(Refusal::NonCanonicalField)?,
+    )?;
+    check_context_document(coverage.get("contexts").ok_or(Refusal::ContextCoverage)?)
+}
+
+fn check_report_policy(document: &Value) -> Result<(), Refusal> {
+    for (field, expected) in [
+        ("schema_version", json!(1_u8)),
+        ("kind", json!("schema_validation_resources")),
+        (
+            "premises",
+            json!({
+                "input_caps":"caller_source_join_required",
+                "fresh_serial_lifetime":"source_proof_required",
+                "allocation_success":"matched_allocator_and_artifact_fact_required"
+            }),
+        ),
+        (
+            "source_exclusions",
+            json!([{
+                "kind":"terminal_allocation_failure_diagnostics",
+                "conditional_on":"allocation_success",
+                "ordinary_error_unwind_cleanup_excluded":false
+            }]),
+        ),
+        (
+            "required_target_facts",
+            json!([
+                "matched_artifact_layout_and_frames",
+                "allocator_allocation_success",
+                "clock_service_facts",
+                "entropy_service_facts",
+                "target_policy_and_funding_acceptance"
+            ]),
+        ),
+        (
+            "observations",
+            json!({"status":"not_collected", "scope":"non_qualifying", "rows":[]}),
+        ),
+        ("numeric_policy_adequacy", json!("not_evaluated")),
+        ("attempted_work_funding", json!("not_established")),
+        ("target_status", json!("TargetIncomplete")),
+        ("resource_qualification", json!(false)),
+        ("physical_fit", json!(false)),
+        ("serving_permission", json!(false)),
+    ] {
+        if document.get(field) != Some(&expected) {
+            return Err(Refusal::NonCanonicalField);
+        }
+    }
+    Ok(())
+}
+
+// Classifies report DATA only; this does not verify or construct a source proof.
+fn derivation_report_status(rows: &Value) -> Result<&'static str, Refusal> {
+    let owners = [
+        ("storage", "storage_lifecycle_not_closed"),
+        ("work", "ordinary_primitive_work_not_closed"),
+        ("structural_stack", "primitive_stack_not_closed"),
+        (
+            "shape_correspondence",
+            "source_affine_coefficients_not_closed",
+        ),
+        ("attempted_work", "caller_attempt_closure_not_closed"),
+    ];
+    let names = owners.map(|(name, _)| name);
+    exact_fields(rows, &names, Refusal::NonCanonicalField)?;
+    let mut all_complete = true;
+    for (name, reason) in owners {
+        let row = rows.get(name).ok_or(Refusal::NonCanonicalField)?;
+        match row.get("status").and_then(Value::as_str) {
+            Some("Complete") => exact_fields(row, &["status"], Refusal::NonCanonicalField)?,
+            Some("Incomplete") => {
+                exact_fields(row, &["status", "reason"], Refusal::NonCanonicalField)?;
+                if row.get("reason").and_then(Value::as_str) != Some(reason) {
+                    return Err(Refusal::NonCanonicalField);
+                }
+                all_complete = false;
+            }
+            _ => return Err(Refusal::NonCanonicalField),
+        }
+    }
+    Ok(if all_complete {
+        "CommonSourceComplete"
+    } else {
+        "Incomplete"
+    })
+}
+
+fn exact_fields(value: &Value, expected: &[&str], refusal: Refusal) -> Result<(), Refusal> {
+    let fields = value.as_object().ok_or(refusal)?;
+    if fields.len() != expected.len() || expected.iter().any(|field| !fields.contains_key(*field)) {
+        return Err(refusal);
+    }
+    Ok(())
+}
+
+fn text<'a>(value: &'a Value, field: &str, refusal: Refusal) -> Result<&'a str, Refusal> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .ok_or(refusal)
+}
+
+fn check_children(value: &Value) -> Result<BTreeSet<&str>, Refusal> {
+    let children = value
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+        .ok_or(Refusal::ChildCoverage)?;
+    let mut identities = BTreeSet::new();
+    let mut owners = BTreeMap::<&str, BTreeSet<&str>>::new();
+    for row in children {
+        exact_fields(
+            row,
+            &["child", "source_owner", "role"],
+            Refusal::ChildCoverage,
+        )?;
+        let child = text(row, "child", Refusal::ChildCoverage)?;
+        let owner = text(row, "source_owner", Refusal::ChildCoverage)?;
+        let role = text(row, "role", Refusal::ChildCoverage)?;
+        if !identities.insert(child) || !owners.entry(owner).or_default().insert(role) {
+            return Err(Refusal::ChildCoverage);
+        }
+    }
+    let program_roles = BTreeSet::from(["cache", "mutable-scratch", "search-fallback"]);
+    let declaration_roles = BTreeSet::from(["declaration-stack", "declaration-work"]);
+    let callback_roles = BTreeSet::from(["callback-stack", "callback-work"]);
+    let mut programs = BTreeSet::new();
+    for (owner, roles) in owners {
+        if roles == program_roles {
+            programs.insert(owner);
+            continue;
+        }
+        if roles != declaration_roles && roles != callback_roles {
+            return Err(Refusal::ChildCoverage);
+        }
+    }
+    Ok(programs)
+}
+
+fn check_public_names(value: &Value) -> Result<(), Refusal> {
+    let names = value
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+        .ok_or(Refusal::NonCanonicalField)?;
+    let mut seen = BTreeSet::new();
+    for row in names {
+        exact_fields(
+            row,
+            &["name", "disposition", "source_owner"],
+            Refusal::NonCanonicalField,
+        )?;
+        if !seen.insert(text(row, "name", Refusal::NonCanonicalField)?) {
+            return Err(Refusal::NonCanonicalField);
+        }
+        match text(row, "disposition", Refusal::NonCanonicalField)? {
+            "schema_owner" => {
+                text(row, "source_owner", Refusal::NonCanonicalField)?;
+            }
+            "local_schema_free" if row.get("source_owner").is_some_and(Value::is_null) => {}
+            _ => return Err(Refusal::NonCanonicalField),
+        }
+    }
+    Ok(())
+}
+
+fn check_context_document(value: &Value) -> Result<(), Refusal> {
+    let rows = value.as_array().ok_or(Refusal::ContextCoverage)?;
+    let mut contexts = Vec::new();
+    for row in rows {
+        exact_fields(
+            row,
+            &["role", "source_owner", "duties", "source_proof"],
+            Refusal::ContextCoverage,
+        )?;
+        let role = match text(row, "role", Refusal::ContextCoverage)? {
+            "input_measurement" => ContextRole::InputMeasurement,
+            "validation_coordination" => ContextRole::ValidationCoordination,
+            _ => return Err(Refusal::ContextCoverage),
+        };
+        if row.get("source_proof").and_then(Value::as_str) != Some("not_established") {
+            return Err(Refusal::NonCanonicalField);
+        }
+        let duty_values = row
+            .get("duties")
+            .and_then(Value::as_array)
+            .ok_or(Refusal::ContextDuties(role))?;
+        let duties = duty_values
+            .iter()
+            .map(|duty| {
+                role.duties()
+                    .iter()
+                    .copied()
+                    .find(|required| Some(required.name()) == duty.as_str())
+                    .ok_or(Refusal::ContextDuties(role))
+            })
+            .collect::<Result<_, _>>()?;
+        contexts.push(ContextDuty {
+            role,
+            source_owner: text(row, "source_owner", Refusal::ContextCoverage)?.to_owned(),
+            duties,
+        });
+    }
+    check_contexts(&contexts)
+}
+
+// Only a refusal is representable; this cannot grant an installed cost/route.
+fn qualification_refusal(_report: &CurrentReport) -> Refusal {
+    Refusal::IncompleteSource
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, ReportInspection,
+        ResolvedRegexDependencies, check_current_report, check_program_context,
+        describe_validation, inspect_current_report, qualification_refusal,
+    };
+    use crate::schema_build::application::CapturedSeed;
+    use crate::schema_residency::{
+        descriptor::ValidationView, read_regular, with_current_descriptor,
+    };
+    use crate::schema_selected_half_search::CounterBound;
+    use crate::schema_selection_source::{
+        Lane,
+        public_names::{self, Disposition, PublicNameCensus},
+    };
+    use crate::schema_validation::operations::premises::programs::CurrentPrograms;
+    use crate::schema_validation::{handoff, operations, public_names as dispositions};
+    use proc_macro2::{TokenStream, TokenTree};
+    use quote::ToTokens as _;
+    use serde_json::{Value, json};
+    use std::{
+        collections::BTreeSet,
+        fs, io, mem,
+        path::{Path, PathBuf},
+        str::from_utf8,
+    };
+    use syn::ext::IdentExt as _;
+    use syn::visit_mut::{self, VisitMut};
+
+    fn contexts() -> Vec<ContextDuty> {
+        vec![
+            ContextDuty {
+                role: ContextRole::InputMeasurement,
+                source_owner: "auctioneer_bidder::schema::measure_schema_input".to_owned(),
+                duties: vec![
+                    Duty::Work,
+                    Duty::RequestedStorage,
+                    Duty::StructuralStack,
+                    Duty::OrdinaryCleanup,
+                    Duty::Attempts,
+                ],
+            },
+            ContextDuty {
+                role: ContextRole::ValidationCoordination,
+                source_owner: "auctioneer_bidder::schema::validate_native_parameters".to_owned(),
+                duties: vec![
+                    Duty::Work,
+                    Duty::RequestedStorage,
+                    Duty::StructuralStack,
+                    Duty::OrdinaryCleanup,
+                    Duty::Attempts,
+                    Duty::ExternalServices,
+                ],
+            },
+        ]
+    }
+
+    fn programs(view: ValidationView<'_>) -> BTreeSet<String> {
+        let mut result = BTreeSet::from(["schema::staging::formats::HOSTNAME_PATTERN".to_owned()]);
+        for declaration in view.graph()["declarations"].as_array().unwrap() {
+            for program in declaration["programs"].as_array().unwrap() {
+                assert!(result.insert(program["identity"].as_str().unwrap().to_owned()));
+            }
+        }
+        result
+    }
+
+    fn assert_child_inventory(view: ValidationView<'_>, coverage: &CoverageData) {
+        assert_eq!(coverage.binding, *view.binding());
+        assert_eq!(coverage.children.as_slice(), view.assignments());
+        assert_eq!(view.check_handoff(&coverage.children), Ok(()));
+        assert!(!coverage.children.is_empty());
+        let roles = |owner: &str| {
+            coverage
+                .children
+                .iter()
+                .filter(|row| row.source_owner == owner)
+                .map(|row| row.role.as_str())
+                .collect::<BTreeSet<_>>()
+        };
+        let program_ids = programs(view);
+        assert!(!program_ids.is_empty());
+        for owner in &program_ids {
+            assert_eq!(
+                roles(owner),
+                BTreeSet::from(["cache", "mutable-scratch", "search-fallback"])
+            );
+        }
+        let declarations = view.graph()["declarations"].as_array().unwrap();
+        assert!(!declarations.is_empty());
+        let mut callbacks = BTreeSet::new();
+        for declaration in declarations {
+            let owner = format!(
+                "{}::{}",
+                declaration["owner"].as_str().unwrap(),
+                declaration["marker"].as_str().unwrap()
+            );
+            assert_eq!(
+                roles(&owner),
+                BTreeSet::from(["declaration-stack", "declaration-work"])
+            );
+            for callback in declaration["callbacks"].as_array().unwrap() {
+                callbacks.insert(callback.as_str().unwrap());
+            }
+        }
+        assert!(
+            declarations
+                .iter()
+                .any(|row| row["programs"].as_array().unwrap().is_empty())
+        );
+        for callback in &callbacks {
+            assert_eq!(
+                roles(&format!("schema::staging::formats::{callback}")),
+                BTreeSet::from(["callback-stack", "callback-work"])
+            );
+        }
+        assert_eq!(
+            coverage.children.len(),
+            program_ids
+                .len()
+                .checked_mul(3)
+                .unwrap()
+                .checked_add(declarations.len().checked_mul(2).unwrap())
+                .unwrap()
+                .checked_add(callbacks.len().checked_mul(2).unwrap())
+                .unwrap()
+        );
+    }
+
+    fn with_case<T>(
+        inspect: impl FnOnce(
+            &CapturedSeed,
+            ValidationView<'_>,
+            &Bodies<'_>,
+            &PublicNameCensus,
+            &CoverageData,
+            &ResolvedRegexDependencies,
+        ) -> T,
+    ) -> T {
+        with_current_descriptor(|seed, descriptor, dependencies| {
+            let view = descriptor.validation_view().unwrap();
+            handoff::check_seed(seed, view).expect("accepted current capture before report setup");
+            let bodies = handoff::checked_bodies(seed, view, |body| {
+                Ok((
+                    body.owner.to_owned(),
+                    body.marker.to_owned(),
+                    operations::classify_source_body(body.syntax, &[], &[]),
+                ))
+            })
+            .expect("existing checked body owner, not another parser/build");
+            assert_eq!(bodies.recheck(view), Ok(()));
+            assert_eq!(
+                bodies.analyses().len(),
+                view.graph()["declarations"].as_array().unwrap().len()
+            );
+            assert!(bodies.analyses().iter().all(|(_, _, body)| body.is_ok()));
+            let lane = if cfg!(feature = "insecure-bidders") {
+                Lane::Development
+            } else {
+                Lane::Secure
+            };
+            let census = public_names::discover(Path::new(env!("CARGO_MANIFEST_DIR")), lane)?;
+            assert!(!census.names.is_empty());
+            assert_eq!(
+                dispositions::check_public_dispositions(seed, view, &census),
+                Ok(())
+            );
+            let coverage = CoverageData {
+                binding: view.binding().clone(),
+                children: view.assignments().to_vec(),
+                contexts: contexts(),
+            };
+            assert_child_inventory(view, &coverage);
+            let result = inspect(seed, view, &bodies, &census, &coverage, dependencies);
+            assert_eq!(bodies.recheck(view), Ok(()));
+            Ok(result)
+        })
+        .unwrap()
+    }
+
+    fn expected_coverage(view: ValidationView<'_>, census: &PublicNameCensus) -> Value {
+        let children: Vec<_> = view
+            .assignments()
+            .iter()
+            .map(|row| {
+                json!({
+                    "child": row.child, "source_owner": row.source_owner, "role": row.role
+                })
+            })
+            .collect();
+        let names: Vec<_> = census
+            .names
+            .iter()
+            .map(|name| {
+                let (disposition, owner) = match &name.disposition {
+                    Disposition::SchemaOwner(owner) => ("schema_owner", Some(owner)),
+                    Disposition::LocalSchemaFree => ("local_schema_free", None),
+                };
+                json!({"name":name.name, "disposition":disposition, "source_owner":owner})
+            })
+            .collect();
+        json!({
+            "programs": programs(view), "children": children, "public_names": names,
+            "contexts": [
+                {"role":"input_measurement", "source_owner":"auctioneer_bidder::schema::measure_schema_input",
+                 "duties":["work","requested_storage","structural_stack","ordinary_cleanup","attempts"],
+                 "source_proof":"not_established"},
+                {"role":"validation_coordination", "source_owner":"auctioneer_bidder::schema::validate_native_parameters",
+                 "duties":["work","requested_storage","structural_stack","ordinary_cleanup","attempts","external_services"],
+                 "source_proof":"not_established"}
+            ]
+        })
+    }
+
+    // Expected output DATA only. This never constructs CurrentReport or a view.
+    fn expected_document(view: ValidationView<'_>, census: &PublicNameCensus) -> Value {
+        json!({
+            "schema_version":1_u8, "kind":"schema_validation_resources", "binding":view.binding(),
+            "status":"Incomplete", "coverage":expected_coverage(view, census),
+            "premises":{
+                "input_caps":"caller_source_join_required", "fresh_serial_lifetime":"source_proof_required",
+                "allocation_success":"matched_allocator_and_artifact_fact_required"
+            },
+            "source_exclusions":[{"kind":"terminal_allocation_failure_diagnostics",
+                "conditional_on":"allocation_success", "ordinary_error_unwind_cleanup_excluded":false}],
+            "derivations":{
+                "storage":{"status":"Incomplete","reason":"storage_lifecycle_not_closed"},
+                "work":{"status":"Incomplete","reason":"ordinary_primitive_work_not_closed"},
+                "structural_stack":{"status":"Incomplete","reason":"primitive_stack_not_closed"},
+                "shape_correspondence":{"status":"Incomplete","reason":"source_affine_coefficients_not_closed"},
+                "attempted_work":{"status":"Incomplete","reason":"caller_attempt_closure_not_closed"}
+            },
+            "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
+                "clock_service_facts","entropy_service_facts","target_policy_and_funding_acceptance"],
+            "observations":{"status":"not_collected","scope":"non_qualifying","rows":[]},
+            "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established",
+            "target_status":"TargetIncomplete", "resource_qualification":false,
+            "physical_fit":false, "serving_permission":false
+        })
+    }
+
+    fn assert_children_refuse(
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+        bodies: &Bodies<'_>,
+        census: &PublicNameCensus,
+        coverage: &CoverageData,
+    ) {
+        let original = coverage.children.first().unwrap();
+        let mut missing = coverage.clone();
+        assert_eq!(missing.children.remove(0), *original);
+        let mut duplicate = coverage.clone();
+        duplicate.children.push(original.clone());
+        let mut misowned = coverage.clone();
+        misowned.children.first_mut().unwrap().source_owner = "fake_misowned_child".to_owned();
+        let mut wrong_role = coverage.clone();
+        wrong_role.children.first_mut().unwrap().role = "fake_unrecognized_role".to_owned();
+        for changed in [&missing, &duplicate, &misowned, &wrong_role] {
+            assert_ne!(changed.children, coverage.children);
+            assert_eq!(
+                describe_validation(seed, view, bodies, census, changed),
+                Err(Refusal::ChildCoverage)
+            );
+        }
+        let mut stale = coverage.clone();
+        stale.binding["identity"] = json!("fake_stale_report_binding");
+        assert_ne!(stale.binding, *view.binding());
+        assert_eq!(
+            describe_validation(seed, view, bodies, census, &stale),
+            Err(Refusal::Binding)
+        );
+    }
+
+    fn assert_contexts_refuse(
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+        bodies: &Bodies<'_>,
+        census: &PublicNameCensus,
+        coverage: &CoverageData,
+    ) {
+        assert_eq!(coverage.contexts.len(), 2);
+        for (index, original) in coverage.contexts.iter().enumerate() {
+            assert!(!original.source_owner.is_empty());
+            assert!(!original.duties.is_empty());
+            let mut missing = coverage.clone();
+            assert_eq!(missing.contexts.remove(index), *original);
+            let mut duplicate = coverage.clone();
+            duplicate.contexts.push(original.clone());
+            let mut misowned = coverage.clone();
+            misowned.contexts[index].source_owner = "fake_misowned_context".to_owned();
+            for changed in [&missing, &duplicate, &misowned] {
+                assert_ne!(changed.contexts, coverage.contexts);
+                assert_eq!(
+                    describe_validation(seed, view, bodies, census, changed),
+                    Err(Refusal::ContextCoverage)
+                );
+            }
+            for (duty_index, duty) in original.duties.iter().enumerate() {
+                let mut absent = coverage.clone();
+                assert_eq!(absent.contexts[index].duties.remove(duty_index), *duty);
+                let mut repeated = coverage.clone();
+                repeated.contexts[index].duties.push(*duty);
+                for changed in [&absent, &repeated] {
+                    assert_eq!(
+                        describe_validation(seed, view, bodies, census, changed),
+                        Err(Refusal::ContextDuties(original.role))
+                    );
+                }
+            }
+        }
+    }
+
+    fn current_certificate_counter_controls(
+        view: ValidationView<'_>,
+        programs: &mut CurrentPrograms<'_>,
+    ) -> Vec<Result<(), Refusal>> {
+        type CounterSlot = fn(&mut CounterBound) -> &mut usize;
+        let slots: [CounterSlot; 3] = [
+            |row| &mut row.calls,
+            |row| &mut row.searched_bytes,
+            |row| &mut row.endpoint,
+        ];
+        assert!(programs.certificates.len() > 1);
+        let mut outcomes = Vec::new();
+        for slot in slots {
+            let counters = &mut programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .counters;
+            let value = slot(counters);
+            let before = *value;
+            *value = before.checked_add(1).unwrap();
+            assert_ne!(*value, before);
+            outcomes.push(check_program_context(view, programs));
+            let restored_counters = &mut programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .counters;
+            *slot(restored_counters) = before;
+            assert_eq!(check_program_context(view, programs), Ok(()));
+            for index in 1..programs.certificates.len() {
+                let certificate = &mut programs.certificates[index];
+                let other_value = slot(&mut certificate.certificate.counters);
+                let other_before = *other_value;
+                *other_value = other_before.checked_add(1).unwrap();
+                assert_ne!(*other_value, other_before);
+                let result = check_program_context(view, programs);
+                let restored = &mut programs.certificates[index];
+                *slot(&mut restored.certificate.counters) = other_before;
+                assert_eq!(check_program_context(view, programs), Ok(()));
+                assert_eq!(result, Err(Refusal::ProgramProfile), "program {index}");
+            }
+        }
+        outcomes
+    }
+
+    fn current_history_controls(
+        view: ValidationView<'_>,
+        programs: &mut CurrentPrograms<'_>,
+    ) -> Vec<(&'static str, Result<(), Refusal>)> {
+        let original = programs.histories.searches.clone();
+        assert!(!original.is_empty());
+        let mut outcomes = Vec::new();
+        for mutation in [
+            "missing",
+            "duplicate",
+            "extra",
+            "pattern",
+            "bytes",
+            "calls",
+            "overflow",
+        ] {
+            let histories = &mut programs.histories.searches;
+            match mutation {
+                "missing" => {
+                    assert!(histories.pop().is_some());
+                }
+                "duplicate" => histories.push(histories.first().unwrap().clone()),
+                "extra" => {
+                    let mut extra = histories.first().unwrap().clone();
+                    extra.identity.push_str("::fake_unbound_program");
+                    histories.push(extra);
+                }
+                "pattern" => histories
+                    .first_mut()
+                    .unwrap()
+                    .pattern
+                    .push_str("fake_drift"),
+                "bytes" => {
+                    let row = histories.first_mut().unwrap();
+                    row.input_bytes = row.input_bytes.checked_add(1).unwrap();
+                }
+                "calls" => {
+                    let row = histories.first_mut().unwrap();
+                    row.calls = row.calls.checked_add(1).unwrap();
+                }
+                _ => histories.first_mut().unwrap().input_bytes = u64::MAX,
+            }
+            assert_ne!(*histories, original);
+            outcomes.push((mutation, check_program_context(view, programs)));
+            programs.histories.searches = original.clone();
+            assert_eq!(check_program_context(view, programs), Ok(()));
+        }
+        outcomes
+    }
+
+    fn assert_current_counter_history_binding(
+        view: ValidationView<'_>,
+        programs: &mut CurrentPrograms<'_>,
+    ) {
+        let counters = current_certificate_counter_controls(view, programs);
+        let histories = current_history_controls(view, programs);
+        assert_eq!(
+            (counters, histories),
+            (
+                vec![Err(Refusal::ProgramProfile); 3],
+                vec![
+                    ("missing", Err(Refusal::ProgramProfile)),
+                    ("duplicate", Err(Refusal::ProgramProfile)),
+                    ("extra", Err(Refusal::ProgramProfile)),
+                    ("pattern", Err(Refusal::ProgramProfile)),
+                    ("bytes", Err(Refusal::ProgramProfile)),
+                    ("calls", Err(Refusal::ProgramProfile)),
+                    ("overflow", Err(Refusal::ProgramProfile)),
+                ]
+            ),
+            "actual certificates and histories must have exact membership, patterns and counters"
+        );
+    }
+
+    fn assert_current_program_correspondence(seed: &CapturedSeed, view: ValidationView<'_>) {
+        use crate::schema_cache_bounds::NfaDimensions;
+        type DimensionSlot = fn(&mut NfaDimensions) -> &mut usize;
+
+        let mut programs = handoff::with_current_sources(seed, view, |inputs| {
+            operations::premises::programs::current_programs(inputs, seed, view)
+        })
+        .unwrap();
+        assert_eq!(check_program_context(view, &programs), Ok(()));
+        assert_current_counter_history_binding(view, &mut programs);
+        let original = programs
+            .certificates
+            .first()
+            .unwrap()
+            .certificate
+            .work_dimensions
+            .nfa;
+        let donor = view
+            .programs()
+            .flat_map(|(_, _, nfas)| nfas)
+            .map(|nfa| NfaDimensions::from_nfa(nfa).unwrap())
+            .find(|dimensions| *dimensions != original)
+            .expect("actual retained programs have distinct NFA dimensions");
+        assert_ne!(donor, original);
+        programs
+            .certificates
+            .first_mut()
+            .unwrap()
+            .certificate
+            .work_dimensions
+            .nfa = donor;
+        let donated = check_program_context(view, &programs);
+        programs
+            .certificates
+            .first_mut()
+            .unwrap()
+            .certificate
+            .work_dimensions
+            .nfa = original;
+
+        let slots: [DimensionSlot; 5] = [
+            |row| &mut row.states,
+            |row| &mut row.patterns,
+            |row| &mut row.slots,
+            |row| &mut row.branch_frames,
+            |row| &mut row.capture_states,
+        ];
+        let mut altered = Vec::new();
+        for slot in slots {
+            let mut changed = original;
+            let value = slot(&mut changed);
+            *value = value.checked_add(1).unwrap();
+            assert_ne!(changed, original);
+            programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .work_dimensions
+                .nfa = changed;
+            altered.push(check_program_context(view, &programs));
+            programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .work_dimensions
+                .nfa = original;
+        }
+        let original_pattern = programs.certificates.first().unwrap().pattern;
+        let donor_pattern = view
+            .programs()
+            .map(|(_, pattern, _)| pattern)
+            .find(|pattern| *pattern != original_pattern)
+            .expect("distinct actual program patterns");
+        assert_ne!(donor_pattern, original_pattern);
+        programs.certificates.first_mut().unwrap().pattern = donor_pattern;
+        let substituted_pattern = check_program_context(view, &programs);
+        programs.certificates.first_mut().unwrap().pattern = original_pattern;
+        assert_eq!(check_program_context(view, &programs), Ok(()));
+        assert_eq!(view.recheck(), Ok(()));
+        assert_eq!(donated, Err(Refusal::ProgramProfile));
+        assert_eq!(altered, vec![Err(Refusal::ProgramProfile); 5]);
+        assert_eq!(substituted_pattern, Err(Refusal::ProgramProfile));
+    }
+
+    fn assert_report_call_inventory(inspection: &ReportInspection, view: ValidationView<'_>) {
+        let expected = view.graph()["declarations"].as_array().unwrap();
+        assert!(!expected.is_empty());
+        assert_eq!(
+            inspection.calls.declarations.len(),
+            expected.len(),
+            "report must retain every original declaration through its closing window"
+        );
+        let expected_identities = expected
+            .iter()
+            .map(|row| {
+                (
+                    row["owner"].as_str().unwrap(),
+                    row["marker"].as_str().unwrap(),
+                    row["expansion_sha256"].as_str().unwrap(),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            inspection
+                .calls
+                .declarations
+                .iter()
+                .map(|row| (
+                    row.owner.as_str(),
+                    row.marker.as_str(),
+                    row.expansion_sha256.as_str(),
+                ))
+                .collect::<BTreeSet<_>>(),
+            expected_identities
+        );
+        for declaration in &inspection.calls.declarations {
+            let functions = declaration.functions.as_ref().unwrap();
+            assert!(!functions.is_empty());
+            for (function, calls) in functions {
+                for (ordinal, call) in calls.iter().enumerate() {
+                    assert_eq!(call.function, *function);
+                    assert_eq!(call.ordinal, ordinal);
+                }
+            }
+        }
+        assert_eq!(inspection.calls.coordinator.len(), 22);
+        assert_eq!(inspection.calls.formats["formats::uuid"].len(), 7);
+        assert!(
+            inspection
+                .calls
+                .formats
+                .contains_key("formats::HOSTNAME_PATTERN::<initializer>")
+        );
+        assert!(
+            inspection
+                .calls
+                .forwarding
+                .contains_key("Native::initialize_native_schemas_with_cell")
+        );
+        assert_eq!(
+            inspection.calls.dispatch["initialize_native"]
+                .iter()
+                .filter(|call| call.callee.ends_with("initialize_regexes"))
+                .count(),
+            expected.len()
+        );
+        let caller = inspection.caller.as_ref().unwrap();
+        assert_eq!(caller.functions.len(), 26);
+        assert!(
+            caller.functions["Context(ExchangeRun)::run_auction"]
+                .iter()
+                .any(|call| call.callee == "entry")
+        );
+    }
+
+    fn original_call_document(inspection: &ReportInspection) -> Value {
+        let caller = inspection.caller.as_ref().unwrap();
+        let declarations = inspection
+            .calls
+            .declarations
+            .iter()
+            .map(|row| {
+                json!({
+                    "owner":row.owner, "marker":row.marker, "expansion_sha256":row.expansion_sha256,
+                    "functions":row.functions.as_ref().unwrap(),
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({
+            "scope":"original-source-data-not-reachability-or-cost",
+            "generated_function_bodies":declarations,
+            "coordinator":inspection.calls.coordinator,
+            "formats_declaration_scope":inspection.calls.formats,
+            "native_initialization_forwarding":inspection.calls.forwarding,
+            "captured_dispatch":inspection.calls.dispatch,
+            "caller":caller.functions,
+            "caller_contract_refusal":caller.contract.as_ref().err().map(|error| format!("{error:?}")),
+        })
+    }
+
+    #[test]
+    fn current_source_covers_every_discovered_owner() {
+        let (report, diagnostics, scalar) =
+            with_case(|seed, view, bodies, census, coverage, dependencies| {
+                assert_current_program_correspondence(seed, view);
+                assert_eq!(
+                    describe_validation(seed, view, bodies, census, coverage)
+                        .map(|report| report.document),
+                    Ok(expected_document(view, census))
+                );
+                assert_children_refuse(seed, view, bodies, census, coverage);
+                assert_contexts_refuse(seed, view, bodies, census, coverage);
+                let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                assert_report_call_inventory(&inspection, view);
+                let diagnostics = original_call_document(&inspection);
+                let report = inspection.document;
+                assert_eq!(report["binding"], *view.binding());
+                assert_eq!(check_current_report(&report), Ok(()));
+                (report, diagnostics, inspection.scalar)
+            });
+        // Outer capture closing checks precede diagnostic publication too.
+        // The inventory is not delivery or a substitute for any derivation.
+        assert_eq!(
+            scalar.map(|profile| (
+                profile.raw_utf8_with_quotes_upper(),
+                profile.writes_per_nonempty_request_upper(),
+                profile.writes_per_empty_request_upper(),
+                profile.interrupted_retries_upper(),
+            )),
+            Ok((0, 1, 0, 0)),
+            "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
+        );
+        assert_eq!(
+            report["status"], "CommonSourceComplete",
+            "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"
+        );
+        for derivation in [
+            "storage",
+            "work",
+            "structural_stack",
+            "shape_correspondence",
+            "attempted_work",
+        ] {
+            assert_eq!(
+                report["derivations"][derivation]["status"], "Complete",
+                "missing common derivation: {derivation}"
+            );
+        }
+        assert_eq!(report["numeric_policy_adequacy"], "not_evaluated");
+        assert_eq!(report["attempted_work_funding"], "not_established");
+        assert_eq!(report["target_status"], "TargetIncomplete");
+        for flag in [
+            "resource_qualification",
+            "physical_fit",
+            "serving_permission",
+        ] {
+            assert_eq!(report[flag], false, "common proof cannot grant {flag}");
+        }
+    }
+
+    fn assert_fieldset(current: &Value) {
+        let fields: BTreeSet<_> = current
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            fields,
+            BTreeSet::from([
+                "schema_version",
+                "kind",
+                "binding",
+                "status",
+                "coverage",
+                "premises",
+                "source_exclusions",
+                "derivations",
+                "required_target_facts",
+                "observations",
+                "numeric_policy_adequacy",
+                "attempted_work_funding",
+                "target_status",
+                "resource_qualification",
+                "physical_fit",
+                "serving_permission"
+            ])
+        );
+        assert_eq!(fields.len(), 16);
+    }
+
+    fn assert_report_mutants(current: &Value) {
+        for field in current.as_object().unwrap().keys() {
+            let mut missing = current.clone();
+            assert!(missing.as_object_mut().unwrap().remove(field).is_some());
+            assert_eq!(
+                check_current_report(&missing),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        for (field, value) in [
+            ("schema_version", json!(0_u8)),
+            ("kind", json!("conditional_source_shape")),
+            ("status", json!("CommonSourceComplete")),
+            ("target_status", json!("TargetBound")),
+            ("resource_qualification", json!(true)),
+            ("physical_fit", json!(true)),
+            ("serving_permission", json!(true)),
+            ("numeric_policy_adequacy", json!("qualified")),
+            ("attempted_work_funding", json!("funded")),
+            ("heuristic_fallback", json!({"work_units":1_024_u64})),
+        ] {
+            let mut changed = current.clone();
+            assert_ne!(changed.get(field), Some(&value));
+            changed[field] = value;
+            assert_eq!(
+                check_current_report(&changed),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        let old = json!({"schema_version":1_u8, "kind":"conditional_native_schema_cache_heap_candidate",
+            "native_cache_heap_candidate":{"requested_bytes":7_u64}});
+        assert_eq!(check_current_report(&old), Err(Refusal::RetiredCandidate));
+        for (field, value) in [
+            (
+                "native_cache_heap_candidate",
+                json!({"requested_bytes":7_u64}),
+            ),
+            (
+                "kind",
+                json!("conditional_native_schema_cache_heap_candidate"),
+            ),
+        ] {
+            let mut hybrid = current.clone();
+            assert_ne!(hybrid.get(field), Some(&value));
+            hybrid[field] = value;
+            assert_eq!(
+                check_current_report(&hybrid),
+                Err(Refusal::RetiredCandidate)
+            );
+        }
+        let mut missing_role = current.clone();
+        let contexts = missing_role["coverage"]["contexts"].as_array_mut().unwrap();
+        assert_eq!(contexts.len(), 2);
+        contexts.pop().unwrap();
+        assert_eq!(
+            check_current_report(&missing_role),
+            Err(Refusal::ContextCoverage)
+        );
+    }
+
+    fn assert_program_mutants(current: &Value) {
+        let programs = current["coverage"]["programs"].as_array().unwrap();
+        assert!(!programs.is_empty());
+        let program = programs.first().unwrap().as_str().unwrap();
+        let children = current["coverage"]["children"].as_array().unwrap();
+        let associated = children
+            .iter()
+            .position(|row| row["source_owner"] == program)
+            .unwrap();
+        assert_eq!(
+            children
+                .iter()
+                .filter(|row| row["source_owner"] == program)
+                .count(),
+            3
+        );
+        let mut omitted = current.clone();
+        assert_eq!(
+            omitted["coverage"]["programs"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0),
+            program
+        );
+        assert_eq!(
+            check_current_report(&omitted),
+            Err(Refusal::ProgramCoverage)
+        );
+        let mut rebound = current.clone();
+        rebound["coverage"]["programs"][0] = json!("fake_rebound_program");
+        assert_ne!(
+            rebound["coverage"]["programs"],
+            current["coverage"]["programs"]
+        );
+        assert_eq!(
+            check_current_report(&rebound),
+            Err(Refusal::ProgramCoverage)
+        );
+        let mut missing_child = current.clone();
+        let removed = missing_child["coverage"]["children"]
+            .as_array_mut()
+            .unwrap()
+            .remove(associated);
+        assert_eq!(removed["source_owner"], program);
+        assert_eq!(
+            check_current_report(&missing_child),
+            Err(Refusal::ChildCoverage)
+        );
+        let mut missing_identity = current.clone();
+        assert_eq!(
+            missing_identity["coverage"]["children"][associated]
+                .as_object_mut()
+                .unwrap()
+                .remove("source_owner"),
+            Some(json!(program))
+        );
+        assert_eq!(
+            check_current_report(&missing_identity),
+            Err(Refusal::ChildCoverage)
+        );
+    }
+
+    // Format DATA only: accepted JSON cannot construct a source/target receipt.
+    fn assert_derivation_formats(current: &Value) {
+        let names = [
+            "storage",
+            "work",
+            "structural_stack",
+            "shape_correspondence",
+            "attempted_work",
+        ];
+        let mut partial_results = Vec::new();
+        for name in names {
+            assert_eq!(current["derivations"][name]["status"], "Incomplete");
+            let mut partial = current.clone();
+            partial["derivations"][name] = json!({"status":"Complete"});
+            assert_ne!(partial["derivations"][name], current["derivations"][name]);
+            assert_eq!(partial["status"], "Incomplete");
+            partial_results.push(check_current_report(&partial));
+            let mut premature = partial.clone();
+            premature["status"] = json!("CommonSourceComplete");
+            assert_eq!(
+                check_current_report(&premature),
+                Err(Refusal::NonCanonicalField)
+            );
+            assert_derivation_refusals(current, name);
+        }
+        let mut mixed_results = Vec::new();
+        for mask in 1_u8..31 {
+            if mask.count_ones() <= 1 {
+                continue;
+            }
+            let mut mixed = current.clone();
+            for (index, name) in names.into_iter().enumerate() {
+                if mask & (1 << index) != 0 {
+                    mixed["derivations"][name] = json!({"status":"Complete"});
+                }
+            }
+            mixed_results.push(check_current_report(&mixed));
+            mixed["status"] = json!("CommonSourceComplete");
+            assert_eq!(
+                check_current_report(&mixed),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        assert_eq!(mixed_results.len(), 25);
+        let mut unknown_status = current.clone();
+        unknown_status["status"] = json!("fake_unknown_state");
+        assert_eq!(
+            check_current_report(&unknown_status),
+            Err(Refusal::NonCanonicalField)
+        );
+        let mut complete = current.clone();
+        for name in names {
+            complete["derivations"][name] = json!({"status":"Complete"});
+        }
+        assert_eq!(
+            check_current_report(&complete),
+            Err(Refusal::NonCanonicalField)
+        );
+        complete["status"] = json!("CommonSourceComplete");
+        let complete_result = check_current_report(&complete);
+        for flag in [
+            "resource_qualification",
+            "physical_fit",
+            "serving_permission",
+        ] {
+            assert_eq!(complete[flag], false);
+            let mut qualified = complete.clone();
+            qualified[flag] = json!(true);
+            assert_eq!(
+                check_current_report(&qualified),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        let mut extra = current.clone();
+        extra["derivations"]["fake_extra_derivation"] = json!({"status":"Complete"});
+        assert_eq!(
+            check_current_report(&extra),
+            Err(Refusal::NonCanonicalField)
+        );
+        assert_eq!(partial_results, vec![Ok(()); 5]);
+        assert_eq!(mixed_results, vec![Ok(()); 25]);
+        assert_eq!(complete_result, Ok(()));
+    }
+
+    fn assert_derivation_refusals(current: &Value, name: &str) {
+        let other_reason = if name == "storage" {
+            "ordinary_primitive_work_not_closed"
+        } else {
+            "storage_lifecycle_not_closed"
+        };
+        assert_ne!(current["derivations"][name]["reason"], other_reason);
+        for replacement in [
+            json!({"status":"Complete","reason":"storage_lifecycle_not_closed"}),
+            json!({"status":"Complete","fake_extra":false}),
+            json!({"status":"Incomplete","reason":"fake_unknown_gap"}),
+            json!({"status":"Incomplete","reason":other_reason}),
+            json!({"status":"Incomplete"}),
+            json!({"reason":current["derivations"][name]["reason"]}),
+            json!({"status":"fake_unknown_state"}),
+        ] {
+            let mut changed = current.clone();
+            changed["derivations"][name] = replacement;
+            assert_eq!(
+                check_current_report(&changed),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
+        let mut missing = current.clone();
+        assert!(
+            missing["derivations"]
+                .as_object_mut()
+                .unwrap()
+                .remove(name)
+                .is_some()
+        );
+        assert_eq!(
+            check_current_report(&missing),
+            Err(Refusal::NonCanonicalField)
+        );
+    }
+
+    #[test]
+    fn canonical_report_rejects_retired_and_hybrid_fields() {
+        with_case(|_seed, view, _bodies, census, _coverage, _dependencies| {
+            let current = expected_document(view, census);
+            assert_fieldset(&current);
+            assert_eq!(check_current_report(&current), Ok(()));
+            assert_report_mutants(&current);
+            assert_program_mutants(&current);
+            assert_derivation_formats(&current);
+        });
+    }
+
+    #[derive(Debug, Default, Eq, PartialEq)]
+    struct RetiredSites {
+        declarations: BTreeSet<String>,
+        calls: BTreeSet<String>,
+        references: BTreeSet<String>,
+        fields: BTreeSet<String>,
+        kinds: BTreeSet<String>,
+    }
+
+    impl RetiredSites {
+        fn combine(&mut self, other: Self) {
+            self.declarations.extend(other.declarations);
+            self.calls.extend(other.calls);
+            self.references.extend(other.references);
+            self.fields.extend(other.fields);
+            self.kinds.extend(other.kinds);
+        }
+    }
+
+    fn retired_function(name: &str) -> bool {
+        matches!(
+            name,
+            "assert_selected_cache_heap" | "selected_cache_bundle" | "check_current_report_fields"
+        )
+    }
+
+    fn retired_kind(kind: &str) -> bool {
+        matches!(
+            kind,
+            "conditional_native_schema_cache_heap_candidate" | "conditional_source_shape"
+        )
+    }
+
+    // Only a literal string or json!(literal string), not arbitrary dataflow.
+    fn assigned_retired_kind(expression: &syn::Expr) -> Option<String> {
+        let kind = match expression {
+            syn::Expr::Lit(value) => {
+                let syn::Lit::Str(literal) = &value.lit else {
+                    return None;
+                };
+                literal.value()
+            }
+            syn::Expr::Macro(value)
+                if value
+                    .mac
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "json") =>
+            {
+                syn::parse2::<syn::LitStr>(value.mac.tokens.clone())
+                    .ok()?
+                    .value()
+            }
+            syn::Expr::Array(_)
+            | syn::Expr::Assign(_)
+            | syn::Expr::Async(_)
+            | syn::Expr::Await(_)
+            | syn::Expr::Binary(_)
+            | syn::Expr::Block(_)
+            | syn::Expr::Break(_)
+            | syn::Expr::Call(_)
+            | syn::Expr::Cast(_)
+            | syn::Expr::Closure(_)
+            | syn::Expr::Const(_)
+            | syn::Expr::Continue(_)
+            | syn::Expr::Field(_)
+            | syn::Expr::ForLoop(_)
+            | syn::Expr::Group(_)
+            | syn::Expr::If(_)
+            | syn::Expr::Index(_)
+            | syn::Expr::Infer(_)
+            | syn::Expr::Let(_)
+            | syn::Expr::Loop(_)
+            | syn::Expr::Macro(_)
+            | syn::Expr::Match(_)
+            | syn::Expr::MethodCall(_)
+            | syn::Expr::Paren(_)
+            | syn::Expr::Path(_)
+            | syn::Expr::Range(_)
+            | syn::Expr::RawAddr(_)
+            | syn::Expr::Reference(_)
+            | syn::Expr::Repeat(_)
+            | syn::Expr::Return(_)
+            | syn::Expr::Struct(_)
+            | syn::Expr::Try(_)
+            | syn::Expr::TryBlock(_)
+            | syn::Expr::Tuple(_)
+            | syn::Expr::Unary(_)
+            | syn::Expr::Unsafe(_)
+            | syn::Expr::Verbatim(_)
+            | syn::Expr::While(_)
+            | syn::Expr::Yield(_)
+            | _ => return None,
+        };
+        retired_kind(&kind).then_some(kind)
+    }
+
+    fn retired_json(stream: TokenStream) -> (bool, BTreeSet<String>) {
+        let tokens: Vec<_> = stream.into_iter().collect();
+        let mut field = false;
+        let mut kinds = BTreeSet::new();
+        for window in tokens.windows(2) {
+            let [TokenTree::Literal(key_token), TokenTree::Punct(colon)] = window else {
+                continue;
+            };
+            if let Ok(key) =
+                syn::parse2::<syn::LitStr>(TokenStream::from(TokenTree::Literal(key_token.clone())))
+                && colon.as_char() == ':'
+                && key.value() == "native_cache_heap_candidate"
+            {
+                field = true;
+            }
+        }
+        for window in tokens.windows(3) {
+            let [
+                TokenTree::Literal(key_token),
+                TokenTree::Punct(colon),
+                TokenTree::Literal(value_token),
+            ] = window
+            else {
+                continue;
+            };
+            let (Ok(key), Ok(value)) = (
+                syn::parse2::<syn::LitStr>(TokenStream::from(TokenTree::Literal(
+                    key_token.clone(),
+                ))),
+                syn::parse2::<syn::LitStr>(TokenStream::from(TokenTree::Literal(
+                    value_token.clone(),
+                ))),
+            ) else {
+                continue;
+            };
+            let kind = value.value();
+            if key.value() == "kind" && colon.as_char() == ':' && retired_kind(&kind) {
+                kinds.insert(kind);
+            }
+        }
+        for token in &tokens {
+            if let TokenTree::Group(group) = token {
+                let (nested_field, nested_kinds) = retired_json(group.stream());
+                field |= nested_field;
+                kinds.extend(nested_kinds);
+            }
+        }
+        (field, kinds)
+    }
+
+    // Authored census fixtures have no writer exclusions.
+    fn census(syntax: &mut syn::File) -> RetiredSites {
+        census_with(syntax, FixtureOwner::None)
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum FixtureOwner {
+        None,
+        Report,
+        Admission,
+    }
+
+    fn fixture_owner(path: &Path) -> FixtureOwner {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/schema_validation");
+        if path == directory.join("report.rs") {
+            FixtureOwner::Report
+        } else if path == directory.join("admission.rs") {
+            FixtureOwner::Admission
+        } else {
+            FixtureOwner::None
+        }
+    }
+
+    fn private_unit_module(module: &syn::ItemMod) -> bool {
+        module.ident == "tests"
+            && matches!(module.vis, syn::Visibility::Inherited)
+            && matches!(module.attrs.as_slice(), [attribute] if matches!(&attribute.style, syn::AttrStyle::Outer) && matches!(&attribute.meta,
+                syn::Meta::List(list) if list.path.is_ident("cfg") && list.tokens.to_string() == "test"))
+    }
+
+    fn negative_fixture(owner: FixtureOwner, function: &syn::ItemFn) -> bool {
+        if !matches!(function.vis, syn::Visibility::Inherited) {
+            return false;
+        }
+        match owner {
+            FixtureOwner::None => false,
+            FixtureOwner::Report => {
+                let expected: syn::Signature =
+                    syn::parse_quote!(fn assert_report_mutants(current: &Value));
+                function.sig.to_token_stream().to_string() == expected.to_token_stream().to_string()
+                    && function.attrs.is_empty()
+            }
+            FixtureOwner::Admission => {
+                let expected: syn::Signature =
+                    syn::parse_quote!(fn retired_candidate_cannot_supply_costs());
+                function.sig.to_token_stream().to_string() == expected.to_token_stream().to_string()
+                    && matches!(function.attrs.as_slice(), [attribute] if attribute.path().is_ident("test")
+                        && matches!(&attribute.style, syn::AttrStyle::Outer)
+                        && matches!(&attribute.meta, syn::Meta::Path(_)))
+            }
+        }
+    }
+
+    // Only the two exact private negative-fixture functions may contain retired
+    // writer data. Symbols/references are scanned there too. This is not a
+    // wildcard test-module exemption or a general dataflow classifier.
+    struct Inventory {
+        sites: RetiredSites,
+        writers: bool,
+        owner: FixtureOwner,
+        modules: Vec<String>,
+        private_unit: bool,
+        function: Option<String>,
+    }
+    impl VisitMut for Inventory {
+        fn visit_item_mod_mut(&mut self, i: &mut syn::ItemMod) {
+            let previous_writers = self.writers;
+            let previous_unit = self.private_unit;
+            let depth = self.modules.len();
+            self.private_unit = self.modules.is_empty() && private_unit_module(i);
+            self.modules.push(i.ident.unraw().to_string());
+            self.writers = true;
+            visit_mut::visit_item_mod_mut(self, i);
+            self.writers = previous_writers;
+            self.private_unit = previous_unit;
+            self.modules.truncate(depth);
+        }
+        fn visit_item_fn_mut(&mut self, i: &mut syn::ItemFn) {
+            let name = i.sig.ident.to_string();
+            let previous_writers = self.writers;
+            let ancestor = self.function.replace(name.clone());
+            self.writers =
+                !(ancestor.is_none() && self.private_unit && negative_fixture(self.owner, i));
+            if retired_function(&name) {
+                self.sites.declarations.insert(name);
+            }
+            visit_mut::visit_item_fn_mut(self, i);
+            self.writers = previous_writers;
+            self.function = ancestor;
+        }
+        fn visit_expr_path_mut(&mut self, i: &mut syn::ExprPath) {
+            if let Some(segment) = i.path.segments.last()
+                && retired_function(&segment.ident.to_string())
+            {
+                self.sites.references.insert(segment.ident.to_string());
+            }
+            visit_mut::visit_expr_path_mut(self, i);
+        }
+        fn visit_expr_call_mut(&mut self, i: &mut syn::ExprCall) {
+            if let syn::Expr::Path(path) = i.func.as_ref()
+                && let Some(segment) = path.path.segments.last()
+                && retired_function(&segment.ident.to_string())
+            {
+                self.sites.calls.insert(segment.ident.to_string());
+            }
+            visit_mut::visit_expr_call_mut(self, i);
+        }
+        fn visit_expr_assign_mut(&mut self, i: &mut syn::ExprAssign) {
+            if self.writers
+                && let syn::Expr::Index(index) = i.left.as_ref()
+                && let syn::Expr::Lit(key_expression) = index.index.as_ref()
+                && let syn::Lit::Str(key) = &key_expression.lit
+            {
+                match key.value().as_str() {
+                    "native_cache_heap_candidate" => {
+                        self.sites.fields.insert(key.value());
+                    }
+                    "kind" => {
+                        if let Some(kind) = assigned_retired_kind(i.right.as_ref()) {
+                            self.sites.kinds.insert(kind);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            visit_mut::visit_expr_assign_mut(self, i);
+        }
+        fn visit_macro_mut(&mut self, i: &mut syn::Macro) {
+            if self.writers
+                && i.path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "json")
+            {
+                let (field, kinds) = retired_json(i.tokens.clone());
+                if field {
+                    self.sites
+                        .fields
+                        .insert("native_cache_heap_candidate".to_owned());
+                }
+                self.sites.kinds.extend(kinds);
+            }
+            visit_mut::visit_macro_mut(self, i);
+        }
+    }
+    fn census_with(syntax: &mut syn::File, owner: FixtureOwner) -> RetiredSites {
+        let mut inventory = Inventory {
+            sites: RetiredSites::default(),
+            writers: true,
+            owner,
+            modules: Vec::new(),
+            private_unit: false,
+            function: None,
+        };
+        inventory.visit_file_mut(syntax);
+        inventory.sites
+    }
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum CensusRefusal {
+        ModuleCoverage,
+        Source,
+    }
+
+    fn path_token(tokens: TokenStream) -> bool {
+        tokens.into_iter().any(|token| match token {
+            TokenTree::Ident(name) => name == "path",
+            TokenTree::Group(group) => path_token(group.stream()),
+            TokenTree::Literal(_) | TokenTree::Punct(_) => false,
+        })
+    }
+
+    fn ordinary_source(
+        directory: &Path,
+        name: &str,
+    ) -> Result<(PathBuf, syn::File), CensusRefusal> {
+        let mut found = Vec::new();
+        for path in [
+            directory.join(format!("{name}.rs")),
+            directory.join(name).join("mod.rs"),
+        ] {
+            match fs::symlink_metadata(&path) {
+                Ok(_) => found.push(path),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_error) => return Err(CensusRefusal::Source),
+            }
+        }
+        let [path] = found.as_slice() else {
+            return Err(CensusRefusal::ModuleCoverage);
+        };
+        let bytes = read_regular(path).map_err(|_error| CensusRefusal::Source)?;
+        let syntax = syn::parse_file(from_utf8(&bytes).map_err(|_error| CensusRefusal::Source)?)
+            .map_err(|_error| CensusRefusal::Source)?;
+        Ok((path.clone(), syntax))
+    }
+
+    // Follow all ordinary declarations, including cfg branches, with the
+    // existing bounded regular reader. Missing/ambiguous modules never skip.
+    fn module_census(
+        syntax: &mut syn::File,
+        directory: &Path,
+        seen: &mut BTreeSet<PathBuf>,
+        resolve: &mut impl FnMut(&Path, &str) -> Result<(PathBuf, syn::File), CensusRefusal>,
+        owner: FixtureOwner,
+    ) -> Result<RetiredSites, CensusRefusal> {
+        struct Modules {
+            directory: PathBuf,
+            requests: Vec<(PathBuf, String)>,
+            overridden: bool,
+        }
+        impl VisitMut for Modules {
+            fn visit_item_mod_mut(&mut self, i: &mut syn::ItemMod) {
+                self.overridden |= i.attrs.iter().any(|attribute| {
+                    attribute.path().is_ident("path") || matches!(&attribute.meta,
+                        syn::Meta::List(list) if list.path.is_ident("cfg_attr") && path_token(list.tokens.clone()))
+                });
+                let name = i.ident.unraw().to_string();
+                if i.content.is_some() {
+                    self.directory.push(&name);
+                    visit_mut::visit_item_mod_mut(self, i);
+                    self.directory.pop();
+                } else {
+                    self.requests.push((self.directory.clone(), name));
+                }
+            }
+        }
+        let mut result = census_with(syntax, owner);
+        let mut modules = Modules {
+            directory: directory.to_owned(),
+            requests: Vec::new(),
+            overridden: false,
+        };
+        modules.visit_file_mut(syntax);
+        if modules.overridden {
+            return Err(CensusRefusal::ModuleCoverage);
+        }
+        for (child_directory, name) in modules.requests {
+            let (path, mut child) = resolve(&child_directory, &name)?;
+            let child_owner = fixture_owner(&path);
+            if !seen.insert(path) {
+                return Err(CensusRefusal::ModuleCoverage);
+            }
+            result.combine(module_census(
+                &mut child,
+                &child_directory.join(name),
+                seen,
+                resolve,
+                child_owner,
+            )?);
+        }
+        Ok(result)
+    }
+
+    fn assert_module_controls() {
+        let mut syntax: syn::File = syn::parse_quote!(
+            mod observations;
+        );
+        let mut seen = BTreeSet::from([PathBuf::from("fixture/root.rs")]);
+        let mut requested = false;
+        let found = module_census(
+            &mut syntax,
+            Path::new("fixture"),
+            &mut seen,
+            &mut |directory, name| {
+                assert_eq!(directory, Path::new("fixture"));
+                assert_eq!(name, "observations");
+                requested = true;
+                Ok((
+                    PathBuf::from("fixture/observations.rs"),
+                    syn::parse_quote!(
+                        fn selected_cache_bundle() {}
+                    ),
+                ))
+            },
+            FixtureOwner::None,
+        )
+        .unwrap();
+        assert!(requested);
+        assert!(seen.contains(Path::new("fixture/observations.rs")));
+        assert_eq!(
+            found,
+            RetiredSites {
+                declarations: BTreeSet::from(["selected_cache_bundle".to_owned()]),
+                ..RetiredSites::default()
+            }
+        );
+        let mut missing = BTreeSet::from([PathBuf::from("fixture/root.rs")]);
+        assert_eq!(
+            module_census(
+                &mut syntax,
+                Path::new("fixture"),
+                &mut missing,
+                &mut |_, _| Err(CensusRefusal::ModuleCoverage),
+                FixtureOwner::None
+            ),
+            Err(CensusRefusal::ModuleCoverage)
+        );
+        let mut unit_data: syn::File = syn::parse_quote! {
+            #[cfg(test)] mod tests {
+                fn negative_fixture() { json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"}); }
+                fn assert_selected_cache_heap() {}
+            }
+        };
+        assert_eq!(
+            census_with(&mut unit_data, FixtureOwner::None),
+            RetiredSites {
+                declarations: BTreeSet::from(["assert_selected_cache_heap".to_owned()]),
+                fields: BTreeSet::from(["native_cache_heap_candidate".to_owned()]),
+                kinds: BTreeSet::from(
+                    ["conditional_native_schema_cache_heap_candidate".to_owned()]
+                ),
+                ..RetiredSites::default()
+            }
+        );
+    }
+
+    fn expected_retired_writers() -> RetiredSites {
+        RetiredSites {
+            fields: BTreeSet::from(["native_cache_heap_candidate".to_owned()]),
+            kinds: BTreeSet::from(["conditional_native_schema_cache_heap_candidate".to_owned()]),
+            ..RetiredSites::default()
+        }
+    }
+
+    fn assert_fixture_owner_controls() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/schema_validation");
+        assert_eq!(
+            fixture_owner(&directory.join("report.rs")),
+            FixtureOwner::Report
+        );
+        assert_eq!(
+            fixture_owner(&directory.join("admission.rs")),
+            FixtureOwner::Admission
+        );
+        assert_eq!(
+            fixture_owner(&directory.join("observations.rs")),
+            FixtureOwner::None
+        );
+        assert_eq!(
+            fixture_owner(&directory.join("observations/report.rs")),
+            FixtureOwner::None
+        );
+        let mut report: syn::File = syn::parse_quote! {
+            #[cfg(test)] mod tests {
+                fn assert_report_mutants(current: &Value) {
+                    json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"});
+                }
+            }
+        };
+        assert_eq!(
+            census_with(&mut report, FixtureOwner::Report),
+            RetiredSites::default()
+        );
+        assert_eq!(
+            census_with(&mut report, FixtureOwner::None),
+            expected_retired_writers()
+        );
+        let mut admission: syn::File = syn::parse_quote! {
+            #[cfg(test)] mod tests {
+                #[test] fn retired_candidate_cannot_supply_costs() {
+                    json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"});
+                }
+            }
+        };
+        assert_eq!(
+            census_with(&mut admission, FixtureOwner::Admission),
+            RetiredSites::default()
+        );
+        assert_eq!(
+            census_with(&mut admission, FixtureOwner::Report),
+            expected_retired_writers()
+        );
+        let mut symbols: syn::File = syn::parse_quote! {
+            #[cfg(test)] mod tests {
+                fn assert_report_mutants(current: &Value) {
+                    let f = selected_cache_bundle;
+                    assert_selected_cache_heap();
+                    json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"});
+                }
+            }
+        };
+        assert_eq!(
+            census_with(&mut symbols, FixtureOwner::Report),
+            RetiredSites {
+                calls: BTreeSet::from(["assert_selected_cache_heap".to_owned()]),
+                references: BTreeSet::from([
+                    "selected_cache_bundle".to_owned(),
+                    "assert_selected_cache_heap".to_owned()
+                ]),
+                ..RetiredSites::default()
+            }
+        );
+    }
+
+    fn assert_writer_scope_refusals() {
+        let mut observations: syn::File = syn::parse_quote! {
+            #[cfg(test)] mod tests {
+                pub(super) fn renamed_active_writer() {
+                    json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"});
+                }
+                pub(super) use self::renamed_active_writer as exported_writer;
+            }
+        };
+        assert_eq!(
+            census_with(&mut observations, FixtureOwner::None),
+            expected_retired_writers()
+        );
+        let examples: [syn::File; 4] = [
+            syn::parse_quote! {
+                #[cfg(test)] mod tests {
+                    pub(super) fn assert_report_mutants(current: &Value) {
+                        json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"});
+                    }
+                    pub(super) use self::assert_report_mutants as exported_writer;
+                }
+            },
+            syn::parse_quote! {
+                #[cfg(test)] mod tests { mod namespace {
+                    fn assert_report_mutants(current: &Value) {
+                        json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"});
+                    }
+                }}
+            },
+            syn::parse_quote! {
+                #[cfg(test)] pub(super) mod tests {
+                    fn assert_report_mutants(current: &Value) {
+                        json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"});
+                    }
+                }
+            },
+            syn::parse_quote! {
+                #[cfg(test)] mod tests {
+                    fn assert_report_mutants(current: &Value) -> Value {
+                        json!({"native_cache_heap_candidate":{}, "kind":"conditional_native_schema_cache_heap_candidate"})
+                    }
+                }
+            },
+        ];
+        for mut syntax in examples {
+            assert_eq!(
+                census_with(&mut syntax, FixtureOwner::Report),
+                expected_retired_writers()
+            );
+        }
+    }
+
+    fn assert_census_controls() {
+        assert_eq!(
+            census(&mut syn::parse_quote! {
+                fn retained_component(report: &Value) { let _read = &report["native_cache_heap_candidate"]; }
+            }),
+            RetiredSites::default()
+        );
+        assert_eq!(
+            census(&mut syn::parse_quote! { fn selected_cache_bundle() {} }),
+            RetiredSites {
+                declarations: BTreeSet::from(["selected_cache_bundle".to_owned()]),
+                ..RetiredSites::default()
+            }
+        );
+        assert_eq!(
+            census(&mut syn::parse_quote! { fn caller() { assert_selected_cache_heap(); } }),
+            RetiredSites {
+                calls: BTreeSet::from(["assert_selected_cache_heap".to_owned()]),
+                references: BTreeSet::from(["assert_selected_cache_heap".to_owned()]),
+                ..RetiredSites::default()
+            }
+        );
+        assert_eq!(
+            census(&mut syn::parse_quote! {
+                fn reference() { let f = selected_cache_bundle; let borrowed = &assert_selected_cache_heap; }
+            }),
+            RetiredSites {
+                references: BTreeSet::from([
+                    "selected_cache_bundle".to_owned(),
+                    "assert_selected_cache_heap".to_owned()
+                ]),
+                ..RetiredSites::default()
+            }
+        );
+        assert_eq!(
+            census(
+                &mut syn::parse_quote! { fn writer(mut report: Value) { report["native_cache_heap_candidate"] = Value::Null; } }
+            ),
+            RetiredSites {
+                fields: BTreeSet::from(["native_cache_heap_candidate".to_owned()]),
+                ..RetiredSites::default()
+            }
+        );
+        assert_eq!(
+            census(
+                &mut syn::parse_quote! { fn writer() { json!({"native_cache_heap_candidate":{}}); } }
+            ),
+            RetiredSites {
+                fields: BTreeSet::from(["native_cache_heap_candidate".to_owned()]),
+                ..RetiredSites::default()
+            }
+        );
+        assert_eq!(
+            census(
+                &mut syn::parse_quote! { fn writer() { json!({"kind":"conditional_native_schema_cache_heap_candidate"}); } }
+            ),
+            RetiredSites {
+                kinds: BTreeSet::from(
+                    ["conditional_native_schema_cache_heap_candidate".to_owned()]
+                ),
+                ..RetiredSites::default()
+            }
+        );
+    }
+
+    fn assert_retired_shape_controls() {
+        assert_eq!(
+            census(&mut syn::parse_quote! { fn check_current_report_fields() {} }),
+            RetiredSites {
+                declarations: BTreeSet::from(["check_current_report_fields".to_owned()]),
+                ..RetiredSites::default()
+            }
+        );
+        assert_eq!(
+            census(&mut syn::parse_quote! {
+                fn caller() { let checker = check_current_report_fields; check_current_report_fields(); }
+            }),
+            RetiredSites {
+                calls: BTreeSet::from(["check_current_report_fields".to_owned()]),
+                references: BTreeSet::from(["check_current_report_fields".to_owned()]),
+                ..RetiredSites::default()
+            }
+        );
+        let expected = RetiredSites {
+            kinds: BTreeSet::from(["conditional_source_shape".to_owned()]),
+            ..RetiredSites::default()
+        };
+        assert_eq!(
+            census(&mut syn::parse_quote! {
+                fn writer() { json!({"kind":"conditional_source_shape",
+                    "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established"}); }
+            }),
+            expected
+        );
+        let mut negative: syn::File = syn::parse_quote! {
+            #[cfg(test)] mod tests {
+                #[test] fn retired_candidate_cannot_supply_costs() {
+                    json!({"kind":"conditional_source_shape",
+                        "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established"});
+                }
+            }
+        };
+        assert_eq!(
+            census_with(&mut negative, FixtureOwner::Admission),
+            RetiredSites::default()
+        );
+        assert_eq!(census_with(&mut negative, FixtureOwner::None), expected);
+    }
+
+    fn assert_indexed_kind_controls() {
+        let examples: [(syn::File, &str); 4] = [
+            (
+                syn::parse_quote! {
+                    fn writer(mut report: Value) { report["kind"] = json!("conditional_native_schema_cache_heap_candidate"); }
+                },
+                "conditional_native_schema_cache_heap_candidate",
+            ),
+            (
+                syn::parse_quote! {
+                    fn writer(mut report: Value) { report["kind"] = serde_json::json!("conditional_source_shape"); }
+                },
+                "conditional_source_shape",
+            ),
+            (
+                syn::parse_quote! {
+                    fn writer(mut report: StringFields) { report["kind"] = "conditional_native_schema_cache_heap_candidate"; }
+                },
+                "conditional_native_schema_cache_heap_candidate",
+            ),
+            (
+                syn::parse_quote! {
+                    fn writer(mut report: StringFields) { report["kind"] = "conditional_source_shape"; }
+                },
+                "conditional_source_shape",
+            ),
+        ];
+        for (mut syntax, kind) in examples {
+            assert_eq!(
+                census(&mut syntax),
+                RetiredSites {
+                    kinds: BTreeSet::from([kind.to_owned()]),
+                    ..RetiredSites::default()
+                }
+            );
+        }
+        assert_eq!(
+            census(&mut syn::parse_quote! {
+                fn writer(mut report: Value) {
+                    report["kind"] = json!("schema_validation_resources");
+                    report["message"] = json!("conditional_source_shape");
+                }
+            }),
+            RetiredSites::default()
+        );
+    }
+
+    #[test]
+    fn retired_assembly_has_no_active_callers() {
+        assert_census_controls();
+        assert_module_controls();
+        assert_fixture_owner_controls();
+        assert_writer_scope_refusals();
+        assert_retired_shape_controls();
+        assert_indexed_kind_controls();
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let root = directory.join("schema_source_conformance.rs");
+        let bytes = read_regular(&root).expect("existing bounded ordinary-source reader");
+        let mut actual = syn::parse_file(from_utf8(&bytes).unwrap()).expect("ordinary root source");
+        let mut seen = BTreeSet::from([root]);
+        let retired = module_census(
+            &mut actual,
+            &directory,
+            &mut seen,
+            &mut ordinary_source,
+            FixtureOwner::None,
+        )
+        .expect("complete ordinary module graph, never an omitted unreadable owner");
+        for required in [
+            "schema_validation/report.rs",
+            "schema_validation/storage/mod.rs",
+            "schema_validation/storage/source.rs",
+        ] {
+            assert!(
+                seen.contains(&directory.join(required)),
+                "required active report/storage owner: {required}"
+            );
+        }
+        assert_eq!(retired, RetiredSites::default());
+    }
+
+    #[test]
+    fn unqualified_source_never_grants_serving_permission() {
+        with_case(|seed, view, bodies, census, coverage, _dependencies| {
+            let result = describe_validation(seed, view, bodies, census, coverage);
+            assert_eq!(
+                result.as_ref().map(|report| &report.document),
+                Ok(&expected_document(view, census))
+            );
+            let report = result.unwrap();
+            assert_eq!(qualification_refusal(&report), Refusal::IncompleteSource);
+            for field in [
+                "resource_qualification",
+                "physical_fit",
+                "serving_permission",
+            ] {
+                assert_eq!(report.document[field], false);
+            }
+            let mut forged = report.document.clone();
+            forged["status"] = json!("CommonSourceComplete");
+            assert_eq!(
+                check_current_report(&forged),
+                Err(Refusal::NonCanonicalField)
+            );
+            let mut hypothetical = report.document.clone();
+            assert!(hypothetical.get("supplied_target_facts").is_none());
+            hypothetical["supplied_target_facts"] =
+                json!({"kind":"hypothetical", "requested_bytes":7_u64});
+            assert_eq!(
+                check_current_report(&hypothetical),
+                Err(Refusal::NonCanonicalField)
+            );
+            let native_observation =
+                json!({"kind":"native_requested_heap_observation", "peak_requested_bytes":7_u64});
+            assert_eq!(
+                check_current_report(&native_observation),
+                Err(Refusal::NonCanonicalField)
+            );
+            let mut missing_source = report.document.clone();
+            let children = mem::take(
+                missing_source["coverage"]["children"]
+                    .as_array_mut()
+                    .unwrap(),
+            );
+            assert!(!children.is_empty());
+            assert_eq!(
+                check_current_report(&missing_source),
+                Err(Refusal::ChildCoverage)
+            );
+        });
+    }
+}
