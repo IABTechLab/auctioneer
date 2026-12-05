@@ -325,7 +325,7 @@ fn inspect_current_report(
     census: &PublicNameCensus,
     dependencies: &ResolvedRegexDependencies,
 ) -> Result<ReportInspection, String> {
-    let describe = || {
+    let describe = || -> Result<ReportInspection, Refusal> {
         recheck(seed, view, None)?;
         let result = (|| {
             check_dependency_context(seed, view, dependencies)?;
