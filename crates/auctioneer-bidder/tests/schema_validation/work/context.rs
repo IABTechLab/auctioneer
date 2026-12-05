@@ -119,15 +119,8 @@ pub(super) fn matched_definitions(
     ] {
         let parsed = parse(bytes, role)?;
         if role == SourceRole::Native {
-            let selected = parsed
-                .items
-                .iter()
-                .filter(|item| {
-                    matches!(item,
-                syn::Item::Fn(function) if function.sig.ident == "initialize_native_schemas"
-                    || function.sig.ident == "initialize_native_schemas_with_cell")
-                })
-                .cloned()
+            let selected = require_recipe(&parsed, native_initialization_recipe(), role)?
+                .into_iter()
                 .map(|item| (role, item))
                 .collect::<Vec<_>>();
             forwarding = original_definition_calls(&selected)?;
@@ -340,6 +333,7 @@ fn require_recipe(
         let mut candidates = actual.items.iter().filter(|item| match (*item, &expected) {
             (syn::Item::Fn(left), syn::Item::Fn(right)) => left.sig.ident == right.sig.ident,
             (syn::Item::Const(left), syn::Item::Const(right)) => left.ident == right.ident,
+            (syn::Item::Static(left), syn::Item::Static(right)) => left.ident == right.ident,
             (syn::Item::Struct(left), syn::Item::Struct(right)) => left.ident == right.ident,
             (syn::Item::Enum(left), syn::Item::Enum(right)) => left.ident == right.ident,
             (syn::Item::Impl(left), syn::Item::Impl(right)) => {
@@ -576,6 +570,49 @@ impl VisitMut for NativeLimits {
             })();
         }
         visit_mut::visit_expr_struct_mut(self, i);
+    }
+}
+
+fn native_initialization_recipe() -> syn::File {
+    syn::parse_quote! {
+        use auctioneer_runtime::CatalogResourceCosts;
+        #[cfg(not(target_arch = "wasm32"))]
+        use std::sync::OnceLock;
+        #[must_use]
+        pub const fn native_schema_funded(costs: CatalogResourceCosts) -> bool {
+            costs.resident_bytes >= NATIVE_CATALOG_RESIDENT_BYTES
+                && costs.initialization_bytes >= NATIVE_CATALOG_INITIALIZATION_BYTES
+                && costs.schema_validation_per_auction_bytes >= NATIVE_SCHEMA_SCRATCH_BYTES
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        static INITIALIZED: OnceLock<bool> = OnceLock::new();
+        #[must_use]
+        pub fn initialize_native_schemas(costs: CatalogResourceCosts) -> bool {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                initialize_native_schemas_with_cell(
+                    costs,
+                    cfg!(feature = "schema-artifact-staging"),
+                    &INITIALIZED,
+                    super::staging::initialize_native,
+                )
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _: CatalogResourceCosts = costs;
+                false
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        fn initialize_native_schemas_with_cell(
+            costs: CatalogResourceCosts,
+            staging_only: bool,
+            cell: &OnceLock<bool>,
+            initialize: impl FnOnce() -> bool,
+        ) -> bool {
+            if !native_schema_funded(costs) || staging_only { return false; }
+            *cell.get_or_init(initialize)
+        }
     }
 }
 
