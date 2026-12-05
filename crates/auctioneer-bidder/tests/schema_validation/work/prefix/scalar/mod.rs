@@ -13,8 +13,8 @@
 
 use crate::schema_build::{RegistryProjection, schema_regex_vendor::VerifiedSource};
 use crate::schema_validation::handoff::SourceInputs;
-use crate::schema_validation::operations::premises::Refusal as DependencyRefusal;
-use crate::schema_validation::work::{AttemptContext, ContextSources, SchemaInputLimits};
+use crate::schema_validation::operations::premises::{self, Refusal as DependencyRefusal};
+use crate::schema_validation::work::{self, AttemptContext, ContextSources, SchemaInputLimits};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -94,8 +94,10 @@ pub(in crate::schema_validation) fn derive_current_sources(
     features: &[String],
     attempts: u64,
 ) -> Result<ScalarContract, Refusal> {
-    let _ = (sources, registry, engine, features, attempts);
-    Err(Refusal::MissingSourceProof)
+    premises::validate_dependencies(registry, engine, features)
+        .map_err(Refusal::DependencyProfile)?;
+    let matched = work::context::checked_definitions(sources).map_err(source_error)?;
+    derive_checked_sources(matched.limits, attempts)
 }
 
 #[cfg(test)]
@@ -230,7 +232,6 @@ impl<'a> Sources<'a> {
 }
 
 fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Refusal> {
-    use crate::schema_validation::work::{self, ContextSources, SourceRole};
     // Reuse the existing source-recipe owner, not a copied input recognizer.
     // Other fixed context operands remain conditional owner data; this opens
     // no JSON binding, descriptor constructor or actual-source window.
@@ -247,7 +248,12 @@ fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Ref
         dispatch_generator: work::DISPATCH_GENERATOR,
         formats: work::FORMATS,
     };
-    work::context::check_recipes(&context).map_err(|error| match error {
+    work::context::check_recipes(&context).map_err(source_error)
+}
+
+fn source_error(error: work::Refusal) -> Refusal {
+    use crate::schema_validation::work::SourceRole;
+    match error {
         work::Refusal::SourceShape(SourceRole::Native) => Refusal::SourceShape(SourceUnit::Native),
         work::Refusal::SourceShape(SourceRole::Input) => Refusal::SourceShape(SourceUnit::Input),
         work::Refusal::SourceShape(SourceRole::JsonSize) => {
@@ -272,7 +278,7 @@ fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Ref
         | work::Refusal::InputRejected(_)
         | work::Refusal::Overflow
         | work::Refusal::ScalarSource(_) => Refusal::MissingSourceProof,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -484,7 +490,7 @@ mod tests {
         SourceUnit,
     );
 
-    fn scalar_protocol(profile: ScalarContract) -> Protocol {
+    fn scalar_protocol(profile: &ScalarContract) -> Protocol {
         (
             profile.raw_utf8_with_quotes_upper(),
             profile.writes_per_nonempty_request_upper(),
@@ -531,7 +537,7 @@ mod tests {
         let mut outcomes = vec![(
             "original",
             derive_current_sources(&sources, &registry, &engine, &features, attempts)
-                .map(scalar_protocol),
+                .map(|profile| scalar_protocol(&profile)),
         )];
         for (name, bytes, before, after, unit) in scalar_source_controls(&sources) {
             let original = from_utf8(bytes).unwrap();
@@ -554,7 +560,7 @@ mod tests {
             outcomes.push((
                 name,
                 derive_current_sources(&supplied, &registry, &engine, &features, attempts)
-                    .map(scalar_protocol),
+                    .map(|profile| scalar_protocol(&profile)),
             ));
         }
         for mutation in ["registry version", "registry features"] {
@@ -573,7 +579,7 @@ mod tests {
             outcomes.push((
                 mutation,
                 derive_current_sources(&sources, &changed, &engine, &features, attempts)
-                    .map(scalar_protocol),
+                    .map(|profile| scalar_protocol(&profile)),
             ));
         }
         outcomes

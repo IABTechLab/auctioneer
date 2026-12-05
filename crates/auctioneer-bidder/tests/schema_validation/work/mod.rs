@@ -1249,7 +1249,8 @@ mod tests {
                 assert!(!requires_drop, "schema work budget must not require drop");
             };
         };
-        let parsed = source_syntax::parse_file(BUDGET).unwrap();
+        let parsed = source_syntax::parse_file(BUDGET)
+            .map_err(|()| Refusal::SourceShape(SourceRole::Budget))?;
         let guarded = [expected_import, expected_guard].iter().all(|expected| {
             parsed
                 .items
