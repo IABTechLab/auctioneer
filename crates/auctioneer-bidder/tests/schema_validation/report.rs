@@ -88,6 +88,7 @@ pub(super) enum Refusal {
     FormatProfile,
     ProgramProfile,
     DependencyProfile(operations::premises::Refusal),
+    DerivationOutput,
 }
 
 impl ContextRole {
@@ -592,6 +593,12 @@ pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
     check_context_document(coverage.get("contexts").ok_or(Refusal::ContextCoverage)?)
 }
 
+// Tests-first boundary: format validation alone cannot establish correspondence
+// with the source results retained by the producer.
+fn check_current_output(_report: &CurrentReport, document: &Value) -> Result<(), Refusal> {
+    check_current_report(document)
+}
+
 fn check_report_policy(document: &Value) -> Result<(), Refusal> {
     for (field, expected) in [
         ("schema_version", json!(1_u8)),
@@ -802,9 +809,9 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bodies, ContextDuty, ContextRole, CoverageData, Duty, Refusal, ReportInspection,
-        ResolvedRegexDependencies, check_current_report, check_program_context,
-        describe_validation, inspect_current_report, qualification_refusal,
+        Bodies, ContextDuty, ContextRole, CoverageData, CurrentReport, Duty, Refusal,
+        ReportInspection, ResolvedRegexDependencies, check_current_output, check_current_report,
+        check_program_context, describe_validation, inspect_current_report, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -1752,14 +1759,65 @@ mod tests {
 
     #[test]
     fn canonical_report_rejects_retired_and_hybrid_fields() {
-        with_case(|_seed, view, _bodies, census, _coverage, _dependencies| {
+        with_case(|seed, view, bodies, census, coverage, _dependencies| {
             let current = expected_document(view, census);
             assert_fieldset(&current);
             assert_eq!(check_current_report(&current), Ok(()));
             assert_report_mutants(&current);
             assert_program_mutants(&current);
             assert_derivation_formats(&current);
+            let report = describe_validation(seed, view, bodies, census, coverage).unwrap();
+            assert_eq!(report.document, current);
+            assert_source_derivation_output(&report);
         });
+    }
+
+    fn assert_source_derivation_output(report: &CurrentReport) {
+        assert_eq!(check_current_output(report, &report.document), Ok(()));
+        let rows = [
+            ("storage", "storage_lifecycle_not_closed"),
+            ("work", "ordinary_primitive_work_not_closed"),
+            ("structural_stack", "primitive_stack_not_closed"),
+            (
+                "shape_correspondence",
+                "source_affine_coefficients_not_closed",
+            ),
+            ("attempted_work", "caller_attempt_closure_not_closed"),
+        ];
+        let mut outcomes = Vec::new();
+        for mask in 1_u8..32 {
+            let mut forged = report.document.clone();
+            for (index, (name, reason)) in rows.iter().enumerate() {
+                let status = report.document["derivations"][name]["status"]
+                    .as_str()
+                    .unwrap();
+                assert!(matches!(status, "Incomplete" | "Complete"));
+                if mask & (1_u8 << index) != 0 {
+                    forged["derivations"][name] = if status == "Incomplete" {
+                        json!({"status":"Complete"})
+                    } else {
+                        json!({"status":"Incomplete","reason":reason})
+                    };
+                }
+            }
+            let all_complete = rows
+                .iter()
+                .all(|(name, _)| forged["derivations"][name]["status"] == "Complete");
+            forged["status"] = json!(if all_complete {
+                "CommonSourceComplete"
+            } else {
+                "Incomplete"
+            });
+            assert_ne!(forged["derivations"], report.document["derivations"]);
+            assert_eq!(check_current_report(&forged), Ok(()));
+            outcomes.push(check_current_output(report, &forged));
+            assert_eq!(check_current_output(report, &report.document), Ok(()));
+        }
+        assert_eq!(
+            outcomes,
+            vec![Err(Refusal::DerivationOutput); 31],
+            "format-valid completion rows must agree with actual producer results"
+        );
     }
 
     #[derive(Debug, Default, Eq, PartialEq)]
