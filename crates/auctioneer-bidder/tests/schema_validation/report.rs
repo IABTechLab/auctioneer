@@ -62,6 +62,88 @@ struct CoverageData {
 #[derive(Debug, Eq, PartialEq)]
 struct CurrentReport {
     document: Value,
+    derivations: DerivationResults,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DerivationGap {
+    StorageLifecycle,
+    PrimitiveWork,
+    PrimitiveStack,
+    AffineCoefficients,
+    CallerAttempts,
+}
+
+impl DerivationGap {
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::StorageLifecycle => "storage_lifecycle_not_closed",
+            Self::PrimitiveWork => "ordinary_primitive_work_not_closed",
+            Self::PrimitiveStack => "primitive_stack_not_closed",
+            Self::AffineCoefficients => "source_affine_coefficients_not_closed",
+            Self::CallerAttempts => "caller_attempt_closure_not_closed",
+        }
+    }
+}
+
+// No completed-source capability exists yet. Adding one requires the actual
+// whole derivation, not a decoded status or a successful component projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DerivationResult {
+    Incomplete(DerivationGap),
+}
+
+impl DerivationResult {
+    fn document(self) -> Value {
+        match self {
+            Self::Incomplete(gap) => json!({"status":"Incomplete","reason":gap.reason()}),
+        }
+    }
+
+    fn matches_document(self, row: &Value) -> bool {
+        match self {
+            Self::Incomplete(gap) => row["status"] == "Incomplete" && row["reason"] == gap.reason(),
+        }
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct GeneratedStorageSchedule {
+    owner: String,
+    marker: String,
+    schedule: storage::OwnerSchedule,
+}
+
+// Retained partial source results, not common-source proof authority.
+#[derive(Debug, Eq, PartialEq)]
+struct DerivationResults {
+    storage: DerivationResult,
+    work: DerivationResult,
+    structural_stack: DerivationResult,
+    shape_correspondence: DerivationResult,
+    attempted_work: DerivationResult,
+    generated_storage: Vec<GeneratedStorageSchedule>,
+}
+
+impl DerivationResults {
+    fn rows(&self) -> [(&'static str, DerivationResult); 5] {
+        [
+            ("storage", self.storage),
+            ("work", self.work),
+            ("structural_stack", self.structural_stack),
+            ("shape_correspondence", self.shape_correspondence),
+            ("attempted_work", self.attempted_work),
+        ]
+    }
+
+    fn document(&self) -> Value {
+        Value::Object(
+            self.rows()
+                .into_iter()
+                .map(|(name, result)| (name.to_owned(), result.document()))
+                .collect(),
+        )
+    }
 }
 
 // Owned diagnostic DATA, consumed only after the existing closing checks.
@@ -218,30 +300,30 @@ fn coverage_document(view: ValidationView<'_>, census: &PublicNameCensus) -> Val
     json!({"programs":programs, "children":children, "public_names":names, "contexts":context_document()})
 }
 
-fn incomplete_document(binding: &Value, coverage: &Value) -> Value {
-    json!({
+fn render_current_document(
+    binding: &Value,
+    coverage: &Value,
+    results: &DerivationResults,
+) -> Result<Value, Refusal> {
+    let derivations = results.document();
+    let status = derivation_report_status(&derivations)?;
+    Ok(json!({
         "schema_version":1_u8, "kind":"schema_validation_resources", "binding":binding,
-        "status":"Incomplete", "coverage":coverage,
+        "status":status, "coverage":coverage,
         "premises":{
             "input_caps":"caller_source_join_required", "fresh_serial_lifetime":"source_proof_required",
             "allocation_success":"matched_allocator_and_artifact_fact_required"
         },
         "source_exclusions":[{"kind":"terminal_allocation_failure_diagnostics",
             "conditional_on":"allocation_success", "ordinary_error_unwind_cleanup_excluded":false}],
-        "derivations":{
-            "storage":{"status":"Incomplete","reason":"storage_lifecycle_not_closed"},
-            "work":{"status":"Incomplete","reason":"ordinary_primitive_work_not_closed"},
-            "structural_stack":{"status":"Incomplete","reason":"primitive_stack_not_closed"},
-            "shape_correspondence":{"status":"Incomplete","reason":"source_affine_coefficients_not_closed"},
-            "attempted_work":{"status":"Incomplete","reason":"caller_attempt_closure_not_closed"}
-        },
+        "derivations":derivations,
         "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
             "clock_service_facts","entropy_service_facts","target_policy_and_funding_acceptance"],
         "observations":{"status":"not_collected","scope":"non_qualifying","rows":[]},
         "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established",
         "target_status":"TargetIncomplete", "resource_qualification":false,
         "physical_fit":false, "serving_permission":false
-    })
+    }))
 }
 
 fn recheck(
@@ -262,6 +344,44 @@ fn recheck(
     Ok(())
 }
 
+fn derive_current_derivations(
+    view: ValidationView<'_>,
+    bodies: &Bodies<'_>,
+) -> Result<DerivationResults, Refusal> {
+    let classified = bodies
+        .analyses()
+        .iter()
+        .map(|(owner, marker, analysis)| {
+            analysis
+                .as_ref()
+                .map(|body| (owner, marker, body))
+                .map_err(|_error| Refusal::IncompleteSource)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut generated_storage = Vec::new();
+    for (owner, marker, body) in classified {
+        let schedule = storage::owner_schedule_data(body.recipe(), view.graph(), owner, marker)
+            .map_err(|_error| Refusal::StorageLifecycle)?;
+        schedule
+            .generated_field_lifecycle(body.recipe())
+            .map(|_lifecycle| ())
+            .map_err(|_error| Refusal::StorageLifecycle)?;
+        generated_storage.push(GeneratedStorageSchedule {
+            owner: owner.clone(),
+            marker: marker.clone(),
+            schedule,
+        });
+    }
+    Ok(DerivationResults {
+        storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
+        work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
+        structural_stack: DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
+        shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
+        attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
+        generated_storage,
+    })
+}
+
 fn describe_validation(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
@@ -279,27 +399,18 @@ fn describe_validation(
         check_contexts(&coverage.contexts)?;
         public_names::check_public_dispositions(seed, view, census)
             .map_err(|_error| Refusal::Binding)?;
-        let classified = bodies
-            .analyses()
-            .iter()
-            .map(|(owner, marker, analysis)| {
-                analysis
-                    .as_ref()
-                    .map(|body| (owner, marker, body))
-                    .map_err(|_error| Refusal::IncompleteSource)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        for (owner, marker, body) in classified {
-            let schedule = storage::owner_schedule_data(body.recipe(), view.graph(), owner, marker)
-                .map_err(|_error| Refusal::StorageLifecycle)?;
-            schedule
-                .generated_field_lifecycle(body.recipe())
-                .map(|_lifecycle| ())
-                .map_err(|_error| Refusal::StorageLifecycle)?;
-        }
-        let document = incomplete_document(view.binding(), &coverage_document(view, census));
-        check_current_report(&document)?;
-        Ok(CurrentReport { document })
+        let derivations = derive_current_derivations(view, bodies)?;
+        let document = render_current_document(
+            view.binding(),
+            &coverage_document(view, census),
+            &derivations,
+        )?;
+        let report = CurrentReport {
+            document,
+            derivations,
+        };
+        check_current_output(&report, &report.document)?;
+        Ok(report)
     })();
     recheck(seed, view, Some(bodies))?;
     result
@@ -593,10 +704,20 @@ pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
     check_context_document(coverage.get("contexts").ok_or(Refusal::ContextCoverage)?)
 }
 
-// Tests-first boundary: format validation alone cannot establish correspondence
-// with the source results retained by the producer.
-fn check_current_output(_report: &CurrentReport, document: &Value) -> Result<(), Refusal> {
-    check_current_report(document)
+// Derivation-row correspondence only, not authentication of arbitrary binding
+// or coverage DATA. The enclosing producer owns those source/closing checks.
+fn check_current_output(report: &CurrentReport, document: &Value) -> Result<(), Refusal> {
+    check_current_report(document)?;
+    // The format check already derives aggregate status from these exact rows.
+    if report
+        .derivations
+        .rows()
+        .into_iter()
+        .any(|(name, result)| !result.matches_document(&document["derivations"][name]))
+    {
+        return Err(Refusal::DerivationOutput);
+    }
+    Ok(())
 }
 
 fn check_report_policy(document: &Value) -> Result<(), Refusal> {
@@ -1768,12 +1889,46 @@ mod tests {
             assert_derivation_formats(&current);
             let report = describe_validation(seed, view, bodies, census, coverage).unwrap();
             assert_eq!(report.document, current);
+            assert_generated_storage_sources(&report, view);
             assert_source_derivation_output(&report);
         });
     }
 
+    fn assert_generated_storage_sources(report: &CurrentReport, view: ValidationView<'_>) {
+        let expected = view.graph()["declarations"].as_array().unwrap();
+        assert!(!expected.is_empty());
+        let schedules = &report.derivations.generated_storage;
+        assert_eq!(schedules.len(), expected.len());
+        let actual_owners = schedules
+            .iter()
+            .map(|row| {
+                let (factory, validation) = row.schedule.roots();
+                assert_ne!(factory, validation);
+                (row.owner.as_str(), row.marker.as_str())
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(actual_owners.len(), schedules.len());
+        let expected_owners = expected
+            .iter()
+            .map(|row| {
+                (
+                    row["owner"].as_str().unwrap(),
+                    row["marker"].as_str().unwrap(),
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(actual_owners, expected_owners);
+    }
+
     fn assert_source_derivation_output(report: &CurrentReport) {
         assert_eq!(check_current_output(report, &report.document), Ok(()));
+        let mut noncanonical = report.document.clone();
+        assert_eq!(noncanonical["serving_permission"], false);
+        noncanonical["serving_permission"] = json!(true);
+        assert_eq!(
+            check_current_output(report, &noncanonical),
+            Err(Refusal::NonCanonicalField)
+        );
         let rows = [
             ("storage", "storage_lifecycle_not_closed"),
             ("work", "ordinary_primitive_work_not_closed"),
