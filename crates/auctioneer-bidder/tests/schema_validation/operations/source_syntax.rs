@@ -3,6 +3,7 @@
 use quote::ToTokens;
 use serde::Serialize;
 use std::str::from_utf8;
+use syn::parse::{ParseStream, Parser as _};
 use syn::visit_mut::{self, VisitMut as _};
 
 // Lexical DATA, not resolved calls, invocation counts or resource authority.
@@ -45,6 +46,21 @@ pub(in crate::schema_validation) fn original_expression_calls(
     census.calls
 }
 
+// Keep the supported macro grammar shared with the semantic lowerer. Neither
+// caller expands arbitrary macros or supplies meaning to an unknown pattern.
+pub(super) fn matches_input(mac: &syn::Macro) -> syn::Result<(syn::Expr, syn::Pat)> {
+    let parser = |input: ParseStream<'_>| {
+        let value: syn::Expr = input.parse()?;
+        input.parse::<syn::Token![,]>()?;
+        let pattern = syn::Pat::parse_multi_with_leading_vert(input)?;
+        if !input.is_empty() {
+            input.parse::<syn::Token![,]>()?;
+        }
+        Ok((value, pattern))
+    };
+    parser.parse2(mac.tokens.clone())
+}
+
 struct OriginalCalls<'a> {
     function: &'a str,
     calls: Vec<OriginalCall>,
@@ -73,6 +89,16 @@ impl visit_mut::VisitMut for OriginalCalls<'_> {
             arguments: i.args.iter().map(tokens).collect(),
         });
         visit_mut::visit_expr_method_call_mut(self, i);
+    }
+
+    fn visit_macro_mut(&mut self, i: &mut syn::Macro) {
+        // This hook covers both expression and semicolon-terminated statement
+        // macros; walking only ExprMacro would miss the latter entrypoint.
+        if i.path.is_ident("matches")
+            && let Ok((mut operand, _)) = matches_input(i)
+        {
+            self.visit_expr_mut(&mut operand);
+        }
     }
 
     // A declaration is not an invocation in the enclosing function. Its own

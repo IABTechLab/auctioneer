@@ -12,7 +12,6 @@ use super::{
 use quote::ToTokens as _;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use syn::parse::{ParseStream, Parser as _};
 use syn::{Expr, Pat, Stmt};
 
 fn child(site: &[usize], ordinal: usize) -> Vec<usize> {
@@ -735,17 +734,7 @@ impl Lower<'_, '_> {
         ))
     }
     fn matches_expr(&mut self, expr: &syn::ExprMacro, site: &[usize]) -> Result<Op, Refusal> {
-        let parser = |input: ParseStream<'_>| {
-            let value: Expr = input.parse()?;
-            input.parse::<syn::Token![,]>()?;
-            let pattern = Pat::parse_multi_with_leading_vert(input)?;
-            if !input.is_empty() {
-                input.parse::<syn::Token![,]>()?;
-            }
-            Ok((value, pattern))
-        };
-        let (mut source_value, mut source_pattern) = parser
-            .parse2(expr.mac.tokens.clone())
+        let (mut source_value, mut source_pattern) = super::source_syntax::matches_input(&expr.mac)
             .map_err(|_error| Refusal::UnsupportedSource)?;
         super::resolve::check_match_attributes(&mut source_value, &mut source_pattern)?;
         let value = self.expr(&source_value, &child(site, 0))?;
