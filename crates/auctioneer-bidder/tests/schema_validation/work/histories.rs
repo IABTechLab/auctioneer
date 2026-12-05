@@ -288,6 +288,9 @@ fn inspect_bound_histories(
     }
     let histories = (|| {
         formats.uuid.map_err(|_error| Refusal::FormatPrimitive)?;
+        formats
+            .initialization
+            .map_err(|_error| Refusal::FormatPrimitive)?;
         let mut rows = Vec::new();
         let mut declarations = Vec::new();
         let mut profiles = Vec::new();

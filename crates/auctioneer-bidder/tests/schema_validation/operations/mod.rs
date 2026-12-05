@@ -326,8 +326,58 @@ pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, 
     Ok(FormatInspection {
         functions,
         uuid: uuid_primitive(items),
-        initialization: Err(Refusal::PrimitiveSemanticsChanged),
+        initialization: initialization_profile(&file.items, items),
     })
+}
+
+fn initialization_profile(root: &[syn::Item], formats: &[syn::Item]) -> Result<(), Refusal> {
+    let outer: syn::ItemFn = syn::parse_quote! {
+        #[cfg(not(target_arch = "wasm32"))]
+        pub(super) fn initialize_native() -> bool {
+            generated::retain_for_inspection();
+            formats::initialize() && generated::initialize_native()
+        }
+    };
+    let inner: syn::ItemFn = syn::parse_quote! {
+        #[cfg(not(target_arch = "wasm32"))]
+        pub(super) fn initialize() -> bool {
+            HOSTNAME_PATTERN.is_some()
+        }
+    };
+    for (items, expected) in [(root, outer), (formats, inner)] {
+        let mut candidates = items.iter().filter_map(|item| {
+            if let syn::Item::Fn(function) = item
+                && function.sig.ident == expected.sig.ident
+            {
+                Some(function)
+            } else {
+                None
+            }
+        });
+        let actual = candidates
+            .next()
+            .ok_or(Refusal::PrimitiveSemanticsChanged)?;
+        if candidates.next().is_some()
+            || source_syntax::tokens(actual) != source_syntax::tokens(&expected)
+        {
+            return Err(Refusal::PrimitiveSemanticsChanged);
+        }
+    }
+    let import: syn::ItemUse = syn::parse_quote!(
+        use std::sync::LazyLock;
+    );
+    if formats
+        .iter()
+        .filter(|item| {
+            matches!(item, syn::Item::Use(actual)
+            if source_syntax::tokens(actual) == source_syntax::tokens(&import))
+        })
+        .count()
+        != 1
+    {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    Ok(())
 }
 
 fn collect_format_calls(

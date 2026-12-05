@@ -2391,6 +2391,7 @@ mod tests {
     }
 
     fn assert_error_source_recipe() {
+        assert_native_error_type_profile();
         let original = sources();
         assert_eq!(
             context::check_recipes(&original),
@@ -2455,6 +2456,58 @@ mod tests {
             repeat_with(|| Err(Refusal::SourceShape(SourceRole::ExchangeSchema)))
                 .take(4)
                 .collect::<Vec<_>>()
+        );
+    }
+
+    fn assert_native_error_type_profile() {
+        let original = from_utf8(NATIVE).unwrap();
+        let mut outcomes = Vec::new();
+        for (name, before, after) in [
+            (
+                "removed Copy contract",
+                "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub enum NativeSchemaError",
+                "#[derive(Clone, Debug, Eq, PartialEq)]\npub enum NativeSchemaError",
+            ),
+            (
+                "changed representation",
+                "pub enum NativeSchemaError {",
+                "#[repr(u128)]\npub enum NativeSchemaError {",
+            ),
+            (
+                "introduced owning payload",
+                "    Resource,\n",
+                "    Resource(String),\n",
+            ),
+        ] {
+            assert_eq!(original.matches(before).count(), 1, "unique type: {name}");
+            let changed = original.replacen(before, after, 1).into_bytes();
+            assert_ne!(changed, NATIVE);
+            outcomes.push((
+                name,
+                context::check_recipes(&ContextSources {
+                    native: &changed,
+                    ..sources()
+                })
+                .map(|_| ()),
+            ));
+        }
+        assert_eq!(
+            outcomes,
+            [
+                (
+                    "removed Copy contract",
+                    Err(Refusal::SourceShape(SourceRole::Native))
+                ),
+                (
+                    "changed representation",
+                    Err(Refusal::SourceShape(SourceRole::Native))
+                ),
+                (
+                    "introduced owning payload",
+                    Err(Refusal::SourceShape(SourceRole::Native))
+                ),
+            ],
+            "native error type must be source-bound, not inferred from callers",
         );
     }
 
