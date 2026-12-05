@@ -779,10 +779,12 @@ mod tests {
     use crate::schema_residency::{
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
+    use crate::schema_selected_half_search::CounterBound;
     use crate::schema_selection_source::{
         Lane,
         public_names::{self, Disposition, PublicNameCensus},
     };
+    use crate::schema_validation::operations::premises::programs::CurrentPrograms;
     use crate::schema_validation::{handoff, operations, public_names as dispositions};
     use proc_macro2::{TokenStream, TokenTree};
     use quote::ToTokens as _;
@@ -1079,6 +1081,115 @@ mod tests {
         }
     }
 
+    fn current_certificate_counter_controls(
+        view: ValidationView<'_>,
+        programs: &mut CurrentPrograms<'_>,
+    ) -> Vec<Result<(), Refusal>> {
+        type CounterSlot = fn(&mut CounterBound) -> &mut usize;
+        let slots: [CounterSlot; 3] = [
+            |row| &mut row.calls,
+            |row| &mut row.searched_bytes,
+            |row| &mut row.endpoint,
+        ];
+        let mut outcomes = Vec::new();
+        for slot in slots {
+            let counters = &mut programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .counters;
+            let value = slot(counters);
+            let before = *value;
+            *value = before.checked_add(1).unwrap();
+            assert_ne!(*value, before);
+            outcomes.push(check_program_context(view, programs));
+            let restored_counters = &mut programs
+                .certificates
+                .first_mut()
+                .unwrap()
+                .certificate
+                .counters;
+            *slot(restored_counters) = before;
+            assert_eq!(check_program_context(view, programs), Ok(()));
+        }
+        outcomes
+    }
+
+    fn current_history_controls(
+        view: ValidationView<'_>,
+        programs: &mut CurrentPrograms<'_>,
+    ) -> Vec<(&'static str, Result<(), Refusal>)> {
+        let original = programs.histories.searches.clone();
+        assert!(!original.is_empty());
+        let mut outcomes = Vec::new();
+        for mutation in [
+            "missing",
+            "duplicate",
+            "extra",
+            "pattern",
+            "bytes",
+            "calls",
+            "overflow",
+        ] {
+            let histories = &mut programs.histories.searches;
+            match mutation {
+                "missing" => {
+                    assert!(histories.pop().is_some());
+                }
+                "duplicate" => histories.push(histories.first().unwrap().clone()),
+                "extra" => {
+                    let mut extra = histories.first().unwrap().clone();
+                    extra.identity.push_str("::fake_unbound_program");
+                    histories.push(extra);
+                }
+                "pattern" => histories
+                    .first_mut()
+                    .unwrap()
+                    .pattern
+                    .push_str("fake_drift"),
+                "bytes" => {
+                    let row = histories.first_mut().unwrap();
+                    row.input_bytes = row.input_bytes.checked_add(1).unwrap();
+                }
+                "calls" => {
+                    let row = histories.first_mut().unwrap();
+                    row.calls = row.calls.checked_add(1).unwrap();
+                }
+                _ => histories.first_mut().unwrap().input_bytes = u64::MAX,
+            }
+            assert_ne!(*histories, original);
+            outcomes.push((mutation, check_program_context(view, programs)));
+            programs.histories.searches = original.clone();
+            assert_eq!(check_program_context(view, programs), Ok(()));
+        }
+        outcomes
+    }
+
+    fn assert_current_counter_history_binding(
+        view: ValidationView<'_>,
+        programs: &mut CurrentPrograms<'_>,
+    ) {
+        let counters = current_certificate_counter_controls(view, programs);
+        let histories = current_history_controls(view, programs);
+        assert_eq!(
+            (counters, histories),
+            (
+                vec![Err(Refusal::ProgramProfile); 3],
+                vec![
+                    ("missing", Err(Refusal::ProgramProfile)),
+                    ("duplicate", Err(Refusal::ProgramProfile)),
+                    ("extra", Err(Refusal::ProgramProfile)),
+                    ("pattern", Err(Refusal::ProgramProfile)),
+                    ("bytes", Err(Refusal::ProgramProfile)),
+                    ("calls", Err(Refusal::ProgramProfile)),
+                    ("overflow", Err(Refusal::ProgramProfile)),
+                ]
+            ),
+            "actual certificates and histories must have exact membership, patterns and counters"
+        );
+    }
+
     fn assert_current_program_correspondence(seed: &CapturedSeed, view: ValidationView<'_>) {
         use crate::schema_cache_bounds::NfaDimensions;
         type DimensionSlot = fn(&mut NfaDimensions) -> &mut usize;
@@ -1088,6 +1199,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(check_program_context(view, &programs), Ok(()));
+        assert_current_counter_history_binding(view, &mut programs);
         let original = programs
             .certificates
             .first()

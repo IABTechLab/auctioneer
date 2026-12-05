@@ -361,6 +361,45 @@ The map proposal permits two complete-shell allowances per entry, two navigation
 
 **Joint review readiness.** All twelve families stay in one packet with the conditional manual proposals above, not sequential family approvals. REVIEWER must challenge the proposed numerical envelopes and complete coverage; source/layout/profile/cap/ownership joins and any unresolved owning-serializer-error applicability remain separate explicit obligations. The public APIs do not prove these numbers, and manual proposal authority is not numerical approval. Retain every named Incomplete reason until the applicable basis, joint decision and actual joins close it. Bind the compiler/std/backend/ABI/effective-check/panic tuple, unchanged engine/compiler identities and exact existing caps/features before any multiplication, including zero. No numeric Rust or completion promotion is authorized by this draft.
 
+**Hosted original-call census, 2026-12-04:** Head `f238eba2483a1eb350d921ea8436d1310a1aca3d`, [schema owner145545384164](https://github.com/IABTechLab/auctioneer/actions/runs/47479060258/job/145545384164), emits the following DATA after the original inner and outer closing checks. Each lane has its own receipt: source and development function/call maps agree, but all16 paired expansion digests differ. Do not merge those capture identities. The nine initializer-profile controls execute successfully in `dimensions_vary_independently`; source981/2 and development137/2 still fail the unchanged final completion gates. Compiler343/0 and strict conformance Clippy0 do not turn those failures into a complete source proof.
+
+| Original selected scope | Function/initializer scopes | Explicit inventory entries |
+| --- | ---: | ---: |
+| Generated bodies,16 descriptor declarations | 223 | 546 |
+| Coordinator | 22 | 126 |
+| Formats, including initialization | 10 | 39 |
+| Native initialization forwarding, including the empty-call funding function | 3 | 3 |
+| Captured dispatch | 5 | 81 |
+| Caller | 26 | 625 |
+| Total per lane | 289 | 1420 |
+
+There are406 distinct callee spellings, not406 resolved APIs. Two windows repeat the same physical source: coordinator `ExchangeSchema::admit` entries0-14 equal caller `Context(ExchangeSchema)::admit` entries0-14, and `retain_valid` entries0-7 likewise. These23 entries are view aliases, leaving1397 represented physical sites; do not coalesce different generated owners, bidder/alias invocations or equal-looking expressions. Lexical ordinals are preorder, not runtime evaluation order. This census does not enumerate implicit trait/iterator/drop calls and is not a resource or reachability certificate.
+
+A conservative, disjoint primary routing of the1420 entries is: own edges/enum syntax435, candidate original-eight operation sites12, existing-helper-packet frontier439, C/I/support/documented pre-entry294, explicit clock7, and unresolved233. Removing only the23 known view aliases gives425/12/427/294/6/233, respectively. The helper frontier includes12 generated LazyLock/Option composite sites; hostname has the same composite at its existing A1-routed site. All13 need both readiness and Option applicability at one original site, not an invented extra call or a thirteenth family. These are routing candidates, not established applicability or a count of proved/unproved runtime invocations. In particular a whole-request serializer cannot inherit the selected-scalar S1/S2 row.
+
+The233 unresolved entries remain individually identified below. Ordinals are zero-based in the original named function; ranges are inclusive. The full expressions, receiver/argument tokens and separate expansion receipts remain in that hosted log, not a new checked-in capture or reader.
+
+| Original scope/function | Count | Unresolved ordinals |
+| --- | ---: | --- |
+| Caller CoreOperation `PreparedAuction::run` | 8 | 7,15-17,19,20,24,25 |
+| Caller CoreServices `AuctionFunding::ensure` | 2 | 2,3 |
+| Caller CoreServices `AuctionResourceProfile::construction_limits` | 2 | 1,2 |
+| Caller CoreServices `normalized_construction_limits` | 1 | 2 |
+| Caller ExchangeContext `RequestConstructionLimits::ensure` | 3 | 1,2,5 |
+| Caller ExchangeContext `RequestConstructionLimits::with_supplement` | 1 | 3 |
+| Context ExchangeLimits `cap_entries` | 4 | 1-4 |
+| Context ExchangeRun `run_auction` | 98 | 2,5-7,13,14,22,23,25,27,28,31-33,37,40,45-47,50,52-54,57,58,60,62,63,66,70,72-75,90,94,95,98,105,108,111,113,114,119,121,126-130,133,134,138-183 |
+| Context ExchangeRun `run_make_requests` | 34 | 3-6,8-10,16,17,24,27-50 |
+| Context ExchangeRun `scrub_bidder_requests` | 3 | 6,7,9 |
+| Context ExchangeSplit `group_by_bidder` | 15 | 0,3,7,8,12,13,17,18,20-22,24,26-28 |
+| Context ExchangeSplit `group_one_imp` | 23 | 1,2,4-7,9-14,16,19,21,22,24,25,27,29-32 |
+| Context ExchangeSplit `materialize_per_bidder` | 36 | 0,2,3,5,6,8,10,11,13,15,17-20,22,23,25-27,29,30,33,34,37-41,44,45,48,49,51,52,55,56 |
+| Coordinator Input `InputMeasurement::charge_string` | 1 | 2 |
+| Coordinator Input `InputMeasurement::visit` | 1 | 13 |
+| Coordinator JsonSize `Counter::write` | 1 | 6 |
+
+Seventy of those entries follow schema admission (`run_make_requests`27-50 and `run_auction`138-183). Their position alone excludes nothing: schema reporting, earlier-sibling retained owners, request release, ordinary errors and unwind can cross that boundary. The157 documented pre-successful-preparation entries in the primary routing likewise still supply required cap/ordering/ownership evidence. Broad function capture is not automatically a requirement to price the entire auction, but neither is a scope label a proof that schema-related work or cleanup is absent. The schema-focused versus whole-auction pricing boundary is awaiting explicit maintainer clarification; no contract narrowing, blanket suffix exclusion, new helper family or numerical implementation follows from this record. Every candidate still requires original-site/type/profile/cap/multiplicity/ownership joins, and the final five gates remain unchanged.
+
 The conditional Counter bound now has the separate source-composition route in section 7.2.4, using approved S1/S2; its actual technical/source join is still required. Own `native_schema_required/native_schema_available` wrappers and emitted public-name-to-owner routing likewise need source correspondence/multiplicity under the existing coordinator/discovery owners; a dependency premise cannot replace those own-code proofs.
 
 **Independent controls after approval.** Preserve every existing Rust assertion, case name, roster, source/window/alias control and final gate. Whole-helper controls pin each proposed component directly against independent literals, not against the same coefficient used to compute it. A1 three calls gives `(48,6,6,0,6144,768,768)`. R1 h=0/1/3 retains `(16,4,2,0)/(24,6,4,4)/(40,10,8,12)` in the first four units, copied 2048/3072/5120 and construction/cleanup 256/384/640. Vary receiver/query/alternatives independently, including pre-admission routing.
