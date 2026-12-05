@@ -11,7 +11,7 @@ use crate::schema_build::ResolvedRegexDependencies;
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_cache_bounds::NfaDimensions;
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
-use crate::schema_selected_half_search::HalfDirection;
+use crate::schema_selected_half_search::{CounterBound, HalfDirection};
 use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -409,24 +409,43 @@ fn check_program_context(
         .iter()
         .map(|(id, _)| *id)
         .collect::<BTreeSet<_>>();
+    let histories = programs
+        .histories
+        .searches
+        .iter()
+        .map(|row| (row.identity.as_str(), row))
+        .collect::<BTreeMap<_, _>>();
+    let history_ids = histories.keys().copied().collect::<BTreeSet<_>>();
     if expected.is_empty()
         || certificates != expected
         || configurations != expected
+        || history_ids != expected
         || programs.certificates.len() != expected.len()
         || programs.configurations.len() != expected.len()
+        || programs.histories.searches.len() != expected.len()
     {
         return Err(Refusal::ProgramProfile);
     }
     for row in &programs.certificates {
         let &(pattern, [forward, reverse]) =
             retained.get(row.identity).ok_or(Refusal::ProgramProfile)?;
+        let history = histories.get(row.identity).ok_or(Refusal::ProgramProfile)?;
+        let input_bytes =
+            usize::try_from(history.input_bytes).map_err(|_error| Refusal::ProgramProfile)?;
+        let calls = usize::try_from(history.calls).map_err(|_error| Refusal::ProgramProfile)?;
+        let counters = CounterBound::new(input_bytes, Some(calls), usize::MAX)
+            .map_err(|_error| Refusal::ProgramProfile)?;
         let active = match row.certificate.direction {
             HalfDirection::CoreForward => forward,
             HalfDirection::ReverseAnchored => reverse,
         };
         let dimensions =
             NfaDimensions::from_nfa(active).map_err(|_error| Refusal::ProgramProfile)?;
-        if row.pattern != pattern || row.certificate.work_dimensions.nfa != dimensions {
+        if row.pattern != pattern
+            || history.pattern != pattern
+            || row.certificate.counters != counters
+            || row.certificate.work_dimensions.nfa != dimensions
+        {
             return Err(Refusal::ProgramProfile);
         }
     }
