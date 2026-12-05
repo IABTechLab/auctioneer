@@ -1214,6 +1214,146 @@ mod tests {
         assert_context_original_items();
         assert_native_initialization_forwarding(&matched);
         assert_staging_initialization_profile();
+        assert_budget_type_profiles();
+    }
+
+    fn assert_budget_type_profiles() {
+        let original = from_utf8(BUDGET).unwrap();
+        assert!(context::check_recipes(&sources()).is_ok());
+        let mut outcomes = Vec::new();
+        let expected_import: syn::Item = syn::parse_quote!(
+            use std::mem::needs_drop;
+        );
+        let expected_guard: syn::Item = syn::parse_quote! {
+            const _: () = {
+                let requires_drop = needs_drop::<SchemaWorkBudget>();
+                assert!(!requires_drop, "schema work budget must not require drop");
+            };
+        };
+        let parsed = source_syntax::parse_file(BUDGET).unwrap();
+        let guarded = [expected_import, expected_guard].iter().all(|expected| {
+            parsed
+                .items
+                .iter()
+                .any(|item| source_syntax::tokens(item) == source_syntax::tokens(expected))
+        });
+        outcomes.push((
+            "budget no-drop guard",
+            guarded
+                .then_some(())
+                .ok_or(Refusal::SourceShape(SourceRole::Budget)),
+        ));
+        for (name, before, after) in [
+            (
+                "owning limit field",
+                "pub evaluation_scratch_bytes: u64,",
+                "pub evaluation_scratch_bytes: String,",
+            ),
+            (
+                "limit representation",
+                "pub struct SchemaWorkLimits {",
+                "#[repr(C)]\npub struct SchemaWorkLimits {",
+            ),
+            (
+                "owning cost field",
+                "pub work_units: u64,",
+                "pub work_units: String,",
+            ),
+            (
+                "cost representation",
+                "pub struct SchemaEvaluationCost {",
+                "#[repr(C)]\npub struct SchemaEvaluationCost {",
+            ),
+            (
+                "owning cost error",
+                "    Overflow,\n",
+                "    Overflow(String),\n",
+            ),
+            (
+                "cost error representation",
+                "pub enum SchemaCostError {",
+                "#[repr(u128)]\npub enum SchemaCostError {",
+            ),
+            (
+                "owning evaluation error",
+                "    ZeroWork,\n",
+                "    ZeroWork(String),\n",
+            ),
+            (
+                "evaluation error representation",
+                "pub enum SchemaEvaluationError {",
+                "#[repr(u128)]\npub enum SchemaEvaluationError {",
+            ),
+            (
+                "owning budget field",
+                "    remaining: u64,\n",
+                "    remaining: String,\n",
+            ),
+            (
+                "budget representation",
+                "pub struct SchemaWorkBudget {",
+                "#[repr(C)]\npub struct SchemaWorkBudget {",
+            ),
+        ] {
+            assert_eq!(original.matches(before).count(), 1, "unique type: {name}");
+            let changed = original.replacen(before, after, 1).into_bytes();
+            assert_ne!(changed, BUDGET);
+            outcomes.push((
+                name,
+                context::check_recipes(&ContextSources {
+                    budget: &changed,
+                    ..sources()
+                })
+                .map(|_| ()),
+            ));
+        }
+        assert_eq!(
+            outcomes,
+            [
+                ("budget no-drop guard", Ok(())),
+                (
+                    "owning limit field",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "limit representation",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "owning cost field",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "cost representation",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "owning cost error",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "cost error representation",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "owning evaluation error",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "evaluation error representation",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "owning budget field",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+                (
+                    "budget representation",
+                    Err(Refusal::SourceShape(SourceRole::Budget))
+                ),
+            ],
+            "budget scalar declarations must be matched alongside their methods",
+        );
     }
 
     fn assert_staging_initialization_profile() {

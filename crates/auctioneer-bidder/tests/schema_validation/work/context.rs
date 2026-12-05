@@ -627,6 +627,13 @@ fn native_recipe() -> syn::File {
         };
         use super::{SchemaWorkBudget, SchemaWorkLimits};
         use serde_json::Value;
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum NativeSchemaError {
+            InvalidParameters,
+            Unavailable,
+            Resource,
+            Deadline,
+        }
         #[must_use]
         pub fn native_schema_required(name: &str) -> bool {
             #[cfg(not(target_arch = "wasm32"))]
