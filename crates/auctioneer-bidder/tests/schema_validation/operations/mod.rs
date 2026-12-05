@@ -527,6 +527,91 @@ mod tests {
         assert_coupled_source_contract();
         assert_call_refusals(&original);
         assert_original_calls_survive_semantic_refusal();
+        assert_original_macro_calls();
+    }
+
+    fn macro_census_samples() -> [(&'static str, syn::Expr); 6] {
+        [
+            (
+                "enum operand",
+                syn::parse_quote!(matches!(fake_text.as_str(), "na" | "eu")),
+            ),
+            (
+                "trailing comma",
+                syn::parse_quote!(matches!(fake_text.as_str(), "na" | "eu",)),
+            ),
+            (
+                "nested operand",
+                syn::parse_quote!(fake_outer(matches!(matches!(fake_inner(), Some(_)), true))),
+            ),
+            (
+                "block operand",
+                syn::parse_quote!(matches!(
+                    {
+                        fake_before();
+                        fake_text.as_str()
+                    },
+                    "na" | "eu"
+                )),
+            ),
+            (
+                "callback operand",
+                syn::parse_quote!(
+                    fake_values
+                        .iter()
+                        .all(|s| matches!(s.as_str(), "na" | "eu"))
+                ),
+            ),
+            (
+                "other macro stays opaque",
+                syn::parse_quote!(fake_opaque!(fake_hidden())),
+            ),
+        ]
+    }
+
+    fn assert_original_macro_calls() {
+        let mut observed = Vec::new();
+        for (name, expression) in macro_census_samples() {
+            let before = super::source_syntax::tokens(&expression);
+            let calls =
+                super::source_syntax::original_expression_calls("fake_macro_owner", &expression);
+            let block: syn::Block = syn::parse_quote!({ #expression; });
+            assert_eq!(
+                super::source_syntax::original_calls("fake_macro_owner", &block),
+                calls,
+                "both census entrypoints must retain {name}"
+            );
+            assert_eq!(super::source_syntax::tokens(&expression), before);
+            for (ordinal, call) in calls.iter().enumerate() {
+                assert_eq!(call.function, "fake_macro_owner");
+                assert_eq!(call.ordinal, ordinal);
+            }
+            observed.push((
+                name,
+                calls
+                    .into_iter()
+                    .map(|call| call.callee)
+                    .collect::<Vec<_>>(),
+            ));
+        }
+        let expected: Vec<(&str, Vec<String>)> = vec![
+            ("enum operand", vec!["as_str".into()]),
+            ("trailing comma", vec!["as_str".into()]),
+            (
+                "nested operand",
+                vec!["fake_outer".into(), "fake_inner".into()],
+            ),
+            ("block operand", vec!["fake_before".into(), "as_str".into()]),
+            (
+                "callback operand",
+                vec!["all".into(), "iter".into(), "as_str".into()],
+            ),
+            ("other macro stays opaque", vec![]),
+        ];
+        assert_eq!(
+            observed, expected,
+            "matches operands require their original lexical calls"
+        );
     }
 
     fn assert_original_calls_survive_semantic_refusal() {
