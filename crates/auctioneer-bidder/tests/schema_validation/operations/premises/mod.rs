@@ -354,7 +354,7 @@ pub(in crate::schema_validation) mod tests {
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
-    fn engine_fixture() -> super::VerifiedSource {
+    pub(in crate::schema_validation) fn engine_fixture() -> super::VerifiedSource {
         super::VerifiedSource {
             canonical_root: PathBuf::from("/fake/vendor/regex-automata"),
             archive_sha256: "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
@@ -364,7 +364,7 @@ pub(in crate::schema_validation) mod tests {
         }
     }
 
-    fn engine_features_fixture() -> Vec<String> {
+    pub(in crate::schema_validation) fn engine_features_fixture() -> Vec<String> {
         schema_regex_vendor::FEATURES
             .into_iter()
             .map(str::to_owned)
@@ -430,7 +430,7 @@ pub(in crate::schema_validation) mod tests {
         );
     }
 
-    fn registry_fixture() -> RegistryProjection {
+    pub(in crate::schema_validation) fn registry_fixture() -> RegistryProjection {
         let rows = [
             (
                 "serde_json",

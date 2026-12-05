@@ -7,8 +7,8 @@
 //! No historical reader, component assembler, source loader or build is added.
 
 use super::{handoff, operations, public_names, storage, work};
-use crate::schema_build::ResolvedRegexDependencies;
 use crate::schema_build::application::CapturedSeed;
+use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
 use crate::schema_cache_bounds::NfaDimensions;
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
 use crate::schema_selected_half_search::{CounterBound, HalfDirection};
@@ -69,6 +69,7 @@ struct ReportInspection {
     document: Value,
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
+    scalar: Result<work::ScalarContract, work::ScalarRefusal>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -328,34 +329,44 @@ fn inspect_current_report(
     let describe = || -> Result<ReportInspection, Refusal> {
         recheck(seed, view, None)?;
         let result = (|| {
-            check_dependency_context(seed, view, dependencies)?;
-            let (primitive, calls, caller) = handoff::with_current_sources(seed, view, |inputs| {
-                let (_, bytes, _) = inputs
-                    .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
-                    .ok_or(Refusal::FormatProfile)?;
-                let primitive = operations::current_uuid_primitive(bytes)
-                    .map_err(|_error| Refusal::FormatProfile)?;
-                let inspection =
-                    operations::premises::programs::inspect_current_programs(inputs, seed, view)
-                        .map_err(|_error| Refusal::ProgramProfile)?;
-                let programs = inspection
-                    .programs
+            let (registry, manifest) = check_dependency_context(seed, view, dependencies)?;
+            let (primitive, calls, caller, scalar) =
+                handoff::with_current_sources(seed, view, |inputs| {
+                    let (_, bytes, _) = inputs
+                        .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
+                        .ok_or(Refusal::FormatProfile)?;
+                    let primitive = operations::current_uuid_primitive(bytes)
+                        .map_err(|_error| Refusal::FormatProfile)?;
+                    let inspection = operations::premises::programs::inspect_current_programs(
+                        inputs, seed, view,
+                    )
                     .map_err(|_error| Refusal::ProgramProfile)?;
-                check_program_context(view, &programs)?;
-                // Caller matching remains conditional DATA. Its outer and inner
-                // refusals do not change the strict report's existing order.
-                let caller = work::inspect_caller_sources(inputs, seed, view, 0);
-                Ok((primitive, inspection.calls, caller))
-            })
-            .map_err(|failure| match failure {
-                handoff::SourceError::Interpretation(error) => error,
-                handoff::SourceError::Binding
-                | handoff::SourceError::CompilerBinding
-                | handoff::SourceError::SourceCoverage
-                | handoff::SourceError::SourcePath(_)
-                | handoff::SourceError::SourceRead(_)
-                | handoff::SourceError::SourceChanged(_) => Refusal::SourceWindow,
-            })?;
+                    let programs = inspection
+                        .programs
+                        .map_err(|_error| Refusal::ProgramProfile)?;
+                    check_program_context(view, &programs)?;
+                    // Caller matching remains conditional DATA. Its outer and inner
+                    // refusals do not change the strict report's existing order.
+                    let caller = work::inspect_caller_sources(inputs, seed, view, 0);
+                    let scalar = work::derive_current_scalar_sources(
+                        inputs,
+                        &manifest,
+                        view,
+                        &registry,
+                        dependencies,
+                        0,
+                    );
+                    Ok((primitive, inspection.calls, caller, scalar))
+                })
+                .map_err(|failure| match failure {
+                    handoff::SourceError::Interpretation(error) => error,
+                    handoff::SourceError::Binding
+                    | handoff::SourceError::CompilerBinding
+                    | handoff::SourceError::SourceCoverage
+                    | handoff::SourceError::SourcePath(_)
+                    | handoff::SourceError::SourceRead(_)
+                    | handoff::SourceError::SourceChanged(_) => Refusal::SourceWindow,
+                })?;
             let bodies = handoff::checked_bodies(seed, view, |body| {
                 Ok((
                     body.owner.to_owned(),
@@ -374,6 +385,7 @@ fn inspect_current_report(
                 document,
                 calls,
                 caller,
+                scalar,
             })
         })();
         recheck(seed, view, None)?;
@@ -473,7 +485,7 @@ fn check_dependency_context(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
     dependencies: &ResolvedRegexDependencies,
-) -> Result<(), Refusal> {
+) -> Result<(RegistryProjection, Value), Refusal> {
     let manifest: Value =
         serde_json::from_slice(&seed.manifest_bytes).map_err(|_error| Refusal::RegistryBinding)?;
     let registry = dependencies
@@ -502,7 +514,7 @@ fn check_dependency_context(
     {
         return Err(Refusal::RegistryBinding);
     }
-    Ok(())
+    Ok((registry, manifest))
 }
 
 // An in-memory output-format check, never deserialization of source authority.
@@ -1406,7 +1418,7 @@ mod tests {
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        let (report, diagnostics) =
+        let (report, diagnostics, scalar) =
             with_case(|seed, view, bodies, census, coverage, dependencies| {
                 assert_current_program_correspondence(seed, view);
                 assert_eq!(
@@ -1422,10 +1434,20 @@ mod tests {
                 let report = inspection.document;
                 assert_eq!(report["binding"], *view.binding());
                 assert_eq!(check_current_report(&report), Ok(()));
-                (report, diagnostics)
+                (report, diagnostics, inspection.scalar)
             });
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
+        assert_eq!(
+            scalar.map(|profile| (
+                profile.raw_utf8_with_quotes_upper(),
+                profile.writes_per_nonempty_request_upper(),
+                profile.writes_per_empty_request_upper(),
+                profile.interrupted_retries_upper(),
+            )),
+            Ok((0, 1, 0, 0)),
+            "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
+        );
         assert_eq!(
             report["status"], "CommonSourceComplete",
             "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"

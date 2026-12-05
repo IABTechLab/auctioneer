@@ -11,8 +11,10 @@
 //! premise, not a theorem supplied by the Counter body or literal witnesses.
 //! The actual S1/S2 technical identity join remains missing even at zero calls.
 
+use crate::schema_build::{RegistryProjection, schema_regex_vendor::VerifiedSource};
 use crate::schema_validation::handoff::SourceInputs;
-use crate::schema_validation::work::{AttemptContext, SchemaInputLimits};
+use crate::schema_validation::operations::premises::Refusal as DependencyRefusal;
+use crate::schema_validation::work::{AttemptContext, ContextSources, SchemaInputLimits};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -44,7 +46,7 @@ pub(in crate::schema_validation::work) struct ScalarData {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct ScalarContract {
+pub(in crate::schema_validation) struct ScalarContract {
     raw_utf8_with_quotes_upper: u64,
     writes_per_nonempty_request_upper: u64,
     writes_per_empty_request_upper: u64,
@@ -55,22 +57,23 @@ pub(super) struct ScalarContract {
 }
 
 impl ScalarContract {
-    pub(super) fn raw_utf8_with_quotes_upper(&self) -> u64 {
+    pub(in crate::schema_validation) fn raw_utf8_with_quotes_upper(&self) -> u64 {
         self.raw_utf8_with_quotes_upper
     }
-    pub(super) fn writes_per_nonempty_request_upper(&self) -> u64 {
+    pub(in crate::schema_validation) fn writes_per_nonempty_request_upper(&self) -> u64 {
         self.writes_per_nonempty_request_upper
     }
-    pub(super) fn writes_per_empty_request_upper(&self) -> u64 {
+    pub(in crate::schema_validation) fn writes_per_empty_request_upper(&self) -> u64 {
         self.writes_per_empty_request_upper
     }
-    pub(super) fn interrupted_retries_upper(&self) -> u64 {
+    pub(in crate::schema_validation) fn interrupted_retries_upper(&self) -> u64 {
         self.interrupted_retries_upper
     }
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
+    DependencyProfile(DependencyRefusal),
     ContextSourceMismatch(SourceUnit),
     NativeLimitsMismatch,
     MissingSourceProof,
@@ -80,6 +83,19 @@ pub(in crate::schema_validation) enum Refusal {
     SourceChanged(SourceUnit),
     SourceShape(SourceUnit),
     Overflow,
+}
+
+// Conditional protocol DATA from an enclosing source window, never a complete
+// S1/S2 binding, dependency effect or qualified receipt.
+pub(in crate::schema_validation) fn derive_current_sources(
+    sources: &ContextSources<'_>,
+    registry: &RegistryProjection,
+    engine: &VerifiedSource,
+    features: &[String],
+    attempts: u64,
+) -> Result<ScalarContract, Refusal> {
+    let _ = (sources, registry, engine, features, attempts);
+    Err(Refusal::MissingSourceProof)
 }
 
 #[cfg(test)]
@@ -266,15 +282,25 @@ pub(in crate::schema_validation::work) mod fixture;
 mod tests {
     use super::fixture::{SOURCES, changed, digest, fixture, implementation_body, row, syntax};
     use super::{
-        Refusal, ScalarContract, ScalarData, SchemaInputLimits, SourceUnit, derive_scalar_sources,
+        Refusal, ScalarContract, ScalarData, SchemaInputLimits, SourceUnit, derive_current_sources,
+        derive_scalar_sources,
     };
+    use crate::schema_validation::operations::premises::tests::{
+        engine_features_fixture, engine_fixture, registry_fixture,
+    };
+    use crate::schema_validation::operations::premises::{
+        self, Qualification, Refusal as PremiseRefusal,
+    };
+    use crate::schema_validation::work::tests::sources as context_sources;
     use crate::schema_validation::work::{
-        INPUT, JSON_SIZE, NATIVE, SchemaInputError, SchemaInputStats, measure_schema_input,
+        ContextSources, INPUT, JSON_SIZE, NATIVE, SchemaInputError, SchemaInputStats,
+        measure_schema_input,
     };
     use auctioneer_runtime::serialized_json_bytes;
     use quote::ToTokens as _;
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
+    use std::str::from_utf8;
 
     fn required_sources() -> BTreeSet<SourceUnit> {
         BTreeSet::from([SourceUnit::Native, SourceUnit::Input, SourceUnit::JsonSize])
@@ -444,6 +470,181 @@ mod tests {
         assert_eq!(
             derive_scalar_sources(&data, limits, u64::MAX),
             Err(Refusal::Overflow)
+        );
+        assert_current_source_registry_join();
+    }
+
+    type Protocol = (u64, u64, u64, u64);
+    type ProtocolOutcome = (&'static str, Result<Protocol, Refusal>);
+    type SourceControl<'a> = (
+        &'static str,
+        &'a [u8],
+        &'static str,
+        &'static str,
+        SourceUnit,
+    );
+
+    fn scalar_protocol(profile: ScalarContract) -> Protocol {
+        (
+            profile.raw_utf8_with_quotes_upper(),
+            profile.writes_per_nonempty_request_upper(),
+            profile.writes_per_empty_request_upper(),
+            profile.interrupted_retries_upper(),
+        )
+    }
+
+    fn scalar_source_controls<'a>(sources: &ContextSources<'a>) -> [SourceControl<'a>; 3] {
+        [
+            (
+                "string precheck",
+                sources.input,
+                "self.check_string_len(text.len())?;",
+                "",
+                SourceUnit::Input,
+            ),
+            (
+                "scalar dispatch",
+                sources.input,
+                "serialized_json_bytes(value)",
+                "serialized_json_bytes(&Value::Null)",
+                SourceUnit::Input,
+            ),
+            (
+                "Counter writer",
+                sources.json_size,
+                "Ok(buf.len())",
+                "Ok(0)",
+                SourceUnit::JsonSize,
+            ),
+        ]
+    }
+
+    fn current_source_registry_controls(attempts: u64) -> Vec<ProtocolOutcome> {
+        let sources = context_sources();
+        let registry = registry_fixture();
+        let engine = engine_fixture();
+        let features = engine_features_fixture();
+        assert_eq!(
+            premises::validate_dependencies(&registry, &engine, &features),
+            Ok(Qualification::Unqualified),
+        );
+        let mut outcomes = vec![(
+            "original",
+            derive_current_sources(&sources, &registry, &engine, &features, attempts)
+                .map(scalar_protocol),
+        )];
+        for (name, bytes, before, after, unit) in scalar_source_controls(&sources) {
+            let original = from_utf8(bytes).unwrap();
+            assert_eq!(original.matches(before).count(), 1, "unique source: {name}");
+            let changed = original.replacen(before, after, 1).into_bytes();
+            assert_ne!(changed, bytes);
+            let supplied = ContextSources {
+                input: if unit == SourceUnit::Input {
+                    &changed
+                } else {
+                    sources.input
+                },
+                json_size: if unit == SourceUnit::JsonSize {
+                    &changed
+                } else {
+                    sources.json_size
+                },
+                ..sources
+            };
+            outcomes.push((
+                name,
+                derive_current_sources(&supplied, &registry, &engine, &features, attempts)
+                    .map(scalar_protocol),
+            ));
+        }
+        for mutation in ["registry version", "registry features"] {
+            let mut changed = registry_fixture();
+            let package = changed.packages.get_mut("serde_json").unwrap();
+            if mutation == "registry version" {
+                package.version.push('0');
+            } else {
+                assert!(
+                    package
+                        .features
+                        .insert("fake_unreviewed_feature".to_owned())
+                );
+            }
+            assert_ne!(changed.packages, registry.packages);
+            outcomes.push((
+                mutation,
+                derive_current_sources(&sources, &changed, &engine, &features, attempts)
+                    .map(scalar_protocol),
+            ));
+        }
+        outcomes
+    }
+
+    fn assert_current_source_registry_join() {
+        let mut outcomes = Vec::new();
+        for attempts in [0_u64, 1] {
+            outcomes.extend(
+                current_source_registry_controls(attempts)
+                    .into_iter()
+                    .map(|(name, result)| (attempts, name, result)),
+            );
+        }
+        assert_eq!(
+            outcomes,
+            [
+                (0, "original", Ok((0, 1, 0, 0))),
+                (
+                    0,
+                    "string precheck",
+                    Err(Refusal::SourceShape(SourceUnit::Input))
+                ),
+                (
+                    0,
+                    "scalar dispatch",
+                    Err(Refusal::SourceShape(SourceUnit::Input))
+                ),
+                (
+                    0,
+                    "Counter writer",
+                    Err(Refusal::SourceShape(SourceUnit::JsonSize))
+                ),
+                (
+                    0,
+                    "registry version",
+                    Err(Refusal::DependencyProfile(PremiseRefusal::Identity))
+                ),
+                (
+                    0,
+                    "registry features",
+                    Err(Refusal::DependencyProfile(PremiseRefusal::Features))
+                ),
+                (1, "original", Ok((0x0001_0000, 1, 0, 0))),
+                (
+                    1,
+                    "string precheck",
+                    Err(Refusal::SourceShape(SourceUnit::Input))
+                ),
+                (
+                    1,
+                    "scalar dispatch",
+                    Err(Refusal::SourceShape(SourceUnit::Input))
+                ),
+                (
+                    1,
+                    "Counter writer",
+                    Err(Refusal::SourceShape(SourceUnit::JsonSize))
+                ),
+                (
+                    1,
+                    "registry version",
+                    Err(Refusal::DependencyProfile(PremiseRefusal::Identity))
+                ),
+                (
+                    1,
+                    "registry features",
+                    Err(Refusal::DependencyProfile(PremiseRefusal::Features))
+                ),
+            ],
+            "current scalar source and registry checks cannot be bypassed at zero attempts",
         );
     }
 

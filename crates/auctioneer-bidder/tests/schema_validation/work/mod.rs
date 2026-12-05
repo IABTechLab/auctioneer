@@ -30,7 +30,7 @@ mod prefix;
 use super::operations::{self, Primitive, model::Recipe};
 #[cfg(test)]
 use crate::schema_build::application::CapturedSeed;
-#[cfg(test)]
+use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
 use crate::schema_residency::descriptor::ValidationView;
 use auctioneer_bidder::schema::{
     SchemaEvaluationError, SchemaInputError, SchemaInputLimits, SchemaInputStats,
@@ -52,6 +52,7 @@ pub(super) use histories::{
     Refusal as HistoryRefusal, SourceCallCensus, SourceHistories, inspect_source_histories,
     source_search_histories,
 };
+pub(super) use prefix::{ScalarContract, ScalarRefusal};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;
@@ -80,6 +81,27 @@ context_source_data! {
 
 pub(super) fn context_source_paths() -> &'static [(SourceRole, &'static str)] {
     CONTEXT_PATHS
+}
+
+// Keep the real window's checked operands; do not reconstruct ScalarData or
+// fill the incomplete dependency binding with a profile string.
+pub(super) fn derive_current_scalar_sources(
+    inputs: &super::handoff::SourceInputs<'_>,
+    manifest: &Value,
+    view: ValidationView<'_>,
+    registry: &RegistryProjection,
+    dependencies: &ResolvedRegexDependencies,
+    attempts: u64,
+) -> Result<ScalarContract, ScalarRefusal> {
+    let sources = caller::consumed_context_sources(inputs, manifest, view.binding())
+        .map_err(|_error| ScalarRefusal::MissingSourceProof)?;
+    prefix::derive_current_sources(
+        &sources,
+        registry,
+        dependencies.engine_source(),
+        dependencies.engine_features(),
+        attempts,
+    )
 }
 
 // Test-only syntax DATA from the existing consumed-source owner and matcher.
@@ -849,7 +871,7 @@ mod tests {
     use std::iter::repeat_with;
     use syn::visit_mut::{self, VisitMut};
 
-    fn sources() -> ContextSources<'static> {
+    pub(super) fn sources() -> ContextSources<'static> {
         ContextSources {
             native: NATIVE,
             budget: BUDGET,
@@ -1217,10 +1239,7 @@ mod tests {
         assert_budget_type_profiles();
     }
 
-    fn assert_budget_type_profiles() {
-        let original = from_utf8(BUDGET).unwrap();
-        assert!(context::check_recipes(&sources()).is_ok());
-        let mut outcomes = Vec::new();
+    fn budget_guard_profile() -> Result<(), Refusal> {
         let expected_import: syn::Item = syn::parse_quote!(
             use std::mem::needs_drop;
         );
@@ -1237,13 +1256,13 @@ mod tests {
                 .iter()
                 .any(|item| source_syntax::tokens(item) == source_syntax::tokens(expected))
         });
-        outcomes.push((
-            "budget no-drop guard",
-            guarded
-                .then_some(())
-                .ok_or(Refusal::SourceShape(SourceRole::Budget)),
-        ));
-        for (name, before, after) in [
+        guarded
+            .then_some(())
+            .ok_or(Refusal::SourceShape(SourceRole::Budget))
+    }
+
+    fn budget_type_controls() -> [(&'static str, &'static str, &'static str); 10] {
+        [
             (
                 "owning limit field",
                 "pub evaluation_scratch_bytes: u64,",
@@ -1294,7 +1313,14 @@ mod tests {
                 "pub struct SchemaWorkBudget {",
                 "#[repr(C)]\npub struct SchemaWorkBudget {",
             ),
-        ] {
+        ]
+    }
+
+    fn assert_budget_type_profiles() {
+        let original = from_utf8(BUDGET).unwrap();
+        assert_eq!(context::check_recipes(&sources()).map(|_| ()), Ok(()));
+        let mut outcomes = vec![("budget no-drop guard", budget_guard_profile())];
+        for (name, before, after) in budget_type_controls() {
             assert_eq!(original.matches(before).count(), 1, "unique type: {name}");
             let changed = original.replacen(before, after, 1).into_bytes();
             assert_ne!(changed, BUDGET);

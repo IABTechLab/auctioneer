@@ -712,6 +712,38 @@ fn native_recipe() -> syn::File {
 
 fn budget_recipe() -> syn::File {
     syn::parse_quote! {
+        use std::mem::needs_drop;
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct SchemaWorkLimits {
+            pub single_evaluation_work_units: u64,
+            pub auction_work_units: u64,
+            pub evaluation_scratch_bytes: u64,
+        }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct SchemaEvaluationCost {
+            pub work_units: u64,
+            pub scratch_bytes: u64,
+        }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum SchemaCostError { Overflow, }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum SchemaEvaluationError {
+            CostOverflow,
+            ZeroWork,
+            SingleWork,
+            Scratch,
+            AggregateWork,
+            Deadline,
+        }
+        #[derive(Debug)]
+        pub struct SchemaWorkBudget {
+            limits: SchemaWorkLimits,
+            remaining: u64,
+        }
+        const _: () = {
+            let requires_drop = needs_drop::<SchemaWorkBudget>();
+            assert!(!requires_drop, "schema work budget must not require drop");
+        };
         impl SchemaWorkBudget {
             #[must_use]
             pub const fn new(limits: SchemaWorkLimits) -> Self {

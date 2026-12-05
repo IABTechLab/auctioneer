@@ -17,6 +17,7 @@ pub(in crate::schema_validation) use scalar::Refusal as ScalarRefusal;
 pub(super) use scalar::ScalarData;
 #[cfg(test)]
 pub(super) use scalar::fixture as scalar_fixture;
+pub(in crate::schema_validation) use scalar::{ScalarContract, derive_current_sources};
 
 use super::{AttemptContext, PrefixCounts, Refusal};
 
@@ -88,7 +89,8 @@ pub(super) fn attach_bounds(
 fn scalar_error(error: ScalarRefusal) -> Refusal {
     match error {
         ScalarRefusal::Overflow => Refusal::Overflow,
-        other @ (ScalarRefusal::ContextSourceMismatch(_)
+        other @ (ScalarRefusal::DependencyProfile(_)
+        | ScalarRefusal::ContextSourceMismatch(_)
         | ScalarRefusal::NativeLimitsMismatch
         | ScalarRefusal::MissingSourceProof
         | ScalarRefusal::MissingSource(_)
