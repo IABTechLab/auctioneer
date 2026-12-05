@@ -96,7 +96,8 @@ pub(in crate::schema_validation) fn derive_current_sources(
 ) -> Result<ScalarContract, Refusal> {
     premises::validate_dependencies(registry, engine, features)
         .map_err(Refusal::DependencyProfile)?;
-    let matched = work::context::checked_definitions(sources).map_err(source_error)?;
+    let matched =
+        work::context::checked_definitions(sources).map_err(|error| source_error(&error))?;
     derive_checked_sources(matched.limits, attempts)
 }
 
@@ -248,10 +249,10 @@ fn extract_native_limits(sources: &Sources<'_>) -> Result<SchemaInputLimits, Ref
         dispatch_generator: work::DISPATCH_GENERATOR,
         formats: work::FORMATS,
     };
-    work::context::check_recipes(&context).map_err(source_error)
+    work::context::check_recipes(&context).map_err(|error| source_error(&error))
 }
 
-fn source_error(error: work::Refusal) -> Refusal {
+fn source_error(error: &work::Refusal) -> Refusal {
     use crate::schema_validation::work::SourceRole;
     match error {
         work::Refusal::SourceShape(SourceRole::Native) => Refusal::SourceShape(SourceUnit::Native),
