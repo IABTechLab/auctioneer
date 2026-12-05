@@ -709,12 +709,12 @@ pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
 fn check_current_output(report: &CurrentReport, document: &Value) -> Result<(), Refusal> {
     check_current_report(document)?;
     // The format check already derives aggregate status from these exact rows.
-    if report
-        .derivations
-        .rows()
-        .into_iter()
-        .any(|(name, result)| !result.matches_document(&document["derivations"][name]))
-    {
+    if report.derivations.rows().into_iter().any(|(name, result)| {
+        document
+            .get("derivations")
+            .and_then(|rows| rows.get(name))
+            .is_none_or(|row| !result.matches_document(row))
+    }) {
         return Err(Refusal::DerivationOutput);
     }
     Ok(())
