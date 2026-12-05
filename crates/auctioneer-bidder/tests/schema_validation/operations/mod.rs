@@ -214,6 +214,7 @@ pub(super) struct SourceInspection {
 pub(super) struct FormatInspection {
     pub functions: BTreeMap<String, Vec<source_syntax::OriginalCall>>,
     pub uuid: Result<PrimitiveSource, Refusal>,
+    pub initialization: Result<(), Refusal>,
 }
 
 impl BodyOperations {
@@ -325,6 +326,7 @@ pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, 
     Ok(FormatInspection {
         functions,
         uuid: uuid_primitive(items),
+        initialization: Err(Refusal::PrimitiveSemanticsChanged),
     })
 }
 

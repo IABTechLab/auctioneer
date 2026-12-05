@@ -1110,6 +1110,7 @@ mod tests {
             |row| &mut row.searched_bytes,
             |row| &mut row.endpoint,
         ];
+        assert!(programs.certificates.len() > 1);
         let mut outcomes = Vec::new();
         for slot in slots {
             let counters = &mut programs
@@ -1131,6 +1132,18 @@ mod tests {
                 .counters;
             *slot(restored_counters) = before;
             assert_eq!(check_program_context(view, programs), Ok(()));
+            for index in 1..programs.certificates.len() {
+                let certificate = programs.certificates.get_mut(index).unwrap();
+                let other_value = slot(&mut certificate.certificate.counters);
+                let other_before = *other_value;
+                *other_value = other_before.checked_add(1).unwrap();
+                assert_ne!(*other_value, other_before);
+                let result = check_program_context(view, programs);
+                let restored = programs.certificates.get_mut(index).unwrap();
+                *slot(&mut restored.certificate.counters) = other_before;
+                assert_eq!(check_program_context(view, programs), Ok(()));
+                assert_eq!(result, Err(Refusal::ProgramProfile), "program {index}");
+            }
         }
         outcomes
     }

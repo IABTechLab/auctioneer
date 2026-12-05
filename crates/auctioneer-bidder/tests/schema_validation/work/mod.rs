@@ -1213,6 +1213,90 @@ mod tests {
         );
         assert_context_original_items();
         assert_native_initialization_forwarding(&matched);
+        assert_staging_initialization_profile();
+    }
+
+    fn assert_staging_initialization_profile() {
+        let original = from_utf8(FORMATS).unwrap();
+        let inspected = operations::inspect_current_formats(FORMATS).unwrap();
+        assert_eq!(inspected.uuid.map(|_| ()), Ok(()));
+        assert_eq!(inspected.functions["formats::uuid"].len(), 7);
+        let mut outcomes = vec![("actual source", inspected.initialization)];
+        for (name, before, after) in [
+            (
+                "bypassed hostname initialization",
+                "formats::initialize() && generated::initialize_native()",
+                "generated::initialize_native()",
+            ),
+            (
+                "bypassed generated initialization",
+                "formats::initialize() && generated::initialize_native()",
+                "formats::initialize()",
+            ),
+            (
+                "accepted partial initialization",
+                "formats::initialize() && generated::initialize_native()",
+                "formats::initialize() || generated::initialize_native()",
+            ),
+            (
+                "changed initialization ordering",
+                "formats::initialize() && generated::initialize_native()",
+                "generated::initialize_native() && formats::initialize()",
+            ),
+            (
+                "bypassed hostname cell",
+                "HOSTNAME_PATTERN.is_some()",
+                "true",
+            ),
+            (
+                "changed lazy cell import",
+                "use std::sync::LazyLock;",
+                "use fake_sync::LazyLock;",
+            ),
+        ] {
+            assert_eq!(original.matches(before).count(), 1, "unique source: {name}");
+            let changed = original.replacen(before, after, 1).into_bytes();
+            assert_ne!(changed, FORMATS);
+            let changed_inspection = operations::inspect_current_formats(&changed).unwrap();
+            assert_eq!(changed_inspection.uuid.map(|_| ()), Ok(()));
+            assert_eq!(
+                changed_inspection.functions.get("formats::uuid"),
+                inspected.functions.get("formats::uuid"),
+                "initialization controls must not replace the UUID source",
+            );
+            outcomes.push((name, changed_inspection.initialization));
+        }
+        assert_eq!(
+            outcomes,
+            [
+                ("actual source", Ok(())),
+                (
+                    "bypassed hostname initialization",
+                    Err(operations::Refusal::PrimitiveSemanticsChanged)
+                ),
+                (
+                    "bypassed generated initialization",
+                    Err(operations::Refusal::PrimitiveSemanticsChanged)
+                ),
+                (
+                    "accepted partial initialization",
+                    Err(operations::Refusal::PrimitiveSemanticsChanged)
+                ),
+                (
+                    "changed initialization ordering",
+                    Err(operations::Refusal::PrimitiveSemanticsChanged)
+                ),
+                (
+                    "bypassed hostname cell",
+                    Err(operations::Refusal::PrimitiveSemanticsChanged)
+                ),
+                (
+                    "changed lazy cell import",
+                    Err(operations::Refusal::PrimitiveSemanticsChanged)
+                ),
+            ],
+            "staging initialization needs a checked complete-success profile",
+        );
     }
 
     fn assert_native_initialization_forwarding(matched: &context::MatchedDefinitions) {
