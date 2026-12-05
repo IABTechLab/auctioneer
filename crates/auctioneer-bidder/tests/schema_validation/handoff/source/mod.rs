@@ -549,7 +549,7 @@ mod tests {
             )
         );
         assert_eq!(inputs.sources, data.sources.as_slice());
-        assert_eq!(inputs.source_count(), 25);
+        assert_eq!(inputs.source_count(), 29);
         for (source, spec) in inputs.sources.iter().zip(source_roster()) {
             assert_eq!(source.unit, format!("{:?}", spec.unit));
             assert!(source.path.is_absolute());
@@ -597,7 +597,7 @@ mod tests {
         ]
     }
 
-    const INDEPENDENT_SOURCE_ROSTER: [(SourceUnit, &str); 25] = [
+    const INDEPENDENT_SOURCE_ROSTER: [(SourceUnit, &str); 29] = [
         (
             SourceUnit::Context(SourceRole::Native),
             "crates/auctioneer-bidder/src/schema/native.rs",
@@ -698,6 +698,22 @@ mod tests {
             SourceUnit::Caller(CallerSourceUnit::ExchangeRoot),
             "crates/auctioneer-exchange/src/lib.rs",
         ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::ExchangeResponse),
+            "crates/auctioneer-exchange/src/response.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::ExchangeOutcome),
+            "crates/auctioneer-exchange/src/outcome.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::CoreResult),
+            "crates/auctioneer-core/src/auction/result.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::RuntimeAuctionBudget),
+            "crates/auctioneer-runtime/src/auction_budget.rs",
+        ),
     ];
 
     fn assert_roster() {
@@ -709,7 +725,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             INDEPENDENT_SOURCE_ROSTER
         );
-        assert_eq!(complete.len(), 25);
+        assert_eq!(complete.len(), 29);
         assert_eq!(
             complete
                 .iter()
@@ -722,15 +738,15 @@ mod tests {
                 .iter()
                 .filter(|spec| matches!(spec.unit, SourceUnit::Caller(_)))
                 .count(),
-            14
+            18
         );
         let units: BTreeSet<_> = complete
             .iter()
             .map(|spec| format!("{:?}", spec.unit))
             .collect();
         let paths: BTreeSet<_> = complete.iter().map(|spec| spec.relative).collect();
-        assert_eq!(units.len(), 25);
-        assert_eq!(paths.len(), 25);
+        assert_eq!(units.len(), 29);
+        assert_eq!(paths.len(), 29);
     }
 
     fn assert_opening_coverage_control(
@@ -739,7 +755,7 @@ mod tests {
         data: &Fixture,
     ) {
         let mut reads = replay(data);
-        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(25));
+        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(29));
         assert_eq!(*reads.events.borrow(), expected_events());
         // Missing own-source coverage gates consumer entry and retains
         // every closing check.
@@ -1015,7 +1031,7 @@ mod tests {
                 registry_projection = Some((projection, lock_witness));
                 Ok::<_, ConsumerError>(count)
             });
-            assert_eq!(actual, Ok(25));
+            assert_eq!(actual, Ok(29));
             assert_opening_coverage_control(seed, view, &data);
             assert_postcapture_control(seed, view, &data);
             assert_eq!(
@@ -1157,7 +1173,7 @@ mod tests {
             expected.len()
         );
         assert!(census.dispatch.contains_key("validate_native"));
-        assert_eq!(caller.len(), 26);
+        assert_eq!(caller.len(), 46);
         assert!(
             caller["Context(ExchangeRun)::run_auction"]
                 .iter()
@@ -1395,7 +1411,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(25));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(29));
             for phase in [Phase::Before, Phase::After] {
                 for change_path in [true, false] {
                     let mut reads = replay(&data);
@@ -1588,7 +1604,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(25));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(29));
             assert_coverage_controls(seed, view, &data);
             assert_hash_controls(seed, view, &data);
             for (index, spec) in source_roster().enumerate() {
@@ -1652,7 +1668,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut positive = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(25));
+            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(29));
             assert_eq!(*positive.events.borrow(), expected_events());
             let mut refused = replay(&data);
             assert_eq!(

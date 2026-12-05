@@ -37,6 +37,10 @@ pub(in crate::schema_validation) enum CallerUnit {
     OpenRtbRoot,
     RuntimeRoot,
     ExchangeRoot,
+    ExchangeResponse,
+    ExchangeOutcome,
+    CoreResult,
+    RuntimeAuctionBudget,
 }
 
 struct BorrowedCallerSource<'a> {
@@ -2346,6 +2350,35 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeRun, "run_make_requests"),
             existing(SourceRole::ExchangeSchema, "admit"),
             existing(SourceRole::ExchangeSchema, "retain_valid"),
+            existing(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping"),
+            existing(SourceRole::ExchangeRun, "finish_outcome"),
+            caller(CallerUnit::ExchangeResponse, "build_response"),
+            caller(CallerUnit::ExchangeResponse, "collect_errors_and_warnings"),
+            caller(CallerUnit::ExchangeResponse, "ErrorRows < '_ >::serialize"),
+            caller(CallerUnit::ExchangeResponse, "assemble_ext"),
+            caller(CallerUnit::ExchangeResponse, "build_seatbids"),
+            caller(CallerUnit::ExchangeOutcome, "AuctionOutcome::new"),
+            caller(
+                CallerUnit::ExchangeOutcome,
+                "AuctionOutcome::into_bid_response",
+            ),
+            caller(CallerUnit::CoreResult, "CompletedAuction::new"),
+            caller(
+                CallerUnit::CoreResult,
+                "CompletedAuction::into_wire_response",
+            ),
+            caller(CallerUnit::CoreResult, "CompletedResponse::from_projection"),
+            caller(CallerUnit::CoreResult, "CompletedAuction::finish"),
+            caller(CallerUnit::CoreResult, "CompletedResponse::finish"),
+            caller(CallerUnit::CoreServices, "AuctionFunding::finish"),
+            caller(
+                CallerUnit::RuntimeAuctionBudget,
+                "ReservationBudget < '_ >::as_budget",
+            ),
+            caller(CallerUnit::RuntimeAuctionBudget, "Reservation < '_ >::drop"),
+            caller(CallerUnit::CoreResult, "AuctionFailure::new"),
+            caller(CallerUnit::CoreResult, "AuctionFailureReason::bounded"),
+            caller(CallerUnit::CoreResult, "bounded_detail"),
         ]
     }
 
