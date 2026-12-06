@@ -408,7 +408,7 @@ fn declaration_history(
         factory_sites: bounds
             .factory_boundary_profiles(classified.recipe())
             .map_err(|_error| Refusal::BoundaryProfiles)?,
-        bounds: Err(partition::CoupledRefusal::OwnSourceCoverage),
+        bounds: Ok(bounds),
     };
     Ok((declaration, profiles))
 }
