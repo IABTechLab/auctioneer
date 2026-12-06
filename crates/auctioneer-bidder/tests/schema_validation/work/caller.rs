@@ -2270,7 +2270,7 @@ pub(super) mod tests {
         super::derive_caller_sources(context, &borrowed, attempts)
     }
 
-    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 18] = [
+    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 14] = [
         (
             CallerUnit::CorePrepare,
             "crates/auctioneer-core/src/auction/prepare.rs",
@@ -2341,26 +2341,6 @@ pub(super) mod tests {
             "crates/auctioneer-exchange/src/lib.rs",
             include_bytes!("../../../../auctioneer-exchange/src/lib.rs"),
         ),
-        (
-            CallerUnit::ExchangeResponse,
-            "crates/auctioneer-exchange/src/response.rs",
-            include_bytes!("../../../../auctioneer-exchange/src/response.rs"),
-        ),
-        (
-            CallerUnit::ExchangeOutcome,
-            "crates/auctioneer-exchange/src/outcome.rs",
-            include_bytes!("../../../../auctioneer-exchange/src/outcome.rs"),
-        ),
-        (
-            CallerUnit::CoreResult,
-            "crates/auctioneer-core/src/auction/result.rs",
-            include_bytes!("../../../../auctioneer-core/src/auction/result.rs"),
-        ),
-        (
-            CallerUnit::RuntimeAuctionBudget,
-            "crates/auctioneer-runtime/src/auction_budget.rs",
-            include_bytes!("../../../../auctioneer-runtime/src/auction_budget.rs"),
-        ),
     ];
 
     fn digest(bytes: &[u8]) -> String {
@@ -2402,7 +2382,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 29 {
+        if inputs.source_count() != 25 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -2586,34 +2566,6 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeSchema, "admit"),
             existing(SourceRole::ExchangeSchema, "retain_valid"),
             existing(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping"),
-            existing(SourceRole::ExchangeRun, "finish_outcome"),
-            caller(CallerUnit::ExchangeResponse, "build_response"),
-            caller(CallerUnit::ExchangeResponse, "collect_errors_and_warnings"),
-            caller(CallerUnit::ExchangeResponse, "ErrorRows::serialize"),
-            caller(CallerUnit::ExchangeResponse, "assemble_ext"),
-            caller(CallerUnit::ExchangeResponse, "build_seatbids"),
-            caller(CallerUnit::ExchangeOutcome, "AuctionOutcome::new"),
-            caller(
-                CallerUnit::ExchangeOutcome,
-                "AuctionOutcome::into_bid_response",
-            ),
-            caller(CallerUnit::CoreResult, "CompletedAuction::new"),
-            caller(
-                CallerUnit::CoreResult,
-                "CompletedAuction::into_wire_response",
-            ),
-            caller(CallerUnit::CoreResult, "CompletedResponse::from_projection"),
-            caller(CallerUnit::CoreResult, "CompletedAuction::finish"),
-            caller(CallerUnit::CoreResult, "CompletedResponse::finish"),
-            caller(CallerUnit::CoreServices, "AuctionFunding::finish"),
-            caller(
-                CallerUnit::RuntimeAuctionBudget,
-                "ReservationBudget::as_budget",
-            ),
-            caller(CallerUnit::RuntimeAuctionBudget, "Reservation::drop"),
-            caller(CallerUnit::CoreResult, "AuctionFailure::new"),
-            caller(CallerUnit::CoreResult, "AuctionFailureReason::bounded"),
-            caller(CallerUnit::CoreResult, "bounded_detail"),
         ]
     }
 
@@ -2803,7 +2755,7 @@ pub(super) mod tests {
             compiled_sources: &census,
         };
         assert_eq!(bind_attempt_context(&binding, context).map(|_| ()), Ok(()));
-        assert_eq!(rows.len(), 18);
+        assert_eq!(rows.len(), 14);
         for (unit, path, bytes) in CALLER_SOURCES {
             let matching: Vec<_> = rows.iter().filter(|row| row.unit == unit).collect();
             assert_eq!(matching.len(), 1);

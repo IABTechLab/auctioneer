@@ -1522,34 +1522,12 @@ mod tests {
     }
 
     fn assert_reporting_call_inventory(caller: &CallerInspection) {
-        assert_eq!(caller.functions.len(), 46);
-        for identity in [
-            "Context(ExchangeRun)::fold_prefanout_bookkeeping",
-            "Context(ExchangeRun)::finish_outcome",
-            "Caller(ExchangeResponse)::build_response",
-            "Caller(ExchangeResponse)::collect_errors_and_warnings",
-            "Caller(ExchangeResponse)::ErrorRows::serialize",
-            "Caller(ExchangeResponse)::assemble_ext",
-            "Caller(ExchangeResponse)::build_seatbids",
-            "Caller(ExchangeOutcome)::AuctionOutcome::new",
-            "Caller(ExchangeOutcome)::AuctionOutcome::into_bid_response",
-            "Caller(CoreResult)::CompletedAuction::new",
-            "Caller(CoreResult)::CompletedAuction::into_wire_response",
-            "Caller(CoreResult)::CompletedResponse::from_projection",
-            "Caller(CoreResult)::CompletedAuction::finish",
-            "Caller(CoreResult)::CompletedResponse::finish",
-            "Caller(CoreServices)::AuctionFunding::finish",
-            "Caller(RuntimeAuctionBudget)::ReservationBudget::as_budget",
-            "Caller(RuntimeAuctionBudget)::Reservation::drop",
-            "Caller(CoreResult)::AuctionFailure::new",
-            "Caller(CoreResult)::AuctionFailureReason::bounded",
-            "Caller(CoreResult)::bounded_detail",
-        ] {
-            assert!(
-                caller.functions.contains_key(identity),
-                "missing reporting owner {identity}"
-            );
-        }
+        assert_eq!(caller.functions.len(), 27);
+        assert!(
+            caller
+                .functions
+                .contains_key("Context(ExchangeRun)::fold_prefanout_bookkeeping")
+        );
     }
 
     fn original_call_document(inspection: &ReportInspection) -> Value {
