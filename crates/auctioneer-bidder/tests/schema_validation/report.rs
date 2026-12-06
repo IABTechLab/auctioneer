@@ -154,6 +154,7 @@ struct ReportInspection {
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
+    histories: work::SourceHistories,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -445,7 +446,7 @@ fn inspect_current_report(
         recheck(seed, view, None)?;
         let result = (|| {
             let (registry, manifest) = check_dependency_context(seed, view, dependencies)?;
-            let (primitive, calls, caller, scalar, input_stack) =
+            let (primitive, calls, caller, scalar, input_stack, histories) =
                 handoff::with_current_sources(seed, view, |inputs| {
                     let (_, bytes, _) = inputs
                         .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
@@ -473,7 +474,14 @@ fn inspect_current_report(
                     );
                     let input_stack = work::matched_context_definitions(inputs, seed, view)
                         .map(|definitions| stack::input_stack_data(&definitions));
-                    Ok((primitive, inspection.calls, caller, scalar, input_stack))
+                    Ok((
+                        primitive,
+                        inspection.calls,
+                        caller,
+                        scalar,
+                        input_stack,
+                        programs.histories,
+                    ))
                 })
                 .map_err(|failure| match failure {
                     handoff::SourceError::Interpretation(error) => error,
@@ -504,6 +512,7 @@ fn inspect_current_report(
                 caller,
                 scalar,
                 input_stack,
+                histories,
             })
         })();
         recheck(seed, view, None)?;
@@ -951,7 +960,8 @@ mod tests {
     };
     use crate::schema_validation::operations::premises::programs::CurrentPrograms;
     use crate::schema_validation::{
-        handoff, operations, public_names as dispositions, work::CallerInspection,
+        handoff, operations, public_names as dispositions,
+        work::{CallerInspection, SourceHistories},
     };
     use proc_macro2::{TokenStream, TokenTree};
     use quote::ToTokens as _;
@@ -1536,6 +1546,54 @@ mod tests {
         );
     }
 
+    struct WorkBoundRetention {
+        actual: Vec<(String, bool)>,
+        expected: Vec<(String, bool)>,
+    }
+
+    fn retained_work_bounds(
+        histories: &SourceHistories,
+        bodies: &Bodies<'_>,
+    ) -> WorkBoundRetention {
+        let recipes = bodies
+            .analyses()
+            .iter()
+            .map(|(owner, marker, body)| {
+                (
+                    (owner.as_str(), marker.as_str()),
+                    body.as_ref().unwrap().recipe(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut actual = histories
+            .profiles
+            .iter()
+            .map(|profile| {
+                let recipe = recipes[&(profile.owner.as_str(), profile.marker.as_str())];
+                let retained = profile.bounds.as_ref().is_ok_and(|bounds| {
+                    bounds.roots() == recipe.roots.as_slice()
+                        && bounds.node_cap() == histories.input_limits.nodes
+                        && (
+                            bounds.population().factories,
+                            bounds.population().validations,
+                        ) == (1, 1)
+                        && bounds.check_own_source_populations() == Ok(())
+                        && bounds.validation_boundary_profiles(recipe).as_ref()
+                            == Ok(&profile.sites)
+                        && bounds.factory_boundary_profiles(recipe).as_ref()
+                            == Ok(&profile.factory_sites)
+                });
+                (format!("{}::{}", profile.owner, profile.marker), retained)
+            })
+            .collect::<Vec<_>>();
+        actual.sort_by(|left, right| left.0.cmp(&right.0));
+        let expected = recipes
+            .keys()
+            .map(|(owner, marker)| (format!("{owner}::{marker}"), true))
+            .collect();
+        WorkBoundRetention { actual, expected }
+    }
+
     fn original_call_document(inspection: &ReportInspection) -> Value {
         let caller = inspection.caller.as_ref().unwrap();
         let declarations = inspection
@@ -1563,7 +1621,7 @@ mod tests {
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        let (report, diagnostics, scalar, input_stack_result) =
+        let (report, diagnostics, scalar, input_stack_result, work_bounds) =
             with_case(|seed, view, bodies, census, coverage, dependencies| {
                 assert_current_program_correspondence(seed, view);
                 assert_eq!(
@@ -1575,6 +1633,7 @@ mod tests {
                 assert_contexts_refuse(seed, view, bodies, census, coverage);
                 let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
                 assert_report_call_inventory(&inspection, view);
+                let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let diagnostics = original_call_document(&inspection);
                 let report = inspection.document;
                 assert_eq!(report["binding"], *view.binding());
@@ -1584,6 +1643,7 @@ mod tests {
                     diagnostics,
                     inspection.scalar,
                     inspection.input_stack,
+                    work_bounds,
                 )
             });
         // Outer capture closing checks precede diagnostic publication too.
@@ -1595,6 +1655,10 @@ mod tests {
             "the canonical inspection must retain its same-window input-stack derivation: {input_stack:?}"
         );
         assert_eq!(input_stack.target_frames_unavailable(), Some(true));
+        assert_eq!(
+            work_bounds.actual, work_bounds.expected,
+            "canonical inspection must retain every original coupled bound, not just its summary"
+        );
         assert_eq!(
             scalar.map(|profile| (
                 profile.raw_utf8_with_quotes_upper(),

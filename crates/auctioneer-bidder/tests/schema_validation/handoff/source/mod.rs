@@ -1214,6 +1214,24 @@ mod tests {
                 .unwrap();
             }
         }
+        let retained = profiles
+            .iter()
+            .map(|profile| {
+                profile.bounds.as_ref().is_ok_and(|bounds| {
+                    bounds.node_cap() == histories.input_limits.nodes
+                        && (
+                            bounds.population().factories,
+                            bounds.population().validations,
+                        ) == (1, 1)
+                        && bounds.check_own_source_populations() == Ok(())
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            retained,
+            vec![true; 16],
+            "same-window profiles must retain complete coupled source bounds, including zero-regex declarations"
+        );
     }
 
     fn assert_program_projection(

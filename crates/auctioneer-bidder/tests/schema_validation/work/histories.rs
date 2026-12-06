@@ -40,7 +40,7 @@ pub(in crate::schema_validation) struct DeclarationHistory {
     pub hostname_callbacks_upper: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct SourceHistories {
     pub input_limits: SchemaInputLimits,
     pub searches: Vec<SearchHistory>,
@@ -48,12 +48,13 @@ pub(in crate::schema_validation) struct SourceHistories {
     pub profiles: Vec<DeclarationProfiles>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct DeclarationProfiles {
     pub owner: String,
     pub marker: String,
     pub sites: Vec<partition::BoundaryProfile>,
     pub factory_sites: Vec<partition::BoundaryProfile>,
+    pub bounds: Result<partition::CoupledSearchBounds, partition::CoupledRefusal>,
 }
 
 // Owned diagnostic DATA, not resolved edges, costs or a source receipt.
@@ -407,6 +408,7 @@ fn declaration_history(
         factory_sites: bounds
             .factory_boundary_profiles(classified.recipe())
             .map_err(|_error| Refusal::BoundaryProfiles)?,
+        bounds: Err(partition::CoupledRefusal::OwnSourceCoverage),
     };
     Ok((declaration, profiles))
 }

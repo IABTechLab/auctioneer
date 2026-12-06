@@ -236,7 +236,21 @@ pub(in crate::schema_validation) struct CoupledSearchBounds {
 }
 
 impl CoupledSearchBounds {
-    pub(super) fn check_own_source_populations(&self) -> Result<(), CoupledRefusal> {
+    pub(in crate::schema_validation) fn roots(&self) -> &[usize] {
+        &self.input.roots
+    }
+
+    pub(in crate::schema_validation) fn node_cap(&self) -> u64 {
+        self.input.node_cap
+    }
+
+    pub(in crate::schema_validation) fn population(&self) -> CoupledPopulation {
+        self.input.population
+    }
+
+    pub(in crate::schema_validation) fn check_own_source_populations(
+        &self,
+    ) -> Result<(), CoupledRefusal> {
         let own_source = match &self.own_source {
             Ok(value) => value,
             Err(Refusal::Overflow) => return Err(CoupledRefusal::Overflow),
@@ -5448,6 +5462,9 @@ mod coupled_tests {
                     let result = searches(&fixture, cap, population);
                     assert!(result.is_ok(), "search invocation derivation: {result:?}");
                     let bounds = result.unwrap();
+                    assert_eq!(bounds.roots(), fixture.recipe.roots.as_slice());
+                    assert_eq!(bounds.node_cap(), cap);
+                    assert_eq!(bounds.population(), population);
                     assert_single_result(
                         &bounds,
                         &fixture,
