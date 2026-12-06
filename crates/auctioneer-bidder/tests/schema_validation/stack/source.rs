@@ -90,12 +90,49 @@ struct UnwindCleanupPath {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-enum Refusal {
+pub(in crate::schema_validation) enum Refusal {
     MissingCallee(usize),
     Cycle(usize),
     PartialCleanup,
     UnwindSource,
     UnwindShape,
+}
+
+// Owned partial source projections. This is not a frame-byte fact or a
+// whole-stack completion capability, and has no deserializing constructor.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedStackData {
+    shape: StackShape,
+    partial_cleanup: Vec<PartialCleanupPath>,
+    unwind_cleanup: Vec<UnwindCleanupPath>,
+}
+
+impl GeneratedStackData {
+    pub(in crate::schema_validation) fn roots(&self) -> &[usize] {
+        &self.shape.roots
+    }
+
+    pub(in crate::schema_validation) fn function_frames(&self) -> impl Iterator<Item = usize> {
+        self.shape
+            .frames
+            .iter()
+            .filter_map(|frame| match &frame.key {
+                FrameKey::Function(id) => Some(*id),
+                FrameKey::Callback(_) => None,
+            })
+    }
+
+    pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> bool {
+        self.shape.frames.iter().all(|frame| frame.bytes.is_none())
+    }
+}
+
+// Tests-first composition boundary; do not claim a completed source result.
+pub(in crate::schema_validation) const fn generated_stack_data(
+    _recipe: &Recipe,
+    _schedule: &OwnerSchedule,
+) -> Result<GeneratedStackData, Refusal> {
+    Err(Refusal::UnwindSource)
 }
 
 struct OwnerAnalysis {
@@ -1555,13 +1592,13 @@ mod input_derivation {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivePath, CallEdge, CounterCallback, DutyKind, FrameKey, FrameSlot, InputCall,
-        InputChild, InputCleanup, InputDependency, InputDescent, InputExit, InputFrame,
+        ActivePath, CallEdge, CounterCallback, DutyKind, FrameKey, FrameSlot, GeneratedStackData,
+        InputCall, InputChild, InputCleanup, InputDependency, InputDescent, InputExit, InputFrame,
         InputFunction, InputIteration, InputOwnCallback, InputRecurrence, InputRelease,
         InputSerialization, InputSite, InputStackContract, InputStackRefusal, InputVisitBound,
         OwnerAnalysis, PartialCleanupPath, Refusal, StackDuty, StackShape, UnwindCleanupPath,
-        check_sources, derive_input_stack, derive_shape, partial_cleanup_paths,
-        unwind_cleanup_paths,
+        check_sources, derive_input_stack, derive_shape, generated_stack_data,
+        partial_cleanup_paths, unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{descriptor::ValidationView, with_current_descriptor};
@@ -3123,6 +3160,8 @@ mod tests {
             assert_eq!(checked.recheck(view), Ok(()));
             assert_actual_partial_cleanup(checked.analyses(), declarations, view.graph());
             assert_eq!(checked.recheck(view), Ok(()));
+            assert_generated_stack_composition(checked.analyses(), view.graph());
+            assert_eq!(checked.recheck(view), Ok(()));
             assert_actual_input_stack(seed, view);
             assert_eq!(checked.recheck(view), Ok(()));
             Ok(current_guard_count(checked.analyses()))
@@ -3130,6 +3169,45 @@ mod tests {
         .unwrap();
         // Check owned census DATA only after the source and outer capture close.
         assert_eq!(guarded, 0, "patched current generated guard census");
+    }
+
+    fn assert_generated_stack_composition(analyses: &[OwnerAnalysis], graph: &Value) {
+        let mut outcomes = Vec::new();
+        for analysis in analyses {
+            let recipe = analysis.operations.recipe();
+            let schedule =
+                owner_schedule_data(recipe, graph, &analysis.owner, &analysis.marker).unwrap();
+            let expected = GeneratedStackData {
+                shape: analysis.shape.as_ref().unwrap().clone(),
+                partial_cleanup: analysis.partial_cleanup.as_ref().unwrap().clone(),
+                unwind_cleanup: analysis.unwind_cleanup.as_ref().unwrap().clone(),
+            };
+            let actual = generated_stack_data(recipe, &schedule);
+            let (factory, validation) = schedule.roots();
+            assert_ne!(factory, validation);
+            let mut missing = recipe.clone();
+            assert!(missing.functions.remove(&validation).is_some());
+            let mut recursive = recipe.clone();
+            recursive.functions.get_mut(&factory).unwrap().body.kind = Kind::Call {
+                target: factory,
+                arguments: Vec::new(),
+                evaluation: Vec::new(),
+            };
+            outcomes.push((
+                analysis.owner.as_str(),
+                actual == Ok(expected),
+                generated_stack_data(&missing, &schedule)
+                    == Err(Refusal::MissingCallee(validation)),
+                generated_stack_data(&recursive, &schedule) == Err(Refusal::Cycle(factory)),
+            ));
+        }
+        assert!(!outcomes.is_empty());
+        assert!(
+            outcomes
+                .iter()
+                .all(|(_, original, missing, cycle)| *original && *missing && *cycle),
+            "generated stack composition must retain all source paths and original refusals: {outcomes:?}"
+        );
     }
 
     fn current_guard_count(analyses: &[OwnerAnalysis]) -> usize {

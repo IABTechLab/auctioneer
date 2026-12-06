@@ -3,6 +3,9 @@
 //! The authenticated operation-graph/source join remains a separate obligation.
 
 mod source;
+pub(in crate::schema_validation) use source::{
+    GeneratedStackData, Refusal as GeneratedStackRefusal, generated_stack_data,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FrameBytes(u64);

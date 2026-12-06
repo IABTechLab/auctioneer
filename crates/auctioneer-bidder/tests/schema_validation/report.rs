@@ -6,7 +6,7 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::{handoff, operations, public_names, storage, work};
+use super::{handoff, operations, public_names, stack, storage, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
 use crate::schema_cache_bounds::NfaDimensions;
@@ -112,6 +112,7 @@ struct GeneratedStorageSchedule {
     owner: String,
     marker: String,
     schedule: storage::OwnerSchedule,
+    stack: Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
 }
 
 // Retained partial source results, not common-source proof authority.
@@ -369,6 +370,7 @@ fn derive_current_derivations(
         generated_storage.push(GeneratedStorageSchedule {
             owner: owner.clone(),
             marker: marker.clone(),
+            stack: stack::generated_stack_data(body.recipe(), &schedule),
             schedule,
         });
     }
@@ -951,7 +953,7 @@ mod tests {
     use quote::ToTokens as _;
     use serde_json::{Value, json};
     use std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         fs, io, mem,
         path::{Path, PathBuf},
         str::from_utf8,
@@ -1901,6 +1903,7 @@ mod tests {
             let report = describe_validation(seed, view, bodies, census, coverage).unwrap();
             assert_eq!(report.document, current);
             assert_generated_storage_sources(&report, view);
+            assert_generated_stack_sources(&report, bodies);
             assert_source_derivation_output(&report);
         });
     }
@@ -1929,6 +1932,44 @@ mod tests {
             })
             .collect::<BTreeSet<_>>();
         assert_eq!(actual_owners, expected_owners);
+    }
+
+    fn assert_generated_stack_sources(report: &CurrentReport, bodies: &Bodies<'_>) {
+        let expected = bodies
+            .analyses()
+            .iter()
+            .map(|(owner, marker, result)| {
+                (
+                    (owner.as_str(), marker.as_str()),
+                    result.as_ref().unwrap().recipe(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut outcomes = Vec::new();
+        for row in &report.derivations.generated_storage {
+            let recipe = expected
+                .get(&(row.owner.as_str(), row.marker.as_str()))
+                .unwrap();
+            outcomes.push((
+                row.owner.as_str(),
+                row.stack.as_ref().map(|projection| {
+                    (
+                        projection.roots() == recipe.roots.as_slice(),
+                        projection.function_frames().collect::<BTreeSet<_>>()
+                            == recipe.functions.keys().copied().collect(),
+                        projection.target_frames_unavailable(),
+                    )
+                }),
+            ));
+        }
+        assert_eq!(outcomes.len(), expected.len());
+        assert!(!outcomes.is_empty());
+        assert!(
+            outcomes
+                .iter()
+                .all(|(_, result)| *result == Ok((true, true, true))),
+            "canonical report must retain generated stack roots, frames and unavailable target bytes: {outcomes:?}"
+        );
     }
 
     fn assert_source_derivation_output(report: &CurrentReport) {
