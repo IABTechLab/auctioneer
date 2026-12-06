@@ -127,12 +127,20 @@ impl GeneratedStackData {
     }
 }
 
-// Tests-first composition boundary; do not claim a completed source result.
-pub(in crate::schema_validation) const fn generated_stack_data(
-    _recipe: &Recipe,
-    _schedule: &OwnerSchedule,
+// Reuse the original projections and refusal order without another body
+// window, fabricated frame bytes or a whole-stack completeness claim.
+pub(in crate::schema_validation) fn generated_stack_data(
+    recipe: &Recipe,
+    schedule: &OwnerSchedule,
 ) -> Result<GeneratedStackData, Refusal> {
-    Err(Refusal::UnwindSource)
+    let shape = derive_shape(recipe)?;
+    let partial_cleanup = partial_cleanup_paths(recipe, &shape, schedule)?;
+    let unwind_cleanup = unwind_cleanup_paths(recipe, &shape, schedule)?;
+    Ok(GeneratedStackData {
+        shape,
+        partial_cleanup,
+        unwind_cleanup,
+    })
 }
 
 struct OwnerAnalysis {

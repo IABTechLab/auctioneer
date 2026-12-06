@@ -1947,9 +1947,7 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         let mut outcomes = Vec::new();
         for row in &report.derivations.generated_storage {
-            let recipe = expected
-                .get(&(row.owner.as_str(), row.marker.as_str()))
-                .unwrap();
+            let recipe = expected[&(row.owner.as_str(), row.marker.as_str())];
             outcomes.push((
                 row.owner.as_str(),
                 row.stack.as_ref().map(|projection| {
