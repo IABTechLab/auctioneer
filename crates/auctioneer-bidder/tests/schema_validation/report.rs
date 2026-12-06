@@ -1621,7 +1621,7 @@ mod tests {
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        let (report, diagnostics, scalar, input_stack_result, work_bounds) =
+        let (report, diagnostics, scalar, input_stack_result, work_bounds, identity_support) =
             with_case(|seed, view, bodies, census, coverage, dependencies| {
                 assert_current_program_correspondence(seed, view);
                 assert_eq!(
@@ -1634,6 +1634,15 @@ mod tests {
                 let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
                 assert_report_call_inventory(&inspection, view);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
+                let caller = inspection.caller.as_ref().unwrap();
+                let identity_support = [
+                    "Context(ExchangeSplit)::GroupedBidders::bidder_imps",
+                    "Context(ExchangeRun)::apply_sampling",
+                    "Context(ExchangeRun)::record_construction_outcome",
+                    "Caller(BidderTypes)::BidderName::new",
+                    "Caller(BidderTypes)::BidderName::as_str",
+                ]
+                .map(|name| (name, caller.functions.contains_key(name)));
                 let diagnostics = original_call_document(&inspection);
                 let report = inspection.document;
                 assert_eq!(report["binding"], *view.binding());
@@ -1644,6 +1653,7 @@ mod tests {
                     inspection.scalar,
                     inspection.input_stack,
                     work_bounds,
+                    identity_support,
                 )
             });
         // Outer capture closing checks precede diagnostic publication too.
@@ -1658,6 +1668,17 @@ mod tests {
         assert_eq!(
             work_bounds.actual, work_bounds.expected,
             "canonical inspection must retain every original coupled bound, not just its summary"
+        );
+        assert_eq!(
+            identity_support,
+            [
+                ("Context(ExchangeSplit)::GroupedBidders::bidder_imps", true),
+                ("Context(ExchangeRun)::apply_sampling", true),
+                ("Context(ExchangeRun)::record_construction_outcome", true),
+                ("Caller(BidderTypes)::BidderName::new", true),
+                ("Caller(BidderTypes)::BidderName::as_str", true),
+            ],
+            "requested-name lineage support must be inventoried, not hidden behind the core census"
         );
         assert_eq!(
             scalar.map(|profile| (

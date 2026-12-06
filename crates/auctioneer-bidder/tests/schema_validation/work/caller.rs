@@ -1980,7 +1980,7 @@ fn derive_matched_caller(
     split_gates(matched)?;
     run_locals(matched)?;
     let reporting = context_anchor(super::SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
-    // Schema reporting ends at this transfer; later response work is excluded.
+    // Ownership evidence only; schema-owned pricing stops at admission return.
     statement(
         body(matched, reporting)?,
         reporting,
@@ -2233,6 +2233,14 @@ pub(super) mod tests {
                 || sha256 != digest(bytes)
             {
                 return Err("caller byte correspondence");
+            }
+        }
+        for path in [
+            "crates/auctioneer-bidder/src/types.rs",
+            "crates/auctioneer-bidder/src/lib.rs",
+        ] {
+            if inputs.source_record(path).is_none() {
+                return Err("requested-name type and re-export source census");
             }
         }
         consumed_binding_setup(inputs, seed, view)
@@ -3007,18 +3015,209 @@ pub(super) mod tests {
         );
         assert_eq!(derive_caller_sources(&context, &rows, 3), Ok(contract));
         assert_fold_reporting_transfers(&context, &rows);
+        assert_requested_key_reporting(&context, &rows);
     }
 
-    fn assert_fold_reporting_transfers(context: &ContextSources<'_>, rows: &[CallerSource]) {
-        let borrowed: Vec<_> = rows
+    fn replace_function_body(file: &mut syn::File, name: &str, replacement: &syn::Block) {
+        let mut changed = Vec::new();
+        for item in &mut file.items {
+            if let syn::Item::Fn(function) = item
+                && function.sig.ident == name
+            {
+                *function.block = replacement.clone();
+                changed.push(replacement);
+            }
+            if let Some((owner, method)) = name.split_once("::")
+                && let syn::Item::Impl(implementation) = item
+                && implementation.self_ty.to_token_stream().to_string() == owner
+            {
+                for member in &mut implementation.items {
+                    if let syn::ImplItem::Fn(function) = member
+                        && function.sig.ident == method
+                    {
+                        function.block = replacement.clone();
+                        changed.push(replacement);
+                    }
+                }
+            }
+        }
+        assert_eq!(changed.len(), 1, "one original fixture function: {name}");
+    }
+
+    fn allocated_error_map_control(file: &syn::File) -> syn::Block {
+        let mut block = function(file, "run_auction");
+        let initializer = block
+            .stmts
+            .iter_mut()
+            .find_map(|statement| {
+                let syn::Stmt::Local(binding) = statement else {
+                    return None;
+                };
+                matches!(&binding.pat, syn::Pat::Ident(pattern)
+                if pattern.ident == "make_requests_output")
+                .then_some(binding)
+            })
+            .unwrap();
+        let syn::Expr::Struct(output) = initializer.init.as_mut().unwrap().expr.as_mut() else {
+            panic!("original output struct initializer");
+        };
+        let field = output.fields.iter_mut().find(|field| {
+            matches!(&field.member, syn::Member::Named(name) if name == "bidder_pre_errors")
+        }).unwrap();
+        assert_eq!(
+            field.expr.to_token_stream().to_string(),
+            quote!(BTreeMap::new()).to_string()
+        );
+        field.expr = syn::parse_quote! {
+            capped.iter().map(|pbr| (pbr.bidder.clone(), Vec::with_capacity(11))).collect()
+        };
+        block
+    }
+
+    fn duplicated_scope_control(file: &syn::File) -> syn::Block {
+        let mut block = function(file, "run_auction");
+        let loops = block
+            .stmts
             .iter()
+            .enumerate()
+            .filter_map(|(index, statement)| {
+                matches!(statement, syn::Stmt::Expr(syn::Expr::ForLoop(loop_), None)
+                if loop_.pat.to_token_stream().to_string() == "pbr"
+                    && loop_.expr.to_token_stream().to_string() == quote!(&mut capped).to_string())
+                .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let [index] = loops.as_slice() else {
+            panic!("one original construction loop");
+        };
+        block.stmts.insert(*index, syn::parse_quote! {
+            if let Some(first) = capped.first() {
+                capped.push(PerBidderRequest {
+                    bidder: first.bidder.clone(), base: first.base.clone(), request: first.request.clone(),
+                });
+            }
+        });
+        block
+    }
+
+    fn borrowed_sources(rows: &[CallerSource]) -> Vec<BorrowedCallerSource<'_>> {
+        rows.iter()
             .map(|row| BorrowedCallerSource {
                 unit: row.unit,
                 path: row.path,
                 bytes: &row.bytes,
                 sha256: &row.sha256,
             })
-            .collect();
+            .collect()
+    }
+
+    fn assert_requested_key_reporting(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let borrowed = borrowed_sources(rows);
+        let original = super::ParsedSources::new(context, &borrowed).unwrap();
+        let run_owner = Owner::Context(SourceRole::ExchangeRun);
+        let split_owner = Owner::Context(SourceRole::ExchangeSplit);
+        let run = original.file(run_owner).unwrap();
+        let mut cross_key = function(run, "record_construction_outcome");
+        cross_key.stmts.insert(
+            0,
+            syn::parse_quote! {
+                let bidder = &BidderName::new("fake_other");
+            },
+        );
+        let controls = [
+            (
+                "recursive map view",
+                split_owner,
+                "GroupedBidders::bidder_imps",
+                syn::parse_quote!({ self.bidder_imps() }),
+            ),
+            (
+                "duplicated sampling",
+                run_owner,
+                "apply_sampling",
+                syn::parse_quote!({
+                    let mut kept = names.clone();
+                    kept.extend(names);
+                    kept
+                }),
+            ),
+            (
+                "cross-key earlier reporting",
+                run_owner,
+                "record_construction_outcome",
+                cross_key,
+            ),
+            (
+                "allocated empty incoming vectors",
+                run_owner,
+                "run_auction",
+                allocated_error_map_control(run),
+            ),
+            (
+                "duplicated requested scope",
+                run_owner,
+                "run_auction",
+                duplicated_scope_control(run),
+            ),
+        ];
+        let mut outcomes = Vec::new();
+        // Original AST DATA below the byte gate; digest refusal must not mask
+        // missing ownership semantics in the actual caller matcher.
+        for (label, owner, name, replacement) in controls {
+            let mut parsed = super::ParsedSources::new(context, &borrowed).unwrap();
+            let matched = super::match_rules(&parsed).unwrap();
+            assert_eq!(
+                super::derive_matched_caller(&parsed, &matched),
+                Ok(expected())
+            );
+            let (_, file) = parsed
+                .files
+                .iter_mut()
+                .find(|(key, _)| *key == owner)
+                .unwrap();
+            assert_ne!(
+                function(file, name).to_token_stream().to_string(),
+                replacement.to_token_stream().to_string(),
+                "changed original fixture: {label}"
+            );
+            replace_function_body(file, name, &replacement);
+            assert_eq!(
+                function(file, name).to_token_stream().to_string(),
+                replacement.to_token_stream().to_string()
+            );
+            let changed = super::match_rules(&parsed).unwrap();
+            outcomes.push((label, super::derive_matched_caller(&parsed, &changed)));
+            let restored_match = super::match_rules(&original).unwrap();
+            assert_eq!(
+                super::derive_matched_caller(&original, &restored_match),
+                Ok(expected())
+            );
+        }
+        let refused = |role| Err(Refusal::Context(ContextRefusal::SourceShape(role)));
+        assert_eq!(
+            outcomes,
+            vec![
+                ("recursive map view", refused(SourceRole::ExchangeSplit)),
+                ("duplicated sampling", refused(SourceRole::ExchangeRun)),
+                (
+                    "cross-key earlier reporting",
+                    refused(SourceRole::ExchangeRun)
+                ),
+                (
+                    "allocated empty incoming vectors",
+                    refused(SourceRole::ExchangeRun)
+                ),
+                (
+                    "duplicated requested scope",
+                    refused(SourceRole::ExchangeRun)
+                ),
+            ],
+            "requested-key freshness must follow source lineage, not empty length or base identity"
+        );
+    }
+
+    fn assert_fold_reporting_transfers(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let borrowed = borrowed_sources(rows);
         let parsed = super::ParsedSources::new(context, &borrowed).unwrap();
         let anchor = existing(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
         let original: syn::Stmt = syn::parse_quote! {

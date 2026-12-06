@@ -1054,7 +1054,6 @@ mod tests {
             history_seed_refusal,
             Some(Err(work::HistoryRefusal::OpeningSeed))
         );
-        assert_eq!(caller_setup, Some(Ok(())));
         work::assert_consumed_projection(caller_projection.unwrap());
         let attached = program_certificates.unwrap();
         assert_eq!(attached.as_ref().map(|_| ()), Ok(()));
@@ -1070,6 +1069,7 @@ mod tests {
             registry_acceptance,
             Some(Ok(premises::Qualification::Unqualified))
         );
+        assert_eq!(caller_setup, Some(Ok(())));
     }
 
     fn manifest_lock_witness(manifest: &Value) -> &str {
