@@ -863,6 +863,56 @@ enum InputStackRefusal {
     UnsupportedOwnCall(InputSite),
 }
 
+// Retain the whole conditional projection, including its original refusal.
+// This is source DATA, not common completeness or a target-frame receipt.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct InputStackData {
+    result: Result<InputStackContract, InputStackRefusal>,
+}
+
+impl InputStackData {
+    pub(in crate::schema_validation) fn own_frame_count(&self) -> Option<usize> {
+        self.result
+            .as_ref()
+            .ok()
+            .map(|contract| contract.frames.len())
+    }
+
+    pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> Option<bool> {
+        self.result.as_ref().ok().map(|contract| {
+            contract.frames.iter().all(|(_, bytes)| bytes.is_none())
+                && once(&contract.serialization.slot)
+                    .chain(&contract.dependencies)
+                    .chain(contract.calls.iter().flat_map(|call| &call.arguments))
+                    .chain(contract.iterations.iter().flat_map(|iteration| {
+                        [
+                            &iteration.construction,
+                            &iteration.next,
+                            &iteration.retirement,
+                        ]
+                    }))
+                    .chain(
+                        contract.own_callbacks.iter().flat_map(|callback| {
+                            once(&callback.adapter).chain(&callback.nested_slots)
+                        }),
+                    )
+                    .all(|slot| slot.bytes.is_none())
+                && contract
+                    .own_callbacks
+                    .iter()
+                    .all(|callback| callback.bytes.is_none())
+        })
+    }
+}
+
+pub(in crate::schema_validation) fn input_stack_data(
+    _definitions: &[(SourceRole, syn::Item)],
+) -> InputStackData {
+    InputStackData {
+        result: Err(InputStackRefusal::SourceDrift(InputFunction::Measure)),
+    }
+}
+
 #[cfg(test)]
 use input_derivation::derive_input_stack;
 
@@ -1600,13 +1650,13 @@ mod input_derivation {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivePath, CallEdge, CounterCallback, DutyKind, FrameKey, FrameSlot, GeneratedStackData,
-        InputCall, InputChild, InputCleanup, InputDependency, InputDescent, InputExit, InputFrame,
-        InputFunction, InputIteration, InputOwnCallback, InputRecurrence, InputRelease,
-        InputSerialization, InputSite, InputStackContract, InputStackRefusal, InputVisitBound,
-        OwnerAnalysis, PartialCleanupPath, Refusal, StackDuty, StackShape, UnwindCleanupPath,
-        check_sources, derive_input_stack, derive_shape, generated_stack_data,
-        partial_cleanup_paths, unwind_cleanup_paths,
+        ActivePath, CallEdge, CounterCallback, DutyKind, FrameBytes, FrameKey, FrameSlot,
+        GeneratedStackData, InputCall, InputChild, InputCleanup, InputDependency, InputDescent,
+        InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback, InputRecurrence,
+        InputRelease, InputSerialization, InputSite, InputStackContract, InputStackData,
+        InputStackRefusal, InputVisitBound, OwnerAnalysis, PartialCleanupPath, Refusal, StackDuty,
+        StackShape, UnwindCleanupPath, check_sources, derive_input_stack, derive_shape,
+        generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{descriptor::ValidationView, with_current_descriptor};
@@ -2433,6 +2483,95 @@ mod tests {
         assert_input_definition_refusals(&definitions, &expected);
         assert_input_profile_refusals(&definitions, &expected);
         assert_input_type_profile_refuses(&definitions, &expected);
+        assert_input_unavailable_frame_categories();
+        assert_retained_input_stack(&definitions, &expected);
+    }
+
+    fn assert_input_unavailable_frame_categories() {
+        type Slot = fn(&mut InputStackContract) -> &mut Option<FrameBytes>;
+        let slots: [Slot; 10] = [
+            |contract| &mut contract.frames.first_mut().unwrap().1,
+            |contract| &mut contract.dependencies.first_mut().unwrap().bytes,
+            |contract| {
+                &mut contract
+                    .calls
+                    .iter_mut()
+                    .find_map(|call| call.arguments.first_mut())
+                    .unwrap()
+                    .bytes
+            },
+            |contract| &mut contract.serialization.slot.bytes,
+            |contract| &mut contract.iterations.first_mut().unwrap().construction.bytes,
+            |contract| &mut contract.iterations.first_mut().unwrap().next.bytes,
+            |contract| &mut contract.iterations.first_mut().unwrap().retirement.bytes,
+            |contract| &mut contract.own_callbacks.first_mut().unwrap().bytes,
+            |contract| &mut contract.own_callbacks.first_mut().unwrap().adapter.bytes,
+            |contract| {
+                &mut contract
+                    .own_callbacks
+                    .iter_mut()
+                    .find_map(|callback| callback.nested_slots.first_mut())
+                    .unwrap()
+                    .bytes
+            },
+        ];
+        let mut outcomes = Vec::new();
+        for slot in slots {
+            let mut contract = expected_input_stack();
+            assert_eq!(*slot(&mut contract), None);
+            *slot(&mut contract) = Some(FrameBytes(17));
+            let retained = InputStackData {
+                result: Ok(contract),
+            };
+            outcomes.push(retained.target_frames_unavailable());
+        }
+        assert_eq!(
+            outcomes,
+            vec![Some(false); 10],
+            "every own, argument, serialization, iteration and callback frame category must remain explicit"
+        );
+    }
+
+    fn assert_retained_input_stack(
+        definitions: &[(SourceRole, syn::Item)],
+        expected: &InputStackContract,
+    ) {
+        let original = super::input_stack_data(definitions);
+        let mut outcomes = Vec::new();
+        for (edit, refusal) in [
+            (
+                InputDefinitionEdit::Missing,
+                InputStackRefusal::MissingFunction(InputFunction::CounterFlush),
+            ),
+            (
+                InputDefinitionEdit::Duplicate,
+                InputStackRefusal::DuplicateFunction(InputFunction::CounterFlush),
+            ),
+            (
+                InputDefinitionEdit::Drift,
+                InputStackRefusal::SourceDrift(InputFunction::CounterFlush),
+            ),
+        ] {
+            let changed = edited_input_definition(definitions, InputFunction::CounterFlush, edit);
+            let retained = super::input_stack_data(&changed);
+            outcomes.push((
+                retained.result == Err(refusal),
+                retained.own_frame_count(),
+                retained.target_frames_unavailable(),
+            ));
+        }
+        assert_eq!(
+            original.result.as_ref(),
+            Ok(expected),
+            "the report input-stack seam must retain the entire original projection"
+        );
+        assert_eq!(original.own_frame_count(), Some(10));
+        assert_eq!(original.target_frames_unavailable(), Some(true));
+        assert_eq!(
+            outcomes,
+            vec![(true, None, None); 3],
+            "retained input-stack data must preserve distinct selection/profile refusals"
+        );
     }
 
     fn assert_input_type_profile_refuses(

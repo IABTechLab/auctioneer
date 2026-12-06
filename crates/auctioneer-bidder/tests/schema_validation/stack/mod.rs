@@ -4,7 +4,8 @@
 
 mod source;
 pub(in crate::schema_validation) use source::{
-    GeneratedStackData, Refusal as GeneratedStackRefusal, generated_stack_data,
+    GeneratedStackData, InputStackData, Refusal as GeneratedStackRefusal, generated_stack_data,
+    input_stack_data,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

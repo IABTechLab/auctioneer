@@ -153,6 +153,7 @@ struct ReportInspection {
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
+    input_stack: Result<stack::InputStackData, work::CallerRefusal>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -444,7 +445,7 @@ fn inspect_current_report(
         recheck(seed, view, None)?;
         let result = (|| {
             let (registry, manifest) = check_dependency_context(seed, view, dependencies)?;
-            let (primitive, calls, caller, scalar) =
+            let (primitive, calls, caller, scalar, input_stack) =
                 handoff::with_current_sources(seed, view, |inputs| {
                     let (_, bytes, _) = inputs
                         .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
@@ -470,7 +471,9 @@ fn inspect_current_report(
                         dependencies,
                         0,
                     );
-                    Ok((primitive, inspection.calls, caller, scalar))
+                    let input_stack = work::matched_context_definitions(inputs, seed, view)
+                        .map(|definitions| stack::input_stack_data(&definitions));
+                    Ok((primitive, inspection.calls, caller, scalar, input_stack))
                 })
                 .map_err(|failure| match failure {
                     handoff::SourceError::Interpretation(error) => error,
@@ -500,6 +503,7 @@ fn inspect_current_report(
                 calls,
                 caller,
                 scalar,
+                input_stack,
             })
         })();
         recheck(seed, view, None)?;
@@ -1559,7 +1563,7 @@ mod tests {
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        let (report, diagnostics, scalar) =
+        let (report, diagnostics, scalar, input_stack) =
             with_case(|seed, view, bodies, census, coverage, dependencies| {
                 assert_current_program_correspondence(seed, view);
                 assert_eq!(
@@ -1575,10 +1579,22 @@ mod tests {
                 let report = inspection.document;
                 assert_eq!(report["binding"], *view.binding());
                 assert_eq!(check_current_report(&report), Ok(()));
-                (report, diagnostics, inspection.scalar)
+                (
+                    report,
+                    diagnostics,
+                    inspection.scalar,
+                    inspection.input_stack,
+                )
             });
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
+        let input_stack = input_stack.unwrap();
+        assert_eq!(
+            input_stack.own_frame_count(),
+            Some(10),
+            "the canonical inspection must retain its same-window input-stack derivation: {input_stack:?}"
+        );
+        assert_eq!(input_stack.target_frames_unavailable(), Some(true));
         assert_eq!(
             scalar.map(|profile| (
                 profile.raw_utf8_with_quotes_upper(),
