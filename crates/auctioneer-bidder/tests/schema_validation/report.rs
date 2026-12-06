@@ -1563,7 +1563,7 @@ mod tests {
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        let (report, diagnostics, scalar, input_stack) =
+        let (report, diagnostics, scalar, input_stack_result) =
             with_case(|seed, view, bodies, census, coverage, dependencies| {
                 assert_current_program_correspondence(seed, view);
                 assert_eq!(
@@ -1588,7 +1588,7 @@ mod tests {
             });
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
-        let input_stack = input_stack.unwrap();
+        let input_stack = input_stack_result.unwrap();
         assert_eq!(
             input_stack.own_frame_count(),
             Some(10),
