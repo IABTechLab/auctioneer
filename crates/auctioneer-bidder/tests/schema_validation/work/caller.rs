@@ -2187,6 +2187,18 @@ fn derive_matched_caller(
     operation_gates(matched)?;
     split_gates(matched)?;
     run_locals(matched)?;
+    let reporting = context_anchor(super::SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
+    // Schema reporting ends at this transfer; later response work is excluded.
+    statement(
+        body(matched, reporting)?,
+        reporting,
+        0,
+        &syn::parse_quote! {
+            for (bidder, errs) in bidder_pre_errors {
+                bundles.entry(bidder).or_default().errors.extend(errs);
+            }
+        },
+    )?;
     exact_body(
         matched,
         context_anchor(super::SourceRole::ExchangeRun, "scrub_bidder_requests"),
@@ -2236,8 +2248,8 @@ pub(super) mod tests {
     use crate::schema_validation::handoff::SourceInputs;
     use crate::schema_validation::work::{
         BUDGET, ContextBinding, ContextSources, DISPATCH_GENERATOR, EXCHANGE_LIMITS, EXCHANGE_RUN,
-        EXCHANGE_SCHEMA, EXCHANGE_SPLIT, FORMATS, INPUT, JSON_FIELD, JSON_SIZE, NATIVE, SourceRole,
-        bind_attempt_context, context_source_paths,
+        EXCHANGE_SCHEMA, EXCHANGE_SPLIT, FORMATS, INPUT, JSON_FIELD, JSON_SIZE, NATIVE,
+        Refusal as ContextRefusal, SourceRole, bind_attempt_context, context_source_paths,
     };
     use quote::{ToTokens as _, quote};
     use serde_json::{Value, json};
@@ -3285,9 +3297,9 @@ pub(super) mod tests {
             );
         }
         let refused = || {
-            Err(Refusal::Context(
-                crate::schema_validation::work::Refusal::SourceShape(SourceRole::ExchangeRun),
-            ))
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun,
+            )))
         };
         assert_eq!(
             outcomes,
