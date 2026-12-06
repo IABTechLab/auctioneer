@@ -3250,6 +3250,103 @@ pub(super) mod tests {
             Ok(contract.clone())
         );
         assert_eq!(derive_caller_sources(&context, &rows, 3), Ok(contract));
+        assert_fold_reporting_transfers(&context, &rows);
+    }
+
+    fn assert_fold_reporting_transfers(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let borrowed: Vec<_> = rows
+            .iter()
+            .map(|row| BorrowedCallerSource {
+                unit: row.unit,
+                path: row.path,
+                bytes: &row.bytes,
+                sha256: &row.sha256,
+            })
+            .collect();
+        let parsed = super::ParsedSources::new(context, &borrowed).unwrap();
+        let anchor = existing(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
+        let original: syn::Stmt = syn::parse_quote! {
+            for (bidder, errs) in bidder_pre_errors {
+                bundles.entry(bidder).or_default().errors.extend(errs);
+            }
+        };
+        let mut outcomes = Vec::new();
+        // Hypothetical AST DATA below the byte-identity gate: these must fail
+        // for changed transfers, not merely for changed source hashes.
+        let controls: [(&str, syn::Stmt); 4] = [
+            (
+                "cloned source map",
+                syn::parse_quote! {
+                    for (bidder, errs) in bidder_pre_errors.clone() {
+                        bundles.entry(bidder).or_default().errors.extend(errs);
+                    }
+                },
+            ),
+            (
+                "cloned destination key",
+                syn::parse_quote! {
+                    for (bidder, errs) in bidder_pre_errors {
+                        bundles.entry(bidder.clone()).or_default().errors.extend(errs);
+                    }
+                },
+            ),
+            (
+                "cloned incoming entries",
+                syn::parse_quote! {
+                    for (bidder, errs) in bidder_pre_errors {
+                        bundles.entry(bidder).or_default().errors.extend(errs.clone());
+                    }
+                },
+            ),
+            (
+                "duplicated destination entries",
+                syn::parse_quote! {
+                    for (bidder, errs) in bidder_pre_errors {
+                        let destination = &mut bundles.entry(bidder).or_default().errors;
+                        destination.extend(errs.clone());
+                        destination.extend(errs);
+                    }
+                },
+            ),
+        ];
+        for (label, replacement) in controls {
+            let mut matched = super::match_rules(&parsed).unwrap();
+            assert_eq!(
+                super::derive_matched_caller(&parsed, &matched),
+                Ok(expected())
+            );
+            let function = matched.iter_mut().find(|row| row.anchor == anchor).unwrap();
+            assert_eq!(
+                function.body.stmts[0].to_token_stream().to_string(),
+                original.to_token_stream().to_string(),
+            );
+            assert_ne!(
+                replacement.to_token_stream().to_string(),
+                original.to_token_stream().to_string(),
+            );
+            function.body.stmts[0] = replacement;
+            outcomes.push((label, super::derive_matched_caller(&parsed, &matched)));
+            let restored = super::match_rules(&parsed).unwrap();
+            assert_eq!(
+                super::derive_matched_caller(&parsed, &restored),
+                Ok(expected())
+            );
+        }
+        let refused = || {
+            Err(Refusal::Context(
+                crate::schema_validation::work::Refusal::SourceShape(SourceRole::ExchangeRun),
+            ))
+        };
+        assert_eq!(
+            outcomes,
+            vec![
+                ("cloned source map", refused()),
+                ("cloned destination key", refused()),
+                ("cloned incoming entries", refused()),
+                ("duplicated destination entries", refused()),
+            ],
+            "normal reporting must move entries exactly once"
+        );
     }
 
     fn assert_missing_caller_sources(context: &ContextSources<'_>, rows: &[CallerSource]) {
