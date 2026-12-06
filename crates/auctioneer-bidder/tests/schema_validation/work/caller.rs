@@ -139,7 +139,7 @@ pub(in crate::schema_validation) enum Refusal {
     Context(super::Refusal),
 }
 
-const CALLER_PATHS: [(CallerUnit, &str); 14] = [
+const CALLER_PATHS: [(CallerUnit, &str); 18] = [
     (
         CallerUnit::CorePrepare,
         "crates/auctioneer-core/src/auction/prepare.rs",
@@ -195,6 +195,22 @@ const CALLER_PATHS: [(CallerUnit, &str); 14] = [
     (
         CallerUnit::ExchangeRoot,
         "crates/auctioneer-exchange/src/lib.rs",
+    ),
+    (
+        CallerUnit::ExchangeResponse,
+        "crates/auctioneer-exchange/src/response.rs",
+    ),
+    (
+        CallerUnit::ExchangeOutcome,
+        "crates/auctioneer-exchange/src/outcome.rs",
+    ),
+    (
+        CallerUnit::CoreResult,
+        "crates/auctioneer-core/src/auction/result.rs",
+    ),
+    (
+        CallerUnit::RuntimeAuctionBudget,
+        "crates/auctioneer-runtime/src/auction_budget.rs",
     ),
 ];
 
@@ -560,7 +576,8 @@ fn match_rules(sources: &ParsedSources) -> Result<Vec<Matched>, Refusal> {
         .into_iter()
         .chain(policy_rules())
         .chain(operation_rules())
-        .chain(exchange_rules());
+        .chain(exchange_rules())
+        .chain(reporting_rules());
     let mut matched: Vec<Matched> = Vec::new();
     for rule in rules {
         if matched.iter().any(|prior| prior.anchor == rule.anchor) {
@@ -1271,6 +1288,204 @@ fn exchange_rules() -> Vec<Rule> {
                 fn retain_valid<F>(request: &mut BidRequest, errors: &mut Vec<ErrorEntry>, mut validate: F)
                 where F: FnMut(&Value) -> Result<(), NativeSchemaError>, {}
             },
+        ),
+    ]
+}
+
+// These extend the existing caller census, not its semantic/cost authority.
+fn reporting_rules() -> Vec<Rule> {
+    reporting_response_rules()
+        .into_iter()
+        .chain(reporting_outcome_rules())
+        .chain(reporting_result_rules())
+        .chain(reporting_release_rules())
+        .chain(reporting_failure_rules())
+        .collect()
+}
+
+fn reporting_response_rules() -> Vec<Rule> {
+    use super::SourceRole::ExchangeRun;
+    use CallerUnit::ExchangeResponse;
+    vec![
+        free_rule(
+            context_anchor(ExchangeRun, "fold_prefanout_bookkeeping"),
+            syn::parse_quote! {
+                fn fold_prefanout_bookkeeping(
+                    bidder_pre_errors: BTreeMap<BidderName, Vec<ErrorEntry>>,
+                    disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
+                    bidder_cap_drops: Vec<BidderCapDrop>, outbound_drops: Vec<OutboundCapDrop>,
+                    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+                ) {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeRun, "finish_outcome"),
+            syn::parse_quote! {
+                fn finish_outcome(
+                    request: &BidRequest, ctx: &AuctionContext<'_>, aliases: &AliasMap,
+                    mut response: ResponseInput, winners: Option<Vec<Option<Winner>>>,
+                    debug: AuctionDebug,
+                ) -> Result<AuctionOutcome, AuctionError> {}
+            },
+        ),
+        free_rule(
+            caller_anchor(ExchangeResponse, "build_response"),
+            syn::parse_quote! {
+                pub fn build_response(input: ResponseInput) -> Result<BidResponse, serde_json::Error> {}
+            },
+        ),
+        free_rule(
+            caller_anchor(ExchangeResponse, "collect_errors_and_warnings"),
+            syn::parse_quote! {
+                fn collect_errors_and_warnings(input: &ResponseInput) -> (NamedErrorMap<'_>, NamedErrorMap<'_>) {}
+            },
+        ),
+        method_rule(
+            caller_anchor(ExchangeResponse, "ErrorRows::serialize"),
+            syn::parse_quote! {
+                impl Serialize for ErrorRows<'_> {
+                    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+                    where S: serde::Serializer, {}
+                }
+            },
+        ),
+        free_rule(
+            caller_anchor(ExchangeResponse, "assemble_ext"),
+            syn::parse_quote! {
+                fn assemble_ext(
+                    errors: &NamedErrorMap<'_>, warnings: &NamedErrorMap<'_>,
+                    rtm: &BTreeMap<String, u32>, bidder_visible_tmax_ms: u32,
+                    auction_timestamp_ms: u64, seatnonbid_blocks: Vec<serde_json::Value>,
+                ) -> Result<serde_json::Map<String, serde_json::Value>, serde_json::Error> {}
+            },
+        ),
+        free_rule(
+            caller_anchor(ExchangeResponse, "build_seatbids"),
+            syn::parse_quote! {
+                fn build_seatbids(bundles: BTreeMap<BidderName, BidderResultBundle>)
+                    -> (Vec<SeatBid>, Vec<serde_json::Value>) {}
+            },
+        ),
+    ]
+}
+
+fn reporting_outcome_rules() -> Vec<Rule> {
+    use CallerUnit::ExchangeOutcome;
+    vec![
+        method_rule(
+            caller_anchor(ExchangeOutcome, "AuctionOutcome::new"),
+            syn::parse_quote! {
+                impl AuctionOutcome {
+                    pub(crate) fn new(
+                        request: &BidRequest, response: ResponseInput,
+                        winners: Option<Vec<Option<Winner>>>, debug: Option<serde_json::Value>,
+                    ) -> Result<Self, AuctionError> {}
+                }
+            },
+        ),
+        method_rule(
+            caller_anchor(ExchangeOutcome, "AuctionOutcome::into_bid_response"),
+            syn::parse_quote! {
+                impl AuctionOutcome {
+                    pub fn into_bid_response(self) -> Result<BidResponse, AuctionError> {}
+                }
+            },
+        ),
+    ]
+}
+
+fn reporting_result_rules() -> Vec<Rule> {
+    use CallerUnit::{CoreResult, CoreServices};
+    vec![
+        method_rule(
+            caller_anchor(CoreResult, "CompletedAuction::new"),
+            syn::parse_quote! {
+                impl CompletedAuction {
+                    pub(super) fn new(outcome: AuctionOutcome, funding: AuctionFunding) -> Self {}
+                }
+            },
+        ),
+        method_rule(
+            caller_anchor(CoreResult, "CompletedAuction::into_wire_response"),
+            syn::parse_quote! {
+                impl CompletedAuction {
+                    pub fn into_wire_response(self) -> Result<CompletedResponse, AuctionFailure> {}
+                }
+            },
+        ),
+        method_rule(
+            caller_anchor(CoreResult, "CompletedResponse::from_projection"),
+            syn::parse_quote! {
+                impl CompletedResponse {
+                    pub(super) fn from_projection(
+                        projection: Result<BidResponse, AuctionError>, funding: AuctionFunding,
+                    ) -> Result<Self, AuctionFailure> {}
+                }
+            },
+        ),
+        method_rule(
+            caller_anchor(CoreResult, "CompletedAuction::finish"),
+            syn::parse_quote! {
+                impl CompletedAuction { pub fn finish(&mut self, status: CompletionStatus) {} }
+            },
+        ),
+        method_rule(
+            caller_anchor(CoreResult, "CompletedResponse::finish"),
+            syn::parse_quote! {
+                impl CompletedResponse { pub fn finish(&mut self, status: CompletionStatus) {} }
+            },
+        ),
+        method_rule(
+            caller_anchor(CoreServices, "AuctionFunding::finish"),
+            syn::parse_quote! {
+                impl AuctionFunding { pub(crate) fn finish(&mut self, status: CompletionStatus) {} }
+            },
+        ),
+    ]
+}
+
+fn reporting_release_rules() -> Vec<Rule> {
+    use CallerUnit::RuntimeAuctionBudget;
+    vec![
+        method_rule(
+            caller_anchor(RuntimeAuctionBudget, "ReservationBudget::as_budget"),
+            syn::parse_quote! {
+                impl ReservationBudget<'_> { fn as_budget(&self) -> &AuctionBudget {} }
+            },
+        ),
+        method_rule(
+            caller_anchor(RuntimeAuctionBudget, "Reservation::drop"),
+            syn::parse_quote! {
+                #[expect(
+                    clippy::missing_trait_methods,
+                    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
+                )]
+                impl Drop for Reservation<'_> { fn drop(&mut self) {} }
+            },
+        ),
+    ]
+}
+
+fn reporting_failure_rules() -> Vec<Rule> {
+    use CallerUnit::CoreResult;
+    vec![
+        method_rule(
+            caller_anchor(CoreResult, "AuctionFailure::new"),
+            syn::parse_quote! {
+                impl AuctionFailure {
+                    pub(super) fn new(reason: AuctionFailureReason, mut funding: AuctionFunding) -> Self {}
+                }
+            },
+        ),
+        method_rule(
+            caller_anchor(CoreResult, "AuctionFailureReason::bounded"),
+            syn::parse_quote! {
+                impl AuctionFailureReason { fn bounded(self) -> Self {} }
+            },
+        ),
+        free_rule(
+            caller_anchor(CoreResult, "bounded_detail"),
+            syn::parse_quote! { fn bounded_detail(detail: &impl fmt::Display) -> String {} },
         ),
     ]
 }
@@ -2055,7 +2270,7 @@ pub(super) mod tests {
         super::derive_caller_sources(context, &borrowed, attempts)
     }
 
-    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 14] = [
+    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 18] = [
         (
             CallerUnit::CorePrepare,
             "crates/auctioneer-core/src/auction/prepare.rs",
@@ -2126,6 +2341,26 @@ pub(super) mod tests {
             "crates/auctioneer-exchange/src/lib.rs",
             include_bytes!("../../../../auctioneer-exchange/src/lib.rs"),
         ),
+        (
+            CallerUnit::ExchangeResponse,
+            "crates/auctioneer-exchange/src/response.rs",
+            include_bytes!("../../../../auctioneer-exchange/src/response.rs"),
+        ),
+        (
+            CallerUnit::ExchangeOutcome,
+            "crates/auctioneer-exchange/src/outcome.rs",
+            include_bytes!("../../../../auctioneer-exchange/src/outcome.rs"),
+        ),
+        (
+            CallerUnit::CoreResult,
+            "crates/auctioneer-core/src/auction/result.rs",
+            include_bytes!("../../../../auctioneer-core/src/auction/result.rs"),
+        ),
+        (
+            CallerUnit::RuntimeAuctionBudget,
+            "crates/auctioneer-runtime/src/auction_budget.rs",
+            include_bytes!("../../../../auctioneer-runtime/src/auction_budget.rs"),
+        ),
     ];
 
     fn digest(bytes: &[u8]) -> String {
@@ -2167,7 +2402,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 25 {
+        if inputs.source_count() != 29 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -2568,7 +2803,7 @@ pub(super) mod tests {
             compiled_sources: &census,
         };
         assert_eq!(bind_attempt_context(&binding, context).map(|_| ()), Ok(()));
-        assert_eq!(rows.len(), 14);
+        assert_eq!(rows.len(), 18);
         for (unit, path, bytes) in CALLER_SOURCES {
             let matching: Vec<_> = rows.iter().filter(|row| row.unit == unit).collect();
             assert_eq!(matching.len(), 1);
