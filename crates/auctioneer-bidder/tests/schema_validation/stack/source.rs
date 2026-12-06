@@ -906,10 +906,10 @@ impl InputStackData {
 }
 
 pub(in crate::schema_validation) fn input_stack_data(
-    _definitions: &[(SourceRole, syn::Item)],
+    definitions: &[(SourceRole, syn::Item)],
 ) -> InputStackData {
     InputStackData {
-        result: Err(InputStackRefusal::SourceDrift(InputFunction::Measure)),
+        result: derive_input_stack(definitions),
     }
 }
 
