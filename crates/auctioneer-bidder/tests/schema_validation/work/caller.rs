@@ -3100,6 +3100,51 @@ pub(super) mod tests {
         block
     }
 
+    fn shadowed_grouped_control(file: &syn::File) -> syn::Block {
+        let mut block = function(file, "run_auction");
+        let (index, _) = super::local(
+            &block,
+            existing(SourceRole::ExchangeRun, "run_auction"),
+            "live",
+        )
+        .unwrap();
+        block.stmts.insert(
+            index,
+            syn::parse_quote! {
+                let grouped = fake_grouped_wrapper(grouped);
+            },
+        );
+        block
+    }
+
+    fn repeated_construction_control(file: &syn::File) -> syn::Block {
+        let mut block = function(file, "run_auction");
+        let loops = block
+            .stmts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, statement)| {
+                matches!(statement, syn::Stmt::Expr(syn::Expr::ForLoop(loop_), None)
+                if loop_.pat.to_token_stream().to_string() == "pbr"
+                && loop_.expr.to_token_stream().to_string() == quote!(&mut capped).to_string())
+                .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let [index] = loops.as_slice() else {
+            panic!("one original construction loop");
+        };
+        block.stmts.insert(
+            index.checked_add(1).unwrap(),
+            syn::parse_quote! {
+                for fake_pbr in &mut capped {
+                    run_make_requests(ctx, underlying, fake_pbr, gpc, &resolved, projection,
+                        &mut make_requests_output).await;
+                }
+            },
+        );
+        block
+    }
+
     fn borrowed_sources(rows: &[CallerSource]) -> Vec<BorrowedCallerSource<'_>> {
         rows.iter()
             .map(|row| BorrowedCallerSource {
@@ -3159,6 +3204,18 @@ pub(super) mod tests {
                 "run_auction",
                 duplicated_scope_control(run),
             ),
+            (
+                "shadowed grouped lineage",
+                run_owner,
+                "run_auction",
+                shadowed_grouped_control(run),
+            ),
+            (
+                "repeated construction after loop",
+                run_owner,
+                "run_auction",
+                repeated_construction_control(run),
+            ),
         ];
         let mut outcomes = Vec::new();
         // Original AST DATA below the byte gate; digest refusal must not mask
@@ -3209,6 +3266,11 @@ pub(super) mod tests {
                 ),
                 (
                     "duplicated requested scope",
+                    refused(SourceRole::ExchangeRun)
+                ),
+                ("shadowed grouped lineage", refused(SourceRole::ExchangeRun)),
+                (
+                    "repeated construction after loop",
                     refused(SourceRole::ExchangeRun)
                 ),
             ],
