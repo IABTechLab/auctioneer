@@ -20,6 +20,8 @@ use quote::{ToTokens, quote};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::mem;
+use syn::ext::IdentExt as _;
+use syn::visit_mut::{self, VisitMut as _};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum CallerUnit {
@@ -37,6 +39,8 @@ pub(in crate::schema_validation) enum CallerUnit {
     OpenRtbRoot,
     RuntimeRoot,
     ExchangeRoot,
+    BidderTypes,
+    BidderRoot,
 }
 
 struct BorrowedCallerSource<'a> {
@@ -135,7 +139,7 @@ pub(in crate::schema_validation) enum Refusal {
     Context(super::Refusal),
 }
 
-const CALLER_PATHS: [(CallerUnit, &str); 14] = [
+const CALLER_PATHS: [(CallerUnit, &str); 16] = [
     (
         CallerUnit::CorePrepare,
         "crates/auctioneer-core/src/auction/prepare.rs",
@@ -191,6 +195,14 @@ const CALLER_PATHS: [(CallerUnit, &str); 14] = [
     (
         CallerUnit::ExchangeRoot,
         "crates/auctioneer-exchange/src/lib.rs",
+    ),
+    (
+        CallerUnit::BidderTypes,
+        "crates/auctioneer-bidder/src/types.rs",
+    ),
+    (
+        CallerUnit::BidderRoot,
+        "crates/auctioneer-bidder/src/lib.rs",
     ),
 ];
 
@@ -556,7 +568,8 @@ fn match_rules(sources: &ParsedSources) -> Result<Vec<Matched>, Refusal> {
         .into_iter()
         .chain(policy_rules())
         .chain(operation_rules())
-        .chain(exchange_rules());
+        .chain(exchange_rules())
+        .chain(identity_rules());
     let mut matched: Vec<Matched> = Vec::new();
     for rule in rules {
         if matched.iter().any(|prior| prior.anchor == rule.anchor) {
@@ -724,6 +737,7 @@ fn imports(sources: &ParsedSources, owner: Owner, wanted: &[(&str, &str)]) -> Re
                                 | CallerUnit::OpenRtbRoot
                                 | CallerUnit::RuntimeRoot
                                 | CallerUnit::ExchangeRoot
+                                | CallerUnit::BidderRoot
                         )
                     );
                     let visibility_matches = if public {
@@ -1282,6 +1296,147 @@ fn exchange_rules() -> Vec<Rule> {
     ]
 }
 
+fn identity_rules() -> Vec<Rule> {
+    use super::SourceRole::{ExchangeRun, ExchangeSplit};
+    vec![
+        method_rule(
+            context_anchor(ExchangeSplit, "GroupedBidders::bidder_imps"),
+            syn::parse_quote! {
+                #[expect(clippy::multiple_inherent_impl,
+                    reason = "projection accounting is isolated in the resource submodule")]
+                impl GroupedBidders {
+                    #[must_use]
+                    pub fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {}
+                }
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeRun, "apply_sampling"),
+            syn::parse_quote! {
+                fn apply_sampling(
+                    names: Vec<BidderName>, aliases: &AliasMap,
+                    overrides: &BTreeMap<BidderName, f64>, rng: &dyn Rng,
+                    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+                ) -> Vec<BidderName> {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeRun, "record_construction_outcome"),
+            syn::parse_quote! {
+                fn record_construction_outcome(
+                    bidder: &BidderName, outcome: SinkOutcome, elapsed: Duration,
+                    out: &mut MakeRequestsOutput,
+                ) {}
+            },
+        ),
+        method_rule(
+            caller_anchor(CallerUnit::BidderTypes, "BidderName::new"),
+            syn::parse_quote! {
+                impl BidderName {
+                    #[must_use]
+                    pub fn new<T>(name: T) -> Self where T: Into<Box<str>>, {}
+                }
+            },
+        ),
+        method_rule(
+            caller_anchor(CallerUnit::BidderTypes, "BidderName::as_str"),
+            syn::parse_quote! {
+                impl BidderName {
+                    #[must_use]
+                    pub fn as_str(&self) -> &str {}
+                }
+            },
+        ),
+    ]
+}
+
+fn identity_structure(
+    sources: &ParsedSources,
+    owner: Owner,
+    expected: &syn::ItemStruct,
+) -> Result<(), Refusal> {
+    let actual = only(
+        sources.file(owner)?.items.iter().filter_map(|item| {
+            if let syn::Item::Struct(structure) = item
+                && structure.ident == expected.ident
+            {
+                Some(structure)
+            } else {
+                None
+            }
+        }),
+        owner,
+    )?;
+    same(
+        owner,
+        &without_docs(syn::Item::Struct(actual.clone())),
+        expected,
+    )
+}
+
+fn bidder_identity_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
+    use super::SourceRole::{ExchangeRun, ExchangeSplit};
+    imports(
+        sources,
+        Owner::Caller(CallerUnit::BidderRoot),
+        &[("BidderName", "types::BidderName")],
+    )?;
+    module(
+        sources,
+        CallerUnit::BidderRoot,
+        &syn::parse_quote!(
+            pub mod types;
+        ),
+    )?;
+    for owner in [Owner::Context(ExchangeRun), Owner::Context(ExchangeSplit)] {
+        imports(
+            sources,
+            owner,
+            &[
+                ("BidderName", "auctioneer_bidder::BidderName"),
+                ("BTreeMap", "std::collections::BTreeMap"),
+            ],
+        )?;
+    }
+    imports(
+        sources,
+        Owner::Context(ExchangeRun),
+        &[("PerBidderRequest", "crate::split::PerBidderRequest")],
+    )?;
+    identity_structure(
+        sources,
+        Owner::Caller(CallerUnit::BidderTypes),
+        &syn::parse_quote! {
+            #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+            pub struct BidderName(Box<str>);
+        },
+    )?;
+    identity_structure(
+        sources,
+        Owner::Context(ExchangeSplit),
+        &syn::parse_quote! {
+            #[derive(Debug)]
+            pub struct GroupedBidders {
+                request_value: Value,
+                per_bidder_imps: BTreeMap<BidderName, Vec<usize>>,
+                disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
+            }
+        },
+    )?;
+    identity_structure(
+        sources,
+        Owner::Context(ExchangeSplit),
+        &syn::parse_quote! {
+            #[derive(Debug)]
+            pub struct PerBidderRequest {
+                pub bidder: BidderName,
+                pub base: BidderName,
+                pub request: BidRequest,
+            }
+        },
+    )
+}
+
 fn normalize_signature(signature: &mut syn::Signature) {
     signature.inputs = mem::take(&mut signature.inputs).into_iter().collect();
     signature.generics.params = mem::take(&mut signature.generics.params)
@@ -1608,83 +1763,366 @@ fn scope_gate() -> syn::Block {
     }}
 }
 
-fn run_locals(matched: &[Matched]) -> Result<(), Refusal> {
-    use super::SourceRole::ExchangeRun;
-    let anchor = context_anchor(ExchangeRun, "run_auction");
-    let block = body(matched, anchor)?;
-    let (cap_at, cap) = local(block, anchor, "cap")?;
-    let wanted_cap: syn::Stmt = syn::parse_quote! {
-        let cap = ctx.host.resource_limits.max_bidders_per_auction.max(1);
-    };
-    same(anchor.owner, cap, &wanted_cap)?;
-    let (capped_at, capped) = local(block, anchor, "capped")?;
-    let wanted_capped: syn::Stmt = syn::parse_quote! {
-        let mut capped = materialize_per_bidder(
-            &grouped, &survivors, aliases, ctx.bidders, &plan.aliases.dropped_alias_names,
-        )?;
-    };
-    same(anchor.owner, capped, &wanted_capped)?;
-    let survivor_pattern: syn::Pat = syn::parse_quote!((survivors, bidder_cap_drops));
-    let mut survivor_position = None;
-    for (ordinal, statement) in block.stmts.iter().enumerate() {
-        if let syn::Stmt::Local(binding) = statement
-            && tokens(&binding.pat) == tokens(&survivor_pattern)
-        {
-            if survivor_position.is_some() {
-                return Err(shape(anchor.owner));
+#[rustfmt::skip]
+fn run_identity_prefix_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let underlying: &BidRequest = req;
+        let debug_permission = DebugPermission::resolve(underlying, ctx.debug_requested, ctx.account.config);
+        let max_calls = u32::try_from(ctx.host.resource_limits.max_outbound_requests).unwrap_or(u32::MAX);
+        if let Some(limits) = ctx.construction_limits { limits.ensure(underlying)?; }
+        let ResolvedPrivacy { context: mut privacy, projection, } = resolve_privacy(ctx, underlying, plan)?;
+        let mut bundles: BTreeMap<BidderName, BidderResultBundle> = BTreeMap::new();
+        let mut seatnonbid: BTreeMap<BidderName, Vec<NonBidRow>> = BTreeMap::new();
+        let mut decisions = BTreeMap::new();
+        let aliases = &plan.aliases.map;
+        let mut grouped = group_by_bidder(underlying, aliases, ctx.bidders,
+            &plan.disabled_bidders, &plan.aliases.dropped_alias_names,)?;
+        let mut disabled_bidder_warnings = grouped.take_disabled_bidder_warnings();
+        let return_all_bid_status = returnallbidstatus(underlying, ctx.features);
+        let mut bookkeeping = BookkeepingBudget::new(ctx.host.resource_limits.max_outbound_raw_bytes,
+            ctx.host.resource_limits.max_parsed_nodes,)?;
+        bookkeeping.response(&underlying.id)?;
+        underlying.imp.iter().try_for_each(|imp| bookkeeping.impression(&imp.id))?;
+        for (bidder, indices) in grouped.bidder_imps() {
+            bookkeeping.bidder(bidder.as_str())?;
+            bookkeeping.selection_names(bidder.as_str(), indices.len())?;
+            if return_all_bid_status {
+                for &index in indices {
+                    let imp = underlying.imp.get(index).ok_or_else(|| {
+                        AuctionError::Internal("grouped impression index out of bounds".into())
+                    })?;
+                    bookkeeping.nonbid(&imp.id)?;
+                }
             }
-            let supported_survivors: syn::Stmt = syn::parse_quote! {
-                let (survivors, bidder_cap_drops) = apply_max_bidder_names(sampled, cap);
-            };
-            same(anchor.owner, binding, &supported_survivors)?;
-            survivor_position = Some(ordinal);
         }
-    }
-    let survivor_at = survivor_position.ok_or_else(|| shape(anchor.owner))?;
-    if cap_at >= survivor_at || survivor_at >= capped_at {
-        return Err(shape(anchor.owner));
-    }
-    let (scoped_at, scoped) = local(block, anchor, "scoped_limits")?;
-    let supported_scoped: syn::Stmt = syn::parse_quote! {
+        for (bidder, _) in disabled_bidder_warnings.iter().chain(&plan.aliases.disabled_warnings) {
+            bookkeeping.bidder(bidder.as_str())?;
+        }
+        disabled_bidder_warnings.extend(plan.aliases.disabled_warnings.iter().cloned());
+        if let Some(receipt) = ctx.response_reservation {
+            receipt.ensure_capacity(ChargeKind::Response,
+                resource::with_debug(bookkeeping.retained_peak()?, max_calls)?,)?;
+        }
+    }}
+}
+
+#[rustfmt::skip]
+fn live_identity_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let mut live = Vec::new();
+        for (bidder, indices) in grouped.bidder_imps() {
+            let base = aliases.bases.get(bidder).unwrap_or(bidder);
+            let decision = cached_privacy_decision(&mut decisions, bidder, || {
+                let mut decision = privacy.bidder_decision(base.as_str(), bidder.as_str());
+                if let Some(source) = ctx.host_restrictions {
+                    let ceilings = ctx.bidder_bindings
+                        .binary_search_by_key(&base.as_str(), |binding| binding.bidder).ok()
+                        .and_then(|index| ctx.bidder_bindings.get(index))
+                        .filter(|binding| !binding.implementation.is_empty())
+                        .map(|binding| source.restrictions(bidder.as_str(), binding.implementation))
+                        .unwrap_or_default();
+                    decision.restrict(ceilings);
+                }
+                decision
+            });
+            for &index in indices {
+                let imp = underlying.imp.get(index).ok_or_else(|| {
+                    AuctionError::Internal("grouped impression index out of bounds".into())
+                })?;
+                privacy_allows_bidder(&decision, bidder, &imp.id, &mut bundles,
+                    &mut seatnonbid, return_all_bid_status,);
+            }
+            if decision.fetch_denial.is_none() { live.push(bidder.clone()); }
+        }
+        let sampled = apply_sampling(live, aliases, &plan.bidder_sample_rates, ctx.rng, &mut bundles,);
+        let cap = ctx.host.resource_limits.max_bidders_per_auction.max(1);
+        let (survivors, bidder_cap_drops) = apply_max_bidder_names(sampled, cap);
+    }}
+}
+
+#[rustfmt::skip]
+fn materialization_identity_gate() -> syn::Block {
+    syn::parse_quote! {{
+        grouped.ensure_supplement_capacity(&survivors,
+            ctx.host.resource_limits.max_parsed_nodes,
+            usize::try_from(ctx.host.resource_limits.max_outbound_raw_bytes).unwrap_or(usize::MAX),)?;
+        if let Some(receipt) = ctx.projection_reservation {
+            let engine = construction_costs();
+            let reusable_scratch_bytes = ctx.construction_limits
+                .map_or(engine.reusable_scratch_bytes, |limits| {
+                    limits.reusable_scratch_bytes.max(engine.reusable_scratch_bytes)
+                });
+            let retained_per_scope_bytes = ctx.construction_limits
+                .map_or(engine.retained_per_scope_bytes, |limits| {
+                    limits.retained_per_scope_bytes.max(engine.retained_per_scope_bytes)
+                });
+            let retained_growth = u64::try_from(survivors.len())
+                .map_err(|_overflow| ResourceError::CapacityOverflow)?
+                .checked_mul(retained_per_scope_bytes).ok_or(ResourceError::CapacityOverflow)?;
+            let charge = grouped.projection_charge(&survivors)?
+                .checked_add(retained_growth).ok_or(ResourceError::CapacityOverflow)?
+                .checked_add(reusable_scratch_bytes).and_then(|bytes| {
+                    bytes.checked_add(construction_diagnostic_costs(
+                        u32::try_from(survivors.len()).ok()?).context_per_auction_bytes,)
+                }).ok_or(ResourceError::CapacityOverflow)?;
+            receipt.ensure_capacity(ChargeKind::Projection, charge)?;
+        }
+        let mut capped = materialize_per_bidder(&grouped, &survivors, aliases,
+            ctx.bidders, &plan.aliases.dropped_alias_names,)?;
+        drop(survivors);
+        drop(grouped);
+        let mut prebid_warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
+        if debug_permission == DebugPermission::AccountDenied {
+            bookkeeping.warning("debug disabled for account")?;
+            prebid_warnings.push(account_denied_warning());
+        }
+        let bookkeeping_charge = bookkeeping.retained_peak()?;
+        if let Some(receipt) = ctx.response_reservation {
+            receipt.ensure_capacity(ChargeKind::Response,
+                resource::with_debug(bookkeeping_charge, max_calls)?,)?;
+        }
+    }}
+}
+
+#[rustfmt::skip]
+fn construction_identity_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let req_tmax_ms = underlying.tmax.and_then(|t| u64::try_from(t).ok());
+        let resolved = resolve_tmax(req_tmax_ms, ctx.host, ctx.request_start)?
+            .with_outer_deadline(ctx.outer_deadline);
+        let bidder_visible_tmax_ms = resolved.bidder_visible_tmax_ms;
+        let deadline = resolved.deadline;
+        let mut debug = AuctionDebug {
+            permission: debug_permission,
+            capture: (debug_permission == DebugPermission::Allowed).then(|| Capture::new(max_calls)),
+            deadline_at: deadline.deadline_at,
+        };
+        let now = ctx.clock.now_monotonic();
+        let remaining = deadline.deadline_at.saturating_duration_since(now);
+        let auction_timestamp_ms = auction_timestamp(ctx);
         let scoped_limits = ctx.construction_limits.map(|limits| {
-            limits.with_supplement(
-                ctx.host.resource_limits.max_parsed_nodes,
-                ctx.host.resource_limits.max_outbound_raw_bytes,
-            )
+            limits.with_supplement(ctx.host.resource_limits.max_parsed_nodes,
+                ctx.host.resource_limits.max_outbound_raw_bytes,)
         }).transpose()?;
-    };
-    same(anchor.owner, scoped, &supported_scoped)?;
-    if capped_at >= scoped_at {
-        return Err(shape(anchor.owner));
-    }
-    let loops: Vec<_> = block
+        if remaining == Duration::ZERO || !scrub_bidder_requests(&mut capped, &decisions,
+            ctx.account.config.ip_keep_bits(), audit, scoped_limits, ctx.clock, deadline.deadline_at,)?
+        {
+            let response = short_circuit_tmax_expired(underlying, &capped, &disabled_bidder_warnings,
+                &bidder_cap_drops, bundles, BTreeMap::new(), seatnonbid, bidder_visible_tmax_ms,
+                auction_timestamp_ms, ctx.features, prebid_warnings,);
+            return finish_outcome(underlying, ctx, aliases, response, None, debug);
+        }
+        drop(decisions);
+        let gpc = underlying.regs.as_ref().and_then(|r| r.ext.as_ref())
+            .and_then(|e| e.gpc.as_deref());
+        let mut make_requests_output = MakeRequestsOutput {
+            bidder_pairs: Vec::new(), bidder_pre_errors: BTreeMap::new(),
+            construction_diagnostics: BTreeMap::new(), timing: BTreeMap::new(),
+            budget: CallBudget::new(
+                u32::try_from(ctx.host.resource_limits.max_outbound_requests).unwrap_or(u32::MAX),),
+            outbound_drops: Vec::new(),
+            schema_work: native_schema_work_budget(ctx.schema_scratch_bytes),
+        };
+        for pbr in &mut capped {
+            if ctx.clock.now_monotonic() >= deadline.deadline_at { break; }
+            run_make_requests(ctx, underlying, pbr, gpc, &resolved, projection,
+                &mut make_requests_output,).await;
+        }
+    }}
+}
+
+fn run_locals(matched: &[Matched]) -> Result<(), Refusal> {
+    let anchor = context_anchor(super::SourceRole::ExchangeRun, "run_auction");
+    let block = body(matched, anchor)?;
+    let handoffs = block
         .stmts
         .iter()
         .enumerate()
         .filter_map(|(ordinal, statement)| {
-            if let syn::Stmt::Expr(syn::Expr::ForLoop(loop_), None) = statement
-                && tokens(&loop_.pat) == "pbr"
+            if let syn::Stmt::Expr(syn::Expr::Call(call), Some(_)) = statement
+                && matches!(call.func.as_ref(), syn::Expr::Path(path)
+                    if path.qself.is_none() && path.path.is_ident("fold_prefanout_bookkeeping"))
             {
-                Some((ordinal, statement))
+                Some(ordinal)
             } else {
                 None
             }
         })
-        .collect();
-    let [(loop_at, loop_statement)] = loops.as_slice() else {
+        .collect::<Vec<_>>();
+    let [end] = handoffs.as_slice() else {
         return Err(shape(anchor.owner));
     };
-    let supported_loop: syn::Stmt = syn::parse_quote! {
-        for pbr in &mut capped {
-            if ctx.clock.now_monotonic() >= deadline.deadline_at { break; }
-            run_make_requests(
-                ctx, underlying, pbr, gpc, &resolved, projection, &mut make_requests_output,
-            ).await;
+    let actual = block
+        .stmts
+        .get(..=*end)
+        .ok_or_else(|| shape(anchor.owner))?;
+    let expected = [
+        run_identity_prefix_gate(),
+        live_identity_gate(),
+        materialization_identity_gate(),
+        construction_identity_gate(),
+        syn::parse_quote!({
+            let MakeRequestsOutput {
+                bidder_pairs,
+                bidder_pre_errors,
+                construction_diagnostics,
+                mut timing,
+                outbound_drops,
+                ..
+            } = make_requests_output;
+            fold_prefanout_bookkeeping(
+                bidder_pre_errors,
+                disabled_bidder_warnings,
+                bidder_cap_drops,
+                outbound_drops,
+                &mut bundles,
+            );
+        }),
+    ]
+    .into_iter()
+    .flat_map(|fragment| fragment.stmts)
+    .collect::<Vec<_>>();
+    // Cover the intervening statements too: aliases, shadows and duplicate
+    // scopes must not hide between individually matched locals.
+    same(
+        anchor.owner,
+        &quote::quote!(#(#actual)*),
+        &quote::quote!(#(#expected)*),
+    )?;
+    construction_reference_profile(block, anchor.owner)
+}
+
+#[derive(Default)]
+struct ConstructionReferences {
+    names: Vec<syn::Ident>,
+    unsupported: bool,
+}
+
+impl visit_mut::VisitMut for ConstructionReferences {
+    fn visit_ident_mut(&mut self, i: &mut syn::Ident) {
+        if i.unraw() == "run_make_requests" {
+            self.names.push(i.clone());
         }
-    };
-    same(anchor.owner, *loop_statement, &supported_loop)?;
-    if scoped_at >= *loop_at {
-        return Err(shape(anchor.owner));
+    }
+
+    fn visit_macro_mut(&mut self, i: &mut syn::Macro) {
+        // Closed literal payloads only; an opaque macro could hide a reference.
+        let allowed = [quote!(vec![tmax_expired_error()]), quote!(vec![])];
+        if !allowed.iter().any(|literal| tokens(literal) == tokens(i)) {
+            self.unsupported = true;
+        }
+    }
+
+    fn visit_attribute_mut(&mut self, i: &mut syn::Attribute) {
+        self.unsupported = true;
+        visit_mut::visit_attribute_mut(self, i);
+    }
+
+    fn visit_item_mut(&mut self, i: &mut syn::Item) {
+        self.unsupported = true;
+        visit_mut::visit_item_mut(self, i);
+    }
+
+    fn visit_expr_mut(&mut self, i: &mut syn::Expr) {
+        if matches!(i, syn::Expr::Verbatim(_)) {
+            self.unsupported = true;
+        }
+        visit_mut::visit_expr_mut(self, i);
+    }
+
+    fn visit_type_mut(&mut self, i: &mut syn::Type) {
+        if matches!(i, syn::Type::Verbatim(_)) {
+            self.unsupported = true;
+        }
+        visit_mut::visit_type_mut(self, i);
+    }
+}
+
+fn construction_reference_profile(block: &syn::Block, owner: Owner) -> Result<(), Refusal> {
+    let mut syntax = block.clone();
+    let mut references = ConstructionReferences::default();
+    references.visit_block_mut(&mut syntax);
+    if references.unsupported || references.names.len() != 1 {
+        return Err(shape(owner));
+    }
+    // The exact prefix above contains that one reference. This is not a
+    // transitive non-reentry or general Rust-resolution certificate.
+    Ok(())
+}
+
+#[rustfmt::skip]
+fn identity_helper_gates(matched: &[Matched]) -> Result<(), Refusal> {
+    use super::SourceRole::{ExchangeRun, ExchangeSplit};
+    for (anchor, expected) in [
+        (
+            context_anchor(ExchangeSplit, "GroupedBidders::bidder_imps"),
+            syn::parse_quote!({ &self.per_bidder_imps }),
+        ),
+        (
+            caller_anchor(CallerUnit::BidderTypes, "BidderName::new"),
+            syn::parse_quote!({ Self(name.into()) }),
+        ),
+        (
+            caller_anchor(CallerUnit::BidderTypes, "BidderName::as_str"),
+            syn::parse_quote!({ &self.0 }),
+        ),
+        (
+            context_anchor(ExchangeRun, "apply_sampling"),
+            syn::parse_quote!({
+                let mut kept = Vec::with_capacity(names.len());
+                for bidder in names {
+                    let base = aliases.bases.get(&bidder).unwrap_or(&bidder);
+                    let rate = overrides
+                        .get(&bidder)
+                        .or_else(|| overrides.get(base))
+                        .copied();
+                    match rate {
+                        Some(r) if !should_keep(r, rng) => {
+                            bundles.entry(bidder).or_default();
+                        }
+                        _ => kept.push(bidder),
+                    }
+                }
+                kept
+            }),
+        ),
+        (
+            context_anchor(ExchangeRun, "record_construction_outcome"),
+            syn::parse_quote!({
+                if !outcome.diagnostics.is_empty() {
+                    out.construction_diagnostics
+                        .insert(bidder.clone(), outcome.diagnostics);
+                }
+                if outcome.rejected_call_count > 0 {
+                    out.outbound_drops.push(OutboundCapDrop {
+                        bidder: bidder.clone(),
+                        dropped_count: usize::try_from(outcome.rejected_call_count)
+                            .unwrap_or(usize::MAX),
+                    });
+                }
+                let errors = out.bidder_pre_errors.entry(bidder.clone()).or_default();
+                errors.extend(
+                    outcome
+                        .errors
+                        .iter()
+                        .filter(|error| !matches!(error, OutboundBuildError::CallBudgetExhausted { .. }))
+                        .map(|_| ErrorEntry {
+                            code: 5,
+                            message: "outbound request construction failed".into(),
+                        }),
+                );
+                if outcome.suppressed_error_count > 0 {
+                    errors.push(ErrorEntry {
+                        code: 5,
+                        message: "additional outbound request construction failures".into(),
+                    });
+                }
+                out.bidder_pairs.push((bidder.clone(), outcome.accepted));
+                out.timing.entry(bidder.clone()).or_default().make_requests = elapsed;
+            }),
+        ),
+    ] {
+        exact_body(matched, anchor, &expected)?;
     }
     Ok(())
 }
@@ -1780,6 +2218,128 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
             source: admit,
         },
     ])
+}
+
+#[rustfmt::skip]
+fn materialized_keys_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let inputs = SplitInputs { aliases, registry, dropped_alias_names, };
+        let request_value = &grouped.request_value;
+        let mut out = Vec::with_capacity(survivors.len());
+        for bidder_name in survivors {
+            let indices = grouped.per_bidder_imps.get(bidder_name)
+                .ok_or_else(|| AuctionError::Internal("ungrouped bidder selected".into()))?;
+            let mut imps = Vec::with_capacity(indices.len());
+            for &index in indices {
+                let imp = request_value.get("imp").and_then(|original_imps| original_imps.get(index))
+                    .ok_or_else(|| {
+                        AuctionError::Internal("grouped impression index out of bounds".into())
+                    })?;
+                let ext = imp.get("ext").unwrap_or(&Value::Null);
+                let name = bidder_name.as_str();
+                let mut params = ext.get("bidder").and_then(|params| params.get(name))
+                    .or_else(|| {
+                        ext.pointer("/prebid/bidder").and_then(|params| params.get(name))
+                    })
+                    .or_else(|| ext.get(name)).cloned().unwrap_or(Value::Null);
+                if let Some(supplement) = request_value.pointer("/ext/prebid/bidderparams")
+                    .and_then(|supplements| supplements.get(name))
+                { merge_supplement(&mut params, supplement); }
+                let scoped = build_scoped_imp(imp, bidder_name, params, &inputs);
+                if scoped.get("id") != imp.get("id") {
+                    return Err(AuctionError::InvalidImpFirstPartyData(
+                        "bidder-specific FPD must preserve the original impression id".into(),));
+                }
+                imps.push(scoped);
+            }
+            let base = aliases.bases.get(bidder_name).cloned().unwrap_or_else(|| bidder_name.clone());
+            let mut object = root::project(request_value, bidder_name, aliases)?;
+            object.insert("imp".into(), Value::Array(imps));
+            let br_value = Value::Object(object);
+            let bid_request: BidRequest = serde_json::from_value(br_value)
+                .map_err(|err| AuctionError::InvalidImpFirstPartyData(err.to_string()))?;
+            bid_request.validate().map_err(|err| AuctionError::InvalidImpFirstPartyData(err.to_string()))?;
+            out.push(PerBidderRequest { bidder: bidder_name.clone(), base, request: bid_request, });
+        }
+        Ok(out)
+    }}
+}
+
+#[rustfmt::skip]
+fn request_key_prefix_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let t_mr = ctx.clock.now_monotonic();
+        let Some((info, adapter)) = ctx.bidders.get(pbr.base.as_str()) else { return; };
+        let macros: Vec<&str> = info.endpoint_macros.iter().map(String::as_str).collect();
+        let allow: Option<Vec<&str>> = info.host_allowlist.as_ref()
+            .map(|hosts| hosts.iter().map(String::as_str).collect());
+        let publisher_id = extract_publisher_id(underlying);
+        let mut info_for_adapter = BidderRequestInfo::new(pbr.bidder.clone(), pbr.base.clone(),
+            &ctx.account.id, publisher_id, info.endpoint.as_deref().unwrap_or_default(),
+            &macros, allow.as_deref(), gpc, ctx.entry_point, &underlying.cur,);
+        info_for_adapter.original_request_ext_shape = ctx.original_request_ext_shape;
+        info_for_adapter.floor_currency = ctx.floor_currency;
+        let has_configured_endpoint = match bind_bidder_configuration(ctx, pbr, adapter, &mut info_for_adapter) {
+            Ok(selected) => selected,
+            Err(error) => {
+                out.bidder_pre_errors.entry(pbr.bidder.clone()).or_default()
+                    .push(ErrorEntry { code: error.code, message: error.message, });
+                return;
+            }
+        };
+        pbr.request.tmax = Some(i64::from(tmax.bidder_visible_tmax_ms));
+        apply_legacy_projection(&mut pbr.request, projection, info.openrtb.gpp_supported);
+        if !schema::admit(ctx, pbr, tmax, out) { return; }
+    }}
+}
+
+#[rustfmt::skip]
+fn request_key_suffix_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let credentials = match credentials_for(ctx, adapter, &pbr.request, &info_for_adapter,
+            tmax, &out.budget,).await {
+            Ok(credentials) => credentials,
+            Err(error) => {
+                out.bidder_pre_errors.entry(pbr.bidder.clone()).or_default()
+                    .push(ErrorEntry { code: error.code, message: error.message, });
+                return;
+            }
+        };
+        info_for_adapter.credentials = credentials.as_ref();
+        let validator = BoundEndpointValidator::new(info, &info_for_adapter, has_configured_endpoint);
+        let mut sink = OutboundRequestSink::new(SinkLimits::new(
+            usize::try_from(ctx.host.resource_limits.max_outbound_raw_bytes).unwrap_or(usize::MAX),
+            u16::try_from(pbr.request.imp.len()).unwrap_or(u16::MAX),), &out.budget, &validator,);
+        let outcome = match adapter.make_requests(&pbr.request, &info_for_adapter, &mut sink) {
+            Ok(()) => sink.into_outcome(),
+            Err(errs) => {
+                let outcome = sink.into_outcome_discarding_accepted();
+                for err in errs {
+                    out.bidder_pre_errors.entry(pbr.bidder.clone()).or_default()
+                        .push(ErrorEntry { code: err.code, message: err.message, });
+                }
+                outcome
+            }
+        };
+        record_construction_outcome(&pbr.bidder, outcome,
+            ctx.clock.now_monotonic().saturating_duration_since(t_mr), out,);
+    }}
+}
+
+fn requested_key_writes(matched: &[Matched]) -> Result<(), Refusal> {
+    use super::SourceRole::{ExchangeRun, ExchangeSplit};
+    exact_body(
+        matched,
+        context_anchor(ExchangeSplit, "materialize_per_bidder"),
+        &materialized_keys_gate(),
+    )?;
+    let mut expected = request_key_prefix_gate();
+    expected.stmts.extend(request_key_suffix_gate().stmts);
+    exact_body(
+        matched,
+        context_anchor(ExchangeRun, "run_make_requests"),
+        &expected,
+    )
 }
 
 fn split_gates(matched: &[Matched]) -> Result<(), Refusal> {
@@ -1953,6 +2513,7 @@ fn inspect_caller_sources(
     let parsed = ParsedSources::new(context, sources)?;
     core_bindings(&parsed)?;
     runtime_bindings(&parsed)?;
+    bidder_identity_bindings(&parsed)?;
     let matched = match_rules(&parsed)?;
     let mut functions = BTreeMap::new();
     for function in &matched {
@@ -1977,6 +2538,8 @@ fn derive_matched_caller(
     policy_gates(matched)?;
     storage_gates(matched)?;
     operation_gates(matched)?;
+    identity_helper_gates(matched)?;
+    requested_key_writes(matched)?;
     split_gates(matched)?;
     run_locals(matched)?;
     let reporting = context_anchor(super::SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
@@ -2074,7 +2637,7 @@ pub(super) mod tests {
         super::derive_caller_sources(context, &borrowed, attempts)
     }
 
-    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 14] = [
+    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 16] = [
         (
             CallerUnit::CorePrepare,
             "crates/auctioneer-core/src/auction/prepare.rs",
@@ -2145,6 +2708,16 @@ pub(super) mod tests {
             "crates/auctioneer-exchange/src/lib.rs",
             include_bytes!("../../../../auctioneer-exchange/src/lib.rs"),
         ),
+        (
+            CallerUnit::BidderTypes,
+            "crates/auctioneer-bidder/src/types.rs",
+            include_bytes!("../../../src/types.rs"),
+        ),
+        (
+            CallerUnit::BidderRoot,
+            "crates/auctioneer-bidder/src/lib.rs",
+            include_bytes!("../../../src/lib.rs"),
+        ),
     ];
 
     fn digest(bytes: &[u8]) -> String {
@@ -2186,7 +2759,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 25 {
+        if inputs.source_count() != 27 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -2378,6 +2951,11 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeSchema, "admit"),
             existing(SourceRole::ExchangeSchema, "retain_valid"),
             existing(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping"),
+            existing(SourceRole::ExchangeSplit, "GroupedBidders::bidder_imps"),
+            existing(SourceRole::ExchangeRun, "apply_sampling"),
+            existing(SourceRole::ExchangeRun, "record_construction_outcome"),
+            caller(CallerUnit::BidderTypes, "BidderName::new"),
+            caller(CallerUnit::BidderTypes, "BidderName::as_str"),
         ]
     }
 
@@ -2567,7 +3145,7 @@ pub(super) mod tests {
             compiled_sources: &census,
         };
         assert_eq!(bind_attempt_context(&binding, context).map(|_| ()), Ok(()));
-        assert_eq!(rows.len(), 14);
+        assert_eq!(rows.len(), 16);
         for (unit, path, bytes) in CALLER_SOURCES {
             let matching: Vec<_> = rows.iter().filter(|row| row.unit == unit).collect();
             assert_eq!(matching.len(), 1);
@@ -3156,9 +3734,9 @@ pub(super) mod tests {
             .collect()
     }
 
-    fn assert_requested_key_reporting(context: &ContextSources<'_>, rows: &[CallerSource]) {
-        let borrowed = borrowed_sources(rows);
-        let original = super::ParsedSources::new(context, &borrowed).unwrap();
+    fn requested_key_controls(
+        original: &super::ParsedSources,
+    ) -> [(&'static str, Owner, &'static str, syn::Block); 7] {
         let run_owner = Owner::Context(SourceRole::ExchangeRun);
         let split_owner = Owner::Context(SourceRole::ExchangeSplit);
         let run = original.file(run_owner).unwrap();
@@ -3169,7 +3747,7 @@ pub(super) mod tests {
                 let bidder = &BidderName::new("fake_other");
             },
         );
-        let controls = [
+        [
             (
                 "recursive map view",
                 split_owner,
@@ -3216,11 +3794,61 @@ pub(super) mod tests {
                 "run_auction",
                 repeated_construction_control(run),
             ),
+        ]
+    }
+
+    fn assert_construction_reference_profile(original: &super::ParsedSources) {
+        let owner = Owner::Context(SourceRole::ExchangeRun);
+        let block = function(original.file(owner).unwrap(), "run_auction");
+        let controls: [(&str, syn::Stmt); 5] = [
+            (
+                "function value",
+                syn::parse_quote!(let fake_reentry = run_make_requests;),
+            ),
+            (
+                "qualified raw reference",
+                syn::parse_quote!(let fake_reentry = self::r#run_make_requests;),
+            ),
+            (
+                "local item",
+                syn::parse_quote!(
+                    const FAKE_LOCAL: usize = 0;
+                ),
+            ),
+            ("opaque macro", syn::parse_quote!(fake_opaque!();)),
+            (
+                "conditional expression",
+                syn::parse_quote!(#[cfg(any())] fake_probe();),
+            ),
         ];
+        for (label, statement) in controls {
+            assert_eq!(super::construction_reference_profile(&block, owner), Ok(()));
+            let mut changed = block.clone();
+            let insertion = changed.stmts.len().checked_sub(1).unwrap();
+            changed.stmts.insert(insertion, statement);
+            assert_ne!(
+                changed.to_token_stream().to_string(),
+                block.to_token_stream().to_string()
+            );
+            assert_eq!(
+                super::construction_reference_profile(&changed, owner),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                ))),
+                "whole-function reference refusal: {label}"
+            );
+            assert_eq!(super::construction_reference_profile(&block, owner), Ok(()));
+        }
+    }
+
+    fn assert_requested_key_reporting(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let borrowed = borrowed_sources(rows);
+        let original = super::ParsedSources::new(context, &borrowed).unwrap();
+        assert_construction_reference_profile(&original);
         let mut outcomes = Vec::new();
         // Original AST DATA below the byte gate; digest refusal must not mask
         // missing ownership semantics in the actual caller matcher.
-        for (label, owner, name, replacement) in controls {
+        for (label, owner, name, replacement) in requested_key_controls(&original) {
             let mut parsed = super::ParsedSources::new(context, &borrowed).unwrap();
             let matched = super::match_rules(&parsed).unwrap();
             assert_eq!(
@@ -3520,6 +4148,7 @@ pub(super) mod tests {
             (CallerUnit::OpenRtbRoot, "prepare", "PrepareLimits"),
             (CallerUnit::RuntimeRoot, "budget", "ResolvedIsolateLimits"),
             (CallerUnit::ExchangeRoot, "run", "run_auction"),
+            (CallerUnit::BidderRoot, "types", "BidderName"),
         ] {
             let mut redirected = rows.to_vec();
             let row = redirected

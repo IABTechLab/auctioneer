@@ -435,6 +435,40 @@ The fixing source owner checks the original input/Counter namespace before selec
 - [ ] For deleted internal-case names only, migrate the minimum required roster to the corresponding real premise/refusal controls and publish the mapping. Preserve nonempty/unique/listed-selected-executed equality, exact filtered remainder, one result summary, no ignored/failed case, and every existing checker refusal assertion. Do not retain old-case aliases or weaken the census.
 - [ ] Run authorized hosted tests-first RED, focused GREEN and the complete unchanged acceptance matrix at the fixing head. A compile error is not assertion RED. A skipped/success-gated stage, zero-test result or external service failure is not a pass. Do not remove checks or change assertions/limits to obtain GREEN.
 
+## Hosted Source-Support And Review Checkpoint, 2026-12-06
+
+The complete [run47687078026](https://github.com/IABTechLab/auctioneer/actions/runs/47687078026) at `0ee9908582ba9f9673a2b17b73f680f045980dfd` supplies actual requested-key assertion RED, not a compile failure. Schema owner146200921364 reports:
+
+```text
+test result: FAILED. 979 passed; 4 failed; 0 ignored; 0 measured; 6 filtered out; finished in 831.47s
+schema-source exit: 101
+test result: ok. 343 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 142.17s
+schema-controls exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 135 passed; 4 failed; 0 ignored; 0 measured; 850 filtered out; finished in 127.64s
+validation-dispatch exit: 1
+```
+
+The independent source setup refuses the absent requested-name type/root sources, the actual report observes all five support-function memberships false, and the scope case observes all five changed original-source controls accepted instead of their exact SourceShape refusals. These execute after the retained coupled-bound checks. The unchanged current-body completion gate is the fourth failure; no full completion or passing suite is claimed. Both hosted strict-lint selections exit0. All25 checks finish19 successful/six failing, including a distinct Axum recovery-wave transport failure; no base/head reproduction establishes that fixture's cause.
+
+**Additional executed RED, 2026-12-06 (`23cc0fd90056514b17c73eb3faa106141d1068bd`):** The same existing scope case adds grouped-value shadowing and a second construction loop immediately after the original, retaining all five prior controls. Completed [schema owner146393917125](https://github.com/IABTechLab/auctioneer/actions/runs/47747931292/job/146393917125) reports both new rows as Ok(CallerContract) against literal Err(Context(SourceShape(ExchangeRun))), after all seven original-before/restored-after checks. Source reports `test result: FAILED. 979 passed; 4 failed; 0 ignored; 0 measured; 6 filtered out; finished in 858.93s`, exit101; compiler controls `343 passed;0 failed` in145.43s, exit0. Development repeats the intended failures: `135 passed;4 failed` in133.48s, dispatch1. Strict Clippy separately fails the expanded fixture's117/100-line limit in both modes; that is not assertion RED. All25 checks complete20 successful/five failing; all four attachments retain their Incomplete/CommonSourceComplete failure. The prior Axum recovery test passes in this run, which does not establish a fix or a pre-existing cause.
+
+The following implementation uses the existing source reader/window and caller matcher: preserve the original25-source/27-function core, add the two approved bidder paths and five selected functions, and update the independent literal rosters to27 sources/32 caller functions. Those are proposed implementation membership counts pending correcting-head execution, not a newly observed call census. Bind the actual BidderName boxed-string declaration/derive/new/as_str and re-export, standard requested-name map, subsequence sampling, one materialized request per requested key, fresh error-map initialization, sequential construction and complete relevant key-local writes. Match the uninterrupted function-entry-through-handoff prefix, including the grouped initializer, bookkeeping, output destructure and fold call. Independently require the one construction-function reference throughout the original body, rejecting value captures/raw-qualified references and unrecognized item/attribute/macro/verbatim forms. The only admitted macro payloads are the two exact existing vec expressions. This does not establish transitive non-reentry, general Rust resolution or complete type/artifact facts; those remain required. Replace the superseded piecemeal local matcher rather than retaining two proof paths. Excluded response/finalization functions do not return, and matched bookkeeping is structural evidence, not its whole execution price. Mixed semantic errors remain unbounded/outside the schema price. Every original fold-transfer, cap, cleanup and final-completion assertion remains.
+
+In the same existing owners/cases, generated-stack controls assign Some(FrameBytes) one frame at a time, retain an independent two-function fixture anchor, and check both partial/unwind cleanup refusal propagation. Macro controls use matches-shaped opaque input and independently written literal expressions/receivers/arguments rather than comparing immutable input with itself. Their behavior is not credited GREEN before hosted execution. No new case, target, job, numeric premise, runtime behavior, limit or reservation is introduced.
+
+Read-only revalidation of the existing spec's C/I/support appendix against both supplied `cd6b205` corrected-macro payloads confirms137 entries in73 scopes, zero missing entries and agreeing ordinal maps. Its successful map_err sites2/13 and generated-declaration owner exclusion were already present at the reviewed `079cddc`. This is no new census or `0ee` receipt. The joint twelve-family numerical decision, actual technical/premise joins and all five whole derivations remain outstanding; keep this PR draft and #47 open.
+
+The maintainer-authorized local lint preflight uses the existing target with more than20GB free. Correct three reference/shadow spellings, and separate fixture construction from its unchanged assertion loop to repair the117/100-line failure without allowances. The final source-support/review batch executes only:
+
+```text
+$ cargo clippy --locked -p auctioneer-bidder --test schema_build_controls --test schema_source_conformance -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.58s
+exit 0
+```
+
+Pinned rustfmt was editing only; the literal source-profile helpers are skipped by that formatter so it cannot rewrite the AST being matched. This is not a test ignore or lint allowance. No local test, source proof, mutation or other CI command ran; this is not hosted GREEN or a full-matrix pass.
+
 ## Task 10: Record Completion And Target Handoff
 
 **Maintainer amendment, 2026-11-29:** Record human approval references in documentation and PR history only. Do not duplicate them as executable input or use self-comparison as proof.

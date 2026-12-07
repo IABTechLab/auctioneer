@@ -564,15 +564,76 @@ mod tests {
             ),
             (
                 "other macro stays opaque",
-                syn::parse_quote!(fake_opaque!(fake_hidden())),
+                syn::parse_quote!(fake_opaque!(fake_hidden(), _)),
             ),
+        ]
+    }
+
+    type MacroCallTokens = (syn::Expr, Option<syn::Expr>, Vec<syn::Expr>);
+
+    fn macro_census_expected_tokens() -> [Vec<MacroCallTokens>; 6] {
+        // Independent literals, not a projection of the samples or collector output.
+        [
+            vec![(
+                syn::parse_quote!(fake_text.as_str()),
+                Some(syn::parse_quote!(fake_text)),
+                vec![],
+            )],
+            vec![(
+                syn::parse_quote!(fake_text.as_str()),
+                Some(syn::parse_quote!(fake_text)),
+                vec![],
+            )],
+            vec![
+                (
+                    syn::parse_quote!(fake_outer(matches!(matches!(fake_inner(), Some(_)), true))),
+                    None,
+                    vec![syn::parse_quote!(matches!(
+                        matches!(fake_inner(), Some(_)),
+                        true
+                    ))],
+                ),
+                (syn::parse_quote!(fake_inner()), None, vec![]),
+            ],
+            vec![
+                (syn::parse_quote!(fake_before()), None, vec![]),
+                (
+                    syn::parse_quote!(fake_text.as_str()),
+                    Some(syn::parse_quote!(fake_text)),
+                    vec![],
+                ),
+            ],
+            vec![
+                (
+                    syn::parse_quote!(
+                        fake_values
+                            .iter()
+                            .all(|s| matches!(s.as_str(), "na" | "eu"))
+                    ),
+                    Some(syn::parse_quote!(fake_values.iter())),
+                    vec![syn::parse_quote!(|s| matches!(s.as_str(), "na" | "eu"))],
+                ),
+                (
+                    syn::parse_quote!(fake_values.iter()),
+                    Some(syn::parse_quote!(fake_values)),
+                    vec![],
+                ),
+                (
+                    syn::parse_quote!(s.as_str()),
+                    Some(syn::parse_quote!(s)),
+                    vec![],
+                ),
+            ],
+            vec![],
         ]
     }
 
     fn assert_original_macro_calls() {
         let mut observed = Vec::new();
-        for (name, expression) in macro_census_samples() {
-            let before = super::source_syntax::tokens(&expression);
+        for ((name, expression), expected_calls) in macro_census_samples()
+            .into_iter()
+            .zip(macro_census_expected_tokens())
+        {
             let calls =
                 super::source_syntax::original_expression_calls("fake_macro_owner", &expression);
             let block: syn::Block = syn::parse_quote!({ #expression; });
@@ -581,10 +642,34 @@ mod tests {
                 calls,
                 "both census entrypoints must retain {name}"
             );
-            assert_eq!(super::source_syntax::tokens(&expression), before);
-            for (ordinal, call) in calls.iter().enumerate() {
+            assert_eq!(
+                calls.len(),
+                expected_calls.len(),
+                "literal call expectations must cover {name}"
+            );
+            for (ordinal, (call, (expected_expression, expected_receiver, expected_arguments))) in
+                calls.iter().zip(expected_calls).enumerate()
+            {
                 assert_eq!(call.function, "fake_macro_owner");
                 assert_eq!(call.ordinal, ordinal);
+                assert_eq!(
+                    call.expression,
+                    expected_expression.to_token_stream().to_string(),
+                    "{name} call {ordinal} expression"
+                );
+                assert_eq!(
+                    call.receiver,
+                    expected_receiver.map(|receiver| receiver.to_token_stream().to_string()),
+                    "{name} call {ordinal} receiver"
+                );
+                assert_eq!(
+                    call.arguments,
+                    expected_arguments
+                        .iter()
+                        .map(|argument| argument.to_token_stream().to_string())
+                        .collect::<Vec<_>>(),
+                    "{name} call {ordinal} arguments"
+                );
             }
             observed.push((
                 name,

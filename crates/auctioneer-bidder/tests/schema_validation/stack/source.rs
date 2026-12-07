@@ -3347,6 +3347,69 @@ mod tests {
                     == Err(Refusal::MissingCallee(validation)),
                 generated_stack_data(&recursive, &schedule) == Err(Refusal::Cycle(factory)),
             ));
+            let mut retained = actual.unwrap();
+            assert!(retained.target_frames_unavailable());
+            for index in 0..retained.shape.frames.len() {
+                assert_eq!(retained.shape.frames[index].bytes, None);
+                retained.shape.frames[index].bytes = Some(FrameBytes(17));
+                assert!(!retained.target_frames_unavailable());
+                retained.shape.frames[index].bytes = None;
+            }
+            assert!(retained.target_frames_unavailable());
+
+            // Shape succeeds, but partial cleanup must precede unwind source refusal.
+            let mut stale = recipe.clone();
+            assert_ne!(stale.functions[&factory].result, Ty::Bool);
+            stale.functions.get_mut(&factory).unwrap().result = Ty::Bool;
+            let stale_shape = derive_shape(&stale).unwrap();
+            assert_eq!(
+                partial_cleanup_paths(&stale, &stale_shape, &schedule),
+                Err(Refusal::PartialCleanup)
+            );
+            assert_eq!(
+                unwind_cleanup_paths(&stale, &stale_shape, &schedule),
+                Err(Refusal::UnwindSource)
+            );
+            assert_eq!(
+                generated_stack_data(&stale, &schedule),
+                Err(Refusal::PartialCleanup)
+            );
+
+            // Readiness has no field prefix; its detached region reaches unwind.
+            let region = &analysis
+                .unwind_cleanup
+                .as_ref()
+                .unwrap()
+                .first()
+                .unwrap()
+                .region;
+            let mut detached = recipe.clone();
+            let Kind::Scope { steps, .. } = &mut detached
+                .functions
+                .get_mut(&region.function)
+                .unwrap()
+                .body
+                .kind
+            else {
+                panic!("the inner factory has a lexical scope");
+            };
+            let guard = steps.first_mut().unwrap();
+            assert_eq!(guard.site, *region);
+            assert_ne!(guard.site.function, validation);
+            guard.site.function = validation;
+            let detached_shape = derive_shape(&detached).unwrap();
+            assert_eq!(
+                partial_cleanup_paths(&detached, &detached_shape, &schedule).as_deref(),
+                analysis.partial_cleanup.as_deref()
+            );
+            assert_eq!(
+                unwind_cleanup_paths(&detached, &detached_shape, &schedule),
+                Err(Refusal::UnwindShape)
+            );
+            assert_eq!(
+                generated_stack_data(&detached, &schedule),
+                Err(Refusal::UnwindShape)
+            );
         }
         assert!(!outcomes.is_empty());
         assert!(
@@ -3833,6 +3896,16 @@ mod tests {
                         && path.duties.contains(&protocol))
             );
         }
+        let retained = GeneratedStackData {
+            shape,
+            partial_cleanup: Vec::new(),
+            unwind_cleanup: Vec::new(),
+        };
+        assert_eq!(
+            retained.function_frames().count(),
+            2,
+            "the traversal fixture declares only is_valid and leaf, excluding its callback frame"
+        );
     }
 
     fn assert_option_and_service_duties() {
