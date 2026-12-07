@@ -9,16 +9,20 @@
 //! Effect arithmetic remains unqualified DATA; covered-by composition and
 //! actual-capture attachment are absent.
 
+use super::PrimitiveSource;
 use crate::schema_build::{
     RegistryProjection, ResolvedRegexDependencies, schema_regex_vendor::VerifiedSource,
 };
 use crate::schema_residency::descriptor::ValidationView;
+use crate::schema_selected_half_search::HalfSearchCertificate;
 use crate::schema_validation::handoff::SourceInputs;
+use crate::schema_validation::work::ScalarContract;
 use crate::schema_vendor::VerifiedSource as CompilerSource;
 use auctioneer_config::schema_staging_codegen::CANDIDATE_OPTIONS;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::slice;
 
 mod effects;
 pub(in crate::schema_validation) mod programs;
@@ -68,6 +72,39 @@ struct RequiredConstants {
     u1_copied: Option<u64>,
     u1_cached_dispatch: Option<u64>,
     u1_cold_initialization: Option<u64>,
+}
+
+impl RequiredConstants {
+    fn reviewed() -> Self {
+        Self {
+            p1_entry_eoi: Some(2),
+            p1_lookup: Some(1),
+            p1_state: Some(2),
+            p1_byte_edges: Some(256),
+            p1_branch_edges: Some(1),
+            p2_construct: Some(2),
+            p2_drop: Some(2),
+            seed_entries: Some(2),
+            probe_factor: Some(2),
+            g_capacity_increment: Some(1),
+            g_key_hash: Some(2),
+            g_key_comparison: Some(2),
+            g_length_prefix: Some(8),
+            s1_raw: Some(7),
+            s1_framing: Some(3),
+            s1_null_bool: Some(5),
+            s2_events: Some(4),
+            s2_integer_buffer: Some(40),
+            s2_float_buffer: Some(24),
+            s2_number: Some(160),
+            u1_length: Some(36),
+            u1_length_guard: Some(1),
+            u1_scanned: Some(72),
+            u1_copied: Some(16),
+            u1_cached_dispatch: Some(1),
+            u1_cold_initialization: Some(1),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -152,6 +189,136 @@ pub(in crate::schema_validation) enum Refusal {
     SearchMode,
     MissingNumeric(Premise),
     NumericChanged(Premise),
+    CurrentContext,
+    ProgramProfile,
+    ScalarProfile,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::schema_validation) struct CurrentContext<'a, 'source: 'a> {
+    pub build: &'a CurrentBuildData,
+    pub registry: &'a RegistryProjection,
+    pub programs: &'a programs::CurrentPrograms<'source>,
+    pub scalar: &'a ScalarContract,
+    pub uuid: &'a PrimitiveSource,
+    pub manifest: &'a Value,
+    pub view: ValidationView<'source>,
+    pub dependencies: &'a ResolvedRegexDependencies,
+}
+
+// Conditional Counter/source DATA, not serializer or helper applicability.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CurrentScalarProfile {
+    pub raw_utf8_with_quotes_upper: u64,
+    pub writes_per_nonempty_request_upper: u64,
+    pub writes_per_empty_request_upper: u64,
+    pub interrupted_retries_upper: u64,
+    // Native, Input, JsonSize, in the scalar owner's order.
+    pub required_sources: [bool; 3],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum TargetFact {
+    ArtifactAbiPanicLayoutAndFrames,
+    AllocatorAllocationSuccess,
+    ClockService,
+    EntropyService,
+    TargetPolicyAndFundingAcceptance,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum TargetRequirement {
+    Unavailable(TargetFact),
+}
+
+// A candidate retains real owners; it grants no applicability or covered-by closure.
+pub(in crate::schema_validation) struct CurrentPremiseData<'a, 'source: 'a> {
+    qualification: Qualification,
+    context: CurrentContext<'a, 'source>,
+    constants: RequiredConstants,
+    programs: Vec<programs::Association<'a, &'a HalfSearchCertificate>>,
+    caps: Caps,
+    scalar_profile: CurrentScalarProfile,
+    target_requirements: [TargetRequirement; 5],
+}
+
+impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
+    pub(in crate::schema_validation) fn from_current(
+        context: CurrentContext<'a, 'source>,
+    ) -> Result<Self, Refusal> {
+        Self::observe(context)?.bind()
+    }
+
+    // Project supplied observations only; bind remains refused pending hosted RED.
+    fn observe(context: CurrentContext<'a, 'source>) -> Result<Self, Refusal> {
+        let limits = context.programs.histories.input_limits;
+        let (hostname, _) = context.view.runtime_hostname();
+        let hostname_bytes = context
+            .programs
+            .histories
+            .searches
+            .iter()
+            .find(|row| row.identity == hostname)
+            .ok_or(Refusal::ProgramProfile)?
+            .input_bytes;
+        let (_, config) = context
+            .programs
+            .configurations
+            .first()
+            .ok_or(Refusal::ProgramProfile)?;
+        let nfa_bytes = config.get_nfa_size_limit().ok_or(Refusal::Cap)?;
+        let caps = Caps {
+            bytes: limits.serialized_bytes,
+            nodes: limits.nodes,
+            depth: u64::from(limits.depth),
+            hostname_bytes,
+            nfa_bytes: u64::try_from(nfa_bytes).map_err(|_error| Refusal::Cap)?,
+            hybrid_bytes: u64::try_from(config.get_hybrid_cache_capacity())
+                .map_err(|_error| Refusal::Cap)?,
+            pool: u64::try_from(config.get_pool_capacity()).map_err(|_error| Refusal::Cap)?,
+        };
+        Ok(Self {
+            qualification: Qualification::Unqualified,
+            context,
+            constants: RequiredConstants::reviewed(),
+            programs: context
+                .programs
+                .certificates
+                .iter()
+                .map(|row| programs::Association {
+                    identity: row.identity,
+                    pattern: row.pattern,
+                    certificate: &row.certificate,
+                })
+                .collect(),
+            caps,
+            scalar_profile: context.scalar.current_profile(),
+            target_requirements: [
+                TargetRequirement::Unavailable(TargetFact::ArtifactAbiPanicLayoutAndFrames),
+                TargetRequirement::Unavailable(TargetFact::AllocatorAllocationSuccess),
+                TargetRequirement::Unavailable(TargetFact::ClockService),
+                TargetRequirement::Unavailable(TargetFact::EntropyService),
+                TargetRequirement::Unavailable(TargetFact::TargetPolicyAndFundingAcceptance),
+            ],
+        })
+    }
+
+    fn bind(self) -> Result<Self, Refusal> {
+        check_current_build(
+            self.context.build,
+            self.context.manifest,
+            self.context.view.binding(),
+            self.context.view.compiler(),
+        )?;
+        validate_dependencies(
+            self.context.registry,
+            self.context.dependencies.engine_source(),
+            self.context.dependencies.engine_features(),
+        )?;
+        super::lower::check_primitives(slice::from_ref(self.context.uuid))
+            .map_err(|_error| Refusal::Identity)?;
+        Err(Refusal::CurrentContext)
+    }
 }
 
 // Actual retained-owner observations, not a qualification or target receipt.
@@ -455,12 +622,226 @@ pub(in crate::schema_validation) fn validate(
 pub(in crate::schema_validation) mod tests {
     use super::validate_dependencies;
     use super::{
-        Binding, Caps, Dependencies, Dependency, MatchKind, Premise, PremiseData, Qualification,
-        Refusal, RequiredConstants, SearchApi, SearchProfile, validate,
+        Binding, Caps, CurrentContext, CurrentPremiseData, CurrentScalarProfile, Dependencies,
+        Dependency, MatchKind, Premise, PremiseData, Qualification, Refusal, RequiredConstants,
+        SearchApi, SearchProfile, TargetFact, TargetRequirement, validate,
     };
     use crate::schema_build::{RegistryPackage, RegistryProjection, schema_regex_vendor};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
+
+    #[derive(Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) struct CurrentPremiseControl {
+        pub name: String,
+        pub actual: Result<(), Refusal>,
+        pub expected: Result<(), Refusal>,
+    }
+
+    fn current_probe<'a, 'source: 'a>(
+        context: CurrentContext<'a, 'source>,
+        edit: impl FnOnce(&mut CurrentPremiseData<'a, 'source>) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        let mut candidate = CurrentPremiseData::observe(context)?;
+        edit(&mut candidate)?;
+        candidate.bind().map(|_packet| ())
+    }
+
+    // Return every outcome; the report owner asserts only after its closing checks.
+    pub(in crate::schema_validation) fn collect_current_premise_controls(
+        context: CurrentContext<'_, '_>,
+    ) -> Vec<CurrentPremiseControl> {
+        let positive = CurrentPremiseData::from_current(context)
+            .map(|packet| (packet.qualification, packet.target_requirements));
+        let mut controls = vec![CurrentPremiseControl {
+            name: "actual numeric association remains unqualified".into(),
+            actual: positive.map(|(qualification, _requirements)| match qualification {
+                Qualification::Unqualified => (),
+            }),
+            expected: Ok(()),
+        }];
+        controls.push(CurrentPremiseControl {
+            name: "all actual target requirements remain unavailable".into(),
+            actual: positive.and_then(|(_qualification, requirements)| {
+                if requirements
+                    == [
+                        TargetRequirement::Unavailable(TargetFact::ArtifactAbiPanicLayoutAndFrames),
+                        TargetRequirement::Unavailable(TargetFact::AllocatorAllocationSuccess),
+                        TargetRequirement::Unavailable(TargetFact::ClockService),
+                        TargetRequirement::Unavailable(TargetFact::EntropyService),
+                        TargetRequirement::Unavailable(
+                            TargetFact::TargetPolicyAndFundingAcceptance,
+                        ),
+                    ]
+                {
+                    Ok(())
+                } else {
+                    Err(Refusal::CurrentContext)
+                }
+            }),
+            expected: Ok(()),
+        });
+        collect_current_constant_controls(context, &mut controls);
+        collect_current_cap_controls(context, &mut controls);
+        collect_current_program_controls(context, &mut controls);
+        collect_current_scalar_controls(context, &mut controls);
+        controls
+    }
+
+    fn collect_current_constant_controls(
+        context: CurrentContext<'_, '_>,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        for (index, (premise, slot, expected)) in constants().into_iter().enumerate() {
+            controls.push(CurrentPremiseControl {
+                name: format!("actual numeric before-state {index}: {premise:?}"),
+                actual: CurrentPremiseData::observe(context).and_then(|mut packet| {
+                    if *slot(&mut packet.constants) == Some(expected) {
+                        Ok(())
+                    } else {
+                        Err(Refusal::NumericChanged(premise))
+                    }
+                }),
+                expected: Ok(()),
+            });
+            controls.push(CurrentPremiseControl {
+                name: format!("actual missing numeric {index}: {premise:?}"),
+                actual: current_probe(context, |packet| {
+                    *slot(&mut packet.constants) = None;
+                    Ok(())
+                }),
+                expected: Err(Refusal::MissingNumeric(premise)),
+            });
+        }
+    }
+
+    fn collect_current_cap_controls(
+        context: CurrentContext<'_, '_>,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        let caps: [(&str, CapSlot, u64, u64); 7] = [
+            ("bytes", |c| &mut c.bytes, 0x0001_0000, 0x0001_0001),
+            ("nodes", |c| &mut c.nodes, 4_096, 4_097),
+            ("depth", |c| &mut c.depth, 32, 33),
+            ("hostname", |c| &mut c.hostname_bytes, 255, 256),
+            ("nfa", |c| &mut c.nfa_bytes, 0x0001_0000, 0x0001_0001),
+            ("hybrid", |c| &mut c.hybrid_bytes, 0x0001_0000, 0x0001_0001),
+            ("pool", |c| &mut c.pool, 1, 2),
+        ];
+        for (name, slot, expected, changed) in caps {
+            controls.push(CurrentPremiseControl {
+                name: format!("actual cap before-state: {name}"),
+                actual: CurrentPremiseData::observe(context).and_then(|mut packet| {
+                    if *slot(&mut packet.caps) == expected {
+                        Ok(())
+                    } else {
+                        Err(Refusal::Cap)
+                    }
+                }),
+                expected: Ok(()),
+            });
+            controls.push(CurrentPremiseControl {
+                name: format!("actual cap drift: {name}"),
+                actual: current_probe(context, |packet| {
+                    *slot(&mut packet.caps) = changed;
+                    Ok(())
+                }),
+                expected: Err(Refusal::Cap),
+            });
+        }
+    }
+
+    fn collect_current_program_controls(
+        context: CurrentContext<'_, '_>,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        controls.push(CurrentPremiseControl {
+            name: "actual missing program association".into(),
+            actual: current_probe(context, |packet| {
+                packet.programs.pop().ok_or(Refusal::CurrentContext)?;
+                Ok(())
+            }),
+            expected: Err(Refusal::ProgramProfile),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "actual duplicate program association".into(),
+            actual: current_probe(context, |packet| {
+                let original = packet.programs.first().ok_or(Refusal::CurrentContext)?;
+                let duplicate = super::programs::Association {
+                    identity: original.identity,
+                    pattern: original.pattern,
+                    certificate: original.certificate,
+                };
+                packet.programs.push(duplicate);
+                Ok(())
+            }),
+            expected: Err(Refusal::ProgramProfile),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "actual donated program pattern".into(),
+            actual: current_probe(context, |packet| {
+                let original = packet.programs.first().ok_or(Refusal::CurrentContext)?;
+                let donor = context
+                    .programs
+                    .certificates
+                    .iter()
+                    .find(|row| row.pattern != original.pattern)
+                    .ok_or(Refusal::CurrentContext)?;
+                packet
+                    .programs
+                    .first_mut()
+                    .ok_or(Refusal::CurrentContext)?
+                    .pattern = donor.pattern;
+                Ok(())
+            }),
+            expected: Err(Refusal::ProgramProfile),
+        });
+    }
+
+    fn collect_current_scalar_controls(
+        context: CurrentContext<'_, '_>,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        type ScalarEdit = fn(&mut CurrentScalarProfile);
+
+        controls.push(CurrentPremiseControl {
+            name: "actual scalar protocol before-state".into(),
+            actual: CurrentPremiseData::observe(context).and_then(|packet| {
+                let profile = packet.scalar_profile;
+                if profile.raw_utf8_with_quotes_upper == 0
+                    && profile.writes_per_nonempty_request_upper == 1
+                    && profile.writes_per_empty_request_upper == 0
+                    && profile.interrupted_retries_upper == 0
+                    && profile.required_sources == [true, true, true]
+                {
+                    Ok(())
+                } else {
+                    Err(Refusal::ScalarProfile)
+                }
+            }),
+            expected: Ok(()),
+        });
+        let profiles: [(&str, ScalarEdit); 7] = [
+            ("raw-utf8", |p| p.raw_utf8_with_quotes_upper = 1),
+            ("nonempty-writes", |p| {
+                p.writes_per_nonempty_request_upper = 2;
+            }),
+            ("empty-writes", |p| p.writes_per_empty_request_upper = 1),
+            ("interrupted-retries", |p| p.interrupted_retries_upper = 1),
+            ("native-source", |p| p.required_sources[0] = false),
+            ("input-source", |p| p.required_sources[1] = false),
+            ("json-size-source", |p| p.required_sources[2] = false),
+        ];
+        for (name, edit) in profiles {
+            controls.push(CurrentPremiseControl {
+                name: format!("actual scalar profile drift: {name}"),
+                actual: current_probe(context, |packet| {
+                    edit(&mut packet.scalar_profile);
+                    Ok(())
+                }),
+                expected: Err(Refusal::ScalarProfile),
+            });
+        }
+    }
 
     pub(in crate::schema_validation) fn engine_fixture() -> super::VerifiedSource {
         super::VerifiedSource {

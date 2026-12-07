@@ -57,6 +57,20 @@ pub(in crate::schema_validation) struct ScalarContract {
 }
 
 impl ScalarContract {
+    pub(in crate::schema_validation) fn current_profile(&self) -> premises::CurrentScalarProfile {
+        premises::CurrentScalarProfile {
+            raw_utf8_with_quotes_upper: self.raw_utf8_with_quotes_upper,
+            writes_per_nonempty_request_upper: self.writes_per_nonempty_request_upper,
+            writes_per_empty_request_upper: self.writes_per_empty_request_upper,
+            interrupted_retries_upper: self.interrupted_retries_upper,
+            required_sources: [
+                self.required_sources.contains(&SourceUnit::Native),
+                self.required_sources.contains(&SourceUnit::Input),
+                self.required_sources.contains(&SourceUnit::JsonSize),
+            ],
+        }
+    }
+
     pub(in crate::schema_validation) fn raw_utf8_with_quotes_upper(&self) -> u64 {
         self.raw_utf8_with_quotes_upper
     }

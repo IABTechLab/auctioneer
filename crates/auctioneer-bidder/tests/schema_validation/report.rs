@@ -1029,8 +1029,9 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 mod tests {
     use super::{
         Bodies, Config, ContextDuty, ContextRole, CoverageData, CurrentReport, Duty, Refusal,
-        ReportInspection, ResolvedRegexDependencies, check_configuration_binding,
-        check_current_output, check_current_report, check_program_context, describe_validation,
+        RegistryProjection, ReportInspection, ResolvedRegexDependencies,
+        check_configuration_binding, check_current_output, check_current_report,
+        check_dependency_context, check_program_context, describe_validation,
         inspect_current_report, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
@@ -1043,9 +1044,13 @@ mod tests {
         public_names::{self, Disposition, PublicNameCensus},
     };
     use crate::schema_validation::operations::premises::programs::CurrentPrograms;
+    use crate::schema_validation::operations::premises::tests::{
+        CurrentPremiseControl, collect_current_premise_controls,
+    };
+    use crate::schema_validation::operations::premises::{CurrentBuildData, CurrentContext};
     use crate::schema_validation::{
         handoff, operations, public_names as dispositions,
-        work::{CallerInspection, SourceHistories},
+        work::{self, CallerInspection, SourceHistories},
     };
     use proc_macro2::{TokenStream, TokenTree};
     use quote::ToTokens as _;
@@ -1691,6 +1696,85 @@ mod tests {
         .unwrap()
     }
 
+    type CapturedNumericControls<'source> = (
+        CurrentPrograms<'source>,
+        CurrentBuildData,
+        Vec<CurrentPremiseControl>,
+    );
+
+    fn captured_numeric_controls<'source>(
+        inputs: &handoff::SourceInputs<'_>,
+        seed: &CapturedSeed,
+        view: ValidationView<'source>,
+        dependencies: &ResolvedRegexDependencies,
+        registry: &RegistryProjection,
+        manifest: &Value,
+    ) -> Result<CapturedNumericControls<'source>, Refusal> {
+        let programs = operations::premises::programs::current_programs(inputs, seed, view)
+            .map_err(|_error| Refusal::ProgramProfile)?;
+        let build = captured_build_data(inputs, view, dependencies, manifest);
+        let (_, bytes, _) = inputs
+            .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
+            .ok_or(Refusal::FormatProfile)?;
+        let uuid =
+            operations::current_uuid_primitive(bytes).map_err(|_error| Refusal::FormatProfile)?;
+        let scalar =
+            work::derive_current_scalar_sources(inputs, manifest, view, registry, dependencies, 0)
+                .map_err(|_error| {
+                    Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
+                })?;
+        let controls = collect_current_premise_controls(CurrentContext {
+            build: &build,
+            registry,
+            programs: &programs,
+            scalar: &scalar,
+            uuid: &uuid,
+            manifest,
+            view,
+            dependencies,
+        });
+        Ok((programs, build, controls))
+    }
+
+    fn assert_identity_support(identity_support: &[(&str, bool)]) {
+        assert_eq!(
+            identity_support,
+            [
+                ("Context(ExchangeSplit)::GroupedBidders::bidder_imps", true),
+                ("Context(ExchangeRun)::apply_sampling", true),
+                ("Context(ExchangeRun)::record_construction_outcome", true),
+                ("Caller(BidderTypes)::BidderName::new", true),
+                ("Caller(BidderTypes)::BidderName::as_str", true),
+            ],
+            "requested-name lineage support must be inventoried, not hidden behind the core census"
+        );
+    }
+
+    fn assert_current_numeric_controls(controls: Vec<CurrentPremiseControl>) {
+        assert_eq!(
+            controls.len(),
+            79,
+            "every actual-numeric control must execute"
+        );
+        let mut names = BTreeSet::new();
+        for row in &controls {
+            assert!(!row.name.is_empty());
+            assert!(
+                names.insert(row.name.as_str()),
+                "duplicate numeric control: {}",
+                row.name
+            );
+        }
+        let failures = controls
+            .into_iter()
+            .filter(|row| row.actual != row.expected)
+            .collect::<Vec<_>>();
+        assert!(
+            failures.is_empty(),
+            "actual numeric-premise association controls failed: {failures:#?}"
+        );
+    }
+
     fn assert_binding_controls(
         build: &operations::premises::CurrentBuildData,
         manifest: &Value,
@@ -1754,21 +1838,20 @@ mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
         dependencies: &ResolvedRegexDependencies,
-    ) {
+    ) -> Vec<CurrentPremiseControl> {
         use crate::schema_cache_bounds::NfaDimensions;
         type DimensionSlot = fn(&mut NfaDimensions) -> &mut usize;
 
-        let manifest: Value = serde_json::from_slice(&seed.manifest_bytes).unwrap();
+        let (registry, manifest) = check_dependency_context(seed, view, dependencies).unwrap();
         let original_config = view.program_configurations().next().unwrap().1;
         let changed_config = original_config
             .clone()
             .utf8_empty(!original_config.get_utf8_empty());
-        let (mut programs, build) = handoff::with_current_sources(seed, view, |inputs| {
-            let programs = operations::premises::programs::current_programs(inputs, seed, view)?;
-            let build = captured_build_data(inputs, view, dependencies, &manifest);
-            Ok::<_, operations::premises::programs::Refusal>((programs, build))
-        })
-        .unwrap();
+        let (mut programs, build, numeric_controls) =
+            handoff::with_current_sources(seed, view, |inputs| {
+                captured_numeric_controls(inputs, seed, view, dependencies, &registry, &manifest)
+            })
+            .unwrap();
         assert_eq!(check_program_context(view, &programs), Ok(()));
         assert_binding_controls(&build, &manifest, view);
         assert_configuration_integration(view, &mut programs, &changed_config);
@@ -1847,6 +1930,7 @@ mod tests {
         assert_eq!(donated, Err(Refusal::ProgramProfile));
         assert_eq!(altered, vec![Err(Refusal::ProgramProfile); 5]);
         assert_eq!(substituted_pattern, Err(Refusal::ProgramProfile));
+        numeric_controls
     }
 
     fn assert_retained_build_data(
@@ -2021,42 +2105,50 @@ mod tests {
 
     #[test]
     fn current_source_covers_every_discovered_owner() {
-        let (report, diagnostics, scalar, input_stack_result, work_bounds, identity_support) =
-            with_case(|seed, view, bodies, census, coverage, dependencies| {
-                assert_current_program_correspondence(seed, view, dependencies);
-                assert_eq!(
-                    describe_validation(seed, view, bodies, census, coverage)
-                        .map(|report| report.document),
-                    Ok(expected_document(view, census))
-                );
-                assert_children_refuse(seed, view, bodies, census, coverage);
-                assert_contexts_refuse(seed, view, bodies, census, coverage);
-                let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
-                assert_retained_build_data(&inspection, seed, view);
-                assert_report_call_inventory(&inspection, view);
-                let work_bounds = retained_work_bounds(&inspection.histories, bodies);
-                let caller = inspection.caller.as_ref().unwrap();
-                let identity_support = [
-                    "Context(ExchangeSplit)::GroupedBidders::bidder_imps",
-                    "Context(ExchangeRun)::apply_sampling",
-                    "Context(ExchangeRun)::record_construction_outcome",
-                    "Caller(BidderTypes)::BidderName::new",
-                    "Caller(BidderTypes)::BidderName::as_str",
-                ]
-                .map(|name| (name, caller.functions.contains_key(name)));
-                let diagnostics = original_call_document(&inspection);
-                let report = inspection.document;
-                assert_eq!(report["binding"], *view.binding());
-                assert_eq!(check_current_report(&report), Ok(()));
-                (
-                    report,
-                    diagnostics,
-                    inspection.scalar,
-                    inspection.input_stack,
-                    work_bounds,
-                    identity_support,
-                )
-            });
+        let (
+            report,
+            diagnostics,
+            scalar,
+            input_stack_result,
+            work_bounds,
+            identity_support,
+            numeric_controls,
+        ) = with_case(|seed, view, bodies, census, coverage, dependencies| {
+            let numeric_controls = assert_current_program_correspondence(seed, view, dependencies);
+            assert_eq!(
+                describe_validation(seed, view, bodies, census, coverage)
+                    .map(|report| report.document),
+                Ok(expected_document(view, census))
+            );
+            assert_children_refuse(seed, view, bodies, census, coverage);
+            assert_contexts_refuse(seed, view, bodies, census, coverage);
+            let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+            assert_retained_build_data(&inspection, seed, view);
+            assert_report_call_inventory(&inspection, view);
+            let work_bounds = retained_work_bounds(&inspection.histories, bodies);
+            let caller = inspection.caller.as_ref().unwrap();
+            let identity_support = [
+                "Context(ExchangeSplit)::GroupedBidders::bidder_imps",
+                "Context(ExchangeRun)::apply_sampling",
+                "Context(ExchangeRun)::record_construction_outcome",
+                "Caller(BidderTypes)::BidderName::new",
+                "Caller(BidderTypes)::BidderName::as_str",
+            ]
+            .map(|name| (name, caller.functions.contains_key(name)));
+            let diagnostics = original_call_document(&inspection);
+            let report = inspection.document;
+            assert_eq!(report["binding"], *view.binding());
+            assert_eq!(check_current_report(&report), Ok(()));
+            (
+                report,
+                diagnostics,
+                inspection.scalar,
+                inspection.input_stack,
+                work_bounds,
+                identity_support,
+                numeric_controls,
+            )
+        });
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
         let input_stack = input_stack_result.unwrap();
@@ -2070,17 +2162,7 @@ mod tests {
             work_bounds.actual, work_bounds.expected,
             "canonical inspection must retain every original coupled bound, not just its summary"
         );
-        assert_eq!(
-            identity_support,
-            [
-                ("Context(ExchangeSplit)::GroupedBidders::bidder_imps", true),
-                ("Context(ExchangeRun)::apply_sampling", true),
-                ("Context(ExchangeRun)::record_construction_outcome", true),
-                ("Caller(BidderTypes)::BidderName::new", true),
-                ("Caller(BidderTypes)::BidderName::as_str", true),
-            ],
-            "requested-name lineage support must be inventoried, not hidden behind the core census"
-        );
+        assert_identity_support(&identity_support);
         assert_eq!(
             scalar.map(|profile| (
                 profile.raw_utf8_with_quotes_upper(),
@@ -2091,6 +2173,7 @@ mod tests {
             Ok((0, 1, 0, 0)),
             "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
         );
+        assert_current_numeric_controls(numeric_controls);
         assert_eq!(
             report["status"], "CommonSourceComplete",
             "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"
