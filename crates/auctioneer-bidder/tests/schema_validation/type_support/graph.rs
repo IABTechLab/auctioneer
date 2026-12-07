@@ -1,0 +1,412 @@
+//! Resolved own-type structure DATA; no destructor or cost certificate.
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy)]
+pub(super) struct SourceModule<'a> {
+    pub module: &'a str,
+    pub file: &'a syn::File,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Root<'a> {
+    pub module: &'a str,
+    pub name: &'a str,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct Id {
+    pub module: String,
+    pub name: String,
+    pub arguments: Vec<Ty>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Ty {
+    Own(Id),
+    External(&'static str, Vec<Self>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Field {
+    pub name: String,
+    pub ty: Ty,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Variant {
+    pub name: String,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum Body {
+    Struct(Vec<Field>),
+    Enum(Vec<Variant>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Graph {
+    pub roots: Vec<Id>,
+    pub nodes: BTreeMap<Id, Body>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Refusal {
+    Unsupported,
+}
+
+// The tests-first checkpoint deliberately has no successful graph producer.
+pub(super) fn derive(sources: &[SourceModule<'_>], roots: &[Root<'_>]) -> Result<Graph, Refusal> {
+    if sources
+        .iter()
+        .any(|source| source.module.is_empty() || source.file.items.is_empty())
+        || roots
+            .iter()
+            .any(|root| root.module.is_empty() || root.name.is_empty())
+    {
+        return Err(Refusal::Unsupported);
+    }
+    Err(Refusal::Unsupported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant, derive};
+    use crate::schema_validation::operations::source_syntax::tokens;
+    use std::collections::BTreeMap;
+
+    fn id(module: &str, name: &str, arguments: Vec<Ty>) -> Id {
+        Id {
+            module: module.to_owned(),
+            name: name.to_owned(),
+            arguments,
+        }
+    }
+
+    fn external(name: &'static str, arguments: Vec<Ty>) -> Ty {
+        Ty::External(name, arguments)
+    }
+
+    fn field(name: &str, ty: Ty) -> Field {
+        Field {
+            name: name.to_owned(),
+            ty,
+        }
+    }
+
+    fn fixture() -> Vec<syn::File> {
+        vec![
+            syn::parse_quote! {
+                pub mod request;
+                pub mod child;
+                pub mod presence;
+            },
+            syn::parse_quote! {
+                use crate::child::Child;
+                use crate::presence::Presence;
+                pub struct FakeRequest {
+                    pub child: Option<Box<Child>>,
+                    pub list: Vec<Presence<Child>>,
+                    pub second: Presence<String>,
+                    pub raw: Box<serde_json::value::RawValue>,
+                    pub passthrough: serde_json::Map<String, serde_json::Value>,
+                }
+            },
+            syn::parse_quote! {
+                pub struct Child { pub label: String }
+                pub struct Unreached { pub unsupported: fn() }
+            },
+            syn::parse_quote! {
+                pub enum Presence<T> { Missing, Null, Value(T) }
+            },
+        ]
+    }
+
+    fn source_modules(files: &[syn::File]) -> Vec<SourceModule<'_>> {
+        ["fake", "fake::request", "fake::child", "fake::presence"]
+            .into_iter()
+            .zip(files)
+            .map(|(module, file)| SourceModule { module, file })
+            .collect()
+    }
+
+    fn analyze(files: &[syn::File]) -> Result<Graph, Refusal> {
+        let sources = source_modules(files);
+        derive(
+            &sources,
+            &[Root {
+                module: "fake::request",
+                name: "FakeRequest",
+            }],
+        )
+    }
+
+    fn presence_body(payload: Ty) -> Body {
+        Body::Enum(vec![
+            Variant {
+                name: "Missing".to_owned(),
+                fields: vec![],
+            },
+            Variant {
+                name: "Null".to_owned(),
+                fields: vec![],
+            },
+            Variant {
+                name: "Value".to_owned(),
+                fields: vec![field("0", payload)],
+            },
+        ])
+    }
+
+    fn expected() -> Graph {
+        let child = id("fake::child", "Child", vec![]);
+        let request = id("fake::request", "FakeRequest", vec![]);
+        let presence = id("fake::presence", "Presence", vec![Ty::Own(child.clone())]);
+        let string_presence = id(
+            "fake::presence",
+            "Presence",
+            vec![external("std::string::String", vec![])],
+        );
+        Graph {
+            roots: vec![request.clone()],
+            nodes: BTreeMap::from([
+                (
+                    string_presence.clone(),
+                    presence_body(external("std::string::String", vec![])),
+                ),
+                (
+                    child.clone(),
+                    Body::Struct(vec![field(
+                        "label",
+                        external("std::string::String", vec![]),
+                    )]),
+                ),
+                (presence.clone(), presence_body(Ty::Own(child.clone()))),
+                (
+                    request,
+                    Body::Struct(vec![
+                        field(
+                            "child",
+                            external(
+                                "core::option::Option",
+                                vec![external("std::boxed::Box", vec![Ty::Own(child)])],
+                            ),
+                        ),
+                        field("list", external("std::vec::Vec", vec![Ty::Own(presence)])),
+                        field("second", Ty::Own(string_presence)),
+                        field(
+                            "raw",
+                            external(
+                                "std::boxed::Box",
+                                vec![external("serde_json::value::RawValue", vec![])],
+                            ),
+                        ),
+                        field(
+                            "passthrough",
+                            external(
+                                "serde_json::Map",
+                                vec![
+                                    external("std::string::String", vec![]),
+                                    external("serde_json::Value", vec![]),
+                                ],
+                            ),
+                        ),
+                    ]),
+                ),
+            ]),
+        }
+    }
+
+    #[test]
+    fn own_type_closure_retains_wrappers_payloads_and_nominal_identity() {
+        let expected = expected();
+        assert_eq!(expected.roots.len(), 1);
+        assert_eq!(expected.nodes.len(), 4);
+        let files = fixture();
+        assert_eq!(files.len(), 4);
+        assert_eq!(source_modules(&files).len(), 4);
+        let actual = analyze(&files);
+        assert_eq!(actual, Ok(expected));
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Drift {
+        UnknownField,
+        Recursive,
+        ShadowedPrelude,
+        Alias,
+        DuplicateDeclaration,
+        ConditionalDeclaration,
+        ConditionalField,
+        UnknownAttribute,
+        ConditionalImport,
+        WrongImport,
+        MissingModule,
+        ConditionalModule,
+        PathModule,
+        GlobImport,
+        MacroExpansion,
+        GenericBound,
+        GrowingGeneric,
+        WrongGenericArity,
+        UnresolvedAssociatedType,
+    }
+
+    fn request(files: &mut [syn::File]) -> &mut syn::ItemStruct {
+        files[1]
+            .items
+            .iter_mut()
+            .find_map(|item| {
+                if let syn::Item::Struct(model) = item {
+                    Some(model)
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    }
+
+    fn first_field(files: &mut [syn::File]) -> &mut syn::Field {
+        request(files).fields.iter_mut().next().unwrap()
+    }
+
+    fn alter(files: &mut [syn::File], drift: Drift) {
+        assert_eq!(files.len(), 4);
+        match drift {
+            Drift::UnknownField => first_field(files).ty = syn::parse_quote!(Unknown),
+            Drift::Recursive => first_field(files).ty = syn::parse_quote!(Box<FakeRequest>),
+            Drift::ShadowedPrelude => files[1].items.push(syn::parse_quote! {
+                pub struct Option<T> { pub hidden: Unknown, pub payload: T }
+            }),
+            Drift::Alias => {
+                files[1].items.push(syn::parse_quote!(
+                    type Alias = Child;
+                ));
+                first_field(files).ty = syn::parse_quote!(Alias);
+            }
+            Drift::DuplicateDeclaration => {
+                files[2].items.push(syn::parse_quote!(
+                    pub struct Child {
+                        pub other: String,
+                    }
+                ));
+            }
+            Drift::ConditionalDeclaration => {
+                request(files).attrs.push(syn::parse_quote!(#[cfg(any())]));
+            }
+            Drift::ConditionalField => {
+                first_field(files)
+                    .attrs
+                    .push(syn::parse_quote!(#[cfg(any())]));
+            }
+            Drift::UnknownAttribute => request(files).attrs.push(syn::parse_quote!(#[fake_expand])),
+            Drift::ConditionalImport => {
+                let syn::Item::Use(import) = &mut files[1].items[0] else {
+                    panic!()
+                };
+                import.attrs.push(syn::parse_quote!(#[cfg(any())]));
+            }
+            Drift::WrongImport => {
+                files[1].items[0] = syn::parse_quote!(
+                    use crate::missing::Child;
+                );
+            }
+            Drift::MissingModule => {
+                files[0].items.remove(1);
+            }
+            Drift::ConditionalModule => {
+                let syn::Item::Mod(module) = &mut files[0].items[1] else {
+                    panic!()
+                };
+                module.attrs.push(syn::parse_quote!(#[cfg(any())]));
+            }
+            Drift::PathModule => {
+                let syn::Item::Mod(module) = &mut files[0].items[1] else {
+                    panic!()
+                };
+                module.attrs.push(syn::parse_quote!(#[path = "fake.rs"]));
+            }
+            Drift::GlobImport => files[1].items.push(syn::parse_quote!(
+                use crate::child::*;
+            )),
+            Drift::MacroExpansion => {
+                files[1].items.push(syn::parse_quote!(fake_declaration!();));
+            }
+            Drift::GenericBound => {
+                let syn::Item::Enum(model) = &mut files[3].items[0] else {
+                    panic!()
+                };
+                model.generics = syn::parse_quote!(<T: Copy>);
+            }
+            Drift::GrowingGeneric => {
+                let syn::Item::Enum(model) = &mut files[3].items[0] else {
+                    panic!()
+                };
+                model
+                    .variants
+                    .push(syn::parse_quote!(Again(Box<Presence<Vec<T>>>)));
+            }
+            Drift::WrongGenericArity => {
+                first_field(files).ty = syn::parse_quote!(Presence<Child, Child>);
+            }
+            Drift::UnresolvedAssociatedType => {
+                first_field(files).ty = syn::parse_quote!(Child::Item);
+            }
+        }
+    }
+
+    #[test]
+    fn own_type_closure_refuses_unknown_shadowed_conditional_and_recursive_inputs() {
+        let original = fixture();
+        let before = original.iter().map(tokens).collect::<Vec<_>>();
+        let expected = expected();
+        let mut positives = vec![analyze(&original)];
+        let mut outcomes = Vec::new();
+        for drift in [
+            Drift::UnknownField,
+            Drift::Recursive,
+            Drift::ShadowedPrelude,
+            Drift::Alias,
+            Drift::DuplicateDeclaration,
+            Drift::ConditionalDeclaration,
+            Drift::ConditionalField,
+            Drift::UnknownAttribute,
+            Drift::ConditionalImport,
+            Drift::WrongImport,
+            Drift::MissingModule,
+            Drift::ConditionalModule,
+            Drift::PathModule,
+            Drift::GlobImport,
+            Drift::MacroExpansion,
+            Drift::GenericBound,
+            Drift::GrowingGeneric,
+            Drift::WrongGenericArity,
+            Drift::UnresolvedAssociatedType,
+        ] {
+            let mut changed = fixture();
+            alter(&mut changed, drift);
+            assert_ne!(
+                changed.iter().map(tokens).collect::<Vec<_>>(),
+                before,
+                "{drift:?}"
+            );
+            outcomes.push((drift, analyze(&changed)));
+            positives.push(analyze(&fixture()));
+        }
+        assert_eq!(outcomes.len(), 19);
+        assert_eq!(positives.len(), 20);
+        assert!(
+            outcomes
+                .iter()
+                .all(|(_, result)| *result == Err(Refusal::Unsupported)),
+            "own type closure refusal controls: {outcomes:#?}"
+        );
+        assert!(
+            positives
+                .iter()
+                .all(|result| *result == Ok(expected.clone())),
+            "the valid root closure must not be replaced by blanket refusal: {positives:#?}"
+        );
+    }
+}

@@ -1,4 +1,7 @@
-//! Type-only source support, not cleanup costs or common completeness.
+//! Own-type source support, not cleanup costs or common completeness.
+
+mod graph;
+mod witness;
 
 use super::handoff::SourceInputs;
 use super::operations::source_syntax::{literal_root_doc, parse_file, tokens, without_docs};

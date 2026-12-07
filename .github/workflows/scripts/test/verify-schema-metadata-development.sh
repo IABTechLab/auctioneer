@@ -19,6 +19,11 @@ validation_required=(
   schema_validation::handoff::tests::unrelated_nonempty_syntax_cannot_replace_pristine_body
   schema_validation::handoff::source::tests::actual_sources_are_consumed_inside_the_bound_window
   schema_validation::type_support::tests::normalized_parent_binding_refuses_each_semantic_drift
+  schema_validation::type_support::graph::tests::own_type_closure_retains_wrappers_payloads_and_nominal_identity
+  schema_validation::type_support::graph::tests::own_type_closure_refuses_unknown_shadowed_conditional_and_recursive_inputs
+  schema_validation::type_support::witness::tests::field_move_requires_an_unconditional_exact_field_extraction
+  schema_validation::type_support::witness::tests::empty_drop_requires_an_unconditional_negative_needs_drop_assertion
+  schema_validation::type_support::witness::tests::generic_payload_requires_an_unconstrained_exhaustive_move_and_reference
   schema_validation::handoff::source::tests::compiler_identity_must_match_the_sealed_seed
   schema_validation::handoff::source::tests::source_roster_and_consumed_bytes_refuse_drift
   schema_validation::handoff::source::tests::interpretation_errors_still_close_the_source_window
