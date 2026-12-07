@@ -471,6 +471,8 @@ Pinned rustfmt was editing only; the literal source-profile helpers are skipped 
 
 ## Task 10: Record Completion And Target Handoff
 
+**Maintainer-approved fixture repair, 2026-12-06:** The [direct decision record](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7472265842) authorizes only the Axum test's one-response recovery endpoint to use existing RawComplete with Connection: close. The fixture otherwise advertises HTTP/1.1 persistence but treats another request byte as ContinuedReading and drops that socket. Legal pooling is a plausible, unconfirmed explanation of0ee's recovery failure, not a reproduced cause. Keep Complete and its positive keep-alive assertion unchanged; preserve client, full-width fanout, gate, body assertions, three-second call budgets, watchdog and sibling assertions, with no retry/sleep. This is a test-contract correction, not a production transport change or a waiver. No local Axum Cargo/test/lint run is authorized by the bidder-only Clippy exception; require full hosted execution on the fixing head. The same direct reply keeps the mixed-error-channel follow-up in its existing review thread only; create no new issue or numeric/runtime cap here.
+
 **Maintainer amendment, 2026-11-29:** Record human approval references in documentation and PR history only. Do not duplicate them as executable input or use self-comparison as proof.
 
 **Maintainer amendment, 2026-11-28:** Use the following checklist rather than treating premise identity or this amendment as delivery.

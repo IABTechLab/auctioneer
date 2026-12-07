@@ -774,7 +774,14 @@ mod tests {
 
     async fn assert_healthy_wave_reuses_gate(fanout: &EdgeZeroFanout, gate: &StreamGate) {
         assert_gate_recovered(gate);
-        let fixture = start_fixture(ResponseMode::Complete).await;
+        // This endpoint answers once per socket, then only watches for a drop.
+        // Do not advertise persistence to the pooled client during recovery.
+        let wire = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{RESPONSE_BODY}",
+            RESPONSE_BODY.len(),
+        )
+        .into_bytes();
+        let fixture = start_fixture(ResponseMode::RawComplete(wire)).await;
         let width = usize::try_from(gate.capacity()).expect("capacity fits");
         let calls = repeat_with(|| call_to(fixture.port, Duration::from_secs(3)))
             .take(width)
