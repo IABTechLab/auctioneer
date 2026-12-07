@@ -3,18 +3,20 @@
 //! The retained registry projection is checked against frozen package identities.
 //! Current build observations also join the existing source/descriptor owners;
 //! those identity checks do not construct a complete applicable numeric packet.
+//! The original numeric table is associated with current owners and retained
+//! through the normal source window as an unqualified owned observation.
 //! The arithmetic fixture's remaining bindings still compare supplied DATA.
 //! Registry identity alone does not prove operation applicability. Approval records
 //! belong to documentation, not executable data or validation conditions.
-//! Effect arithmetic remains unqualified DATA; covered-by composition and
-//! actual-capture attachment are absent.
+//! Effect arithmetic remains unqualified DATA. Full operation applicability,
+//! lifetime/covered-by composition and all five derivations remain incomplete.
 
 use super::PrimitiveSource;
 use crate::schema_build::{
     RegistryProjection, ResolvedRegexDependencies, schema_regex_vendor::VerifiedSource,
 };
 use crate::schema_residency::descriptor::ValidationView;
-use crate::schema_selected_half_search::HalfSearchCertificate;
+use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate};
 use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_validation::work::ScalarContract;
 use crate::schema_vendor::VerifiedSource as CompilerSource;
@@ -242,41 +244,60 @@ pub(in crate::schema_validation) struct CurrentPremiseData<'a, 'source: 'a> {
     target_requirements: [TargetRequirement; 5],
 }
 
+// Owned correspondence DATA, not cost, layout or qualification authority.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CurrentPremiseObservation {
+    qualification: Qualification,
+    constants: RequiredConstants,
+    caps: Caps,
+    scalar_profile: CurrentScalarProfile,
+    target_requirements: [TargetRequirement; 5],
+    binding: Value,
+    programs: BTreeMap<String, programs::ProgramCorrespondence>,
+}
+
 impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
     pub(in crate::schema_validation) fn from_current(
         context: CurrentContext<'a, 'source>,
-    ) -> Result<Self, Refusal> {
-        Self::observe(context)?.bind()
+    ) -> Result<CurrentPremiseObservation, Refusal> {
+        Self::observe(context)?.bind()?.into_observation()
     }
 
-    // Project supplied observations only; bind remains refused pending hosted RED.
+    fn into_observation(self) -> Result<CurrentPremiseObservation, Refusal> {
+        let mut programs = BTreeMap::new();
+        for row in self.programs {
+            let certificate = row.certificate;
+            let correspondence = programs::ProgramCorrespondence {
+                pattern: row.pattern.to_owned(),
+                direction: certificate.direction,
+                nfa: certificate.work_dimensions.nfa,
+                counters: CounterBound {
+                    calls: certificate.counters.calls,
+                    searched_bytes: certificate.counters.searched_bytes,
+                    endpoint: certificate.counters.endpoint,
+                },
+            };
+            if programs
+                .insert(row.identity.to_owned(), correspondence)
+                .is_some()
+            {
+                return Err(Refusal::ProgramProfile);
+            }
+        }
+        Ok(CurrentPremiseObservation {
+            qualification: self.qualification,
+            constants: self.constants,
+            caps: self.caps,
+            scalar_profile: self.scalar_profile,
+            target_requirements: self.target_requirements,
+            binding: self.context.view.binding().clone(),
+            programs,
+        })
+    }
+
+    // Project observations without granting applicability or source completeness.
     fn observe(context: CurrentContext<'a, 'source>) -> Result<Self, Refusal> {
-        let limits = context.programs.histories.input_limits;
-        let (hostname, _) = context.view.runtime_hostname();
-        let hostname_bytes = context
-            .programs
-            .histories
-            .searches
-            .iter()
-            .find(|row| row.identity == hostname)
-            .ok_or(Refusal::ProgramProfile)?
-            .input_bytes;
-        let (_, config) = context
-            .programs
-            .configurations
-            .first()
-            .ok_or(Refusal::ProgramProfile)?;
-        let nfa_bytes = config.get_nfa_size_limit().ok_or(Refusal::Cap)?;
-        let caps = Caps {
-            bytes: limits.serialized_bytes,
-            nodes: limits.nodes,
-            depth: u64::from(limits.depth),
-            hostname_bytes,
-            nfa_bytes: u64::try_from(nfa_bytes).map_err(|_error| Refusal::Cap)?,
-            hybrid_bytes: u64::try_from(config.get_hybrid_cache_capacity())
-                .map_err(|_error| Refusal::Cap)?,
-            pool: u64::try_from(config.get_pool_capacity()).map_err(|_error| Refusal::Cap)?,
-        };
+        let caps = current_caps(context)?;
         Ok(Self {
             qualification: Qualification::Unqualified,
             context,
@@ -317,8 +338,92 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
         )?;
         super::lower::check_primitives(slice::from_ref(self.context.uuid))
             .map_err(|_error| Refusal::Identity)?;
-        Err(Refusal::CurrentContext)
+        programs::check_program_context(self.context.view, self.context.programs)?;
+        self.check_associations()?;
+        self.check_caps()?;
+        self.check_scalar()?;
+        check_constants(&self.constants)?;
+        Ok(self)
     }
+
+    fn check_associations(&self) -> Result<(), Refusal> {
+        let original = &self.context.programs.certificates;
+        if self.programs.len() != original.len() {
+            return Err(Refusal::ProgramProfile);
+        }
+        let mut seen = BTreeSet::new();
+        for row in &self.programs {
+            let expected = original
+                .iter()
+                .find(|candidate| candidate.identity == row.identity)
+                .ok_or(Refusal::ProgramProfile)?;
+            if !seen.insert(row.identity)
+                || row.pattern != expected.pattern
+                || row.certificate != &expected.certificate
+            {
+                return Err(Refusal::ProgramProfile);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_caps(&self) -> Result<(), Refusal> {
+        let reviewed = Caps {
+            bytes: 0x0001_0000,
+            nodes: 4_096,
+            depth: 32,
+            hostname_bytes: 255,
+            nfa_bytes: 0x0001_0000,
+            hybrid_bytes: 0x0001_0000,
+            pool: 1,
+        };
+        if self.caps != reviewed || self.caps != current_caps(self.context)? {
+            return Err(Refusal::Cap);
+        }
+        Ok(())
+    }
+
+    fn check_scalar(&self) -> Result<(), Refusal> {
+        let profile = self.scalar_profile;
+        if profile != self.context.scalar.current_profile()
+            || profile.writes_per_nonempty_request_upper != 1
+            || profile.writes_per_empty_request_upper != 0
+            || profile.interrupted_retries_upper != 0
+            || profile.required_sources != [true, true, true]
+        {
+            return Err(Refusal::ScalarProfile);
+        }
+        Ok(())
+    }
+}
+
+fn current_caps(context: CurrentContext<'_, '_>) -> Result<Caps, Refusal> {
+    let limits = context.programs.histories.input_limits;
+    let (hostname, _) = context.view.runtime_hostname();
+    let hostname_bytes = context
+        .programs
+        .histories
+        .searches
+        .iter()
+        .find(|row| row.identity == hostname)
+        .ok_or(Refusal::ProgramProfile)?
+        .input_bytes;
+    let (_, config) = context
+        .programs
+        .configurations
+        .first()
+        .ok_or(Refusal::ProgramProfile)?;
+    let nfa_bytes = config.get_nfa_size_limit().ok_or(Refusal::Cap)?;
+    Ok(Caps {
+        bytes: limits.serialized_bytes,
+        nodes: limits.nodes,
+        depth: u64::from(limits.depth),
+        hostname_bytes,
+        nfa_bytes: u64::try_from(nfa_bytes).map_err(|_error| Refusal::Cap)?,
+        hybrid_bytes: u64::try_from(config.get_hybrid_cache_capacity())
+            .map_err(|_error| Refusal::Cap)?,
+        pool: u64::try_from(config.get_pool_capacity()).map_err(|_error| Refusal::Cap)?,
+    })
 }
 
 // Actual retained-owner observations, not a qualification or target receipt.
@@ -580,7 +685,11 @@ pub(in crate::schema_validation) fn validate(
         return Err(Refusal::SearchMode);
     }
 
-    let constants = &packet.constants;
+    check_constants(&packet.constants)?;
+    Ok(Qualification::Unqualified)
+}
+
+fn check_constants(constants: &RequiredConstants) -> Result<(), Refusal> {
     for (premise, value, approved) in [
         (Premise::P1, constants.p1_entry_eoi, 2),
         (Premise::P1, constants.p1_lookup, 1),
@@ -615,20 +724,247 @@ pub(in crate::schema_validation) fn validate(
             Some(_) => {}
         }
     }
-    Ok(Qualification::Unqualified)
+    Ok(())
 }
 
 #[cfg(test)]
 pub(in crate::schema_validation) mod tests {
     use super::validate_dependencies;
     use super::{
-        Binding, Caps, CurrentContext, CurrentPremiseData, CurrentScalarProfile, Dependencies,
-        Dependency, MatchKind, Premise, PremiseData, Qualification, Refusal, RequiredConstants,
-        SearchApi, SearchProfile, TargetFact, TargetRequirement, validate,
+        Binding, Caps, CurrentContext, CurrentPremiseData, CurrentPremiseObservation,
+        CurrentScalarProfile, Dependencies, Dependency, MatchKind, Premise, PremiseData,
+        Qualification, Refusal, RequiredConstants, SearchApi, SearchProfile, TargetFact,
+        TargetRequirement, validate,
     };
     use crate::schema_build::{RegistryPackage, RegistryProjection, schema_regex_vendor};
+    use crate::schema_cache_bounds::NfaDimensions;
+    use crate::schema_residency::descriptor::ValidationView;
+    use crate::schema_selected_half_search::HalfDirection;
+    use crate::schema_validation::work::{ScalarContract, SourceHistories};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
+
+    // Owned outcomes cross the outer closing checks before the report asserts.
+    pub(in crate::schema_validation) fn collect_current_observation_controls(
+        observation: &CurrentPremiseObservation,
+        view: ValidationView<'_>,
+        histories: &SourceHistories,
+        scalar: &ScalarContract,
+    ) -> Vec<CurrentPremiseControl> {
+        let mut controls = vec![CurrentPremiseControl {
+            name: "normal observation remains unqualified".into(),
+            actual: (observation.qualification == Qualification::Unqualified)
+                .then_some(())
+                .ok_or(Refusal::CurrentContext),
+            expected: Ok(()),
+        }];
+        collect_observation_constant_controls(observation, &mut controls);
+        collect_observation_cap_controls(observation, &mut controls);
+        let profile = observation.scalar_profile;
+        controls.push(CurrentPremiseControl {
+            name: "normal observation scalar owner correspondence".into(),
+            actual: (profile == scalar.current_profile())
+                .then_some(())
+                .ok_or(Refusal::ScalarProfile),
+            expected: Ok(()),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "normal observation scalar literal profile".into(),
+            actual: ((
+                profile.raw_utf8_with_quotes_upper,
+                profile.writes_per_nonempty_request_upper,
+                profile.writes_per_empty_request_upper,
+                profile.interrupted_retries_upper,
+            ) == (0, 1, 0, 0)
+                && profile.required_sources == [true, true, true])
+            .then_some(())
+            .ok_or(Refusal::ScalarProfile),
+            expected: Ok(()),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "normal observation target requirements remain unavailable".into(),
+            actual: (observation.target_requirements
+                == [
+                    TargetRequirement::Unavailable(TargetFact::ArtifactAbiPanicLayoutAndFrames),
+                    TargetRequirement::Unavailable(TargetFact::AllocatorAllocationSuccess),
+                    TargetRequirement::Unavailable(TargetFact::ClockService),
+                    TargetRequirement::Unavailable(TargetFact::EntropyService),
+                    TargetRequirement::Unavailable(TargetFact::TargetPolicyAndFundingAcceptance),
+                ])
+            .then_some(())
+            .ok_or(Refusal::CurrentContext),
+            expected: Ok(()),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "normal observation descriptor binding".into(),
+            actual: (&observation.binding == view.binding())
+                .then_some(())
+                .ok_or(Refusal::Identity),
+            expected: Ok(()),
+        });
+        collect_observed_program_controls(observation, view, histories, &mut controls);
+        controls
+    }
+
+    fn collect_observation_constant_controls(
+        observation: &CurrentPremiseObservation,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        let mut actual = observation.constants.clone();
+        for (index, (premise, slot, expected)) in constants().into_iter().enumerate() {
+            controls.push(CurrentPremiseControl {
+                name: format!("normal observation numeric {index}: {premise:?}"),
+                actual: (*slot(&mut actual) == Some(expected))
+                    .then_some(())
+                    .ok_or(Refusal::NumericChanged(premise)),
+                expected: Ok(()),
+            });
+        }
+    }
+
+    fn collect_observation_cap_controls(
+        observation: &CurrentPremiseObservation,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        let caps: [(&str, CapSlot, u64); 7] = [
+            ("bytes", |c| &mut c.bytes, 0x0001_0000),
+            ("nodes", |c| &mut c.nodes, 4_096),
+            ("depth", |c| &mut c.depth, 32),
+            ("hostname", |c| &mut c.hostname_bytes, 255),
+            ("nfa", |c| &mut c.nfa_bytes, 0x0001_0000),
+            ("hybrid", |c| &mut c.hybrid_bytes, 0x0001_0000),
+            ("pool", |c| &mut c.pool, 1),
+        ];
+        let mut actual = observation.caps.clone();
+        for (name, slot, expected) in caps {
+            controls.push(CurrentPremiseControl {
+                name: format!("normal observation cap: {name}"),
+                actual: (*slot(&mut actual) == expected)
+                    .then_some(())
+                    .ok_or(Refusal::Cap),
+                expected: Ok(()),
+            });
+        }
+    }
+
+    fn collect_observed_program_controls(
+        observation: &CurrentPremiseObservation,
+        view: ValidationView<'_>,
+        histories: &SourceHistories,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        let expected = view
+            .programs()
+            .map(|(id, _, _)| id)
+            .collect::<BTreeSet<_>>();
+        let observed = observation
+            .programs
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        let history_ids = histories
+            .searches
+            .iter()
+            .map(|row| row.identity.as_str())
+            .collect::<BTreeSet<_>>();
+        let membership = (!expected.is_empty()
+            && expected.len() == view.programs().count()
+            && observed == expected
+            && history_ids.len() == histories.searches.len()
+            && history_ids == expected)
+            .then_some(())
+            .ok_or(Refusal::ProgramProfile);
+        controls.push(CurrentPremiseControl {
+            name: "normal observation exact program membership".into(),
+            actual: membership,
+            expected: Ok(()),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "normal observation program patterns".into(),
+            actual: membership
+                .and_then(|()| observed_program_patterns(observation, view, histories)),
+            expected: Ok(()),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "normal observation program counters".into(),
+            actual: membership.and_then(|()| observed_program_counters(observation, histories)),
+            expected: Ok(()),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "normal observation retained NFA dimensions".into(),
+            actual: membership.and_then(|()| observed_program_dimensions(observation, view)),
+            expected: Ok(()),
+        });
+    }
+
+    fn observed_program_patterns(
+        observation: &CurrentPremiseObservation,
+        view: ValidationView<'_>,
+        histories: &SourceHistories,
+    ) -> Result<(), Refusal> {
+        for (identity, pattern, _) in view.programs() {
+            let row = observation
+                .programs
+                .get(identity)
+                .ok_or(Refusal::ProgramProfile)?;
+            let history = histories
+                .searches
+                .iter()
+                .find(|candidate| candidate.identity == identity)
+                .ok_or(Refusal::ProgramProfile)?;
+            if row.pattern != pattern || history.pattern != pattern {
+                return Err(Refusal::ProgramProfile);
+            }
+        }
+        Ok(())
+    }
+
+    fn observed_program_counters(
+        observation: &CurrentPremiseObservation,
+        histories: &SourceHistories,
+    ) -> Result<(), Refusal> {
+        for (identity, row) in &observation.programs {
+            let history = histories
+                .searches
+                .iter()
+                .find(|candidate| candidate.identity.as_str() == identity.as_str())
+                .ok_or(Refusal::ProgramProfile)?;
+            let calls = usize::try_from(history.calls).map_err(|_error| Refusal::ProgramProfile)?;
+            let bytes =
+                usize::try_from(history.input_bytes).map_err(|_error| Refusal::ProgramProfile)?;
+            let searched = bytes.checked_mul(calls).ok_or(Refusal::ProgramProfile)?;
+            let endpoint = bytes.checked_add(1).ok_or(Refusal::ProgramProfile)?;
+            if row.counters.calls != calls
+                || row.counters.searched_bytes != searched
+                || row.counters.endpoint != endpoint
+            {
+                return Err(Refusal::ProgramProfile);
+            }
+        }
+        Ok(())
+    }
+
+    fn observed_program_dimensions(
+        observation: &CurrentPremiseObservation,
+        view: ValidationView<'_>,
+    ) -> Result<(), Refusal> {
+        for (identity, _, [forward, reverse]) in view.programs() {
+            let row = observation
+                .programs
+                .get(identity)
+                .ok_or(Refusal::ProgramProfile)?;
+            let active = match row.direction {
+                HalfDirection::CoreForward => forward,
+                HalfDirection::ReverseAnchored => reverse,
+            };
+            let dimensions =
+                NfaDimensions::from_nfa(active).map_err(|_error| Refusal::ProgramProfile)?;
+            if row.nfa != dimensions {
+                return Err(Refusal::ProgramProfile);
+            }
+        }
+        Ok(())
+    }
 
     #[derive(Debug, Eq, PartialEq)]
     pub(in crate::schema_validation) struct CurrentPremiseControl {

@@ -9,12 +9,9 @@
 use super::{handoff, operations, public_names, stack, storage, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
-use crate::schema_cache_bounds::NfaDimensions;
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
-use crate::schema_selected_half_search::{CounterBound, HalfDirection};
 use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
 use regex_automata::meta::Config;
-use regex_automata::{MatchKind, nfa::thompson::WhichCaptures};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
@@ -153,6 +150,7 @@ impl DerivationResults {
 struct ReportInspection {
     document: Value,
     build: operations::premises::CurrentBuildData,
+    numeric: operations::premises::CurrentPremiseObservation,
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
@@ -439,6 +437,79 @@ pub(crate) fn current_report(
     inspect_current_report(seed, view, census, dependencies).map(|inspection| inspection.document)
 }
 
+struct CurrentSourceInspection {
+    primitive: operations::PrimitiveSource,
+    calls: work::SourceCallCensus,
+    caller: Result<work::CallerInspection, work::CallerRefusal>,
+    scalar: Result<work::ScalarContract, work::ScalarRefusal>,
+    input_stack: Result<stack::InputStackData, work::CallerRefusal>,
+    histories: work::SourceHistories,
+    build: operations::premises::CurrentBuildData,
+    numeric: operations::premises::CurrentPremiseObservation,
+}
+
+fn inspect_current_sources(
+    inputs: &handoff::SourceInputs<'_>,
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    dependencies: &ResolvedRegexDependencies,
+    registry: &RegistryProjection,
+    manifest: &Value,
+) -> Result<CurrentSourceInspection, Refusal> {
+    let (_, bytes, _) = inputs
+        .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
+        .ok_or(Refusal::FormatProfile)?;
+    let primitive =
+        operations::current_uuid_primitive(bytes).map_err(|_error| Refusal::FormatProfile)?;
+    let inspection = operations::premises::programs::inspect_current_programs(inputs, seed, view)
+        .map_err(|_error| Refusal::ProgramProfile)?;
+    let programs = inspection
+        .programs
+        .map_err(|_error| Refusal::ProgramProfile)?;
+    check_program_context(view, &programs)?;
+    let build = operations::premises::CurrentBuildData::from_current_sources(
+        inputs,
+        view,
+        dependencies,
+        manifest,
+    )
+    .map_err(Refusal::DependencyProfile)?;
+    operations::premises::check_current_build(&build, manifest, view.binding(), view.compiler())
+        .map_err(Refusal::DependencyProfile)?;
+    // Preserve independent diagnostic refusals; numeric binding requires a
+    // successful scalar source projection, not its unresolved-duty labels.
+    let caller = work::inspect_caller_sources(inputs, seed, view, 0);
+    let scalar =
+        work::derive_current_scalar_sources(inputs, manifest, view, registry, dependencies, 0);
+    let input_stack = work::matched_context_definitions(inputs, seed, view)
+        .map(|definitions| stack::input_stack_data(&definitions));
+    let numeric = operations::premises::CurrentPremiseData::from_current(
+        operations::premises::CurrentContext {
+            build: &build,
+            registry,
+            programs: &programs,
+            scalar: scalar.as_ref().map_err(|_error| {
+                Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
+            })?,
+            uuid: &primitive,
+            manifest,
+            view,
+            dependencies,
+        },
+    )
+    .map_err(Refusal::DependencyProfile)?;
+    Ok(CurrentSourceInspection {
+        primitive,
+        calls: inspection.calls,
+        caller,
+        scalar,
+        input_stack,
+        histories: programs.histories,
+        build,
+        numeric,
+    })
+}
+
 fn inspect_current_report(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
@@ -449,72 +520,27 @@ fn inspect_current_report(
         recheck(seed, view, None)?;
         let result = (|| {
             let (registry, manifest) = check_dependency_context(seed, view, dependencies)?;
-            let (primitive, calls, caller, scalar, input_stack, histories, build) =
-                handoff::with_current_sources(seed, view, |inputs| {
-                    let (_, bytes, _) = inputs
-                        .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
-                        .ok_or(Refusal::FormatProfile)?;
-                    let primitive = operations::current_uuid_primitive(bytes)
-                        .map_err(|_error| Refusal::FormatProfile)?;
-                    let inspection = operations::premises::programs::inspect_current_programs(
-                        inputs, seed, view,
-                    )
-                    .map_err(|_error| Refusal::ProgramProfile)?;
-                    let programs = inspection
-                        .programs
-                        .map_err(|_error| Refusal::ProgramProfile)?;
-                    check_program_context(view, &programs)?;
-                    let build = operations::premises::CurrentBuildData::from_current_sources(
-                        inputs,
-                        view,
-                        dependencies,
-                        &manifest,
-                    )
-                    .map_err(Refusal::DependencyProfile)?;
-                    operations::premises::check_current_build(
-                        &build,
-                        &manifest,
-                        view.binding(),
-                        view.compiler(),
-                    )
-                    .map_err(Refusal::DependencyProfile)?;
-                    // Caller matching remains conditional DATA. Its outer and inner
-                    // refusals do not change the strict report's existing order.
-                    let caller = work::inspect_caller_sources(inputs, seed, view, 0);
-                    let scalar = work::derive_current_scalar_sources(
-                        inputs,
-                        &manifest,
-                        view,
-                        &registry,
-                        dependencies,
-                        0,
-                    );
-                    let input_stack = work::matched_context_definitions(inputs, seed, view)
-                        .map(|definitions| stack::input_stack_data(&definitions));
-                    Ok((
-                        primitive,
-                        inspection.calls,
-                        caller,
-                        scalar,
-                        input_stack,
-                        programs.histories,
-                        build,
-                    ))
-                })
-                .map_err(|failure| match failure {
-                    handoff::SourceError::Interpretation(error) => error,
-                    handoff::SourceError::Binding
-                    | handoff::SourceError::CompilerBinding
-                    | handoff::SourceError::SourceCoverage
-                    | handoff::SourceError::SourcePath(_)
-                    | handoff::SourceError::SourceRead(_)
-                    | handoff::SourceError::SourceChanged(_) => Refusal::SourceWindow,
-                })?;
+            let source = handoff::with_current_sources(seed, view, |inputs| {
+                inspect_current_sources(inputs, seed, view, dependencies, &registry, &manifest)
+            })
+            .map_err(|failure| match failure {
+                handoff::SourceError::Interpretation(error) => error,
+                handoff::SourceError::Binding
+                | handoff::SourceError::CompilerBinding
+                | handoff::SourceError::SourceCoverage
+                | handoff::SourceError::SourcePath(_)
+                | handoff::SourceError::SourceRead(_)
+                | handoff::SourceError::SourceChanged(_) => Refusal::SourceWindow,
+            })?;
             let bodies = handoff::checked_bodies(seed, view, |body| {
                 Ok((
                     body.owner.to_owned(),
                     body.marker.to_owned(),
-                    operations::classify_source_body(body.syntax, slice::from_ref(&primitive), &[]),
+                    operations::classify_source_body(
+                        body.syntax,
+                        slice::from_ref(&source.primitive),
+                        &[],
+                    ),
                 ))
             })
             .map_err(|_error| Refusal::Binding)?;
@@ -526,12 +552,13 @@ fn inspect_current_report(
             let document = describe_validation(seed, view, &bodies, census, &coverage)?.document;
             Ok(ReportInspection {
                 document,
-                build,
-                calls,
-                caller,
-                scalar,
-                input_stack,
-                histories,
+                build: source.build,
+                numeric: source.numeric,
+                calls: source.calls,
+                caller: source.caller,
+                scalar: source.scalar,
+                input_stack: source.input_stack,
+                histories: source.histories,
             })
         })();
         recheck(seed, view, None)?;
@@ -540,152 +567,23 @@ fn inspect_current_report(
     describe().map_err(|error| format!("canonical validation report refused: {error:?}"))
 }
 
-// Consume the actual declared configuration and source-proved dimensions,
-// not defaults reconstructed by the certificate builder or fixture bindings.
 fn check_program_context(
     view: ValidationView<'_>,
     programs: &operations::premises::programs::CurrentPrograms<'_>,
 ) -> Result<(), Refusal> {
-    let limits = programs.histories.input_limits;
-    if (limits.serialized_bytes, limits.nodes, limits.depth) != (0x0001_0000, 4_096, 32) {
-        return Err(Refusal::DependencyProfile(
-            operations::premises::Refusal::Cap,
-        ));
-    }
-    let retained = view
-        .programs()
-        .map(|(id, pattern, nfas)| (id, (pattern, nfas)))
-        .collect::<BTreeMap<_, _>>();
-    let expected = retained.keys().copied().collect::<BTreeSet<_>>();
-    let certificates = programs
-        .certificates
-        .iter()
-        .map(|row| row.identity)
-        .collect::<BTreeSet<_>>();
-    let configurations = programs
-        .configurations
-        .iter()
-        .map(|(id, _)| *id)
-        .collect::<BTreeSet<_>>();
-    let histories = programs
-        .histories
-        .searches
-        .iter()
-        .map(|row| (row.identity.as_str(), row))
-        .collect::<BTreeMap<_, _>>();
-    let history_ids = histories.keys().copied().collect::<BTreeSet<_>>();
-    if expected.is_empty()
-        || certificates != expected
-        || configurations != expected
-        || history_ids != expected
-        || programs.certificates.len() != expected.len()
-        || programs.configurations.len() != expected.len()
-        || programs.histories.searches.len() != expected.len()
-    {
-        return Err(Refusal::ProgramProfile);
-    }
-    for row in &programs.certificates {
-        let &(pattern, [forward, reverse]) =
-            retained.get(row.identity).ok_or(Refusal::ProgramProfile)?;
-        let history = histories.get(row.identity).ok_or(Refusal::ProgramProfile)?;
-        let input_bytes =
-            usize::try_from(history.input_bytes).map_err(|_error| Refusal::ProgramProfile)?;
-        let calls = usize::try_from(history.calls).map_err(|_error| Refusal::ProgramProfile)?;
-        let counters = CounterBound::new(input_bytes, Some(calls), usize::MAX)
-            .map_err(|_error| Refusal::ProgramProfile)?;
-        let active = match row.certificate.direction {
-            HalfDirection::CoreForward => forward,
-            HalfDirection::ReverseAnchored => reverse,
-        };
-        let dimensions =
-            NfaDimensions::from_nfa(active).map_err(|_error| Refusal::ProgramProfile)?;
-        if row.pattern != pattern
-            || history.pattern != pattern
-            || row.certificate.counters != counters
-            || row.certificate.work_dimensions.nfa != dimensions
-        {
-            return Err(Refusal::ProgramProfile);
-        }
-    }
-    for (_, config) in &programs.configurations {
-        if config.get_nfa_size_limit() != Some(0x0001_0000)
-            || config.get_hybrid_cache_capacity() != 0x0001_0000
-            || config.get_pool_capacity() != 1
-        {
-            return Err(Refusal::DependencyProfile(
-                operations::premises::Refusal::Cap,
-            ));
-        }
-        if config.get_match_kind() != regex_automata::MatchKind::LeftmostFirst {
-            return Err(Refusal::DependencyProfile(
-                operations::premises::Refusal::SearchMode,
-            ));
-        }
-    }
-    let retained_configurations = view.program_configurations().collect::<BTreeMap<_, _>>();
-    if retained_configurations.len() != expected.len()
-        || retained_configurations
-            .keys()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            != expected
-    {
-        return Err(Refusal::ProgramProfile);
-    }
-    for (identity, config) in &programs.configurations {
-        let retained_config = retained_configurations
-            .get(identity)
-            .ok_or(Refusal::ProgramProfile)?;
-        check_configuration_binding(config, retained_config)?;
-    }
-    Ok(())
+    operations::premises::programs::check_program_context(view, programs).map_err(program_refusal)
 }
 
-#[derive(Debug, Eq, PartialEq)]
-struct EffectiveConfiguration {
-    match_kind: MatchKind,
-    flags: [bool; 7],
-    limits: [Option<usize>; 4],
-    hybrid_bytes: usize,
-    pool: usize,
-    line_terminator: u8,
-}
-
-fn effective_configuration(config: &Config) -> Result<EffectiveConfiguration, Refusal> {
-    if config.get_prefilter().is_some()
-        || !matches!(config.get_which_captures(), WhichCaptures::All)
-    {
-        return Err(Refusal::ProgramProfile);
-    }
-    Ok(EffectiveConfiguration {
-        match_kind: config.get_match_kind(),
-        flags: [
-            config.get_utf8_empty(),
-            config.get_auto_prefilter(),
-            config.get_byte_classes(),
-            config.get_hybrid(),
-            config.get_dfa(),
-            config.get_onepass(),
-            config.get_backtrack(),
-        ],
-        limits: [
-            config.get_nfa_size_limit(),
-            config.get_onepass_size_limit(),
-            config.get_dfa_size_limit(),
-            config.get_dfa_state_limit(),
-        ],
-        hybrid_bytes: config.get_hybrid_cache_capacity(),
-        pool: config.get_pool_capacity(),
-        line_terminator: config.get_line_terminator(),
-    })
-}
-
-// Public effective settings, not Debug output or private unset-state equality.
 fn check_configuration_binding(actual: &Config, retained: &Config) -> Result<(), Refusal> {
-    if effective_configuration(actual)? == effective_configuration(retained)? {
-        Ok(())
+    operations::premises::programs::check_configuration_binding(actual, retained)
+        .map_err(program_refusal)
+}
+
+fn program_refusal(reason: operations::premises::Refusal) -> Refusal {
+    if matches!(reason, operations::premises::Refusal::ProgramProfile) {
+        Refusal::ProgramProfile
     } else {
-        Err(Refusal::ProgramProfile)
+        Refusal::DependencyProfile(reason)
     }
 }
 
@@ -1045,7 +943,8 @@ mod tests {
     };
     use crate::schema_validation::operations::premises::programs::CurrentPrograms;
     use crate::schema_validation::operations::premises::tests::{
-        CurrentPremiseControl, collect_current_premise_controls,
+        CurrentPremiseControl, collect_current_observation_controls,
+        collect_current_premise_controls,
     };
     use crate::schema_validation::operations::premises::{CurrentBuildData, CurrentContext};
     use crate::schema_validation::{
@@ -1756,6 +1655,19 @@ mod tests {
             79,
             "every actual-numeric control must execute"
         );
+        assert_current_control_outcomes(controls);
+    }
+
+    fn assert_normal_numeric_controls(controls: Vec<CurrentPremiseControl>) {
+        assert_eq!(
+            controls.len(),
+            42,
+            "every normal numeric projection control must execute"
+        );
+        assert_current_control_outcomes(controls);
+    }
+
+    fn assert_current_control_outcomes(controls: Vec<CurrentPremiseControl>) {
         let mut names = BTreeSet::new();
         for row in &controls {
             assert!(!row.name.is_empty());
@@ -2103,6 +2015,18 @@ mod tests {
         })
     }
 
+    fn collect_normal_numeric_controls(
+        inspection: &ReportInspection,
+        view: ValidationView<'_>,
+    ) -> Vec<CurrentPremiseControl> {
+        collect_current_observation_controls(
+            &inspection.numeric,
+            view,
+            &inspection.histories,
+            inspection.scalar.as_ref().unwrap(),
+        )
+    }
+
     #[test]
     fn current_source_covers_every_discovered_owner() {
         let (
@@ -2113,6 +2037,7 @@ mod tests {
             work_bounds,
             identity_support,
             numeric_controls,
+            observation_controls,
         ) = with_case(|seed, view, bodies, census, coverage, dependencies| {
             let numeric_controls = assert_current_program_correspondence(seed, view, dependencies);
             assert_eq!(
@@ -2123,6 +2048,7 @@ mod tests {
             assert_children_refuse(seed, view, bodies, census, coverage);
             assert_contexts_refuse(seed, view, bodies, census, coverage);
             let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+            let observation_controls = collect_normal_numeric_controls(&inspection, view);
             assert_retained_build_data(&inspection, seed, view);
             assert_report_call_inventory(&inspection, view);
             let work_bounds = retained_work_bounds(&inspection.histories, bodies);
@@ -2147,6 +2073,7 @@ mod tests {
                 work_bounds,
                 identity_support,
                 numeric_controls,
+                observation_controls,
             )
         });
         // Outer capture closing checks precede diagnostic publication too.
@@ -2174,6 +2101,7 @@ mod tests {
             "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
         );
         assert_current_numeric_controls(numeric_controls);
+        assert_normal_numeric_controls(observation_controls);
         assert_eq!(
             report["status"], "CommonSourceComplete",
             "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"

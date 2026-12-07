@@ -5,14 +5,19 @@
 //! Certificates must be constructed from descriptor-owned patterns here, not
 //! relabelled by callers. Existing outer source/capture checks still apply.
 
+use super::Refusal as ContextRefusal;
 use crate::schema_build::application::CapturedSeed;
+use crate::schema_cache_bounds::NfaDimensions;
 use crate::schema_residency::descriptor::ValidationView;
-use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate, HalfSearchError};
+use crate::schema_selected_half_search::{
+    CounterBound, HalfDirection, HalfSearchCertificate, HalfSearchError,
+};
 use crate::schema_validation::{
     handoff::{SourceInputs, check_seed},
     work,
 };
 use regex_automata::meta::Config;
+use regex_automata::{MatchKind, nfa::thompson::WhichCaptures};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,12 +41,171 @@ pub(in crate::schema_validation) struct Association<'a, C> {
     pub certificate: C,
 }
 
+// Pattern/direction/NFA/counter summary, not a complete certificate or cost input.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct ProgramCorrespondence {
+    pub pattern: String,
+    pub direction: HalfDirection,
+    pub nfa: NfaDimensions,
+    pub counters: CounterBound,
+}
+
 // Original, conditional input DATA. Native certificate byte/layout values
 // remain native-only; this structure neither prices work nor certifies guests.
 pub(in crate::schema_validation) struct CurrentPrograms<'a> {
     pub histories: work::SourceHistories,
     pub certificates: Vec<Association<'a, HalfSearchCertificate>>,
     pub configurations: Vec<(&'a str, &'a Config)>,
+}
+
+// Consume the actual declared configuration and source-proved dimensions,
+// not defaults reconstructed by the certificate builder or fixture bindings.
+pub(in crate::schema_validation) fn check_program_context(
+    view: ValidationView<'_>,
+    programs: &CurrentPrograms<'_>,
+) -> Result<(), ContextRefusal> {
+    let limits = programs.histories.input_limits;
+    if (limits.serialized_bytes, limits.nodes, limits.depth) != (0x0001_0000, 4_096, 32) {
+        return Err(ContextRefusal::Cap);
+    }
+    let retained = view
+        .programs()
+        .map(|(id, pattern, nfas)| (id, (pattern, nfas)))
+        .collect::<BTreeMap<_, _>>();
+    let expected = retained.keys().copied().collect::<BTreeSet<_>>();
+    let certificates = programs
+        .certificates
+        .iter()
+        .map(|row| row.identity)
+        .collect::<BTreeSet<_>>();
+    let configurations = programs
+        .configurations
+        .iter()
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>();
+    let histories = programs
+        .histories
+        .searches
+        .iter()
+        .map(|row| (row.identity.as_str(), row))
+        .collect::<BTreeMap<_, _>>();
+    let history_ids = histories.keys().copied().collect::<BTreeSet<_>>();
+    if expected.is_empty()
+        || certificates != expected
+        || configurations != expected
+        || history_ids != expected
+        || programs.certificates.len() != expected.len()
+        || programs.configurations.len() != expected.len()
+        || programs.histories.searches.len() != expected.len()
+    {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    for row in &programs.certificates {
+        let &(pattern, [forward, reverse]) = retained
+            .get(row.identity)
+            .ok_or(ContextRefusal::ProgramProfile)?;
+        let history = histories
+            .get(row.identity)
+            .ok_or(ContextRefusal::ProgramProfile)?;
+        let input_bytes = usize::try_from(history.input_bytes)
+            .map_err(|_error| ContextRefusal::ProgramProfile)?;
+        let calls =
+            usize::try_from(history.calls).map_err(|_error| ContextRefusal::ProgramProfile)?;
+        let counters = CounterBound::new(input_bytes, Some(calls), usize::MAX)
+            .map_err(|_error| ContextRefusal::ProgramProfile)?;
+        let active = match row.certificate.direction {
+            HalfDirection::CoreForward => forward,
+            HalfDirection::ReverseAnchored => reverse,
+        };
+        let dimensions =
+            NfaDimensions::from_nfa(active).map_err(|_error| ContextRefusal::ProgramProfile)?;
+        if row.pattern != pattern
+            || history.pattern != pattern
+            || row.certificate.counters != counters
+            || row.certificate.work_dimensions.nfa != dimensions
+        {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+    }
+    for (_, config) in &programs.configurations {
+        if config.get_nfa_size_limit() != Some(0x0001_0000)
+            || config.get_hybrid_cache_capacity() != 0x0001_0000
+            || config.get_pool_capacity() != 1
+        {
+            return Err(ContextRefusal::Cap);
+        }
+        if config.get_match_kind() != regex_automata::MatchKind::LeftmostFirst {
+            return Err(ContextRefusal::SearchMode);
+        }
+    }
+    let retained_configurations = view.program_configurations().collect::<BTreeMap<_, _>>();
+    if retained_configurations.len() != expected.len()
+        || retained_configurations
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            != expected
+    {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    for (identity, config) in &programs.configurations {
+        let retained_config = retained_configurations
+            .get(identity)
+            .ok_or(ContextRefusal::ProgramProfile)?;
+        check_configuration_binding(config, retained_config)?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct EffectiveConfiguration {
+    match_kind: MatchKind,
+    flags: [bool; 7],
+    limits: [Option<usize>; 4],
+    hybrid_bytes: usize,
+    pool: usize,
+    line_terminator: u8,
+}
+
+fn effective_configuration(config: &Config) -> Result<EffectiveConfiguration, ContextRefusal> {
+    if config.get_prefilter().is_some()
+        || !matches!(config.get_which_captures(), WhichCaptures::All)
+    {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    Ok(EffectiveConfiguration {
+        match_kind: config.get_match_kind(),
+        flags: [
+            config.get_utf8_empty(),
+            config.get_auto_prefilter(),
+            config.get_byte_classes(),
+            config.get_hybrid(),
+            config.get_dfa(),
+            config.get_onepass(),
+            config.get_backtrack(),
+        ],
+        limits: [
+            config.get_nfa_size_limit(),
+            config.get_onepass_size_limit(),
+            config.get_dfa_size_limit(),
+            config.get_dfa_state_limit(),
+        ],
+        hybrid_bytes: config.get_hybrid_cache_capacity(),
+        pool: config.get_pool_capacity(),
+        line_terminator: config.get_line_terminator(),
+    })
+}
+
+// Public effective settings, not Debug output or private unset-state equality.
+pub(in crate::schema_validation) fn check_configuration_binding(
+    actual: &Config,
+    retained: &Config,
+) -> Result<(), ContextRefusal> {
+    if effective_configuration(actual)? == effective_configuration(retained)? {
+        Ok(())
+    } else {
+        Err(ContextRefusal::ProgramProfile)
+    }
 }
 
 pub(in crate::schema_validation) struct CurrentProgramInspection<'a> {
