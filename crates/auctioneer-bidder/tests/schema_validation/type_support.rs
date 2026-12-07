@@ -1,7 +1,7 @@
 //! Type-only source support, not cleanup costs or common completeness.
 
 use super::handoff::SourceInputs;
-use super::operations::source_syntax::parse_file;
+use super::operations::source_syntax::{literal_root_doc, parse_file, tokens, without_docs};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TypeSourceUnit {
@@ -97,11 +97,108 @@ pub(super) fn current_parent(inputs: &SourceInputs<'_>) -> Result<(), Refusal> {
     check_parent(bytes)
 }
 
-// Parsing alone deliberately does not establish parent correspondence yet.
 fn check_parent(bytes: &[u8]) -> Result<(), Refusal> {
-    parse_file(bytes)
-        .map(|_file| ())
-        .map_err(|()| Refusal::ParentShape)
+    let file = parse_file(bytes).map_err(|()| Refusal::ParentShape)?;
+    if !file.attrs.iter().all(literal_root_doc) {
+        return Err(Refusal::ParentShape);
+    }
+    parent_imports(&file)?;
+    let mut definitions = Vec::new();
+    let mut derefs = Vec::new();
+    let mut owned = Vec::new();
+    for item in &file.items {
+        if let syn::Item::Struct(model) = item
+            && model.ident == "NormalizedBidRequest"
+        {
+            let mut definition = model.clone();
+            // Built-in lint expectations cannot change fields or cfg.
+            definition
+                .attrs
+                .retain(|attr| !attr.path().is_ident("expect"));
+            definitions.push(without_docs(syn::Item::Struct(definition)));
+        }
+        if let syn::Item::Impl(block) = item
+            && parent_owner(block)
+        {
+            if block.trait_.is_some() {
+                derefs.push(without_docs(item.clone()));
+            } else {
+                owned.push(owned_parent_impl(block));
+            }
+        }
+    }
+    let expected_definition: syn::Item = syn::parse_quote! {
+        #[derive(Debug)]
+        pub struct NormalizedBidRequest {
+            pub(crate) inner: BidRequest,
+            pub(crate) warnings: Vec<NonFatalWarning>,
+        }
+    };
+    let expected_deref: syn::Item = syn::parse_quote! {
+        impl Deref for NormalizedBidRequest {
+            type Target = BidRequest;
+            #[inline]
+            fn deref(&self) -> &BidRequest { &self.inner }
+        }
+    };
+    let expected_owned: syn::Item = syn::parse_quote! {
+        impl NormalizedBidRequest {
+            #[must_use]
+            #[inline]
+            pub fn into_inner(self) -> BidRequest { self.inner }
+        }
+    };
+    if !single_item(&definitions, &expected_definition)
+        || !single_item(&derefs, &expected_deref)
+        || !single_item(&owned, &expected_owned)
+    {
+        return Err(Refusal::ParentShape);
+    }
+    Ok(())
+}
+
+fn parent_imports(file: &syn::File) -> Result<(), Refusal> {
+    let expected: [syn::ItemUse; 2] = [
+        syn::parse_quote!(
+            use crate::types::bid_request::BidRequest;
+        ),
+        syn::parse_quote!(
+            use std::ops::Deref;
+        ),
+    ];
+    let actual = file
+        .items
+        .iter()
+        .filter_map(|item| {
+            if let syn::Item::Use(import) = item {
+                Some(tokens(import))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    if actual != expected.iter().map(tokens).collect::<Vec<_>>() {
+        return Err(Refusal::ParentShape);
+    }
+    Ok(())
+}
+
+fn parent_owner(block: &syn::ItemImpl) -> bool {
+    matches!(block.self_ty.as_ref(), syn::Type::Path(owner)
+        if owner.qself.is_none() && owner.path.is_ident("NormalizedBidRequest"))
+}
+
+fn owned_parent_impl(block: &syn::ItemImpl) -> syn::Item {
+    let mut selected = block.clone();
+    // Unrelated accessors are not added to the priced caller census.
+    selected.items.retain(
+        |item| matches!(item, syn::ImplItem::Fn(method) if method.sig.ident == "into_inner"),
+    );
+    without_docs(syn::Item::Impl(selected))
+}
+
+fn single_item(actual: &[syn::Item], expected: &syn::Item) -> bool {
+    matches!(actual, [item] if tokens(item) == tokens(expected))
 }
 
 #[cfg(test)]

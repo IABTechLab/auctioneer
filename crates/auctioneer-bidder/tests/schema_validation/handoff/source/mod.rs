@@ -11,7 +11,7 @@ use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::selected::probe_compiler;
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_residency::read_regular;
-use crate::schema_validation::type_support::TypeSourceUnit;
+use crate::schema_validation::type_support::{self, TypeSourceUnit};
 use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -49,7 +49,13 @@ fn source_roster() -> impl Iterator<Item = SourceSpec> {
             unit: SourceUnit::Caller(unit),
             relative,
         });
-    contexts.chain(callers)
+    let support = type_support::source_paths()
+        .iter()
+        .map(|&(unit, relative)| SourceSpec {
+            unit: SourceUnit::TypeSupport(unit),
+            relative,
+        });
+    contexts.chain(callers).chain(support)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

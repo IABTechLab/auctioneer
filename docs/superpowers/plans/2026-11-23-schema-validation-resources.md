@@ -94,6 +94,20 @@ After implementation, report actual `git diff --numstat`, deleted paths, replace
 - [ ] Add source controls for absent, cfg-narrowed, borrowed/cloned/taken/reconstructed/converted or wrong-field witnesses and changed parent/target/binding edges. Add the actual private owner-local consuming-field/free-constant witnesses only after hosted RED; reuse the existing normal/guest compilation owners. Keep the metadata derive/API and representation unchanged. No whole-workspace destructor scan, new derive or blanket owning-type needs_drop assertion is permitted.
 - [ ] Retain owned type-support outcomes after the original source/descriptor closing checks, with exact independently stated core/type/own-declaration coverage and negative controls. Use existing compiler/conformance owners for semantic refusal controls, not a new build/capture plan. Preserve every previous assertion and all final CommonSourceComplete gates. Report actual changed files/lines and executed versus proposed counts; type-support success is not whole Storage/Stack/work or target qualification.
 
+**Cleanup type tests-first execution, 2026-12-07:** Docs-only77404b8 precedes tests-first4fedc6169047839422a2ed2d414b7f6d73e48c9f. Completed [schema owner146953957144](https://github.com/IABTechLab/auctioneer/actions/runs/47912639729/job/146953957144) executes all nine normalized-parent drifts as incorrect Ok results. The actual source-window case independently reports an empty support roster versus all13 required records; three sibling window cases report27 versus40. Both selections retain the same five new failures plus the two original completion failures. Actual lines:
+
+```text
+test result: FAILED. 977 passed; 7 failed; 0 ignored; 0 measured; 6 filtered out; finished in 984.35s
+schema-source exit: 101
+test result: ok. 343 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 174.88s
+schema-controls exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 133 passed; 7 failed; 0 ignored; 0 measured; 850 filtered out; finished in 163.90s
+validation-dispatch exit: 1
+```
+
+Development strict Clippy also exits0. This is intended semantic/census RED, not a full-suite pass. The correcting source appends the13 records through the original reader/window, checks the two exact imports, selected parent fields, Deref target/signature/body and consuming into_inner, and leaves unrelated accessors out of the priced32-caller census. Its actual consumer result remains behind both closing boundaries. This is parent-profile/type-input correspondence only: the full own-field/payload/module graph, compiler destructor witnesses, numeric helper decision and all five whole derivations remain unfinished. No target ABI/non-Copy/custom-destructor or whole cleanup claim follows from this profile. Correcting-head hosted results must be recorded separately; the permitted local exact Clippy command is compile/lint only.
+
 **Maintainer amendment, 2026-11-29:** Freeze technical content through existing identity owners. Keep the approval commit, comment URL and decisions documentary; they do not belong in executable records or proof output.
 
 **Maintainer amendment, 2026-11-28:** Retain the earlier baseline/evidence in its dated record; do not copy its private dependency derivations into the new contract.
