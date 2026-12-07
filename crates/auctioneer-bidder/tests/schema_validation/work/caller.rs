@@ -2759,7 +2759,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 27 {
+        if inputs.source_count() != 40 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -2814,6 +2814,25 @@ pub(super) mod tests {
         ] {
             if inputs.source_record(path).is_none() {
                 return Err("requested-name type and re-export source census");
+            }
+        }
+        for path in [
+            "crates/auctioneer-openrtb/src/types/bid_request.rs",
+            "crates/auctioneer-openrtb/src/types/device.rs",
+            "crates/auctioneer-openrtb/src/types/inventory.rs",
+            "crates/auctioneer-openrtb/src/types/user.rs",
+            "crates/auctioneer-openrtb/src/types/regs.rs",
+            "crates/auctioneer-openrtb/src/types/source.rs",
+            "crates/auctioneer-openrtb/src/ext/imp.rs",
+            "crates/auctioneer-openrtb/src/ext/misc.rs",
+            "crates/auctioneer-openrtb/src/ext/request_prebid.rs",
+            "crates/auctioneer-openrtb/src/normalized.rs",
+            "crates/auctioneer-openrtb/src/types/mod.rs",
+            "crates/auctioneer-openrtb/src/ext/mod.rs",
+            "crates/auctioneer-exchange/src/response.rs",
+        ] {
+            if inputs.source_record(path).is_none() {
+                return Err("type-support source census");
             }
         }
         consumed_binding_setup(inputs, seed, view)

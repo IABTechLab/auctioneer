@@ -9,6 +9,7 @@ mod public_names;
 mod report;
 mod stack;
 mod storage;
+mod type_support;
 mod work;
 
 pub(crate) use observations::selected_cache_observations;

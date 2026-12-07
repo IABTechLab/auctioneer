@@ -11,6 +11,7 @@ use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::selected::probe_compiler;
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_residency::read_regular;
+use crate::schema_validation::type_support::TypeSourceUnit;
 use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 pub(in crate::schema_validation) enum SourceUnit {
     Context(SourceRole),
     Caller(CallerSourceUnit),
+    TypeSupport(TypeSourceUnit),
 }
 
 #[derive(Clone, Copy)]
@@ -375,7 +377,7 @@ fn with_source_data<T, E>(
 mod tests {
     use super::{
         CompilerData, Phase, SourceData, SourceError, SourceInputs, SourceReads, SourceUnit,
-        source_roster, with_current_sources, with_source_data,
+        TypeSourceUnit, source_roster, with_current_sources, with_source_data,
     };
     use crate::schema_build::{
         RegistryProjection, application::CapturedSeed, selected::probe_compiler,
@@ -385,10 +387,10 @@ mod tests {
         descriptor::ValidationView, read_regular, with_current_descriptor,
     };
     use crate::schema_selected_half_search::{HalfDirection, HalfSearchCertificate};
-    use crate::schema_validation::handoff;
     use crate::schema_validation::operations::premises::{self, programs};
     use crate::schema_validation::operations::source_syntax::OriginalCall;
     use crate::schema_validation::work::{self, CallerSourceUnit, SourceRole};
+    use crate::schema_validation::{handoff, type_support};
     use auctioneer_bidder::schema::SchemaInputLimits;
     use serde_json::Value;
     use sha2::{Digest as _, Sha256};
@@ -549,7 +551,7 @@ mod tests {
             )
         );
         assert_eq!(inputs.sources, data.sources.as_slice());
-        assert_eq!(inputs.source_count(), 27);
+        assert_eq!(inputs.source_count(), 40);
         for (source, spec) in inputs.sources.iter().zip(source_roster()) {
             assert_eq!(source.unit, format!("{:?}", spec.unit));
             assert!(source.path.is_absolute());
@@ -708,16 +710,96 @@ mod tests {
         ),
     ];
 
+    const INDEPENDENT_TYPE_SUPPORT_ROSTER: [(SourceUnit, &str); 13] = [
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::RequestModels),
+            "crates/auctioneer-openrtb/src/types/bid_request.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::DeviceModels),
+            "crates/auctioneer-openrtb/src/types/device.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::InventoryModels),
+            "crates/auctioneer-openrtb/src/types/inventory.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::UserModels),
+            "crates/auctioneer-openrtb/src/types/user.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::RegsModels),
+            "crates/auctioneer-openrtb/src/types/regs.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::SourceModels),
+            "crates/auctioneer-openrtb/src/types/source.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::ImpExtensions),
+            "crates/auctioneer-openrtb/src/ext/imp.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::MiscExtensions),
+            "crates/auctioneer-openrtb/src/ext/misc.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::RequestExtensions),
+            "crates/auctioneer-openrtb/src/ext/request_prebid.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::Normalized),
+            "crates/auctioneer-openrtb/src/normalized.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::TypeModules),
+            "crates/auctioneer-openrtb/src/types/mod.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::ExtensionModules),
+            "crates/auctioneer-openrtb/src/ext/mod.rs",
+        ),
+        (
+            SourceUnit::TypeSupport(TypeSourceUnit::ResponseTypes),
+            "crates/auctioneer-exchange/src/response.rs",
+        ),
+    ];
+
+    fn source_unit_label(unit: SourceUnit) -> String {
+        format!("{unit:?}")
+    }
+
     fn assert_roster() {
         let complete: Vec<_> = source_roster().collect();
+        let core = complete
+            .iter()
+            .filter(|spec| !matches!(spec.unit, SourceUnit::TypeSupport(_)))
+            .map(|spec| (spec.unit, spec.relative))
+            .collect::<Vec<_>>();
+        assert_eq!(core, INDEPENDENT_SOURCE_ROSTER);
+        assert_eq!(core.len(), 27);
+        let support = complete
+            .iter()
+            .filter(|spec| matches!(spec.unit, SourceUnit::TypeSupport(_)))
+            .map(|spec| (spec.unit, spec.relative))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            support, INDEPENDENT_TYPE_SUPPORT_ROSTER,
+            "the complete core must not hide missing type-support records"
+        );
+        assert_eq!(support.len(), 13);
         assert_eq!(
             complete
                 .iter()
                 .map(|spec| (spec.unit, spec.relative))
                 .collect::<Vec<_>>(),
             INDEPENDENT_SOURCE_ROSTER
+                .iter()
+                .chain(&INDEPENDENT_TYPE_SUPPORT_ROSTER)
+                .copied()
+                .collect::<Vec<_>>()
         );
-        assert_eq!(complete.len(), 27);
+        assert_eq!(complete.len(), 40);
         assert_eq!(
             complete
                 .iter()
@@ -737,8 +819,8 @@ mod tests {
             .map(|spec| format!("{:?}", spec.unit))
             .collect();
         let paths: BTreeSet<_> = complete.iter().map(|spec| spec.relative).collect();
-        assert_eq!(units.len(), 27);
-        assert_eq!(paths.len(), 27);
+        assert_eq!(units.len(), 40);
+        assert_eq!(paths.len(), 40);
     }
 
     fn assert_opening_coverage_control(
@@ -747,7 +829,7 @@ mod tests {
         data: &Fixture,
     ) {
         let mut reads = replay(data);
-        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(27));
+        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(40));
         assert_eq!(*reads.events.borrow(), expected_events());
         // Missing own-source coverage gates consumer entry and retains
         // every closing check.
@@ -975,6 +1057,18 @@ mod tests {
         }
     }
 
+    fn assert_changed_seed_refusals(changed: &CapturedSeed, view: ValidationView<'_>) {
+        assert_eq!(
+            programs::bind_current(changed, view, &[]),
+            Err(programs::Refusal::Binding)
+        );
+        let refused =
+            with_current_sources(changed, view, |_inputs| -> Result<usize, ConsumerError> {
+                panic!("binding drift must precede interpretation")
+            });
+        assert_eq!(refused, Err(SourceError::Binding));
+    }
+
     #[test]
     fn actual_sources_are_consumed_inside_the_bound_window() {
         let checked = with_current_descriptor(|seed, descriptor, dependencies| {
@@ -988,11 +1082,13 @@ mod tests {
             let mut registry_projection = None;
             let mut registry_acceptance = None;
             let mut history_seed_refusal = None;
+            let mut normalized_parent = None;
             let expected_programs = expected_programs(view);
             let changed = seed_with_changed_rust(seed);
             assert_ne!(changed.rust, seed.rust);
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
+                normalized_parent = Some(type_support::current_parent(inputs));
                 history_seed_refusal =
                     Some(work::source_search_histories(inputs, &changed, view).map(|_| ()));
                 caller_setup = Some(work::consumed_source_setup(inputs, seed, view));
@@ -1023,18 +1119,10 @@ mod tests {
                 registry_projection = Some((projection, lock_witness));
                 Ok::<_, ConsumerError>(count)
             });
-            assert_eq!(actual, Ok(27));
+            assert_eq!(actual, Ok(40));
             assert_opening_coverage_control(seed, view, &data);
             assert_postcapture_control(seed, view, &data);
-            assert_eq!(
-                programs::bind_current(&changed, view, &[]),
-                Err(programs::Refusal::Binding)
-            );
-            let refused =
-                with_current_sources(&changed, view, |_inputs| -> Result<usize, ConsumerError> {
-                    panic!("binding drift must precede interpretation")
-                });
-            assert_eq!(refused, Err(SourceError::Binding));
+            assert_changed_seed_refusals(&changed, view);
             Ok((
                 caller_setup,
                 caller_projection,
@@ -1044,6 +1132,7 @@ mod tests {
                 registry_projection,
                 registry_acceptance,
                 history_seed_refusal,
+                normalized_parent,
             ))
         })
         .unwrap();
@@ -1057,7 +1146,9 @@ mod tests {
             registry_projection,
             registry_acceptance,
             history_seed_refusal,
+            normalized_parent,
         ) = checked;
+        assert_eq!(normalized_parent, Some(Ok(())));
         assert_eq!(
             history_seed_refusal,
             Some(Err(work::HistoryRefusal::OpeningSeed))
@@ -1421,7 +1512,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(27));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(40));
             for phase in [Phase::Before, Phase::After] {
                 for change_path in [true, false] {
                     let mut reads = replay(&data);
@@ -1488,8 +1579,53 @@ mod tests {
         .unwrap();
     }
 
+    fn assert_type_support_coverage_control(
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+        data: &Fixture,
+        phase: Phase,
+    ) {
+        let mut partial = replay(data);
+        let round = match phase {
+            Phase::Before => &mut partial.before,
+            Phase::After => &mut partial.after,
+        };
+        let sources = round.sources.as_mut().unwrap();
+        let before_count = sources.len();
+        sources.retain(|source| {
+            !INDEPENDENT_TYPE_SUPPORT_ROSTER
+                .iter()
+                .any(|(unit, _)| source.unit == source_unit_label(*unit))
+        });
+        assert_eq!(before_count.checked_sub(sources.len()), Some(13));
+        assert_eq!(sources.len(), 27);
+        assert_eq!(
+            sources
+                .iter()
+                .map(|source| source.unit.clone())
+                .collect::<Vec<_>>(),
+            INDEPENDENT_SOURCE_ROSTER
+                .iter()
+                .map(|(unit, _)| source_unit_label(*unit))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            run_data(seed, view, data, &mut partial, false),
+            Err(SourceError::SourceCoverage)
+        );
+        assert_eq!(
+            partial.events.borrow().contains(&Event::Interpret),
+            phase == Phase::After
+        );
+        assert_eq!(
+            partial.events.borrow().last(),
+            Some(&Event::Check(Phase::After))
+        );
+    }
+
     fn assert_coverage_controls(seed: &CapturedSeed, view: ValidationView<'_>, data: &Fixture) {
         for phase in [Phase::Before, Phase::After] {
+            assert_type_support_coverage_control(seed, view, data, phase);
             let mut empty = replay(data);
             let empty_round = match phase {
                 Phase::Before => &mut empty.before,
@@ -1614,7 +1750,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(27));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(40));
             assert_coverage_controls(seed, view, &data);
             assert_hash_controls(seed, view, &data);
             for (index, spec) in source_roster().enumerate() {
@@ -1678,7 +1814,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut positive = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(27));
+            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(40));
             assert_eq!(*positive.events.borrow(), expected_events());
             let mut refused = replay(&data);
             assert_eq!(

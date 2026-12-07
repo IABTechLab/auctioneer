@@ -18,6 +18,7 @@ validation_required=(
   schema_validation::handoff::tests::seed_and_options_drift_cannot_reuse_body_authority
   schema_validation::handoff::tests::unrelated_nonempty_syntax_cannot_replace_pristine_body
   schema_validation::handoff::source::tests::actual_sources_are_consumed_inside_the_bound_window
+  schema_validation::type_support::tests::normalized_parent_binding_refuses_each_semantic_drift
   schema_validation::handoff::source::tests::compiler_identity_must_match_the_sealed_seed
   schema_validation::handoff::source::tests::source_roster_and_consumed_bytes_refuse_drift
   schema_validation::handoff::source::tests::interpretation_errors_still_close_the_source_window
