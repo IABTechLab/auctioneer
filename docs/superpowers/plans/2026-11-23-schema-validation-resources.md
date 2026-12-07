@@ -99,6 +99,8 @@ After implementation, report actual `git diff --numstat`, deleted paths, replace
 
 ### Retained Canonical-Report Retirement Inventory
 
+**Tests-first actual-binding continuation, 2026-12-06 (execution pending):** Add direct correspondence controls inside the existing actual-source case and its existing source window. Keep rustc executable/full verbose identity, schema-compiler root/archive/full patch map, engine root/archive/patch/tree/features, syntax root and compiler options distinct. Collect actual-owner, retained-manifest and retained-view drift results below the earlier partial dependency gates. For each retained program exercise effective configuration changes in both directions, explicit prefilter presence, and the unchanged effective full-DFA setting when its build feature is absent. The initial checker seams deliberately do not establish these joins; obtain hosted assertion RED before implementing them. No new capture, resolver, job, test target, helper coefficient or completion assertion is introduced. This is an identity-correspondence checkpoint, not full premise applicability or any closed derivation.
+
 **Maintainer amendment, 2026-11-28:** Keep this prior inventory explicit. Confirm every actual caller at cutover and add any newly found one; the dependency-premise amendment does not retire these obligations.
 
 | Superseded boundary | Canonical replacement / deletion step | Required control or retained owner |

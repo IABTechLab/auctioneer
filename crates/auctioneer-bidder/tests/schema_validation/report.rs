@@ -13,6 +13,7 @@ use crate::schema_cache_bounds::NfaDimensions;
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
 use crate::schema_selected_half_search::{CounterBound, HalfDirection};
 use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
+use regex_automata::meta::Config;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
@@ -606,6 +607,16 @@ fn check_program_context(
     Ok(())
 }
 
+// Direct correspondence seam: the existing cap checks do not establish that
+// a certificate uses the retained program's complete effective configuration.
+fn check_configuration_binding(actual: &Config, _retained: &Config) -> Result<(), Refusal> {
+    if actual.get_prefilter().is_some() {
+        Err(Refusal::ProgramProfile)
+    } else {
+        Ok(())
+    }
+}
+
 // Consume the original retained metadata; this neither resolves packages again
 // nor treats a passing dependency profile as completion of any derivation.
 fn check_dependency_context(
@@ -946,8 +957,9 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 mod tests {
     use super::{
         Bodies, ContextDuty, ContextRole, CoverageData, CurrentReport, Duty, Refusal,
-        ReportInspection, ResolvedRegexDependencies, check_current_output, check_current_report,
-        check_program_context, describe_validation, inspect_current_report, qualification_refusal,
+        ReportInspection, ResolvedRegexDependencies, check_configuration_binding,
+        check_current_output, check_current_report, check_program_context, describe_validation,
+        inspect_current_report, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -1380,15 +1392,267 @@ mod tests {
         );
     }
 
-    fn assert_current_program_correspondence(seed: &CapturedSeed, view: ValidationView<'_>) {
+    type BindingControl = (String, Result<(), Refusal>, Result<(), Refusal>);
+    type BuildEdit = fn(&mut operations::premises::CurrentBuildData);
+
+    fn current_configuration_controls(view: ValidationView<'_>) -> Vec<BindingControl> {
+        use regex_automata::{
+            MatchKind, meta::Config, nfa::thompson::WhichCaptures, util::prefilter::Prefilter,
+        };
+
+        type ConfigurationEdit = fn(&Config) -> Config;
+        let edits: [(&str, ConfigurationEdit); 18] = [
+            ("match-kind", |c| c.clone().match_kind(MatchKind::All)),
+            ("utf8-empty", |c| c.clone().utf8_empty(!c.get_utf8_empty())),
+            ("auto-prefilter", |c| {
+                c.clone().auto_prefilter(!c.get_auto_prefilter())
+            }),
+            ("captures", |c| {
+                c.clone().which_captures(WhichCaptures::None)
+            }),
+            ("nfa-cap", |c| c.clone().nfa_size_limit(Some(1))),
+            ("onepass-cap", |c| c.clone().onepass_size_limit(Some(1))),
+            ("hybrid-cap", |c| c.clone().hybrid_cache_capacity(1)),
+            ("dfa-cap", |c| c.clone().dfa_size_limit(Some(1))),
+            ("dfa-states", |c| c.clone().dfa_state_limit(Some(1))),
+            ("byte-classes", |c| {
+                c.clone().byte_classes(!c.get_byte_classes())
+            }),
+            ("line-terminator", |c| c.clone().line_terminator(1)),
+            ("pool-cap", |c| c.clone().pool_capacity(2)),
+            ("hybrid", |c| c.clone().hybrid(!c.get_hybrid())),
+            ("manual-prefilter", |c| {
+                c.clone().prefilter(Some(
+                    Prefilter::new(MatchKind::LeftmostFirst, &["fake_needle"])
+                        .expect("literal prefilter is supported"),
+                ))
+            }),
+            ("onepass", |c| c.clone().onepass(!c.get_onepass())),
+            ("backtrack", |c| c.clone().backtrack(!c.get_backtrack())),
+            ("nfa-cap-unset", |c| c.clone().nfa_size_limit(None)),
+            ("onepass-cap-unset", |c| c.clone().onepass_size_limit(None)),
+        ];
+        let mut checked = 0_usize;
+        let mut results = Vec::new();
+        for (identity, retained) in view.program_configurations() {
+            assert!(matches!(retained.get_which_captures(), WhichCaptures::All));
+            assert_ne!(retained.get_nfa_size_limit(), Some(1));
+            assert!(retained.get_nfa_size_limit().is_some());
+            assert_ne!(retained.get_onepass_size_limit(), Some(1));
+            assert!(retained.get_onepass_size_limit().is_some());
+            assert_ne!(retained.get_dfa_size_limit(), Some(1));
+            assert_ne!(retained.get_dfa_state_limit(), Some(1));
+            assert_ne!(retained.get_line_terminator(), 1);
+            assert_eq!(retained.get_match_kind(), MatchKind::LeftmostFirst);
+            assert_eq!(retained.get_hybrid_cache_capacity(), 0x0001_0000);
+            assert_eq!(retained.get_pool_capacity(), 1);
+            assert!(retained.get_prefilter().is_none());
+            assert_eq!(check_configuration_binding(retained, retained), Ok(()));
+            let masked = retained.clone().dfa(true);
+            assert!(!retained.get_dfa());
+            assert!(
+                !masked.get_dfa(),
+                "dfa-build is absent in this feature profile"
+            );
+            results.push((
+                format!("{identity}:masked-dfa"),
+                check_configuration_binding(&masked, retained),
+                Ok(()),
+            ));
+            for (name, edit) in edits {
+                let changed = edit(retained);
+                if name == "manual-prefilter" {
+                    assert!(changed.get_prefilter().is_some());
+                }
+                results.push((
+                    format!("supplied configuration drift for {identity}: {name}"),
+                    check_configuration_binding(&changed, retained),
+                    Err(Refusal::ProgramProfile),
+                ));
+                results.push((
+                    format!("retained configuration drift for {identity}: {name}"),
+                    check_configuration_binding(retained, &changed),
+                    Err(Refusal::ProgramProfile),
+                ));
+                assert_eq!(check_configuration_binding(retained, retained), Ok(()));
+            }
+            checked = checked.checked_add(1_usize).unwrap();
+        }
+        assert_eq!(checked, view.programs().count());
+        assert!(checked > 0);
+        results
+    }
+
+    fn current_build_edits() -> [(&'static str, BuildEdit); 13] {
+        let edits: [(&str, BuildEdit); 13] = [
+            ("engine-root", |d| {
+                d.engine.canonical_root.push("fake_changed");
+            }),
+            ("engine-archive", |d| d.engine.archive_sha256.push('0')),
+            ("engine-patch", |d| d.engine.patch_sha256.push('0')),
+            ("engine-tree", |d| d.engine.tree_sha256.push('0')),
+            ("engine-features", |d| {
+                d.engine_features.push("fake_changed".into());
+            }),
+            ("syntax-root", |d| d.syntax_root.push("fake_changed")),
+            ("rustc-executable", |d| {
+                d.rustc_executable.push("fake_changed");
+            }),
+            ("rustc-verbose", |d| {
+                d.rustc_verbose.push_str("\nfake_changed\n");
+            }),
+            ("compiler-root", |d| {
+                d.schema_compiler_root.push("fake_changed");
+            }),
+            ("compiler-archive", |d| d.schema_compiler_archive.push('0')),
+            ("compiler-patches-missing", |d| {
+                d.schema_compiler_patches.pop_first();
+            }),
+            ("compiler-patches-extra", |d| {
+                d.schema_compiler_patches
+                    .insert("fake_changed".into(), "0".into());
+            }),
+            ("compiler-options", |d| {
+                d.compiler_options.push_str(" fake_changed");
+            }),
+        ];
+        edits
+    }
+
+    fn current_build_controls(
+        actual: &operations::premises::CurrentBuildData,
+        manifest: &Value,
+        view: ValidationView<'_>,
+    ) -> Vec<BindingControl> {
+        use operations::premises::{
+            CurrentBuildData, Refusal as PremiseRefusal, check_current_build,
+        };
+        let check = |data: &CurrentBuildData, candidate_manifest: &Value, retained: &Value| {
+            check_current_build(data, candidate_manifest, retained, view.compiler())
+                .map(|_qualification| ())
+                .map_err(Refusal::DependencyProfile)
+        };
+        assert_eq!(check(actual, manifest, view.binding()), Ok(()));
+        assert!(!actual.engine.tree_sha256.is_empty());
+        assert!(!actual.rustc_verbose.is_empty());
+        assert!(!actual.schema_compiler_patches.is_empty());
+        assert!(!actual.compiler_options.is_empty());
+        let mut results = Vec::new();
+        for (name, edit) in current_build_edits() {
+            let mut changed = actual.clone();
+            edit(&mut changed);
+            assert_ne!(changed, *actual, "build control must change {name}");
+            results.push((
+                format!("actual build drift: {name}"),
+                check(&changed, manifest, view.binding()),
+                Err(Refusal::DependencyProfile(PremiseRefusal::Identity)),
+            ));
+            assert_eq!(check(actual, manifest, view.binding()), Ok(()));
+        }
+        for pointer in [
+            "/build_environment/RUSTC",
+            "/build/compiler_verbose",
+            "/options",
+        ] {
+            let mut changed = manifest.clone();
+            let slot = changed
+                .pointer_mut(pointer)
+                .expect("required retained build member");
+            assert!(slot.as_str().is_some_and(|s| !s.is_empty()));
+            *slot = json!("fake_changed");
+            results.push((
+                format!("retained build drift: {pointer}"),
+                check(actual, &changed, view.binding()),
+                Err(Refusal::DependencyProfile(PremiseRefusal::Identity)),
+            ));
+            *changed.pointer_mut(pointer).unwrap() = Value::Null;
+            results.push((
+                format!("missing retained build member: {pointer}"),
+                check(actual, &changed, view.binding()),
+                Err(Refusal::DependencyProfile(PremiseRefusal::Identity)),
+            ));
+            assert_eq!(check(actual, manifest, view.binding()), Ok(()));
+        }
+        for field in [
+            "regex_source",
+            "regex_features",
+            "schema_compiler",
+            "syntax_source",
+            "rust_release",
+        ] {
+            results.push((
+                format!("required retained owner exists: {field}"),
+                view.binding()
+                    .get(field)
+                    .map(|_value| ())
+                    .ok_or(Refusal::DependencyProfile(PremiseRefusal::Identity)),
+                Ok(()),
+            ));
+            let mut changed = view.binding().clone();
+            changed[field] = json!("fake_changed");
+            results.push((
+                format!("retained owner drift: {field}"),
+                check(actual, manifest, &changed),
+                Err(Refusal::DependencyProfile(PremiseRefusal::Identity)),
+            ));
+            assert!(changed.as_object_mut().unwrap().remove(field).is_some());
+            results.push((
+                format!("missing retained owner: {field}"),
+                check(actual, manifest, &changed),
+                Err(Refusal::DependencyProfile(PremiseRefusal::Identity)),
+            ));
+            assert_eq!(check(actual, manifest, view.binding()), Ok(()));
+        }
+        results
+    }
+
+    fn captured_build_data(
+        inputs: &handoff::SourceInputs<'_>,
+        view: ValidationView<'_>,
+        dependencies: &ResolvedRegexDependencies,
+        manifest: &Value,
+    ) -> operations::premises::CurrentBuildData {
+        let (rustc_executable, rustc_verbose) = inputs.compiler();
+        let compiler = view.compiler();
+        operations::premises::CurrentBuildData {
+            engine: dependencies.engine_source().clone(),
+            engine_features: dependencies.engine_features().to_vec(),
+            syntax_root: dependencies.syntax_root().to_path_buf(),
+            rustc_executable: rustc_executable.to_path_buf(),
+            rustc_verbose: rustc_verbose.to_owned(),
+            schema_compiler_root: compiler.canonical_root().to_path_buf(),
+            schema_compiler_archive: compiler.archive_sha256().to_owned(),
+            schema_compiler_patches: compiler.patches().clone(),
+            compiler_options: manifest["options"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    fn assert_current_program_correspondence(
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+        dependencies: &ResolvedRegexDependencies,
+    ) {
         use crate::schema_cache_bounds::NfaDimensions;
         type DimensionSlot = fn(&mut NfaDimensions) -> &mut usize;
 
-        let mut programs = handoff::with_current_sources(seed, view, |inputs| {
-            operations::premises::programs::current_programs(inputs, seed, view)
+        let manifest: Value = serde_json::from_slice(&seed.manifest_bytes).unwrap();
+        let (mut programs, build) = handoff::with_current_sources(seed, view, |inputs| {
+            let programs = operations::premises::programs::current_programs(inputs, seed, view)?;
+            let build = captured_build_data(inputs, view, dependencies, &manifest);
+            Ok::<_, operations::premises::programs::Refusal>((programs, build))
         })
         .unwrap();
         assert_eq!(check_program_context(view, &programs), Ok(()));
+        let mut binding_controls = current_configuration_controls(view);
+        binding_controls.extend(current_build_controls(&build, &manifest, view));
+        let failures = binding_controls
+            .into_iter()
+            .filter(|(_, actual, expected)| actual != expected)
+            .collect::<Vec<_>>();
+        assert!(
+            failures.is_empty(),
+            "actual-build correspondence controls failed: {failures:#?}"
+        );
         assert_current_counter_history_binding(view, &mut programs);
         let original = programs
             .certificates
@@ -1623,7 +1887,7 @@ mod tests {
     fn current_source_covers_every_discovered_owner() {
         let (report, diagnostics, scalar, input_stack_result, work_bounds, identity_support) =
             with_case(|seed, view, bodies, census, coverage, dependencies| {
-                assert_current_program_correspondence(seed, view);
+                assert_current_program_correspondence(seed, view, dependencies);
                 assert_eq!(
                     describe_validation(seed, view, bodies, census, coverage)
                         .map(|report| report.document),

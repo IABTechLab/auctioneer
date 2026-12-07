@@ -9,7 +9,10 @@
 //! actual-capture attachment are absent.
 
 use crate::schema_build::{RegistryProjection, schema_regex_vendor::VerifiedSource};
-use std::collections::BTreeSet;
+use crate::schema_vendor::VerifiedSource as CompilerSource;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 mod effects;
 pub(in crate::schema_validation) mod programs;
@@ -143,6 +146,35 @@ pub(in crate::schema_validation) enum Refusal {
     SearchMode,
     MissingNumeric(Premise),
     NumericChanged(Premise),
+}
+
+// Actual retained-owner observations, not a qualification or target receipt.
+// rustc and the patched schema compiler are distinct identities; engine archive
+// and tree are distinct too. No approval/comment identifier belongs here.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CurrentBuildData {
+    pub engine: VerifiedSource,
+    pub engine_features: Vec<String>,
+    pub syntax_root: PathBuf,
+    pub rustc_executable: PathBuf,
+    pub rustc_verbose: String,
+    pub schema_compiler_root: PathBuf,
+    pub schema_compiler_archive: String,
+    pub schema_compiler_patches: BTreeMap<String, String>,
+    pub compiler_options: String,
+}
+
+pub(in crate::schema_validation) fn check_current_build(
+    actual: &CurrentBuildData,
+    _manifest: &Value,
+    _retained: &Value,
+    _compiler: &CompilerSource,
+) -> Result<Qualification, Refusal> {
+    if actual.schema_compiler_root.is_absolute() {
+        Ok(Qualification::Unqualified)
+    } else {
+        Err(Refusal::Identity)
+    }
 }
 
 // Registry extraction owns lock/metadata/edge correspondence. These reviewed
