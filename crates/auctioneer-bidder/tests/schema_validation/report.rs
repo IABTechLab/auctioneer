@@ -14,6 +14,7 @@ use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
 use crate::schema_selected_half_search::{CounterBound, HalfDirection};
 use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
 use regex_automata::meta::Config;
+use regex_automata::{MatchKind, nfa::thompson::WhichCaptures};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
@@ -151,6 +152,7 @@ impl DerivationResults {
 // Owned diagnostic DATA, consumed only after the existing closing checks.
 struct ReportInspection {
     document: Value,
+    build: operations::premises::CurrentBuildData,
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
@@ -447,7 +449,7 @@ fn inspect_current_report(
         recheck(seed, view, None)?;
         let result = (|| {
             let (registry, manifest) = check_dependency_context(seed, view, dependencies)?;
-            let (primitive, calls, caller, scalar, input_stack, histories) =
+            let (primitive, calls, caller, scalar, input_stack, histories, build) =
                 handoff::with_current_sources(seed, view, |inputs| {
                     let (_, bytes, _) = inputs
                         .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
@@ -462,6 +464,20 @@ fn inspect_current_report(
                         .programs
                         .map_err(|_error| Refusal::ProgramProfile)?;
                     check_program_context(view, &programs)?;
+                    let build = operations::premises::CurrentBuildData::from_current_sources(
+                        inputs,
+                        view,
+                        dependencies,
+                        &manifest,
+                    )
+                    .map_err(Refusal::DependencyProfile)?;
+                    operations::premises::check_current_build(
+                        &build,
+                        &manifest,
+                        view.binding(),
+                        view.compiler(),
+                    )
+                    .map_err(Refusal::DependencyProfile)?;
                     // Caller matching remains conditional DATA. Its outer and inner
                     // refusals do not change the strict report's existing order.
                     let caller = work::inspect_caller_sources(inputs, seed, view, 0);
@@ -482,6 +498,7 @@ fn inspect_current_report(
                         scalar,
                         input_stack,
                         programs.histories,
+                        build,
                     ))
                 })
                 .map_err(|failure| match failure {
@@ -509,6 +526,7 @@ fn inspect_current_report(
             let document = describe_validation(seed, view, &bodies, census, &coverage)?.document;
             Ok(ReportInspection {
                 document,
+                build,
                 calls,
                 caller,
                 scalar,
@@ -604,16 +622,70 @@ fn check_program_context(
             ));
         }
     }
+    let retained_configurations = view.program_configurations().collect::<BTreeMap<_, _>>();
+    if retained_configurations.len() != expected.len()
+        || retained_configurations
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            != expected
+    {
+        return Err(Refusal::ProgramProfile);
+    }
+    for (identity, config) in &programs.configurations {
+        let retained_config = retained_configurations
+            .get(identity)
+            .ok_or(Refusal::ProgramProfile)?;
+        check_configuration_binding(config, retained_config)?;
+    }
     Ok(())
 }
 
-// Direct correspondence seam: the existing cap checks do not establish that
-// a certificate uses the retained program's complete effective configuration.
-fn check_configuration_binding(actual: &Config, _retained: &Config) -> Result<(), Refusal> {
-    if actual.get_prefilter().is_some() {
-        Err(Refusal::ProgramProfile)
-    } else {
+#[derive(Debug, Eq, PartialEq)]
+struct EffectiveConfiguration {
+    match_kind: MatchKind,
+    flags: [bool; 7],
+    limits: [Option<usize>; 4],
+    hybrid_bytes: usize,
+    pool: usize,
+    line_terminator: u8,
+}
+
+fn effective_configuration(config: &Config) -> Result<EffectiveConfiguration, Refusal> {
+    if config.get_prefilter().is_some()
+        || !matches!(config.get_which_captures(), WhichCaptures::All)
+    {
+        return Err(Refusal::ProgramProfile);
+    }
+    Ok(EffectiveConfiguration {
+        match_kind: config.get_match_kind(),
+        flags: [
+            config.get_utf8_empty(),
+            config.get_auto_prefilter(),
+            config.get_byte_classes(),
+            config.get_hybrid(),
+            config.get_dfa(),
+            config.get_onepass(),
+            config.get_backtrack(),
+        ],
+        limits: [
+            config.get_nfa_size_limit(),
+            config.get_onepass_size_limit(),
+            config.get_dfa_size_limit(),
+            config.get_dfa_state_limit(),
+        ],
+        hybrid_bytes: config.get_hybrid_cache_capacity(),
+        pool: config.get_pool_capacity(),
+        line_terminator: config.get_line_terminator(),
+    })
+}
+
+// Public effective settings, not Debug output or private unset-state equality.
+fn check_configuration_binding(actual: &Config, retained: &Config) -> Result<(), Refusal> {
+    if effective_configuration(actual)? == effective_configuration(retained)? {
         Ok(())
+    } else {
+        Err(Refusal::ProgramProfile)
     }
 }
 
@@ -956,7 +1028,7 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bodies, ContextDuty, ContextRole, CoverageData, CurrentReport, Duty, Refusal,
+        Bodies, Config, ContextDuty, ContextRole, CoverageData, CurrentReport, Duty, Refusal,
         ReportInspection, ResolvedRegexDependencies, check_configuration_binding,
         check_current_output, check_current_report, check_program_context, describe_validation,
         inspect_current_report, qualification_refusal,
@@ -1396,9 +1468,7 @@ mod tests {
     type BuildEdit = fn(&mut operations::premises::CurrentBuildData);
 
     fn current_configuration_controls(view: ValidationView<'_>) -> Vec<BindingControl> {
-        use regex_automata::{
-            MatchKind, meta::Config, nfa::thompson::WhichCaptures, util::prefilter::Prefilter,
-        };
+        use regex_automata::{MatchKind, nfa::thompson::WhichCaptures, util::prefilter::Prefilter};
 
         type ConfigurationEdit = fn(&Config) -> Config;
         let edits: [(&str, ConfigurationEdit); 18] = [
@@ -1612,19 +1682,72 @@ mod tests {
         dependencies: &ResolvedRegexDependencies,
         manifest: &Value,
     ) -> operations::premises::CurrentBuildData {
-        let (rustc_executable, rustc_verbose) = inputs.compiler();
-        let compiler = view.compiler();
-        operations::premises::CurrentBuildData {
-            engine: dependencies.engine_source().clone(),
-            engine_features: dependencies.engine_features().to_vec(),
-            syntax_root: dependencies.syntax_root().to_path_buf(),
-            rustc_executable: rustc_executable.to_path_buf(),
-            rustc_verbose: rustc_verbose.to_owned(),
-            schema_compiler_root: compiler.canonical_root().to_path_buf(),
-            schema_compiler_archive: compiler.archive_sha256().to_owned(),
-            schema_compiler_patches: compiler.patches().clone(),
-            compiler_options: manifest["options"].as_str().unwrap().to_owned(),
-        }
+        operations::premises::CurrentBuildData::from_current_sources(
+            inputs,
+            view,
+            dependencies,
+            manifest,
+        )
+        .unwrap()
+    }
+
+    fn assert_binding_controls(
+        build: &operations::premises::CurrentBuildData,
+        manifest: &Value,
+        view: ValidationView<'_>,
+    ) {
+        let mut binding_controls = current_configuration_controls(view);
+        binding_controls.extend(current_build_controls(build, manifest, view));
+        let mut changed = build.clone();
+        let (patch_key, digest) = changed.schema_compiler_patches.first_key_value().unwrap();
+        let patch = patch_key.clone();
+        let altered_digest = format!("{digest}0");
+        assert_ne!(&altered_digest, digest);
+        changed
+            .schema_compiler_patches
+            .insert(patch.clone(), altered_digest.clone());
+        let mut retained = view.binding().clone();
+        assert!(retained["schema_compiler"]["patches"].get(&patch).is_some());
+        retained["schema_compiler"]["patches"][&patch] = json!(altered_digest);
+        binding_controls.push((
+            "matching candidate patch changes still require the original compiler owner".into(),
+            operations::premises::check_current_build(
+                &changed,
+                manifest,
+                &retained,
+                view.compiler(),
+            )
+            .map(|_qualification| ())
+            .map_err(Refusal::DependencyProfile),
+            Err(Refusal::DependencyProfile(
+                operations::premises::Refusal::Identity,
+            )),
+        ));
+        let failures = binding_controls
+            .into_iter()
+            .filter(|(_, actual, expected)| actual != expected)
+            .collect::<Vec<_>>();
+        assert!(
+            failures.is_empty(),
+            "actual-build correspondence controls failed: {failures:#?}"
+        );
+    }
+
+    fn assert_configuration_integration<'a>(
+        view: ValidationView<'a>,
+        programs: &mut CurrentPrograms<'a>,
+        changed: &'a Config,
+    ) {
+        let &(identity, original) = programs.configurations.first().unwrap();
+        assert_ne!(original.get_utf8_empty(), changed.get_utf8_empty());
+        programs.configurations.first_mut().unwrap().1 = changed;
+        assert_eq!(
+            check_program_context(view, programs),
+            Err(Refusal::ProgramProfile),
+            "configuration join must be reached for {identity}"
+        );
+        programs.configurations.first_mut().unwrap().1 = original;
+        assert_eq!(check_program_context(view, programs), Ok(()));
     }
 
     fn assert_current_program_correspondence(
@@ -1636,6 +1759,10 @@ mod tests {
         type DimensionSlot = fn(&mut NfaDimensions) -> &mut usize;
 
         let manifest: Value = serde_json::from_slice(&seed.manifest_bytes).unwrap();
+        let original_config = view.program_configurations().next().unwrap().1;
+        let changed_config = original_config
+            .clone()
+            .utf8_empty(!original_config.get_utf8_empty());
         let (mut programs, build) = handoff::with_current_sources(seed, view, |inputs| {
             let programs = operations::premises::programs::current_programs(inputs, seed, view)?;
             let build = captured_build_data(inputs, view, dependencies, &manifest);
@@ -1643,16 +1770,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(check_program_context(view, &programs), Ok(()));
-        let mut binding_controls = current_configuration_controls(view);
-        binding_controls.extend(current_build_controls(&build, &manifest, view));
-        let failures = binding_controls
-            .into_iter()
-            .filter(|(_, actual, expected)| actual != expected)
-            .collect::<Vec<_>>();
-        assert!(
-            failures.is_empty(),
-            "actual-build correspondence controls failed: {failures:#?}"
-        );
+        assert_binding_controls(&build, &manifest, view);
+        assert_configuration_integration(view, &mut programs, &changed_config);
         assert_current_counter_history_binding(view, &mut programs);
         let original = programs
             .certificates
@@ -1728,6 +1847,23 @@ mod tests {
         assert_eq!(donated, Err(Refusal::ProgramProfile));
         assert_eq!(altered, vec![Err(Refusal::ProgramProfile); 5]);
         assert_eq!(substituted_pattern, Err(Refusal::ProgramProfile));
+    }
+
+    fn assert_retained_build_data(
+        inspection: &ReportInspection,
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+    ) {
+        let actual_manifest: Value = serde_json::from_slice(&seed.manifest_bytes).unwrap();
+        assert_eq!(
+            operations::premises::check_current_build(
+                &inspection.build,
+                &actual_manifest,
+                view.binding(),
+                view.compiler()
+            ),
+            Ok(operations::premises::Qualification::Unqualified)
+        );
     }
 
     fn assert_report_call_inventory(inspection: &ReportInspection, view: ValidationView<'_>) {
@@ -1896,6 +2032,7 @@ mod tests {
                 assert_children_refuse(seed, view, bodies, census, coverage);
                 assert_contexts_refuse(seed, view, bodies, census, coverage);
                 let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                assert_retained_build_data(&inspection, seed, view);
                 assert_report_call_inventory(&inspection, view);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();

@@ -676,7 +676,7 @@ mod tests {
             return Err("captured compiler differs from repository pin".into());
         }
         let graph = expanded::expand(seed)?;
-        let recipe = descriptor::describe(seed, &graph, sources)
+        let recipe = descriptor::describe(seed, &graph, sources, dependencies.engine_source())
             .map_err(|error| format!("actual source descriptor refused: {error:?}"))?;
         let crate_root = sources.workspace.join("crates/auctioneer-bidder");
         let public_census =
@@ -980,7 +980,12 @@ mod tests {
                     let mut substituted = graph.clone();
                     substituted["declarations"][0]["owner"] = json!("fake_substituted_owner");
                     assert!(matches!(
-                        descriptor::describe(seed, &substituted, &sources),
+                        descriptor::describe(
+                            seed,
+                            &substituted,
+                            &sources,
+                            dependencies.engine_source()
+                        ),
                         Err(descriptor::Refusal::GraphMismatch)
                     ));
                     graph["validation_resources"] = validation_report;

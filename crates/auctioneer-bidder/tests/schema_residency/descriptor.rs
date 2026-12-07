@@ -3,6 +3,7 @@
 
 use super::{expanded, initialization, program_construction, retained, runtime_sources};
 use crate::schema_build::application::CapturedSeed;
+use crate::schema_build::schema_regex_vendor::VerifiedSource as RegexSource;
 use crate::schema_heap_layout::NativeField;
 use crate::schema_nfa_heap::target;
 use crate::schema_program_heap::{
@@ -560,6 +561,7 @@ pub(crate) fn describe(
     seed: &CapturedSeed,
     accepted_graph: &Value,
     sources: &Sources<'_>,
+    regex_source: &RegexSource,
 ) -> Result<ActualSourceDescriptor, Refusal> {
     let compiler = schema_vendor::verify(sources.workspace).map_err(Refusal::Compiler)?;
     let graph = expanded::expand(seed).map_err(Refusal::Graph)?;
@@ -611,7 +613,7 @@ pub(crate) fn describe(
         "manifest_sha256":expanded::digest(&seed.manifest_bytes),
         "expanded_graph_sha256":expanded::digest(&serde_json::to_vec(&graph)
             .map_err(|_error| Refusal::Coverage)?),
-        "runtime":runtime.report(),"regex_features":sources.features,
+        "runtime":runtime.report(),"regex_features":sources.features,"regex_source":regex_source,
         "rust_release":sources.rust_release,"syntax_source":syntax_source,
         "schema_compiler":{"canonical_root":compiler_source,
             "archive_sha256":compiler.archive_sha256(),"patches":compiler.patches(),
@@ -1179,8 +1181,14 @@ mod tests {
                 rust_release: "invalid compiler-first control",
                 features: &features,
             };
+            let unreached_regex = RegexSource {
+                canonical_root: workspace.join("fake_unreached_regex"),
+                archive_sha256: String::new(),
+                patch_sha256: String::new(),
+                tree_sha256: String::new(),
+            };
             assert_eq!(
-                describe(&seed, &json!({}), &sources).err(),
+                describe(&seed, &json!({}), &sources, &unreached_regex).err(),
                 Some(Refusal::Compiler(reason))
             );
         }

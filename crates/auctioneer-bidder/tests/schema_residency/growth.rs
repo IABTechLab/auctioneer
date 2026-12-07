@@ -1342,6 +1342,7 @@ fn attach_source_recipes(
                 rust_release: release,
                 features: &features,
             },
+            &regex,
         )
         .map_err(|error| format!("matched source descriptor refused: {error:?}"))?;
         let source_report = recipe.report();
@@ -1528,6 +1529,7 @@ pub(crate) fn with_current_descriptor<R>(
             rust_release: release,
             features: &features,
         },
+        &regex,
     )
     .map_err(|error| format!("current source descriptor refused: {error:?}"))?;
     let result = inspect(&capture.seed, &descriptor, &dependencies);

@@ -1,18 +1,24 @@
 //! Premise DATA and partial registry identity checks, not source authority.
 //!
-//! The retained registry projection is checked against the frozen package
-//! versions, checksums and features. Other identities, caps and profiles still
-//! compare only to supplied DATA; their actual source-bound join remains open.
+//! The retained registry projection is checked against frozen package identities.
+//! Current build observations also join the existing source/descriptor owners;
+//! those identity checks do not construct a complete applicable numeric packet.
+//! The arithmetic fixture's remaining bindings still compare supplied DATA.
 //! Registry identity alone does not prove operation applicability. Approval records
 //! belong to documentation, not executable data or validation conditions.
 //! Effect arithmetic remains unqualified DATA; covered-by composition and
 //! actual-capture attachment are absent.
 
-use crate::schema_build::{RegistryProjection, schema_regex_vendor::VerifiedSource};
+use crate::schema_build::{
+    RegistryProjection, ResolvedRegexDependencies, schema_regex_vendor::VerifiedSource,
+};
+use crate::schema_residency::descriptor::ValidationView;
+use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_vendor::VerifiedSource as CompilerSource;
-use serde_json::Value;
+use auctioneer_config::schema_staging_codegen::CANDIDATE_OPTIONS;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod effects;
 pub(in crate::schema_validation) mod programs;
@@ -164,17 +170,87 @@ pub(in crate::schema_validation) struct CurrentBuildData {
     pub compiler_options: String,
 }
 
+impl CurrentBuildData {
+    pub(in crate::schema_validation) fn from_current_sources(
+        inputs: &SourceInputs<'_>,
+        view: ValidationView<'_>,
+        dependencies: &ResolvedRegexDependencies,
+        manifest: &Value,
+    ) -> Result<Self, Refusal> {
+        let (rustc_executable, rustc_verbose) = inputs.compiler();
+        let compiler = view.compiler();
+        let compiler_options = manifest
+            .get("options")
+            .and_then(Value::as_str)
+            .ok_or(Refusal::Identity)?;
+        Ok(Self {
+            engine: dependencies.engine_source().clone(),
+            engine_features: dependencies.engine_features().to_vec(),
+            syntax_root: dependencies.syntax_root().to_path_buf(),
+            rustc_executable: rustc_executable.to_path_buf(),
+            rustc_verbose: rustc_verbose.to_owned(),
+            schema_compiler_root: compiler.canonical_root().to_path_buf(),
+            schema_compiler_archive: compiler.archive_sha256().to_owned(),
+            schema_compiler_patches: compiler.patches().clone(),
+            compiler_options: compiler_options.to_owned(),
+        })
+    }
+}
+
 pub(in crate::schema_validation) fn check_current_build(
     actual: &CurrentBuildData,
-    _manifest: &Value,
-    _retained: &Value,
-    _compiler: &CompilerSource,
+    manifest: &Value,
+    retained: &Value,
+    compiler: &CompilerSource,
 ) -> Result<Qualification, Refusal> {
-    if actual.schema_compiler_root.is_absolute() {
-        Ok(Qualification::Unqualified)
-    } else {
-        Err(Refusal::Identity)
+    validate_engine(&actual.engine, &actual.engine_features)
+        .map_err(|_reason| Refusal::Identity)?;
+    let engine = serde_json::to_value(&actual.engine).map_err(|_error| Refusal::Identity)?;
+    let features =
+        serde_json::to_value(&actual.engine_features).map_err(|_error| Refusal::Identity)?;
+    let syntax = actual.syntax_root.to_str().ok_or(Refusal::Identity)?;
+    let executable = manifest
+        .pointer("/build_environment/RUSTC")
+        .and_then(Value::as_str)
+        .ok_or(Refusal::Identity)?;
+    let verbose = manifest
+        .pointer("/build/compiler_verbose")
+        .and_then(Value::as_str)
+        .ok_or(Refusal::Identity)?;
+    let release = actual
+        .rustc_verbose
+        .lines()
+        .find_map(|line| line.strip_prefix("release: "))
+        .filter(|value| !value.is_empty())
+        .ok_or(Refusal::Identity)?;
+    let root = actual
+        .schema_compiler_root
+        .to_str()
+        .ok_or(Refusal::Identity)?;
+    let compiler_identity = json!({
+        "canonical_root":root,
+        "archive_sha256":actual.schema_compiler_archive,
+        "patches":actual.schema_compiler_patches,
+        "verified_by":"schema_vendor::verify",
+        "verifier_source":"crates/auctioneer-bidder/tests/schema_vendor/mod.rs"
+    });
+    if !actual.schema_compiler_root.is_absolute()
+        || actual.schema_compiler_root != compiler.canonical_root()
+        || actual.schema_compiler_archive != compiler.archive_sha256()
+        || &actual.schema_compiler_patches != compiler.patches()
+        || retained.get("schema_compiler") != Some(&compiler_identity)
+        || retained.get("regex_source") != Some(&engine)
+        || retained.get("regex_features") != Some(&features)
+        || retained.get("syntax_source").and_then(Value::as_str) != Some(syntax)
+        || retained.get("rust_release").and_then(Value::as_str) != Some(release)
+        || actual.rustc_executable.as_path() != Path::new(executable)
+        || actual.rustc_verbose != verbose
+        || actual.compiler_options != CANDIDATE_OPTIONS
+        || manifest.get("options").and_then(Value::as_str) != Some(actual.compiler_options.as_str())
+    {
+        return Err(Refusal::Identity);
     }
+    Ok(Qualification::Unqualified)
 }
 
 // Registry extraction owns lock/metadata/edge correspondence. These reviewed
