@@ -9,7 +9,8 @@
 
 mod source;
 pub(super) use source::{
-    FieldInitializer, OwnerSchedule, factory_initializers_data, owner_schedule_data,
+    FieldInitializer, GeneratedFieldLifecycle, OwnerSchedule, PrefixCleanup,
+    factory_initializers_data, owner_schedule_data,
 };
 
 use std::iter::once;

@@ -6,6 +6,7 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
+use super::operations::model::Site;
 use super::{handoff, operations, public_names, stack, storage, type_support, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
@@ -112,8 +113,75 @@ struct GeneratedStorageSchedule {
     owner: String,
     marker: String,
     schedule: storage::OwnerSchedule,
+    lifecycle: GeneratedFieldLifecycleData,
     stack: Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
     dispatch: Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DropDutyData {
+    field: String,
+    program: String,
+    site: Site,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CleanupData {
+    none_at: Site,
+    unwind_region: Site,
+    none_drops: Vec<DropDutyData>,
+    unwind_drops: Vec<DropDutyData>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct GeneratedFieldLifecycleData {
+    transfers: [Site; 3],
+    pending_option_map: Site,
+    validation_borrow: Site,
+    initial_readiness: CleanupData,
+    initializers: Vec<CleanupData>,
+    wrapper_drop: Vec<DropDutyData>,
+}
+
+impl GeneratedFieldLifecycleData {
+    fn from_source(source: &storage::GeneratedFieldLifecycle<'_>) -> Self {
+        Self {
+            transfers: source.transfer_sites().map(Clone::clone),
+            pending_option_map: source.pending_option_map_boundary().clone(),
+            validation_borrow: source.validation_borrow().clone(),
+            initial_readiness: CleanupData::from_source(source.initial_readiness()),
+            initializers: source
+                .field_initializers()
+                .map(CleanupData::from_source)
+                .collect(),
+            wrapper_drop: own_drop_duties(source.on_wrapper_drop().duties()),
+        }
+    }
+}
+
+impl CleanupData {
+    fn from_source(source: storage::PrefixCleanup<'_>) -> Self {
+        let (none_at, none_duties) = source.on_none();
+        let (unwind_region, unwind_duties) = source.on_unwind_in_region();
+        Self {
+            none_at: none_at.clone(),
+            unwind_region: unwind_region.clone(),
+            none_drops: own_drop_duties(none_duties.duties()),
+            unwind_drops: own_drop_duties(unwind_duties.duties()),
+        }
+    }
+}
+
+fn own_drop_duties<'a>(
+    duties: impl ExactSizeIterator<Item = (&'a str, &'a str, &'a Site)>,
+) -> Vec<DropDutyData> {
+    duties
+        .map(|(field, program, site)| DropDutyData {
+            field: field.to_owned(),
+            program: program.to_owned(),
+            site: site.clone(),
+        })
+        .collect()
 }
 
 // Retained partial source results, not common-source proof authority.
@@ -372,13 +440,13 @@ fn derive_current_derivations(
     for (owner, marker, body) in classified {
         let schedule = storage::owner_schedule_data(body.recipe(), view.graph(), owner, marker)
             .map_err(|_error| Refusal::StorageLifecycle)?;
-        schedule
+        let lifecycle = schedule
             .generated_field_lifecycle(body.recipe())
-            .map(|_lifecycle| ())
             .map_err(|_error| Refusal::StorageLifecycle)?;
         generated_storage.push(GeneratedStorageSchedule {
             owner: owner.clone(),
             marker: marker.clone(),
+            lifecycle: GeneratedFieldLifecycleData::from_source(&lifecycle),
             stack: stack::generated_stack_data(body.recipe(), &schedule),
             dispatch: stack::generated_dispatch_stack_data(
                 body.recipe(),
@@ -975,8 +1043,8 @@ fn qualification_refusal(_report: &CurrentReport) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        Bodies, Config, ContextDuty, ContextRole, CoverageData, CurrentReport, Duty, Refusal,
-        RegistryProjection, ReportInspection, ResolvedRegexDependencies,
+        Bodies, Config, ContextDuty, ContextRole, CoverageData, CurrentReport, DropDutyData, Duty,
+        Refusal, RegistryProjection, ReportInspection, ResolvedRegexDependencies,
         check_configuration_binding, check_current_output, check_current_report,
         check_dependency_context, check_program_context, describe_validation,
         inspect_current_report, qualification_refusal,
@@ -2662,6 +2730,59 @@ mod tests {
             })
             .collect::<BTreeSet<_>>();
         assert_eq!(actual_owners, expected_owners);
+
+        for row in schedules {
+            let initializers = row.schedule.initializers().collect::<Vec<_>>();
+            let expected_drops = initializers
+                .iter()
+                .map(|(field, program, site, _)| DropDutyData {
+                    field: (*field).to_owned(),
+                    program: (*program).to_owned(),
+                    site: (*site).clone(),
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(row.lifecycle.wrapper_drop, expected_drops);
+
+            let failures = row.schedule.failed_initializers().collect::<Vec<_>>();
+            assert_eq!(row.lifecycle.initializers.len(), initializers.len());
+            assert_eq!(failures.len(), initializers.len());
+            for (index, ((_field, _program, site, _), (region, none_at, _))) in
+                initializers.iter().zip(failures).enumerate()
+            {
+                let cleanup = &row.lifecycle.initializers[index];
+                assert_eq!(&cleanup.none_at, none_at);
+                assert_eq!(&cleanup.unwind_region, *site);
+                let expected_prefix = expected_drops[..index].to_vec();
+                assert_eq!(cleanup.none_drops, expected_prefix);
+                assert_eq!(cleanup.unwind_drops, expected_prefix);
+                assert_eq!(region, *site, "failure and initializer unwind region");
+            }
+
+            let readiness = &row.lifecycle.initial_readiness;
+            assert!(readiness.none_drops.is_empty());
+            assert!(readiness.unwind_drops.is_empty());
+            assert!(
+                row.lifecycle
+                    .transfers
+                    .iter()
+                    .enumerate()
+                    .all(|(index, site)| row.lifecycle.transfers[..index]
+                        .iter()
+                        .all(|prior| prior != site))
+            );
+            assert!(
+                row.lifecycle
+                    .transfers
+                    .iter()
+                    .all(|site| site != &row.lifecycle.pending_option_map)
+            );
+            assert!(
+                row.lifecycle
+                    .transfers
+                    .iter()
+                    .all(|site| site != &row.lifecycle.validation_borrow)
+            );
+        }
     }
 
     fn assert_generated_stack_sources(report: &CurrentReport, bodies: &Bodies<'_>) {
