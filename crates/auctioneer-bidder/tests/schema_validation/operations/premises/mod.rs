@@ -326,8 +326,8 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
                 .collect(),
             caps,
             scalar_profile: context.scalar.current_profile(),
-            // Existing source projection only; association enforcement stays
-            // unchanged until the new below-projection controls obtain RED.
+            // Keep the original records; field-level association is checked
+            // against the same source owner before this observation escapes.
             scalar_sites: scalar_source_dispositions(context.scalar_calls)
                 .map_err(|_error| Refusal::ScalarProfile)?,
             target_requirements: [
@@ -401,11 +401,14 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
 
     fn check_scalar(&self) -> Result<(), Refusal> {
         let profile = self.scalar_profile;
+        let source_sites = scalar_source_dispositions(self.context.scalar_calls)
+            .map_err(|_error| Refusal::ScalarProfile)?;
         if profile != self.context.scalar.current_profile()
             || profile.writes_per_nonempty_request_upper != 1
             || profile.writes_per_empty_request_upper != 0
             || profile.interrupted_retries_upper != 0
             || profile.required_sources != [true, true, true]
+            || self.scalar_sites != source_sites
         {
             return Err(Refusal::ScalarProfile);
         }
