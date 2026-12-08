@@ -2010,6 +2010,13 @@ mod tests {
         expected: Vec<(String, bool)>,
     }
 
+    fn assert_retained_work_bounds(work_bounds: &WorkBoundRetention) {
+        assert_eq!(
+            work_bounds.actual, work_bounds.expected,
+            "canonical inspection must retain every original coupled bound, not just its summary"
+        );
+    }
+
     fn retained_work_bounds(
         histories: &SourceHistories,
         bodies: &Bodies<'_>,
@@ -2092,6 +2099,7 @@ mod tests {
 
     fn assert_current_scalar_sites(
         sites: &Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
+        scalar_counter_prefix_upper: Option<u64>,
     ) {
         use crate::schema_validation::operations::source_syntax::OriginalCall;
         use work::ScalarSourceDisposition::{NullBoolNumber, PrecheckedStringOrKey};
@@ -2118,6 +2126,11 @@ mod tests {
             ]),
             "actual scalar applicability must survive both source/capture closing checks",
         );
+        assert_eq!(
+            scalar_counter_prefix_upper,
+            Some(458_741),
+            "actual observation must retain the conditional per-serialization Counter prefix byte ceiling independently of attempts",
+        );
     }
 
     #[test]
@@ -2126,7 +2139,7 @@ mod tests {
             report,
             diagnostics,
             scalar,
-            scalar_sites,
+            (scalar_sites, scalar_counter_prefix_upper),
             input_stack_result,
             work_bounds,
             identity_support,
@@ -2168,7 +2181,10 @@ mod tests {
                 report,
                 diagnostics,
                 inspection.scalar,
-                inspection.scalar_sites,
+                (
+                    inspection.scalar_sites,
+                    inspection.numeric.scalar_counter_prefix_upper(),
+                ),
                 inspection.input_stack,
                 work_bounds,
                 identity_support,
@@ -2181,10 +2197,7 @@ mod tests {
         // The inventory is not delivery or a substitute for any derivation.
         type_support::assert_current(&own_types);
         assert_current_input_stack(input_stack_result);
-        assert_eq!(
-            work_bounds.actual, work_bounds.expected,
-            "canonical inspection must retain every original coupled bound, not just its summary"
-        );
+        assert_retained_work_bounds(&work_bounds);
         assert_identity_support(&identity_support);
         assert_eq!(
             scalar.map(|profile| (
@@ -2197,7 +2210,7 @@ mod tests {
             "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
         );
         assert_numeric_control_groups(numeric_controls, observation_controls);
-        assert_current_scalar_sites(&scalar_sites);
+        assert_current_scalar_sites(&scalar_sites, scalar_counter_prefix_upper);
         assert_eq!(
             report["status"], "CommonSourceComplete",
             "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"

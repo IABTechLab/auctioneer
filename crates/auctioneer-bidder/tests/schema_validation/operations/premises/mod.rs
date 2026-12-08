@@ -255,6 +255,7 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
     constants: RequiredConstants,
     caps: Caps,
     scalar_profile: CurrentScalarProfile,
+    scalar_counter_prefix_upper: Option<u64>,
     scalar_sites: Vec<ScalarSourceDisposition>,
     target_requirements: [TargetRequirement; 5],
     binding: Value,
@@ -262,6 +263,13 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
 }
 
 impl CurrentPremiseObservation {
+    /// Conditional per-serialization Counter prefix byte ceiling for usize32/64
+    /// under the selected S1/S2 source protocol, independent of attempts.
+    /// Not a target fact, serializer infallibility or writer-only error claim.
+    pub(in crate::schema_validation) fn scalar_counter_prefix_upper(&self) -> Option<u64> {
+        self.scalar_counter_prefix_upper
+    }
+
     pub(in crate::schema_validation) fn scalar_sites(&self) -> &[ScalarSourceDisposition] {
         &self.scalar_sites
     }
@@ -300,6 +308,7 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             constants: self.constants,
             caps: self.caps,
             scalar_profile: self.scalar_profile,
+            scalar_counter_prefix_upper: None,
             scalar_sites: self.scalar_sites,
             target_requirements: self.target_requirements,
             binding: self.context.view.binding().clone(),
