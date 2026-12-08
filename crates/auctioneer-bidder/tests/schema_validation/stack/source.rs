@@ -351,39 +351,16 @@ fn dispatch_calls(
     declarations: &[(String, String)],
     owner: &str,
 ) -> Result<[OriginalCall; 2], DispatchRefusal> {
-    let generated_arms = declarations
-        .iter()
-        .map(|(row_owner, row_marker)| {
-            let owner_literal = syn::LitStr::new(row_owner, proc_macro2::Span::call_site());
-            let marker_ident = syn::parse_str::<syn::Ident>(row_marker)
-                .map_err(|_error| DispatchRefusal::Owner)?;
-            Ok(syn::parse_quote! {
-                #owner_literal => {
-                    let mut cache = #marker_ident::new_search_cache()?;
-                    Some(#marker_ident::is_valid(value, &mut cache))
-                }
-            })
-        })
-        .collect::<Result<Vec<syn::Arm>, DispatchRefusal>>()?;
-    let expected: syn::ItemFn = syn::parse_quote! {
-        #[cfg(not(target_arch = "wasm32"))]
-        pub(super) fn validate_native(
-            owner: &str,
-            value: &serde_json::Value,
-        ) -> Option<bool> {
-            match owner {
-                #(#generated_arms,)*
-                _ => None,
-            }
-        }
-    };
-    if operations::source_syntax::tokens(function) != operations::source_syntax::tokens(&expected) {
+    if !dispatch_header_matches(function) {
         return Err(DispatchRefusal::CallShape);
     }
     let [syn::Stmt::Expr(syn::Expr::Match(dispatch), None)] = function.block.stmts.as_slice()
     else {
         return Err(DispatchRefusal::CallShape);
     };
+    if !dispatch.attrs.is_empty() || operations::source_syntax::tokens(&dispatch.expr) != "owner" {
+        return Err(DispatchRefusal::CallShape);
+    }
     let Some((fallback, actual_arms)) = dispatch.arms.split_last() else {
         return Err(DispatchRefusal::CallShape);
     };
@@ -397,7 +374,8 @@ fn dispatch_calls(
     let mut offset = 0_usize;
     let mut selected = None;
     let mut flattened = Vec::new();
-    for ((row_owner, _marker), arm) in declarations.iter().zip(actual_arms) {
+    for ((row_owner, row_marker), arm) in declarations.iter().zip(actual_arms) {
+        check_dispatch_arm(arm, row_owner, row_marker)?;
         let syn::Expr::Block(block) = arm.body.as_ref() else {
             return Err(DispatchRefusal::CallShape);
         };
@@ -427,6 +405,39 @@ fn dispatch_calls(
         return Err(DispatchRefusal::CallShape);
     }
     selected.ok_or(DispatchRefusal::Owner)
+}
+
+fn dispatch_header_matches(function: &syn::ItemFn) -> bool {
+    let [attribute] = function.attrs.as_slice() else {
+        return false;
+    };
+    let expected_attribute: syn::Attribute = syn::parse_quote!(#[cfg(not(target_arch = "wasm32"))]);
+    let expected_visibility: syn::Visibility = syn::parse_quote!(pub(super));
+    let expected_signature: syn::Signature = syn::parse_quote! {
+        fn validate_native(owner: &str, value: &serde_json::Value) -> Option<bool>
+    };
+    operations::source_syntax::tokens(attribute)
+        == operations::source_syntax::tokens(&expected_attribute)
+        && operations::source_syntax::tokens(&function.vis)
+            == operations::source_syntax::tokens(&expected_visibility)
+        && operations::source_syntax::tokens(&function.sig)
+            == operations::source_syntax::tokens(&expected_signature)
+}
+
+fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), DispatchRefusal> {
+    let owner_literal = syn::LitStr::new(owner, proc_macro2::Span::call_site());
+    let marker_ident =
+        syn::parse_str::<syn::Ident>(marker).map_err(|_error| DispatchRefusal::Owner)?;
+    let expected: syn::Arm = syn::parse_quote! {
+        #owner_literal => {
+            let mut cache = #marker_ident::new_search_cache()?;
+            Some(#marker_ident::is_valid(value, &mut cache))
+        }
+    };
+    if operations::source_syntax::tokens(arm) != operations::source_syntax::tokens(&expected) {
+        return Err(DispatchRefusal::CallShape);
+    }
+    Ok(())
 }
 
 fn check_dispatch_roots(
@@ -4256,6 +4267,8 @@ mod tests {
         MissingDispatcher,
         DuplicateDispatcher,
         EmptyDispatcher,
+        WrongArmOwner,
+        MissingCacheTry,
         MissingOwner,
         MissingFactory,
         MissingValidation,
@@ -4393,6 +4406,57 @@ mod tests {
                     }
                 }
             }
+            DispatchEdit::WrongArmOwner => {
+                for item in auxiliary {
+                    let syn::Item::Fn(function) = item else {
+                        continue;
+                    };
+                    if function.sig.ident != "validate_native" {
+                        continue;
+                    }
+                    let Some(syn::Stmt::Expr(syn::Expr::Match(dispatch), None)) =
+                        function.block.stmts.first_mut()
+                    else {
+                        continue;
+                    };
+                    let Some(arm) = dispatch.arms.first_mut() else {
+                        continue;
+                    };
+                    arm.pat = syn::parse_quote!("fake_unrecognized_owner");
+                    break;
+                }
+            }
+            DispatchEdit::MissingCacheTry => {
+                for item in auxiliary {
+                    let syn::Item::Fn(function) = item else {
+                        continue;
+                    };
+                    if function.sig.ident != "validate_native" {
+                        continue;
+                    }
+                    let Some(syn::Stmt::Expr(syn::Expr::Match(dispatch), None)) =
+                        function.block.stmts.first_mut()
+                    else {
+                        continue;
+                    };
+                    let Some(syn::Expr::Block(block)) =
+                        dispatch.arms.first_mut().map(|arm| arm.body.as_mut())
+                    else {
+                        continue;
+                    };
+                    let Some(syn::Stmt::Local(local)) = block.block.stmts.first_mut() else {
+                        continue;
+                    };
+                    let Some(initializer) = local.init.as_mut() else {
+                        continue;
+                    };
+                    let syn::Expr::Try(attempt) = initializer.expr.as_ref() else {
+                        continue;
+                    };
+                    initializer.expr = attempt.expr.clone();
+                    break;
+                }
+            }
             DispatchEdit::MissingOwner => graph["declarations"].as_array_mut().unwrap()
                 .retain(|row| row["owner"] != analysis.owner),
             DispatchEdit::MissingFactory => { recipe.functions.remove(&roots.0).unwrap(); }
@@ -4454,6 +4518,8 @@ mod tests {
                     DispatchRefusal::DuplicateDispatcher,
                 ),
                 (DispatchEdit::EmptyDispatcher, DispatchRefusal::CallShape),
+                (DispatchEdit::WrongArmOwner, DispatchRefusal::CallShape),
+                (DispatchEdit::MissingCacheTry, DispatchRefusal::CallShape),
                 (DispatchEdit::MissingOwner, DispatchRefusal::Owner),
                 (DispatchEdit::MissingFactory, DispatchRefusal::Root),
                 (DispatchEdit::MissingValidation, DispatchRefusal::Root),
@@ -4495,7 +4561,7 @@ mod tests {
         assert_eq!(
             controls.len(),
             owners
-                .checked_mul(22)
+                .checked_mul(28)
                 .expect("fixture owner count fits its named controls"),
             "all owner/branch controls must execute"
         );
