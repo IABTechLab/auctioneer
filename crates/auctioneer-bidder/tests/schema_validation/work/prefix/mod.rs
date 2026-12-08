@@ -17,7 +17,9 @@ pub(in crate::schema_validation) use scalar::Refusal as ScalarRefusal;
 pub(super) use scalar::ScalarData;
 #[cfg(test)]
 pub(super) use scalar::fixture as scalar_fixture;
-pub(in crate::schema_validation) use scalar::{ScalarContract, derive_current_sources};
+pub(in crate::schema_validation) use scalar::{
+    ScalarContract, derive_current_sources, scalar_source_dispositions,
+};
 
 use super::{AttemptContext, PrefixCounts, Refusal};
 

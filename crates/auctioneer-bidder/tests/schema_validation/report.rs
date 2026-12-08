@@ -488,9 +488,7 @@ fn inspect_current_sources(
     let scalar_sites = scalar
         .as_ref()
         .map_err(|_error| work::ScalarRefusal::MissingSourceProof)
-        .and_then(|profile| {
-            work::ScalarContract::source_dispositions(profile, &inspection.calls.coordinator)
-        });
+        .and_then(|_profile| work::scalar_source_dispositions(&inspection.calls.coordinator));
     let input_stack = work::matched_context_definitions(inputs, seed, view)
         .map(|definitions| stack::input_stack_data(&definitions));
     let numeric = operations::premises::CurrentPremiseData::from_current(

@@ -58,16 +58,6 @@ pub(in crate::schema_validation) struct ScalarContract {
 }
 
 impl ScalarContract {
-    // Tests-first seam: the caller supplies the existing context matcher's
-    // original calls beside its checked scalar contract. Do not map sites
-    // before hosted assertion RED; this cannot discharge any unresolved duty.
-    pub(in crate::schema_validation) fn source_dispositions(
-        _profile: &Self,
-        _calls: &BTreeMap<String, Vec<OriginalCall>>,
-    ) -> Result<Vec<work::ScalarSourceDisposition>, Refusal> {
-        Err(Refusal::MissingSourceProof)
-    }
-
     pub(in crate::schema_validation) fn current_profile(&self) -> premises::CurrentScalarProfile {
         premises::CurrentScalarProfile {
             raw_utf8_with_quotes_upper: self.raw_utf8_with_quotes_upper,
@@ -108,6 +98,41 @@ pub(in crate::schema_validation) enum Refusal {
     SourceChanged(SourceUnit),
     SourceShape(SourceUnit),
     Overflow,
+}
+
+// Observe original call records only after the existing scalar/context source
+// checks. These labels and complete records remain DATA, not a dependency
+// effect, binding or source-completion capability. Keep fields untouched.
+pub(in crate::schema_validation) fn scalar_source_dispositions(
+    calls: &BTreeMap<String, Vec<OriginalCall>>,
+) -> Result<Vec<work::ScalarSourceDisposition>, Refusal> {
+    let mut string = None;
+    let mut scalar = None;
+    for (owner, function_calls) in calls {
+        for call in function_calls {
+            if call.callee != "serialized_json_bytes" {
+                continue;
+            }
+            if call.function != *owner {
+                return Err(Refusal::SourceShape(SourceUnit::Input));
+            }
+            let slot = match owner.as_str() {
+                "Input::InputMeasurement::charge_string" => &mut string,
+                "Input::InputMeasurement::visit" => &mut scalar,
+                _ => return Err(Refusal::SourceShape(SourceUnit::Input)),
+            };
+            if slot.replace(call.clone()).is_some() {
+                return Err(Refusal::SourceShape(SourceUnit::Input));
+            }
+        }
+    }
+    let (Some(text), Some(value)) = (string, scalar) else {
+        return Err(Refusal::MissingSourceProof);
+    };
+    Ok(vec![
+        work::ScalarSourceDisposition::PrecheckedStringOrKey(text),
+        work::ScalarSourceDisposition::NullBoolNumber(value),
+    ])
 }
 
 // Conditional protocol DATA from an enclosing source window, never a complete
@@ -315,7 +340,7 @@ mod tests {
     use super::fixture::{SOURCES, changed, digest, fixture, implementation_body, row, syntax};
     use super::{
         Refusal, ScalarContract, ScalarData, SchemaInputLimits, SourceUnit, derive_current_sources,
-        derive_scalar_sources,
+        derive_scalar_sources, scalar_source_dispositions,
     };
     use crate::schema_validation::operations::premises::tests::{
         engine_features_fixture, engine_fixture, registry_fixture,
@@ -740,7 +765,7 @@ mod tests {
         sources: &ContextSources<'_>,
         attempts: u64,
     ) -> Result<Vec<ScalarSourceDisposition>, Refusal> {
-        let profile = derive_current_sources(
+        derive_current_sources(
             sources,
             &registry_fixture(),
             &engine_fixture(),
@@ -749,7 +774,7 @@ mod tests {
         )?;
         let matched = work::context::checked_definitions(sources)
             .map_err(|error| super::source_error(&error))?;
-        ScalarContract::source_dispositions(&profile, &matched.calls)
+        scalar_source_dispositions(&matched.calls)
     }
 
     fn assert_current_source_dispositions() {

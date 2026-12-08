@@ -50,7 +50,7 @@ pub(super) use histories::{
     Refusal as HistoryRefusal, SourceCallCensus, SourceHistories, inspect_source_histories,
     source_search_histories,
 };
-pub(super) use prefix::{ScalarContract, ScalarRefusal};
+pub(super) use prefix::{ScalarContract, ScalarRefusal, scalar_source_dispositions};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;
