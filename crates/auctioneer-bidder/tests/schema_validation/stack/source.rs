@@ -370,7 +370,7 @@ fn dispatch_calls(
     let Some((fallback, actual_arms)) = dispatch.arms.split_last() else {
         return Err(DispatchRefusal::ArmSet);
     };
-    let expected_fallback: syn::Arm = syn::parse_quote!(_ => None);
+    let expected_fallback: syn::Arm = syn::parse_quote!(_ => None,);
     if actual_arms.len() != declarations.len()
         || operations::source_syntax::tokens(fallback)
             != operations::source_syntax::tokens(&expected_fallback)
@@ -438,7 +438,7 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
         #owner_literal => {
             let mut cache = #marker_ident::new_search_cache()?;
             Some(#marker_ident::is_valid(value, &mut cache))
-        }
+        },
     };
     if operations::source_syntax::tokens(arm) != operations::source_syntax::tokens(&expected) {
         return Err(DispatchRefusal::ArmShape);
