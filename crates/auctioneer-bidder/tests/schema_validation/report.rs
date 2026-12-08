@@ -155,6 +155,7 @@ struct ReportInspection {
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
+    scalar_sites: Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
     histories: work::SourceHistories,
 }
@@ -444,6 +445,7 @@ struct CurrentSourceInspection {
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
+    scalar_sites: Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
     histories: work::SourceHistories,
     build: operations::premises::CurrentBuildData,
@@ -483,6 +485,12 @@ fn inspect_current_sources(
     let caller = work::inspect_caller_sources(inputs, seed, view, 0);
     let scalar =
         work::derive_current_scalar_sources(inputs, manifest, view, registry, dependencies, 0);
+    let scalar_sites = scalar
+        .as_ref()
+        .map_err(|_error| work::ScalarRefusal::MissingSourceProof)
+        .and_then(|profile| {
+            work::ScalarContract::source_dispositions(profile, &inspection.calls.coordinator)
+        });
     let input_stack = work::matched_context_definitions(inputs, seed, view)
         .map(|definitions| stack::input_stack_data(&definitions));
     let numeric = operations::premises::CurrentPremiseData::from_current(
@@ -506,6 +514,7 @@ fn inspect_current_sources(
         calls: inspection.calls,
         caller,
         scalar,
+        scalar_sites,
         input_stack,
         histories: programs.histories,
         build,
@@ -561,6 +570,7 @@ fn inspect_current_report(
                 calls: source.calls,
                 caller: source.caller,
                 scalar: source.scalar,
+                scalar_sites: source.scalar_sites,
                 input_stack: source.input_stack,
                 histories: source.histories,
             })
@@ -952,7 +962,7 @@ mod tests {
     };
     use crate::schema_validation::operations::premises::{CurrentBuildData, CurrentContext};
     use crate::schema_validation::{
-        handoff, operations, public_names as dispositions, type_support,
+        handoff, operations, public_names as dispositions, stack, type_support,
         work::{self, CallerInspection, SourceHistories},
     };
     use proc_macro2::{TokenStream, TokenTree};
@@ -2031,12 +2041,43 @@ mod tests {
         )
     }
 
+    fn assert_current_scalar_sites(
+        sites: &Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
+    ) {
+        use crate::schema_validation::operations::source_syntax::OriginalCall;
+        use work::ScalarSourceDisposition::{NullBoolNumber, PrecheckedStringOrKey};
+
+        assert_eq!(
+            sites,
+            &Ok(vec![
+                PrecheckedStringOrKey(OriginalCall {
+                    function: "Input::InputMeasurement::charge_string".to_owned(),
+                    ordinal: 3,
+                    expression: "serialized_json_bytes (text)".to_owned(),
+                    callee: "serialized_json_bytes".to_owned(),
+                    receiver: None,
+                    arguments: vec!["text".to_owned()],
+                }),
+                NullBoolNumber(OriginalCall {
+                    function: "Input::InputMeasurement::visit".to_owned(),
+                    ordinal: 14,
+                    expression: "serialized_json_bytes (value)".to_owned(),
+                    callee: "serialized_json_bytes".to_owned(),
+                    receiver: None,
+                    arguments: vec!["value".to_owned()],
+                }),
+            ]),
+            "actual scalar applicability must survive both source/capture closing checks",
+        );
+    }
+
     #[test]
     fn current_source_covers_every_discovered_owner() {
         let (
             report,
             diagnostics,
             scalar,
+            scalar_sites,
             input_stack_result,
             work_bounds,
             identity_support,
@@ -2074,6 +2115,7 @@ mod tests {
                 report,
                 diagnostics,
                 inspection.scalar,
+                inspection.scalar_sites,
                 inspection.input_stack,
                 work_bounds,
                 identity_support,
@@ -2085,13 +2127,7 @@ mod tests {
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
         type_support::assert_current(&own_types);
-        let input_stack = input_stack_result.unwrap();
-        assert_eq!(
-            input_stack.own_frame_count(),
-            Some(10),
-            "the canonical inspection must retain its same-window input-stack derivation: {input_stack:?}"
-        );
-        assert_eq!(input_stack.target_frames_unavailable(), Some(true));
+        assert_current_input_stack(input_stack_result);
         assert_eq!(
             work_bounds.actual, work_bounds.expected,
             "canonical inspection must retain every original coupled bound, not just its summary"
@@ -2109,6 +2145,7 @@ mod tests {
         );
         assert_current_numeric_controls(numeric_controls);
         assert_normal_numeric_controls(observation_controls);
+        assert_current_scalar_sites(&scalar_sites);
         assert_eq!(
             report["status"], "CommonSourceComplete",
             "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"
@@ -2135,6 +2172,18 @@ mod tests {
         ] {
             assert_eq!(report[flag], false, "common proof cannot grant {flag}");
         }
+    }
+
+    fn assert_current_input_stack(
+        input_stack_result: Result<stack::InputStackData, work::CallerRefusal>,
+    ) {
+        let input_stack = input_stack_result.unwrap();
+        assert_eq!(
+            input_stack.own_frame_count(),
+            Some(10),
+            "the canonical inspection must retain its same-window input-stack derivation: {input_stack:?}"
+        );
+        assert_eq!(input_stack.target_frames_unavailable(), Some(true));
     }
 
     fn assert_fieldset(current: &Value) {

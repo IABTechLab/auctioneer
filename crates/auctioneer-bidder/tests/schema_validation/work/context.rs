@@ -358,7 +358,7 @@ fn require_recipe(
 // Narrow test-only access to the existing profiles. The body is borrowed from
 // the original selected item; narrowed clones are used only for comparison.
 #[cfg(test)]
-pub(in crate::schema_validation) struct InputStackFunction<'a> {
+pub(in crate::schema_validation) struct StackFunction<'a> {
     body: &'a syn::Block,
     profile_body: syn::Block,
     actual: syn::Item,
@@ -366,7 +366,7 @@ pub(in crate::schema_validation) struct InputStackFunction<'a> {
 }
 
 #[cfg(test)]
-impl<'a> InputStackFunction<'a> {
+impl<'a> StackFunction<'a> {
     pub fn body(&self) -> &'a syn::Block {
         self.body
     }
@@ -381,19 +381,19 @@ impl<'a> InputStackFunction<'a> {
 }
 
 #[cfg(test)]
-pub(in crate::schema_validation) enum InputSelectionRefusal {
+pub(in crate::schema_validation) enum StackSelectionRefusal {
     Missing,
     Duplicate,
 }
 
 #[cfg(test)]
-fn input_profile(role: SourceRole) -> Option<syn::File> {
+fn stack_profile(role: SourceRole) -> Option<syn::File> {
     match role {
+        SourceRole::Native => Some(native_recipe()),
+        SourceRole::Budget => Some(budget_recipe()),
         SourceRole::Input => Some(input_recipe()),
         SourceRole::JsonSize => Some(json_size_recipe()),
-        SourceRole::Native
-        | SourceRole::Budget
-        | SourceRole::JsonField
+        SourceRole::JsonField
         | SourceRole::ExchangeSchema
         | SourceRole::ExchangeRun
         | SourceRole::ExchangeSplit
@@ -404,7 +404,7 @@ fn input_profile(role: SourceRole) -> Option<syn::File> {
 }
 
 #[cfg(test)]
-fn input_function_members<'a>(
+fn stack_function_members<'a>(
     item: &'a syn::Item,
     owner: Option<&str>,
     name: &str,
@@ -437,28 +437,28 @@ fn input_function_members<'a>(
 }
 
 #[cfg(test)]
-pub(in crate::schema_validation) fn input_stack_function<'a>(
+pub(in crate::schema_validation) fn stack_function<'a>(
     definitions: &'a [(SourceRole, syn::Item)],
     role: SourceRole,
     owner: Option<&str>,
     name: &str,
-) -> Result<InputStackFunction<'a>, InputSelectionRefusal> {
+) -> Result<StackFunction<'a>, StackSelectionRefusal> {
     let mut candidates = definitions
         .iter()
         .filter(|(actual_role, _)| *actual_role == role)
-        .flat_map(|(_, item)| input_function_members(item, owner, name));
-    let (body, actual) = candidates.next().ok_or(InputSelectionRefusal::Missing)?;
+        .flat_map(|(_, item)| stack_function_members(item, owner, name));
+    let (body, actual) = candidates.next().ok_or(StackSelectionRefusal::Missing)?;
     if candidates.next().is_some() {
-        return Err(InputSelectionRefusal::Duplicate);
+        return Err(StackSelectionRefusal::Duplicate);
     }
-    let profile = input_profile(role).ok_or(InputSelectionRefusal::Missing)?;
+    let profile = stack_profile(role).ok_or(StackSelectionRefusal::Missing)?;
     let (profile_body, supported) = profile
         .items
         .iter()
-        .flat_map(|item| input_function_members(item, owner, name))
+        .flat_map(|item| stack_function_members(item, owner, name))
         .next()
-        .ok_or(InputSelectionRefusal::Missing)?;
-    Ok(InputStackFunction {
+        .ok_or(StackSelectionRefusal::Missing)?;
+    Ok(StackFunction {
         body,
         profile_body: profile_body.clone(),
         actual,
@@ -467,11 +467,11 @@ pub(in crate::schema_validation) fn input_stack_function<'a>(
 }
 
 #[cfg(test)]
-pub(in crate::schema_validation) fn input_stack_profile_matches(
+pub(in crate::schema_validation) fn stack_profile_matches(
     definitions: &[(SourceRole, syn::Item)],
     role: SourceRole,
 ) -> bool {
-    let Some(profile) = input_profile(role) else {
+    let Some(profile) = stack_profile(role) else {
         return false;
     };
     let mut actual = profile.clone();

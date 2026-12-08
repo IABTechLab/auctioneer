@@ -45,9 +45,7 @@ pub(super) use caller::{
     join_consumed_sources as join_caller_sources,
 };
 #[cfg(test)]
-pub(super) use context::{
-    InputSelectionRefusal, input_stack_function, input_stack_profile_matches,
-};
+pub(super) use context::{StackSelectionRefusal, stack_function, stack_profile_matches};
 pub(super) use histories::{
     Refusal as HistoryRefusal, SourceCallCensus, SourceHistories, inspect_source_histories,
     source_search_histories,
@@ -56,6 +54,14 @@ pub(super) use prefix::{ScalarContract, ScalarRefusal};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;
+
+// Conditional applicability DATA at original serialization calls, not prices,
+// dependency bindings, successful whole-input admission or source completion.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum ScalarSourceDisposition {
+    PrecheckedStringOrKey(operations::source_syntax::OriginalCall),
+    NullBoolNumber(operations::source_syntax::OriginalCall),
+}
 
 // One owning path declaration supplies both frozen DATA and the window roster.
 macro_rules! context_source_data {

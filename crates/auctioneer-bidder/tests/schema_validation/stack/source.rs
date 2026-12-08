@@ -931,7 +931,7 @@ mod input_derivation {
     };
     use crate::schema_validation::{
         operations::source_syntax::tokens,
-        work::{InputSelectionRefusal, input_stack_function, input_stack_profile_matches},
+        work::{StackSelectionRefusal, stack_function, stack_profile_matches},
     };
     use std::ptr;
     use syn::{Block, Expr, Stmt};
@@ -1183,16 +1183,12 @@ mod input_derivation {
         for function in FUNCTIONS {
             let (role, owner, name) = identity(*function);
             let source =
-                input_stack_function(definitions, role, owner, name).map_err(
-                    |error| match error {
-                        InputSelectionRefusal::Missing => {
-                            InputStackRefusal::MissingFunction(*function)
-                        }
-                        InputSelectionRefusal::Duplicate => {
-                            InputStackRefusal::DuplicateFunction(*function)
-                        }
-                    },
-                )?;
+                stack_function(definitions, role, owner, name).map_err(|error| match error {
+                    StackSelectionRefusal::Missing => InputStackRefusal::MissingFunction(*function),
+                    StackSelectionRefusal::Duplicate => {
+                        InputStackRefusal::DuplicateFunction(*function)
+                    }
+                })?;
             functions.push((*function, source));
         }
         let mut nodes = Vec::new();
@@ -1226,7 +1222,7 @@ mod input_derivation {
             (SourceRole::Input, InputFunction::Measure),
             (SourceRole::JsonSize, InputFunction::SerializedBytes),
         ] {
-            if !input_stack_profile_matches(definitions, role) {
+            if !stack_profile_matches(definitions, role) {
                 return Err(InputStackRefusal::SourceDrift(owner));
             }
         }
@@ -1652,7 +1648,10 @@ mod input_derivation {
 #[cfg(test)]
 mod native_budget {
     use super::{CapturedSeed, FrameBytes, SourceRole, ValidationView, handoff};
-    use crate::schema_validation::{operations::source_syntax::tokens, work};
+    use crate::schema_validation::{
+        operations::source_syntax::{OriginalCall, original_calls, tokens},
+        work,
+    };
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Function {
@@ -1721,10 +1720,194 @@ mod native_budget {
         CallbackDrift(Function),
     }
 
-    // Deliberately refusing until hosted assertion RED. The eventual projection
-    // must consume these original matched items, never the literal oracle.
-    fn derive(_definitions: &[(SourceRole, syn::Item)]) -> Result<Contract, Refusal> {
-        Err(Refusal::NotDerived)
+    // Interpret only the existing closed profiles. Calls/ordering are selected
+    // from original bodies; the independent expected() contract is test-only.
+    fn derive(definitions: &[(SourceRole, syn::Item)]) -> Result<Contract, Refusal> {
+        let select = |function| {
+            let (role, owner, name) = match function {
+                Function::Native => (SourceRole::Native, None, "validate_native_parameters"),
+                Function::Budget => (SourceRole::Budget, Some("SchemaWorkBudget"), "evaluate"),
+            };
+            work::stack_function(definitions, role, owner, name).map_err(|error| match error {
+                work::StackSelectionRefusal::Missing => Refusal::MissingFunction(function),
+                work::StackSelectionRefusal::Duplicate => Refusal::DuplicateFunction(function),
+            })
+        };
+        // Select both functions before interpreting either one: another impl
+        // member must not mask a missing/duplicate evaluate method.
+        let native = select(Function::Native)?;
+        let budget = select(Function::Budget)?;
+        let native_calls = original_calls("native", native.body());
+        let budget_calls = original_calls("budget", budget.body());
+        let native_sites = native_sites(&native_calls)?;
+        check_callback(&native_calls, native.profile_body())?;
+        check_budget_order(&budget_calls)?;
+        if !native.matches_profile()
+            || !budget.matches_profile()
+            || !work::stack_profile_matches(definitions, SourceRole::Native)
+            || !work::stack_profile_matches(definitions, SourceRole::Budget)
+        {
+            return Err(Refusal::NotDerived);
+        }
+        let mut contract = Contract {
+            frames: Vec::new(),
+            active: Vec::new(),
+            returned_before_enter: Vec::new(),
+            early_returns: pre_validation_returns(),
+        };
+        project_sites(&native_sites, &mut contract)?;
+        for (_, path) in &contract.active {
+            for frame in path {
+                if !contract.frames.contains(&(*frame, None)) {
+                    contract.frames.push((*frame, None));
+                }
+            }
+        }
+        Ok(contract)
+    }
+
+    fn one_call<'a>(
+        calls: &'a [OriginalCall],
+        callee: &str,
+        refusal: Refusal,
+    ) -> Result<&'a OriginalCall, Refusal> {
+        let mut matches = calls.iter().filter(|call| call.callee == callee);
+        let Some(call) = matches.next() else {
+            return Err(refusal);
+        };
+        if matches.next().is_some() {
+            return Err(refusal);
+        }
+        Ok(call)
+    }
+
+    fn native_sites(calls: &[OriginalCall]) -> Result<Vec<Site>, Refusal> {
+        let expiry = calls
+            .iter()
+            .filter(|call| call.callee == "expired")
+            .collect::<Vec<_>>();
+        let [before, after] = expiry.as_slice() else {
+            return Err(Refusal::Order(Function::Native));
+        };
+        let measurement = one_call(
+            calls,
+            "measure_schema_input",
+            Refusal::Order(Function::Native),
+        )?;
+        let evaluation = one_call(calls, "evaluate", Refusal::Order(Function::Native))?;
+        if !(before.ordinal < measurement.ordinal
+            && measurement.ordinal < evaluation.ordinal
+            && evaluation.ordinal < after.ordinal)
+        {
+            return Err(Refusal::Order(Function::Native));
+        }
+        Ok(calls
+            .iter()
+            .filter_map(|call| {
+                if call.ordinal == before.ordinal {
+                    Some(Site::NativeExpiryBefore)
+                } else if call.ordinal == measurement.ordinal {
+                    Some(Site::MeasureInput)
+                } else if call.ordinal == evaluation.ordinal {
+                    Some(Site::Evaluate)
+                } else if call.ordinal == after.ordinal {
+                    Some(Site::NativeExpiryAfter)
+                } else {
+                    None
+                }
+            })
+            .collect())
+    }
+
+    fn check_callback(calls: &[OriginalCall], profile: &syn::Block) -> Result<(), Refusal> {
+        let current = one_call(calls, "evaluate", Refusal::CallbackDrift(Function::Native))?;
+        let profile_calls = original_calls("native profile", profile);
+        let supported = one_call(&profile_calls, "evaluate", Refusal::NotDerived)?;
+        match (current.arguments.as_slice(), supported.arguments.as_slice()) {
+            ([_, _, actual], [_, _, expected]) if actual == expected => Ok(()),
+            _ => Err(Refusal::CallbackDrift(Function::Native)),
+        }
+    }
+
+    fn check_budget_order(calls: &[OriginalCall]) -> Result<(), Refusal> {
+        let expiry = one_call(calls, "is_expired", Refusal::Order(Function::Budget))?;
+        let validation = one_call(calls, "validate", Refusal::CallbackDrift(Function::Budget))?;
+        if expiry.ordinal >= validation.ordinal {
+            return Err(Refusal::Order(Function::Budget));
+        }
+        Ok(())
+    }
+
+    // The whole source profile establishes synchronous calls and these exact
+    // refusal branches. This is conditional nesting, not dependency stack or
+    // cleanup composition, and never supplies target bytes.
+    fn project_sites(sites: &[Site], contract: &mut Contract) -> Result<(), Refusal> {
+        let mut previous = None;
+        for site in sites {
+            if let Some(prior) = previous {
+                contract.returned_before_enter.push((prior, *site));
+            }
+            previous = Some(*site);
+            let mut path = vec![Frame::Native];
+            match site {
+                Site::MeasureInput => path.push(Frame::MeasureInput),
+                Site::Evaluate => path.push(Frame::Budget),
+                Site::NativeExpiryBefore | Site::NativeExpiryAfter => {}
+                Site::BudgetExpiry | Site::ValidationCallback => {
+                    return Err(Refusal::NotDerived);
+                }
+            }
+            contract.active.push((*site, path));
+            if *site == Site::Evaluate {
+                contract
+                    .active
+                    .push((Site::BudgetExpiry, vec![Frame::Native, Frame::Budget]));
+                contract.active.push((
+                    Site::ValidationCallback,
+                    vec![Frame::Native, Frame::Budget, Frame::ValidationCallback],
+                ));
+                contract
+                    .returned_before_enter
+                    .push((Site::BudgetExpiry, Site::ValidationCallback));
+            }
+        }
+        Ok(())
+    }
+
+    fn pre_validation_returns() -> Vec<Alternative> {
+        let mut alternatives = [
+            EarlyReturn::NativeDeadline,
+            EarlyReturn::InitializationUnavailable,
+            EarlyReturn::OwnerUnavailable,
+            EarlyReturn::WasmUnavailable,
+        ]
+        .into_iter()
+        .map(|reason| {
+            alternative(
+                reason,
+                Site::NativeExpiryBefore,
+                &[Site::MeasureInput, Site::Evaluate, Site::ValidationCallback],
+            )
+        })
+        .collect::<Vec<_>>();
+        alternatives.push(alternative(
+            EarlyReturn::InputRejected,
+            Site::MeasureInput,
+            &[Site::Evaluate, Site::ValidationCallback],
+        ));
+        alternatives.extend(
+            [
+                EarlyReturn::BudgetDeadline,
+                EarlyReturn::CostOverflow,
+                EarlyReturn::ZeroWork,
+                EarlyReturn::SingleWork,
+                EarlyReturn::Scratch,
+                EarlyReturn::AggregateWork,
+            ]
+            .into_iter()
+            .map(|reason| alternative(reason, Site::BudgetExpiry, &[Site::ValidationCallback])),
+        );
+        alternatives
     }
 
     fn alternative(reason: EarlyReturn, last_returned: Site, not_entered: &[Site]) -> Alternative {
@@ -3020,9 +3203,9 @@ mod tests {
         assert_eq!(edits, 1);
         for (function, _) in &expected.frames {
             let (role, owner, name) = input_definition_identity(*function);
-            let original = work::input_stack_function(definitions, role, owner, name)
+            let original = work::stack_function(definitions, role, owner, name)
                 .unwrap_or_else(|_| panic!("unique original function"));
-            let source = work::input_stack_function(&changed, role, owner, name)
+            let source = work::stack_function(&changed, role, owner, name)
                 .unwrap_or_else(|_| panic!("unique changed function"));
             assert!(original.matches_profile());
             assert!(source.matches_profile());
@@ -3031,14 +3214,8 @@ mod tests {
                 original.body().to_token_stream().to_string(),
             );
         }
-        assert!(!work::input_stack_profile_matches(
-            &changed,
-            SourceRole::Input
-        ));
-        assert!(work::input_stack_profile_matches(
-            &changed,
-            SourceRole::JsonSize
-        ));
+        assert!(!work::stack_profile_matches(&changed, SourceRole::Input));
+        assert!(work::stack_profile_matches(&changed, SourceRole::JsonSize));
         assert_eq!(
             derive_input_stack(&changed),
             Err(InputStackRefusal::SourceDrift(InputFunction::Measure)),
@@ -3092,9 +3269,9 @@ mod tests {
             assert_eq!(edits, 1);
             for (function, _) in &expected.frames {
                 let (role, owner, name) = input_definition_identity(*function);
-                let original = work::input_stack_function(definitions, role, owner, name)
+                let original = work::stack_function(definitions, role, owner, name)
                     .unwrap_or_else(|_| panic!("unique original function"));
-                let source = work::input_stack_function(&changed, role, owner, name)
+                let source = work::stack_function(&changed, role, owner, name)
                     .unwrap_or_else(|_| panic!("unique changed function"));
                 assert!(original.matches_profile());
                 assert_eq!(
@@ -3106,14 +3283,8 @@ mod tests {
                     !method_control || *function != InputFunction::CounterFlush,
                 );
             }
-            assert!(work::input_stack_profile_matches(
-                &changed,
-                SourceRole::Input
-            ));
-            assert!(!work::input_stack_profile_matches(
-                &changed,
-                SourceRole::JsonSize
-            ));
+            assert!(work::stack_profile_matches(&changed, SourceRole::Input));
+            assert!(!work::stack_profile_matches(&changed, SourceRole::JsonSize));
             assert_eq!(
                 derive_input_stack(&changed),
                 Err(InputStackRefusal::SourceDrift(refusal)),

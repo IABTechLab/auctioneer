@@ -14,8 +14,9 @@
 use crate::schema_build::{RegistryProjection, schema_regex_vendor::VerifiedSource};
 use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_validation::operations::premises::{self, Refusal as DependencyRefusal};
+use crate::schema_validation::operations::source_syntax::OriginalCall;
 use crate::schema_validation::work::{self, AttemptContext, ContextSources, SchemaInputLimits};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -57,6 +58,16 @@ pub(in crate::schema_validation) struct ScalarContract {
 }
 
 impl ScalarContract {
+    // Tests-first seam: the caller supplies the existing context matcher's
+    // original calls beside its checked scalar contract. Do not map sites
+    // before hosted assertion RED; this cannot discharge any unresolved duty.
+    pub(in crate::schema_validation) fn source_dispositions(
+        _profile: &Self,
+        _calls: &BTreeMap<String, Vec<OriginalCall>>,
+    ) -> Result<Vec<work::ScalarSourceDisposition>, Refusal> {
+        Err(Refusal::MissingSourceProof)
+    }
+
     pub(in crate::schema_validation) fn current_profile(&self) -> premises::CurrentScalarProfile {
         premises::CurrentScalarProfile {
             raw_utf8_with_quotes_upper: self.raw_utf8_with_quotes_upper,
@@ -312,10 +323,11 @@ mod tests {
     use crate::schema_validation::operations::premises::{
         self, Qualification, Refusal as PremiseRefusal,
     };
+    use crate::schema_validation::operations::source_syntax::OriginalCall;
     use crate::schema_validation::work::tests::sources as context_sources;
     use crate::schema_validation::work::{
-        ContextSources, INPUT, JSON_SIZE, NATIVE, SchemaInputError, SchemaInputStats,
-        measure_schema_input,
+        self, ContextSources, INPUT, JSON_SIZE, NATIVE, ScalarSourceDisposition, SchemaInputError,
+        SchemaInputStats, measure_schema_input,
     };
     use auctioneer_runtime::serialized_json_bytes;
     use quote::ToTokens as _;
@@ -703,6 +715,120 @@ mod tests {
         refuse_shape(&pretty, limits, SourceUnit::JsonSize);
     }
 
+    fn expected_source_dispositions() -> Vec<ScalarSourceDisposition> {
+        vec![
+            ScalarSourceDisposition::PrecheckedStringOrKey(OriginalCall {
+                function: "Input::InputMeasurement::charge_string".to_owned(),
+                ordinal: 3,
+                expression: "serialized_json_bytes (text)".to_owned(),
+                callee: "serialized_json_bytes".to_owned(),
+                receiver: None,
+                arguments: vec!["text".to_owned()],
+            }),
+            ScalarSourceDisposition::NullBoolNumber(OriginalCall {
+                function: "Input::InputMeasurement::visit".to_owned(),
+                ordinal: 14,
+                expression: "serialized_json_bytes (value)".to_owned(),
+                callee: "serialized_json_bytes".to_owned(),
+                receiver: None,
+                arguments: vec!["value".to_owned()],
+            }),
+        ]
+    }
+
+    fn current_source_dispositions(
+        sources: &ContextSources<'_>,
+        attempts: u64,
+    ) -> Result<Vec<ScalarSourceDisposition>, Refusal> {
+        let profile = derive_current_sources(
+            sources,
+            &registry_fixture(),
+            &engine_fixture(),
+            &engine_features_fixture(),
+            attempts,
+        )?;
+        let matched = work::context::checked_definitions(sources)
+            .map_err(|error| super::source_error(&error))?;
+        ScalarContract::source_dispositions(&profile, &matched.calls)
+    }
+
+    fn assert_current_source_dispositions() {
+        let sources = context_sources();
+        let controls = scalar_source_controls(&sources).into_iter().chain([
+            (
+                "key forwarding",
+                sources.input,
+                "self.charge_string(key)?;",
+                "self.charge_string(\"\")?;",
+                SourceUnit::Input,
+            ),
+            (
+                "string forwarding",
+                sources.input,
+                "Value::String(text) => self.charge_string(text),",
+                "Value::String(_) => self.charge_string(\"\"),",
+                SourceUnit::Input,
+            ),
+            (
+                "container dispatch",
+                sources.input,
+                "Value::Null | Value::Bool(_) | Value::Number(_) => {",
+                "Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => {",
+                SourceUnit::Input,
+            ),
+            (
+                "compact formatter",
+                sources.json_size,
+                "serde_json::to_writer(&mut counter, value)?;",
+                "serde_json::to_writer_pretty(&mut counter, value)?;",
+                SourceUnit::JsonSize,
+            ),
+        ]);
+        let mut outcomes = Vec::new();
+        let mut expected = Vec::new();
+        for (name, bytes, before, after, unit) in controls {
+            let original = from_utf8(bytes).unwrap();
+            assert_eq!(original.matches(before).count(), 1, "unique source: {name}");
+            let altered = original.replacen(before, after, 1).into_bytes();
+            assert_ne!(altered, bytes);
+            let mut supplied = sources;
+            if unit == SourceUnit::Input {
+                supplied.input = &altered;
+            } else {
+                assert_eq!(unit, SourceUnit::JsonSize);
+                supplied.json_size = &altered;
+            }
+            let mut restored = supplied;
+            restored.input = sources.input;
+            restored.json_size = sources.json_size;
+            assert_eq!(restored, sources);
+            for attempts in [0_u64, 1] {
+                for (stage, window, oracle) in [
+                    ("before", sources, Ok(expected_source_dispositions())),
+                    ("changed", supplied, Err(Refusal::SourceShape(unit))),
+                    ("restored", restored, Ok(expected_source_dispositions())),
+                ] {
+                    outcomes.push((
+                        attempts,
+                        name,
+                        stage,
+                        current_source_dispositions(&window, attempts),
+                    ));
+                    expected.push((attempts, name, stage, oracle));
+                }
+            }
+        }
+        assert_eq!(
+            outcomes.len(),
+            42,
+            "seven controls at zero/one attempts, each before/changed/restored",
+        );
+        assert_eq!(
+            outcomes, expected,
+            "actual scalar applicability must retain original sites at zero/one attempts",
+        );
+    }
+
     fn assert_scalar_dispatch_source_mutation(data: &ScalarData, limits: SchemaInputLimits) {
         let container = changed(data, SourceUnit::Input, |file| {
             let body = implementation_body(file, &syn::parse_quote!(InputMeasurement), "visit");
@@ -744,6 +870,7 @@ mod tests {
         assert_writer_source_mutations(&data, limits);
         assert_string_source_mutations(&data, limits);
         assert_scalar_dispatch_source_mutation(&data, limits);
+        assert_current_source_dispositions();
     }
 
     fn assert_missing_duplicate_and_changed(data: &ScalarData, limits: SchemaInputLimits) {
