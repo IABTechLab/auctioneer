@@ -159,6 +159,7 @@ pub(in crate::schema_validation) struct GeneratedDispatchStackData {
     owner: String,
     marker: String,
     dispatcher: String,
+    forwarding: OriginalCall,
     frame: Option<FrameBytes>,
     calls: [DispatchCall; 2],
     exits: Vec<DispatchExit>,
@@ -171,6 +172,10 @@ impl GeneratedDispatchStackData {
             &self.marker,
             self.calls.each_ref().map(|call| call.generated_root),
         )
+    }
+
+    pub(in crate::schema_validation) fn caller_forwarding(&self) -> &OriginalCall {
+        &self.forwarding
     }
 
     pub(in crate::schema_validation) fn caller_frame_unavailable(&self) -> bool {
@@ -198,7 +203,6 @@ impl GeneratedDispatchStackData {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum DispatchRefusal {
-    NotDerived,
     Owner,
     MissingDispatcher,
     DuplicateDispatcher,
@@ -211,14 +215,239 @@ pub(in crate::schema_validation) enum DispatchRefusal {
 // before and after this join. The existing C/I grammar owns dispatch semantics;
 // this adds no Rust parser, dependency cost model or source capability.
 pub(in crate::schema_validation) fn generated_dispatch_stack_data(
-    _recipe: &Recipe,
-    _schedule: &OwnerSchedule,
-    _graph: &Value,
-    _owner: &str,
-    _marker: &str,
-    _auxiliary: &[syn::Item],
+    recipe: &Recipe,
+    schedule: &OwnerSchedule,
+    graph: &Value,
+    owner: &str,
+    marker: &str,
+    forwarding: &OriginalCall,
+    auxiliary: &[syn::Item],
 ) -> Result<GeneratedDispatchStackData, DispatchRefusal> {
-    Err(DispatchRefusal::NotDerived)
+    let declarations = dispatch_declarations(graph, owner, marker)?;
+    check_validation_forwarding(forwarding)?;
+    let dispatcher = dispatch_function(auxiliary)?;
+    let calls = dispatch_calls(dispatcher, &declarations, owner)?;
+    let roots = schedule.roots();
+    check_dispatch_roots(recipe, roots, marker)?;
+    schedule
+        .generated_field_lifecycle(recipe)
+        .map_err(|_error| DispatchRefusal::Lifecycle)?;
+    let drops = schedule
+        .initializers()
+        .map(|(field, program, site, _)| StackDuty {
+            site: site.clone(),
+            kind: DutyKind::CacheDrop {
+                field: field.to_owned(),
+                program: program.to_owned(),
+            },
+        })
+        .collect::<Vec<_>>();
+    let exit = |kind, wrapper_drop, cache_drops| DispatchExit {
+        kind,
+        generated_frames: Vec::new(),
+        wrapper_drop,
+        cache_drops,
+    };
+    Ok(GeneratedDispatchStackData {
+        owner: owner.to_owned(),
+        marker: marker.to_owned(),
+        dispatcher: "validate_native".to_owned(),
+        forwarding: forwarding.clone(),
+        frame: None,
+        calls: [
+            DispatchCall {
+                source: calls[0].clone(),
+                generated_root: roots.0,
+            },
+            DispatchCall {
+                source: calls[1].clone(),
+                generated_root: roots.1,
+            },
+        ],
+        exits: vec![
+            exit(DispatchExitKind::FactoryNone, false, Vec::new()),
+            exit(DispatchExitKind::FactoryUnwind, false, Vec::new()),
+            exit(DispatchExitKind::NormalReturn, true, drops.clone()),
+            exit(DispatchExitKind::ValidationUnwind, true, drops),
+        ],
+    })
+}
+
+fn dispatch_declarations(
+    graph: &Value,
+    owner: &str,
+    marker: &str,
+) -> Result<Vec<(String, String)>, DispatchRefusal> {
+    let rows = graph
+        .get("declarations")
+        .and_then(Value::as_array)
+        .filter(|rows| !rows.is_empty())
+        .ok_or(DispatchRefusal::Owner)?;
+    let mut declarations = Vec::with_capacity(rows.len());
+    let mut owners = BTreeSet::new();
+    let mut markers = BTreeSet::new();
+    let mut selected = 0_usize;
+    for row in rows {
+        let row_owner = row
+            .get("owner")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or(DispatchRefusal::Owner)?;
+        let row_marker = row
+            .get("marker")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or(DispatchRefusal::Owner)?;
+        syn::parse_str::<syn::Ident>(row_marker).map_err(|_error| DispatchRefusal::Owner)?;
+        if !owners.insert(row_owner.to_owned()) || !markers.insert(row_marker.to_owned()) {
+            return Err(DispatchRefusal::Owner);
+        }
+        if row_owner == owner && row_marker == marker {
+            selected = selected.checked_add(1).ok_or(DispatchRefusal::Owner)?;
+        }
+        declarations.push((row_owner.to_owned(), row_marker.to_owned()));
+    }
+    if selected != 1 {
+        return Err(DispatchRefusal::Owner);
+    }
+    Ok(declarations)
+}
+
+fn check_validation_forwarding(forwarding: &OriginalCall) -> Result<(), DispatchRefusal> {
+    let source: syn::ItemFn = syn::parse_quote! {
+        fn validate_native(owner: &str, value: &Value) -> Option<bool> {
+            generated::validate_native(owner, value)
+        }
+    };
+    let calls = operations::source_syntax::original_calls("validate_native", &source.block);
+    let [expected] = calls.as_slice() else {
+        return Err(DispatchRefusal::CallShape);
+    };
+    if forwarding != expected {
+        return Err(DispatchRefusal::CallShape);
+    }
+    Ok(())
+}
+
+fn dispatch_function(auxiliary: &[syn::Item]) -> Result<&syn::ItemFn, DispatchRefusal> {
+    let mut matching = auxiliary.iter().filter_map(|item| {
+        if let syn::Item::Fn(function) = item
+            && function.sig.ident == "validate_native"
+        {
+            Some(function)
+        } else {
+            None
+        }
+    });
+    let function = matching.next().ok_or(DispatchRefusal::MissingDispatcher)?;
+    if matching.next().is_some() {
+        return Err(DispatchRefusal::DuplicateDispatcher);
+    }
+    Ok(function)
+}
+
+fn dispatch_calls(
+    function: &syn::ItemFn,
+    declarations: &[(String, String)],
+    owner: &str,
+) -> Result<[OriginalCall; 2], DispatchRefusal> {
+    let generated_arms = declarations
+        .iter()
+        .map(|(row_owner, row_marker)| {
+            let owner_literal = syn::LitStr::new(row_owner, proc_macro2::Span::call_site());
+            let marker_ident = syn::parse_str::<syn::Ident>(row_marker)
+                .map_err(|_error| DispatchRefusal::Owner)?;
+            Ok(syn::parse_quote! {
+                #owner_literal => {
+                    let mut cache = #marker_ident::new_search_cache()?;
+                    Some(#marker_ident::is_valid(value, &mut cache))
+                }
+            })
+        })
+        .collect::<Result<Vec<syn::Arm>, DispatchRefusal>>()?;
+    let expected: syn::ItemFn = syn::parse_quote! {
+        #[cfg(not(target_arch = "wasm32"))]
+        pub(super) fn validate_native(
+            owner: &str,
+            value: &serde_json::Value,
+        ) -> Option<bool> {
+            match owner {
+                #(#generated_arms,)*
+                _ => None,
+            }
+        }
+    };
+    if operations::source_syntax::tokens(function) != operations::source_syntax::tokens(&expected) {
+        return Err(DispatchRefusal::CallShape);
+    }
+    let [syn::Stmt::Expr(syn::Expr::Match(dispatch), None)] = function.block.stmts.as_slice()
+    else {
+        return Err(DispatchRefusal::CallShape);
+    };
+    let Some((fallback, actual_arms)) = dispatch.arms.split_last() else {
+        return Err(DispatchRefusal::CallShape);
+    };
+    let expected_fallback: syn::Arm = syn::parse_quote!(_ => None);
+    if actual_arms.len() != declarations.len()
+        || operations::source_syntax::tokens(fallback)
+            != operations::source_syntax::tokens(&expected_fallback)
+    {
+        return Err(DispatchRefusal::CallShape);
+    }
+    let mut offset = 0_usize;
+    let mut selected = None;
+    let mut flattened = Vec::new();
+    for ((row_owner, _marker), arm) in declarations.iter().zip(actual_arms) {
+        let syn::Expr::Block(block) = arm.body.as_ref() else {
+            return Err(DispatchRefusal::CallShape);
+        };
+        let local = operations::source_syntax::original_calls("validate_native", &block.block);
+        if local.len() != 3 {
+            return Err(DispatchRefusal::CallShape);
+        }
+        let mut group = Vec::with_capacity(local.len());
+        for mut call in local {
+            call.ordinal = offset
+                .checked_add(call.ordinal)
+                .ok_or(DispatchRefusal::CallShape)?;
+            group.push(call);
+        }
+        if row_owner == owner {
+            let [factory, _, validation] = group.as_slice() else {
+                return Err(DispatchRefusal::CallShape);
+            };
+            selected = Some([factory.clone(), validation.clone()]);
+        }
+        offset = offset
+            .checked_add(group.len())
+            .ok_or(DispatchRefusal::CallShape)?;
+        flattened.extend(group);
+    }
+    if flattened != operations::source_syntax::original_calls("validate_native", &function.block) {
+        return Err(DispatchRefusal::CallShape);
+    }
+    selected.ok_or(DispatchRefusal::Owner)
+}
+
+fn check_dispatch_roots(
+    recipe: &Recipe,
+    roots: (usize, usize),
+    marker: &str,
+) -> Result<(), DispatchRefusal> {
+    for (root, name) in [(roots.0, "new_search_cache"), (roots.1, "is_valid")] {
+        let function = recipe.functions.get(&root).ok_or(DispatchRefusal::Root)?;
+        if function.identity != format!("{marker}::{name}")
+            || recipe
+                .roots
+                .iter()
+                .filter(|candidate| **candidate == root)
+                .count()
+                != 1
+        {
+            return Err(DispatchRefusal::Root);
+        }
+    }
+    Ok(())
 }
 
 // Reuse the original projections and refusal order without another body
@@ -4064,6 +4293,18 @@ mod tests {
         let validation: syn::Expr = syn::parse_quote!(#marker::is_valid(value, &mut cache));
         let validation_name: syn::Expr = syn::parse_quote!(#marker::is_valid);
         let cache: syn::Expr = syn::parse_quote!(&mut cache);
+        let forwarding_source: syn::ItemFn = syn::parse_quote! {
+            fn validate_native(owner: &str, value: &Value) -> Option<bool> {
+                generated::validate_native(owner, value)
+            }
+        };
+        let forwarding_calls = super::operations::source_syntax::original_calls(
+            "validate_native",
+            &forwarding_source.block,
+        );
+        let [forwarding] = forwarding_calls.as_slice() else {
+            panic!("fixture has one staging forwarding call");
+        };
         let (factory_root, validation_root) = schedule.roots();
         let drops = schedule
             .initializers()
@@ -4088,6 +4329,7 @@ mod tests {
             owner: analysis.owner.clone(),
             marker: analysis.marker.clone(),
             dispatcher: "validate_native".into(),
+            forwarding: forwarding.clone(),
             frame: None,
             calls: [
                 DispatchCall {
@@ -4173,6 +4415,18 @@ mod tests {
             let schedule =
                 owner_schedule_data(recipe, view.graph(), &analysis.owner, &analysis.marker)
                     .unwrap();
+            let forwarding_source: syn::ItemFn = syn::parse_quote! {
+                fn validate_native(owner: &str, value: &Value) -> Option<bool> {
+                    generated::validate_native(owner, value)
+                }
+            };
+            let forwarding_calls = super::operations::source_syntax::original_calls(
+                "validate_native",
+                &forwarding_source.block,
+            );
+            let [forwarding] = forwarding_calls.as_slice() else {
+                panic!("fixture has one staging forwarding call");
+            };
             let derive = |candidate_recipe: &Recipe, graph: &Value, auxiliary: &[syn::Item]| {
                 generated_dispatch_stack_data(
                     candidate_recipe,
@@ -4180,6 +4434,7 @@ mod tests {
                     graph,
                     &analysis.owner,
                     &analysis.marker,
+                    forwarding,
                     auxiliary,
                 )
             };

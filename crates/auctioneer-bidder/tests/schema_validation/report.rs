@@ -62,6 +62,7 @@ struct CoverageData {
 struct CurrentReport {
     document: Value,
     derivations: DerivationResults,
+    validation_forwarding: operations::source_syntax::OriginalCall,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -154,6 +155,7 @@ struct ReportInspection {
     build: operations::premises::CurrentBuildData,
     numeric: operations::premises::CurrentPremiseObservation,
     calls: work::SourceCallCensus,
+    validation_forwarding: operations::source_syntax::OriginalCall,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
     scalar_sites: Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
@@ -354,6 +356,7 @@ fn recheck(
 fn derive_current_derivations(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
+    forwarding: Option<&operations::source_syntax::OriginalCall>,
 ) -> Result<DerivationResults, Refusal> {
     let classified = bodies
         .analyses()
@@ -383,6 +386,7 @@ fn derive_current_derivations(
                 view.graph(),
                 owner,
                 marker,
+                forwarding.ok_or(Refusal::FormatProfile)?,
                 bodies.auxiliary(),
             ),
             schedule,
@@ -402,6 +406,7 @@ fn describe_validation(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
+    forwarding: Option<&operations::source_syntax::OriginalCall>,
     census: &PublicNameCensus,
     coverage: &CoverageData,
 ) -> Result<CurrentReport, Refusal> {
@@ -415,7 +420,8 @@ fn describe_validation(
         check_contexts(&coverage.contexts)?;
         public_names::check_public_dispositions(seed, view, census)
             .map_err(|_error| Refusal::Binding)?;
-        let derivations = derive_current_derivations(view, bodies)?;
+        let validation_forwarding = forwarding.ok_or(Refusal::FormatProfile)?;
+        let derivations = derive_current_derivations(view, bodies, Some(validation_forwarding))?;
         let document = render_current_document(
             view.binding(),
             &coverage_document(view, census),
@@ -424,6 +430,7 @@ fn describe_validation(
         let report = CurrentReport {
             document,
             derivations,
+            validation_forwarding: validation_forwarding.clone(),
         };
         check_current_output(&report, &report.document)?;
         Ok(report)
@@ -450,6 +457,7 @@ pub(crate) fn current_report(
 
 struct CurrentSourceInspection {
     primitive: operations::PrimitiveSource,
+    validation_forwarding: operations::source_syntax::OriginalCall,
     own_types: type_support::Inspection,
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
@@ -479,6 +487,15 @@ fn inspect_current_sources(
     let programs = inspection
         .programs
         .map_err(|_error| Refusal::ProgramProfile)?;
+    let validation_forwarding = inspection
+        .calls
+        .validation_forwarding
+        .clone()
+        .ok_or(Refusal::FormatProfile)?;
+    if inspection.calls.formats.get("validate_native") != Some(&vec![validation_forwarding.clone()])
+    {
+        return Err(Refusal::FormatProfile);
+    }
     check_program_context(view, &programs)?;
     let build = operations::premises::CurrentBuildData::from_current_sources(
         inputs,
@@ -518,6 +535,7 @@ fn inspect_current_sources(
     .map_err(Refusal::DependencyProfile)?;
     Ok(CurrentSourceInspection {
         primitive,
+        validation_forwarding,
         own_types: type_support::inspect(inputs, seed),
         calls: inspection.calls,
         caller,
@@ -569,13 +587,22 @@ fn inspect_current_report(
                 children: view.assignments().to_vec(),
                 contexts: required_contexts(),
             };
-            let document = describe_validation(seed, view, &bodies, census, &coverage)?.document;
+            let document = describe_validation(
+                seed,
+                view,
+                &bodies,
+                Some(&source.validation_forwarding),
+                census,
+                &coverage,
+            )?
+            .document;
             Ok(ReportInspection {
                 document,
                 own_types: source.own_types,
                 build: source.build,
                 numeric: source.numeric,
                 calls: source.calls,
+                validation_forwarding: source.validation_forwarding,
                 caller: source.caller,
                 scalar: source.scalar,
                 scalar_sites: source.scalar_sites,
@@ -980,6 +1007,7 @@ mod tests {
         collections::{BTreeMap, BTreeSet},
         fs, io, mem,
         path::{Path, PathBuf},
+        slice,
         str::from_utf8,
     };
     use syn::ext::IdentExt as _;
@@ -1090,6 +1118,7 @@ mod tests {
             &CapturedSeed,
             ValidationView<'_>,
             &Bodies<'_>,
+            Option<&operations::source_syntax::OriginalCall>,
             &PublicNameCensus,
             &CoverageData,
             &ResolvedRegexDependencies,
@@ -1112,6 +1141,16 @@ mod tests {
                 view.graph()["declarations"].as_array().unwrap().len()
             );
             assert!(bodies.analyses().iter().all(|(_, _, body)| body.is_ok()));
+            let forwarding = handoff::with_current_sources(seed, view, |inputs| {
+                let (_, bytes, _) = inputs
+                    .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
+                    .ok_or(())?;
+                operations::inspect_current_formats(bytes)
+                    .map_err(|_error| ())?
+                    .validation_forwarding
+                    .map_err(|_error| ())
+            })
+            .ok();
             let lane = if cfg!(feature = "insecure-bidders") {
                 Lane::Development
             } else {
@@ -1129,11 +1168,36 @@ mod tests {
                 contexts: contexts(),
             };
             assert_child_inventory(view, &coverage);
-            let result = inspect(seed, view, &bodies, &census, &coverage, dependencies);
+            let result = inspect(
+                seed,
+                view,
+                &bodies,
+                forwarding.as_ref(),
+                &census,
+                &coverage,
+                dependencies,
+            );
             assert_eq!(bodies.recheck(view), Ok(()));
             Ok(result)
         })
         .unwrap()
+    }
+
+    fn assert_current_report_rejections(
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+        bodies: &Bodies<'_>,
+        forwarding: Option<&operations::source_syntax::OriginalCall>,
+        census: &PublicNameCensus,
+        coverage: &CoverageData,
+    ) {
+        assert_eq!(
+            describe_validation(seed, view, bodies, forwarding, census, coverage)
+                .map(|report| report.document),
+            Ok(expected_document(view, census))
+        );
+        assert_children_refuse(seed, view, bodies, forwarding, census, coverage);
+        assert_contexts_refuse(seed, view, bodies, forwarding, census, coverage);
     }
 
     fn expected_coverage(view: ValidationView<'_>, census: &PublicNameCensus) -> Value {
@@ -1201,6 +1265,7 @@ mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
         bodies: &Bodies<'_>,
+        forwarding: Option<&operations::source_syntax::OriginalCall>,
         census: &PublicNameCensus,
         coverage: &CoverageData,
     ) {
@@ -1216,7 +1281,7 @@ mod tests {
         for changed in [&missing, &duplicate, &misowned, &wrong_role] {
             assert_ne!(changed.children, coverage.children);
             assert_eq!(
-                describe_validation(seed, view, bodies, census, changed),
+                describe_validation(seed, view, bodies, forwarding, census, changed),
                 Err(Refusal::ChildCoverage)
             );
         }
@@ -1224,7 +1289,7 @@ mod tests {
         stale.binding["identity"] = json!("fake_stale_report_binding");
         assert_ne!(stale.binding, *view.binding());
         assert_eq!(
-            describe_validation(seed, view, bodies, census, &stale),
+            describe_validation(seed, view, bodies, forwarding, census, &stale),
             Err(Refusal::Binding)
         );
     }
@@ -1233,6 +1298,7 @@ mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
         bodies: &Bodies<'_>,
+        forwarding: Option<&operations::source_syntax::OriginalCall>,
         census: &PublicNameCensus,
         coverage: &CoverageData,
     ) {
@@ -1249,7 +1315,7 @@ mod tests {
             for changed in [&missing, &duplicate, &misowned] {
                 assert_ne!(changed.contexts, coverage.contexts);
                 assert_eq!(
-                    describe_validation(seed, view, bodies, census, changed),
+                    describe_validation(seed, view, bodies, forwarding, census, changed),
                     Err(Refusal::ContextCoverage)
                 );
             }
@@ -1260,7 +1326,7 @@ mod tests {
                 repeated.contexts[index].duties.push(*duty);
                 for changed in [&absent, &repeated] {
                     assert_eq!(
-                        describe_validation(seed, view, bodies, census, changed),
+                        describe_validation(seed, view, bodies, forwarding, census, changed),
                         Err(Refusal::ContextDuties(original.role))
                     );
                 }
@@ -1977,6 +2043,7 @@ mod tests {
         }
         assert_eq!(inspection.calls.coordinator.len(), 22);
         assert_eq!(inspection.calls.formats["formats::uuid"].len(), 7);
+        assert_validation_forwarding(inspection);
         assert!(
             inspection
                 .calls
@@ -2002,6 +2069,25 @@ mod tests {
             caller.functions["Context(ExchangeRun)::run_auction"]
                 .iter()
                 .any(|call| call.callee == "entry")
+        );
+    }
+
+    fn assert_validation_forwarding(inspection: &ReportInspection) {
+        assert_eq!(
+            inspection.calls.validation_forwarding.as_ref(),
+            Some(&inspection.validation_forwarding)
+        );
+        assert_eq!(
+            inspection.calls.formats["validate_native"].as_slice(),
+            slice::from_ref(&inspection.validation_forwarding)
+        );
+        assert_eq!(
+            inspection.validation_forwarding.callee,
+            "generated :: validate_native"
+        );
+        assert_eq!(
+            inspection.validation_forwarding.arguments,
+            ["owner", "value"]
         );
     }
 
@@ -2087,6 +2173,7 @@ mod tests {
             "generated_function_bodies":declarations,
             "coordinator":inspection.calls.coordinator,
             "formats_declaration_scope":inspection.calls.formats,
+            "validation_forwarding":inspection.validation_forwarding,
             "native_initialization_forwarding":inspection.calls.forwarding,
             "captured_dispatch":inspection.calls.dispatch,
             "caller":caller.functions,
@@ -2155,53 +2242,49 @@ mod tests {
             numeric_controls,
             observation_controls,
             own_types,
-        ) = with_case(|seed, view, bodies, census, coverage, dependencies| {
-            let mut numeric_controls =
-                assert_current_program_correspondence(seed, view, dependencies);
-            assert_eq!(
-                describe_validation(seed, view, bodies, census, coverage)
-                    .map(|report| report.document),
-                Ok(expected_document(view, census))
-            );
-            assert_children_refuse(seed, view, bodies, census, coverage);
-            assert_contexts_refuse(seed, view, bodies, census, coverage);
-            let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
-            numeric_controls
-                .scalar_sites
-                .push(retain_scalar_site_control(&inspection));
-            let observation_controls = collect_normal_numeric_controls(&inspection, view);
-            assert_retained_build_data(&inspection, seed, view);
-            assert_report_call_inventory(&inspection, view);
-            let work_bounds = retained_work_bounds(&inspection.histories, bodies);
-            let caller = inspection.caller.as_ref().unwrap();
-            let identity_support = [
-                "Context(ExchangeSplit)::GroupedBidders::bidder_imps",
-                "Context(ExchangeRun)::apply_sampling",
-                "Context(ExchangeRun)::record_construction_outcome",
-                "Caller(BidderTypes)::BidderName::new",
-                "Caller(BidderTypes)::BidderName::as_str",
-            ]
-            .map(|name| (name, caller.functions.contains_key(name)));
-            let diagnostics = original_call_document(&inspection);
-            let report = inspection.document;
-            assert_eq!(report["binding"], *view.binding());
-            assert_eq!(check_current_report(&report), Ok(()));
-            (
-                report,
-                diagnostics,
-                inspection.scalar,
+        ) = with_case(
+            |seed, view, bodies, forwarding, census, coverage, dependencies| {
+                let mut numeric_controls =
+                    assert_current_program_correspondence(seed, view, dependencies);
+                assert_current_report_rejections(seed, view, bodies, forwarding, census, coverage);
+                let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                numeric_controls
+                    .scalar_sites
+                    .push(retain_scalar_site_control(&inspection));
+                let observation_controls = collect_normal_numeric_controls(&inspection, view);
+                assert_retained_build_data(&inspection, seed, view);
+                assert_report_call_inventory(&inspection, view);
+                let work_bounds = retained_work_bounds(&inspection.histories, bodies);
+                let caller = inspection.caller.as_ref().unwrap();
+                let identity_support = [
+                    "Context(ExchangeSplit)::GroupedBidders::bidder_imps",
+                    "Context(ExchangeRun)::apply_sampling",
+                    "Context(ExchangeRun)::record_construction_outcome",
+                    "Caller(BidderTypes)::BidderName::new",
+                    "Caller(BidderTypes)::BidderName::as_str",
+                ]
+                .map(|name| (name, caller.functions.contains_key(name)));
+                let diagnostics = original_call_document(&inspection);
+                let report = inspection.document;
+                assert_eq!(report["binding"], *view.binding());
+                assert_eq!(check_current_report(&report), Ok(()));
                 (
-                    inspection.scalar_sites,
-                    inspection.numeric.scalar_counter_prefix_upper(),
-                ),
-                inspection.input_stack,
-                work_bounds,
-                identity_support,
-                numeric_controls,
-                observation_controls,
-                inspection.own_types,
-            )
-        });
+                    report,
+                    diagnostics,
+                    inspection.scalar,
+                    (
+                        inspection.scalar_sites,
+                        inspection.numeric.scalar_counter_prefix_upper(),
+                    ),
+                    inspection.input_stack,
+                    work_bounds,
+                    identity_support,
+                    numeric_controls,
+                    observation_controls,
+                    inspection.own_types,
+                )
+            },
+        );
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
         type_support::assert_current(&own_types);
@@ -2536,20 +2619,23 @@ mod tests {
 
     #[test]
     fn canonical_report_rejects_retired_and_hybrid_fields() {
-        with_case(|seed, view, bodies, census, coverage, _dependencies| {
-            let current = expected_document(view, census);
-            assert_fieldset(&current);
-            assert_eq!(check_current_report(&current), Ok(()));
-            assert_report_mutants(&current);
-            assert_program_mutants(&current);
-            assert_derivation_formats(&current);
-            let report = describe_validation(seed, view, bodies, census, coverage).unwrap();
-            assert_eq!(report.document, current);
-            assert_generated_storage_sources(&report, view);
-            assert_generated_stack_sources(&report, bodies);
-            assert_generated_dispatch_sources(&report, view);
-            assert_source_derivation_output(&report);
-        });
+        with_case(
+            |seed, view, bodies, forwarding, census, coverage, _dependencies| {
+                let current = expected_document(view, census);
+                assert_fieldset(&current);
+                assert_eq!(check_current_report(&current), Ok(()));
+                assert_report_mutants(&current);
+                assert_program_mutants(&current);
+                assert_derivation_formats(&current);
+                let report =
+                    describe_validation(seed, view, bodies, forwarding, census, coverage).unwrap();
+                assert_eq!(report.document, current);
+                assert_generated_storage_sources(&report, view);
+                assert_generated_stack_sources(&report, bodies);
+                assert_generated_dispatch_sources(&report, view);
+                assert_source_derivation_output(&report);
+            },
+        );
     }
 
     fn assert_generated_storage_sources(report: &CurrentReport, view: ValidationView<'_>) {
@@ -2645,6 +2731,7 @@ mod tests {
                             joined.association() == (owner, marker, [factory, validation]),
                             joined.release_counts() == Some([0, 0, fields, fields]),
                             joined.caller_frame_unavailable(),
+                            joined.caller_forwarding() == &report.validation_forwarding,
                         )
                     }),
                 )
@@ -2655,7 +2742,7 @@ mod tests {
         assert!(
             outcomes
                 .iter()
-                .all(|(_, result)| *result == Ok((true, true, true))),
+                .all(|(_, result)| *result == Ok((true, true, true, true))),
             "canonical report must retain the actual dispatch roots and local cache-release branches: {outcomes:?}"
         );
     }
@@ -3501,52 +3588,53 @@ mod tests {
 
     #[test]
     fn unqualified_source_never_grants_serving_permission() {
-        with_case(|seed, view, bodies, census, coverage, _dependencies| {
-            let result = describe_validation(seed, view, bodies, census, coverage);
-            assert_eq!(
-                result.as_ref().map(|report| &report.document),
-                Ok(&expected_document(view, census))
-            );
-            let report = result.unwrap();
-            assert_eq!(qualification_refusal(&report), Refusal::IncompleteSource);
-            for field in [
-                "resource_qualification",
-                "physical_fit",
-                "serving_permission",
-            ] {
-                assert_eq!(report.document[field], false);
-            }
-            let mut forged = report.document.clone();
-            forged["status"] = json!("CommonSourceComplete");
-            assert_eq!(
-                check_current_report(&forged),
-                Err(Refusal::NonCanonicalField)
-            );
-            let mut hypothetical = report.document.clone();
-            assert!(hypothetical.get("supplied_target_facts").is_none());
-            hypothetical["supplied_target_facts"] =
-                json!({"kind":"hypothetical", "requested_bytes":7_u64});
-            assert_eq!(
-                check_current_report(&hypothetical),
-                Err(Refusal::NonCanonicalField)
-            );
-            let native_observation =
-                json!({"kind":"native_requested_heap_observation", "peak_requested_bytes":7_u64});
-            assert_eq!(
-                check_current_report(&native_observation),
-                Err(Refusal::NonCanonicalField)
-            );
-            let mut missing_source = report.document.clone();
-            let children = mem::take(
-                missing_source["coverage"]["children"]
-                    .as_array_mut()
-                    .unwrap(),
-            );
-            assert!(!children.is_empty());
-            assert_eq!(
-                check_current_report(&missing_source),
-                Err(Refusal::ChildCoverage)
-            );
-        });
+        with_case(
+            |seed, view, bodies, forwarding, census, coverage, _dependencies| {
+                let result = describe_validation(seed, view, bodies, forwarding, census, coverage);
+                assert_eq!(
+                    result.as_ref().map(|report| &report.document),
+                    Ok(&expected_document(view, census))
+                );
+                let report = result.unwrap();
+                assert_eq!(qualification_refusal(&report), Refusal::IncompleteSource);
+                for field in [
+                    "resource_qualification",
+                    "physical_fit",
+                    "serving_permission",
+                ] {
+                    assert_eq!(report.document[field], false);
+                }
+                let mut forged = report.document.clone();
+                forged["status"] = json!("CommonSourceComplete");
+                assert_eq!(
+                    check_current_report(&forged),
+                    Err(Refusal::NonCanonicalField)
+                );
+                let mut hypothetical = report.document.clone();
+                assert!(hypothetical.get("supplied_target_facts").is_none());
+                hypothetical["supplied_target_facts"] =
+                    json!({"kind":"hypothetical", "requested_bytes":7_u64});
+                assert_eq!(
+                    check_current_report(&hypothetical),
+                    Err(Refusal::NonCanonicalField)
+                );
+                let native_observation = json!({"kind":"native_requested_heap_observation", "peak_requested_bytes":7_u64});
+                assert_eq!(
+                    check_current_report(&native_observation),
+                    Err(Refusal::NonCanonicalField)
+                );
+                let mut missing_source = report.document.clone();
+                let children = mem::take(
+                    missing_source["coverage"]["children"]
+                        .as_array_mut()
+                        .unwrap(),
+                );
+                assert!(!children.is_empty());
+                assert_eq!(
+                    check_current_report(&missing_source),
+                    Err(Refusal::ChildCoverage)
+                );
+            },
+        );
     }
 }

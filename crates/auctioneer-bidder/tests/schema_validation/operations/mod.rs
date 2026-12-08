@@ -333,11 +333,36 @@ pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, 
 }
 
 fn validation_forwarding_profile(
-    _root: &[syn::Item],
+    root: &[syn::Item],
 ) -> Result<source_syntax::OriginalCall, Refusal> {
-    // After hosted RED, match the original signature/attributes/body before
-    // projecting via source_syntax::original_calls; the result remains syntax DATA.
-    Err(Refusal::PrimitiveSemanticsChanged)
+    let expected: syn::ItemFn = syn::parse_quote! {
+        #[cfg(not(target_arch = "wasm32"))]
+        pub(super) fn validate_native(owner: &str, value: &Value) -> Option<bool> {
+            generated::validate_native(owner, value)
+        }
+    };
+    let mut candidates = root.iter().filter_map(|item| {
+        if let syn::Item::Fn(function) = item
+            && function.sig.ident == expected.sig.ident
+        {
+            Some(function)
+        } else {
+            None
+        }
+    });
+    let actual = candidates
+        .next()
+        .ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    if candidates.next().is_some()
+        || source_syntax::tokens(actual) != source_syntax::tokens(&expected)
+    {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    let calls = source_syntax::original_calls("validate_native", &actual.block);
+    let [forwarding] = calls.as_slice() else {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    };
+    Ok(forwarding.clone())
 }
 
 fn initialization_profile(root: &[syn::Item], formats: &[syn::Item]) -> Result<(), Refusal> {

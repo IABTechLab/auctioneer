@@ -72,6 +72,7 @@ pub(in crate::schema_validation) struct SourceCallCensus {
     pub declarations: Vec<DeclarationCalls>,
     pub coordinator: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
     pub formats: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+    pub validation_forwarding: Option<operations::source_syntax::OriginalCall>,
     pub dispatch: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
     pub forwarding: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 }
@@ -321,11 +322,13 @@ fn inspect_bound_histories(
             profiles,
         })
     })();
+    let validation_forwarding = formats.validation_forwarding.ok();
     Ok(HistoryInspection {
         calls: SourceCallCensus {
             declarations: declaration_calls,
             coordinator: schedule.coordinator,
             formats: formats.functions,
+            validation_forwarding,
             dispatch,
             forwarding: schedule.forwarding,
         },
