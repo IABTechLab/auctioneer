@@ -57,7 +57,7 @@ use std::str::from_utf8;
 
 // Conditional applicability DATA at original serialization calls, not prices,
 // dependency bindings, successful whole-input admission or source completion.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum ScalarSourceDisposition {
     PrecheckedStringOrKey(operations::source_syntax::OriginalCall),
     NullBoolNumber(operations::source_syntax::OriginalCall),

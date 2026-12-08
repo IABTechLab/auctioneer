@@ -499,6 +499,7 @@ fn inspect_current_sources(
             scalar: scalar.as_ref().map_err(|_error| {
                 Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
             })?,
+            scalar_calls: &inspection.calls.coordinator,
             uuid: &primitive,
             manifest,
             view,
@@ -956,7 +957,7 @@ mod tests {
     use crate::schema_validation::operations::premises::programs::CurrentPrograms;
     use crate::schema_validation::operations::premises::tests::{
         CurrentPremiseControl, collect_current_observation_controls,
-        collect_current_premise_controls,
+        collect_current_premise_controls, collect_current_scalar_site_controls,
     };
     use crate::schema_validation::operations::premises::{CurrentBuildData, CurrentContext};
     use crate::schema_validation::{
@@ -1607,10 +1608,15 @@ mod tests {
         .unwrap()
     }
 
+    struct NumericControlGroups {
+        original: Vec<CurrentPremiseControl>,
+        scalar_sites: Vec<CurrentPremiseControl>,
+    }
+
     type CapturedNumericControls<'source> = (
         CurrentPrograms<'source>,
         CurrentBuildData,
-        Vec<CurrentPremiseControl>,
+        NumericControlGroups,
     );
 
     fn captured_numeric_controls<'source>(
@@ -1621,7 +1627,11 @@ mod tests {
         registry: &RegistryProjection,
         manifest: &Value,
     ) -> Result<CapturedNumericControls<'source>, Refusal> {
-        let programs = operations::premises::programs::current_programs(inputs, seed, view)
+        let inspected =
+            operations::premises::programs::inspect_current_programs(inputs, seed, view)
+                .map_err(|_error| Refusal::ProgramProfile)?;
+        let programs = inspected
+            .programs
             .map_err(|_error| Refusal::ProgramProfile)?;
         let build = captured_build_data(inputs, view, dependencies, manifest);
         let (_, bytes, _) = inputs
@@ -1634,16 +1644,21 @@ mod tests {
                 .map_err(|_error| {
                     Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
                 })?;
-        let controls = collect_current_premise_controls(CurrentContext {
+        let context = CurrentContext {
             build: &build,
             registry,
             programs: &programs,
             scalar: &scalar,
+            scalar_calls: &inspected.calls.coordinator,
             uuid: &uuid,
             manifest,
             view,
             dependencies,
-        });
+        };
+        let controls = NumericControlGroups {
+            original: collect_current_premise_controls(context),
+            scalar_sites: collect_current_scalar_site_controls(context),
+        };
         Ok((programs, build, controls))
     }
 
@@ -1677,6 +1692,42 @@ mod tests {
             "every normal numeric projection control must execute"
         );
         assert_current_control_outcomes(controls);
+    }
+
+    fn assert_scalar_site_controls(controls: Vec<CurrentPremiseControl>) {
+        assert_eq!(
+            controls.len(),
+            61,
+            "twenty source-record drifts, each before/changed/restored, plus retained observation"
+        );
+        assert_current_control_outcomes(controls);
+    }
+
+    fn assert_numeric_control_groups(
+        controls: NumericControlGroups,
+        observations: Vec<CurrentPremiseControl>,
+    ) {
+        assert_current_numeric_controls(controls.original);
+        assert_normal_numeric_controls(observations);
+        assert_scalar_site_controls(controls.scalar_sites);
+    }
+
+    fn retain_scalar_site_control(inspection: &ReportInspection) -> CurrentPremiseControl {
+        CurrentPremiseControl {
+            name: "normal observation retains original scalar serialization sites".into(),
+            actual: inspection
+                .scalar_sites
+                .as_ref()
+                .map_err(|_error| operations::premises::Refusal::ScalarProfile)
+                .and_then(|sites| {
+                    if inspection.numeric.scalar_sites() == sites.as_slice() {
+                        Ok(())
+                    } else {
+                        Err(operations::premises::Refusal::ScalarProfile)
+                    }
+                }),
+            expected: Ok(()),
+        }
     }
 
     fn assert_current_control_outcomes(controls: Vec<CurrentPremiseControl>) {
@@ -1762,7 +1813,7 @@ mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
         dependencies: &ResolvedRegexDependencies,
-    ) -> Vec<CurrentPremiseControl> {
+    ) -> NumericControlGroups {
         use crate::schema_cache_bounds::NfaDimensions;
         type DimensionSlot = fn(&mut NfaDimensions) -> &mut usize;
 
@@ -2083,7 +2134,8 @@ mod tests {
             observation_controls,
             own_types,
         ) = with_case(|seed, view, bodies, census, coverage, dependencies| {
-            let numeric_controls = assert_current_program_correspondence(seed, view, dependencies);
+            let mut numeric_controls =
+                assert_current_program_correspondence(seed, view, dependencies);
             assert_eq!(
                 describe_validation(seed, view, bodies, census, coverage)
                     .map(|report| report.document),
@@ -2092,6 +2144,9 @@ mod tests {
             assert_children_refuse(seed, view, bodies, census, coverage);
             assert_contexts_refuse(seed, view, bodies, census, coverage);
             let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+            numeric_controls
+                .scalar_sites
+                .push(retain_scalar_site_control(&inspection));
             let observation_controls = collect_normal_numeric_controls(&inspection, view);
             assert_retained_build_data(&inspection, seed, view);
             assert_report_call_inventory(&inspection, view);
@@ -2141,8 +2196,7 @@ mod tests {
             Ok((0, 1, 0, 0)),
             "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
         );
-        assert_current_numeric_controls(numeric_controls);
-        assert_normal_numeric_controls(observation_controls);
+        assert_numeric_control_groups(numeric_controls, observation_controls);
         assert_current_scalar_sites(&scalar_sites);
         assert_eq!(
             report["status"], "CommonSourceComplete",

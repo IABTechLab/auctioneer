@@ -230,14 +230,6 @@ pub(in crate::schema_validation) enum Refusal {
     },
 }
 
-pub(in crate::schema_validation) fn current_programs<'a>(
-    inputs: &SourceInputs<'_>,
-    seed: &CapturedSeed,
-    view: ValidationView<'a>,
-) -> Result<CurrentPrograms<'a>, Refusal> {
-    inspect_current_programs(inputs, seed, view)?.programs
-}
-
 pub(in crate::schema_validation) fn inspect_current_programs<'a>(
     inputs: &SourceInputs<'_>,
     seed: &CapturedSeed,

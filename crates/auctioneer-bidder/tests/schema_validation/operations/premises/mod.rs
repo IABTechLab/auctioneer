@@ -11,14 +11,16 @@
 //! Effect arithmetic remains unqualified DATA. Full operation applicability,
 //! lifetime/covered-by composition and all five derivations remain incomplete.
 
-use super::PrimitiveSource;
+use super::{PrimitiveSource, source_syntax::OriginalCall};
 use crate::schema_build::{
     RegistryProjection, ResolvedRegexDependencies, schema_regex_vendor::VerifiedSource,
 };
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate};
 use crate::schema_validation::handoff::SourceInputs;
-use crate::schema_validation::work::ScalarContract;
+use crate::schema_validation::work::{
+    ScalarContract, ScalarSourceDisposition, scalar_source_dispositions,
+};
 use crate::schema_vendor::VerifiedSource as CompilerSource;
 use auctioneer_config::schema_staging_codegen::CANDIDATE_OPTIONS;
 use serde_json::{Value, json};
@@ -202,6 +204,7 @@ pub(in crate::schema_validation) struct CurrentContext<'a, 'source: 'a> {
     pub registry: &'a RegistryProjection,
     pub programs: &'a programs::CurrentPrograms<'source>,
     pub scalar: &'a ScalarContract,
+    pub scalar_calls: &'a BTreeMap<String, Vec<OriginalCall>>,
     pub uuid: &'a PrimitiveSource,
     pub manifest: &'a Value,
     pub view: ValidationView<'source>,
@@ -241,6 +244,7 @@ pub(in crate::schema_validation) struct CurrentPremiseData<'a, 'source: 'a> {
     programs: Vec<programs::Association<'a, &'a HalfSearchCertificate>>,
     caps: Caps,
     scalar_profile: CurrentScalarProfile,
+    scalar_sites: Vec<ScalarSourceDisposition>,
     target_requirements: [TargetRequirement; 5],
 }
 
@@ -251,9 +255,16 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
     constants: RequiredConstants,
     caps: Caps,
     scalar_profile: CurrentScalarProfile,
+    scalar_sites: Vec<ScalarSourceDisposition>,
     target_requirements: [TargetRequirement; 5],
     binding: Value,
     programs: BTreeMap<String, programs::ProgramCorrespondence>,
+}
+
+impl CurrentPremiseObservation {
+    pub(in crate::schema_validation) fn scalar_sites(&self) -> &[ScalarSourceDisposition] {
+        &self.scalar_sites
+    }
 }
 
 impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
@@ -289,6 +300,7 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             constants: self.constants,
             caps: self.caps,
             scalar_profile: self.scalar_profile,
+            scalar_sites: self.scalar_sites,
             target_requirements: self.target_requirements,
             binding: self.context.view.binding().clone(),
             programs,
@@ -314,6 +326,10 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
                 .collect(),
             caps,
             scalar_profile: context.scalar.current_profile(),
+            // Existing source projection only; association enforcement stays
+            // unchanged until the new below-projection controls obtain RED.
+            scalar_sites: scalar_source_dispositions(context.scalar_calls)
+                .map_err(|_error| Refusal::ScalarProfile)?,
             target_requirements: [
                 TargetRequirement::Unavailable(TargetFact::ArtifactAbiPanicLayoutAndFrames),
                 TargetRequirement::Unavailable(TargetFact::AllocatorAllocationSuccess),
@@ -740,7 +756,12 @@ pub(in crate::schema_validation) mod tests {
     use crate::schema_cache_bounds::NfaDimensions;
     use crate::schema_residency::descriptor::ValidationView;
     use crate::schema_selected_half_search::HalfDirection;
+    use crate::schema_validation::operations::source_syntax::OriginalCall;
+    use crate::schema_validation::work::ScalarSourceDisposition::{
+        NullBoolNumber, PrecheckedStringOrKey,
+    };
     use crate::schema_validation::work::{ScalarContract, SourceHistories};
+    use crate::schema_validation::work::{ScalarSourceDisposition, scalar_source_dispositions};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
@@ -980,6 +1001,142 @@ pub(in crate::schema_validation) mod tests {
         let mut candidate = CurrentPremiseData::observe(context)?;
         edit(&mut candidate)?;
         candidate.bind().map(|_packet| ())
+    }
+
+    // Association controls edit projected DATA only; report asserts after closing.
+    pub(in crate::schema_validation) fn collect_current_scalar_site_controls(
+        context: CurrentContext<'_, '_>,
+    ) -> Vec<CurrentPremiseControl> {
+        type CallEdit = fn(&mut OriginalCall);
+        let edits: [(&str, CallEdit); 6] = [
+            ("function", |call| {
+                call.function.push_str("::scalar_control");
+            }),
+            ("ordinal", |call| call.ordinal ^= 1),
+            ("expression", |call| {
+                call.expression.push_str(" scalar_control");
+            }),
+            ("callee", |call| call.callee.push_str("_scalar_control")),
+            ("receiver", |call| {
+                call.receiver = match call.receiver.take() {
+                    Some(_) => None,
+                    None => Some("scalar_control".into()),
+                };
+            }),
+            ("arguments", |call| {
+                call.arguments.push("scalar_control".into());
+            }),
+        ];
+        let mut controls = Vec::new();
+        for (index, site) in [(0, "prechecked-string-or-key"), (1, "null-bool-number")] {
+            for (field, edit) in edits {
+                collect_scalar_site_edit(
+                    context,
+                    &format!("{site} {field}"),
+                    |sites| {
+                        let call = match &mut sites[index] {
+                            PrecheckedStringOrKey(call) | NullBoolNumber(call) => call,
+                        };
+                        edit(call);
+                    },
+                    &mut controls,
+                );
+            }
+            collect_scalar_site_edit(
+                context,
+                &format!("{site} tag"),
+                |sites| {
+                    sites[index] = match &sites[index] {
+                        PrecheckedStringOrKey(call) => NullBoolNumber(call.clone()),
+                        NullBoolNumber(call) => PrecheckedStringOrKey(call.clone()),
+                    };
+                },
+                &mut controls,
+            );
+            collect_scalar_site_edit(
+                context,
+                &format!("{site} remove"),
+                |sites| {
+                    sites.remove(index);
+                },
+                &mut controls,
+            );
+            collect_scalar_site_edit(
+                context,
+                &format!("{site} duplicate"),
+                |sites| {
+                    sites.push(sites[index].clone());
+                },
+                &mut controls,
+            );
+        }
+        collect_scalar_site_edit(
+            context,
+            "extra fake caller",
+            |sites| {
+                let mut fake = sites[0].clone();
+                match &mut fake {
+                    PrecheckedStringOrKey(call) | NullBoolNumber(call) => {
+                        call.function.push_str("::fake");
+                    }
+                }
+                sites.push(fake);
+            },
+            &mut controls,
+        );
+        collect_scalar_site_edit(
+            context,
+            "reverse order",
+            |sites| sites.reverse(),
+            &mut controls,
+        );
+        controls
+    }
+
+    fn collect_scalar_site_edit(
+        context: CurrentContext<'_, '_>,
+        name: &str,
+        edit: impl Fn(&mut Vec<ScalarSourceDisposition>),
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        let source_sites = scalar_source_dispositions(context.scalar_calls);
+        for (stage, expected) in [
+            ("before", Ok(())),
+            ("changed", Err(Refusal::ScalarProfile)),
+            ("restored", Ok(())),
+        ] {
+            let actual = current_probe(context, |packet| {
+                let original = source_sites
+                    .as_ref()
+                    .map_err(|_error| Refusal::CurrentContext)?;
+                if !matches!(
+                    original.as_slice(),
+                    [PrecheckedStringOrKey(_), NullBoolNumber(_)]
+                ) || packet.scalar_sites != *original
+                {
+                    return Err(Refusal::CurrentContext);
+                }
+                let before = packet.scalar_sites.clone();
+                if stage != "before" {
+                    edit(&mut packet.scalar_sites);
+                    if packet.scalar_sites == before {
+                        return Err(Refusal::CurrentContext);
+                    }
+                }
+                if stage == "restored" {
+                    packet.scalar_sites = before;
+                    if packet.scalar_sites != *original {
+                        return Err(Refusal::CurrentContext);
+                    }
+                }
+                Ok(())
+            });
+            controls.push(CurrentPremiseControl {
+                name: format!("actual scalar site {name}: {stage}"),
+                actual,
+                expected,
+            });
+        }
     }
 
     // Return every outcome; the report owner asserts only after its closing checks.
