@@ -5,6 +5,7 @@
 use super::FrameBytes;
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
+use crate::schema_validation::operations::source_syntax::OriginalCall;
 use crate::schema_validation::{
     handoff::{self, CheckedBodies},
     operations::{
@@ -14,6 +15,7 @@ use crate::schema_validation::{
     storage::{OwnerSchedule, owner_schedule_data},
     work::SourceRole,
 };
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
@@ -125,6 +127,98 @@ impl GeneratedStackData {
     pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> bool {
         self.shape.frames.iter().all(|frame| frame.bytes.is_none())
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DispatchExitKind {
+    FactoryNone,
+    FactoryUnwind,
+    NormalReturn,
+    ValidationUnwind,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct DispatchCall {
+    source: OriginalCall,
+    generated_root: usize,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct DispatchExit {
+    kind: DispatchExitKind,
+    generated_frames: Vec<FrameKey>,
+    wrapper_drop: bool,
+    cache_drops: Vec<StackDuty>,
+}
+
+// Conditional source composition: the dispatcher remains active around each
+// referenced generated root and each serial local release. Whole helper
+// protocols, outer caller composition and target frame bytes remain required.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedDispatchStackData {
+    owner: String,
+    marker: String,
+    dispatcher: String,
+    frame: Option<FrameBytes>,
+    calls: [DispatchCall; 2],
+    exits: Vec<DispatchExit>,
+}
+
+impl GeneratedDispatchStackData {
+    pub(in crate::schema_validation) fn association(&self) -> (&str, &str, [usize; 2]) {
+        (
+            &self.owner,
+            &self.marker,
+            self.calls.each_ref().map(|call| call.generated_root),
+        )
+    }
+
+    pub(in crate::schema_validation) fn caller_frame_unavailable(&self) -> bool {
+        self.frame.is_none()
+    }
+
+    pub(in crate::schema_validation) fn release_counts(&self) -> Option<[usize; 4]> {
+        let [none, factory_unwind, normal, validation_unwind] = self.exits.as_slice() else {
+            return None;
+        };
+        let expected = [
+            (DispatchExitKind::FactoryNone, false),
+            (DispatchExitKind::FactoryUnwind, false),
+            (DispatchExitKind::NormalReturn, true),
+            (DispatchExitKind::ValidationUnwind, true),
+        ];
+        if self.exits.iter().zip(expected).any(|(exit, (kind, drop))| {
+            exit.kind != kind || exit.wrapper_drop != drop || !exit.generated_frames.is_empty()
+        }) {
+            return None;
+        }
+        Some([none, factory_unwind, normal, validation_unwind].map(|exit| exit.cache_drops.len()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum DispatchRefusal {
+    NotDerived,
+    Owner,
+    MissingDispatcher,
+    DuplicateDispatcher,
+    CallShape,
+    Root,
+    Lifecycle,
+}
+
+// The caller authenticates the unchanged auxiliary syntax with CheckedBodies
+// before and after this join. The existing C/I grammar owns dispatch semantics;
+// this adds no Rust parser, dependency cost model or source capability.
+pub(in crate::schema_validation) fn generated_dispatch_stack_data(
+    _recipe: &Recipe,
+    _schedule: &OwnerSchedule,
+    _graph: &Value,
+    _owner: &str,
+    _marker: &str,
+    _auxiliary: &[syn::Item],
+) -> Result<GeneratedDispatchStackData, DispatchRefusal> {
+    Err(DispatchRefusal::NotDerived)
 }
 
 // Reuse the original projections and refusal order without another body
@@ -2261,13 +2355,13 @@ mod native_budget {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivePath, CallEdge, CounterCallback, DutyKind, FrameBytes, FrameKey, FrameSlot,
-        GeneratedStackData, InputCall, InputChild, InputCleanup, InputDependency, InputDescent,
-        InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback, InputRecurrence,
-        InputRelease, InputSerialization, InputSite, InputStackContract, InputStackData,
-        InputStackRefusal, InputVisitBound, OwnerAnalysis, PartialCleanupPath, Refusal, StackDuty,
-        StackShape, UnwindCleanupPath, check_sources, derive_input_stack, derive_shape,
-        generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
+        ActivePath, CallEdge, CheckedBodies, CounterCallback, DutyKind, FrameBytes, FrameKey,
+        FrameSlot, GeneratedStackData, InputCall, InputChild, InputCleanup, InputDependency,
+        InputDescent, InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback,
+        InputRecurrence, InputRelease, InputSerialization, InputSite, InputStackContract,
+        InputStackData, InputStackRefusal, InputVisitBound, OwnerAnalysis, PartialCleanupPath,
+        Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources, derive_input_stack,
+        derive_shape, generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{descriptor::ValidationView, with_current_descriptor};
@@ -3854,7 +3948,7 @@ mod tests {
 
     #[test]
     fn actual_stack_roots_and_call_sites_match_the_capture() {
-        let guarded = with_current_descriptor(|seed, descriptor, _dependencies| {
+        let (guarded, dispatch) = with_current_descriptor(|seed, descriptor, _dependencies| {
             let view = descriptor.validation_view().unwrap();
             assert_eq!(view.check_handoff(view.assignments()), Ok(()));
             let declarations = view
@@ -3912,11 +4006,258 @@ mod tests {
             assert_eq!(checked.recheck(view), Ok(()));
             super::native_budget::assert_current(seed, view);
             assert_eq!(checked.recheck(view), Ok(()));
-            Ok(current_guard_count(checked.analyses()))
+            let dispatch = collect_dispatch_controls(&checked, view);
+            assert_eq!(checked.recheck(view), Ok(()));
+            Ok((current_guard_count(checked.analyses()), dispatch))
         })
         .unwrap();
         // Check owned census DATA only after the source and outer capture close.
         assert_eq!(guarded, 0, "patched current generated guard census");
+        assert_dispatch_controls(dispatch);
+    }
+
+    struct DispatchControl {
+        name: String,
+        actual: Result<super::GeneratedDispatchStackData, super::DispatchRefusal>,
+        expected: Result<super::GeneratedDispatchStackData, super::DispatchRefusal>,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum DispatchEdit {
+        MissingDispatcher,
+        DuplicateDispatcher,
+        EmptyDispatcher,
+        MissingOwner,
+        MissingFactory,
+        MissingValidation,
+        FactoryResult,
+    }
+
+    fn expected_dispatch(
+        analysis: &OwnerAnalysis,
+        graph: &Value,
+        schedule: &OwnerSchedule,
+    ) -> super::GeneratedDispatchStackData {
+        use super::{DispatchCall, DispatchExit, DispatchExitKind, GeneratedDispatchStackData};
+        use crate::schema_validation::operations::source_syntax::{OriginalCall, tokens};
+
+        let retention = graph["auxiliary"]["roots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["kind"] == "inline-retention-row"
+                    && row["details"]["owner"] == analysis.owner
+                    && row["details"]["marker"] == analysis.marker
+            })
+            .unwrap();
+        let ordinal: usize = retention["details"]["entry"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("STAGED_VALIDATOR_")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let marker: syn::Ident = syn::parse_str(&analysis.marker).unwrap();
+        let factory: syn::Expr = syn::parse_quote!(#marker::new_search_cache());
+        let factory_name: syn::Expr = syn::parse_quote!(#marker::new_search_cache);
+        let validation: syn::Expr = syn::parse_quote!(#marker::is_valid(value, &mut cache));
+        let validation_name: syn::Expr = syn::parse_quote!(#marker::is_valid);
+        let cache: syn::Expr = syn::parse_quote!(&mut cache);
+        let (factory_root, validation_root) = schedule.roots();
+        let drops = schedule
+            .initializers()
+            .map(|(field, program, site, _)| StackDuty {
+                site: site.clone(),
+                kind: DutyKind::CacheDrop {
+                    field: field.to_owned(),
+                    program: program.to_owned(),
+                },
+            })
+            .collect::<Vec<_>>();
+        let base_ordinal = ordinal
+            .checked_mul(3)
+            .expect("fixture owner ordinal fits the original call census");
+        let exit = |kind, wrapper_drop, cache_drops| DispatchExit {
+            kind,
+            wrapper_drop,
+            cache_drops,
+            generated_frames: Vec::new(),
+        };
+        GeneratedDispatchStackData {
+            owner: analysis.owner.clone(),
+            marker: analysis.marker.clone(),
+            dispatcher: "validate_native".into(),
+            frame: None,
+            calls: [
+                DispatchCall {
+                    source: OriginalCall {
+                        function: "validate_native".into(),
+                        ordinal: base_ordinal,
+                        expression: tokens(&factory),
+                        callee: tokens(&factory_name),
+                        receiver: None,
+                        arguments: Vec::new(),
+                    },
+                    generated_root: factory_root,
+                },
+                DispatchCall {
+                    source: OriginalCall {
+                        function: "validate_native".into(),
+                        ordinal: base_ordinal
+                            .checked_add(2)
+                            .expect("fixture validation call follows its cache factory"),
+                        expression: tokens(&validation),
+                        callee: tokens(&validation_name),
+                        receiver: None,
+                        arguments: vec!["value".into(), tokens(&cache)],
+                    },
+                    generated_root: validation_root,
+                },
+            ],
+            exits: vec![
+                exit(DispatchExitKind::FactoryNone, false, Vec::new()),
+                exit(DispatchExitKind::FactoryUnwind, false, Vec::new()),
+                exit(DispatchExitKind::NormalReturn, true, drops.clone()),
+                exit(DispatchExitKind::ValidationUnwind, true, drops),
+            ],
+        }
+    }
+
+    fn edit_dispatch(
+        edit: DispatchEdit,
+        analysis: &OwnerAnalysis,
+        graph: &mut Value,
+        auxiliary: &mut Vec<syn::Item>,
+        recipe: &mut Recipe,
+        roots: (usize, usize),
+    ) {
+        match edit {
+            DispatchEdit::MissingDispatcher => auxiliary.retain(|item| {
+                !matches!(item, syn::Item::Fn(function) if function.sig.ident == "validate_native")
+            }),
+            DispatchEdit::DuplicateDispatcher => {
+                let function = auxiliary.iter().find(|item| {
+                    matches!(item, syn::Item::Fn(function) if function.sig.ident == "validate_native")
+                }).unwrap().clone();
+                auxiliary.push(function);
+            }
+            DispatchEdit::EmptyDispatcher => {
+                for item in auxiliary {
+                    if let syn::Item::Fn(function) = item
+                        && function.sig.ident == "validate_native"
+                    {
+                        *function.block = syn::parse_quote!({ None });
+                    }
+                }
+            }
+            DispatchEdit::MissingOwner => graph["declarations"].as_array_mut().unwrap()
+                .retain(|row| row["owner"] != analysis.owner),
+            DispatchEdit::MissingFactory => { recipe.functions.remove(&roots.0).unwrap(); }
+            DispatchEdit::MissingValidation => { recipe.functions.remove(&roots.1).unwrap(); }
+            DispatchEdit::FactoryResult => {
+                recipe.functions.get_mut(&roots.0).unwrap().result = Ty::Bool;
+            }
+        }
+    }
+
+    fn collect_dispatch_controls(
+        checked: &CheckedBodies<'_, OwnerAnalysis>,
+        view: ValidationView<'_>,
+    ) -> (usize, Vec<DispatchControl>) {
+        use super::{DispatchRefusal, generated_dispatch_stack_data};
+
+        let mut controls = Vec::new();
+        for analysis in checked.analyses() {
+            let recipe = analysis.operations.recipe();
+            let schedule =
+                owner_schedule_data(recipe, view.graph(), &analysis.owner, &analysis.marker)
+                    .unwrap();
+            let derive = |candidate_recipe: &Recipe, graph: &Value, auxiliary: &[syn::Item]| {
+                generated_dispatch_stack_data(
+                    candidate_recipe,
+                    &schedule,
+                    graph,
+                    &analysis.owner,
+                    &analysis.marker,
+                    auxiliary,
+                )
+            };
+            let normal = || derive(recipe, view.graph(), checked.auxiliary());
+            controls.push(DispatchControl {
+                name: format!("{}: normal", analysis.owner),
+                actual: normal(),
+                expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+            });
+            for (edit, refusal) in [
+                (
+                    DispatchEdit::MissingDispatcher,
+                    DispatchRefusal::MissingDispatcher,
+                ),
+                (
+                    DispatchEdit::DuplicateDispatcher,
+                    DispatchRefusal::DuplicateDispatcher,
+                ),
+                (DispatchEdit::EmptyDispatcher, DispatchRefusal::CallShape),
+                (DispatchEdit::MissingOwner, DispatchRefusal::Owner),
+                (DispatchEdit::MissingFactory, DispatchRefusal::Root),
+                (DispatchEdit::MissingValidation, DispatchRefusal::Root),
+                (DispatchEdit::FactoryResult, DispatchRefusal::Lifecycle),
+            ] {
+                controls.push(DispatchControl {
+                    name: format!("{}: {edit:?} before", analysis.owner),
+                    actual: normal(),
+                    expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+                });
+                let mut changed_graph = view.graph().clone();
+                let mut changed_auxiliary = checked.auxiliary().to_vec();
+                let mut changed_recipe = recipe.clone();
+                edit_dispatch(
+                    edit,
+                    analysis,
+                    &mut changed_graph,
+                    &mut changed_auxiliary,
+                    &mut changed_recipe,
+                    schedule.roots(),
+                );
+                controls.push(DispatchControl {
+                    name: format!("{}: {edit:?} changed", analysis.owner),
+                    actual: derive(&changed_recipe, &changed_graph, &changed_auxiliary),
+                    expected: Err(refusal),
+                });
+                controls.push(DispatchControl {
+                    name: format!("{}: {edit:?} restored", analysis.owner),
+                    actual: normal(),
+                    expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+                });
+            }
+        }
+        (checked.analyses().len(), controls)
+    }
+
+    fn assert_dispatch_controls((owners, controls): (usize, Vec<DispatchControl>)) {
+        assert!(owners > 0);
+        assert_eq!(
+            controls.len(),
+            owners
+                .checked_mul(22)
+                .expect("fixture owner count fits its named controls"),
+            "all owner/branch controls must execute"
+        );
+        let names = controls
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(names.len(), controls.len());
+        let failures = controls
+            .iter()
+            .filter(|row| row.actual != row.expected)
+            .map(|row| (&row.name, &row.actual, &row.expected))
+            .collect::<Vec<_>>();
+        assert!(
+            failures.is_empty(),
+            "dispatch source/lifetime controls failed: {failures:?}"
+        );
     }
 
     fn assert_generated_stack_composition(analyses: &[OwnerAnalysis], graph: &Value) {

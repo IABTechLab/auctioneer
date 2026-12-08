@@ -112,6 +112,7 @@ struct GeneratedStorageSchedule {
     marker: String,
     schedule: storage::OwnerSchedule,
     stack: Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
+    dispatch: Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
 }
 
 // Retained partial source results, not common-source proof authority.
@@ -376,6 +377,14 @@ fn derive_current_derivations(
             owner: owner.clone(),
             marker: marker.clone(),
             stack: stack::generated_stack_data(body.recipe(), &schedule),
+            dispatch: stack::generated_dispatch_stack_data(
+                body.recipe(),
+                &schedule,
+                view.graph(),
+                owner,
+                marker,
+                bodies.auxiliary(),
+            ),
             schedule,
         });
     }
@@ -2538,6 +2547,7 @@ mod tests {
             assert_eq!(report.document, current);
             assert_generated_storage_sources(&report, view);
             assert_generated_stack_sources(&report, bodies);
+            assert_generated_dispatch_sources(&report, view);
             assert_source_derivation_output(&report);
         });
     }
@@ -2601,6 +2611,52 @@ mod tests {
                 .iter()
                 .all(|(_, result)| *result == Ok((true, true, true))),
             "canonical report must retain generated stack roots, frames and unavailable target bytes: {outcomes:?}"
+        );
+    }
+
+    fn assert_generated_dispatch_sources(report: &CurrentReport, view: ValidationView<'_>) {
+        let expected = view.graph()["declarations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    (
+                        row["owner"].as_str().unwrap(),
+                        row["marker"].as_str().unwrap(),
+                    ),
+                    row["initialization"].as_array().unwrap().len(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let outcomes = report
+            .derivations
+            .generated_storage
+            .iter()
+            .map(|row| {
+                let owner = row.owner.as_str();
+                let marker = row.marker.as_str();
+                let fields = expected[&(owner, marker)];
+                let (factory, validation) = row.schedule.roots();
+                (
+                    owner,
+                    row.dispatch.as_ref().map(|joined| {
+                        (
+                            joined.association() == (owner, marker, [factory, validation]),
+                            joined.release_counts() == Some([0, 0, fields, fields]),
+                            joined.caller_frame_unavailable(),
+                        )
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(outcomes.len(), expected.len());
+        assert!(!outcomes.is_empty());
+        assert!(
+            outcomes
+                .iter()
+                .all(|(_, result)| *result == Ok((true, true, true))),
+            "canonical report must retain the actual dispatch roots and local cache-release branches: {outcomes:?}"
         );
     }
 

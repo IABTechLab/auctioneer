@@ -215,6 +215,7 @@ pub(super) struct FormatInspection {
     pub functions: BTreeMap<String, Vec<source_syntax::OriginalCall>>,
     pub uuid: Result<PrimitiveSource, Refusal>,
     pub initialization: Result<(), Refusal>,
+    pub validation_forwarding: Result<source_syntax::OriginalCall, Refusal>,
 }
 
 impl BodyOperations {
@@ -327,7 +328,16 @@ pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, 
         functions,
         uuid: uuid_primitive(items),
         initialization: initialization_profile(&file.items, items),
+        validation_forwarding: validation_forwarding_profile(&file.items),
     })
+}
+
+fn validation_forwarding_profile(
+    _root: &[syn::Item],
+) -> Result<source_syntax::OriginalCall, Refusal> {
+    // After hosted RED, match the original signature/attributes/body before
+    // projecting via source_syntax::original_calls; the result remains syntax DATA.
+    Err(Refusal::PrimitiveSemanticsChanged)
 }
 
 fn initialization_profile(root: &[syn::Item], formats: &[syn::Item]) -> Result<(), Refusal> {
@@ -1532,6 +1542,137 @@ mod tests {
             classify_source_body(&syntax, &[primitive], &[]),
             Err(Refusal::PrimitiveSemanticsChanged)
         );
+        assert_validation_forwarding_source();
+    }
+
+    fn assert_validation_forwarding_source() {
+        let original: syn::ItemFn = syn::parse_quote! {
+            #[cfg(not(target_arch = "wasm32"))]
+            pub(super) fn validate_native(owner: &str, value: &Value) -> Option<bool> {
+                generated::validate_native(owner, value)
+            }
+        };
+        let source: syn::File = syn::parse_quote! {
+            #original
+            mod formats {}
+        };
+        let expected_call = super::source_syntax::OriginalCall {
+            function: "validate_native".to_owned(),
+            ordinal: 0,
+            expression: "generated :: validate_native (owner , value)".to_owned(),
+            callee: "generated :: validate_native".to_owned(),
+            receiver: None,
+            arguments: vec!["owner".to_owned(), "value".to_owned()],
+        };
+        let [syn::Stmt::Expr(expression, None)] = original.block.stmts.as_slice() else {
+            panic!("fixture must contain the original tail call");
+        };
+        assert_eq!(
+            expression.to_token_stream().to_string(),
+            expected_call.expression
+        );
+        let inspect = |candidate: &syn::File| {
+            let inspection =
+                super::inspect_current_formats(candidate.to_token_stream().to_string().as_bytes())?;
+            inspection.validation_forwarding
+        };
+        let mut observed = vec![("original", "positive", inspect(&source))];
+        let mut expected = vec![("original", "positive", Ok(expected_call.clone()))];
+        for mutation in [
+            "missing-function",
+            "duplicate-function",
+            "cfg",
+            "argument-swap",
+            "owner-replacement",
+            "value-replacement",
+            "extra-call",
+            "return-type",
+            "body",
+        ] {
+            let mut changed = source.clone();
+            assert_eq!(
+                root(&mut changed).to_token_stream().to_string(),
+                original.to_token_stream().to_string()
+            );
+            let before = inspect(&changed);
+            change_validation_forwarding_fixture(&mut changed, mutation);
+            assert_ne!(
+                changed.to_token_stream().to_string(),
+                source.to_token_stream().to_string(),
+                "{mutation}"
+            );
+            let altered = inspect(&changed);
+            match mutation {
+                "missing-function" => changed.items.insert(0, syn::Item::Fn(original.clone())),
+                "duplicate-function" => {
+                    assert_eq!(changed.items.len(), 3);
+                    let duplicate = changed.items.remove(1);
+                    assert_eq!(
+                        duplicate.to_token_stream().to_string(),
+                        original.to_token_stream().to_string()
+                    );
+                }
+                _ => *root(&mut changed) = original.clone(),
+            }
+            assert_eq!(
+                changed.to_token_stream().to_string(),
+                source.to_token_stream().to_string(),
+                "{mutation} restored"
+            );
+            observed.extend([
+                (mutation, "before", before),
+                (mutation, "changed", altered),
+                (mutation, "restored", inspect(&changed)),
+            ]);
+            expected.extend([
+                (mutation, "before", Ok(expected_call.clone())),
+                (mutation, "changed", Err(Refusal::PrimitiveSemanticsChanged)),
+                (mutation, "restored", Ok(expected_call.clone())),
+            ]);
+        }
+        assert_eq!(
+            observed, expected,
+            "forwarding is original call DATA, not proof"
+        );
+    }
+
+    fn change_validation_forwarding_fixture(source: &mut syn::File, mutation: &str) {
+        assert_eq!(source.items.len(), 2);
+        if mutation == "missing-function" {
+            source.items.remove(0);
+            return;
+        }
+        if mutation == "duplicate-function" {
+            let duplicate = source.items.first().unwrap().clone();
+            source.items.insert(1, duplicate);
+            return;
+        }
+        let function = root(source);
+        match mutation {
+            "cfg" => {
+                function.attrs = vec![syn::parse_quote!(#[cfg(target_arch = "wasm32")])];
+            }
+            "argument-swap" => {
+                function.block = syn::parse_quote!({ generated::validate_native(value, owner) });
+            }
+            "owner-replacement" => {
+                function.block =
+                    syn::parse_quote!({ generated::validate_native("fake-owner", value) });
+            }
+            "value-replacement" => {
+                function.block =
+                    syn::parse_quote!({ generated::validate_native(owner, &Value::Null) });
+            }
+            "extra-call" => {
+                function.block = syn::parse_quote!({
+                    fake_runtime();
+                    generated::validate_native(owner, value)
+                });
+            }
+            "return-type" => function.sig.output = syn::parse_quote!(-> bool),
+            "body" => function.block = syn::parse_quote!({ None }),
+            _ => panic!("undeclared forwarding source control"),
+        }
     }
 
     #[test]
