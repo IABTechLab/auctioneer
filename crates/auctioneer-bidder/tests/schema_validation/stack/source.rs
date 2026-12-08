@@ -1906,15 +1906,15 @@ mod native_budget {
             }
             Edit::ExpiryAfterValidation | Edit::BudgetCallback => {
                 let tail = block.stmts.last_mut().unwrap();
-                let original: syn::Stmt = syn::parse_quote!(Ok(validate()));
+                let original = syn::Stmt::Expr(syn::parse_quote!(Ok(validate())), None);
                 assert_eq!(tokens(tail), tokens(&original));
                 if matches!(edit, Edit::ExpiryAfterValidation) {
-                    *tail = syn::parse_quote!(Ok(validated));
+                    *tail = syn::Stmt::Expr(syn::parse_quote!(Ok(validated)), None);
                     block
                         .stmts
                         .insert(0, syn::parse_quote!(let validated = validate();));
                 } else {
-                    *tail = syn::parse_quote!(Ok(false));
+                    *tail = syn::Stmt::Expr(syn::parse_quote!(Ok(false)), None);
                 }
             }
             Edit::NativeCallback => {
