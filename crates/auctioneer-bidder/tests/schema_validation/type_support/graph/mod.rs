@@ -1,5 +1,7 @@
 //! Resolved own-type structure DATA; no destructor or cost certificate.
 
+mod resolve;
+
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -25,6 +27,7 @@ pub(super) struct Id {
 pub(super) enum Ty {
     Own(Id),
     External(&'static str, Vec<Self>),
+    Parameter(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -56,18 +59,8 @@ pub(super) enum Refusal {
     Unsupported,
 }
 
-// The tests-first checkpoint deliberately has no successful graph producer.
 pub(super) fn derive(sources: &[SourceModule<'_>], roots: &[Root<'_>]) -> Result<Graph, Refusal> {
-    if sources
-        .iter()
-        .any(|source| source.module.is_empty() || source.file.items.is_empty())
-        || roots
-            .iter()
-            .any(|root| root.module.is_empty() || root.name.is_empty())
-    {
-        return Err(Refusal::Unsupported);
-    }
-    Err(Refusal::Unsupported)
+    resolve::derive(sources, roots)
 }
 
 #[cfg(test)]
@@ -407,6 +400,92 @@ mod tests {
                 .iter()
                 .all(|result| *result == Ok(expected.clone())),
             "the valid root closure must not be replaced by blanket refusal: {positives:#?}"
+        );
+    }
+
+    #[test]
+    fn lexical_expansions_and_shadowed_derive_prefixes_refuse() {
+        let baseline = fixture();
+        let wanted = expected();
+        let mut results = Vec::new();
+        for (name, addition, derives) in [
+            (
+                "unvisited function",
+                syn::parse_quote!(
+                    #[fake_expand]
+                    fn helper() {}
+                ),
+                None,
+            ),
+            (
+                "unvisited type",
+                syn::parse_quote!(
+                    #[fake_expand]
+                    struct Helper;
+                ),
+                None,
+            ),
+            (
+                "conditional metadata prefix",
+                syn::parse_quote!(
+                    #[cfg(any())]
+                    use other_macros as auctioneer_macros;
+                ),
+                Some(syn::parse_quote!(#[derive(auctioneer_macros::OpenRtbFieldMetadata)])),
+            ),
+            (
+                "wrong metadata prefix",
+                syn::parse_quote!(
+                    use other_macros as auctioneer_macros;
+                ),
+                Some(syn::parse_quote!(#[derive(auctioneer_macros::OpenRtbFieldMetadata)])),
+            ),
+            (
+                "conditional serde prefix",
+                syn::parse_quote!(
+                    #[cfg(any())]
+                    use other_serde as serde;
+                ),
+                Some(syn::parse_quote!(#[derive(Serialize, Deserialize)])),
+            ),
+            (
+                "wrong serde prefix",
+                syn::parse_quote!(
+                    use other_serde as serde;
+                ),
+                Some(syn::parse_quote!(#[derive(Serialize, Deserialize)])),
+            ),
+        ] {
+            let mut changed = fixture();
+            let before = analyze(&baseline);
+            changed[1].items.push(addition);
+            if let Some(attribute) = derives {
+                request(&mut changed).attrs.push(attribute);
+                if name.contains("serde") {
+                    changed[1].items.push(syn::parse_quote!(
+                        use serde::{Serialize, Deserialize};
+                    ));
+                }
+            }
+            assert_ne!(
+                changed.iter().map(tokens).collect::<Vec<_>>(),
+                baseline.iter().map(tokens).collect::<Vec<_>>(),
+                "{name}"
+            );
+            results.push((name, before, analyze(&changed), analyze(&fixture())));
+        }
+        assert_eq!(
+            results.len(),
+            6,
+            "both expansion and dependency-prefix paths must execute"
+        );
+        assert!(
+            results.iter().all(
+                |(_, before, altered, restored)| *before == Ok(wanted.clone())
+                    && *altered == Err(Refusal::Unsupported)
+                    && *restored == Ok(wanted.clone())
+            ),
+            "unvisited expansion/derive binding controls: {results:#?}"
         );
     }
 }

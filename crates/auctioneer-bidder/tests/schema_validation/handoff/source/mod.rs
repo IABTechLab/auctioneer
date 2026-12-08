@@ -1089,12 +1089,14 @@ mod tests {
             let mut registry_acceptance = None;
             let mut history_seed_refusal = None;
             let mut normalized_parent = None;
+            let mut current_types = None;
             let expected_programs = expected_programs(view);
             let changed = seed_with_changed_rust(seed);
             assert_ne!(changed.rust, seed.rust);
             let actual = with_current_sources(seed, view, |inputs| {
                 let count = inspect_inputs(inputs, &data);
                 normalized_parent = Some(type_support::current_parent(inputs));
+                current_types = Some(type_support::inspect(inputs, seed));
                 history_seed_refusal =
                     Some(work::source_search_histories(inputs, &changed, view).map(|_| ()));
                 caller_setup = Some(work::consumed_source_setup(inputs, seed, view));
@@ -1126,9 +1128,7 @@ mod tests {
                 Ok::<_, ConsumerError>(count)
             });
             assert_eq!(actual, Ok(40));
-            assert_opening_coverage_control(seed, view, &data);
-            assert_postcapture_control(seed, view, &data);
-            assert_changed_seed_refusals(&changed, view);
+            assert_source_closing_controls(seed, view, &data, &changed);
             Ok((
                 caller_setup,
                 caller_projection,
@@ -1139,6 +1139,7 @@ mod tests {
                 registry_acceptance,
                 history_seed_refusal,
                 normalized_parent,
+                current_types,
             ))
         })
         .unwrap();
@@ -1153,8 +1154,10 @@ mod tests {
             registry_acceptance,
             history_seed_refusal,
             normalized_parent,
+            current_types,
         ) = checked;
         assert_eq!(normalized_parent, Some(Ok(())));
+        type_support::assert_current(&current_types.unwrap());
         assert_eq!(
             history_seed_refusal,
             Some(Err(work::HistoryRefusal::OpeningSeed))
@@ -1186,6 +1189,17 @@ mod tests {
             .unwrap()["sha256"]
             .as_str()
             .unwrap()
+    }
+
+    fn assert_source_closing_controls(
+        seed: &CapturedSeed,
+        view: ValidationView<'_>,
+        data: &Fixture,
+        changed: &CapturedSeed,
+    ) {
+        assert_opening_coverage_control(seed, view, data);
+        assert_postcapture_control(seed, view, data);
+        assert_changed_seed_refusals(changed, view);
     }
 
     fn assert_current_call_census(

@@ -119,6 +119,20 @@ Development strict Clippy also exits0. This is intended semantic/census RED, not
 
 **Maintainer amendment, 2026-11-28:** Retain the earlier baseline/evidence in its dated record; do not copy its private dependency derivations into the new contract.
 
+**Closure/witness executed RED, 2026-12-07:** At tests-first e1fe148f964b61748dca12b067b92b4a9bece9da, completed [schema owner147067420131/run47944810249](https://github.com/IABTechLab/auctioneer/actions/runs/47944810249/job/147067420131) executes the five new cases. Both graph positives return Unsupported, and the three syntax-only witness recognizers reject the valid before/restored controls. The five failures are semantic assertions, not compile failures; the other two failures are the retained whole-completion gates.
+
+```text
+test result: FAILED. 982 passed; 7 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1213.49s
+schema-source exit: 101
+test result: ok. 343 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 199.59s
+schema-controls exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 138 passed; 7 failed; 0 ignored; 0 measured; 850 filtered out; finished in 254.51s
+validation-dispatch exit: 1
+```
+
+The correcting checkpoint replaces only these refusing graph/witness stubs. Its own new tests require the actual44 nominal layers, every reached unconditional compiler witness and the approved19 manifest records through the same40-source window and both closing checks. The producer and actual compiler witnesses remain unchanged to obtain hosted absence RED. A new six-row lexical-expansion/derive-prefix case records two advisory refusal findings before their fixes; it preserves all original19 graph controls and12/6/8 witness controls. No new numerical premise, runtime behavior, assertion weakening or completion promotion is implied. The exact permitted two-target Clippy preflight exits0 in5.88s; git diff--check exits0. These are local compile/lint and consistency evidence, not hosted GREEN. Correcting-head execution remains pending.
+
 - [ ] Inventory every active generated/own-code root, dependency boundary, component owner, old internal deriver/report caller and required hosted case. Derive membership from discovery, not bidder names/cohorts. Keep the recorded 18 public names, 16 schema owners, five programs and 51 children as independent baselines, not configuration limits.
 - [ ] Preserve exact binding to the one live immutable capture and the independent public-name/alias/schema-free census. Keep distinct caller-context roots and all own-source deadline, borrowed-parameter, cap, error/survivor and cleanup obligations.
 - [ ] Bind the engine packet to version 0.4.19, the full reviewed patch digest from the existing verifier, vendor/archive identity, resolved features, generated/compiler options, existence/earliest mode and exact caps. Bind std/other records to their existing compiler/lock/feature/ABI/service identity owners. Do not add a resolver, checkout or capture.

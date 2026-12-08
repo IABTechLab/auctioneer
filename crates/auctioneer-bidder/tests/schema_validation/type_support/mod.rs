@@ -1,7 +1,11 @@
 //! Own-type source support, not cleanup costs or common completeness.
 
+mod current;
 mod graph;
+#[cfg(test)]
+pub(super) mod manifest;
 mod witness;
+pub(super) use current::{assert_current, inspect};
 
 use super::handoff::SourceInputs;
 use super::operations::source_syntax::{literal_root_doc, parse_file, tokens, without_docs};

@@ -1,21 +1,53 @@
 //! Syntactic witness candidates only, conditional on compilation and resolved types.
 //! Recognition alone establishes neither non-Copy identity nor absence of Drop.
 
+use crate::schema_validation::operations::source_syntax::{literal_root_doc, tokens, without_docs};
+
 pub(super) fn field_move(
-    _file: &syn::File,
-    _owner: &syn::Ident,
-    _field: &syn::Member,
-    _output: &syn::Type,
+    file: &syn::File,
+    owner: &syn::Ident,
+    field: &syn::Member,
+    output: &syn::Type,
 ) -> bool {
-    false
+    let expected: syn::Item = syn::parse_quote! {
+        const _: fn(#owner) -> #output = |value| value.#field;
+    };
+    exactly_one(file, &expected)
 }
 
-pub(super) fn empty_drop(_file: &syn::File, _owner: &syn::Ident) -> bool {
-    false
+pub(super) fn empty_drop(file: &syn::File, owner: &syn::Ident) -> bool {
+    let expected: syn::Item = syn::parse_quote! {
+        const _: () = ::core::assert!(!::core::mem::needs_drop::<#owner>());
+    };
+    exactly_one(file, &expected)
 }
 
-pub(super) fn generic_payload(_file: &syn::File) -> bool {
-    false
+pub(super) fn generic_payload(file: &syn::File) -> bool {
+    let function: syn::Item = syn::parse_quote! {
+        fn move_payload<T>(value: JsonField<T>) -> ::core::option::Option<T> {
+            match value {
+                JsonField::Missing | JsonField::Null => ::core::option::Option::None,
+                JsonField::Value(payload) => ::core::option::Option::Some(payload),
+            }
+        }
+    };
+    let reference: syn::Item = syn::parse_quote! {
+        const _: fn(JsonField<()>) -> ::core::option::Option<()> = move_payload::<()>;
+    };
+    exactly_one(file, &function) && exactly_one(file, &reference)
+}
+
+fn exactly_one(file: &syn::File, expected: &syn::Item) -> bool {
+    if !file.attrs.iter().all(literal_root_doc) {
+        return false;
+    }
+    let expected_tokens = tokens(expected);
+    file.items
+        .iter()
+        .map(|item| without_docs(item.clone()))
+        .filter(|item| tokens(item) == expected_tokens)
+        .count()
+        == 1
 }
 
 #[cfg(test)]

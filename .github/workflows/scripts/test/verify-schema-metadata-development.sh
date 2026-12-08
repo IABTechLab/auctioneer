@@ -19,8 +19,10 @@ validation_required=(
   schema_validation::handoff::tests::unrelated_nonempty_syntax_cannot_replace_pristine_body
   schema_validation::handoff::source::tests::actual_sources_are_consumed_inside_the_bound_window
   schema_validation::type_support::tests::normalized_parent_binding_refuses_each_semantic_drift
+  schema_validation::type_support::manifest::tests::model_manifest_requires_exact_paths_kind_and_checked_source_digests
   schema_validation::type_support::graph::tests::own_type_closure_retains_wrappers_payloads_and_nominal_identity
   schema_validation::type_support::graph::tests::own_type_closure_refuses_unknown_shadowed_conditional_and_recursive_inputs
+  schema_validation::type_support::graph::tests::lexical_expansions_and_shadowed_derive_prefixes_refuse
   schema_validation::type_support::witness::tests::field_move_requires_an_unconditional_exact_field_extraction
   schema_validation::type_support::witness::tests::empty_drop_requires_an_unconditional_negative_needs_drop_assertion
   schema_validation::type_support::witness::tests::generic_payload_requires_an_unconstrained_exhaustive_move_and_reference
