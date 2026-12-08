@@ -283,6 +283,13 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
     }
 
     fn into_observation(self) -> Result<CurrentPremiseObservation, Refusal> {
+        let scalar_counter_prefix_upper = [32, 64]
+            .into_iter()
+            .try_fold(0_u64, |upper, bits| {
+                effects::counter_prefix_upper(&self.constants, self.caps.bytes, bits)
+                    .map(|bound| upper.max(bound))
+            })
+            .map_err(|_error| Refusal::ScalarProfile)?;
         let mut programs = BTreeMap::new();
         for row in self.programs {
             let certificate = row.certificate;
@@ -308,7 +315,7 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             constants: self.constants,
             caps: self.caps,
             scalar_profile: self.scalar_profile,
-            scalar_counter_prefix_upper: None,
+            scalar_counter_prefix_upper: Some(scalar_counter_prefix_upper),
             scalar_sites: self.scalar_sites,
             target_requirements: self.target_requirements,
             binding: self.context.view.binding().clone(),

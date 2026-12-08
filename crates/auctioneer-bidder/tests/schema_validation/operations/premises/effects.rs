@@ -4,7 +4,7 @@
 //! proofs at their caller. Unmentioned ledger components remain unproved.
 //! No engine/private-standard-library body is interpreted here.
 
-use super::{Binding, Premise, PremiseData, Refusal, validate};
+use super::{Binding, Premise, PremiseData, Refusal, RequiredConstants, validate};
 use crate::schema_validation::operations::WorkLedger;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,7 +34,7 @@ struct ScalarInputs {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EffectRefusal {
+pub(super) enum EffectRefusal {
     Premise(Refusal),
     Inputs,
     Overflow,
@@ -217,13 +217,20 @@ fn counter_serialization_upper(
     usize_bits: u32,
 ) -> Result<u64, EffectRefusal> {
     validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    counter_prefix_upper(&packet.constants, packet.binding.caps.bytes, usize_bits)
+}
+
+pub(super) fn counter_prefix_upper(
+    c: &RequiredConstants,
+    bytes: u64,
+    usize_bits: u32,
+) -> Result<u64, EffectRefusal> {
     if !matches!(usize_bits, 32 | 64) {
         return Err(EffectRefusal::Inputs);
     }
-    let c = &packet.constants;
     // The matched precheck precedes every string serializer. Tiny byte caps
     // exclude that call, not scalar calls whose subsequent charge can refuse.
-    let string = match packet.binding.caps.bytes.checked_sub(2) {
+    let string = match bytes.checked_sub(2) {
         Some(raw) => add(
             multiply(required(c.s1_raw, Premise::S1)?, raw)?,
             required(c.s1_framing, Premise::S1)?,
