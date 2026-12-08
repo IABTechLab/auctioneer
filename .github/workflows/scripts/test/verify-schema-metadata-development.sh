@@ -26,6 +26,12 @@ validation_required=(
   schema_validation::type_support::witness::tests::field_move_requires_an_unconditional_exact_field_extraction
   schema_validation::type_support::witness::tests::empty_drop_requires_an_unconditional_negative_needs_drop_assertion
   schema_validation::type_support::witness::tests::generic_payload_requires_an_unconstrained_exhaustive_move_and_reference
+  schema_validation::type_support::witness::resolved::tests::idiomatic_witnesses_require_resolved_types_and_exact_scoped_primitives
+  schema_validation::type_support::metadata::tests::compiled_metadata_retains_owned_agreement_without_collapsing_ownership
+  schema_validation::type_support::metadata::tests::compiled_metadata_refuses_field_signature_drift
+  schema_validation::type_support::metadata::tests::compiled_metadata_refuses_child_and_declaration_drift
+  schema_validation::type_support::metadata::tests::compiled_metadata_checks_source_wire_attributes
+  schema_validation::type_support::metadata::tests::compiled_metadata_checks_forwarding_without_erasing_nominals
   schema_validation::handoff::source::tests::compiler_identity_must_match_the_sealed_seed
   schema_validation::handoff::source::tests::source_roster_and_consumed_bytes_refuse_drift
   schema_validation::handoff::source::tests::interpretation_errors_still_close_the_source_window

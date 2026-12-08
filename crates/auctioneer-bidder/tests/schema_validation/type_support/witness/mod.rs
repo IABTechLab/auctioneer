@@ -1,6 +1,9 @@
 //! Syntactic witness candidates only, conditional on compilation and resolved types.
 //! Recognition alone establishes neither non-Copy identity nor absence of Drop.
 
+mod resolved;
+pub(super) use resolved::check;
+
 use crate::schema_validation::operations::source_syntax::{literal_root_doc, tokens, without_docs};
 
 pub(super) fn field_move(

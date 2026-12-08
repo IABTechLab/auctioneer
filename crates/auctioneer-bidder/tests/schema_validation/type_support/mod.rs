@@ -4,6 +4,7 @@ mod current;
 mod graph;
 #[cfg(test)]
 pub(super) mod manifest;
+mod metadata;
 mod witness;
 pub(super) use current::{assert_current, inspect};
 

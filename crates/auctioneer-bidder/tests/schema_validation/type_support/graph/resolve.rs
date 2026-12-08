@@ -3,6 +3,7 @@
 use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant};
 use crate::schema_validation::operations::source_syntax::{literal_doc, literal_root_doc};
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 use syn::punctuated::Punctuated;
 
 type Parameters = BTreeMap<String, Ty>;
@@ -73,7 +74,38 @@ impl<'a> Registry<'a> {
         if files.is_empty() {
             return Err(Refusal::Unsupported);
         }
-        Ok(Self { files })
+        let registry = Self { files };
+        // An unvisited item can still expand into bindings in this module.
+        // Inspect its attributes, not its body or nested lexical scopes.
+        for source in sources {
+            for syntax in &source.file.items {
+                let attrs = match syntax {
+                    syn::Item::Const(item) => &item.attrs,
+                    syn::Item::Enum(item) => &item.attrs,
+                    syn::Item::Fn(item) => &item.attrs,
+                    syn::Item::ForeignMod(item) => &item.attrs,
+                    syn::Item::Impl(item) => &item.attrs,
+                    syn::Item::Mod(item) => &item.attrs,
+                    syn::Item::Static(item) => &item.attrs,
+                    syn::Item::Struct(item) => &item.attrs,
+                    syn::Item::Trait(item) => &item.attrs,
+                    syn::Item::TraitAlias(item) => &item.attrs,
+                    syn::Item::Type(item) => &item.attrs,
+                    syn::Item::Union(item) => &item.attrs,
+                    syn::Item::Use(item) => &item.attrs,
+                    syn::Item::ExternCrate(_)
+                    | syn::Item::Macro(_)
+                    | syn::Item::Verbatim(_)
+                    | _ => return Err(Refusal::Unsupported),
+                };
+                for attr in attrs {
+                    if !inert_attribute(&attr.meta)? {
+                        registry.attributes(source.module, from_ref(attr), false)?;
+                    }
+                }
+            }
+        }
+        Ok(registry)
     }
 
     fn module(&self, module: &str) -> Result<&'a syn::File, Refusal> {
@@ -350,6 +382,23 @@ impl<'a> Registry<'a> {
         Ok(result)
     }
 
+    fn unshadowed_prefix(&self, module: &str, name: &str) -> Result<(), Refusal> {
+        // Do not evaluate cfg or chase aliases to establish a macro crate's identity.
+        if self.files.contains_key(name) {
+            return Err(Refusal::Unsupported);
+        }
+        let mut scope = module;
+        loop {
+            if self.symbol(scope, name)?.is_some() {
+                return Err(Refusal::Unsupported);
+            }
+            let Some((parent, _)) = scope.rsplit_once("::") else {
+                return Ok(());
+            };
+            scope = parent;
+        }
+    }
+
     fn attributes(
         &self,
         module: &str,
@@ -382,6 +431,13 @@ impl<'a> Registry<'a> {
                     .parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
                     .map_err(|_error| Refusal::Unsupported)?;
                 for path in entries {
+                    if path
+                        .segments
+                        .iter()
+                        .any(|segment| !matches!(segment.arguments, syn::PathArguments::None))
+                    {
+                        return Err(Refusal::Unsupported);
+                    }
                     let name = path
                         .segments
                         .iter()
@@ -389,6 +445,7 @@ impl<'a> Registry<'a> {
                         .collect::<Vec<_>>()
                         .join("::");
                     if name == "auctioneer_macros::OpenRtbFieldMetadata" {
+                        self.unshadowed_prefix(module, "auctioneer_macros")?;
                         continue;
                     }
                     if matches!(name.as_str(), "Serialize" | "Deserialize") {
@@ -399,6 +456,7 @@ impl<'a> Registry<'a> {
                         if target != ["serde".to_owned(), name] {
                             return Err(Refusal::Unsupported);
                         }
+                        self.unshadowed_prefix(module, "serde")?;
                     } else if !matches!(
                         name.as_str(),
                         "Clone"
@@ -423,6 +481,51 @@ impl<'a> Registry<'a> {
         }
         Ok(())
     }
+}
+
+// Lexical filtering only; reached declarations use the stricter attribute check.
+fn inert_attribute(meta: &syn::Meta) -> Result<bool, Refusal> {
+    if meta.path().is_ident("cfg_attr") {
+        let syn::Meta::List(list) = meta else {
+            return Err(Refusal::Unsupported);
+        };
+        let entries = list
+            .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .map_err(|_error| Refusal::Unsupported)?;
+        if entries.len() < 2 {
+            return Err(Refusal::Unsupported);
+        }
+        // Ignore the predicate's truth value, never the attributes it can enable.
+        for nested in entries.iter().skip(1) {
+            if !inert_attribute(nested)? {
+                return Err(Refusal::Unsupported);
+            }
+        }
+        return Ok(true);
+    }
+    if meta.path().is_ident("doc") || meta.path().is_ident("path") {
+        return Ok(matches!(meta, syn::Meta::NameValue(value)
+            if matches!(&value.value, syn::Expr::Lit(literal)
+                if literal.attrs.is_empty() && matches!(&literal.lit, syn::Lit::Str(_)))));
+    }
+    Ok(meta.path().is_ident("cfg")
+        || meta.path().is_ident("allow")
+        || meta.path().is_ident("warn")
+        || meta.path().is_ident("deny")
+        || meta.path().is_ident("forbid")
+        || meta.path().is_ident("expect")
+        || meta.path().is_ident("test")
+        || meta.path().is_ident("bench")
+        || meta.path().is_ident("ignore")
+        || meta.path().is_ident("should_panic")
+        || meta.path().is_ident("inline")
+        || meta.path().is_ident("cold")
+        || meta.path().is_ident("must_use")
+        || meta.path().is_ident("deprecated")
+        || meta.path().is_ident("repr")
+        || meta.path().is_ident("non_exhaustive")
+        || meta.path().is_ident("track_caller")
+        || meta.path().is_ident("automatically_derived"))
 }
 
 fn flatten_use(
@@ -669,6 +772,14 @@ fn expand(
     visiting.remove(id);
     nodes.insert(id.clone(), body);
     Ok(())
+}
+
+pub(super) fn resolve_type(
+    sources: &[SourceModule<'_>],
+    module: &str,
+    ty: &syn::Type,
+) -> Result<Ty, Refusal> {
+    Registry::new(sources)?.ty(module, ty, &Parameters::new())
 }
 
 pub(super) fn derive(sources: &[SourceModule<'_>], roots: &[Root<'_>]) -> Result<Graph, Refusal> {

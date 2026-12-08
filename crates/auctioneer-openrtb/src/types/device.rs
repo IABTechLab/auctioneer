@@ -183,6 +183,13 @@ pub struct Geo {
     pub other: serde_json::Map<String, serde_json::Value>,
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(Device) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(UserAgent) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(BrandVersionFields) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(Geo) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(BrandVersion) -> Option<Box<BrandVersionFields>> = |value| value.fields;
+
 #[cfg(test)]
 mod tests {
     use super::*;

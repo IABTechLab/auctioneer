@@ -1408,6 +1408,35 @@ fn record_source_inputs(
         &crate_dir.join("src/schema/staging.rs"),
         InputKind::FormatHelperSource,
     )?;
+    for relative in [
+        "crates/auctioneer-openrtb/src/lib.rs",
+        "crates/auctioneer-openrtb/src/types/mod.rs",
+        "crates/auctioneer-openrtb/src/types/bid_request.rs",
+        "crates/auctioneer-openrtb/src/types/device.rs",
+        "crates/auctioneer-openrtb/src/types/inventory.rs",
+        "crates/auctioneer-openrtb/src/types/user.rs",
+        "crates/auctioneer-openrtb/src/types/regs.rs",
+        "crates/auctioneer-openrtb/src/types/source.rs",
+        "crates/auctioneer-openrtb/src/types/field.rs",
+        "crates/auctioneer-openrtb/src/ext/mod.rs",
+        "crates/auctioneer-openrtb/src/ext/imp.rs",
+        "crates/auctioneer-openrtb/src/ext/misc.rs",
+        "crates/auctioneer-openrtb/src/ext/request_prebid.rs",
+        "crates/auctioneer-openrtb/src/normalized.rs",
+        "crates/auctioneer-exchange/src/lib.rs",
+        "crates/auctioneer-exchange/src/split/mod.rs",
+        "crates/auctioneer-exchange/src/response.rs",
+        "crates/auctioneer-bidder/src/lib.rs",
+        "crates/auctioneer-bidder/src/types.rs",
+    ] {
+        add_file(
+            inputs,
+            rerun,
+            workspace,
+            &workspace.join(relative),
+            InputKind::ModelSource,
+        )?;
+    }
     for relative in ["vendor/jsonschema-macros-core", "vendor/regex-automata"] {
         vendor_sources(inputs, rerun, workspace, &workspace.join(relative))?;
     }

@@ -63,6 +63,14 @@ pub(super) fn derive(sources: &[SourceModule<'_>], roots: &[Root<'_>]) -> Result
     resolve::derive(sources, roots)
 }
 
+pub(super) fn resolve_type(
+    sources: &[SourceModule<'_>],
+    module: &str,
+    ty: &syn::Type,
+) -> Result<Ty, Refusal> {
+    resolve::resolve_type(sources, module, ty)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant, derive};

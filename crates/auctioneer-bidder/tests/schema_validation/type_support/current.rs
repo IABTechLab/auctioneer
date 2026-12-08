@@ -1,11 +1,13 @@
 //! Actual own-type DATA, retained only through the existing source window.
 
-use super::graph::{self, Body, Graph, Root, SourceModule, Ty};
+use super::graph::{self, Graph, Root, SourceModule};
+use super::metadata;
 use super::witness;
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_validation::operations::source_syntax::parse_file;
-use quote::quote;
+use auctioneer_openrtb::field_metadata::{FieldMetadata as _, REQUEST};
+use auctioneer_openrtb::types::bid_request::Imp;
 use std::collections::BTreeSet;
 
 const MODULES: [(&str, &str); 19] = [
@@ -85,6 +87,7 @@ const MODULES: [(&str, &str); 19] = [
 pub(in crate::schema_validation) struct Inspection {
     graph: Result<Graph, String>,
     witnesses: Result<Vec<(String, String)>, String>,
+    metadata: Result<(), String>,
     manifest: super::manifest::Inspection,
 }
 
@@ -95,22 +98,25 @@ pub(in crate::schema_validation) fn inspect(
     let inspected = inspect_sources(inputs);
     let manifest = super::manifest::inspect(inputs, seed);
     match inspected {
-        Ok((graph, witnesses)) => Inspection {
+        Ok((graph, witnesses, metadata)) => Inspection {
             graph: Ok(graph),
             witnesses,
+            metadata,
             manifest,
         },
         Err(error) => Inspection {
             graph: Err(error.clone()),
-            witnesses: Err(error),
+            witnesses: Err(error.clone()),
+            metadata: Err(error),
             manifest,
         },
     }
 }
 
 type Witnesses = Result<Vec<(String, String)>, String>;
+type InspectedTypes = (Graph, Witnesses, Result<(), String>);
 
-fn inspect_sources(inputs: &SourceInputs<'_>) -> Result<(Graph, Witnesses), String> {
+fn inspect_sources(inputs: &SourceInputs<'_>) -> Result<InspectedTypes, String> {
     let files = MODULES
         .iter()
         .map(|(module, path)| {
@@ -148,129 +154,28 @@ fn inspect_sources(inputs: &SourceInputs<'_>) -> Result<(Graph, Witnesses), Stri
         },
     ];
     let graph = graph::derive(&sources, &roots).map_err(|error| format!("{error:?}"))?;
-    let witnesses = check_witnesses(&graph, &files);
-    Ok((graph, witnesses))
+    let witnesses = witness::check(&graph, &files);
+    let metadata = compiled_wire(&graph, &sources);
+    Ok((graph, witnesses, metadata))
 }
 
-fn definitely_noncopy(ty: &Ty, graph: &Graph) -> bool {
-    match ty {
-        Ty::External(name, children) => match *name {
-            "std::string::String"
-            | "std::boxed::Box"
-            | "std::vec::Vec"
-            | "serde_json::Map"
-            | "serde_json::Value"
-            | "std::collections::BTreeMap" => true,
-            "core::option::Option" => children
-                .iter()
-                .any(|child| definitely_noncopy(child, graph)),
-            _ => false,
-        },
-        Ty::Own(id) => match graph.nodes.get(id) {
-            Some(Body::Struct(fields)) => fields
-                .iter()
-                .any(|field| definitely_noncopy(&field.ty, graph)),
-            Some(Body::Enum(variants)) => variants
-                .iter()
-                .flat_map(|variant| &variant.fields)
-                .any(|field| definitely_noncopy(&field.ty, graph)),
-            None => false,
-        },
-        Ty::Parameter(_) => false,
-    }
-}
-
-fn canonical_type(ty: &Ty, root: &str) -> Result<syn::Type, String> {
-    let (path, arguments) = match ty {
-        Ty::Own(id) => (format!("{}::{}", id.module, id.name), &id.arguments),
-        Ty::External(name, arguments) => ((*name).to_owned(), arguments),
-        Ty::Parameter(name) => return Err(name.clone()),
-    };
-    let mut parts = path
-        .split("::")
-        .map(|part| syn::Ident::new(part, proc_macro2::Span::call_site()))
-        .collect::<Vec<_>>();
-    let own = parts.first().is_some_and(|part| part == root);
-    if own && let Some(first) = parts.first_mut() {
-        *first = syn::Ident::new("crate", proc_macro2::Span::call_site());
-    }
-    let base = if own {
-        quote!(#(#parts)::*)
-    } else {
-        quote!(::#(#parts)::*)
-    };
-    let values = arguments
-        .iter()
-        .map(|child| canonical_type(child, root))
-        .collect::<Result<Vec<_>, _>>()?;
-    let tokens = if values.is_empty() {
-        base
-    } else {
-        quote!(#base<#(#values),*>)
-    };
-    syn::parse2(tokens).map_err(|error| error.to_string())
-}
-
-fn check_witnesses(graph: &Graph, files: &[(&str, syn::File)]) -> Witnesses {
-    let mut visited = BTreeSet::new();
-    let mut missing = Vec::new();
-    for (id, body) in &graph.nodes {
-        let nominal = (id.module.clone(), id.name.clone());
-        if !visited.insert(nominal.clone()) {
-            continue;
-        }
-        let file = files
+fn compiled_wire(graph: &Graph, sources: &[SourceModule<'_>]) -> Result<(), String> {
+    let root = |name| {
+        graph
+            .roots
             .iter()
-            .find(|(module, _)| *module == id.module)
-            .map(|(_, file)| file)
-            .ok_or_else(|| id.module.clone())?;
-        let owner = syn::Ident::new(&id.name, proc_macro2::Span::call_site());
-        let valid = if id.module == "auctioneer_openrtb::normalized"
-            && id.name == "NormalizedBidRequest"
-        {
-            super::check_parent(&quote!(#file).to_string().into_bytes()).is_ok()
-        } else if id.module == "auctioneer_openrtb::types::field" && id.name == "JsonField" {
-            witness::generic_payload(file)
-        } else if let Some(field) = witness_field(body, graph) {
-            let member = field.name.parse::<u32>().map_or_else(
-                |_| {
-                    syn::Member::Named(syn::Ident::new(&field.name, proc_macro2::Span::call_site()))
-                },
-                |index| {
-                    syn::Member::Unnamed(syn::Index {
-                        index,
-                        span: proc_macro2::Span::call_site(),
-                    })
-                },
-            );
-            let root = id
-                .module
-                .split("::")
-                .next()
-                .ok_or_else(|| id.module.clone())?;
-            witness::field_move(file, &owner, &member, &canonical_type(&field.ty, root)?)
-        } else {
-            witness::empty_drop(file, &owner)
-        };
-        if !valid {
-            missing.push(nominal);
-        }
-    }
-    Ok(missing)
-}
-
-fn witness_field<'a>(body: &'a Body, graph: &Graph) -> Option<&'a graph::Field> {
-    let Body::Struct(fields) = body else {
-        return None;
+            .find(|id| id.module == "auctioneer_openrtb::types::bid_request" && id.name == name)
+            .ok_or_else(|| format!("missing wire root: {name}"))
     };
-    fields
-        .iter()
-        .find(|field| field.name == "other" && definitely_noncopy(&field.ty, graph))
-        .or_else(|| {
-            fields
-                .iter()
-                .find(|field| definitely_noncopy(&field.ty, graph))
-        })
+    let request = root("BidRequest")?;
+    let impression = root("Imp")?;
+    let compiled_imp = Imp::MODEL.ok_or_else(|| "missing compiled impression model".to_owned())?;
+    metadata::cross_check(
+        graph,
+        sources,
+        &[(request, REQUEST), (impression, compiled_imp)],
+    )
+    .map_err(|error| format!("{error:?}"))
 }
 
 pub(in crate::schema_validation) fn assert_current(inspected: &Inspection) {
@@ -329,10 +234,11 @@ pub(in crate::schema_validation) fn assert_current(inspected: &Inspection) {
         (
             actual_nominals,
             &inspected.witnesses,
+            &inspected.metadata,
             super::manifest::corresponds(&inspected.manifest)
         ),
-        (Ok(expected), &Ok(Vec::new()), true),
-        "actual own graph, compiler witnesses and manifest must all correspond: {:?}",
+        (Ok(expected), &Ok(Vec::new()), &Ok(()), true),
+        "actual own graph, compiler witnesses, compiled metadata and manifest must all correspond: {:?}",
         inspected.manifest
     );
 }

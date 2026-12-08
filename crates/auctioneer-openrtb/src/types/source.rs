@@ -22,6 +22,9 @@ pub struct Source {
     pub other: serde_json::Map<String, serde_json::Value>,
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(Source) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+
 #[cfg(test)]
 mod tests {
     use super::*;
