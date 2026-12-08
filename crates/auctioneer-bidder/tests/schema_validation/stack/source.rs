@@ -207,6 +207,12 @@ pub(in crate::schema_validation) enum DispatchRefusal {
     MissingDispatcher,
     DuplicateDispatcher,
     CallShape,
+    HeaderShape,
+    MatchShape,
+    ArmSet,
+    ArmShape,
+    ArmCalls,
+    CallSequence,
     Root,
     Lifecycle,
 }
@@ -352,24 +358,24 @@ fn dispatch_calls(
     owner: &str,
 ) -> Result<[OriginalCall; 2], DispatchRefusal> {
     if !dispatch_header_matches(function) {
-        return Err(DispatchRefusal::CallShape);
+        return Err(DispatchRefusal::HeaderShape);
     }
     let [syn::Stmt::Expr(syn::Expr::Match(dispatch), None)] = function.block.stmts.as_slice()
     else {
-        return Err(DispatchRefusal::CallShape);
+        return Err(DispatchRefusal::MatchShape);
     };
     if !dispatch.attrs.is_empty() || operations::source_syntax::tokens(&dispatch.expr) != "owner" {
-        return Err(DispatchRefusal::CallShape);
+        return Err(DispatchRefusal::MatchShape);
     }
     let Some((fallback, actual_arms)) = dispatch.arms.split_last() else {
-        return Err(DispatchRefusal::CallShape);
+        return Err(DispatchRefusal::ArmSet);
     };
     let expected_fallback: syn::Arm = syn::parse_quote!(_ => None);
     if actual_arms.len() != declarations.len()
         || operations::source_syntax::tokens(fallback)
             != operations::source_syntax::tokens(&expected_fallback)
     {
-        return Err(DispatchRefusal::CallShape);
+        return Err(DispatchRefusal::ArmSet);
     }
     let mut offset = 0_usize;
     let mut selected = None;
@@ -377,32 +383,32 @@ fn dispatch_calls(
     for ((row_owner, row_marker), arm) in declarations.iter().zip(actual_arms) {
         check_dispatch_arm(arm, row_owner, row_marker)?;
         let syn::Expr::Block(block) = arm.body.as_ref() else {
-            return Err(DispatchRefusal::CallShape);
+            return Err(DispatchRefusal::ArmCalls);
         };
         let local = operations::source_syntax::original_calls("validate_native", &block.block);
         if local.len() != 3 {
-            return Err(DispatchRefusal::CallShape);
+            return Err(DispatchRefusal::ArmCalls);
         }
         let mut group = Vec::with_capacity(local.len());
         for mut call in local {
             call.ordinal = offset
                 .checked_add(call.ordinal)
-                .ok_or(DispatchRefusal::CallShape)?;
+                .ok_or(DispatchRefusal::CallSequence)?;
             group.push(call);
         }
         if row_owner == owner {
             let [factory, _, validation] = group.as_slice() else {
-                return Err(DispatchRefusal::CallShape);
+                return Err(DispatchRefusal::ArmCalls);
             };
             selected = Some([factory.clone(), validation.clone()]);
         }
         offset = offset
             .checked_add(group.len())
-            .ok_or(DispatchRefusal::CallShape)?;
+            .ok_or(DispatchRefusal::CallSequence)?;
         flattened.extend(group);
     }
     if flattened != operations::source_syntax::original_calls("validate_native", &function.block) {
-        return Err(DispatchRefusal::CallShape);
+        return Err(DispatchRefusal::CallSequence);
     }
     selected.ok_or(DispatchRefusal::Owner)
 }
@@ -435,7 +441,7 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
         }
     };
     if operations::source_syntax::tokens(arm) != operations::source_syntax::tokens(&expected) {
-        return Err(DispatchRefusal::CallShape);
+        return Err(DispatchRefusal::ArmShape);
     }
     Ok(())
 }
@@ -4517,9 +4523,9 @@ mod tests {
                     DispatchEdit::DuplicateDispatcher,
                     DispatchRefusal::DuplicateDispatcher,
                 ),
-                (DispatchEdit::EmptyDispatcher, DispatchRefusal::CallShape),
-                (DispatchEdit::WrongArmOwner, DispatchRefusal::CallShape),
-                (DispatchEdit::MissingCacheTry, DispatchRefusal::CallShape),
+                (DispatchEdit::EmptyDispatcher, DispatchRefusal::MatchShape),
+                (DispatchEdit::WrongArmOwner, DispatchRefusal::ArmShape),
+                (DispatchEdit::MissingCacheTry, DispatchRefusal::ArmShape),
                 (DispatchEdit::MissingOwner, DispatchRefusal::Owner),
                 (DispatchEdit::MissingFactory, DispatchRefusal::Root),
                 (DispatchEdit::MissingValidation, DispatchRefusal::Root),
