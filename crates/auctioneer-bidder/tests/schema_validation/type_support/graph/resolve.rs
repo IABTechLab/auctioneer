@@ -9,6 +9,19 @@ use syn::punctuated::Punctuated;
 type Parameters = BTreeMap<String, Ty>;
 type Nominal = (String, String);
 
+pub(super) fn imported_binding(
+    sources: &[SourceModule<'_>],
+    module: &str,
+    name: &str,
+    expected: &[&str],
+) -> Result<bool, Refusal> {
+    Ok(matches!(
+        Registry::new(sources)?.symbol(module, name)?,
+        Some(Symbol::Import(path, false, true))
+            if path.iter().map(String::as_str).eq(expected.iter().copied())
+    ))
+}
+
 #[derive(Clone, Copy)]
 enum Declaration<'a> {
     Struct(&'a syn::ItemStruct),

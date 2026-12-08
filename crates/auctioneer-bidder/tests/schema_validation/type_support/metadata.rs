@@ -2,15 +2,19 @@
 //!
 //! The ownership graph remains authoritative. Parsed modules are supplied from
 //! the existing source window because Graph does not retain serde attributes.
-//! Main must wire `REQUEST` and direct `Imp::MODEL` inside that same window and
-//! retain this owned outcome; no reader, capture, metadata API or derive changes.
+//! The current-source owner supplies `REQUEST` and direct `Imp::MODEL` inside
+//! that window and retains the owned outcome. No additional source read occurs.
 
-use super::graph::{Graph, Id, SourceModule};
-use auctioneer_openrtb::field_metadata::Model;
+use super::graph::{self, Body, Graph, Id, SourceModule, Ty};
+use crate::schema_validation::operations::source_syntax::{tokens, without_docs};
+use auctioneer_openrtb::field_metadata::{Model, Storage};
+use std::collections::{BTreeMap, BTreeSet};
+use syn::ext::IdentExt as _;
+use syn::punctuated::Punctuated;
+use syn::token::Paren;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
-    Pending,
     Mismatch,
 }
 
@@ -19,12 +23,452 @@ pub(super) enum Refusal {
 /// entry point. Use `Model::same_declaration`, never `rust_name` or serialized `TypeId`.
 /// Ownership-only nodes and forwarding layers must not become wire-model nodes.
 pub(super) fn cross_check(
-    _graph: &Graph,
-    _sources: &[SourceModule<'_>],
-    _roots: &[(&Id, &Model)],
+    graph: &Graph,
+    sources: &[SourceModule<'_>],
+    roots: &[(&Id, &Model)],
 ) -> Result<(), Refusal> {
-    // Deliberately RED: implement only after the hosted test checkpoint.
-    Err(Refusal::Pending)
+    if roots.is_empty() {
+        return Err(Refusal::Mismatch);
+    }
+    let mut agreement = Agreement {
+        graph,
+        sources,
+        declarations: BTreeMap::new(),
+        active: BTreeSet::new(),
+    };
+    let mut unique = BTreeSet::new();
+    for (id, model) in roots {
+        if !graph.roots.contains(id) || !unique.insert(*id) {
+            return Err(Refusal::Mismatch);
+        }
+        agreement.model(id, model)?;
+    }
+    Ok(())
+}
+
+struct Agreement<'a, 'source> {
+    graph: &'a Graph,
+    sources: &'a [SourceModule<'source>],
+    declarations: BTreeMap<Id, Model>,
+    active: BTreeSet<Id>,
+}
+
+impl Agreement<'_, '_> {
+    fn model(&mut self, id: &Id, model: &Model) -> Result<(), Refusal> {
+        // Compiler-local identities corroborate repeated source declarations;
+        // diagnostic labels are deliberately not part of this association.
+        for (known, compiled) in &self.declarations {
+            if (known == id) != compiled.same_declaration(model) {
+                return Err(Refusal::Mismatch);
+            }
+        }
+        self.declarations.insert(id.clone(), *model);
+        if !self.active.insert(id.clone()) {
+            return Err(Refusal::Mismatch);
+        }
+        let result = self.fields(id, model);
+        self.active.remove(id);
+        result
+    }
+
+    fn fields(&mut self, id: &Id, model: &Model) -> Result<(), Refusal> {
+        let file = source_file(self.sources, id)?;
+        let declaration = file
+            .items
+            .iter()
+            .find_map(|item| {
+                if let syn::Item::Struct(declaration) = item
+                    && declaration.ident == id.name
+                {
+                    Some(declaration)
+                } else {
+                    None
+                }
+            })
+            .ok_or(Refusal::Mismatch)?;
+        let Some(Body::Struct(owned)) = self.graph.nodes.get(id) else {
+            return Err(Refusal::Mismatch);
+        };
+        if !derived(&declaration.attrs)?
+            || !id.arguments.is_empty()
+            || !declaration.generics.params.is_empty()
+            || declaration.generics.where_clause.is_some()
+            || !matches!(declaration.fields, syn::Fields::Named(_))
+            || object_name(declaration)? != model.wire_name
+            || declaration.fields.len() != owned.len()
+            || owned.len() != model.fields.len()
+        {
+            return Err(Refusal::Mismatch);
+        }
+        serde_options(&declaration.attrs, false)?;
+        for ((field, own), compiled) in declaration.fields.iter().zip(owned).zip(model.fields) {
+            let name = field.ident.as_ref().ok_or(Refusal::Mismatch)?;
+            if *name != own.name {
+                return Err(Refusal::Mismatch);
+            }
+            let (renamed, flattened) = serde_options(&field.attrs, true)?;
+            let wire_name = if flattened {
+                name.unraw().to_string()
+            } else {
+                renamed.unwrap_or_else(|| name.unraw().to_string())
+            };
+            let (storage, child) = self.projection(&own.ty, &mut BTreeSet::new())?;
+            if wire_name != compiled.name
+                || flattened != compiled.flattened
+                || storage != compiled.storage
+            {
+                return Err(Refusal::Mismatch);
+            }
+            match (child, compiled.child) {
+                (Some(descendant), Some(actual)) => self.model(&descendant, actual)?,
+                (None, None) => {}
+                _ => return Err(Refusal::Mismatch),
+            }
+        }
+        Ok(())
+    }
+
+    fn projection(
+        &self,
+        ty: &Ty,
+        path: &mut BTreeSet<Id>,
+    ) -> Result<(Storage, Option<Id>), Refusal> {
+        match ty {
+            Ty::External(name, children) => match (*name, children.as_slice()) {
+                ("serde_json::value::RawValue", []) => Ok((Storage::RawJson, None)),
+                (
+                    "serde_json::Map",
+                    [
+                        Ty::External("std::string::String", key),
+                        Ty::External("serde_json::Value", value),
+                    ],
+                ) if key.is_empty() && value.is_empty() => Ok((Storage::JsonMap, None)),
+                ("core::option::Option" | "std::vec::Vec" | "std::boxed::Box", [child]) => {
+                    self.wrapped(child, path)
+                }
+                (
+                    "std::collections::BTreeMap",
+                    [Ty::External("std::string::String", key), value],
+                ) if key.is_empty() => self.wrapped(value, path),
+                (scalar_name, []) if scalar(scalar_name) => Ok((Storage::Typed, None)),
+                _ => Err(Refusal::Mismatch),
+            },
+            Ty::Own(id) => {
+                if !path.insert(id.clone()) {
+                    return Err(Refusal::Mismatch);
+                }
+                let result = self.own_projection(id, path);
+                path.remove(id);
+                result
+            }
+            Ty::Parameter(_) => Err(Refusal::Mismatch),
+        }
+    }
+
+    fn wrapped(&self, ty: &Ty, path: &mut BTreeSet<Id>) -> Result<(Storage, Option<Id>), Refusal> {
+        let (storage, child) = self.projection(ty, path)?;
+        Ok((
+            if storage == Storage::RawJson {
+                Storage::RawJson
+            } else {
+                Storage::Typed
+            },
+            child,
+        ))
+    }
+
+    fn own_projection(
+        &self,
+        id: &Id,
+        path: &mut BTreeSet<Id>,
+    ) -> Result<(Storage, Option<Id>), Refusal> {
+        let body = self.graph.nodes.get(id).ok_or(Refusal::Mismatch)?;
+        if id.module == "auctioneer_openrtb::types::field" && id.name == "JsonField" {
+            let [payload] = id.arguments.as_slice() else {
+                return Err(Refusal::Mismatch);
+            };
+            let Body::Enum(variants) = body else {
+                return Err(Refusal::Mismatch);
+            };
+            let [missing, null, value] = variants.as_slice() else {
+                return Err(Refusal::Mismatch);
+            };
+            let [payload_field] = value.fields.as_slice() else {
+                return Err(Refusal::Mismatch);
+            };
+            if missing.name != "Missing"
+                || !missing.fields.is_empty()
+                || null.name != "Null"
+                || !null.fields.is_empty()
+                || value.name != "Value"
+                || payload_field.name != "0"
+                || &payload_field.ty != payload
+            {
+                return Err(Refusal::Mismatch);
+            }
+            return self.wrapped(payload, path);
+        }
+        let file = source_file(self.sources, id)?;
+        let declaration = file
+            .items
+            .iter()
+            .find_map(|item| {
+                if let syn::Item::Struct(declaration) = item
+                    && declaration.ident == id.name
+                {
+                    return Some(&declaration.attrs);
+                }
+                if let syn::Item::Enum(declaration) = item
+                    && declaration.ident == id.name
+                {
+                    return Some(&declaration.attrs);
+                }
+                None
+            })
+            .ok_or(Refusal::Mismatch)?;
+        if derived(declaration)? {
+            return Ok((Storage::Typed, Some(id.clone())));
+        }
+        let forwarding = manual_target(self.sources, id, file)?;
+        if let Some(target) = forwarding {
+            let required = Ty::External(
+                "core::option::Option",
+                vec![Ty::External(
+                    "std::boxed::Box",
+                    vec![Ty::Own(target.clone())],
+                )],
+            );
+            if !matches!(body, Body::Struct(fields) if matches!(fields.as_slice(), [field] if field.ty == required))
+            {
+                return Err(Refusal::Mismatch);
+            }
+            self.projection(&Ty::Own(target), path)
+        } else if matches!(body, Body::Enum(variants) if variants.iter().flat_map(|variant| &variant.fields).all(|field| matches!(&field.ty, Ty::External(name, children) if children.is_empty() && scalar(name))))
+        {
+            Ok((Storage::Typed, None))
+        } else {
+            Err(Refusal::Mismatch)
+        }
+    }
+}
+
+fn source_file<'a>(sources: &[SourceModule<'a>], id: &Id) -> Result<&'a syn::File, Refusal> {
+    let mut files = sources.iter().filter(|source| source.module == id.module);
+    let file = files.next().ok_or(Refusal::Mismatch)?.file;
+    if files.next().is_some() {
+        return Err(Refusal::Mismatch);
+    }
+    Ok(file)
+}
+
+fn scalar(name: &str) -> bool {
+    matches!(
+        name,
+        "()" | "core::primitive::bool"
+            | "core::primitive::char"
+            | "core::primitive::str"
+            | "std::string::String"
+            | "serde_json::Number"
+            | "serde_json::Value"
+            | "core::primitive::i8"
+            | "core::primitive::i16"
+            | "core::primitive::i32"
+            | "core::primitive::i64"
+            | "core::primitive::i128"
+            | "core::primitive::isize"
+            | "core::primitive::u8"
+            | "core::primitive::u16"
+            | "core::primitive::u32"
+            | "core::primitive::u64"
+            | "core::primitive::u128"
+            | "core::primitive::usize"
+            | "core::primitive::f32"
+            | "core::primitive::f64"
+    )
+}
+
+fn derived(attrs: &[syn::Attribute]) -> Result<bool, Refusal> {
+    let mut found = false;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("derive")) {
+        for path in attr
+            .parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
+            .map_err(|_error| Refusal::Mismatch)?
+        {
+            if tokens(&path) == "auctioneer_macros :: OpenRtbFieldMetadata" {
+                if found {
+                    return Err(Refusal::Mismatch);
+                }
+                found = true;
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn object_name(declaration: &syn::ItemStruct) -> Result<String, Refusal> {
+    let mut seen = BTreeSet::new();
+    let mut name = declaration.ident.unraw().to_string();
+    for attr in declaration
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("openrtb_metadata"))
+    {
+        attr.parse_nested_meta(|meta| {
+            let option = tokens(&meta.path);
+            if !seen.insert(option) {
+                return Err(meta.error("duplicate metadata option"));
+            }
+            if meta.path.is_ident("name") {
+                name = meta.value()?.parse::<syn::LitStr>()?.value();
+            } else if meta.path.is_ident("crate_path") {
+                let interface = meta.value()?.parse::<syn::Path>()?;
+                let canonical: syn::Path = syn::parse_quote!(crate::field_metadata);
+                if tokens(&interface) != tokens(&canonical) {
+                    return Err(meta.error("unknown metadata interface"));
+                }
+            } else {
+                return Err(meta.error("unsupported metadata option"));
+            }
+            Ok(())
+        })
+        .map_err(|_error| Refusal::Mismatch)?;
+    }
+    Ok(name)
+}
+
+fn serde_options(attrs: &[syn::Attribute], field: bool) -> Result<(Option<String>, bool), Refusal> {
+    if field
+        && attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("openrtb_metadata"))
+    {
+        return Err(Refusal::Mismatch);
+    }
+    let mut seen = BTreeSet::new();
+    let mut renamed = None;
+    let mut flattened = false;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
+        attr.parse_nested_meta(|meta| {
+            if !seen.insert(tokens(&meta.path)) {
+                return Err(meta.error("duplicate serde option"));
+            }
+            if meta.path.is_ident("default") {
+                if meta.input.peek(syn::Token![=]) {
+                    meta.value()?.parse::<syn::LitStr>()?;
+                }
+            } else if field && meta.path.is_ident("skip_serializing_if") {
+                meta.value()?.parse::<syn::LitStr>()?;
+            } else if field && meta.path.is_ident("rename") {
+                renamed = Some(meta.value()?.parse::<syn::LitStr>()?.value());
+            } else if field && meta.path.is_ident("flatten") {
+                if meta.input.peek(syn::Token![=]) || meta.input.peek(Paren) {
+                    return Err(meta.error("flatten must be a flag"));
+                }
+                flattened = true;
+            } else {
+                return Err(meta.error("unsupported serde option"));
+            }
+            Ok(())
+        })
+        .map_err(|_error| Refusal::Mismatch)?;
+    }
+    Ok((renamed, flattened))
+}
+
+fn manual_target(
+    sources: &[SourceModule<'_>],
+    id: &Id,
+    file: &syn::File,
+) -> Result<Option<Id>, Refusal> {
+    for name in ["FieldMetadata", "Storage"] {
+        if !graph::imported_binding(
+            sources,
+            &id.module,
+            name,
+            &["crate", "field_metadata", name],
+        )
+        .map_err(|_error| Refusal::Mismatch)?
+        {
+            return Err(Refusal::Mismatch);
+        }
+    }
+    let mut implementations = Vec::new();
+    for item in &file.items {
+        if let syn::Item::Impl(block) = item
+            && let Some((interface, _)) = &block.trait_
+            && interface.is_ident("FieldMetadata")
+            && graph::resolve_type(sources, &id.module, &block.self_ty)
+                .map_err(|_error| Refusal::Mismatch)?
+                == Ty::Own(id.clone())
+        {
+            implementations.push(block);
+        }
+    }
+    let [implementation] = implementations.as_slice() else {
+        return Err(Refusal::Mismatch);
+    };
+    let owner = syn::Ident::new(&id.name, proc_macro2::Span::call_site());
+    let model_value = implementation.items.iter().find_map(|item| {
+        if let syn::ImplItem::Const(value) = item
+            && value.ident == "MODEL"
+        {
+            Some(&value.expr)
+        } else {
+            None
+        }
+    });
+    let (expected, projected): (syn::Item, Option<Id>) = if let Some(target) = model_value {
+        if !graph::imported_binding(
+            sources,
+            &id.module,
+            "Model",
+            &["crate", "field_metadata", "Model"],
+        )
+        .map_err(|_error| Refusal::Mismatch)?
+        {
+            return Err(Refusal::Mismatch);
+        }
+        let syn::Expr::Path(expression) = target else {
+            return Err(Refusal::Mismatch);
+        };
+        let mut path = expression.path.clone();
+        if expression.qself.is_some()
+            || path
+                .segments
+                .pop()
+                .is_none_or(|segment| segment.ident != "MODEL")
+            || path.segments.is_empty()
+        {
+            return Err(Refusal::Mismatch);
+        }
+        path.segments.pop_punct();
+        let ty: syn::Type = syn::parse_quote!(#path);
+        let Ty::Own(projected) =
+            graph::resolve_type(sources, &id.module, &ty).map_err(|_error| Refusal::Mismatch)?
+        else {
+            return Err(Refusal::Mismatch);
+        };
+        (
+            syn::parse_quote! {
+                impl FieldMetadata for #owner {
+                    const STORAGE: Storage = Storage::Typed;
+                    const MODEL: Option<&'static Model> = #path::MODEL;
+                }
+            },
+            Some(projected),
+        )
+    } else {
+        (
+            syn::parse_quote! {
+                impl FieldMetadata for #owner { const STORAGE: Storage = Storage::Typed; }
+            },
+            None,
+        )
+    };
+    if tokens(&without_docs(syn::Item::Impl((*implementation).clone()))) != tokens(&expected) {
+        return Err(Refusal::Mismatch);
+    }
+    Ok(projected)
 }
 
 #[cfg(test)]
@@ -45,6 +489,7 @@ mod tests {
     struct BrandVersion;
     struct BrandVersionFields;
     struct ImpostorImp;
+    struct FakeScalarModel;
 
     const LABEL: &str = "identical diagnostic label";
     const REQUEST_FIELDS: [Field; 4] = [
@@ -224,6 +669,46 @@ mod tests {
             .expect("fixture declaration")
     }
 
+    fn assert_canonical_scalar_fields() {
+        const SCALARS: &Model = &Model::new::<FakeScalarModel>(
+            "FakeScalarModel",
+            LABEL,
+            &[
+                Field::of::<bool>("enabled", false),
+                Field::of::<Option<i32>>("sequence", false),
+                Field::of::<f64>("ratio", false),
+            ],
+        );
+        let file: syn::File = syn::parse_quote! {
+            #[derive(auctioneer_macros::OpenRtbFieldMetadata)]
+            struct FakeScalarModel {
+                enabled: bool,
+                sequence: Option<i32>,
+                ratio: f64,
+            }
+        };
+        let sources = [SourceModule {
+            module: "fake",
+            file: &file,
+        }];
+        let graph = graph::derive(
+            &sources,
+            &[Root {
+                module: "fake",
+                name: "FakeScalarModel",
+            }],
+        )
+        .unwrap();
+        assert_eq!(graph.roots.len(), 1);
+        assert_eq!(graph.nodes.len(), 1);
+        let root = graph.roots.first().unwrap();
+        assert_eq!(
+            cross_check(&graph, &sources, &[(root, SCALARS)]),
+            Ok(()),
+            "compiled primitive fields must match resolved core identities, including wrappers"
+        );
+    }
+
     #[test]
     fn compiled_metadata_retains_owned_agreement_without_collapsing_ownership() {
         let result = {
@@ -271,6 +756,7 @@ mod tests {
         };
         // The caller can retain the result after every input borrow has ended.
         assert_eq!(result, Ok(()));
+        assert_canonical_scalar_fields();
     }
 
     #[test]

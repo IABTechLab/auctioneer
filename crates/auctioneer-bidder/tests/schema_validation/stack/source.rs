@@ -1647,6 +1647,434 @@ mod input_derivation {
     }
 }
 
+// Conditional native/budget boundary DATA only. This does not compose the
+// input internals, expiry bodies, validation body/dispatch, helpers or cleanup.
+#[cfg(test)]
+mod native_budget {
+    use super::{CapturedSeed, FrameBytes, SourceRole, ValidationView, handoff};
+    use crate::schema_validation::{operations::source_syntax::tokens, work};
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Function {
+        Native,
+        Budget,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Frame {
+        Native,
+        MeasureInput,
+        Budget,
+        ValidationCallback,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Site {
+        NativeExpiryBefore,
+        MeasureInput,
+        Evaluate,
+        BudgetExpiry,
+        ValidationCallback,
+        NativeExpiryAfter,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum EarlyReturn {
+        NativeDeadline,
+        InitializationUnavailable,
+        OwnerUnavailable,
+        WasmUnavailable,
+        InputRejected,
+        BudgetDeadline,
+        CostOverflow,
+        ZeroWork,
+        SingleWork,
+        Scratch,
+        AggregateWork,
+    }
+
+    #[derive(Debug, Eq, PartialEq)]
+    struct Alternative {
+        reason: EarlyReturn,
+        last_returned: Site,
+        not_entered: Vec<Site>,
+    }
+
+    #[derive(Debug, Eq, PartialEq)]
+    struct Contract {
+        frames: Vec<(Frame, Option<FrameBytes>)>,
+        // Only known own frames at each boundary. Expiry callback bodies are
+        // opaque; MeasureInput stops at the existing input projection's root.
+        active: Vec<(Site, Vec<Frame>)>,
+        returned_before_enter: Vec<(Site, Site)>,
+        // Source alternatives before validation, not a complete exit/cleanup
+        // schedule or a claim that every cfg branch exists in one artifact.
+        early_returns: Vec<Alternative>,
+    }
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum Refusal {
+        NotDerived,
+        MissingFunction(Function),
+        DuplicateFunction(Function),
+        Order(Function),
+        CallbackDrift(Function),
+    }
+
+    // Deliberately refusing until hosted assertion RED. The eventual projection
+    // must consume these original matched items, never the literal oracle.
+    fn derive(_definitions: &[(SourceRole, syn::Item)]) -> Result<Contract, Refusal> {
+        Err(Refusal::NotDerived)
+    }
+
+    fn alternative(reason: EarlyReturn, last_returned: Site, not_entered: &[Site]) -> Alternative {
+        Alternative {
+            reason,
+            last_returned,
+            not_entered: not_entered.to_vec(),
+        }
+    }
+
+    fn expected() -> Contract {
+        use EarlyReturn::{
+            AggregateWork, BudgetDeadline, CostOverflow, InitializationUnavailable, InputRejected,
+            NativeDeadline, OwnerUnavailable, Scratch, SingleWork, WasmUnavailable, ZeroWork,
+        };
+        use Frame::{Budget, MeasureInput, Native, ValidationCallback};
+        Contract {
+            frames: vec![
+                (Native, None),
+                (MeasureInput, None),
+                (Budget, None),
+                (ValidationCallback, None),
+            ],
+            active: vec![
+                (Site::NativeExpiryBefore, vec![Native]),
+                (Site::MeasureInput, vec![Native, MeasureInput]),
+                (Site::Evaluate, vec![Native, Budget]),
+                (Site::BudgetExpiry, vec![Native, Budget]),
+                (
+                    Site::ValidationCallback,
+                    vec![Native, Budget, ValidationCallback],
+                ),
+                (Site::NativeExpiryAfter, vec![Native]),
+            ],
+            returned_before_enter: vec![
+                (Site::NativeExpiryBefore, Site::MeasureInput),
+                (Site::MeasureInput, Site::Evaluate),
+                (Site::BudgetExpiry, Site::ValidationCallback),
+                (Site::Evaluate, Site::NativeExpiryAfter),
+            ],
+            early_returns: vec![
+                alternative(
+                    NativeDeadline,
+                    Site::NativeExpiryBefore,
+                    &[Site::MeasureInput, Site::Evaluate, Site::ValidationCallback],
+                ),
+                alternative(
+                    InitializationUnavailable,
+                    Site::NativeExpiryBefore,
+                    &[Site::MeasureInput, Site::Evaluate, Site::ValidationCallback],
+                ),
+                alternative(
+                    OwnerUnavailable,
+                    Site::NativeExpiryBefore,
+                    &[Site::MeasureInput, Site::Evaluate, Site::ValidationCallback],
+                ),
+                alternative(
+                    WasmUnavailable,
+                    Site::NativeExpiryBefore,
+                    &[Site::MeasureInput, Site::Evaluate, Site::ValidationCallback],
+                ),
+                alternative(
+                    InputRejected,
+                    Site::MeasureInput,
+                    &[Site::Evaluate, Site::ValidationCallback],
+                ),
+                alternative(
+                    BudgetDeadline,
+                    Site::BudgetExpiry,
+                    &[Site::ValidationCallback],
+                ),
+                alternative(
+                    CostOverflow,
+                    Site::BudgetExpiry,
+                    &[Site::ValidationCallback],
+                ),
+                alternative(ZeroWork, Site::BudgetExpiry, &[Site::ValidationCallback]),
+                alternative(SingleWork, Site::BudgetExpiry, &[Site::ValidationCallback]),
+                alternative(Scratch, Site::BudgetExpiry, &[Site::ValidationCallback]),
+                alternative(
+                    AggregateWork,
+                    Site::BudgetExpiry,
+                    &[Site::ValidationCallback],
+                ),
+            ],
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Edit {
+        Missing(Function),
+        Duplicate(Function),
+        InputAfterEvaluate,
+        ExpiryAfterValidation,
+        NativeCallback,
+        BudgetCallback,
+    }
+
+    // Test edits of matched syntax DATA, not a source reader or body parser.
+    fn location(
+        definitions: &[(SourceRole, syn::Item)],
+        owner: Function,
+    ) -> (usize, Option<usize>) {
+        let mut found = Vec::new();
+        for (index, (role, source_item)) in definitions.iter().enumerate() {
+            match (owner, role, source_item) {
+                (Function::Native, SourceRole::Native, syn::Item::Fn(function))
+                    if function.sig.ident == "validate_native_parameters" =>
+                {
+                    found.push((index, None));
+                }
+                (Function::Budget, SourceRole::Budget, syn::Item::Impl(implementation))
+                    if tokens(&implementation.self_ty) == "SchemaWorkBudget" =>
+                {
+                    for (member, method_item) in implementation.items.iter().enumerate() {
+                        if let syn::ImplItem::Fn(method) = method_item
+                            && method.sig.ident == "evaluate"
+                        {
+                            found.push((index, Some(member)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            found.len(),
+            1,
+            "unique original native/budget owner: {owner:?}"
+        );
+        found[0]
+    }
+
+    fn local_index(block: &syn::Block, name: &str) -> usize {
+        let indices = block
+            .stmts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, statement)| {
+                matches!(statement, syn::Stmt::Local(local)
+                    if matches!(&local.pat, syn::Pat::Ident(binding) if binding.ident == name))
+                .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(indices.len(), 1, "unique original native local: {name}");
+        indices[0]
+    }
+
+    fn native_block(block: &mut syn::Block) -> &mut syn::Block {
+        let mut blocks = block.stmts.iter_mut().filter_map(|statement| {
+            if let syn::Stmt::Expr(syn::Expr::Block(branch), _) = statement
+                && branch.block.stmts.iter().any(|inner_statement| {
+                    matches!(inner_statement, syn::Stmt::Local(local)
+                        if matches!(&local.pat, syn::Pat::Ident(binding) if binding.ident == "stats"))
+                })
+            {
+                Some(&mut branch.block)
+            } else {
+                None
+            }
+        });
+        let selected = blocks.next().unwrap();
+        assert!(blocks.next().is_none(), "unique original native cfg branch");
+        selected
+    }
+
+    fn edit_block(block: &mut syn::Block, edit: Edit) {
+        match edit {
+            Edit::InputAfterEvaluate => {
+                let branch = native_block(block);
+                let measurement = local_index(branch, "stats");
+                let evaluation = local_index(branch, "valid");
+                assert!(
+                    measurement < evaluation,
+                    "original measurement precedes evaluate"
+                );
+                // Deliberately reordered AST DATA, never compiled as a fixture.
+                branch.stmts.swap(measurement, evaluation);
+            }
+            Edit::ExpiryAfterValidation | Edit::BudgetCallback => {
+                let tail = block.stmts.last_mut().unwrap();
+                let original: syn::Stmt = syn::parse_quote!(Ok(validate()));
+                assert_eq!(tokens(tail), tokens(&original));
+                if matches!(edit, Edit::ExpiryAfterValidation) {
+                    *tail = syn::parse_quote!(Ok(validated));
+                    block
+                        .stmts
+                        .insert(0, syn::parse_quote!(let validated = validate();));
+                } else {
+                    *tail = syn::parse_quote!(Ok(false));
+                }
+            }
+            Edit::NativeCallback => {
+                let branch = native_block(block);
+                let evaluation_index = local_index(branch, "valid");
+                let syn::Stmt::Local(local) = &mut branch.stmts[evaluation_index] else {
+                    panic!("original valid binding");
+                };
+                let syn::Expr::Try(propagate) = local.init.as_mut().unwrap().expr.as_mut() else {
+                    panic!("original evaluate error propagation");
+                };
+                let syn::Expr::MethodCall(mapping) = propagate.expr.as_mut() else {
+                    panic!("original evaluate error mapper");
+                };
+                let syn::Expr::MethodCall(evaluation) = mapping.receiver.as_mut() else {
+                    panic!("original budget evaluate call");
+                };
+                assert_eq!(mapping.method, "map_err");
+                assert_eq!(evaluation.method, "evaluate");
+                assert_eq!(evaluation.args.len(), 3);
+                let original: syn::Expr = syn::parse_quote!(|| {
+                    super::staging::validate_native(owner, value).unwrap_or_else(|| {
+                        available = false;
+                        false
+                    })
+                });
+                assert_eq!(tokens(&evaluation.args[2]), tokens(&original));
+                evaluation.args[2] = syn::parse_quote!(|| false);
+            }
+            Edit::Missing(_) | Edit::Duplicate(_) => panic!("definition edit, not block edit"),
+        }
+    }
+
+    fn edit_definitions(definitions: &mut Vec<(SourceRole, syn::Item)>, edit: Edit) {
+        let owner = match edit {
+            Edit::Missing(owner) | Edit::Duplicate(owner) => owner,
+            Edit::InputAfterEvaluate | Edit::NativeCallback => Function::Native,
+            Edit::ExpiryAfterValidation | Edit::BudgetCallback => Function::Budget,
+        };
+        let (index, method_index) = location(definitions, owner);
+        if let Some(member) = method_index {
+            let syn::Item::Impl(implementation) = &mut definitions[index].1 else {
+                panic!("original budget impl");
+            };
+            match edit {
+                Edit::Missing(_) => {
+                    implementation.items.remove(member);
+                }
+                Edit::Duplicate(_) => {
+                    implementation
+                        .items
+                        .push(implementation.items[member].clone());
+                }
+                Edit::InputAfterEvaluate
+                | Edit::ExpiryAfterValidation
+                | Edit::NativeCallback
+                | Edit::BudgetCallback => {
+                    let syn::ImplItem::Fn(method) = &mut implementation.items[member] else {
+                        panic!("original budget method");
+                    };
+                    edit_block(&mut method.block, edit);
+                }
+            }
+        } else {
+            match edit {
+                Edit::Missing(_) => {
+                    definitions.remove(index);
+                }
+                Edit::Duplicate(_) => {
+                    definitions.push(definitions[index].clone());
+                }
+                Edit::InputAfterEvaluate
+                | Edit::ExpiryAfterValidation
+                | Edit::NativeCallback
+                | Edit::BudgetCallback => {
+                    let syn::Item::Fn(function) = &mut definitions[index].1 else {
+                        panic!("original native function");
+                    };
+                    edit_block(&mut function.block, edit);
+                }
+            }
+        }
+    }
+
+    fn syntax(definitions: &[(SourceRole, syn::Item)]) -> Vec<(SourceRole, String)> {
+        definitions
+            .iter()
+            .map(|(role, item)| (*role, tokens(item)))
+            .collect()
+    }
+
+    pub(super) fn assert_current(seed: &CapturedSeed, view: ValidationView<'_>) {
+        let (definitions, normal) = handoff::with_current_sources(seed, view, |inputs| {
+            work::matched_context_definitions(inputs, seed, view).map(|definitions| {
+                let normal = derive(&definitions);
+                (definitions, normal)
+            })
+        })
+        .unwrap();
+        // The existing source owner has closed before any result comparison.
+        let controls = [
+            (
+                Edit::Missing(Function::Native),
+                Refusal::MissingFunction(Function::Native),
+            ),
+            (
+                Edit::Missing(Function::Budget),
+                Refusal::MissingFunction(Function::Budget),
+            ),
+            (
+                Edit::Duplicate(Function::Native),
+                Refusal::DuplicateFunction(Function::Native),
+            ),
+            (
+                Edit::Duplicate(Function::Budget),
+                Refusal::DuplicateFunction(Function::Budget),
+            ),
+            (Edit::InputAfterEvaluate, Refusal::Order(Function::Native)),
+            (
+                Edit::ExpiryAfterValidation,
+                Refusal::Order(Function::Budget),
+            ),
+            (
+                Edit::NativeCallback,
+                Refusal::CallbackDrift(Function::Native),
+            ),
+            (
+                Edit::BudgetCallback,
+                Refusal::CallbackDrift(Function::Budget),
+            ),
+        ];
+        assert_eq!(controls.len(), 8);
+        let original = syntax(&definitions);
+        let mut outcomes = vec![("normal".to_owned(), normal)];
+        let mut expected_outcomes = vec![("normal".to_owned(), Ok(expected()))];
+        for (edit, refusal) in controls {
+            outcomes.push((format!("{edit:?}:before"), derive(&definitions)));
+            expected_outcomes.push((format!("{edit:?}:before"), Ok(expected())));
+            let mut changed = definitions.clone();
+            edit_definitions(&mut changed, edit);
+            assert_ne!(syntax(&changed), original, "source before-state: {edit:?}");
+            outcomes.push((format!("{edit:?}:changed"), derive(&changed)));
+            expected_outcomes.push((format!("{edit:?}:changed"), Err(refusal)));
+            changed.clone_from(&definitions);
+            assert_eq!(syntax(&changed), original, "restored source: {edit:?}");
+            outcomes.push((format!("{edit:?}:restored"), derive(&changed)));
+            expected_outcomes.push((format!("{edit:?}:restored"), Ok(expected())));
+        }
+        assert_eq!(
+            outcomes.len(),
+            25,
+            "normal plus eight before/changed/restored controls"
+        );
+        assert_eq!(
+            outcomes, expected_outcomes,
+            "native/budget conditional nesting must match the independent literal DATA; no common completion or helper/target fact follows"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3310,6 +3738,8 @@ mod tests {
             assert_generated_stack_composition(checked.analyses(), view.graph());
             assert_eq!(checked.recheck(view), Ok(()));
             assert_actual_input_stack(seed, view);
+            assert_eq!(checked.recheck(view), Ok(()));
+            super::native_budget::assert_current(seed, view);
             assert_eq!(checked.recheck(view), Ok(()));
             Ok(current_guard_count(checked.analyses()))
         })

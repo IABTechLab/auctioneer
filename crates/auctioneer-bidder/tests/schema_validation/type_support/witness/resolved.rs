@@ -8,6 +8,9 @@ use crate::schema_validation::type_support::graph::{
 };
 use quote::quote;
 use std::collections::{BTreeMap, BTreeSet};
+use syn::parse::Parser as _;
+use syn::punctuated::Punctuated;
+use syn::token::Comma;
 use syn::visit_mut::{self, VisitMut};
 
 pub(in crate::schema_validation::type_support) fn check(
@@ -127,22 +130,37 @@ fn resolved_move(
 }
 
 fn scalar_witness(file: &syn::File, owner: &syn::Ident) -> bool {
-    let scoped: syn::Item = syn::parse_quote! {
+    let scoped_item: syn::Item = syn::parse_quote! {
         const _: () = {
             use ::core::mem::needs_drop;
             ::core::assert!(!needs_drop::<#owner>(), "schema scalar must have no destructor");
         };
     };
+    let scoped = scoped_scalar_tokens(scoped_item);
     let canonical: syn::Item = syn::parse_quote! {
         const _: () = ::core::assert!(!::core::mem::needs_drop::<#owner>());
     };
     let mut normalized = file.clone();
     for item in &mut normalized.items {
-        if tokens(&without_docs(item.clone())) == tokens(&scoped) {
+        if scoped_scalar_tokens(item.clone()) == scoped {
             *item = canonical.clone();
         }
     }
     empty_drop(&normalized, owner)
+}
+
+fn scoped_scalar_tokens(source: syn::Item) -> String {
+    let mut item = without_docs(source);
+    if let syn::Item::Const(constant) = &mut item
+        && let syn::Expr::Block(body) = constant.expr.as_mut()
+        && let [_, syn::Stmt::Macro(assertion)] = body.block.stmts.as_mut_slice()
+        && let Ok(arguments) = Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated
+            .parse2(assertion.mac.tokens.clone())
+    {
+        // Macro bodies retain source/quote-specific punctuation jointness until parsed.
+        assertion.mac.tokens = quote!(#arguments);
+    }
+    tokens(&item)
 }
 
 struct QualifyOption;
@@ -182,6 +200,14 @@ fn generic_witness(file: &syn::File, sources: &[SourceModule<'_>], module: &str)
             || matches!(item, syn::Item::Const(constant) if constant.ident == "_" && matches!(constant.ty.as_ref(), syn::Type::FnPtr(_)))
         {
             QualifyOption.visit_item_mut(item);
+            if let syn::Item::Fn(function) = item
+                && let [syn::Stmt::Expr(syn::Expr::Match(payload), None)] =
+                    function.block.stmts.as_mut_slice()
+                && let Some(last) = payload.arms.last_mut()
+            {
+                // Only final-arm punctuation changes; the complete body must still match.
+                last.comma = Some(Comma::default());
+            }
         }
     }
     generic_payload(&normalized)

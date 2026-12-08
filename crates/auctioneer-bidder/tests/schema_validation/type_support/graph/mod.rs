@@ -71,6 +71,15 @@ pub(super) fn resolve_type(
     resolve::resolve_type(sources, module, ty)
 }
 
+pub(super) fn imported_binding(
+    sources: &[SourceModule<'_>],
+    module: &str,
+    name: &str,
+    expected: &[&str],
+) -> Result<bool, Refusal> {
+    resolve::imported_binding(sources, module, name, expected)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant, derive};

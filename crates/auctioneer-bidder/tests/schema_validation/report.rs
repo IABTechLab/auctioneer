@@ -6,7 +6,7 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::{handoff, operations, public_names, stack, storage, work};
+use super::{handoff, operations, public_names, stack, storage, type_support, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
@@ -149,6 +149,7 @@ impl DerivationResults {
 // Owned diagnostic DATA, consumed only after the existing closing checks.
 struct ReportInspection {
     document: Value,
+    own_types: type_support::Inspection,
     build: operations::premises::CurrentBuildData,
     numeric: operations::premises::CurrentPremiseObservation,
     calls: work::SourceCallCensus,
@@ -439,6 +440,7 @@ pub(crate) fn current_report(
 
 struct CurrentSourceInspection {
     primitive: operations::PrimitiveSource,
+    own_types: type_support::Inspection,
     calls: work::SourceCallCensus,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
@@ -500,6 +502,7 @@ fn inspect_current_sources(
     .map_err(Refusal::DependencyProfile)?;
     Ok(CurrentSourceInspection {
         primitive,
+        own_types: type_support::inspect(inputs, seed),
         calls: inspection.calls,
         caller,
         scalar,
@@ -552,6 +555,7 @@ fn inspect_current_report(
             let document = describe_validation(seed, view, &bodies, census, &coverage)?.document;
             Ok(ReportInspection {
                 document,
+                own_types: source.own_types,
                 build: source.build,
                 numeric: source.numeric,
                 calls: source.calls,
@@ -948,7 +952,7 @@ mod tests {
     };
     use crate::schema_validation::operations::premises::{CurrentBuildData, CurrentContext};
     use crate::schema_validation::{
-        handoff, operations, public_names as dispositions,
+        handoff, operations, public_names as dispositions, type_support,
         work::{self, CallerInspection, SourceHistories},
     };
     use proc_macro2::{TokenStream, TokenTree};
@@ -2038,6 +2042,7 @@ mod tests {
             identity_support,
             numeric_controls,
             observation_controls,
+            own_types,
         ) = with_case(|seed, view, bodies, census, coverage, dependencies| {
             let numeric_controls = assert_current_program_correspondence(seed, view, dependencies);
             assert_eq!(
@@ -2074,10 +2079,12 @@ mod tests {
                 identity_support,
                 numeric_controls,
                 observation_controls,
+                inspection.own_types,
             )
         });
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
+        type_support::assert_current(&own_types);
         let input_stack = input_stack_result.unwrap();
         assert_eq!(
             input_stack.own_frame_count(),
