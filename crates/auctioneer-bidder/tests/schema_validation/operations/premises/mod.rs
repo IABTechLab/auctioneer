@@ -46,6 +46,8 @@ pub(in crate::schema_validation) enum Premise {
     S1,
     S2,
     U1,
+    H,
+    E,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,6 +78,8 @@ struct RequiredConstants {
     u1_copied: Option<u64>,
     u1_cached_dispatch: Option<u64>,
     u1_cold_initialization: Option<u64>,
+    h_coefficients: [Option<u64>; 7],
+    e_coefficients: [Option<u64>; 7],
 }
 
 impl RequiredConstants {
@@ -107,6 +111,24 @@ impl RequiredConstants {
             u1_copied: Some(16),
             u1_cached_dispatch: Some(1),
             u1_cold_initialization: Some(1),
+            h_coefficients: [
+                Some(64),
+                Some(32),
+                Some(32),
+                Some(0),
+                Some(8_192),
+                Some(1_024),
+                Some(1_024),
+            ],
+            e_coefficients: [
+                Some(16),
+                Some(2),
+                Some(2),
+                Some(0),
+                Some(2_048),
+                Some(256),
+                Some(256),
+            ],
         }
     }
 }
@@ -1776,7 +1798,7 @@ pub(in crate::schema_validation) mod tests {
     }
 
     // Literal fixture oracles, not values copied from a checker constant table.
-    fn constants() -> [(Premise, NumericSlot, u64); 26] {
+    fn constants() -> [(Premise, NumericSlot, u64); 40] {
         [
             (Premise::P1, |n| &mut n.p1_entry_eoi, 2),
             (Premise::P1, |n| &mut n.p1_lookup, 1),
@@ -1804,6 +1826,20 @@ pub(in crate::schema_validation) mod tests {
             (Premise::U1, |n| &mut n.u1_copied, 16),
             (Premise::U1, |n| &mut n.u1_cached_dispatch, 1),
             (Premise::U1, |n| &mut n.u1_cold_initialization, 1),
+            (Premise::H, |n| &mut n.h_coefficients[0], 64),
+            (Premise::H, |n| &mut n.h_coefficients[1], 32),
+            (Premise::H, |n| &mut n.h_coefficients[2], 32),
+            (Premise::H, |n| &mut n.h_coefficients[3], 0),
+            (Premise::H, |n| &mut n.h_coefficients[4], 8_192),
+            (Premise::H, |n| &mut n.h_coefficients[5], 1_024),
+            (Premise::H, |n| &mut n.h_coefficients[6], 1_024),
+            (Premise::E, |n| &mut n.e_coefficients[0], 16),
+            (Premise::E, |n| &mut n.e_coefficients[1], 2),
+            (Premise::E, |n| &mut n.e_coefficients[2], 2),
+            (Premise::E, |n| &mut n.e_coefficients[3], 0),
+            (Premise::E, |n| &mut n.e_coefficients[4], 2_048),
+            (Premise::E, |n| &mut n.e_coefficients[5], 256),
+            (Premise::E, |n| &mut n.e_coefficients[6], 256),
         ]
     }
 
