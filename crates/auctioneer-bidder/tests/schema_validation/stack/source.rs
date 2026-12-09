@@ -436,11 +436,9 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
     let syn::Pat::Lit(owner_pattern) = &arm.pat else {
         return Err(DispatchRefusal::ArmShape);
     };
-    let owner_expression = &owner_pattern.lit;
     if !arm.attrs.is_empty()
         || !owner_pattern.attrs.is_empty()
-        || !owner_expression.attrs.is_empty()
-        || !matches!(&owner_expression.lit, syn::Lit::Str(value) if value.value() == owner)
+        || !matches!(&owner_pattern.lit, syn::Lit::Str(value) if value.value() == owner)
     {
         return Err(DispatchRefusal::ArmShape);
     }
