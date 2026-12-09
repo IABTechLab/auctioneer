@@ -282,6 +282,7 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
     target_requirements: [TargetRequirement; 5],
     binding: Value,
     programs: BTreeMap<String, programs::ProgramCorrespondence>,
+    program_search_transition_upper: BTreeMap<String, u64>,
 }
 
 impl CurrentPremiseObservation {
@@ -294,6 +295,18 @@ impl CurrentPremiseObservation {
 
     pub(in crate::schema_validation) fn scalar_sites(&self) -> &[ScalarSourceDisposition] {
         &self.scalar_sites
+    }
+
+    pub(in crate::schema_validation) fn programs(
+        &self,
+    ) -> &BTreeMap<String, programs::ProgramCorrespondence> {
+        &self.programs
+    }
+
+    pub(in crate::schema_validation) fn program_search_transition_upper(
+        &self,
+    ) -> &BTreeMap<String, u64> {
+        &self.program_search_transition_upper
     }
 }
 
@@ -342,6 +355,7 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             target_requirements: self.target_requirements,
             binding: self.context.view.binding().clone(),
             programs,
+            program_search_transition_upper: BTreeMap::new(),
         })
     }
 

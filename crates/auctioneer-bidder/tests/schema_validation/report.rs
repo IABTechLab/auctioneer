@@ -231,6 +231,21 @@ struct ReportInspection {
     histories: work::SourceHistories,
 }
 
+fn independent_program_search_upper(
+    program: &operations::premises::programs::ProgramCorrespondence,
+) -> Option<u64> {
+    let calls = u64::try_from(program.counters.calls).ok()?;
+    let searched_bytes = u64::try_from(program.counters.searched_bytes).ok()?;
+    let states = u64::try_from(program.nfa.states).ok()?;
+    let branches = u64::try_from(program.nfa.branch_frames).ok()?;
+    let steps = searched_bytes.checked_add(2_u64.checked_mul(calls)?)?;
+    let edges = 256_u64.checked_mul(states)?.checked_add(branches)?;
+    let per_step = 1_u64
+        .checked_add(2_u64.checked_mul(states)?)?
+        .checked_add(edges)?;
+    steps.checked_mul(per_step)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
     Binding,
@@ -2322,6 +2337,40 @@ mod tests {
                 let observation_controls = collect_normal_numeric_controls(&inspection, view);
                 assert_retained_build_data(&inspection, seed, view);
                 assert_report_call_inventory(&inspection, view);
+                let expected_search_work = inspection
+                    .numeric
+                    .programs()
+                    .iter()
+                    .map(|(identity, program)| {
+                        (identity.clone(), independent_program_search_upper(program))
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                assert!(
+                    expected_search_work.values().all(Option::is_some),
+                    "actual program search bounds must fit checked arithmetic"
+                );
+                let expected_search_work = expected_search_work
+                    .into_iter()
+                    .map(|(identity, upper)| (identity, upper.unwrap_or_default()))
+                    .collect::<BTreeMap<_, _>>();
+                assert_eq!(
+                    inspection.numeric.program_search_transition_upper(),
+                    &expected_search_work,
+                    "P1 search-work bounds must cover each actual certificate-bound program"
+                );
+                assert_eq!(
+                    expected_search_work
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<BTreeSet<_>>(),
+                    inspection
+                        .histories
+                        .searches
+                        .iter()
+                        .map(|row| row.identity.as_str())
+                        .collect::<BTreeSet<_>>(),
+                    "P1 bounds must have the exact captured-program population"
+                );
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [
