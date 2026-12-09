@@ -377,11 +377,26 @@ fn dispatch_calls(
     {
         return Err(DispatchRefusal::ArmSet);
     }
+    let markers_by_owner = declarations
+        .iter()
+        .map(|(row_owner, row_marker)| (row_owner.as_str(), row_marker.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    if markers_by_owner.len() != declarations.len() {
+        return Err(DispatchRefusal::ArmSet);
+    }
     let mut offset = 0_usize;
     let mut selected = None;
     let mut flattened = Vec::new();
-    for ((row_owner, row_marker), arm) in declarations.iter().zip(actual_arms) {
-        check_dispatch_arm(arm, row_owner, row_marker)?;
+    let mut seen = BTreeSet::new();
+    for arm in actual_arms {
+        let row_owner = dispatch_arm_owner(arm)?;
+        let row_marker = markers_by_owner
+            .get(row_owner.as_str())
+            .ok_or(DispatchRefusal::ArmShape)?;
+        if !seen.insert(row_owner.clone()) {
+            return Err(DispatchRefusal::ArmSet);
+        }
+        check_dispatch_arm(arm, &row_owner, row_marker)?;
         let syn::Expr::Block(block) = arm.body.as_ref() else {
             return Err(DispatchRefusal::ArmCalls);
         };
@@ -407,10 +422,27 @@ fn dispatch_calls(
             .ok_or(DispatchRefusal::CallSequence)?;
         flattened.extend(group);
     }
+    if seen.len() != markers_by_owner.len()
+        || markers_by_owner
+            .keys()
+            .any(|row_owner| !seen.contains(*row_owner))
+    {
+        return Err(DispatchRefusal::ArmSet);
+    }
     if flattened != operations::source_syntax::original_calls("validate_native", &function.block) {
         return Err(DispatchRefusal::CallSequence);
     }
     selected.ok_or(DispatchRefusal::Owner)
+}
+
+fn dispatch_arm_owner(arm: &syn::Arm) -> Result<String, DispatchRefusal> {
+    let syn::Pat::Lit(pattern) = &arm.pat else {
+        return Err(DispatchRefusal::ArmShape);
+    };
+    let syn::Lit::Str(owner) = &pattern.lit else {
+        return Err(DispatchRefusal::ArmShape);
+    };
+    Ok(owner.value())
 }
 
 fn dispatch_header_matches(function: &syn::ItemFn) -> bool {
@@ -4612,7 +4644,10 @@ mod tests {
                 expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
             });
             let mut reordered_graph = view.graph().clone();
-            reordered_graph["declarations"].as_array_mut().unwrap().reverse();
+            reordered_graph["declarations"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
             controls.push(DispatchControl {
                 name: format!("{}: declaration order before", analysis.owner),
                 actual: normal(),
