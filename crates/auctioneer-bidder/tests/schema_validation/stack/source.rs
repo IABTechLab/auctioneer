@@ -4611,6 +4611,23 @@ mod tests {
                 actual: normal(),
                 expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
             });
+            let mut reordered_graph = view.graph().clone();
+            reordered_graph["declarations"].as_array_mut().unwrap().reverse();
+            controls.push(DispatchControl {
+                name: format!("{}: declaration order before", analysis.owner),
+                actual: normal(),
+                expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+            });
+            controls.push(DispatchControl {
+                name: format!("{}: declaration order reversed", analysis.owner),
+                actual: derive(recipe, &reordered_graph, checked.auxiliary()),
+                expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+            });
+            controls.push(DispatchControl {
+                name: format!("{}: declaration order restored", analysis.owner),
+                actual: normal(),
+                expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+            });
             for (edit, refusal) in [
                 (
                     DispatchEdit::MissingDispatcher,
@@ -4664,7 +4681,7 @@ mod tests {
         assert_eq!(
             controls.len(),
             owners
-                .checked_mul(28)
+                .checked_mul(31)
                 .expect("fixture owner count fits its named controls"),
             "all owner/branch controls must execute"
         );
