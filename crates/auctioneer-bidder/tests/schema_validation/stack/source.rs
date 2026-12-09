@@ -436,7 +436,6 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
         syn::parse_str::<syn::Ident>(marker).map_err(|_error| DispatchRefusal::Owner)?;
     let expected_pattern: syn::Pat = syn::parse_quote!(#owner_literal);
     if !arm.attrs.is_empty()
-        || arm.guard.is_some()
         || operations::source_syntax::tokens(&arm.pat)
             != operations::source_syntax::tokens(&expected_pattern)
     {
