@@ -1831,7 +1831,7 @@ mod tests {
     fn assert_normal_numeric_controls(controls: Vec<CurrentPremiseControl>) {
         assert_eq!(
             controls.len(),
-            42,
+            56,
             "every normal numeric projection control must execute"
         );
         assert_current_control_outcomes(controls);

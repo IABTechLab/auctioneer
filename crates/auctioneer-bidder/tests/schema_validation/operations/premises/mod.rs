@@ -781,7 +781,7 @@ fn check_constants(constants: &RequiredConstants) -> Result<(), Refusal> {
             Some(_) => {}
         }
     }
-    for (premise, values, approved) in [
+    for (premise, values, expected_values) in [
         (
             Premise::H,
             constants.h_coefficients,
@@ -793,10 +793,10 @@ fn check_constants(constants: &RequiredConstants) -> Result<(), Refusal> {
             [16, 2, 2, 0, 2_048, 256, 256],
         ),
     ] {
-        for (value, approved) in values.into_iter().zip(approved) {
+        for (value, expected) in values.into_iter().zip(expected_values) {
             match value {
                 None => return Err(Refusal::MissingNumeric(premise)),
-                Some(number) if number != approved => {
+                Some(number) if number != expected => {
                     return Err(Refusal::NumericChanged(premise));
                 }
                 Some(_) => {}
@@ -1814,11 +1814,14 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn neighboring_values(expected: u64) -> BTreeSet<u64> {
-        BTreeSet::from([
-            0,
-            expected.checked_sub(1).expect("positive literal fixture"),
-            expected.checked_add(1).expect("bounded literal fixture"),
-        ])
+        let upper = expected.checked_add(1).expect("bounded literal fixture");
+        match expected.checked_sub(1) {
+            Some(lower) => BTreeSet::from([0, lower, upper]),
+            None => BTreeSet::from([
+                upper,
+                upper.checked_add(1).expect("bounded literal fixture"),
+            ]),
+        }
     }
 
     type IdentitySlot = for<'a> fn(&'a mut Binding<'static>) -> &'a mut &'static str;

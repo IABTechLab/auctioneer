@@ -431,13 +431,18 @@ fn dispatch_header_matches(function: &syn::ItemFn) -> bool {
 }
 
 fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), DispatchRefusal> {
-    let owner_literal = syn::LitStr::new(owner, proc_macro2::Span::call_site());
     let marker_ident =
         syn::parse_str::<syn::Ident>(marker).map_err(|_error| DispatchRefusal::Owner)?;
-    let expected_pattern: syn::Pat = syn::parse_quote!(#owner_literal);
+    let syn::Pat::Lit(owner_pattern) = &arm.pat else {
+        return Err(DispatchRefusal::ArmShape);
+    };
+    let syn::Expr::Lit(owner_expression) = owner_pattern.expr.as_ref() else {
+        return Err(DispatchRefusal::ArmShape);
+    };
     if !arm.attrs.is_empty()
-        || operations::source_syntax::tokens(&arm.pat)
-            != operations::source_syntax::tokens(&expected_pattern)
+        || !owner_pattern.attrs.is_empty()
+        || !owner_expression.attrs.is_empty()
+        || !matches!(&owner_expression.lit, syn::Lit::Str(value) if value.value() == owner)
     {
         return Err(DispatchRefusal::ArmShape);
     }
@@ -450,21 +455,98 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
     let [cache, result] = block.block.stmts.as_slice() else {
         return Err(DispatchRefusal::ArmShape);
     };
-    let expected_cache: syn::Stmt = syn::parse_quote! {
-        let mut cache = #marker_ident::new_search_cache()?;
-    };
-    let expected_result = syn::Stmt::Expr(
-        syn::parse_quote!(Some(#marker_ident::is_valid(value, &mut cache))),
-        None,
-    );
-    if operations::source_syntax::tokens(cache)
-        != operations::source_syntax::tokens(&expected_cache)
-        || operations::source_syntax::tokens(result)
-            != operations::source_syntax::tokens(&expected_result)
+    let cache_path: syn::Path = syn::parse_quote!(#marker_ident::new_search_cache);
+    let validation_path: syn::Path = syn::parse_quote!(#marker_ident::is_valid);
+    if !cache_initialization_matches(cache, &cache_path)
+        || !validation_result_matches(result, &validation_path)
     {
         return Err(DispatchRefusal::ArmShape);
     }
     Ok(())
+}
+
+fn cache_initialization_matches(statement: &syn::Stmt, expected_path: &syn::Path) -> bool {
+    let syn::Stmt::Local(local) = statement else {
+        return false;
+    };
+    let syn::Pat::Ident(binding) = &local.pat else {
+        return false;
+    };
+    let Some(initializer) = &local.init else {
+        return false;
+    };
+    let syn::Expr::Try(try_expression) = initializer.expr.as_ref() else {
+        return false;
+    };
+    let syn::Expr::Call(call) = try_expression.expr.as_ref() else {
+        return false;
+    };
+    local.attrs.is_empty()
+        && binding.attrs.is_empty()
+        && binding.by_ref.is_none()
+        && binding.mutability.is_some()
+        && binding.ident == "cache"
+        && binding.subpat.is_none()
+        && initializer.attrs.is_empty()
+        && initializer.diverge.is_none()
+        && try_expression.attrs.is_empty()
+        && call.attrs.is_empty()
+        && call.args.is_empty()
+        && expression_path_matches(&call.func, expected_path)
+}
+
+fn validation_result_matches(statement: &syn::Stmt, expected_path: &syn::Path) -> bool {
+    let syn::Stmt::Expr(expression, None) = statement else {
+        return false;
+    };
+    let syn::Expr::Call(some_call) = expression else {
+        return false;
+    };
+    let Some(validation_expression) = some_call.args.first() else {
+        return false;
+    };
+    let syn::Expr::Call(validation_call) = validation_expression else {
+        return false;
+    };
+    let mut arguments = validation_call.args.iter();
+    let (Some(value), Some(cache)) = (arguments.next(), arguments.next()) else {
+        return false;
+    };
+    let syn::Expr::Path(value) = value else {
+        return false;
+    };
+    let syn::Expr::Reference(cache) = cache else {
+        return false;
+    };
+    let syn::Expr::Path(cache_name) = cache.expr.as_ref() else {
+        return false;
+    };
+    some_call.attrs.is_empty()
+        && expression_path_matches(&some_call.func, &syn::parse_quote!(Some))
+        && some_call.args.len() == 1
+        && validation_call.attrs.is_empty()
+        && validation_call.args.len() == 2
+        && arguments.next().is_none()
+        && expression_path_matches(&validation_call.func, expected_path)
+        && value.attrs.is_empty()
+        && value.qself.is_none()
+        && value.path.is_ident("value")
+        && cache.attrs.is_empty()
+        && cache.rawness.is_none()
+        && cache.mutability.is_some()
+        && cache_name.attrs.is_empty()
+        && cache_name.qself.is_none()
+        && cache_name.path.is_ident("cache")
+}
+
+fn expression_path_matches(expression: &syn::Expr, expected: &syn::Path) -> bool {
+    let syn::Expr::Path(path) = expression else {
+        return false;
+    };
+    path.attrs.is_empty()
+        && path.qself.is_none()
+        && operations::source_syntax::tokens(&path.path)
+            == operations::source_syntax::tokens(expected)
 }
 
 fn check_dispatch_roots(
