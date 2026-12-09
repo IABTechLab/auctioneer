@@ -54,6 +54,13 @@ pub(super) struct Graph {
     pub nodes: BTreeMap<Id, Body>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct TypedBoxField {
+    pub owner: Id,
+    pub field: String,
+    pub pointee: Id,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
     Unsupported,
@@ -71,6 +78,10 @@ pub(super) fn resolve_type(
     resolve::resolve_type(sources, module, ty)
 }
 
+pub(super) fn typed_box_fields(_graph: &Graph) -> Result<Vec<TypedBoxField>, Refusal> {
+    Err(Refusal::Unsupported)
+}
+
 pub(super) fn imported_binding(
     sources: &[SourceModule<'_>],
     module: &str,
@@ -82,7 +93,9 @@ pub(super) fn imported_binding(
 
 #[cfg(test)]
 mod tests {
-    use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant, derive};
+    use super::{
+        Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant, derive, typed_box_fields,
+    };
     use crate::schema_validation::operations::source_syntax::tokens;
     use std::collections::BTreeMap;
 
@@ -503,6 +516,22 @@ mod tests {
                     && *restored == Ok(wanted.clone())
             ),
             "unvisited expansion/derive binding controls: {results:#?}"
+        );
+    }
+
+    #[test]
+    fn typed_box_inventory_preserves_the_owned_pointee() {
+        let sources = fixture();
+        let graph = analyze(&sources).unwrap();
+        let request = id("fake::request", "FakeRequest", vec![]);
+        let child = id("fake::child", "Child", vec![]);
+        assert_eq!(
+            typed_box_fields(&graph),
+            Ok(vec![super::TypedBoxField {
+                owner: request,
+                field: "child".to_owned(),
+                pointee: child,
+            }])
         );
     }
 }
