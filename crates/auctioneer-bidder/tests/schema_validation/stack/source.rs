@@ -436,9 +436,7 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
     let syn::Pat::Lit(owner_pattern) = &arm.pat else {
         return Err(DispatchRefusal::ArmShape);
     };
-    let syn::Expr::Lit(owner_expression) = owner_pattern.expr.as_ref() else {
-        return Err(DispatchRefusal::ArmShape);
-    };
+    let owner_expression = &owner_pattern.lit;
     if !arm.attrs.is_empty()
         || !owner_pattern.attrs.is_empty()
         || !owner_expression.attrs.is_empty()
@@ -487,7 +485,6 @@ fn cache_initialization_matches(statement: &syn::Stmt, expected_path: &syn::Path
         && binding.mutability.is_some()
         && binding.ident == "cache"
         && binding.subpat.is_none()
-        && initializer.attrs.is_empty()
         && initializer.diverge.is_none()
         && try_expression.attrs.is_empty()
         && call.attrs.is_empty()
@@ -532,7 +529,6 @@ fn validation_result_matches(statement: &syn::Stmt, expected_path: &syn::Path) -
         && value.qself.is_none()
         && value.path.is_ident("value")
         && cache.attrs.is_empty()
-        && cache.rawness.is_none()
         && cache.mutability.is_some()
         && cache_name.attrs.is_empty()
         && cache_name.qself.is_none()
