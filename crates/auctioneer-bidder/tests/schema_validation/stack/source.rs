@@ -453,9 +453,10 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
     let expected_cache: syn::Stmt = syn::parse_quote! {
         let mut cache = #marker_ident::new_search_cache()?;
     };
-    let expected_result: syn::Stmt = syn::parse_quote! {
-        Some(#marker_ident::is_valid(value, &mut cache))
-    };
+    let expected_result = syn::Stmt::Expr(
+        syn::parse_quote!(Some(#marker_ident::is_valid(value, &mut cache))),
+        None,
+    );
     if operations::source_syntax::tokens(cache)
         != operations::source_syntax::tokens(&expected_cache)
         || operations::source_syntax::tokens(result)
