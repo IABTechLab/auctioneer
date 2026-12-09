@@ -1062,7 +1062,7 @@ mod tests {
         Refusal, RegistryProjection, ReportInspection, ResolvedRegexDependencies,
         check_configuration_binding, check_current_output, check_current_report,
         check_dependency_context, check_program_context, describe_validation,
-        inspect_current_report, qualification_refusal,
+        independent_program_search_upper, inspect_current_report, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
