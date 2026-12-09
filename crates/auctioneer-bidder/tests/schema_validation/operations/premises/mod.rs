@@ -1729,6 +1729,24 @@ pub(in crate::schema_validation) mod tests {
                 u1_copied: Some(16),
                 u1_cached_dispatch: Some(1),
                 u1_cold_initialization: Some(1),
+                h_coefficients: [
+                    Some(64),
+                    Some(32),
+                    Some(32),
+                    Some(0),
+                    Some(8_192),
+                    Some(1_024),
+                    Some(1_024),
+                ],
+                e_coefficients: [
+                    Some(16),
+                    Some(2),
+                    Some(2),
+                    Some(0),
+                    Some(2_048),
+                    Some(256),
+                    Some(256),
+                ],
             },
         }
     }
