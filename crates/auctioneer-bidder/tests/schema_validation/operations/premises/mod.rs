@@ -217,6 +217,7 @@ pub(in crate::schema_validation) enum Refusal {
     NumericChanged(Premise),
     CurrentContext,
     ProgramProfile,
+    ProgramWork,
     ScalarProfile,
 }
 
@@ -326,6 +327,7 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             })
             .map_err(|_error| Refusal::ScalarProfile)?;
         let mut programs = BTreeMap::new();
+        let mut program_search_transition_upper = BTreeMap::new();
         for row in self.programs {
             let certificate = row.certificate;
             let correspondence = programs::ProgramCorrespondence {
@@ -338,6 +340,14 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
                     endpoint: certificate.counters.endpoint,
                 },
             };
+            let search_upper = effects::current_p1_search_upper(&self.constants, &correspondence)
+                .map_err(|_error| Refusal::ProgramWork)?;
+            if program_search_transition_upper
+                .insert(row.identity.to_owned(), search_upper)
+                .is_some()
+            {
+                return Err(Refusal::ProgramProfile);
+            }
             if programs
                 .insert(row.identity.to_owned(), correspondence)
                 .is_some()
@@ -355,7 +365,7 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             target_requirements: self.target_requirements,
             binding: self.context.view.binding().clone(),
             programs,
-            program_search_transition_upper: BTreeMap::new(),
+            program_search_transition_upper,
         })
     }
 

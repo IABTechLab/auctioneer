@@ -4,7 +4,7 @@
 //! proofs at their caller. Unmentioned ledger components remain unproved.
 //! No engine/private-standard-library body is interpreted here.
 
-use super::{Binding, Premise, PremiseData, Refusal, RequiredConstants, validate};
+use super::{Binding, Premise, PremiseData, Refusal, RequiredConstants, programs, validate};
 use crate::schema_validation::operations::WorkLedger;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,6 +52,55 @@ fn multiply(left: u64, right: u64) -> Result<u64, EffectRefusal> {
     left.checked_mul(right).ok_or(EffectRefusal::Overflow)
 }
 
+fn p1_search_terms(
+    constants: &RequiredConstants,
+    searched_bytes: u64,
+    search_calls: u64,
+    nfa_states: u64,
+    branch_frames: u64,
+) -> Result<(u64, u64), EffectRefusal> {
+    let steps = add(
+        searched_bytes,
+        multiply(required(constants.p1_entry_eoi, Premise::P1)?, search_calls)?,
+    )?;
+    let edges = add(
+        multiply(required(constants.p1_byte_edges, Premise::P1)?, nfa_states)?,
+        multiply(
+            required(constants.p1_branch_edges, Premise::P1)?,
+            branch_frames,
+        )?,
+    )?;
+    let per_step = add(
+        add(
+            required(constants.p1_lookup, Premise::P1)?,
+            multiply(required(constants.p1_state, Premise::P1)?, nfa_states)?,
+        )?,
+        edges,
+    )?;
+    Ok((steps, per_step))
+}
+
+pub(super) fn current_p1_search_upper(
+    constants: &RequiredConstants,
+    program: &programs::ProgramCorrespondence,
+) -> Result<u64, EffectRefusal> {
+    let search_calls =
+        u64::try_from(program.counters.calls).map_err(|_error| EffectRefusal::Inputs)?;
+    let searched_bytes =
+        u64::try_from(program.counters.searched_bytes).map_err(|_error| EffectRefusal::Inputs)?;
+    let nfa_states = u64::try_from(program.nfa.states).map_err(|_error| EffectRefusal::Inputs)?;
+    let branch_frames =
+        u64::try_from(program.nfa.branch_frames).map_err(|_error| EffectRefusal::Inputs)?;
+    let (steps, per_step) = p1_search_terms(
+        constants,
+        searched_bytes,
+        search_calls,
+        nfa_states,
+        branch_frames,
+    )?;
+    multiply(steps, per_step)
+}
+
 fn program_effects(
     packet: &PremiseData<'_>,
     binding: &Binding<'_>,
@@ -69,23 +118,12 @@ fn program_effects(
         return Err(EffectRefusal::Inputs);
     }
     let c = &packet.constants;
-    let steps = add(
+    let (steps, per_step) = p1_search_terms(
+        c,
         input.searched_bytes,
-        multiply(required(c.p1_entry_eoi, Premise::P1)?, input.search_calls)?,
-    )?;
-    let edges = add(
-        multiply(required(c.p1_byte_edges, Premise::P1)?, input.nfa_states)?,
-        multiply(
-            required(c.p1_branch_edges, Premise::P1)?,
-            input.branch_frames,
-        )?,
-    )?;
-    let per_step = add(
-        add(
-            required(c.p1_lookup, Premise::P1)?,
-            multiply(required(c.p1_state, Premise::P1)?, input.nfa_states)?,
-        )?,
-        edges,
+        input.search_calls,
+        input.nfa_states,
+        input.branch_frames,
     )?;
 
     // Validate each history's bounds before multiplying by its population.
