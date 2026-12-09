@@ -434,13 +434,34 @@ fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), D
     let owner_literal = syn::LitStr::new(owner, proc_macro2::Span::call_site());
     let marker_ident =
         syn::parse_str::<syn::Ident>(marker).map_err(|_error| DispatchRefusal::Owner)?;
-    let expected: syn::Arm = syn::parse_quote! {
-        #owner_literal => {
-            let mut cache = #marker_ident::new_search_cache()?;
-            Some(#marker_ident::is_valid(value, &mut cache))
-        },
+    let expected_pattern: syn::Pat = syn::parse_quote!(#owner_literal);
+    if !arm.attrs.is_empty()
+        || arm.guard.is_some()
+        || operations::source_syntax::tokens(&arm.pat)
+            != operations::source_syntax::tokens(&expected_pattern)
+    {
+        return Err(DispatchRefusal::ArmShape);
+    }
+    let syn::Expr::Block(block) = arm.body.as_ref() else {
+        return Err(DispatchRefusal::ArmShape);
     };
-    if operations::source_syntax::tokens(arm) != operations::source_syntax::tokens(&expected) {
+    if !block.attrs.is_empty() || block.label.is_some() {
+        return Err(DispatchRefusal::ArmShape);
+    }
+    let [cache, result] = block.block.stmts.as_slice() else {
+        return Err(DispatchRefusal::ArmShape);
+    };
+    let expected_cache: syn::Stmt = syn::parse_quote! {
+        let mut cache = #marker_ident::new_search_cache()?;
+    };
+    let expected_result: syn::Stmt = syn::parse_quote! {
+        Some(#marker_ident::is_valid(value, &mut cache))
+    };
+    if operations::source_syntax::tokens(cache)
+        != operations::source_syntax::tokens(&expected_cache)
+        || operations::source_syntax::tokens(result)
+            != operations::source_syntax::tokens(&expected_result)
+    {
         return Err(DispatchRefusal::ArmShape);
     }
     Ok(())

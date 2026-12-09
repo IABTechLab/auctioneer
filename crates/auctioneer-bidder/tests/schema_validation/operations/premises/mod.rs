@@ -781,6 +781,28 @@ fn check_constants(constants: &RequiredConstants) -> Result<(), Refusal> {
             Some(_) => {}
         }
     }
+    for (premise, values, approved) in [
+        (
+            Premise::H,
+            constants.h_coefficients,
+            [64, 32, 32, 0, 8_192, 1_024, 1_024],
+        ),
+        (
+            Premise::E,
+            constants.e_coefficients,
+            [16, 2, 2, 0, 2_048, 256, 256],
+        ),
+    ] {
+        for (value, approved) in values.into_iter().zip(approved) {
+            match value {
+                None => return Err(Refusal::MissingNumeric(premise)),
+                Some(number) if number != approved => {
+                    return Err(Refusal::NumericChanged(premise));
+                }
+                Some(_) => {}
+            }
+        }
+    }
     Ok(())
 }
 
