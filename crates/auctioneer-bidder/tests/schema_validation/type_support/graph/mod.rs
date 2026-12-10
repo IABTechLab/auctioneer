@@ -727,7 +727,7 @@ mod tests {
                 extern crate fake_dependency as helper_crate;
             ),
         ]);
-        assert_eq!(analyze(&unrelated), Ok(wanted));
+        assert_eq!(analyze(&unrelated), Ok(wanted.clone()));
 
         let mut unused_source: syn::File = syn::parse_quote!(
             pub struct Unused;
