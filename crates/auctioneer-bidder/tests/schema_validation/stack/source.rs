@@ -2734,10 +2734,10 @@ mod tests {
         FrameSlot, GeneratedStackData, InputCall, InputChild, InputCleanup, InputDependency,
         InputDescent, InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback,
         InputRecurrence, InputRelease, InputSerialization, InputSite, InputStackContract,
-        InputStackData, InputStackRefusal, InputVisitBound, OwnerAnalysis, PartialCleanupPath,
-        OriginalCall, Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources,
-        derive_input_stack,
-        derive_shape, generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
+        InputStackData, InputStackRefusal, InputVisitBound, OriginalCall, OwnerAnalysis,
+        PartialCleanupPath, Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources,
+        derive_input_stack, derive_shape, generated_stack_data, partial_cleanup_paths,
+        unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{descriptor::ValidationView, with_current_descriptor};

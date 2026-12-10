@@ -250,12 +250,12 @@ mod tests {
                 use crate::child::Child;
                 use crate::presence::Presence;
                 pub struct FakeRequest {
-                    pub child: Option<Box<Child>>,
-                    pub list: Vec<Presence<Child>>,
-                    pub second: Presence<Box<Child>>,
-                    pub text: Presence<String>,
-                    pub raw: Box<serde_json::value::RawValue>,
-                    pub string: Box<str>,
+                    pub child: Option<std::boxed::Box<Child>>,
+                    pub list: std::vec::Vec<Presence<Child>>,
+                    pub second: Presence<std::boxed::Box<Child>>,
+                    pub text: Presence<std::string::String>,
+                    pub raw: std::boxed::Box<serde_json::value::RawValue>,
+                    pub string: std::boxed::Box<str>,
                     pub passthrough: serde_json::Map<String, serde_json::Value>,
                 }
             },
@@ -385,7 +385,7 @@ mod tests {
     fn own_type_closure_retains_wrappers_payloads_and_nominal_identity() {
         let expected = expected();
         assert_eq!(expected.roots.len(), 1);
-        assert_eq!(expected.nodes.len(), 4);
+        assert_eq!(expected.nodes.len(), 5);
         let files = fixture();
         assert_eq!(files.len(), 4);
         assert_eq!(source_modules(&files).len(), 4);
@@ -490,9 +490,12 @@ mod tests {
                 };
                 module.attrs.push(syn::parse_quote!(#[path = "fake.rs"]));
             }
-            Drift::GlobImport => files[1].items.push(syn::parse_quote!(
-                use crate::child::*;
-            )),
+            Drift::GlobImport => {
+                files[1].items.remove(0);
+                files[1].items.push(syn::parse_quote!(
+                    use crate::child::*;
+                ));
+            }
             Drift::MacroExpansion => {
                 files[1].items.push(syn::parse_quote!(FakeRequest!();));
             }
@@ -578,7 +581,7 @@ mod tests {
                 Drift::MissingModule | Drift::ConditionalModule | Drift::PathModule => {
                     ("fake", "child")
                 }
-                Drift::GlobImport => ("fake::request", "Option"),
+                Drift::GlobImport => ("fake::request", "Child"),
                 Drift::MacroExpansion => ("fake::request", "FakeRequest"),
                 Drift::GenericBound | Drift::WrongGenericArity => ("fake::presence", "Presence"),
                 Drift::UnresolvedAssociatedType => ("fake::request", "Child"),
