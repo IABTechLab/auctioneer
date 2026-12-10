@@ -1,6 +1,6 @@
 //! Actual own-type DATA, retained only through the existing source window.
 
-use super::graph::{self, Graph, Root, SourceModule};
+use super::graph::{self, Graph, Id, Root, SourceModule, TypedBoxField};
 use super::metadata;
 use super::witness;
 use crate::schema_build::application::CapturedSeed;
@@ -88,6 +88,7 @@ pub(in crate::schema_validation) struct Inspection {
     graph: Result<Graph, String>,
     witnesses: Result<Vec<(String, String)>, String>,
     metadata: Result<(), String>,
+    typed_boxes: Result<Vec<TypedBoxField>, String>,
     manifest: super::manifest::Inspection,
 }
 
@@ -98,23 +99,26 @@ pub(in crate::schema_validation) fn inspect(
     let inspected = inspect_sources(inputs);
     let manifest = super::manifest::inspect(inputs, seed);
     match inspected {
-        Ok((graph, witnesses, metadata)) => Inspection {
+        Ok((graph, witnesses, metadata, typed_boxes)) => Inspection {
             graph: Ok(graph),
             witnesses,
             metadata,
+            typed_boxes,
             manifest,
         },
         Err(error) => Inspection {
             graph: Err(error.clone()),
             witnesses: Err(error.clone()),
-            metadata: Err(error),
+            metadata: Err(error.clone()),
+            typed_boxes: Err(error),
             manifest,
         },
     }
 }
 
 type Witnesses = Result<Vec<(String, String)>, String>;
-type InspectedTypes = (Graph, Witnesses, Result<(), String>);
+type TypedBoxes = Result<Vec<TypedBoxField>, String>;
+type InspectedTypes = (Graph, Witnesses, Result<(), String>, TypedBoxes);
 
 fn inspect_sources(inputs: &SourceInputs<'_>) -> Result<InspectedTypes, String> {
     let files = MODULES
@@ -156,7 +160,8 @@ fn inspect_sources(inputs: &SourceInputs<'_>) -> Result<InspectedTypes, String> 
     let graph = graph::derive(&sources, &roots).map_err(|error| format!("{error:?}"))?;
     let witnesses = witness::check(&graph, &files);
     let metadata = compiled_wire(&graph, &sources);
-    Ok((graph, witnesses, metadata))
+    let typed_boxes = graph::typed_box_fields(&graph).map_err(|error| format!("{error:?}"));
+    Ok((graph, witnesses, metadata, typed_boxes))
 }
 
 fn compiled_wire(graph: &Graph, sources: &[SourceModule<'_>]) -> Result<(), String> {
@@ -229,6 +234,38 @@ pub(in crate::schema_validation) fn assert_current(inspected: &Inspection) {
         expected.len(),
         44,
         "the independent current nominal roster must remain complete"
+    );
+    let typed_boxes = Ok(vec![
+        TypedBoxField {
+            owner: Id {
+                module: "auctioneer_openrtb::types::device".to_owned(),
+                name: "BrandVersion".to_owned(),
+                arguments: Vec::new(),
+            },
+            field: "fields".to_owned(),
+            pointee: Id {
+                module: "auctioneer_openrtb::types::device".to_owned(),
+                name: "BrandVersionFields".to_owned(),
+                arguments: Vec::new(),
+            },
+        },
+        TypedBoxField {
+            owner: Id {
+                module: "auctioneer_openrtb::types::device".to_owned(),
+                name: "Device".to_owned(),
+                arguments: Vec::new(),
+            },
+            field: "sua".to_owned(),
+            pointee: Id {
+                module: "auctioneer_openrtb::types::device".to_owned(),
+                name: "UserAgent".to_owned(),
+                arguments: Vec::new(),
+            },
+        },
+    ]);
+    assert_eq!(
+        &inspected.typed_boxes, &typed_boxes,
+        "typed-box applicability must bind to the two current owner fields"
     );
     assert_eq!(
         (

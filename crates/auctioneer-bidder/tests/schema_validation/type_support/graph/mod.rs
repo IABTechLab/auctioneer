@@ -54,7 +54,7 @@ pub(super) struct Graph {
     pub nodes: BTreeMap<Id, Body>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct TypedBoxField {
     pub owner: Id,
     pub field: String,
@@ -78,8 +78,106 @@ pub(super) fn resolve_type(
     resolve::resolve_type(sources, module, ty)
 }
 
-pub(super) fn typed_box_fields(_graph: &Graph) -> Result<Vec<TypedBoxField>, Refusal> {
-    Err(Refusal::Unsupported)
+pub(super) fn typed_box_fields(graph: &Graph) -> Result<Vec<TypedBoxField>, Refusal> {
+    if graph.roots.is_empty() {
+        return Err(Refusal::Unsupported);
+    }
+    let mut fields = std::collections::BTreeSet::new();
+    for (owner, body) in &graph.nodes {
+        if !owner.arguments.is_empty() {
+            if !transparent_presence_wrapper(owner, body) {
+                return Err(Refusal::Unsupported);
+            }
+            continue;
+        }
+        match body {
+            Body::Struct(owner_fields) => {
+                for field in owner_fields {
+                    collect_typed_boxes(&field.ty, owner, &field.name, graph, &mut fields)?;
+                }
+            }
+            Body::Enum(variants) => {
+                for variant in variants {
+                    for field in &variant.fields {
+                        let name = format!("{}::{}", variant.name, field.name);
+                        collect_typed_boxes(&field.ty, owner, &name, graph, &mut fields)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(fields.into_iter().collect())
+}
+
+fn transparent_presence_wrapper(owner: &Id, body: &Body) -> bool {
+    let [payload] = owner.arguments.as_slice() else {
+        return false;
+    };
+    let Body::Enum(variants) = body else {
+        return false;
+    };
+    matches!(
+        variants.as_slice(),
+        [
+            Variant { name: missing, fields: missing_fields },
+            Variant { name: null, fields: null_fields },
+            Variant { name: value, fields: value_fields },
+        ] if missing == "Missing"
+            && missing_fields.is_empty()
+            && null == "Null"
+            && null_fields.is_empty()
+            && value == "Value"
+            && matches!(value_fields.as_slice(), [field]
+                if field.name == "0" && field.ty == *payload)
+    )
+}
+
+fn collect_typed_boxes(
+    ty: &Ty,
+    owner: &Id,
+    field: &str,
+    graph: &Graph,
+    output: &mut std::collections::BTreeSet<TypedBoxField>,
+) -> Result<(), Refusal> {
+    match ty {
+        Ty::Own(id) => {
+            if !graph.nodes.contains_key(id) {
+                return Err(Refusal::Unsupported);
+            }
+            for argument in &id.arguments {
+                collect_typed_boxes(argument, owner, field, graph, output)?;
+            }
+        }
+        Ty::External(name, arguments) if *name == "std::boxed::Box" => {
+            let [pointee] = arguments.as_slice() else {
+                return Err(Refusal::Unsupported);
+            };
+            match pointee {
+                Ty::External("core::primitive::str" | "serde_json::value::RawValue", args)
+                    if args.is_empty() => {}
+                Ty::Own(id) if graph.nodes.contains_key(id) => {
+                    if !output.insert(TypedBoxField {
+                        owner: owner.clone(),
+                        field: field.to_owned(),
+                        pointee: id.clone(),
+                    }) {
+                        return Err(Refusal::Unsupported);
+                    }
+                    for argument in &id.arguments {
+                        collect_typed_boxes(argument, owner, field, graph, output)?;
+                    }
+                }
+                _ => return Err(Refusal::Unsupported),
+            }
+        }
+        Ty::External(_, arguments) => {
+            for argument in arguments {
+                collect_typed_boxes(argument, owner, field, graph, output)?;
+            }
+        }
+        Ty::Parameter(_) => return Err(Refusal::Unsupported),
+    }
+    Ok(())
 }
 
 pub(super) fn imported_binding(
@@ -131,8 +229,10 @@ mod tests {
                 pub struct FakeRequest {
                     pub child: Option<Box<Child>>,
                     pub list: Vec<Presence<Child>>,
-                    pub second: Presence<String>,
+                    pub second: Presence<Box<Child>>,
+                    pub text: Presence<String>,
                     pub raw: Box<serde_json::value::RawValue>,
+                    pub string: Box<str>,
                     pub passthrough: serde_json::Map<String, serde_json::Value>,
                 }
             },
@@ -186,6 +286,11 @@ mod tests {
         let child = id("fake::child", "Child", vec![]);
         let request = id("fake::request", "FakeRequest", vec![]);
         let presence = id("fake::presence", "Presence", vec![Ty::Own(child.clone())]);
+        let boxed_presence = id(
+            "fake::presence",
+            "Presence",
+            vec![external("std::boxed::Box", vec![Ty::Own(child.clone())])],
+        );
         let string_presence = id(
             "fake::presence",
             "Presence",
@@ -197,6 +302,10 @@ mod tests {
                 (
                     string_presence.clone(),
                     presence_body(external("std::string::String", vec![])),
+                ),
+                (
+                    boxed_presence.clone(),
+                    presence_body(external("std::boxed::Box", vec![Ty::Own(child.clone())])),
                 ),
                 (
                     child.clone(),
@@ -217,12 +326,20 @@ mod tests {
                             ),
                         ),
                         field("list", external("std::vec::Vec", vec![Ty::Own(presence)])),
-                        field("second", Ty::Own(string_presence)),
+                        field("second", Ty::Own(boxed_presence)),
+                        field("text", Ty::Own(string_presence)),
                         field(
                             "raw",
                             external(
                                 "std::boxed::Box",
                                 vec![external("serde_json::value::RawValue", vec![])],
+                            ),
+                        ),
+                        field(
+                            "string",
+                            external(
+                                "std::boxed::Box",
+                                vec![external("core::primitive::str", vec![])],
                             ),
                         ),
                         field(
@@ -527,11 +644,108 @@ mod tests {
         let child = id("fake::child", "Child", vec![]);
         assert_eq!(
             typed_box_fields(&graph),
-            Ok(vec![super::TypedBoxField {
-                owner: request,
-                field: "child".to_owned(),
-                pointee: child,
-            }])
+            Ok(vec![
+                super::TypedBoxField {
+                    owner: request.clone(),
+                    field: "child".to_owned(),
+                    pointee: child.clone(),
+                },
+                super::TypedBoxField {
+                    owner: request.clone(),
+                    field: "second".to_owned(),
+                    pointee: child,
+                },
+            ])
+        );
+        assert_eq!(
+            typed_box_fields(&Graph {
+                roots: vec![],
+                nodes: graph.nodes.clone(),
+            }),
+            Err(Refusal::Unsupported),
+            "an empty graph cannot certify source fields"
+        );
+    }
+
+    #[test]
+    fn typed_box_inventory_refuses_unknown_allocators_and_generic_shapes() {
+        let graph = analyze(&fixture()).unwrap();
+        let request = id("fake::request", "FakeRequest", vec![]);
+        let child = id("fake::child", "Child", vec![]);
+        let mut changed = graph.clone();
+        let Some(Body::Struct(fields)) = changed.nodes.get_mut(&request) else {
+            panic!("request struct")
+        };
+        fields[0].ty = external(
+            "std::boxed::Box",
+            vec![Ty::Own(child), external("fake::Allocator", vec![])],
+        );
+        assert_eq!(
+            typed_box_fields(&changed),
+            Err(Refusal::Unsupported),
+            "a custom allocator is outside the approved Box<T> row"
+        );
+        assert!(
+            typed_box_fields(&graph).is_ok(),
+            "restored graph is accepted"
+        );
+
+        let mut changed = graph.clone();
+        let Some(Body::Struct(fields)) = changed.nodes.get_mut(&request) else {
+            panic!("request struct")
+        };
+        let duplicate = fields[0].clone();
+        fields.push(duplicate);
+        assert_eq!(
+            typed_box_fields(&changed),
+            Err(Refusal::Unsupported),
+            "duplicate field ownership refuses rather than being deduplicated"
+        );
+        assert!(
+            typed_box_fields(&graph).is_ok(),
+            "restored graph is accepted"
+        );
+
+        let mut changed = graph.clone();
+        let Some(Body::Struct(fields)) = changed.nodes.get_mut(&request) else {
+            panic!("request struct")
+        };
+        fields[0].ty = external(
+            "std::boxed::Box",
+            vec![external("std::string::String", vec![])],
+        );
+        assert_eq!(
+            typed_box_fields(&changed),
+            Err(Refusal::Unsupported),
+            "unreviewed external pointee types refuse"
+        );
+        assert!(
+            typed_box_fields(&graph).is_ok(),
+            "restored graph is accepted"
+        );
+
+        let mut changed = graph.clone();
+        let generic = changed
+            .nodes
+            .keys()
+            .find(|id| id.module == "fake::presence" && !id.arguments.is_empty())
+            .cloned()
+            .expect("presence instantiation");
+        let Some(Body::Enum(variants)) = changed.nodes.get_mut(&generic) else {
+            panic!("presence enum")
+        };
+        variants.push(Variant {
+            name: "Extra".to_owned(),
+            fields: vec![],
+        });
+        assert_eq!(
+            typed_box_fields(&changed),
+            Err(Refusal::Unsupported),
+            "an unrecognized generic wrapper cannot hide or duplicate ownership"
+        );
+        assert!(
+            typed_box_fields(&graph).is_ok(),
+            "restored wrapper is accepted"
         );
     }
 }
