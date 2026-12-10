@@ -1,16 +1,16 @@
 {
   "manifest_version": 1,
-  "generated_at": "2026-12-03T16:44:19.748711963Z",
+  "generated_at": "2026-12-10T16:39:27.515147795Z",
   "retention": {
     "max_age_days": 180
   },
   "oversize_bundle_ack": false,
   "gcl": {
     "path": "gcl.json",
-    "sha256": "e6ea3cb2f8ebfc14ed85a37d7820b77176ccab8bd224eeb48983d08fa3b75c04",
-    "last_updated": "2026-12-03T16:00:22Z",
-    "fetched_at": "2026-12-03T16:44:16.216375421Z",
-    "cache_max_age_secs": 602981
+    "sha256": "a244f0a73e9423fed158ee908707cc649647cc6937d54c82273566626f0de64c",
+    "last_updated": "2026-12-10T16:00:22Z",
+    "fetched_at": "2026-12-10T16:39:23.737126726Z",
+    "cache_max_age_secs": 602507
   },
   "entries": [
     {
@@ -23,13 +23,21 @@
     },
     {
       "spec": 3,
+      "vendor_list_version": 189,
+      "tcf_policy_version": 5,
+      "last_updated": "2026-12-10T16:00:19Z",
+      "path": "spec3/vendor-list-v189.json",
+      "sha256": "6d6fb349ab0ce4676a60f9860b5202bcb18e1121b8485ff6b8a01f49cb808b18",
+      "fetched_at": "2026-12-10T16:39:23.35531248Z",
+      "cache_max_age_secs": 602493
+    },
+    {
+      "spec": 3,
       "vendor_list_version": 188,
       "tcf_policy_version": 5,
       "last_updated": "2026-12-03T16:00:19Z",
       "path": "spec3/vendor-list-v188.json",
-      "sha256": "0e8db6c631987b8aee50b061e28f93ef5279861744fba6309eb2cd35a60fb1c1",
-      "fetched_at": "2026-12-03T16:44:16.006999877Z",
-      "cache_max_age_secs": 602233
+      "sha256": "0e8db6c631987b8aee50b061e28f93ef5279861744fba6309eb2cd35a60fb1c1"
     },
     {
       "spec": 3,
@@ -182,14 +190,6 @@
       "last_updated": "2026-07-23T16:00:22Z",
       "path": "spec3/vendor-list-v169.json",
       "sha256": "426928c7145179c3efd539bf204a81b2db6398ac95207bead0422a84f4935222"
-    },
-    {
-      "spec": 3,
-      "vendor_list_version": 168,
-      "tcf_policy_version": 5,
-      "last_updated": "2026-07-16T16:00:18Z",
-      "path": "spec3/vendor-list-v168.json",
-      "sha256": "10aaeebbf99f0cf405b3b536196ccb679ef1e8cf7d812d7ee5f9d6ced87c699b"
     }
   ]
 }
