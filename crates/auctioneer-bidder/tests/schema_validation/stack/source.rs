@@ -2735,7 +2735,8 @@ mod tests {
         InputDescent, InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback,
         InputRecurrence, InputRelease, InputSerialization, InputSite, InputStackContract,
         InputStackData, InputStackRefusal, InputVisitBound, OwnerAnalysis, PartialCleanupPath,
-        Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources, derive_input_stack,
+        OriginalCall, Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources,
+        derive_input_stack,
         derive_shape, generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
@@ -4727,7 +4728,12 @@ mod tests {
                 );
                 controls.push(DispatchControl {
                     name: format!("{}: {edit:?} changed", analysis.owner),
-                    actual: derive(&changed_recipe, &changed_graph, &changed_auxiliary),
+                    actual: derive(
+                        &changed_recipe,
+                        &changed_graph,
+                        &changed_auxiliary,
+                        forwarding,
+                    ),
                     expected: Err(refusal),
                 });
                 controls.push(DispatchControl {

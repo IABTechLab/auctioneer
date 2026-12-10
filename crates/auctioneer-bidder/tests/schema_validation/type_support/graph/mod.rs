@@ -729,7 +729,7 @@ mod tests {
         ]);
         assert_eq!(analyze(&unrelated), Ok(wanted));
 
-        let mut unused_source = syn::parse_quote!(
+        let mut unused_source: syn::File = syn::parse_quote!(
             pub struct Unused;
         );
         unused_source.attrs.push(syn::parse_quote!(#![fake_expand]));
