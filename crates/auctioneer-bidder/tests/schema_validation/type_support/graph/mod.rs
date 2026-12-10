@@ -61,9 +61,16 @@ pub(super) struct TypedBoxField {
     pub pointee: Id,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
-    Unsupported,
+    UnsupportedItem { module: String, item: String },
+}
+
+pub(super) fn unsupported_item(module: &str, item: &str) -> Refusal {
+    Refusal::UnsupportedItem {
+        module: module.to_owned(),
+        item: item.to_owned(),
+    }
 }
 
 pub(super) fn derive(sources: &[SourceModule<'_>], roots: &[Root<'_>]) -> Result<Graph, Refusal> {
@@ -80,13 +87,13 @@ pub(super) fn resolve_type(
 
 pub(super) fn typed_box_fields(graph: &Graph) -> Result<Vec<TypedBoxField>, Refusal> {
     if graph.roots.is_empty() {
-        return Err(Refusal::Unsupported);
+        return Err(unsupported_item("<graph>", "<roots>"));
     }
     let mut fields = std::collections::BTreeSet::new();
     for (owner, body) in &graph.nodes {
         if !owner.arguments.is_empty() {
             if !transparent_presence_wrapper(owner, body) {
-                return Err(Refusal::Unsupported);
+                return Err(unsupported_item(&owner.module, &owner.name));
             }
             continue;
         }
@@ -142,7 +149,7 @@ fn collect_typed_boxes(
     match ty {
         Ty::Own(id) => {
             if !graph.nodes.contains_key(id) {
-                return Err(Refusal::Unsupported);
+                return Err(unsupported_item(&id.module, &id.name));
             }
             for argument in &id.arguments {
                 collect_typed_boxes(argument, owner, field, graph, output)?;
@@ -150,7 +157,10 @@ fn collect_typed_boxes(
         }
         Ty::External(name, arguments) if *name == "std::boxed::Box" => {
             let [pointee] = arguments.as_slice() else {
-                return Err(Refusal::Unsupported);
+                return Err(unsupported_item(
+                    &owner.module,
+                    &format!("{}.{}", owner.name, field),
+                ));
             };
             match pointee {
                 Ty::External("core::primitive::str" | "serde_json::value::RawValue", args)
@@ -161,13 +171,21 @@ fn collect_typed_boxes(
                         field: field.to_owned(),
                         pointee: id.clone(),
                     }) {
-                        return Err(Refusal::Unsupported);
+                        return Err(unsupported_item(
+                            &owner.module,
+                            &format!("{}.{}", owner.name, field),
+                        ));
                     }
                     for argument in &id.arguments {
                         collect_typed_boxes(argument, owner, field, graph, output)?;
                     }
                 }
-                _ => return Err(Refusal::Unsupported),
+                _ => {
+                    return Err(unsupported_item(
+                        &owner.module,
+                        &format!("{}.{}", owner.name, field),
+                    ));
+                }
             }
         }
         Ty::External(_, arguments) => {
@@ -175,7 +193,12 @@ fn collect_typed_boxes(
                 collect_typed_boxes(argument, owner, field, graph, output)?;
             }
         }
-        Ty::Parameter(_) => return Err(Refusal::Unsupported),
+        Ty::Parameter(_) => {
+            return Err(unsupported_item(
+                &owner.module,
+                &format!("{}.{}", owner.name, field),
+            ));
+        }
     }
     Ok(())
 }
@@ -471,7 +494,7 @@ mod tests {
                 use crate::child::*;
             )),
             Drift::MacroExpansion => {
-                files[1].items.push(syn::parse_quote!(fake_declaration!();));
+                files[1].items.push(syn::parse_quote!(FakeRequest!();));
             }
             Drift::GenericBound => {
                 let syn::Item::Enum(model) = &mut files[3].items[0] else {
@@ -536,12 +559,40 @@ mod tests {
         }
         assert_eq!(outcomes.len(), 19);
         assert_eq!(positives.len(), 20);
-        assert!(
-            outcomes
-                .iter()
-                .all(|(_, result)| *result == Err(Refusal::Unsupported)),
-            "own type closure refusal controls: {outcomes:#?}"
-        );
+        for (drift, result) in &outcomes {
+            assert!(
+                matches!(result, Err(Refusal::UnsupportedItem { .. })),
+                "own type closure must refuse {drift:?}: {result:#?}"
+            );
+            let (module, item) = match drift {
+                Drift::UnknownField => ("fake::request", "FakeRequest.child"),
+                Drift::ShadowedPrelude => ("fake::request", "Option.hidden"),
+                Drift::Alias => ("fake::request", "Alias"),
+                Drift::DuplicateDeclaration => ("fake::child", "Child"),
+                Drift::ConditionalDeclaration | Drift::UnknownAttribute => {
+                    ("fake::request", "FakeRequest")
+                }
+                Drift::ConditionalField => ("fake::request", "FakeRequest.child"),
+                Drift::ConditionalImport => ("fake::request", "Child"),
+                Drift::WrongImport => ("fake", "missing"),
+                Drift::MissingModule | Drift::ConditionalModule | Drift::PathModule => {
+                    ("fake", "child")
+                }
+                Drift::GlobImport => ("fake::request", "Option"),
+                Drift::MacroExpansion => ("fake::request", "FakeRequest"),
+                Drift::GenericBound | Drift::WrongGenericArity => ("fake::presence", "Presence"),
+                Drift::UnresolvedAssociatedType => ("fake::request", "Child"),
+                Drift::Recursive => ("fake::request", "FakeRequest"),
+                Drift::GrowingGeneric => ("fake::presence", "Presence"),
+            };
+            assert!(
+                matches!(result, Err(Refusal::UnsupportedItem {
+                    module: actual_module,
+                    item: actual_item,
+                }) if actual_module == module && actual_item == item),
+                "refusal identity for {drift:?}: {result:#?}"
+            );
+        }
         assert!(
             positives
                 .iter()
@@ -555,7 +606,7 @@ mod tests {
         let baseline = fixture();
         let wanted = expected();
         let mut results = Vec::new();
-        for (name, addition, derives) in [
+        for (name, addition, derives, refuses) in [
             (
                 "unvisited function",
                 syn::parse_quote!(
@@ -563,6 +614,7 @@ mod tests {
                     fn helper() {}
                 ),
                 None,
+                false,
             ),
             (
                 "unvisited type",
@@ -571,6 +623,7 @@ mod tests {
                     struct Helper;
                 ),
                 None,
+                false,
             ),
             (
                 "conditional metadata prefix",
@@ -579,6 +632,7 @@ mod tests {
                     use other_macros as auctioneer_macros;
                 ),
                 Some(syn::parse_quote!(#[derive(auctioneer_macros::OpenRtbFieldMetadata)])),
+                true,
             ),
             (
                 "wrong metadata prefix",
@@ -586,6 +640,7 @@ mod tests {
                     use other_macros as auctioneer_macros;
                 ),
                 Some(syn::parse_quote!(#[derive(auctioneer_macros::OpenRtbFieldMetadata)])),
+                true,
             ),
             (
                 "conditional serde prefix",
@@ -594,6 +649,7 @@ mod tests {
                     use other_serde as serde;
                 ),
                 Some(syn::parse_quote!(#[derive(Serialize, Deserialize)])),
+                true,
             ),
             (
                 "wrong serde prefix",
@@ -601,6 +657,7 @@ mod tests {
                     use other_serde as serde;
                 ),
                 Some(syn::parse_quote!(#[derive(Serialize, Deserialize)])),
+                true,
             ),
         ] {
             let mut changed = fixture();
@@ -619,7 +676,21 @@ mod tests {
                 baseline.iter().map(tokens).collect::<Vec<_>>(),
                 "{name}"
             );
-            results.push((name, before, analyze(&changed), analyze(&fixture())));
+            let expected_changed = if refuses {
+                Err(Refusal::UnsupportedItem {
+                    module: "fake::request".to_owned(),
+                    item: "FakeRequest".to_owned(),
+                })
+            } else {
+                Ok(wanted.clone())
+            };
+            results.push((
+                name,
+                before,
+                analyze(&changed),
+                expected_changed,
+                analyze(&fixture()),
+            ));
         }
         assert_eq!(
             results.len(),
@@ -627,13 +698,107 @@ mod tests {
             "both expansion and dependency-prefix paths must execute"
         );
         assert!(
-            results.iter().all(
-                |(_, before, altered, restored)| *before == Ok(wanted.clone())
-                    && *altered == Err(Refusal::Unsupported)
-                    && *restored == Ok(wanted.clone())
-            ),
+            results
+                .iter()
+                .all(|(_, before, altered, expected, restored)| {
+                    *before == Ok(wanted.clone())
+                        && *altered == *expected
+                        && *restored == Ok(wanted.clone())
+                }),
             "unvisited expansion/derive binding controls: {results:#?}"
         );
+    }
+
+    #[test]
+    fn only_reached_items_and_direct_module_edges_can_refuse_with_identity() {
+        let wanted = expected();
+        let mut unrelated = fixture();
+        unrelated[1].items.extend([
+            syn::parse_quote!(
+                #[fake_expand]
+                fn helper() {}
+            ),
+            syn::parse_quote!(
+                #[fake_expand]
+                struct Helper;
+            ),
+            syn::parse_quote!(unrelated_macro!();),
+            syn::parse_quote!(
+                extern crate fake_dependency as helper_crate;
+            ),
+        ]);
+        assert_eq!(analyze(&unrelated), Ok(wanted));
+
+        let mut unused_source = syn::parse_quote!(
+            pub struct Unused;
+        );
+        unused_source.attrs.push(syn::parse_quote!(#![fake_expand]));
+        let mut sources = source_modules(&unrelated);
+        sources.push(SourceModule {
+            module: "fake::unused",
+            file: &unused_source,
+        });
+        assert_eq!(
+            derive(
+                &sources,
+                &[Root {
+                    module: "fake::request",
+                    name: "FakeRequest",
+                }]
+            ),
+            Ok(wanted)
+        );
+
+        let mut reached_type = fixture();
+        let child = reached_type[2]
+            .items
+            .iter_mut()
+            .find_map(|item| match item {
+                syn::Item::Struct(item) if item.ident == "Child" => Some(item),
+                _ => None,
+            })
+            .unwrap();
+        child.attrs.push(syn::parse_quote!(#[cfg(any())]));
+        assert_eq!(
+            analyze(&reached_type),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::child".to_owned(),
+                item: "Child".to_owned(),
+            })
+        );
+
+        let mut reached_module = fixture();
+        let child_module = reached_module[0]
+            .items
+            .iter_mut()
+            .find_map(|item| match item {
+                syn::Item::Mod(item) if item.ident == "child" => Some(item),
+                _ => None,
+            })
+            .unwrap();
+        child_module.attrs.push(syn::parse_quote!(#[cfg(any())]));
+        assert_eq!(
+            analyze(&reached_module),
+            Err(Refusal::UnsupportedItem {
+                module: "fake".to_owned(),
+                item: "child".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn explicit_bindings_keep_unrelated_glob_imports_out_of_the_reached_graph() {
+        let mut sources = fixture();
+        sources[1].items.extend([
+            syn::parse_quote!(
+                use core::option::Option;
+            ),
+            syn::parse_quote!(
+                use crate::child::*;
+            ),
+        ]);
+
+        assert_eq!(analyze(&sources), Ok(expected()));
     }
 
     #[test]
@@ -662,7 +827,10 @@ mod tests {
                 roots: vec![],
                 nodes: graph.nodes.clone(),
             }),
-            Err(Refusal::Unsupported),
+            Err(Refusal::UnsupportedItem {
+                module: "<graph>".to_owned(),
+                item: "<roots>".to_owned(),
+            }),
             "an empty graph cannot certify source fields"
         );
     }
@@ -682,7 +850,10 @@ mod tests {
         );
         assert_eq!(
             typed_box_fields(&changed),
-            Err(Refusal::Unsupported),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::request".to_owned(),
+                item: "FakeRequest.child".to_owned(),
+            }),
             "a custom allocator is outside the approved Box<T> row"
         );
         assert!(
@@ -698,7 +869,10 @@ mod tests {
         fields.push(duplicate);
         assert_eq!(
             typed_box_fields(&changed),
-            Err(Refusal::Unsupported),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::request".to_owned(),
+                item: "FakeRequest.child".to_owned(),
+            }),
             "duplicate field ownership refuses rather than being deduplicated"
         );
         assert!(
@@ -716,7 +890,10 @@ mod tests {
         );
         assert_eq!(
             typed_box_fields(&changed),
-            Err(Refusal::Unsupported),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::request".to_owned(),
+                item: "FakeRequest.child".to_owned(),
+            }),
             "unreviewed external pointee types refuse"
         );
         assert!(
@@ -740,7 +917,10 @@ mod tests {
         });
         assert_eq!(
             typed_box_fields(&changed),
-            Err(Refusal::Unsupported),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::presence".to_owned(),
+                item: "Presence".to_owned(),
+            }),
             "an unrecognized generic wrapper cannot hide or duplicate ownership"
         );
         assert!(

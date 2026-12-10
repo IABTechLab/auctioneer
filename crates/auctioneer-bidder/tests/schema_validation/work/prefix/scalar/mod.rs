@@ -357,6 +357,7 @@ mod tests {
     use auctioneer_runtime::serialized_json_bytes;
     use quote::ToTokens as _;
     use serde_json::{Value, json};
+    use std::collections::BTreeMap;
     use std::collections::BTreeSet;
     use std::str::from_utf8;
 
@@ -428,6 +429,55 @@ mod tests {
                 Err(Refusal::SourceShape(unit))
             );
         }
+    }
+
+    #[test]
+    fn scalar_disposition_refusals_are_exercised_at_their_guards() {
+        let call = |function: &str| OriginalCall {
+            function: function.to_owned(),
+            ordinal: 0,
+            expression: "serialized_json_bytes(value)".to_owned(),
+            callee: "serialized_json_bytes".to_owned(),
+            receiver: None,
+            arguments: vec!["value".to_owned()],
+        };
+        let text_owner = "Input::InputMeasurement::charge_string";
+        let scalar_owner = "Input::InputMeasurement::visit";
+        let outcomes = [
+            (
+                "function/owner mismatch",
+                BTreeMap::from([(text_owner.to_owned(), vec![call(scalar_owner)])]),
+                true,
+            ),
+            (
+                "unexpected owner",
+                BTreeMap::from([("Fake::unrelated".to_owned(), vec![call("Fake::unrelated")])]),
+                true,
+            ),
+            (
+                "duplicate owner call",
+                BTreeMap::from([(
+                    text_owner.to_owned(),
+                    vec![call(text_owner), call(text_owner)],
+                )]),
+                true,
+            ),
+            (
+                "missing scalar call",
+                BTreeMap::from([(text_owner.to_owned(), vec![call(text_owner)])]),
+                false,
+            ),
+        ];
+        assert_eq!(outcomes.len(), 4);
+        assert!(outcomes.iter().all(|(name, calls, is_shape_refusal)| {
+            let refused_at_expected_guard =
+                match (scalar_source_dispositions(calls), *is_shape_refusal) {
+                    (Err(Refusal::SourceShape(SourceUnit::Input)), true)
+                    | (Err(Refusal::MissingSourceProof), false) => true,
+                    _ => false,
+                };
+            !name.is_empty() && refused_at_expected_guard
+        }));
     }
 
     fn assert_string_source_mutations(data: &ScalarData, limits: SchemaInputLimits) {

@@ -1,13 +1,16 @@
 //! Conservative own-source type resolution; dependency internals stay opaque.
 
-use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant};
+use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant, unsupported_item};
 use crate::schema_validation::operations::source_syntax::{literal_doc, literal_root_doc};
 use std::collections::{BTreeMap, BTreeSet};
-use std::slice::from_ref;
 use syn::punctuated::Punctuated;
 
 type Parameters = BTreeMap<String, Ty>;
 type Nominal = (String, String);
+
+enum ParseRefusal {
+    Unsupported,
+}
 
 pub(super) fn imported_binding(
     sources: &[SourceModule<'_>],
@@ -59,70 +62,35 @@ impl<'a> Registry<'a> {
     fn new(sources: &[SourceModule<'a>]) -> Result<Self, Refusal> {
         let mut files = BTreeMap::new();
         for source in sources {
-            if source.module.is_empty()
-                || source.file.items.is_empty()
-                || !source.file.attrs.iter().all(literal_root_doc)
-                || files.insert(source.module, source.file).is_some()
-            {
-                return Err(Refusal::Unsupported);
+            if source.module.is_empty() {
+                return Err(unsupported_item("<source>", "<empty module>"));
             }
-            for item in &source.file.items {
-                if matches!(item, syn::Item::Macro(_) | syn::Item::ExternCrate(_)) {
-                    return Err(Refusal::Unsupported);
-                }
-                if let syn::Item::Use(import) = item {
-                    let mut entries = Vec::new();
-                    flatten_use(&import.tree, &[], &mut entries)?;
-                }
-                if let syn::Item::Mod(module) = item
-                    && module
-                        .attrs
-                        .iter()
-                        .any(|attr| attr.path().is_ident("macro_use"))
-                {
-                    return Err(Refusal::Unsupported);
-                }
+            if files.insert(source.module, source.file).is_some() {
+                return Err(unsupported_item(source.module, "<duplicate module>"));
             }
         }
         if files.is_empty() {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item("<source>", "<empty set>"));
         }
-        let registry = Self { files };
-        // An unvisited item can still expand into bindings in this module.
-        // Inspect its attributes, not its body or nested lexical scopes.
-        for source in sources {
-            for syntax in &source.file.items {
-                let attrs = match syntax {
-                    syn::Item::Const(item) => &item.attrs,
-                    syn::Item::Enum(item) => &item.attrs,
-                    syn::Item::Fn(item) => &item.attrs,
-                    syn::Item::ForeignMod(item) => &item.attrs,
-                    syn::Item::Impl(item) => &item.attrs,
-                    syn::Item::Mod(item) => &item.attrs,
-                    syn::Item::Static(item) => &item.attrs,
-                    syn::Item::Struct(item) => &item.attrs,
-                    syn::Item::Trait(item) => &item.attrs,
-                    syn::Item::TraitAlias(item) => &item.attrs,
-                    syn::Item::Type(item) => &item.attrs,
-                    syn::Item::Union(item) => &item.attrs,
-                    syn::Item::Use(item) => &item.attrs,
-                    syn::Item::ExternCrate(_)
-                    | syn::Item::Macro(_)
-                    | syn::Item::Verbatim(_)
-                    | _ => return Err(Refusal::Unsupported),
-                };
-                for attr in attrs {
-                    if !inert_attribute(&attr.meta)? {
-                        registry.attributes(source.module, from_ref(attr), false)?;
-                    }
-                }
-            }
-        }
-        Ok(registry)
+        Ok(Self { files })
     }
 
     fn module(&self, module: &str) -> Result<&'a syn::File, Refusal> {
-        let file = *self.files.get(module).ok_or(Refusal::Unsupported)?;
+        let file = match self.files.get(module) {
+            Some(file) => *file,
+            None => {
+                if let Some((parent, name)) = module.rsplit_once("::") {
+                    return Err(unsupported_item(parent, name));
+                }
+                return Err(unsupported_item("<source>", module));
+            }
+        };
+        if file.items.is_empty() {
+            return Err(unsupported_item(module, "<empty file>"));
+        }
+        if !file.attrs.iter().all(literal_root_doc) {
+            return Err(unsupported_item(module, "<module>"));
+        }
         if let Some((parent, name)) = module.rsplit_once("::") {
             let parent_file = self.module(parent)?;
             let declarations = parent_file
@@ -139,10 +107,13 @@ impl<'a> Registry<'a> {
                 })
                 .collect::<Vec<_>>();
             let [declaration] = declarations.as_slice() else {
-                return Err(Refusal::Unsupported);
+                return Err(unsupported_item(parent, name));
             };
             if declaration.content.is_some() || !declaration.attrs.iter().all(literal_doc) {
-                return Err(Refusal::Unsupported);
+                return Err(Refusal::UnsupportedItem {
+                    module: parent.to_owned(),
+                    item: name.to_owned(),
+                });
             }
         }
         Ok(file)
@@ -151,6 +122,7 @@ impl<'a> Registry<'a> {
     fn symbol(&self, module: &str, name: &str) -> Result<Option<Symbol<'a>>, Refusal> {
         let file = self.module(module)?;
         let mut found = Vec::new();
+        let mut unresolved_import = false;
         for item in &file.items {
             if let syn::Item::Struct(model) = item
                 && model.ident == name
@@ -187,9 +159,26 @@ impl<'a> Registry<'a> {
             {
                 found.push(Symbol::Unsupported);
             }
+            if let syn::Item::ExternCrate(extern_crate) = item
+                && (extern_crate.ident == name
+                    || extern_crate
+                        .rename
+                        .as_ref()
+                        .is_some_and(|(_, alias)| alias == name))
+            {
+                found.push(Symbol::Unsupported);
+            }
+            if let syn::Item::Macro(macro_item) = item
+                && macro_item.ident.as_ref().is_some_and(|ident| ident == name)
+            {
+                found.push(Symbol::Unsupported);
+            }
             if let syn::Item::Use(import) = item {
                 let mut entries = Vec::new();
-                flatten_use(&import.tree, &[], &mut entries)?;
+                if flatten_use(&import.tree, &[], &mut entries).is_err() {
+                    unresolved_import = true;
+                    continue;
+                }
                 for (alias, path) in entries {
                     if alias == name {
                         found.push(Symbol::Import(
@@ -202,20 +191,30 @@ impl<'a> Registry<'a> {
             }
         }
         if found.len() > 1 {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(module, name));
         }
-        Ok(found.pop())
+        if found.is_empty() && unresolved_import {
+            return Err(unsupported_item(module, name));
+        }
+        let found = found.pop();
+        if matches!(found, Some(Symbol::Unsupported)) {
+            return Err(unsupported_item(module, name));
+        }
+        Ok(found)
     }
 
     fn named(
         &self,
         module: &str,
+        item: &str,
         parts: &[String],
         absolute: bool,
         arguments: &[Ty],
         imports: &mut BTreeSet<Nominal>,
     ) -> Result<Ty, Refusal> {
-        let (first, tail) = parts.split_first().ok_or(Refusal::Unsupported)?;
+        let (first, tail) = parts
+            .split_first()
+            .ok_or_else(|| unsupported_item(module, "<empty path>"))?;
         if !absolute && !matches!(first.as_str(), "crate" | "self" | "super") {
             if let Some(symbol) = self.symbol(module, first)? {
                 return match symbol {
@@ -226,41 +225,49 @@ impl<'a> Registry<'a> {
                     })),
                     Symbol::Module(child) => {
                         if !child.attrs.iter().all(literal_doc) || child.content.is_some() {
-                            return Err(Refusal::Unsupported);
+                            return Err(unsupported_item(module, first));
                         }
                         let path = [module, &parts.join("::")].join("::");
-                        self.qualified(&path, arguments, imports)
+                        self.qualified(module, item, &path, arguments, imports)
                     }
                     Symbol::Import(path, rooted, enabled) => {
                         if !enabled || !imports.insert((module.to_owned(), first.clone())) {
-                            return Err(Refusal::Unsupported);
+                            return Err(unsupported_item(module, first));
                         }
                         let joined = [path.as_slice(), tail].concat();
-                        self.named(module, &joined, rooted, arguments, imports)
+                        self.named(module, item, &joined, rooted, arguments, imports)
                     }
-                    Symbol::Declaration(_) | Symbol::Unsupported => Err(Refusal::Unsupported),
+                    Symbol::Declaration(_) | Symbol::Unsupported => {
+                        Err(unsupported_item(module, first))
+                    }
                 };
             }
             if tail.is_empty()
                 && let Some(name) = prelude(first)
             {
-                return external(name, arguments);
+                return external(name, arguments).map_err(|_error| unsupported_item(module, item));
             }
         }
-        let path = absolute_path(module, parts, absolute)?;
-        self.qualified(&path, arguments, imports)
+        let path = absolute_path(module, parts, absolute)
+            .map_err(|_error| unsupported_item(module, item))?;
+        self.qualified(module, item, &path, arguments, imports)
     }
 
     fn qualified(
         &self,
+        source_module: &str,
+        source_item: &str,
         path: &str,
         arguments: &[Ty],
         imports: &mut BTreeSet<Nominal>,
     ) -> Result<Ty, Refusal> {
         if let Some(name) = foreign(path) {
-            return external(name, arguments);
+            return external(name, arguments)
+                .map_err(|_error| unsupported_item(source_module, source_item));
         }
-        let (module, name) = path.rsplit_once("::").ok_or(Refusal::Unsupported)?;
+        let (module, name) = path
+            .rsplit_once("::")
+            .ok_or_else(|| unsupported_item(source_module, source_item))?;
         match self.symbol(module, name)? {
             Some(Symbol::Declaration(_)) => Ok(Ty::Own(Id {
                 module: module.to_owned(),
@@ -269,20 +276,27 @@ impl<'a> Registry<'a> {
             })),
             Some(Symbol::Import(target, rooted, enabled)) => {
                 if !enabled || !imports.insert((module.to_owned(), name.to_owned())) {
-                    return Err(Refusal::Unsupported);
+                    return Err(unsupported_item(module, name));
                 }
-                self.named(module, &target, rooted, arguments, imports)
+                self.named(module, source_item, &target, rooted, arguments, imports)
             }
-            Some(Symbol::Module(_) | Symbol::Unsupported) | None => Err(Refusal::Unsupported),
+            Some(Symbol::Module(_) | Symbol::Unsupported) => Err(unsupported_item(module, name)),
+            None => Err(unsupported_item(module, name)),
         }
     }
 
-    fn ty(&self, module: &str, value: &syn::Type, parameters: &Parameters) -> Result<Ty, Refusal> {
+    fn ty(
+        &self,
+        module: &str,
+        item: &str,
+        value: &syn::Type,
+        parameters: &Parameters,
+    ) -> Result<Ty, Refusal> {
         if let syn::Type::Paren(group) = value {
-            return self.ty(module, &group.elem, parameters);
+            return self.ty(module, item, &group.elem, parameters);
         }
         if let syn::Type::Group(group) = value {
-            return self.ty(module, &group.elem, parameters);
+            return self.ty(module, item, &group.elem, parameters);
         }
         if let syn::Type::Tuple(tuple) = value
             && tuple.elems.is_empty()
@@ -290,10 +304,10 @@ impl<'a> Registry<'a> {
             return Ok(Ty::External("()", Vec::new()));
         }
         let syn::Type::Path(ty) = value else {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(module, item));
         };
         if ty.qself.is_some() {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(module, item));
         }
         let mut parts = Vec::new();
         let mut arguments = Vec::new();
@@ -301,16 +315,16 @@ impl<'a> Registry<'a> {
             parts.push(segment.ident.to_string());
             if !matches!(segment.arguments, syn::PathArguments::None) {
                 if index.checked_add(1) != Some(ty.path.segments.len()) {
-                    return Err(Refusal::Unsupported);
+                    return Err(unsupported_item(module, item));
                 }
                 let syn::PathArguments::AngleBracketed(actual) = &segment.arguments else {
-                    return Err(Refusal::Unsupported);
+                    return Err(unsupported_item(module, item));
                 };
                 for argument in &actual.args {
                     let syn::GenericArgument::Type(argument_type) = argument else {
-                        return Err(Refusal::Unsupported);
+                        return Err(unsupported_item(module, item));
                     };
-                    arguments.push(self.ty(module, argument_type, parameters)?);
+                    arguments.push(self.ty(module, item, argument_type, parameters)?);
                 }
             }
         }
@@ -319,12 +333,13 @@ impl<'a> Registry<'a> {
             && let Some(parameter) = parameters.get(name)
         {
             if !arguments.is_empty() {
-                return Err(Refusal::Unsupported);
+                return Err(unsupported_item(module, item));
             }
             return Ok(parameter.clone());
         }
         self.named(
             module,
+            item,
             &parts,
             ty.path.leading_colon.is_some(),
             &arguments,
@@ -334,15 +349,16 @@ impl<'a> Registry<'a> {
 
     fn declaration(&self, id: &Id) -> Result<Declaration<'a>, Refusal> {
         let Some(Symbol::Declaration(declaration)) = self.symbol(&id.module, &id.name)? else {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(&id.module, &id.name));
         };
         Ok(declaration)
     }
 
     fn body(&self, id: &Id, template: bool) -> Result<Body, Refusal> {
         let declaration = self.declaration(id)?;
-        self.attributes(&id.module, declaration.attributes(), false)?;
-        let names = generic_names(declaration.generics())?;
+        self.attributes(&id.module, &id.name, declaration.attributes(), false)?;
+        let names = generic_names(declaration.generics())
+            .map_err(|_error| unsupported_item(&id.module, &id.name))?;
         let values = if template {
             names
                 .iter()
@@ -352,22 +368,29 @@ impl<'a> Registry<'a> {
             id.arguments.clone()
         };
         if names.len() != values.len() {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(&id.module, &id.name));
         }
         let parameters = names.into_iter().zip(values).collect::<Parameters>();
         match declaration {
             Declaration::Struct(model) => Ok(Body::Struct(self.fields(
                 &id.module,
+                &id.name,
                 &model.fields,
                 &parameters,
             )?)),
             Declaration::Enum(model) => {
                 let mut variants = Vec::new();
                 for variant in &model.variants {
-                    self.attributes(&id.module, &variant.attrs, true)?;
+                    let variant_name = format!("{}::{}", id.name, variant.ident);
+                    self.attributes(&id.module, &variant_name, &variant.attrs, true)?;
                     variants.push(Variant {
                         name: variant.ident.to_string(),
-                        fields: self.fields(&id.module, &variant.fields, &parameters)?,
+                        fields: self.fields(
+                            &id.module,
+                            &variant_name,
+                            &variant.fields,
+                            &parameters,
+                        )?,
                     });
                 }
                 Ok(Body::Enum(variants))
@@ -378,32 +401,35 @@ impl<'a> Registry<'a> {
     fn fields(
         &self,
         module: &str,
+        owner: &str,
         fields: &syn::Fields,
         parameters: &Parameters,
     ) -> Result<Vec<Field>, Refusal> {
         let mut result = Vec::new();
         for (index, field) in fields.iter().enumerate() {
-            self.attributes(module, &field.attrs, true)?;
+            let name = field
+                .ident
+                .as_ref()
+                .map_or_else(|| index.to_string(), ToString::to_string);
+            let item = format!("{owner}.{name}");
+            self.attributes(module, &item, &field.attrs, true)?;
             result.push(Field {
-                name: field
-                    .ident
-                    .as_ref()
-                    .map_or_else(|| index.to_string(), ToString::to_string),
-                ty: self.ty(module, &field.ty, parameters)?,
+                name,
+                ty: self.ty(module, &item, &field.ty, parameters)?,
             });
         }
         Ok(result)
     }
 
-    fn unshadowed_prefix(&self, module: &str, name: &str) -> Result<(), Refusal> {
+    fn unshadowed_prefix(&self, module: &str, name: &str, item: &str) -> Result<(), Refusal> {
         // Do not evaluate cfg or chase aliases to establish a macro crate's identity.
         if self.files.contains_key(name) {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(module, item));
         }
         let mut scope = module;
         loop {
             if self.symbol(scope, name)?.is_some() {
-                return Err(Refusal::Unsupported);
+                return Err(unsupported_item(module, item));
             }
             let Some((parent, _)) = scope.rsplit_once("::") else {
                 return Ok(());
@@ -415,6 +441,7 @@ impl<'a> Registry<'a> {
     fn attributes(
         &self,
         module: &str,
+        item: &str,
         attrs: &[syn::Attribute],
         field: bool,
     ) -> Result<(), Refusal> {
@@ -429,7 +456,7 @@ impl<'a> Registry<'a> {
                     "openrtb_metadata"
                 };
                 if self.symbol(module, name)?.is_some() {
-                    return Err(Refusal::Unsupported);
+                    return Err(unsupported_item(module, item));
                 }
                 continue;
             }
@@ -442,14 +469,14 @@ impl<'a> Registry<'a> {
             if !field && attr.path().is_ident("derive") {
                 let entries = attr
                     .parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
-                    .map_err(|_error| Refusal::Unsupported)?;
+                    .map_err(|_error| unsupported_item(module, item))?;
                 for path in entries {
                     if path
                         .segments
                         .iter()
                         .any(|segment| !matches!(segment.arguments, syn::PathArguments::None))
                     {
-                        return Err(Refusal::Unsupported);
+                        return Err(unsupported_item(module, item));
                     }
                     let name = path
                         .segments
@@ -458,18 +485,18 @@ impl<'a> Registry<'a> {
                         .collect::<Vec<_>>()
                         .join("::");
                     if name == "auctioneer_macros::OpenRtbFieldMetadata" {
-                        self.unshadowed_prefix(module, "auctioneer_macros")?;
+                        self.unshadowed_prefix(module, "auctioneer_macros", item)?;
                         continue;
                     }
                     if matches!(name.as_str(), "Serialize" | "Deserialize") {
                         let Some(Symbol::Import(target, _, true)) = self.symbol(module, &name)?
                         else {
-                            return Err(Refusal::Unsupported);
+                            return Err(unsupported_item(module, item));
                         };
                         if target != ["serde".to_owned(), name] {
-                            return Err(Refusal::Unsupported);
+                            return Err(unsupported_item(module, item));
                         }
-                        self.unshadowed_prefix(module, "serde")?;
+                        self.unshadowed_prefix(module, "serde", item)?;
                     } else if !matches!(
                         name.as_str(),
                         "Clone"
@@ -483,69 +510,24 @@ impl<'a> Registry<'a> {
                             | "Hash"
                     ) || self.symbol(module, &name)?.is_some()
                     {
-                        return Err(Refusal::Unsupported);
+                        return Err(unsupported_item(module, item));
                     } else {
                         // Recognized built-in derive; it cannot alter ownership fields.
                     }
                 }
                 continue;
             }
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(module, item));
         }
         Ok(())
     }
-}
-
-// Lexical filtering only; reached declarations use the stricter attribute check.
-fn inert_attribute(meta: &syn::Meta) -> Result<bool, Refusal> {
-    if meta.path().is_ident("cfg_attr") {
-        let syn::Meta::List(list) = meta else {
-            return Err(Refusal::Unsupported);
-        };
-        let entries = list
-            .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-            .map_err(|_error| Refusal::Unsupported)?;
-        if entries.len() < 2 {
-            return Err(Refusal::Unsupported);
-        }
-        // Ignore the predicate's truth value, never the attributes it can enable.
-        for nested in entries.iter().skip(1) {
-            if !inert_attribute(nested)? {
-                return Err(Refusal::Unsupported);
-            }
-        }
-        return Ok(true);
-    }
-    if meta.path().is_ident("doc") || meta.path().is_ident("path") {
-        return Ok(matches!(meta, syn::Meta::NameValue(value)
-            if matches!(&value.value, syn::Expr::Lit(literal)
-                if literal.attrs.is_empty() && matches!(&literal.lit, syn::Lit::Str(_)))));
-    }
-    Ok(meta.path().is_ident("cfg")
-        || meta.path().is_ident("allow")
-        || meta.path().is_ident("warn")
-        || meta.path().is_ident("deny")
-        || meta.path().is_ident("forbid")
-        || meta.path().is_ident("expect")
-        || meta.path().is_ident("test")
-        || meta.path().is_ident("bench")
-        || meta.path().is_ident("ignore")
-        || meta.path().is_ident("should_panic")
-        || meta.path().is_ident("inline")
-        || meta.path().is_ident("cold")
-        || meta.path().is_ident("must_use")
-        || meta.path().is_ident("deprecated")
-        || meta.path().is_ident("repr")
-        || meta.path().is_ident("non_exhaustive")
-        || meta.path().is_ident("track_caller")
-        || meta.path().is_ident("automatically_derived"))
 }
 
 fn flatten_use(
     tree: &syn::UseTree,
     prefix: &[String],
     entries: &mut Vec<(String, Vec<String>)>,
-) -> Result<(), Refusal> {
+) -> Result<(), ParseRefusal> {
     match tree {
         syn::UseTree::Path(path) => {
             let mut next = prefix.to_vec();
@@ -557,7 +539,9 @@ fn flatten_use(
             if name.ident != "self" {
                 path.push(name.ident.to_string());
             }
-            let alias = path.last().ok_or(Refusal::Unsupported)?.clone();
+            let Some(alias) = path.last().cloned() else {
+                return Err(ParseRefusal::Unsupported);
+            };
             entries.push((alias, path));
         }
         syn::UseTree::Rename(rename) => {
@@ -574,21 +558,25 @@ fn flatten_use(
                 flatten_use(child, prefix, entries)?;
             }
         }
-        syn::UseTree::Glob(_) => return Err(Refusal::Unsupported),
+        syn::UseTree::Glob(_) => return Err(ParseRefusal::Unsupported),
     }
     Ok(())
 }
 
-fn absolute_path(module: &str, parts: &[String], absolute: bool) -> Result<String, Refusal> {
-    let (first, rest) = parts.split_first().ok_or(Refusal::Unsupported)?;
+fn absolute_path(module: &str, parts: &[String], absolute: bool) -> Result<String, ParseRefusal> {
+    let Some((first, rest)) = parts.split_first() else {
+        return Err(ParseRefusal::Unsupported);
+    };
     let scope = module
         .split("::")
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
-    let root = scope.first().ok_or(Refusal::Unsupported)?.clone();
+    let Some(root) = scope.first().cloned() else {
+        return Err(ParseRefusal::Unsupported);
+    };
     if absolute {
         if matches!(first.as_str(), "crate" | "self" | "super") {
-            return Err(Refusal::Unsupported);
+            return Err(ParseRefusal::Unsupported);
         }
         return Ok(parts.join("::"));
     }
@@ -606,7 +594,7 @@ fn absolute_path(module: &str, parts: &[String], absolute: bool) -> Result<Strin
                 break;
             }
             if parent.len() <= 1 {
-                return Err(Refusal::Unsupported);
+                return Err(ParseRefusal::Unsupported);
             }
             parent.pop();
             tail = remaining;
@@ -616,24 +604,24 @@ fn absolute_path(module: &str, parts: &[String], absolute: bool) -> Result<Strin
     Ok(parts.join("::"))
 }
 
-fn generic_names(generics: &syn::Generics) -> Result<Vec<String>, Refusal> {
+fn generic_names(generics: &syn::Generics) -> Result<Vec<String>, ParseRefusal> {
     if generics.where_clause.is_some() {
-        return Err(Refusal::Unsupported);
+        return Err(ParseRefusal::Unsupported);
     }
     let mut names = Vec::new();
     for generic in &generics.params {
         let syn::GenericParam::Type(parameter) = generic else {
-            return Err(Refusal::Unsupported);
+            return Err(ParseRefusal::Unsupported);
         };
         if !parameter.bounds.is_empty()
             || parameter.default.is_some()
             || !parameter.attrs.is_empty()
         {
-            return Err(Refusal::Unsupported);
+            return Err(ParseRefusal::Unsupported);
         }
         let name = parameter.ident.to_string();
         if names.contains(&name) {
-            return Err(Refusal::Unsupported);
+            return Err(ParseRefusal::Unsupported);
         }
         names.push(name);
     }
@@ -688,14 +676,14 @@ fn foreign(path: &str) -> Option<&'static str> {
     }
 }
 
-fn external(name: &'static str, arguments: &[Ty]) -> Result<Ty, Refusal> {
+fn external(name: &'static str, arguments: &[Ty]) -> Result<Ty, ParseRefusal> {
     let count = match name {
         "std::boxed::Box" | "std::vec::Vec" | "core::option::Option" => 1,
         "std::collections::BTreeMap" | "serde_json::Map" => 2,
         _ => 0,
     };
     if arguments.len() != count {
-        return Err(Refusal::Unsupported);
+        return Err(ParseRefusal::Unsupported);
     }
     if name == "serde_json::Map"
         && arguments
@@ -704,7 +692,7 @@ fn external(name: &'static str, arguments: &[Ty]) -> Result<Ty, Refusal> {
                 Ty::External("serde_json::Value", Vec::new()),
             ]
     {
-        return Err(Refusal::Unsupported);
+        return Err(ParseRefusal::Unsupported);
     }
     Ok(Ty::External(name, arguments.to_vec()))
 }
@@ -747,7 +735,7 @@ fn check_templates(
         return Ok(());
     }
     if !visiting.insert(key.clone()) {
-        return Err(Refusal::Unsupported);
+        return Err(unsupported_item(&id.module, &id.name));
     }
     let body = registry.body(id, true)?;
     let mut children = Vec::new();
@@ -772,7 +760,7 @@ fn expand(
         return Ok(());
     }
     if !visiting.insert(id.clone()) {
-        return Err(Refusal::Unsupported);
+        return Err(unsupported_item(&id.module, &id.name));
     }
     let body = registry.body(id, false)?;
     let mut children = Vec::new();
@@ -792,13 +780,13 @@ pub(super) fn resolve_type(
     module: &str,
     ty: &syn::Type,
 ) -> Result<Ty, Refusal> {
-    Registry::new(sources)?.ty(module, ty, &Parameters::new())
+    Registry::new(sources)?.ty(module, "<type>", ty, &Parameters::new())
 }
 
 pub(super) fn derive(sources: &[SourceModule<'_>], roots: &[Root<'_>]) -> Result<Graph, Refusal> {
     let registry = Registry::new(sources)?;
     if roots.is_empty() {
-        return Err(Refusal::Unsupported);
+        return Err(unsupported_item("<graph>", "<roots>"));
     }
     let mut result = Graph {
         roots: Vec::new(),
@@ -808,13 +796,14 @@ pub(super) fn derive(sources: &[SourceModule<'_>], roots: &[Root<'_>]) -> Result
     for root in roots {
         let Ty::Own(id) = registry.named(
             root.module,
+            root.name,
             &[root.name.to_owned()],
             false,
             &[],
             &mut BTreeSet::new(),
         )?
         else {
-            return Err(Refusal::Unsupported);
+            return Err(unsupported_item(root.module, root.name));
         };
         check_templates(&registry, &id, &mut BTreeSet::new(), &mut templates)?;
         expand(&registry, &id, &mut result.nodes, &mut BTreeSet::new())?;

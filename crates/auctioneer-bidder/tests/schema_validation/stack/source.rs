@@ -4626,28 +4626,35 @@ mod tests {
             let [forwarding] = forwarding_calls.as_slice() else {
                 panic!("fixture has one staging forwarding call");
             };
-            let derive = |candidate_recipe: &Recipe, graph: &Value, auxiliary: &[syn::Item]| {
+            let derive = |candidate_recipe: &Recipe,
+                          graph: &Value,
+                          auxiliary: &[syn::Item],
+                          candidate_forwarding: &OriginalCall| {
                 generated_dispatch_stack_data(
                     candidate_recipe,
                     &schedule,
                     graph,
                     &analysis.owner,
                     &analysis.marker,
-                    forwarding,
+                    candidate_forwarding,
                     auxiliary,
                 )
             };
-            let normal = || derive(recipe, view.graph(), checked.auxiliary());
+            let normal = || derive(recipe, view.graph(), checked.auxiliary(), forwarding);
             controls.push(DispatchControl {
                 name: format!("{}: normal", analysis.owner),
                 actual: normal(),
                 expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
             });
+            let original_declarations = view.graph()["declarations"].as_array().unwrap();
+            assert!(
+                original_declarations.len() > 1,
+                "declaration order probe needs distinct rows"
+            );
             let mut reordered_graph = view.graph().clone();
-            reordered_graph["declarations"]
-                .as_array_mut()
-                .unwrap()
-                .reverse();
+            let declarations = reordered_graph["declarations"].as_array_mut().unwrap();
+            declarations.reverse();
+            assert_ne!(&*declarations, original_declarations);
             controls.push(DispatchControl {
                 name: format!("{}: declaration order before", analysis.owner),
                 actual: normal(),
@@ -4655,11 +4662,33 @@ mod tests {
             });
             controls.push(DispatchControl {
                 name: format!("{}: declaration order reversed", analysis.owner),
-                actual: derive(recipe, &reordered_graph, checked.auxiliary()),
+                actual: derive(recipe, &reordered_graph, checked.auxiliary(), forwarding),
                 expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
             });
             controls.push(DispatchControl {
                 name: format!("{}: declaration order restored", analysis.owner),
+                actual: normal(),
+                expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+            });
+            let mut changed_forwarding = forwarding.clone();
+            changed_forwarding.arguments[0] = "fake_owner".to_owned();
+            controls.push(DispatchControl {
+                name: format!("{}: call-shape before", analysis.owner),
+                actual: normal(),
+                expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
+            });
+            controls.push(DispatchControl {
+                name: format!("{}: call-shape changed", analysis.owner),
+                actual: derive(
+                    recipe,
+                    view.graph(),
+                    checked.auxiliary(),
+                    &changed_forwarding,
+                ),
+                expected: Err(DispatchRefusal::CallShape),
+            });
+            controls.push(DispatchControl {
+                name: format!("{}: call-shape restored", analysis.owner),
                 actual: normal(),
                 expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
             });
@@ -4716,7 +4745,7 @@ mod tests {
         assert_eq!(
             controls.len(),
             owners
-                .checked_mul(31)
+                .checked_mul(34)
                 .expect("fixture owner count fits its named controls"),
             "all owner/branch controls must execute"
         );

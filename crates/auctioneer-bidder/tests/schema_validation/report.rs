@@ -1871,6 +1871,7 @@ mod tests {
     }
 
     fn retain_scalar_site_control(inspection: &ReportInspection) -> CurrentPremiseControl {
+        let expected = expected_current_scalar_sites();
         CurrentPremiseControl {
             name: "normal observation retains original scalar serialization sites".into(),
             actual: inspection
@@ -1878,7 +1879,7 @@ mod tests {
                 .as_ref()
                 .map_err(|_error| operations::premises::Refusal::ScalarProfile)
                 .and_then(|sites| {
-                    if inspection.numeric.scalar_sites() == sites.as_slice() {
+                    if sites == &expected && inspection.numeric.scalar_sites() == expected {
                         Ok(())
                     } else {
                         Err(operations::premises::Refusal::ScalarProfile)
@@ -2280,36 +2281,47 @@ mod tests {
         sites: &Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
         scalar_counter_prefix_upper: Option<u64>,
     ) {
-        use crate::schema_validation::operations::source_syntax::OriginalCall;
-        use work::ScalarSourceDisposition::{NullBoolNumber, PrecheckedStringOrKey};
-
-        assert_eq!(
-            sites,
-            &Ok(vec![
-                PrecheckedStringOrKey(OriginalCall {
-                    function: "Input::InputMeasurement::charge_string".to_owned(),
-                    ordinal: 3,
-                    expression: "serialized_json_bytes (text)".to_owned(),
-                    callee: "serialized_json_bytes".to_owned(),
-                    receiver: None,
-                    arguments: vec!["text".to_owned()],
-                }),
-                NullBoolNumber(OriginalCall {
-                    function: "Input::InputMeasurement::visit".to_owned(),
-                    ordinal: 14,
-                    expression: "serialized_json_bytes (value)".to_owned(),
-                    callee: "serialized_json_bytes".to_owned(),
-                    receiver: None,
-                    arguments: vec!["value".to_owned()],
-                }),
-            ]),
-            "actual scalar applicability must survive both source/capture closing checks",
-        );
+        assert_eq!(sites, &Ok(expected_current_scalar_sites()));
         assert_eq!(
             scalar_counter_prefix_upper,
             Some(458_741),
             "actual observation must retain the conditional per-serialization Counter prefix byte ceiling independently of attempts",
         );
+    }
+
+    fn expected_current_scalar_sites() -> Vec<work::ScalarSourceDisposition> {
+        use crate::schema_validation::operations::source_syntax::OriginalCall;
+        use work::ScalarSourceDisposition::{NullBoolNumber, PrecheckedStringOrKey};
+
+        vec![
+            PrecheckedStringOrKey(OriginalCall {
+                function: "Input::InputMeasurement::charge_string".to_owned(),
+                ordinal: 3,
+                expression: "serialized_json_bytes (text)".to_owned(),
+                callee: "serialized_json_bytes".to_owned(),
+                receiver: None,
+                arguments: vec!["text".to_owned()],
+            }),
+            NullBoolNumber(OriginalCall {
+                function: "Input::InputMeasurement::visit".to_owned(),
+                ordinal: 14,
+                expression: "serialized_json_bytes (value)".to_owned(),
+                callee: "serialized_json_bytes".to_owned(),
+                receiver: None,
+                arguments: vec!["value".to_owned()],
+            }),
+        ]
+    }
+
+    fn expected_validation_forwarding() -> operations::source_syntax::OriginalCall {
+        operations::source_syntax::OriginalCall {
+            function: "validate_native".to_owned(),
+            ordinal: 0,
+            expression: "generated :: validate_native (owner , value)".to_owned(),
+            callee: "generated :: validate_native".to_owned(),
+            receiver: None,
+            arguments: vec!["owner".to_owned(), "value".to_owned()],
+        }
     }
 
     #[test]
@@ -2871,6 +2883,7 @@ mod tests {
     }
 
     fn assert_generated_dispatch_sources(report: &CurrentReport, view: ValidationView<'_>) {
+        let expected_forwarding = expected_validation_forwarding();
         let expected = view.graph()["declarations"]
             .as_array()
             .unwrap()
@@ -2901,7 +2914,7 @@ mod tests {
                             joined.association() == (owner, marker, [factory, validation]),
                             joined.release_counts() == Some([0, 0, fields, fields]),
                             joined.caller_frame_unavailable(),
-                            joined.caller_forwarding() == &report.validation_forwarding,
+                            joined.caller_forwarding() == &expected_forwarding,
                         )
                     }),
                 )
