@@ -192,9 +192,7 @@ impl GeneratedFieldLifecycleData {
     fn from_source(source: &storage::GeneratedFieldLifecycle<'_>) -> Self {
         Self {
             transfers: source.transfer_sites().map(Clone::clone),
-            option_map_transfer: OptionMapTransferData::from_source(
-                source.option_map_transfer(),
-            ),
+            option_map_transfer: OptionMapTransferData::from_source(source.option_map_transfer()),
             validation_borrow: source.validation_borrow().clone(),
             initial_readiness: CleanupData::from_source(source.initial_readiness()),
             initializers: source
@@ -3032,12 +3030,7 @@ mod tests {
                         .iter()
                         .all(|prior| prior != site))
             );
-            assert!(
-                row.lifecycle
-                    .transfers
-                    .iter()
-                    .all(|site| site != &map.site)
-            );
+            assert!(row.lifecycle.transfers.iter().all(|site| site != &map.site));
             assert!(
                 row.lifecycle
                     .transfers
