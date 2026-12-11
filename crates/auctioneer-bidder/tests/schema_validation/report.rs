@@ -3001,18 +3001,23 @@ mod tests {
         }
     }
 
-    fn assert_rubicon_staged_schema_phase(report: &DerivationResults) {
-        let rubicon_staged_schema = report
+    fn assert_staged_schema_phase(report: &DerivationResults) {
+        let staged_schema = report
             .generated_storage
             .iter()
-            .find(|row| row.owner == "rubicon" && row.marker == "StagedSchema9")
-            .expect("source report includes the pinned Rubicon staged validator");
-        let rubicon_staged_components = rubicon_staged_schema
+            .filter(|row| row.marker == "StagedSchema9")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            staged_schema.len(),
+            1,
+            "captured staged-schema marker is unique"
+        );
+        let staged_components = staged_schema[0]
             .components
             .as_ref()
-            .expect("source report retains Rubicon staged components");
+            .expect("source report retains staged components");
         assert_eq!(
-            rubicon_staged_components.initializers,
+            staged_components.initializers,
             vec![GeneratedStorageInitializer {
                 field: "__jsonschema_regex_0_cache".to_owned(),
                 program: "__stagedschema9_impl::__JSONSCHEMA_REGEX_0_REGEX".to_owned(),
@@ -3030,14 +3035,14 @@ mod tests {
                 },
                 bytes: [0, 32_170, 32_170],
             }],
-            "independent complete phase literal for Rubicon StagedSchema9"
+            "independent complete phase literal for StagedSchema9"
         );
     }
 
     fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
         use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
 
-        assert_rubicon_staged_schema_phase(report);
+        assert_staged_schema_phase(report);
 
         let heap_rows = inspect_program_heaps(view).0;
         let expected_bundles =
