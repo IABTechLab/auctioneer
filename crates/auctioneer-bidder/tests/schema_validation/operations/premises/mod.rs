@@ -478,6 +478,10 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
     }
 }
 
+fn validate_current_packet(_context: CurrentContext<'_, '_>) -> Result<Qualification, Refusal> {
+    Err(Refusal::CurrentContext)
+}
+
 fn current_caps(context: CurrentContext<'_, '_>) -> Result<Caps, Refusal> {
     let limits = context.programs.histories.input_limits;
     let (hostname, _) = context.view.runtime_hostname();
@@ -1239,6 +1243,11 @@ pub(in crate::schema_validation) mod tests {
             }),
             expected: Ok(()),
         }];
+        controls.push(CurrentPremiseControl {
+            name: "actual capture validates a typed premise packet".into(),
+            actual: validate_current_packet(context).map(|_qualification| ()),
+            expected: Ok(()),
+        });
         controls.push(CurrentPremiseControl {
             name: "all actual target requirements remain unavailable".into(),
             actual: positive.and_then(|(_qualification, requirements)| {
