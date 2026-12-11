@@ -841,7 +841,7 @@ pub(in crate::schema_validation) mod tests {
         Binding, Caps, CurrentContext, CurrentPremiseData, CurrentPremiseObservation,
         CurrentScalarProfile, Dependencies, Dependency, MatchKind, Premise, PremiseData,
         Qualification, Refusal, RequiredConstants, SearchApi, SearchProfile, TargetFact,
-        TargetRequirement, validate,
+        TargetRequirement, validate, validate_current_packet,
     };
     use crate::schema_build::{RegistryPackage, RegistryProjection, schema_regex_vendor};
     use crate::schema_cache_bounds::NfaDimensions;
