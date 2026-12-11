@@ -76,14 +76,11 @@ impl<'a> Registry<'a> {
     }
 
     fn module(&self, module: &str) -> Result<&'a syn::File, Refusal> {
-        let file = match self.files.get(module) {
-            Some(file) => *file,
-            None => {
-                if let Some((parent, name)) = module.rsplit_once("::") {
-                    return Err(unsupported_item(parent, name));
-                }
-                return Err(unsupported_item("<source>", module));
+        let Some(file) = self.files.get(module).copied() else {
+            if let Some((parent, name)) = module.rsplit_once("::") {
+                return Err(unsupported_item(parent, name));
             }
+            return Err(unsupported_item("<source>", module));
         };
         if file.items.is_empty() {
             return Err(unsupported_item(module, "<empty file>"));
@@ -196,11 +193,11 @@ impl<'a> Registry<'a> {
         if found.is_empty() && unresolved_import {
             return Err(unsupported_item(module, name));
         }
-        let found = found.pop();
-        if matches!(found, Some(Symbol::Unsupported)) {
+        let resolved = found.pop();
+        if matches!(resolved, Some(Symbol::Unsupported)) {
             return Err(unsupported_item(module, name));
         }
-        Ok(found)
+        Ok(resolved)
     }
 
     fn named(
@@ -280,8 +277,9 @@ impl<'a> Registry<'a> {
                 }
                 self.named(module, source_item, &target, rooted, arguments, imports)
             }
-            Some(Symbol::Module(_) | Symbol::Unsupported) => Err(unsupported_item(module, name)),
-            None => Err(unsupported_item(module, name)),
+            Some(Symbol::Module(_) | Symbol::Unsupported) | None => {
+                Err(unsupported_item(module, name))
+            }
         }
     }
 

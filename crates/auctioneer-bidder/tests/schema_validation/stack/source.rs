@@ -536,16 +536,17 @@ fn validation_result_matches(statement: &syn::Stmt, expected_path: &syn::Path) -
         return false;
     };
     let mut arguments = validation_call.args.iter();
-    let (Some(value), Some(cache)) = (arguments.next(), arguments.next()) else {
+    let (Some(value_expression), Some(cache_expression)) = (arguments.next(), arguments.next())
+    else {
         return false;
     };
-    let syn::Expr::Path(value) = value else {
+    let syn::Expr::Path(value_path) = value_expression else {
         return false;
     };
-    let syn::Expr::Reference(cache) = cache else {
+    let syn::Expr::Reference(cache_reference) = cache_expression else {
         return false;
     };
-    let syn::Expr::Path(cache_name) = cache.expr.as_ref() else {
+    let syn::Expr::Path(cache_name) = cache_reference.expr.as_ref() else {
         return false;
     };
     some_call.attrs.is_empty()
@@ -555,11 +556,11 @@ fn validation_result_matches(statement: &syn::Stmt, expected_path: &syn::Path) -
         && validation_call.args.len() == 2
         && arguments.next().is_none()
         && expression_path_matches(&validation_call.func, expected_path)
-        && value.attrs.is_empty()
-        && value.qself.is_none()
-        && value.path.is_ident("value")
-        && cache.attrs.is_empty()
-        && cache.mutability.is_some()
+        && value_path.attrs.is_empty()
+        && value_path.qself.is_none()
+        && value_path.path.is_ident("value")
+        && cache_reference.attrs.is_empty()
+        && cache_reference.mutability.is_some()
         && cache_name.attrs.is_empty()
         && cache_name.qself.is_none()
         && cache_name.path.is_ident("cache")
@@ -4693,57 +4694,93 @@ mod tests {
                 actual: normal(),
                 expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
             });
-            for (edit, refusal) in [
-                (
-                    DispatchEdit::MissingDispatcher,
-                    DispatchRefusal::MissingDispatcher,
-                ),
-                (
-                    DispatchEdit::DuplicateDispatcher,
-                    DispatchRefusal::DuplicateDispatcher,
-                ),
-                (DispatchEdit::EmptyDispatcher, DispatchRefusal::MatchShape),
-                (DispatchEdit::WrongArmOwner, DispatchRefusal::ArmShape),
-                (DispatchEdit::MissingCacheTry, DispatchRefusal::ArmShape),
-                (DispatchEdit::MissingOwner, DispatchRefusal::Owner),
-                (DispatchEdit::MissingFactory, DispatchRefusal::Root),
-                (DispatchEdit::MissingValidation, DispatchRefusal::Root),
-                (DispatchEdit::FactoryResult, DispatchRefusal::Lifecycle),
-            ] {
-                controls.push(DispatchControl {
-                    name: format!("{}: {edit:?} before", analysis.owner),
-                    actual: normal(),
-                    expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
-                });
-                let mut changed_graph = view.graph().clone();
-                let mut changed_auxiliary = checked.auxiliary().to_vec();
-                let mut changed_recipe = recipe.clone();
-                edit_dispatch(
-                    edit,
-                    analysis,
-                    &mut changed_graph,
-                    &mut changed_auxiliary,
-                    &mut changed_recipe,
-                    schedule.roots(),
-                );
-                controls.push(DispatchControl {
-                    name: format!("{}: {edit:?} changed", analysis.owner),
-                    actual: derive(
-                        &changed_recipe,
-                        &changed_graph,
-                        &changed_auxiliary,
-                        forwarding,
-                    ),
-                    expected: Err(refusal),
-                });
-                controls.push(DispatchControl {
-                    name: format!("{}: {edit:?} restored", analysis.owner),
-                    actual: normal(),
-                    expected: Ok(expected_dispatch(analysis, view.graph(), &schedule)),
-                });
-            }
+            append_dispatch_edit_controls(
+                &mut controls,
+                checked,
+                view,
+                analysis,
+                &schedule,
+                forwarding,
+            );
         }
         (checked.analyses().len(), controls)
+    }
+
+    fn append_dispatch_edit_controls(
+        controls: &mut Vec<DispatchControl>,
+        checked: &CheckedBodies<'_, OwnerAnalysis>,
+        view: ValidationView<'_>,
+        analysis: &OwnerAnalysis,
+        schedule: &super::OwnerSchedule,
+        forwarding: &OriginalCall,
+    ) {
+        use super::DispatchRefusal;
+
+        let recipe = analysis.operations.recipe();
+        let derive = |candidate_recipe: &Recipe,
+                      graph: &Value,
+                      auxiliary: &[syn::Item],
+                      candidate_forwarding: &OriginalCall| {
+            super::generated_dispatch_stack_data(
+                candidate_recipe,
+                schedule,
+                graph,
+                &analysis.owner,
+                &analysis.marker,
+                candidate_forwarding,
+                auxiliary,
+            )
+        };
+        let normal = || derive(recipe, view.graph(), checked.auxiliary(), forwarding);
+        for (edit, refusal) in [
+            (
+                DispatchEdit::MissingDispatcher,
+                DispatchRefusal::MissingDispatcher,
+            ),
+            (
+                DispatchEdit::DuplicateDispatcher,
+                DispatchRefusal::DuplicateDispatcher,
+            ),
+            (DispatchEdit::EmptyDispatcher, DispatchRefusal::MatchShape),
+            (DispatchEdit::WrongArmOwner, DispatchRefusal::ArmShape),
+            (DispatchEdit::MissingCacheTry, DispatchRefusal::ArmShape),
+            (DispatchEdit::MissingOwner, DispatchRefusal::Owner),
+            (DispatchEdit::MissingFactory, DispatchRefusal::Root),
+            (DispatchEdit::MissingValidation, DispatchRefusal::Root),
+            (DispatchEdit::FactoryResult, DispatchRefusal::Lifecycle),
+        ] {
+            controls.push(DispatchControl {
+                name: format!("{}: {edit:?} before", analysis.owner),
+                actual: normal(),
+                expected: Ok(expected_dispatch(analysis, view.graph(), schedule)),
+            });
+            let mut changed_graph = view.graph().clone();
+            let mut changed_auxiliary = checked.auxiliary().to_vec();
+            let mut changed_recipe = recipe.clone();
+            edit_dispatch(
+                edit,
+                analysis,
+                &mut changed_graph,
+                &mut changed_auxiliary,
+                &mut changed_recipe,
+                schedule.roots(),
+            );
+            controls.push(DispatchControl {
+                name: format!("{}: {edit:?} changed", analysis.owner),
+                actual: derive(
+                    &changed_recipe,
+                    &changed_graph,
+                    &changed_auxiliary,
+                    forwarding,
+                ),
+                expected: Err(refusal),
+            });
+            controls.push(DispatchControl {
+                name: format!("{}: {edit:?} restored", analysis.owner),
+                actual: normal(),
+                expected: Ok(expected_dispatch(analysis, view.graph(), schedule)),
+            });
+        }
     }
 
     fn assert_dispatch_controls((owners, controls): (usize, Vec<DispatchControl>)) {

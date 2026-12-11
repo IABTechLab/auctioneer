@@ -2,7 +2,7 @@
 
 mod resolve;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 pub(super) struct SourceModule<'a> {
@@ -89,7 +89,7 @@ pub(super) fn typed_box_fields(graph: &Graph) -> Result<Vec<TypedBoxField>, Refu
     if graph.roots.is_empty() {
         return Err(unsupported_item("<graph>", "<roots>"));
     }
-    let mut fields = std::collections::BTreeSet::new();
+    let mut fields = BTreeSet::new();
     for (owner, body) in &graph.nodes {
         if !owner.arguments.is_empty() {
             if !transparent_presence_wrapper(owner, body) {
@@ -144,7 +144,7 @@ fn collect_typed_boxes(
     owner: &Id,
     field: &str,
     graph: &Graph,
-    output: &mut std::collections::BTreeSet<TypedBoxField>,
+    output: &mut BTreeSet<TypedBoxField>,
 ) -> Result<(), Refusal> {
     match ty {
         Ty::Own(id) => {
@@ -180,7 +180,7 @@ fn collect_typed_boxes(
                         collect_typed_boxes(argument, owner, field, graph, output)?;
                     }
                 }
-                _ => {
+                Ty::Own(_) | Ty::External(_, _) | Ty::Parameter(_) => {
                     return Err(unsupported_item(
                         &owner.module,
                         &format!("{}.{}", owner.name, field),
@@ -568,25 +568,26 @@ mod tests {
                 "own type closure must refuse {drift:?}: {result:#?}"
             );
             let (module, item) = match drift {
-                Drift::UnknownField => ("fake::request", "FakeRequest.child"),
+                Drift::UnknownField | Drift::ConditionalField => {
+                    ("fake::request", "FakeRequest.child")
+                }
                 Drift::ShadowedPrelude => ("fake::request", "Option.hidden"),
                 Drift::Alias => ("fake::request", "Alias"),
                 Drift::DuplicateDeclaration => ("fake::child", "Child"),
-                Drift::ConditionalDeclaration | Drift::UnknownAttribute => {
-                    ("fake::request", "FakeRequest")
+                Drift::ConditionalDeclaration
+                | Drift::UnknownAttribute
+                | Drift::MacroExpansion
+                | Drift::Recursive => ("fake::request", "FakeRequest"),
+                Drift::ConditionalImport | Drift::GlobImport | Drift::UnresolvedAssociatedType => {
+                    ("fake::request", "Child")
                 }
-                Drift::ConditionalField => ("fake::request", "FakeRequest.child"),
-                Drift::ConditionalImport => ("fake::request", "Child"),
                 Drift::WrongImport => ("fake", "missing"),
                 Drift::MissingModule | Drift::ConditionalModule | Drift::PathModule => {
                     ("fake", "child")
                 }
-                Drift::GlobImport => ("fake::request", "Child"),
-                Drift::MacroExpansion => ("fake::request", "FakeRequest"),
-                Drift::GenericBound | Drift::WrongGenericArity => ("fake::presence", "Presence"),
-                Drift::UnresolvedAssociatedType => ("fake::request", "Child"),
-                Drift::Recursive => ("fake::request", "FakeRequest"),
-                Drift::GrowingGeneric => ("fake::presence", "Presence"),
+                Drift::GenericBound | Drift::WrongGenericArity | Drift::GrowingGeneric => {
+                    ("fake::presence", "Presence")
+                }
             };
             assert!(
                 matches!(result, Err(Refusal::UnsupportedItem {
@@ -604,12 +605,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn lexical_expansions_and_shadowed_derive_prefixes_refuse() {
-        let baseline = fixture();
-        let wanted = expected();
-        let mut results = Vec::new();
-        for (name, addition, derives, refuses) in [
+    type LexicalExpansionCase = (&'static str, syn::Item, Option<syn::Attribute>, bool);
+
+    fn lexical_expansion_cases() -> [LexicalExpansionCase; 6] {
+        [
             (
                 "unvisited function",
                 syn::parse_quote!(
@@ -662,7 +661,15 @@ mod tests {
                 Some(syn::parse_quote!(#[derive(Serialize, Deserialize)])),
                 true,
             ),
-        ] {
+        ]
+    }
+
+    #[test]
+    fn lexical_expansions_and_shadowed_derive_prefixes_refuse() {
+        let baseline = fixture();
+        let wanted = expected();
+        let mut results = Vec::new();
+        for (name, addition, derives, refuses) in lexical_expansion_cases() {
             let mut changed = fixture();
             let before = analyze(&baseline);
             changed[1].items.push(addition);
@@ -756,9 +763,12 @@ mod tests {
         let child = reached_type[2]
             .items
             .iter_mut()
-            .find_map(|item| match item {
-                syn::Item::Struct(item) if item.ident == "Child" => Some(item),
-                _ => None,
+            .find_map(|candidate| {
+                if let syn::Item::Struct(structure) = candidate {
+                    (structure.ident == "Child").then_some(structure)
+                } else {
+                    None
+                }
             })
             .unwrap();
         child.attrs.push(syn::parse_quote!(#[cfg(any())]));
@@ -774,9 +784,12 @@ mod tests {
         let child_module = reached_module[0]
             .items
             .iter_mut()
-            .find_map(|item| match item {
-                syn::Item::Mod(item) if item.ident == "child" => Some(item),
-                _ => None,
+            .find_map(|candidate| {
+                if let syn::Item::Mod(module) = candidate {
+                    (module.ident == "child").then_some(module)
+                } else {
+                    None
+                }
             })
             .unwrap();
         child_module.attrs.push(syn::parse_quote!(#[cfg(any())]));
@@ -843,16 +856,16 @@ mod tests {
         let graph = analyze(&fixture()).unwrap();
         let request = id("fake::request", "FakeRequest", vec![]);
         let child = id("fake::child", "Child", vec![]);
-        let mut changed = graph.clone();
-        let Some(Body::Struct(fields)) = changed.nodes.get_mut(&request) else {
+        let mut changed_allocator = graph.clone();
+        let Some(Body::Struct(allocator_fields)) = changed_allocator.nodes.get_mut(&request) else {
             panic!("request struct")
         };
-        fields[0].ty = external(
+        allocator_fields[0].ty = external(
             "std::boxed::Box",
             vec![Ty::Own(child), external("fake::Allocator", vec![])],
         );
         assert_eq!(
-            typed_box_fields(&changed),
+            typed_box_fields(&changed_allocator),
             Err(Refusal::UnsupportedItem {
                 module: "fake::request".to_owned(),
                 item: "FakeRequest.child".to_owned(),
@@ -864,14 +877,14 @@ mod tests {
             "restored graph is accepted"
         );
 
-        let mut changed = graph.clone();
-        let Some(Body::Struct(fields)) = changed.nodes.get_mut(&request) else {
+        let mut changed_duplicate = graph.clone();
+        let Some(Body::Struct(duplicate_fields)) = changed_duplicate.nodes.get_mut(&request) else {
             panic!("request struct")
         };
-        let duplicate = fields[0].clone();
-        fields.push(duplicate);
+        let duplicate = duplicate_fields[0].clone();
+        duplicate_fields.push(duplicate);
         assert_eq!(
-            typed_box_fields(&changed),
+            typed_box_fields(&changed_duplicate),
             Err(Refusal::UnsupportedItem {
                 module: "fake::request".to_owned(),
                 item: "FakeRequest.child".to_owned(),
@@ -883,16 +896,16 @@ mod tests {
             "restored graph is accepted"
         );
 
-        let mut changed = graph.clone();
-        let Some(Body::Struct(fields)) = changed.nodes.get_mut(&request) else {
+        let mut changed_pointee = graph.clone();
+        let Some(Body::Struct(pointee_fields)) = changed_pointee.nodes.get_mut(&request) else {
             panic!("request struct")
         };
-        fields[0].ty = external(
+        pointee_fields[0].ty = external(
             "std::boxed::Box",
             vec![external("std::string::String", vec![])],
         );
         assert_eq!(
-            typed_box_fields(&changed),
+            typed_box_fields(&changed_pointee),
             Err(Refusal::UnsupportedItem {
                 module: "fake::request".to_owned(),
                 item: "FakeRequest.child".to_owned(),
@@ -904,22 +917,22 @@ mod tests {
             "restored graph is accepted"
         );
 
-        let mut changed = graph.clone();
-        let generic = changed
+        let mut changed_presence = graph.clone();
+        let generic = changed_presence
             .nodes
             .keys()
             .find(|id| id.module == "fake::presence" && !id.arguments.is_empty())
             .cloned()
             .expect("presence instantiation");
-        let Some(Body::Enum(variants)) = changed.nodes.get_mut(&generic) else {
+        let Some(Body::Enum(presence_variants)) = changed_presence.nodes.get_mut(&generic) else {
             panic!("presence enum")
         };
-        variants.push(Variant {
+        presence_variants.push(Variant {
             name: "Extra".to_owned(),
             fields: vec![],
         });
         assert_eq!(
-            typed_box_fields(&changed),
+            typed_box_fields(&changed_presence),
             Err(Refusal::UnsupportedItem {
                 module: "fake::presence".to_owned(),
                 item: "Presence".to_owned(),

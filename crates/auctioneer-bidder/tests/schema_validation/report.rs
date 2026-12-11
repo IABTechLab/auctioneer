@@ -2349,40 +2349,7 @@ mod tests {
                 let observation_controls = collect_normal_numeric_controls(&inspection, view);
                 assert_retained_build_data(&inspection, seed, view);
                 assert_report_call_inventory(&inspection, view);
-                let expected_search_work = inspection
-                    .numeric
-                    .programs()
-                    .iter()
-                    .map(|(identity, program)| {
-                        (identity.clone(), independent_program_search_upper(program))
-                    })
-                    .collect::<BTreeMap<_, _>>();
-                assert!(
-                    expected_search_work.values().all(Option::is_some),
-                    "actual program search bounds must fit checked arithmetic"
-                );
-                let expected_search_work = expected_search_work
-                    .into_iter()
-                    .map(|(identity, upper)| (identity, upper.unwrap_or_default()))
-                    .collect::<BTreeMap<_, _>>();
-                assert_eq!(
-                    inspection.numeric.program_search_transition_upper(),
-                    &expected_search_work,
-                    "P1 search-work bounds must cover each actual certificate-bound program"
-                );
-                assert_eq!(
-                    expected_search_work
-                        .keys()
-                        .map(String::as_str)
-                        .collect::<BTreeSet<_>>(),
-                    inspection
-                        .histories
-                        .searches
-                        .iter()
-                        .map(|row| row.identity.as_str())
-                        .collect::<BTreeSet<_>>(),
-                    "P1 bounds must have the exact captured-program population"
-                );
+                assert_program_search_bounds(&inspection);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [
@@ -2420,6 +2387,53 @@ mod tests {
         assert_current_input_stack(input_stack_result);
         assert_retained_work_bounds(&work_bounds);
         assert_identity_support(&identity_support);
+        assert_scalar_profile(scalar, &diagnostics);
+        assert_numeric_control_groups(numeric_controls, observation_controls);
+        assert_current_scalar_sites(&scalar_sites, scalar_counter_prefix_upper);
+        assert_current_report_complete(&report, &diagnostics);
+    }
+
+    fn assert_program_search_bounds(inspection: &ReportInspection) {
+        let independent_bounds = inspection
+            .numeric
+            .programs()
+            .iter()
+            .map(|(identity, program)| {
+                (identity.clone(), independent_program_search_upper(program))
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert!(
+            independent_bounds.values().all(Option::is_some),
+            "actual program search bounds must fit checked arithmetic"
+        );
+        let checked_bounds = independent_bounds
+            .into_iter()
+            .map(|(identity, upper)| (identity, upper.unwrap_or_default()))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            inspection.numeric.program_search_transition_upper(),
+            &checked_bounds,
+            "P1 search-work bounds must cover each actual certificate-bound program"
+        );
+        assert_eq!(
+            checked_bounds
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            inspection
+                .histories
+                .searches
+                .iter()
+                .map(|row| row.identity.as_str())
+                .collect::<BTreeSet<_>>(),
+            "P1 bounds must have the exact captured-program population"
+        );
+    }
+
+    fn assert_scalar_profile(
+        scalar: Result<work::ScalarContract, work::ScalarRefusal>,
+        diagnostics: &Value,
+    ) {
         assert_eq!(
             scalar.map(|profile| (
                 profile.raw_utf8_with_quotes_upper(),
@@ -2430,8 +2444,9 @@ mod tests {
             Ok((0, 1, 0, 0)),
             "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
         );
-        assert_numeric_control_groups(numeric_controls, observation_controls);
-        assert_current_scalar_sites(&scalar_sites, scalar_counter_prefix_upper);
+    }
+
+    fn assert_current_report_complete(report: &Value, diagnostics: &Value) {
         assert_eq!(
             report["status"], "CommonSourceComplete",
             "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"

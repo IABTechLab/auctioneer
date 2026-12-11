@@ -470,12 +470,11 @@ mod tests {
         ];
         assert_eq!(outcomes.len(), 4);
         assert!(outcomes.iter().all(|(name, calls, is_shape_refusal)| {
-            let refused_at_expected_guard =
-                match (scalar_source_dispositions(calls), *is_shape_refusal) {
-                    (Err(Refusal::SourceShape(SourceUnit::Input)), true)
-                    | (Err(Refusal::MissingSourceProof), false) => true,
-                    _ => false,
-                };
+            let refused_at_expected_guard = matches!(
+                (scalar_source_dispositions(calls), *is_shape_refusal),
+                (Err(Refusal::SourceShape(SourceUnit::Input)), true)
+                    | (Err(Refusal::MissingSourceProof), false)
+            );
             !name.is_empty() && refused_at_expected_guard
         }));
     }
