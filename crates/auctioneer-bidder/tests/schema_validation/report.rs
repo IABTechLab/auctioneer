@@ -2239,32 +2239,6 @@ mod tests {
         WorkBoundRetention { actual, expected }
     }
 
-    fn original_call_document(inspection: &ReportInspection) -> Value {
-        let caller = inspection.caller.as_ref().unwrap();
-        let declarations = inspection
-            .calls
-            .declarations
-            .iter()
-            .map(|row| {
-                json!({
-                    "owner":row.owner, "marker":row.marker, "expansion_sha256":row.expansion_sha256,
-                    "functions":row.functions.as_ref().unwrap(),
-                })
-            })
-            .collect::<Vec<_>>();
-        json!({
-            "scope":"original-source-data-not-reachability-or-cost",
-            "generated_function_bodies":declarations,
-            "coordinator":inspection.calls.coordinator,
-            "formats_declaration_scope":inspection.calls.formats,
-            "validation_forwarding":inspection.validation_forwarding,
-            "native_initialization_forwarding":inspection.calls.forwarding,
-            "captured_dispatch":inspection.calls.dispatch,
-            "caller":caller.functions,
-            "caller_contract_refusal":caller.contract.as_ref().err().map(|error| format!("{error:?}")),
-        })
-    }
-
     fn collect_normal_numeric_controls(
         inspection: &ReportInspection,
         view: ValidationView<'_>,
@@ -2328,7 +2302,6 @@ mod tests {
     fn current_source_covers_every_discovered_owner() {
         let (
             report,
-            diagnostics,
             scalar,
             (scalar_sites, scalar_counter_prefix_upper),
             input_stack_result,
@@ -2360,13 +2333,11 @@ mod tests {
                     "Caller(BidderTypes)::BidderName::as_str",
                 ]
                 .map(|name| (name, caller.functions.contains_key(name)));
-                let diagnostics = original_call_document(&inspection);
                 let report = inspection.document;
                 assert_eq!(report["binding"], *view.binding());
                 assert_eq!(check_current_report(&report), Ok(()));
                 (
                     report,
-                    diagnostics,
                     inspection.scalar,
                     (
                         inspection.scalar_sites,
