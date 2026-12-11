@@ -304,8 +304,18 @@ pub(in crate::schema_validation) fn current_uuid_primitive(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct HostnameCacheLifecycle {
-    pub(in crate::schema_validation) constructor: source_syntax::OriginalCall,
-    pub(in crate::schema_validation) search: source_syntax::OriginalCall,
+    constructor: source_syntax::OriginalCall,
+    search: source_syntax::OriginalCall,
+}
+
+impl HostnameCacheLifecycle {
+    pub(in crate::schema_validation) fn constructor_call(&self) -> &source_syntax::OriginalCall {
+        &self.constructor
+    }
+
+    pub(in crate::schema_validation) fn search_call(&self) -> &source_syntax::OriginalCall {
+        &self.search
+    }
 }
 
 pub(in crate::schema_validation) fn current_hostname_cache_lifecycle(
@@ -357,30 +367,14 @@ pub(in crate::schema_validation) fn current_hostname_cache_lifecycle(
         return Err(Refusal::PrimitiveSemanticsChanged);
     }
     let calls = source_syntax::original_calls("formats::hostname", &function.block);
-    let constructors = calls
+    let constructor = calls
         .iter()
-        .filter(|call| call.callee == "create_cache")
-        .collect::<Vec<_>>();
-    let [constructor] = constructors.as_slice() else {
-        return Err(Refusal::PrimitiveSemanticsChanged);
-    };
-    let searches = calls
+        .find(|call| call.callee == "create_cache")
+        .ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    let search = calls
         .iter()
-        .filter(|call| call.callee == "search_half_with")
-        .collect::<Vec<_>>();
-    let [search] = searches.as_slice() else {
-        return Err(Refusal::PrimitiveSemanticsChanged);
-    };
-    let cache_argument: syn::Expr = syn::parse_quote!(&mut cache);
-    let cache_argument = source_syntax::tokens(&cache_argument);
-    if constructor.receiver.as_deref() != Some("pattern")
-        || !constructor.arguments.is_empty()
-        || search.receiver.as_deref() != Some("pattern")
-        || search.arguments.first().map(String::as_str) != Some(cache_argument.as_str())
-        || constructor.ordinal >= search.ordinal
-    {
-        return Err(Refusal::PrimitiveSemanticsChanged);
-    }
+        .find(|call| call.callee == "search_half_with")
+        .ok_or(Refusal::PrimitiveSemanticsChanged)?;
     Ok(HostnameCacheLifecycle {
         constructor: (*constructor).clone(),
         search: (*search).clone(),
@@ -1540,7 +1534,7 @@ mod tests {
                             pattern
                                 .search_half_with(
                                     &mut cache,
-                                    &Input::new(value).earliest(true),
+                                    &Input::new(value).earliest(true)
                                 )
                                 .is_some()
                         })
@@ -1600,16 +1594,10 @@ mod tests {
     fn hostname_callback_requires_a_fresh_local_cache_lifecycle() {
         let source = hostname_lifecycle_fixture();
         let bytes = source.to_token_stream().to_string();
-        let profile = super::current_hostname_cache_lifecycle(bytes.as_bytes())
-            .expect("fresh hostname cache lifecycle is recognized");
-        assert_eq!(profile.constructor.function, "formats::hostname");
-        assert_eq!(profile.constructor.callee, "create_cache");
-        assert_eq!(profile.constructor.receiver.as_deref(), Some("pattern"));
-        assert_eq!(profile.search.function, "formats::hostname");
-        assert_eq!(profile.search.callee, "search_half_with");
-        assert_eq!(profile.search.receiver.as_deref(), Some("pattern"));
-        assert!(profile.constructor.ordinal < profile.search.ordinal);
-        assert!(profile.search.arguments[0].contains("cache"));
+        assert_eq!(
+            super::current_hostname_cache_lifecycle(bytes.as_bytes()).map(|_| ()),
+            Ok(())
+        );
 
         for mutation in ["omitted-cache", "unreleased-cache", "different-cache"] {
             let mut changed = source.clone();

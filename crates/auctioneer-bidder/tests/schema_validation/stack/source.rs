@@ -137,13 +137,13 @@ enum DispatchExitKind {
     ValidationUnwind,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct DispatchCall {
     source: OriginalCall,
     generated_root: usize,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct DispatchExit {
     kind: DispatchExitKind,
     generated_frames: Vec<FrameKey>,
@@ -154,7 +154,7 @@ struct DispatchExit {
 // Conditional source composition: the dispatcher remains active around each
 // referenced generated root and each serial local release. Whole helper
 // protocols, outer caller composition and target frame bytes remain required.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct GeneratedDispatchStackData {
     owner: String,
     marker: String,
@@ -198,6 +198,36 @@ impl GeneratedDispatchStackData {
             return None;
         }
         Some([none, factory_unwind, normal, validation_unwind].map(|exit| exit.cache_drops.len()))
+    }
+
+    pub(in crate::schema_validation) fn release_identities(
+        &self,
+    ) -> Option<[Vec<(String, String, Site)>; 4]> {
+        self.release_counts()?;
+        let releases = self
+            .exits
+            .iter()
+            .map(|exit| {
+                exit.cache_drops
+                    .iter()
+                    .map(|duty| {
+                        let DutyKind::CacheDrop { field, program } = &duty.kind else {
+                            return None;
+                        };
+                        Some((field.clone(), program.clone(), duty.site.clone()))
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .collect::<Option<Vec<_>>>()?;
+        releases.try_into().ok()
+    }
+
+    #[cfg(test)]
+    pub(in crate::schema_validation) fn remove_last_validation_release_for_test(&mut self) -> bool {
+        self.exits
+            .get_mut(3)
+            .and_then(|exit| exit.cache_drops.pop())
+            .is_some()
     }
 }
 

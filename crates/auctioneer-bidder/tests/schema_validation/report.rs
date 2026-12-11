@@ -140,6 +140,132 @@ struct StorageReleaseJoin {
     dispatch_release_counts: [usize; 4],
 }
 
+fn derive_storage_release_join(
+    owner: &str,
+    marker: &str,
+    schedule: &storage::OwnerSchedule,
+    lifecycle: &GeneratedFieldLifecycleData,
+    dispatch: &Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
+) -> Result<StorageReleaseJoin, Refusal> {
+    let (dispatch_owner, dispatch_marker, dispatch_roots) = dispatch
+        .as_ref()
+        .map_err(|_error| Refusal::StorageLifecycle)?
+        .association();
+    let (factory_root, validation_root) = schedule.roots();
+    if dispatch_owner != owner
+        || dispatch_marker != marker
+        || dispatch_roots != [factory_root, validation_root]
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let initializers = schedule
+        .initializers()
+        .map(|(field, program, site, siblings)| {
+            (
+                field.to_owned(),
+                program.to_owned(),
+                site.clone(),
+                siblings.to_vec(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let failures = schedule
+        .failed_initializers()
+        .map(|(initializer, none_at, completed)| {
+            (initializer.clone(), none_at.clone(), completed.to_vec())
+        })
+        .collect::<Vec<_>>();
+    if initializers.len() != lifecycle.initializers.len()
+        || failures.len() != initializers.len()
+        || !lifecycle.initial_readiness.none_drops.is_empty()
+        || !lifecycle.initial_readiness.unwind_drops.is_empty()
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let scheduled_drops = initializers
+        .iter()
+        .map(|(field, program, site, _)| DropDutyData {
+            field: field.clone(),
+            program: program.clone(),
+            site: site.clone(),
+        })
+        .collect::<Vec<_>>();
+    let (partial_none_drop_counts, partial_unwind_drop_counts) =
+        derive_partial_release_counts(&initializers, &failures, lifecycle, &scheduled_drops)?;
+    if lifecycle.wrapper_drop != scheduled_drops {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let dispatch_releases = dispatch
+        .as_ref()
+        .map_err(|_error| Refusal::StorageLifecycle)?
+        .release_identities()
+        .ok_or(Refusal::StorageLifecycle)?;
+    let expected_dispatch_drops = scheduled_drops
+        .iter()
+        .map(|drop| (drop.field.clone(), drop.program.clone(), drop.site.clone()))
+        .collect::<Vec<_>>();
+    let expected_dispatch = [
+        Vec::new(),
+        Vec::new(),
+        expected_dispatch_drops.clone(),
+        expected_dispatch_drops,
+    ];
+    if dispatch_releases != expected_dispatch {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let field_count = initializers.len();
+    Ok(StorageReleaseJoin {
+        owner: owner.to_owned(),
+        marker: marker.to_owned(),
+        field_count,
+        partial_none_drop_counts,
+        partial_unwind_drop_counts,
+        wrapper_drop_count: lifecycle.wrapper_drop.len(),
+        dispatch_release_counts: dispatch_releases.map(|rows| rows.len()),
+    })
+}
+
+fn derive_partial_release_counts(
+    initializers: &[(String, String, Site, Vec<String>)],
+    failures: &[(Site, Site, Vec<String>)],
+    lifecycle: &GeneratedFieldLifecycleData,
+    scheduled_drops: &[DropDutyData],
+) -> Result<(Vec<usize>, Vec<usize>), Refusal> {
+    let mut partial_none_drop_counts = Vec::with_capacity(initializers.len());
+    let mut partial_unwind_drop_counts = Vec::with_capacity(initializers.len());
+    for (index, ((_, _, site, siblings), (failed_site, none_at, completed))) in
+        initializers.iter().zip(failures).enumerate()
+    {
+        let prefix = scheduled_drops
+            .get(..index)
+            .ok_or(Refusal::StorageLifecycle)?
+            .to_vec();
+        let cleanup = lifecycle
+            .initializers
+            .get(index)
+            .ok_or(Refusal::StorageLifecycle)?;
+        let expected_siblings = initializers
+            .get(..index)
+            .ok_or(Refusal::StorageLifecycle)?
+            .iter()
+            .map(|(field, _, _, _)| field.clone())
+            .collect::<Vec<_>>();
+        if failed_site != site
+            || &cleanup.none_at != none_at
+            || &cleanup.unwind_region != site
+            || siblings != completed
+            || siblings.as_slice() != expected_siblings.as_slice()
+            || cleanup.none_drops != prefix
+            || cleanup.unwind_drops != prefix
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+        partial_none_drop_counts.push(cleanup.none_drops.len());
+        partial_unwind_drop_counts.push(cleanup.unwind_drops.len());
+    }
+    Ok((partial_none_drop_counts, partial_unwind_drop_counts))
+}
+
 fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option<usize> {
     owner_peaks.values().copied().max()
 }
@@ -615,14 +741,14 @@ fn derive_generated_storage_components(
         .callbacks()
         .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
         .collect::<Vec<_>>();
-    let hostname_peak = if !hostname_callbacks.is_empty() {
+    let hostname_peak = if hostname_callbacks.is_empty() {
+        None
+    } else {
         Some(
             storage_program_peak(view, view.runtime_hostname().0, layout)?
                 .checked_add(size_of::<Cache>())
                 .ok_or(Refusal::StorageLifecycle)?,
         )
-    } else {
-        None
     };
     let phases = schedule
         .cache_component_phases(recipe, &program_peaks, wrapper_inline, hostname_peak)
@@ -653,8 +779,8 @@ fn derive_generated_storage_components(
             Ok(GeneratedHostnameCallback {
                 site: site.clone(),
                 wrapper: wrapper.to_owned(),
-                constructor: hostname_lifecycle.constructor.clone(),
-                search: hostname_lifecycle.search.clone(),
+                constructor: hostname_lifecycle.constructor_call().clone(),
+                search: hostname_lifecycle.search_call().clone(),
                 bytes: hostname_peak.ok_or(Refusal::StorageLifecycle)?,
             })
         })
@@ -765,6 +891,18 @@ fn derive_current_derivations(
             schedule,
         });
     }
+    let storage_release_joins = generated_storage
+        .iter()
+        .map(|row| {
+            derive_storage_release_join(
+                &row.owner,
+                &row.marker,
+                &row.schedule,
+                &row.lifecycle,
+                &row.dispatch,
+            )
+        })
+        .collect();
     let single_dispatch_storage = derive_single_dispatch_storage(&generated_storage)?;
     Ok(DerivationResults {
         storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
@@ -773,7 +911,7 @@ fn derive_current_derivations(
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
-        storage_release_joins: Err(Refusal::StorageLifecycle),
+        storage_release_joins,
         single_dispatch_storage: Ok(single_dispatch_storage),
     })
 }
@@ -3305,7 +3443,7 @@ mod tests {
                 },
                 bytes: [0, 32_170, 32_170],
             }],
-            "independent complete phase literal for StagedSchema9"
+            "frozen regression phase literal for StagedSchema9"
         );
         assert_eq!(
             staged_schema[0].lifecycle.wrapper_drop,
@@ -3630,6 +3768,63 @@ mod tests {
             report.storage_release_joins.as_ref(),
             Ok(&expected),
             "the storage producer joins source-derived field cleanup to dispatcher exits"
+        );
+        assert_storage_release_join_refusals(&report.generated_storage);
+    }
+
+    fn assert_storage_release_join_refusals(rows: &[super::GeneratedStorageSchedule]) {
+        let row = rows
+            .iter()
+            .find(|row| row.schedule.initializers().count() > 1)
+            .expect("a captured owner has a partial-initialization prefix");
+
+        let mut missing_wrapper_release = row.lifecycle.clone();
+        assert!(missing_wrapper_release.wrapper_drop.pop().is_some());
+        assert_eq!(
+            super::derive_storage_release_join(
+                &row.owner,
+                &row.marker,
+                &row.schedule,
+                &missing_wrapper_release,
+                &row.dispatch,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "every initialized field remains owned by the wrapper"
+        );
+
+        let mut missing_partial_unwind = row.lifecycle.clone();
+        let partial = missing_partial_unwind
+            .initializers
+            .iter_mut()
+            .find(|cleanup| !cleanup.unwind_drops.is_empty())
+            .expect("a later initializer has a prior cache to release");
+        partial.unwind_drops.clear();
+        assert_eq!(
+            super::derive_storage_release_join(
+                &row.owner,
+                &row.marker,
+                &row.schedule,
+                &missing_partial_unwind,
+                &row.dispatch,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "initializer unwind retains the completed sibling release"
+        );
+
+        let Ok(mut missing_dispatch_release) = row.dispatch.clone() else {
+            panic!("captured dispatcher source is present");
+        };
+        assert!(missing_dispatch_release.remove_last_validation_release_for_test());
+        assert_eq!(
+            super::derive_storage_release_join(
+                &row.owner,
+                &row.marker,
+                &row.schedule,
+                &row.lifecycle,
+                &Ok(missing_dispatch_release),
+            ),
+            Err(Refusal::StorageLifecycle),
+            "validation unwind retains each dispatcher-owned cache release"
         );
     }
 

@@ -1393,11 +1393,11 @@ mod tests {
         let original = from_utf8(FORMATS).unwrap();
         let inspected = operations::inspect_current_formats(FORMATS).unwrap();
         let hostname = operations::current_hostname_cache_lifecycle(FORMATS).unwrap();
-        assert_eq!(hostname.constructor.function, "formats::hostname");
-        assert_eq!(hostname.constructor.callee, "create_cache");
-        assert_eq!(hostname.search.function, "formats::hostname");
-        assert_eq!(hostname.search.callee, "search_half_with");
-        assert!(hostname.constructor.ordinal < hostname.search.ordinal);
+        assert_eq!(hostname.constructor_call().function, "formats::hostname");
+        assert_eq!(hostname.constructor_call().callee, "create_cache");
+        assert_eq!(hostname.search_call().function, "formats::hostname");
+        assert_eq!(hostname.search_call().callee, "search_half_with");
+        assert!(hostname.constructor_call().ordinal < hostname.search_call().ordinal);
         assert_eq!(inspected.uuid.map(|_| ()), Ok(()));
         assert_eq!(inspected.functions["formats::uuid"].len(), 7);
         let mut outcomes = vec![("actual source", inspected.initialization)];

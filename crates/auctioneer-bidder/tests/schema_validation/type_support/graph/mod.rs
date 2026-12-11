@@ -730,11 +730,12 @@ mod tests {
         let mut unrelated = fixture();
         unrelated[1].items.extend([
             syn::parse_quote!(
-                #[fake_expand]
+                #[cfg(test)]
                 fn helper() {}
             ),
             syn::parse_quote!(
-                #[fake_expand]
+                #[allow(dead_code)]
+                #[derive(Clone, Debug)]
                 struct Helper;
             ),
             syn::parse_quote!(
@@ -745,6 +746,12 @@ mod tests {
 
         let mut unused_source: syn::File = syn::parse_quote!(
             unrelated_macro!();
+            #[fake_expand]
+            fn helper() {}
+            #[cfg_attr(any(), fake_expand)]
+            fn conditional() {}
+            #[derive(fake::Expand)]
+            struct Helper;
             pub struct Unused;
         );
         unused_source.attrs.push(syn::parse_quote!(#![fake_expand]));
@@ -820,6 +827,120 @@ mod tests {
     }
 
     #[test]
+    fn reached_item_attributes_fail_closed_and_inert_builtins_are_accepted() {
+        let wanted = expected();
+        let mut builtins = fixture();
+        builtins[1].items.extend([
+            syn::parse_quote!(
+                #[cfg(test)]
+                fn helper() {}
+            ),
+            syn::parse_quote!(
+                #[allow(dead_code)]
+                #[inline]
+                fn inline_helper() {}
+            ),
+            syn::parse_quote!(
+                #[derive(Clone, Debug)]
+                struct Helper;
+            ),
+            syn::parse_quote!(
+                #[expect(dead_code)]
+                fn expected_helper() {}
+            ),
+            syn::parse_quote!(
+                #[repr(C)]
+                struct ReprHelper;
+            ),
+            syn::parse_quote!(
+                #[doc(hidden)]
+                fn hidden_documentation_helper() {}
+            ),
+        ]);
+        assert_eq!(analyze(&builtins), Ok(wanted.clone()));
+
+        for (item, expected_name) in [
+            (
+                syn::parse_quote!(
+                    #[fake_expand]
+                    fn helper() {}
+                ),
+                "helper",
+            ),
+            (
+                syn::parse_quote!(
+                    #[cfg_attr(any(), fake_expand)]
+                    fn helper() {}
+                ),
+                "helper",
+            ),
+            (
+                syn::parse_quote!(
+                    #[derive(fake::Expand)]
+                    struct Helper;
+                ),
+                "Helper",
+            ),
+        ] {
+            let mut reached = fixture();
+            reached[1].items.push(item);
+            assert_eq!(
+                analyze(&reached),
+                Err(Refusal::UnsupportedItem {
+                    module: "fake::request".to_owned(),
+                    item: expected_name.to_owned(),
+                }),
+                "reached item {expected_name}"
+            );
+        }
+
+        let mut wrong_derive_binding = fixture();
+        wrong_derive_binding[1].items.push(syn::parse_quote!(
+            use crate::fake::Serialize;
+        ));
+        wrong_derive_binding[1].items.push(syn::parse_quote!(
+            #[derive(Serialize)]
+            struct Helper;
+        ));
+        assert_eq!(
+            analyze(&wrong_derive_binding),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::request".to_owned(),
+                item: "Helper".to_owned(),
+            }),
+            "a derive name alone does not establish the approved macro binding"
+        );
+    }
+
+    #[test]
+    fn unreached_attribute_expansions_are_ignored() {
+        let source = fixture();
+        let mut sources = source_modules(&source);
+        let ignored: syn::File = syn::parse_quote! {
+            #[fake_expand]
+            fn helper() {}
+            #[cfg_attr(any(), fake_expand)]
+            fn conditional() {}
+            #[derive(fake::Expand)]
+            struct Helper;
+        };
+        sources.push(SourceModule {
+            module: "fake::unreached",
+            file: &ignored,
+        });
+        assert_eq!(
+            derive(
+                &sources,
+                &[Root {
+                    module: "fake::request",
+                    name: "FakeRequest",
+                }]
+            ),
+            Ok(expected())
+        );
+    }
+
+    #[test]
     fn explicit_bindings_keep_unrelated_glob_imports_out_of_the_reached_graph() {
         let mut sources = fixture();
         sources[1].items.extend([
@@ -880,6 +1001,46 @@ mod tests {
                 item: "std".to_owned(),
             })
         );
+    }
+
+    #[test]
+    fn empty_prefix_and_unknown_target_globs_refuse_unresolved_names() {
+        let wanted = expected();
+        assert_eq!(analyze(&fixture()), Ok(wanted));
+        for (glob, label) in [
+            (
+                syn::parse_quote!(
+                    use {*, crate::child::*};
+                ),
+                "empty-prefix",
+            ),
+            (
+                syn::parse_quote!(
+                    use crate::missing::*;
+                ),
+                "unknown-target",
+            ),
+        ] {
+            let mut sources = fixture();
+            sources[1].items.push(glob);
+            let syn::Item::Struct(request) = &mut sources[1].items[2] else {
+                panic!("fixture request declaration remains at its source position");
+            };
+            let syn::Fields::Named(fields) = &mut request.fields else {
+                panic!("fixture request fields are named");
+            };
+            fields
+                .named
+                .push(syn::parse_quote!(pub unresolved: Option<Child>));
+            assert_eq!(
+                analyze(&sources),
+                Err(Refusal::UnsupportedItem {
+                    module: "fake::request".to_owned(),
+                    item: "Option".to_owned(),
+                }),
+                "{label} glob must not silently shadow the prelude"
+            );
+        }
     }
 
     #[test]

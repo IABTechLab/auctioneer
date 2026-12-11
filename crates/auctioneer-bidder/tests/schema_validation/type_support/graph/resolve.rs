@@ -3,6 +3,7 @@
 use super::{Body, Field, Graph, Id, Refusal, Root, SourceModule, Ty, Variant, unsupported_item};
 use crate::schema_validation::operations::source_syntax::{literal_doc, literal_root_doc};
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
 use syn::punctuated::Punctuated;
 
 type Parameters = BTreeMap<String, Ty>;
@@ -117,7 +118,24 @@ impl<'a> Registry<'a> {
     }
 
     fn symbol(&self, module: &str, name: &str) -> Result<Option<Symbol<'a>>, Refusal> {
-        let (resolved, unresolved_import) = self.lookup_symbol(module, name)?;
+        self.symbol_with_attribute_scan(module, name, true)
+    }
+
+    fn symbol_without_attribute_scan(
+        &self,
+        module: &str,
+        name: &str,
+    ) -> Result<Option<Symbol<'a>>, Refusal> {
+        self.symbol_with_attribute_scan(module, name, false)
+    }
+
+    fn symbol_with_attribute_scan(
+        &self,
+        module: &str,
+        name: &str,
+        scan_attributes: bool,
+    ) -> Result<Option<Symbol<'a>>, Refusal> {
+        let (resolved, unresolved_import) = self.lookup_symbol(module, name, scan_attributes)?;
         if resolved.is_none() && unresolved_import {
             return Err(unsupported_item(module, name));
         }
@@ -128,55 +146,16 @@ impl<'a> Registry<'a> {
         &self,
         module: &str,
         name: &str,
+        scan_attributes: bool,
     ) -> Result<(Option<Symbol<'a>>, bool), Refusal> {
         let file = self.module(module)?;
         let mut found = Vec::new();
         let mut unresolved_import = false;
         let mut glob_prefixes = Vec::new();
         for item in &file.items {
-            if let syn::Item::Struct(model) = item
-                && model.ident == name
-            {
-                found.push(Symbol::Declaration(Declaration::Struct(model)));
-            }
-            if let syn::Item::Enum(model) = item
-                && model.ident == name
-            {
-                found.push(Symbol::Declaration(Declaration::Enum(model)));
-            }
-            if let syn::Item::Mod(child) = item
-                && child.ident == name
-            {
-                found.push(Symbol::Module(child));
-            }
-            if let syn::Item::Type(alias) = item
-                && alias.ident == name
-            {
-                found.push(Symbol::Unsupported);
-            }
-            if let syn::Item::Union(model) = item
-                && model.ident == name
-            {
-                found.push(Symbol::Unsupported);
-            }
-            if let syn::Item::Trait(model) = item
-                && model.ident == name
-            {
-                found.push(Symbol::Unsupported);
-            }
-            if let syn::Item::TraitAlias(alias) = item
-                && alias.ident == name
-            {
-                found.push(Symbol::Unsupported);
-            }
-            if let syn::Item::ExternCrate(extern_crate) = item
-                && (extern_crate.ident == name
-                    || extern_crate
-                        .rename
-                        .as_ref()
-                        .is_some_and(|(_, alias)| alias == name))
-            {
-                found.push(Symbol::Unsupported);
+            self.scan_reached_item_attributes(module, item, scan_attributes)?;
+            if let Some(symbol) = declaration_symbol(item, name) {
+                found.push(symbol);
             }
             if let syn::Item::Macro(macro_item) = item {
                 // An item invocation can introduce any declaration in this module.
@@ -232,6 +211,36 @@ impl<'a> Registry<'a> {
         Ok((resolved, unresolved_import))
     }
 
+    fn scan_reached_item_attributes(
+        &self,
+        module: &str,
+        item: &syn::Item,
+        enabled: bool,
+    ) -> Result<(), Refusal> {
+        if !enabled {
+            return Ok(());
+        }
+        let attributes =
+            item_attributes(item).ok_or_else(|| unsupported_item(module, "<opaque item>"))?;
+        self.reached_item_attributes(module, item, attributes)
+    }
+
+    fn reached_item_attributes(
+        &self,
+        module: &str,
+        source_item: &syn::Item,
+        attrs: &[syn::Attribute],
+    ) -> Result<(), Refusal> {
+        let item_identity = item_name(source_item);
+        for attr in attrs {
+            if non_expanding_attribute(attr) {
+                continue;
+            }
+            self.attributes(module, &item_identity, slice::from_ref(attr), false)?;
+        }
+        Ok(())
+    }
+
     fn glob_may_bind(&self, module: &str, prefix: &[String], name: &str) -> Result<bool, Refusal> {
         if prefix.is_empty() {
             return Ok(true);
@@ -246,7 +255,9 @@ impl<'a> Registry<'a> {
             let Some(attributes) = item_attributes(source_item) else {
                 return Ok(true);
             };
-            if !attributes.iter().all(literal_doc) || item_may_declare_name(source_item, name) {
+            if !attributes.iter().all(non_expanding_attribute)
+                || item_may_declare_name(source_item, name)
+            {
                 return Ok(true);
             }
         }
@@ -266,7 +277,7 @@ impl<'a> Registry<'a> {
             .split_first()
             .ok_or_else(|| unsupported_item(module, "<empty path>"))?;
         if !absolute && !matches!(first.as_str(), "crate" | "self" | "super") {
-            let (lookup, unresolved_import) = self.lookup_symbol(module, first)?;
+            let (lookup, unresolved_import) = self.lookup_symbol(module, first, true)?;
             if let Some(binding) = lookup {
                 return match binding {
                     Symbol::Declaration(_) if tail.is_empty() => Ok(Ty::Own(Id {
@@ -498,7 +509,7 @@ impl<'a> Registry<'a> {
         }
         let mut scope = module;
         loop {
-            if self.symbol(scope, name)?.is_some() {
+            if self.symbol_without_attribute_scan(scope, name)?.is_some() {
                 return Err(unsupported_item(module, item));
             }
             let Some((parent, _)) = scope.rsplit_once("::") else {
@@ -525,7 +536,7 @@ impl<'a> Registry<'a> {
                 } else {
                     "openrtb_metadata"
                 };
-                if self.symbol(module, name)?.is_some() {
+                if self.symbol_without_attribute_scan(module, name)?.is_some() {
                     return Err(unsupported_item(module, item));
                 }
                 continue;
@@ -559,7 +570,8 @@ impl<'a> Registry<'a> {
                         continue;
                     }
                     if matches!(name.as_str(), "Serialize" | "Deserialize") {
-                        let Some(Symbol::Import(target, _, true)) = self.symbol(module, &name)?
+                        let Some(Symbol::Import(target, _, true)) =
+                            self.symbol_without_attribute_scan(module, &name)?
                         else {
                             return Err(unsupported_item(module, item));
                         };
@@ -578,7 +590,7 @@ impl<'a> Registry<'a> {
                             | "PartialOrd"
                             | "Ord"
                             | "Hash"
-                    ) || self.symbol(module, &name)?.is_some()
+                    ) || self.symbol_without_attribute_scan(module, &name)?.is_some()
                     {
                         return Err(unsupported_item(module, item));
                     } else {
@@ -640,6 +652,73 @@ fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
         return Some(&use_item.attrs);
     }
     None
+}
+
+fn declaration_symbol<'a>(source_item: &'a syn::Item, name: &str) -> Option<Symbol<'a>> {
+    match source_item {
+        syn::Item::Struct(model) if model.ident == name => {
+            Some(Symbol::Declaration(Declaration::Struct(model)))
+        }
+        syn::Item::Enum(model) if model.ident == name => {
+            Some(Symbol::Declaration(Declaration::Enum(model)))
+        }
+        syn::Item::Mod(child) if child.ident == name => Some(Symbol::Module(child)),
+        syn::Item::Type(alias) if alias.ident == name => Some(Symbol::Unsupported),
+        syn::Item::Union(model) if model.ident == name => Some(Symbol::Unsupported),
+        syn::Item::Trait(model) if model.ident == name => Some(Symbol::Unsupported),
+        syn::Item::TraitAlias(alias) if alias.ident == name => Some(Symbol::Unsupported),
+        syn::Item::ExternCrate(external_crate)
+            if external_crate.ident == name
+                || external_crate
+                    .rename
+                    .as_ref()
+                    .is_some_and(|(_, alias)| alias == name) =>
+        {
+            Some(Symbol::Unsupported)
+        }
+        syn::Item::Const(_)
+        | syn::Item::Fn(_)
+        | syn::Item::ForeignMod(_)
+        | syn::Item::Impl(_)
+        | syn::Item::Macro(_)
+        | syn::Item::Static(_)
+        | syn::Item::Use(_)
+        | syn::Item::Verbatim(_)
+        | _ => None,
+    }
+}
+
+fn non_expanding_attribute(attribute: &syn::Attribute) -> bool {
+    attribute.path().is_ident("doc")
+        || [
+            "cfg", "allow", "expect", "inline", "must_use", "repr", "test",
+        ]
+        .iter()
+        .any(|name| attribute.path().is_ident(name))
+}
+
+fn item_name(source_item: &syn::Item) -> String {
+    match source_item {
+        syn::Item::Const(item) => item.ident.to_string(),
+        syn::Item::Enum(item) => item.ident.to_string(),
+        syn::Item::ExternCrate(item) => item.ident.to_string(),
+        syn::Item::Fn(item) => item.sig.ident.to_string(),
+        syn::Item::ForeignMod(_) => "extern block".to_owned(),
+        syn::Item::Impl(_) => "impl block".to_owned(),
+        syn::Item::Macro(item) => item
+            .ident
+            .as_ref()
+            .map_or_else(|| "macro invocation".to_owned(), ToString::to_string),
+        syn::Item::Mod(item) => item.ident.to_string(),
+        syn::Item::Static(item) => item.ident.to_string(),
+        syn::Item::Struct(item) => item.ident.to_string(),
+        syn::Item::Trait(item) => item.ident.to_string(),
+        syn::Item::TraitAlias(item) => item.ident.to_string(),
+        syn::Item::Type(item) => item.ident.to_string(),
+        syn::Item::Union(item) => item.ident.to_string(),
+        syn::Item::Use(_) => "use declaration".to_owned(),
+        syn::Item::Verbatim(_) | _ => "<opaque item>".to_owned(),
+    }
 }
 
 fn item_may_declare_name(item: &syn::Item, name: &str) -> bool {

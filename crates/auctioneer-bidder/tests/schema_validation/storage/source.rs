@@ -1635,6 +1635,66 @@ mod tests {
         }
     }
 
+    fn single_expression_mut(op: &mut Op) -> Result<&mut Op, Refusal> {
+        if !matches!(&op.kind, Kind::Scope { .. }) {
+            return Ok(op);
+        }
+        let Kind::Scope {
+            label,
+            steps,
+            locals,
+        } = &mut op.kind
+        else {
+            return Err(Refusal::NotDerived);
+        };
+        if label.is_some() || !locals.is_empty() {
+            return Err(Refusal::NotDerived);
+        }
+        let [expression] = steps.as_mut_slice() else {
+            return Err(Refusal::NotDerived);
+        };
+        single_expression_mut(expression)
+    }
+
+    fn mutate_option_map_transfer(recipe: &mut Recipe, mutation: &str) {
+        let factory = recipe
+            .functions
+            .values_mut()
+            .find(|function| function.identity == "__fakemarker_impl::new_search_cache")
+            .expect("fixture cache factory");
+        let mapped = single_expression_mut(&mut factory.body).expect("single map expression");
+        let Kind::Callback {
+            callee,
+            parameters,
+            body,
+            ..
+        } = &mut mapped.kind
+        else {
+            panic!("factory maps the optional inner cache");
+        };
+        match mutation {
+            "borrowed-parameter" => {
+                parameters.first_mut().expect("one map parameter").borrowed = true;
+            }
+            "different-callee" => *callee = "Option::and_then".to_owned(),
+            "different-field" | "different-destination" => {
+                let transfer = single_expression_mut(body).expect("single wrapper expression");
+                let Kind::Construct { fields, .. } = &mut transfer.kind else {
+                    panic!("map body constructs the wrapper");
+                };
+                let [(field, value)] = fields.as_mut_slice() else {
+                    panic!("wrapper has one inner field");
+                };
+                if mutation == "different-field" {
+                    *field = "__other".to_owned();
+                } else {
+                    value.value.place.push_str("_other");
+                }
+            }
+            _ => panic!("undeclared Option::map transfer mutation"),
+        }
+    }
+
     fn fields_mut(recipe: &mut Recipe) -> &mut Vec<(String, Op)> {
         let factory = recipe
             .functions
@@ -1784,6 +1844,38 @@ mod tests {
                 .map(|_lifecycle| ()),
             Err(Refusal::Constructor)
         );
+    }
+
+    #[test]
+    fn option_map_transfer_refuses_each_unowned_shape() {
+        let operations = fixture(true);
+        let original = operations.recipe();
+        let schedule = derive_owner(original, &roots()).expect("fixture source schedule");
+        assert_eq!(
+            schedule.generated_field_lifecycle(original).map(|_| ()),
+            Ok(())
+        );
+
+        let mut checked = 0_usize;
+        for mutation in [
+            "borrowed-parameter",
+            "different-callee",
+            "different-field",
+            "different-destination",
+        ] {
+            let mut changed = original.clone();
+            mutate_option_map_transfer(&mut changed, mutation);
+            assert_ne!(changed, *original, "{mutation} changes its fixture");
+            assert_eq!(
+                schedule
+                    .generated_field_lifecycle(&changed)
+                    .map(|_lifecycle| ()),
+                Err(Refusal::Constructor),
+                "{mutation}"
+            );
+            checked = checked.checked_add(1).expect("bounded mutation count");
+        }
+        assert_eq!(checked, 4, "all unowned transfer shapes are exercised");
     }
 
     fn assert_generated_field_lifecycle(recipe: &Recipe, anchors: &[Site], readiness: &[Site]) {
