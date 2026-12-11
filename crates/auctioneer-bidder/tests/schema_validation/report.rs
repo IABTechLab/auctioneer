@@ -453,6 +453,98 @@ fn recheck(
     Ok(())
 }
 
+fn storage_program_peak(
+    view: ValidationView<'_>,
+    identity: &str,
+    layout: crate::schema_heap_layout::HeapLayout,
+) -> Result<usize, Refusal> {
+    use crate::schema_hybrid_prefix::for_meta_pattern;
+    use crate::schema_meta_heap::MetaCacheHeap;
+
+    let mut programs = view
+        .programs()
+        .filter(|(candidate, _, _)| *candidate == identity);
+    let (_, pattern, nfas) = programs.next().ok_or(Refusal::StorageLifecycle)?;
+    if programs.next().is_some() {
+        return Err(Refusal::StorageLifecycle);
+    }
+    MetaCacheHeap::from_nfas(nfas, 0x0001_0000, layout, || for_meta_pattern(pattern))
+        .map(|heap| heap.peak)
+        .map_err(|_| Refusal::StorageLifecycle)
+}
+
+fn derive_generated_storage_components(
+    schedule: &storage::OwnerSchedule,
+    recipe: &operations::model::Recipe,
+    view: ValidationView<'_>,
+) -> Result<GeneratedStorageComponents, Refusal> {
+    use crate::schema_heap_layout::HeapLayout;
+    use regex_automata::meta::Cache;
+    use std::mem::size_of;
+
+    let layout = HeapLayout::new(size_of::<usize>(), 16).map_err(|_| Refusal::StorageLifecycle)?;
+    let mut seen_programs = BTreeSet::new();
+    let mut program_peaks = Vec::new();
+    for (_, program, _, _) in schedule.initializers() {
+        if seen_programs.insert(program) {
+            program_peaks.push((
+                program.to_owned(),
+                storage_program_peak(view, program, layout)?,
+            ));
+        }
+    }
+    let wrapper_inline = schedule
+        .initializers()
+        .count()
+        .checked_mul(size_of::<Cache>())
+        .ok_or(Refusal::StorageLifecycle)?;
+    let hostname_peak = if schedule
+        .callbacks()
+        .any(|(_, helper, _)| helper == operations::Primitive::HostnameFormat)
+    {
+        Some(
+            storage_program_peak(view, view.runtime_hostname().0, layout)?
+                .checked_add(size_of::<Cache>())
+                .ok_or(Refusal::StorageLifecycle)?,
+        )
+    } else {
+        None
+    };
+    let phases = schedule
+        .cache_component_phases(recipe, &program_peaks, wrapper_inline, hostname_peak)
+        .map_err(|_| Refusal::StorageLifecycle)?;
+    let mut initializers = Vec::new();
+    for phase in phases.initializers() {
+        let (initializer, cleanup, bytes) = phase.parts();
+        let mut matching = schedule
+            .initializers()
+            .filter(|entry| entry.2 == initializer);
+        let (field, program, _, _) = matching.next().ok_or(Refusal::StorageLifecycle)?;
+        if matching.next().is_some() {
+            return Err(Refusal::StorageLifecycle);
+        }
+        let cleanup = CleanupData::from_source(cleanup);
+        initializers.push(GeneratedStorageInitializer {
+            field: field.to_owned(),
+            program: program.to_owned(),
+            initializer: initializer.clone(),
+            none_at: cleanup.none_at,
+            unwind_region: cleanup.unwind_region,
+            bytes,
+        });
+    }
+    let bundle = phases.into_bundle();
+    Ok(GeneratedStorageComponents {
+        bundle: [
+            bundle.pattern_bytes,
+            bundle.inline_bytes,
+            bundle.format_bytes,
+            bundle.peak,
+        ],
+        initializers,
+    })
+}
+
 fn derive_current_derivations(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
@@ -475,11 +567,12 @@ fn derive_current_derivations(
         let lifecycle = schedule
             .generated_field_lifecycle(body.recipe())
             .map_err(|_error| Refusal::StorageLifecycle)?;
+        let components = derive_generated_storage_components(&schedule, body.recipe(), view)?;
         generated_storage.push(GeneratedStorageSchedule {
             owner: owner.clone(),
             marker: marker.clone(),
             lifecycle: GeneratedFieldLifecycleData::from_source(&lifecycle),
-            components: None,
+            components: Some(components),
             stack: stack::generated_stack_data(body.recipe(), &schedule),
             dispatch: stack::generated_dispatch_stack_data(
                 body.recipe(),
