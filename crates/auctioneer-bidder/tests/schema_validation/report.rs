@@ -236,6 +236,7 @@ impl DerivationResults {
 // Owned diagnostic DATA, consumed only after the existing closing checks.
 struct ReportInspection {
     document: Value,
+    derivations: DerivationResults,
     own_types: type_support::Inspection,
     build: operations::premises::CurrentBuildData,
     numeric: operations::premises::CurrentPremiseObservation,
@@ -828,17 +829,17 @@ fn inspect_current_report(
                 children: view.assignments().to_vec(),
                 contexts: required_contexts(),
             };
-            let document = describe_validation(
+            let current = describe_validation(
                 seed,
                 view,
                 &bodies,
                 Some(&source.validation_forwarding),
                 census,
                 &coverage,
-            )?
-            .document;
+            )?;
             Ok(ReportInspection {
-                document,
+                document: current.document,
+                derivations: current.derivations,
                 own_types: source.own_types,
                 build: source.build,
                 numeric: source.numeric,
@@ -2481,6 +2482,10 @@ mod tests {
                 assert_retained_build_data(&inspection, seed, view);
                 assert_report_call_inventory(&inspection, view);
                 assert_program_search_bounds(&inspection);
+                assert_generated_storage_sources(&inspection.derivations, view);
+                assert_generated_storage_components(&inspection.derivations, view);
+                assert_generated_stack_sources(&inspection.derivations, bodies);
+                assert_generated_dispatch_sources(&inspection.derivations, view);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [
@@ -2906,19 +2911,19 @@ mod tests {
                 let report =
                     describe_validation(seed, view, bodies, forwarding, census, coverage).unwrap();
                 assert_eq!(report.document, current);
-                assert_generated_storage_sources(&report, view);
-                assert_generated_storage_components(&report, view);
-                assert_generated_stack_sources(&report, bodies);
-                assert_generated_dispatch_sources(&report, view);
+                assert_generated_storage_sources(&report.derivations, view);
+                assert_generated_storage_components(&report.derivations, view);
+                assert_generated_stack_sources(&report.derivations, bodies);
+                assert_generated_dispatch_sources(&report.derivations, view);
                 assert_source_derivation_output(&report);
             },
         );
     }
 
-    fn assert_generated_storage_sources(report: &CurrentReport, view: ValidationView<'_>) {
+    fn assert_generated_storage_sources(report: &DerivationResults, view: ValidationView<'_>) {
         let expected = view.graph()["declarations"].as_array().unwrap();
         assert!(!expected.is_empty());
-        let schedules = &report.derivations.generated_storage;
+        let schedules = &report.generated_storage;
         assert_eq!(schedules.len(), expected.len());
         let actual_owners = schedules
             .iter()
@@ -2994,7 +2999,7 @@ mod tests {
         }
     }
 
-    fn assert_generated_storage_components(report: &CurrentReport, view: ValidationView<'_>) {
+    fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
         use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
 
         let heap_rows = inspect_program_heaps(view).0;
@@ -3011,10 +3016,10 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         assert_eq!(
             expected_bundles.len(),
-            report.derivations.generated_storage.len()
+            report.generated_storage.len()
         );
 
-        for row in &report.derivations.generated_storage {
+        for row in &report.generated_storage {
             let components = row
                 .components
                 .as_ref()
@@ -3081,7 +3086,7 @@ mod tests {
         }
     }
 
-    fn assert_generated_stack_sources(report: &CurrentReport, bodies: &Bodies<'_>) {
+    fn assert_generated_stack_sources(report: &DerivationResults, bodies: &Bodies<'_>) {
         let expected = bodies
             .analyses()
             .iter()
@@ -3093,7 +3098,7 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         let mut outcomes = Vec::new();
-        for row in &report.derivations.generated_storage {
+        for row in &report.generated_storage {
             let recipe = expected[&(row.owner.as_str(), row.marker.as_str())];
             outcomes.push((
                 row.owner.as_str(),
@@ -3117,7 +3122,7 @@ mod tests {
         );
     }
 
-    fn assert_generated_dispatch_sources(report: &CurrentReport, view: ValidationView<'_>) {
+    fn assert_generated_dispatch_sources(report: &DerivationResults, view: ValidationView<'_>) {
         let expected_forwarding = expected_validation_forwarding();
         let expected = view.graph()["declarations"]
             .as_array()
@@ -3134,7 +3139,6 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         let outcomes = report
-            .derivations
             .generated_storage
             .iter()
             .map(|row| {
