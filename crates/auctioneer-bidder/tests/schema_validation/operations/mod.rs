@@ -309,9 +309,82 @@ pub(in crate::schema_validation) struct HostnameCacheLifecycle {
 }
 
 pub(in crate::schema_validation) fn current_hostname_cache_lifecycle(
-    _bytes: &[u8],
+    bytes: &[u8],
 ) -> Result<HostnameCacheLifecycle, Refusal> {
-    Err(Refusal::PrimitiveSemanticsChanged)
+    let file = source_syntax::parse_file(bytes).map_err(|()| Refusal::UnsupportedSource)?;
+    let mut modules = file.items.iter().filter_map(|item| {
+        if let syn::Item::Mod(module) = item
+            && module.ident == "formats"
+        {
+            Some(module)
+        } else {
+            None
+        }
+    });
+    let module = modules.next().ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    if modules.next().is_some() {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    let (_, items) = module
+        .content
+        .as_ref()
+        .ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    let mut functions = items.iter().filter_map(|item| {
+        if let syn::Item::Fn(function) = item
+            && function.sig.ident == "hostname"
+        {
+            Some(function)
+        } else {
+            None
+        }
+    });
+    let function = functions.next().ok_or(Refusal::PrimitiveSemanticsChanged)?;
+    if functions.next().is_some() {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    let expected: syn::ItemFn = syn::parse_quote! {
+        pub(super) fn hostname(value: &str) -> bool {
+            value.len() < 256
+                && HOSTNAME_PATTERN.as_ref().is_some_and(|pattern| {
+                    let mut cache = pattern.create_cache();
+                    pattern
+                        .search_half_with(&mut cache, &Input::new(value).earliest(true))
+                        .is_some()
+                })
+        }
+    };
+    if source_syntax::tokens(function) != source_syntax::tokens(&expected) {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    let calls = source_syntax::original_calls("formats::hostname", &function.block);
+    let constructors = calls
+        .iter()
+        .filter(|call| call.callee == "create_cache")
+        .collect::<Vec<_>>();
+    let [constructor] = constructors.as_slice() else {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    };
+    let searches = calls
+        .iter()
+        .filter(|call| call.callee == "search_half_with")
+        .collect::<Vec<_>>();
+    let [search] = searches.as_slice() else {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    };
+    let cache_argument: syn::Expr = syn::parse_quote!(&mut cache);
+    let cache_argument = source_syntax::tokens(&cache_argument);
+    if constructor.receiver.as_deref() != Some("pattern")
+        || !constructor.arguments.is_empty()
+        || search.receiver.as_deref() != Some("pattern")
+        || search.arguments.first().map(String::as_str) != Some(cache_argument.as_str())
+        || constructor.ordinal >= search.ordinal
+    {
+        return Err(Refusal::PrimitiveSemanticsChanged);
+    }
+    Ok(HostnameCacheLifecycle {
+        constructor: (*constructor).clone(),
+        search: (*search).clone(),
+    })
 }
 
 pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, Refusal> {

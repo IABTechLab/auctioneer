@@ -137,6 +137,16 @@ fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option
 struct GeneratedStorageComponents {
     bundle: [usize; 4],
     initializers: Vec<GeneratedStorageInitializer>,
+    hostname_callbacks: Vec<GeneratedHostnameCallback>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct GeneratedHostnameCallback {
+    site: Site,
+    wrapper: String,
+    constructor: operations::source_syntax::OriginalCall,
+    search: operations::source_syntax::OriginalCall,
+    bytes: usize,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -566,6 +576,7 @@ fn derive_generated_storage_components(
     owner: &str,
     marker: &str,
     view: ValidationView<'_>,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
 ) -> Result<GeneratedStorageComponents, Refusal> {
     use regex_automata::meta::Cache;
     use std::mem::size_of;
@@ -588,10 +599,11 @@ fn derive_generated_storage_components(
         .count()
         .checked_mul(size_of::<Cache>())
         .ok_or(Refusal::StorageLifecycle)?;
-    let hostname_peak = if schedule
+    let hostname_callbacks = schedule
         .callbacks()
-        .any(|(_, helper, _)| helper == operations::Primitive::HostnameFormat)
-    {
+        .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+        .collect::<Vec<_>>();
+    let hostname_peak = if !hostname_callbacks.is_empty() {
         Some(
             storage_program_peak(view, view.runtime_hostname().0, layout)?
                 .checked_add(size_of::<Cache>())
@@ -623,6 +635,18 @@ fn derive_generated_storage_components(
             bytes,
         });
     }
+    let callbacks = hostname_callbacks
+        .into_iter()
+        .map(|(site, _helper, wrapper)| {
+            Ok(GeneratedHostnameCallback {
+                site: site.clone(),
+                wrapper: wrapper.to_owned(),
+                constructor: hostname_lifecycle.constructor.clone(),
+                search: hostname_lifecycle.search.clone(),
+                bytes: hostname_peak.ok_or(Refusal::StorageLifecycle)?,
+            })
+        })
+        .collect::<Result<Vec<_>, Refusal>>()?;
     let bundle = phases.into_bundle();
     Ok(GeneratedStorageComponents {
         bundle: [
@@ -632,6 +656,7 @@ fn derive_generated_storage_components(
             bundle.peak,
         ],
         initializers,
+        hostname_callbacks: callbacks,
     })
 }
 
@@ -675,6 +700,7 @@ fn derive_current_derivations(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
     forwarding: Option<&operations::source_syntax::OriginalCall>,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
 ) -> Result<DerivationResults, Refusal> {
     let classified = bodies
         .analyses()
@@ -693,14 +719,28 @@ fn derive_current_derivations(
         let lifecycle = schedule
             .generated_field_lifecycle(body.recipe())
             .map_err(|_error| Refusal::StorageLifecycle)?;
-        let components =
-            derive_generated_storage_components(&schedule, body.recipe(), owner, marker, view)?;
+        let stack = stack::generated_stack_data(body.recipe(), &schedule);
+        if schedule
+            .callbacks()
+            .any(|(_, helper, _)| helper == operations::Primitive::HostnameFormat)
+            && stack.is_err()
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+        let components = derive_generated_storage_components(
+            &schedule,
+            body.recipe(),
+            owner,
+            marker,
+            view,
+            hostname_lifecycle,
+        )?;
         generated_storage.push(GeneratedStorageSchedule {
             owner: owner.clone(),
             marker: marker.clone(),
             lifecycle: GeneratedFieldLifecycleData::from_source(&lifecycle),
             components: Some(components),
-            stack: stack::generated_stack_data(body.recipe(), &schedule),
+            stack,
             dispatch: stack::generated_dispatch_stack_data(
                 body.recipe(),
                 &schedule,
@@ -730,6 +770,7 @@ fn describe_validation(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
     forwarding: Option<&operations::source_syntax::OriginalCall>,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
     census: &PublicNameCensus,
     coverage: &CoverageData,
 ) -> Result<CurrentReport, Refusal> {
@@ -744,7 +785,12 @@ fn describe_validation(
         public_names::check_public_dispositions(seed, view, census)
             .map_err(|_error| Refusal::Binding)?;
         let validation_forwarding = forwarding.ok_or(Refusal::FormatProfile)?;
-        let derivations = derive_current_derivations(view, bodies, Some(validation_forwarding))?;
+        let derivations = derive_current_derivations(
+            view,
+            bodies,
+            Some(validation_forwarding),
+            hostname_lifecycle,
+        )?;
         let document = render_current_document(
             view.binding(),
             &coverage_document(view, census),
@@ -780,6 +826,7 @@ pub(crate) fn current_report(
 
 struct CurrentSourceInspection {
     primitive: operations::PrimitiveSource,
+    hostname_cache_lifecycle: operations::HostnameCacheLifecycle,
     validation_forwarding: operations::source_syntax::OriginalCall,
     own_types: type_support::Inspection,
     calls: work::SourceCallCensus,
@@ -805,6 +852,8 @@ fn inspect_current_sources(
         .ok_or(Refusal::FormatProfile)?;
     let primitive =
         operations::current_uuid_primitive(bytes).map_err(|_error| Refusal::FormatProfile)?;
+    let hostname_cache_lifecycle = operations::current_hostname_cache_lifecycle(bytes)
+        .map_err(|_error| Refusal::FormatProfile)?;
     let inspection = operations::premises::programs::inspect_current_programs(inputs, seed, view)
         .map_err(|_error| Refusal::ProgramProfile)?;
     let programs = inspection
@@ -856,6 +905,7 @@ fn inspect_current_sources(
     .map_err(Refusal::DependencyProfile)?;
     Ok(CurrentSourceInspection {
         primitive,
+        hostname_cache_lifecycle,
         validation_forwarding,
         own_types: type_support::inspect(inputs, seed),
         calls: inspection.calls,
@@ -913,6 +963,7 @@ fn inspect_current_report(
                 view,
                 &bodies,
                 Some(&source.validation_forwarding),
+                &source.hostname_cache_lifecycle,
                 census,
                 &coverage,
             )?;
@@ -1453,6 +1504,7 @@ mod tests {
             ValidationView<'_>,
             &Bodies<'_>,
             Option<&operations::source_syntax::OriginalCall>,
+            &operations::HostnameCacheLifecycle,
             &PublicNameCensus,
             &CoverageData,
             &ResolvedRegexDependencies,
@@ -1475,16 +1527,20 @@ mod tests {
                 view.graph()["declarations"].as_array().unwrap().len()
             );
             assert!(bodies.analyses().iter().all(|(_, _, body)| body.is_ok()));
-            let forwarding = handoff::with_current_sources(seed, view, |inputs| {
-                let (_, bytes, _) = inputs
-                    .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
-                    .ok_or(())?;
-                operations::inspect_current_formats(bytes)
-                    .map_err(|_error| ())?
-                    .validation_forwarding
-                    .map_err(|_error| ())
-            })
-            .ok();
+            let (forwarding, hostname_lifecycle) =
+                handoff::with_current_sources(seed, view, |inputs| {
+                    let (_, bytes, _) = inputs
+                        .source_record("crates/auctioneer-bidder/src/schema/staging.rs")
+                        .ok_or(())?;
+                    let forwarding = operations::inspect_current_formats(bytes)
+                        .map_err(|_error| ())?
+                        .validation_forwarding
+                        .map_err(|_error| ())?;
+                    let hostname_lifecycle =
+                        operations::current_hostname_cache_lifecycle(bytes).map_err(|_error| ())?;
+                    Ok((forwarding, hostname_lifecycle))
+                })
+                .expect("current staging source owns its validation and cache lifecycle");
             let lane = if cfg!(feature = "insecure-bidders") {
                 Lane::Development
             } else {
@@ -1506,7 +1562,8 @@ mod tests {
                 seed,
                 view,
                 &bodies,
-                forwarding.as_ref(),
+                Some(&forwarding),
+                &hostname_lifecycle,
                 &census,
                 &coverage,
                 dependencies,
@@ -1522,16 +1579,41 @@ mod tests {
         view: ValidationView<'_>,
         bodies: &Bodies<'_>,
         forwarding: Option<&operations::source_syntax::OriginalCall>,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
         census: &PublicNameCensus,
         coverage: &CoverageData,
     ) {
         assert_eq!(
-            describe_validation(seed, view, bodies, forwarding, census, coverage)
-                .map(|report| report.document),
+            describe_validation(
+                seed,
+                view,
+                bodies,
+                forwarding,
+                hostname_lifecycle,
+                census,
+                coverage
+            )
+            .map(|report| report.document),
             Ok(expected_document(view, census))
         );
-        assert_children_refuse(seed, view, bodies, forwarding, census, coverage);
-        assert_contexts_refuse(seed, view, bodies, forwarding, census, coverage);
+        assert_children_refuse(
+            seed,
+            view,
+            bodies,
+            forwarding,
+            hostname_lifecycle,
+            census,
+            coverage,
+        );
+        assert_contexts_refuse(
+            seed,
+            view,
+            bodies,
+            forwarding,
+            hostname_lifecycle,
+            census,
+            coverage,
+        );
     }
 
     fn expected_coverage(view: ValidationView<'_>, census: &PublicNameCensus) -> Value {
@@ -1600,6 +1682,7 @@ mod tests {
         view: ValidationView<'_>,
         bodies: &Bodies<'_>,
         forwarding: Option<&operations::source_syntax::OriginalCall>,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
         census: &PublicNameCensus,
         coverage: &CoverageData,
     ) {
@@ -1615,7 +1698,15 @@ mod tests {
         for changed in [&missing, &duplicate, &misowned, &wrong_role] {
             assert_ne!(changed.children, coverage.children);
             assert_eq!(
-                describe_validation(seed, view, bodies, forwarding, census, changed),
+                describe_validation(
+                    seed,
+                    view,
+                    bodies,
+                    forwarding,
+                    hostname_lifecycle,
+                    census,
+                    changed,
+                ),
                 Err(Refusal::ChildCoverage)
             );
         }
@@ -1623,7 +1714,15 @@ mod tests {
         stale.binding["identity"] = json!("fake_stale_report_binding");
         assert_ne!(stale.binding, *view.binding());
         assert_eq!(
-            describe_validation(seed, view, bodies, forwarding, census, &stale),
+            describe_validation(
+                seed,
+                view,
+                bodies,
+                forwarding,
+                hostname_lifecycle,
+                census,
+                &stale,
+            ),
             Err(Refusal::Binding)
         );
     }
@@ -1633,6 +1732,7 @@ mod tests {
         view: ValidationView<'_>,
         bodies: &Bodies<'_>,
         forwarding: Option<&operations::source_syntax::OriginalCall>,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
         census: &PublicNameCensus,
         coverage: &CoverageData,
     ) {
@@ -1649,7 +1749,15 @@ mod tests {
             for changed in [&missing, &duplicate, &misowned] {
                 assert_ne!(changed.contexts, coverage.contexts);
                 assert_eq!(
-                    describe_validation(seed, view, bodies, forwarding, census, changed),
+                    describe_validation(
+                        seed,
+                        view,
+                        bodies,
+                        forwarding,
+                        hostname_lifecycle,
+                        census,
+                        changed,
+                    ),
                     Err(Refusal::ContextCoverage)
                 );
             }
@@ -1660,7 +1768,15 @@ mod tests {
                 repeated.contexts[index].duties.push(*duty);
                 for changed in [&absent, &repeated] {
                     assert_eq!(
-                        describe_validation(seed, view, bodies, forwarding, census, changed),
+                        describe_validation(
+                            seed,
+                            view,
+                            bodies,
+                            forwarding,
+                            hostname_lifecycle,
+                            census,
+                            changed,
+                        ),
                         Err(Refusal::ContextDuties(original.role))
                     );
                 }
@@ -2562,10 +2678,18 @@ mod tests {
             observation_controls,
             own_types,
         ) = with_case(
-            |seed, view, bodies, forwarding, census, coverage, dependencies| {
+            |seed, view, bodies, forwarding, hostname_lifecycle, census, coverage, dependencies| {
                 let mut numeric_controls =
                     assert_current_program_correspondence(seed, view, dependencies);
-                assert_current_report_rejections(seed, view, bodies, forwarding, census, coverage);
+                assert_current_report_rejections(
+                    seed,
+                    view,
+                    bodies,
+                    forwarding,
+                    hostname_lifecycle,
+                    census,
+                    coverage,
+                );
                 let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
                 numeric_controls
                     .scalar_sites
@@ -2993,15 +3117,30 @@ mod tests {
     #[test]
     fn canonical_report_rejects_retired_and_hybrid_fields() {
         with_case(
-            |seed, view, bodies, forwarding, census, coverage, _dependencies| {
+            |seed,
+             view,
+             bodies,
+             forwarding,
+             hostname_lifecycle,
+             census,
+             coverage,
+             _dependencies| {
                 let current = expected_document(view, census);
                 assert_fieldset(&current);
                 assert_eq!(check_current_report(&current), Ok(()));
                 assert_report_mutants(&current);
                 assert_program_mutants(&current);
                 assert_derivation_formats(&current);
-                let report =
-                    describe_validation(seed, view, bodies, forwarding, census, coverage).unwrap();
+                let report = describe_validation(
+                    seed,
+                    view,
+                    bodies,
+                    forwarding,
+                    hostname_lifecycle,
+                    census,
+                    coverage,
+                )
+                .unwrap();
                 assert_eq!(report.document, current);
                 assert_generated_storage_sources(&report.derivations, view);
                 assert_generated_storage_components(&report.derivations, view);
@@ -3313,6 +3452,57 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         assert_generated_storage_phases(report, view, &expected_bundles, &heaps_by_identity);
+        assert_hostname_callback_storage(report);
+    }
+
+    fn assert_hostname_callback_storage(report: &DerivationResults) {
+        for row in &report.generated_storage {
+            let components = row
+                .components
+                .as_ref()
+                .expect("hostname callbacks share the generated storage owner");
+            let expected = row
+                .schedule
+                .callbacks()
+                .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+                .collect::<Vec<_>>();
+            assert_eq!(components.hostname_callbacks.len(), expected.len());
+            if expected.is_empty() {
+                assert_eq!(components.bundle[2], 0);
+                continue;
+            }
+            assert!(
+                row.stack.is_ok(),
+                "callback overlap needs an acyclic call graph"
+            );
+            let mut callback_bytes = BTreeSet::new();
+            for (actual, (site, helper, wrapper)) in
+                components.hostname_callbacks.iter().zip(expected)
+            {
+                assert_eq!(*helper, operations::Primitive::HostnameFormat);
+                assert_eq!(&actual.site, site);
+                assert_eq!(&actual.wrapper, wrapper);
+                assert_eq!(actual.constructor.function, "formats::hostname");
+                assert_eq!(actual.constructor.callee, "create_cache");
+                assert_eq!(actual.constructor.receiver.as_deref(), Some("pattern"));
+                assert!(actual.constructor.arguments.is_empty());
+                assert_eq!(actual.search.function, "formats::hostname");
+                assert_eq!(actual.search.callee, "search_half_with");
+                assert_eq!(actual.search.receiver.as_deref(), Some("pattern"));
+                assert!(
+                    actual
+                        .search
+                        .arguments
+                        .first()
+                        .is_some_and(|arg| arg.contains("cache"))
+                );
+                assert!(actual.constructor.ordinal < actual.search.ordinal);
+                assert!(actual.bytes > 0);
+                callback_bytes.insert(actual.bytes);
+            }
+            assert_eq!(callback_bytes.len(), 1);
+            assert_eq!(callback_bytes.first().copied(), Some(components.bundle[2]));
+        }
     }
 
     fn assert_generated_stack_sources(report: &DerivationResults, bodies: &Bodies<'_>) {
@@ -4240,8 +4430,23 @@ mod tests {
     #[test]
     fn unqualified_source_never_grants_serving_permission() {
         with_case(
-            |seed, view, bodies, forwarding, census, coverage, _dependencies| {
-                let result = describe_validation(seed, view, bodies, forwarding, census, coverage);
+            |seed,
+             view,
+             bodies,
+             forwarding,
+             hostname_lifecycle,
+             census,
+             coverage,
+             _dependencies| {
+                let result = describe_validation(
+                    seed,
+                    view,
+                    bodies,
+                    forwarding,
+                    hostname_lifecycle,
+                    census,
+                    coverage,
+                );
                 assert_eq!(
                     result.as_ref().map(|report| &report.document),
                     Ok(&expected_document(view, census))
