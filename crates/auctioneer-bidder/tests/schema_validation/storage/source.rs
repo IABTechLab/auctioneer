@@ -571,7 +571,7 @@ fn factory_link<'a>(
     }
     let mapped = single_expression(&factory.body)?;
     let Kind::Callback {
-        protocol: Primitive::ValueAccess,
+        protocol,
         callee,
         receiver,
         parameters,
@@ -600,7 +600,8 @@ fn factory_link<'a>(
         .identity
         .rsplit_once("::")
         .ok_or(Refusal::Constructor)?;
-    if callee != "Option::map"
+    if *protocol != Primitive::ValueAccess
+        || callee != "Option::map"
         || *receiver != evaluation.value
         || parameter.borrowed
         || !arguments.is_empty()

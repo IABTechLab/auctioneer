@@ -6,7 +6,7 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::operations::model::{Binding, Origin, Site, Ty};
+use super::operations::model::{Binding, Site};
 use super::{handoff, operations, public_names, stack, storage, type_support, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
@@ -1261,6 +1261,7 @@ mod tests {
         Lane,
         public_names::{self, Disposition, PublicNameCensus},
     };
+    use crate::schema_validation::operations::model::{Origin, Ty};
     use crate::schema_validation::operations::premises::programs::CurrentPrograms;
     use crate::schema_validation::operations::premises::tests::{
         CurrentPremiseControl, collect_current_observation_controls,
