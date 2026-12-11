@@ -1483,7 +1483,9 @@ mod tests {
         let (_, items) = module.content.as_mut().unwrap();
         let syn::Item::Fn(function) = items
             .iter_mut()
-            .find(|item| matches!(item, syn::Item::Fn(function) if function.sig.ident == "hostname"))
+            .find(
+                |item| matches!(item, syn::Item::Fn(function) if function.sig.ident == "hostname"),
+            )
             .unwrap()
         else {
             panic!("hostname fixture function");
@@ -1496,10 +1498,7 @@ mod tests {
                         && HOSTNAME_PATTERN.as_ref().is_some_and(|pattern| {
                             let mut cache = pattern.create_cache();
                             let found = pattern
-                                .search_half_with(
-                                    &mut cache,
-                                    &Input::new(value).earliest(true),
-                                );
+                                .search_half_with(&mut cache, &Input::new(value).earliest(true));
                             std::mem::forget(cache);
                             found.is_some()
                         })
