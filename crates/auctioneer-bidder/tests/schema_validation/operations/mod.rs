@@ -302,6 +302,18 @@ pub(in crate::schema_validation) fn current_uuid_primitive(
     inspect_current_formats(bytes)?.uuid
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct HostnameCacheLifecycle {
+    pub(in crate::schema_validation) constructor: source_syntax::OriginalCall,
+    pub(in crate::schema_validation) search: source_syntax::OriginalCall,
+}
+
+pub(in crate::schema_validation) fn current_hostname_cache_lifecycle(
+    _bytes: &[u8],
+) -> Result<HostnameCacheLifecycle, Refusal> {
+    Err(Refusal::PrimitiveSemanticsChanged)
+}
+
 pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, Refusal> {
     let file = source_syntax::parse_file(bytes).map_err(|()| Refusal::UnsupportedSource)?;
     let mut modules = file.items.iter().filter_map(|item| {
@@ -1443,6 +1455,101 @@ mod tests {
         }
         assert_eq!(checked, 7);
         assert_format_call_scopes(&published);
+    }
+
+    fn hostname_lifecycle_fixture() -> syn::File {
+        syn::parse_quote! {
+            mod formats {
+                pub(super) fn hostname(value: &str) -> bool {
+                    value.len() < 256
+                        && HOSTNAME_PATTERN.as_ref().is_some_and(|pattern| {
+                            let mut cache = pattern.create_cache();
+                            pattern
+                                .search_half_with(
+                                    &mut cache,
+                                    &Input::new(value).earliest(true),
+                                )
+                                .is_some()
+                        })
+                }
+            }
+        }
+    }
+
+    fn change_hostname_lifecycle(source: &mut syn::File, mutation: &str) {
+        let syn::Item::Mod(module) = source.items.first_mut().unwrap() else {
+            panic!("hostname fixture module");
+        };
+        let (_, items) = module.content.as_mut().unwrap();
+        let syn::Item::Fn(function) = items
+            .iter_mut()
+            .find(|item| matches!(item, syn::Item::Fn(function) if function.sig.ident == "hostname"))
+            .unwrap()
+        else {
+            panic!("hostname fixture function");
+        };
+        match mutation {
+            "omitted-cache" => function.block = syn::parse_quote!({ true }),
+            "unreleased-cache" => {
+                function.block = syn::parse_quote!({
+                    value.len() < 256
+                        && HOSTNAME_PATTERN.as_ref().is_some_and(|pattern| {
+                            let mut cache = pattern.create_cache();
+                            let found = pattern
+                                .search_half_with(
+                                    &mut cache,
+                                    &Input::new(value).earliest(true),
+                                );
+                            std::mem::forget(cache);
+                            found.is_some()
+                        })
+                });
+            }
+            "different-cache" => {
+                function.block = syn::parse_quote!({
+                    value.len() < 256
+                        && HOSTNAME_PATTERN.as_ref().is_some_and(|pattern| {
+                            let mut cache = pattern.create_cache();
+                            let mut other_cache = pattern.create_cache();
+                            pattern
+                                .search_half_with(
+                                    &mut other_cache,
+                                    &Input::new(value).earliest(true),
+                                )
+                                .is_some()
+                        })
+                });
+            }
+            _ => panic!("undeclared hostname lifecycle mutation"),
+        }
+    }
+
+    #[test]
+    fn hostname_callback_requires_a_fresh_local_cache_lifecycle() {
+        let source = hostname_lifecycle_fixture();
+        let bytes = source.to_token_stream().to_string();
+        let profile = super::current_hostname_cache_lifecycle(bytes.as_bytes())
+            .expect("fresh hostname cache lifecycle is recognized");
+        assert_eq!(profile.constructor.function, "formats::hostname");
+        assert_eq!(profile.constructor.callee, "create_cache");
+        assert_eq!(profile.constructor.receiver.as_deref(), Some("pattern"));
+        assert_eq!(profile.search.function, "formats::hostname");
+        assert_eq!(profile.search.callee, "search_half_with");
+        assert_eq!(profile.search.receiver.as_deref(), Some("pattern"));
+        assert!(profile.constructor.ordinal < profile.search.ordinal);
+        assert!(profile.search.arguments[0].contains("cache"));
+
+        for mutation in ["omitted-cache", "unreleased-cache", "different-cache"] {
+            let mut changed = source.clone();
+            change_hostname_lifecycle(&mut changed, mutation);
+            let changed_bytes = changed.to_token_stream().to_string();
+            assert_ne!(changed_bytes, bytes, "{mutation}");
+            assert_eq!(
+                super::current_hostname_cache_lifecycle(changed_bytes.as_bytes()),
+                Err(super::Refusal::PrimitiveSemanticsChanged),
+                "{mutation}"
+            );
+        }
     }
 
     fn assert_format_call_scopes(uuid: &syn::ItemFn) {
