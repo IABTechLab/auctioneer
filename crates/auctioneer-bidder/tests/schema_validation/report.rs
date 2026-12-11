@@ -129,6 +129,17 @@ struct SingleDispatchStorage {
     peak_bytes: usize,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+struct StorageReleaseJoin {
+    owner: String,
+    marker: String,
+    field_count: usize,
+    partial_none_drop_counts: Vec<usize>,
+    partial_unwind_drop_counts: Vec<usize>,
+    wrapper_drop_count: usize,
+    dispatch_release_counts: [usize; 4],
+}
+
 fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option<usize> {
     owner_peaks.values().copied().max()
 }
@@ -262,6 +273,7 @@ struct DerivationResults {
     shape_correspondence: DerivationResult,
     attempted_work: DerivationResult,
     generated_storage: Vec<GeneratedStorageSchedule>,
+    storage_release_joins: Result<Vec<StorageReleaseJoin>, Refusal>,
     single_dispatch_storage: Result<SingleDispatchStorage, Refusal>,
 }
 
@@ -761,6 +773,7 @@ fn derive_current_derivations(
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
+        storage_release_joins: Err(Refusal::StorageLifecycle),
         single_dispatch_storage: Ok(single_dispatch_storage),
     })
 }
@@ -1350,8 +1363,8 @@ mod tests {
         Bodies, CleanupData, Config, ContextDuty, ContextRole, CoverageData, CurrentReport,
         DerivationResults, DropDutyData, Duty, GeneratedStorageInitializer, Refusal,
         RegistryProjection, ReportInspection, ResolvedRegexDependencies, SingleDispatchStorage,
-        Site, check_configuration_binding, check_current_output, check_current_report,
-        check_dependency_context, check_program_context, describe_validation,
+        Site, StorageReleaseJoin, check_configuration_binding, check_current_output,
+        check_current_report, check_dependency_context, check_program_context, describe_validation,
         independent_program_search_upper, inspect_current_report, maximum_owner_peak,
         qualification_refusal,
     };
@@ -2702,6 +2715,7 @@ mod tests {
                 assert_generated_storage_components(&inspection.derivations, view);
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
+                assert_generated_storage_release_joins(&inspection.derivations, view);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [
@@ -3585,6 +3599,37 @@ mod tests {
                 .iter()
                 .all(|(_, result)| *result == Ok((true, true, true, true))),
             "canonical report must retain the actual dispatch roots and local cache-release branches: {outcomes:?}"
+        );
+    }
+
+    fn assert_generated_storage_release_joins(
+        report: &DerivationResults,
+        view: ValidationView<'_>,
+    ) {
+        let expected = view.graph()["declarations"]
+            .as_array()
+            .expect("declarations")
+            .iter()
+            .map(|row| {
+                let field_count = row["initialization"]
+                    .as_array()
+                    .expect("initializer declarations")
+                    .len();
+                StorageReleaseJoin {
+                    owner: row["owner"].as_str().expect("owner").to_owned(),
+                    marker: row["marker"].as_str().expect("marker").to_owned(),
+                    field_count,
+                    partial_none_drop_counts: (0..field_count).collect(),
+                    partial_unwind_drop_counts: (0..field_count).collect(),
+                    wrapper_drop_count: field_count,
+                    dispatch_release_counts: [0, 0, field_count, field_count],
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            report.storage_release_joins.as_ref(),
+            Ok(&expected),
+            "the storage producer joins source-derived field cleanup to dispatcher exits"
         );
     }
 
