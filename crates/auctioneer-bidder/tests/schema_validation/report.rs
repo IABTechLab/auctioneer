@@ -473,9 +473,53 @@ fn storage_program_peak(
         .map_err(|_| Refusal::StorageLifecycle)
 }
 
+fn storage_program_identity<'a>(
+    view: ValidationView<'a>,
+    owner: &str,
+    marker: &str,
+    program: &str,
+) -> Result<&'a str, Refusal> {
+    let symbol = program
+        .rsplit_once("::")
+        .map(|(_, symbol)| symbol)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let declarations = view
+        .graph()
+        .get("declarations")
+        .and_then(Value::as_array)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let mut matching_declarations = declarations.iter().filter(|declaration| {
+        declaration.get("owner").and_then(Value::as_str) == Some(owner)
+            && declaration.get("marker").and_then(Value::as_str) == Some(marker)
+    });
+    let declaration = matching_declarations
+        .next()
+        .ok_or(Refusal::StorageLifecycle)?;
+    if matching_declarations.next().is_some() {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let programs = declaration
+        .get("programs")
+        .and_then(Value::as_array)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let mut matching_programs = programs
+        .iter()
+        .filter(|candidate| candidate.get("symbol").and_then(Value::as_str) == Some(symbol));
+    let program = matching_programs.next().ok_or(Refusal::StorageLifecycle)?;
+    if matching_programs.next().is_some() {
+        return Err(Refusal::StorageLifecycle);
+    }
+    program
+        .get("identity")
+        .and_then(Value::as_str)
+        .ok_or(Refusal::StorageLifecycle)
+}
+
 fn derive_generated_storage_components(
     schedule: &storage::OwnerSchedule,
     recipe: &operations::model::Recipe,
+    owner: &str,
+    marker: &str,
     view: ValidationView<'_>,
 ) -> Result<GeneratedStorageComponents, Refusal> {
     use crate::schema_heap_layout::HeapLayout;
@@ -487,9 +531,10 @@ fn derive_generated_storage_components(
     let mut program_peaks = Vec::new();
     for (_, program, _, _) in schedule.initializers() {
         if seen_programs.insert(program) {
+            let identity = storage_program_identity(view, owner, marker, program)?;
             program_peaks.push((
                 program.to_owned(),
-                storage_program_peak(view, program, layout)?,
+                storage_program_peak(view, identity, layout)?,
             ));
         }
     }
@@ -567,7 +612,8 @@ fn derive_current_derivations(
         let lifecycle = schedule
             .generated_field_lifecycle(body.recipe())
             .map_err(|_error| Refusal::StorageLifecycle)?;
-        let components = derive_generated_storage_components(&schedule, body.recipe(), view)?;
+        let components =
+            derive_generated_storage_components(&schedule, body.recipe(), owner, marker, view)?;
         generated_storage.push(GeneratedStorageSchedule {
             owner: owner.clone(),
             marker: marker.clone(),
