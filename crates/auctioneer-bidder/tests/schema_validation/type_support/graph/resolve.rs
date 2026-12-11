@@ -132,6 +132,7 @@ impl<'a> Registry<'a> {
         let file = self.module(module)?;
         let mut found = Vec::new();
         let mut unresolved_import = false;
+        let mut glob_prefixes = Vec::new();
         for item in &file.items {
             if let syn::Item::Struct(model) = item
                 && model.ident == name
@@ -178,26 +179,30 @@ impl<'a> Registry<'a> {
                 found.push(Symbol::Unsupported);
             }
             if let syn::Item::Macro(macro_item) = item {
-                // A macro definition is inert until called. For an invocation,
-                // only the invoked macro whose path names this item can affect
-                // the lookup; unrelated module macros do not blanket-refuse it.
-                if macro_item.ident.is_none()
-                    && macro_item
+                // An item invocation can introduce any declaration in this module.
+                if macro_item.ident.is_none() {
+                    let macro_name = macro_item
                         .mac
                         .path
                         .segments
-                        .last()
-                        .is_some_and(|segment| segment.ident == name)
-                {
-                    found.push(Symbol::Unsupported);
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .collect::<Vec<_>>()
+                        .join("::");
+                    return Err(unsupported_item(
+                        module,
+                        &format!("macro invocation {macro_name}"),
+                    ));
                 }
             }
             if let syn::Item::Use(import) = item {
                 let mut entries = Vec::new();
-                if flatten_use(&import.tree, &[], &mut entries).is_err() {
+                let mut globs = Vec::new();
+                if flatten_use(&import.tree, &[], &mut entries, &mut globs).is_err() {
                     unresolved_import = true;
                     continue;
                 }
+                glob_prefixes.extend(globs);
                 for (alias, path) in entries {
                     if alias == name {
                         found.push(Symbol::Import(
@@ -209,6 +214,14 @@ impl<'a> Registry<'a> {
                 }
             }
         }
+        if found.is_empty() {
+            for prefix in glob_prefixes {
+                if self.glob_may_bind(module, &prefix, name)? {
+                    found.push(Symbol::Unsupported);
+                    break;
+                }
+            }
+        }
         if found.len() > 1 {
             return Err(unsupported_item(module, name));
         }
@@ -217,6 +230,27 @@ impl<'a> Registry<'a> {
             return Err(unsupported_item(module, name));
         }
         Ok((resolved, unresolved_import))
+    }
+
+    fn glob_may_bind(&self, module: &str, prefix: &[String], name: &str) -> Result<bool, Refusal> {
+        if prefix.is_empty() {
+            return Ok(true);
+        }
+        let target = absolute_path(module, prefix, false)
+            .map_err(|_error| unsupported_item(module, name))?;
+        if !self.files.contains_key(target.as_str()) {
+            return Ok(true);
+        }
+        let target_file = self.module(&target)?;
+        for source_item in &target_file.items {
+            let Some(attributes) = item_attributes(source_item) else {
+                return Ok(true);
+            };
+            if !attributes.iter().all(literal_doc) || item_may_declare_name(source_item, name) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn named(
@@ -232,9 +266,9 @@ impl<'a> Registry<'a> {
             .split_first()
             .ok_or_else(|| unsupported_item(module, "<empty path>"))?;
         if !absolute && !matches!(first.as_str(), "crate" | "self" | "super") {
-            let (symbol, unresolved_import) = self.lookup_symbol(module, first)?;
-            if let Some(symbol) = symbol {
-                return match symbol {
+            let (lookup, unresolved_import) = self.lookup_symbol(module, first)?;
+            if let Some(binding) = lookup {
+                return match binding {
                     Symbol::Declaration(_) if tail.is_empty() => Ok(Ty::Own(Id {
                         module: module.to_owned(),
                         name: first.clone(),
@@ -559,16 +593,123 @@ impl<'a> Registry<'a> {
     }
 }
 
+fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
+    if let syn::Item::Const(constant) = item {
+        return Some(&constant.attrs);
+    }
+    if let syn::Item::Enum(enumeration) = item {
+        return Some(&enumeration.attrs);
+    }
+    if let syn::Item::ExternCrate(external_crate) = item {
+        return Some(&external_crate.attrs);
+    }
+    if let syn::Item::Fn(function) = item {
+        return Some(&function.attrs);
+    }
+    if let syn::Item::ForeignMod(foreign_mod) = item {
+        return Some(&foreign_mod.attrs);
+    }
+    if let syn::Item::Impl(implementation) = item {
+        return Some(&implementation.attrs);
+    }
+    if let syn::Item::Macro(macro_item) = item {
+        return Some(&macro_item.attrs);
+    }
+    if let syn::Item::Mod(module) = item {
+        return Some(&module.attrs);
+    }
+    if let syn::Item::Static(static_item) = item {
+        return Some(&static_item.attrs);
+    }
+    if let syn::Item::Struct(structure) = item {
+        return Some(&structure.attrs);
+    }
+    if let syn::Item::Trait(trait_item) = item {
+        return Some(&trait_item.attrs);
+    }
+    if let syn::Item::TraitAlias(trait_alias) = item {
+        return Some(&trait_alias.attrs);
+    }
+    if let syn::Item::Type(type_alias) = item {
+        return Some(&type_alias.attrs);
+    }
+    if let syn::Item::Union(union_item) = item {
+        return Some(&union_item.attrs);
+    }
+    if let syn::Item::Use(use_item) = item {
+        return Some(&use_item.attrs);
+    }
+    None
+}
+
+fn item_may_declare_name(item: &syn::Item, name: &str) -> bool {
+    if let syn::Item::Enum(enumeration) = item {
+        return enumeration.ident == name;
+    }
+    if let syn::Item::ExternCrate(external_crate) = item {
+        return external_crate.ident == name
+            || external_crate
+                .rename
+                .as_ref()
+                .is_some_and(|(_, alias)| alias == name);
+    }
+    if let syn::Item::Mod(module) = item {
+        return module.ident == name;
+    }
+    if let syn::Item::Struct(structure) = item {
+        return structure.ident == name;
+    }
+    if let syn::Item::Trait(trait_item) = item {
+        return trait_item.ident == name;
+    }
+    if let syn::Item::TraitAlias(trait_alias) = item {
+        return trait_alias.ident == name;
+    }
+    if let syn::Item::Type(type_alias) = item {
+        return type_alias.ident == name;
+    }
+    if let syn::Item::Union(union_item) = item {
+        return union_item.ident == name;
+    }
+    if let syn::Item::Use(use_item) = item {
+        let mut entries = Vec::new();
+        let mut nested_globs = Vec::new();
+        if flatten_use(&use_item.tree, &[], &mut entries, &mut nested_globs).is_err()
+            || !nested_globs.is_empty()
+        {
+            return true;
+        }
+        return entries.iter().any(|(alias, _path)| alias == name);
+    }
+    if let syn::Item::Const(_) = item {
+        return false;
+    }
+    if let syn::Item::Fn(_) = item {
+        return false;
+    }
+    if let syn::Item::ForeignMod(_) = item {
+        return false;
+    }
+    if let syn::Item::Impl(_) = item {
+        return false;
+    }
+    if let syn::Item::Static(_) = item {
+        return false;
+    }
+    true
+}
+
 fn flatten_use(
     tree: &syn::UseTree,
     prefix: &[String],
     entries: &mut Vec<(String, Vec<String>)>,
+    globs: &mut Vec<Vec<String>>,
 ) -> Result<(), ParseRefusal> {
     match tree {
         syn::UseTree::Path(path) => {
             let mut next = prefix.to_vec();
             next.push(path.ident.to_string());
-            flatten_use(&path.tree, &next, entries)?;
+            flatten_use(&path.tree, &next, entries, globs)?;
         }
         syn::UseTree::Name(name) => {
             let mut path = prefix.to_vec();
@@ -591,10 +732,10 @@ fn flatten_use(
         }
         syn::UseTree::Group(group) => {
             for child in &group.items {
-                flatten_use(child, prefix, entries)?;
+                flatten_use(child, prefix, entries, globs)?;
             }
         }
-        syn::UseTree::Glob(_) => return Err(ParseRefusal::Unsupported),
+        syn::UseTree::Glob(_) => globs.push(prefix.to_vec()),
     }
     Ok(())
 }

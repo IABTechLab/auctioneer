@@ -250,12 +250,12 @@ mod tests {
                 use crate::child::Child;
                 use crate::presence::Presence;
                 pub struct FakeRequest {
-                    pub child: Option<std::boxed::Box<Child>>,
-                    pub list: std::vec::Vec<Presence<Child>>,
-                    pub second: Presence<std::boxed::Box<Child>>,
-                    pub text: Presence<std::string::String>,
-                    pub raw: std::boxed::Box<serde_json::value::RawValue>,
-                    pub string: std::boxed::Box<str>,
+                    pub child: Option<Box<Child>>,
+                    pub list: Vec<Presence<Child>>,
+                    pub second: Presence<Box<Child>>,
+                    pub text: Presence<String>,
+                    pub raw: Box<serde_json::value::RawValue>,
+                    pub string: Box<str>,
                     pub passthrough: serde_json::Map<String, serde_json::Value>,
                 }
             },
@@ -491,9 +491,13 @@ mod tests {
                 module.attrs.push(syn::parse_quote!(#[path = "fake.rs"]));
             }
             Drift::GlobImport => {
-                files[1].items.remove(0);
                 files[1].items.push(syn::parse_quote!(
                     use crate::child::*;
+                ));
+                files[2].items.push(syn::parse_quote!(
+                    pub struct Option<T> {
+                        pub payload: T,
+                    }
                 ));
             }
             Drift::MacroExpansion => {
@@ -578,7 +582,8 @@ mod tests {
                 | Drift::UnknownAttribute
                 | Drift::MacroExpansion
                 | Drift::Recursive => ("fake::request", "FakeRequest"),
-                Drift::ConditionalImport | Drift::GlobImport | Drift::UnresolvedAssociatedType => {
+                Drift::GlobImport => ("fake::request", "Option"),
+                Drift::ConditionalImport | Drift::UnresolvedAssociatedType => {
                     ("fake::request", "Child")
                 }
                 Drift::WrongImport => ("fake", "missing"),
@@ -732,7 +737,6 @@ mod tests {
                 #[fake_expand]
                 struct Helper;
             ),
-            syn::parse_quote!(unrelated_macro!();),
             syn::parse_quote!(
                 extern crate fake_dependency as helper_crate;
             ),
@@ -740,6 +744,7 @@ mod tests {
         assert_eq!(analyze(&unrelated), Ok(wanted.clone()));
 
         let mut unused_source: syn::File = syn::parse_quote!(
+            unrelated_macro!();
             pub struct Unused;
         );
         unused_source.attrs.push(syn::parse_quote!(#![fake_expand]));
@@ -757,6 +762,18 @@ mod tests {
                 }]
             ),
             Ok(wanted)
+        );
+
+        let mut reached_macro = fixture();
+        reached_macro[1]
+            .items
+            .push(syn::parse_quote!(unrelated_macro!();));
+        assert_eq!(
+            analyze(&reached_macro),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::request".to_owned(),
+                item: "macro invocation unrelated_macro".to_owned(),
+            })
         );
 
         let mut reached_type = fixture();
@@ -815,6 +832,54 @@ mod tests {
         ]);
 
         assert_eq!(analyze(&sources), Ok(expected()));
+    }
+
+    #[test]
+    fn a_glob_that_can_bind_a_reached_type_is_not_ignored() {
+        let mut sources = fixture();
+        let syn::Item::Struct(request) = &mut sources[1].items[2] else {
+            panic!("fixture request item remains a struct");
+        };
+        let syn::Fields::Named(fields) = &mut request.fields else {
+            panic!("fixture request fields remain named");
+        };
+        fields.named.push(syn::parse_quote!(pub shadow: Shadow));
+        sources[1].items.push(syn::parse_quote!(
+            use crate::child::*;
+        ));
+        sources[2].items.push(syn::parse_quote!(
+            pub struct Shadow;
+        ));
+
+        assert_eq!(
+            analyze(&sources),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::request".to_owned(),
+                item: "FakeRequest.shadow".to_owned(),
+            })
+        );
+
+        let mut foreign_shadow = fixture();
+        foreign_shadow[1].items.push(syn::parse_quote!(
+            use crate::child::*;
+        ));
+        foreign_shadow[2].items.push(syn::parse_quote!(
+            pub mod std;
+        ));
+        let syn::Item::Struct(foreign_request) = &mut foreign_shadow[1].items[2] else {
+            panic!("fixture request item remains a struct");
+        };
+        let syn::Fields::Named(foreign_fields) = &mut foreign_request.fields else {
+            panic!("fixture request fields remain named");
+        };
+        foreign_fields.named[0].ty = syn::parse_quote!(std::boxed::Box<Child>);
+        assert_eq!(
+            analyze(&foreign_shadow),
+            Err(Refusal::UnsupportedItem {
+                module: "fake::request".to_owned(),
+                item: "FakeRequest.child".to_owned(),
+            })
+        );
     }
 
     #[test]

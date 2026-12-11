@@ -10,6 +10,7 @@ use super::operations::model::Site;
 use super::{handoff, operations, public_names, stack, storage, type_support, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
+use crate::schema_heap_layout::HeapLayout;
 use crate::schema_residency::descriptor::{ValidationAssignment, ValidationView};
 use crate::schema_selection_source::public_names::{Disposition, PublicNameCensus};
 use regex_automata::meta::Config;
@@ -457,7 +458,7 @@ fn recheck(
 fn storage_program_peak(
     view: ValidationView<'_>,
     identity: &str,
-    layout: crate::schema_heap_layout::HeapLayout,
+    layout: HeapLayout,
 ) -> Result<usize, Refusal> {
     use crate::schema_hybrid_prefix::for_meta_pattern;
     use crate::schema_meta_heap::MetaCacheHeap;
@@ -471,7 +472,7 @@ fn storage_program_peak(
     }
     MetaCacheHeap::from_nfas(nfas, 0x0001_0000, layout, || for_meta_pattern(pattern))
         .map(|heap| heap.peak)
-        .map_err(|_| Refusal::StorageLifecycle)
+        .map_err(|_error| Refusal::StorageLifecycle)
 }
 
 fn storage_program_identity(
@@ -506,11 +507,11 @@ fn storage_program_identity(
     let mut matching_programs = programs
         .iter()
         .filter(|candidate| candidate.get("symbol").and_then(Value::as_str) == Some(symbol));
-    let program = matching_programs.next().ok_or(Refusal::StorageLifecycle)?;
+    let matched_program = matching_programs.next().ok_or(Refusal::StorageLifecycle)?;
     if matching_programs.next().is_some() {
         return Err(Refusal::StorageLifecycle);
     }
-    program
+    matched_program
         .get("identity")
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -524,11 +525,11 @@ fn derive_generated_storage_components(
     marker: &str,
     view: ValidationView<'_>,
 ) -> Result<GeneratedStorageComponents, Refusal> {
-    use crate::schema_heap_layout::HeapLayout;
     use regex_automata::meta::Cache;
     use std::mem::size_of;
 
-    let layout = HeapLayout::new(size_of::<usize>(), 16).map_err(|_| Refusal::StorageLifecycle)?;
+    let layout =
+        HeapLayout::new(size_of::<usize>(), 16).map_err(|_error| Refusal::StorageLifecycle)?;
     let mut seen_programs = BTreeSet::new();
     let mut program_peaks = Vec::new();
     for (_, program, _, _) in schedule.initializers() {
@@ -559,10 +560,10 @@ fn derive_generated_storage_components(
     };
     let phases = schedule
         .cache_component_phases(recipe, &program_peaks, wrapper_inline, hostname_peak)
-        .map_err(|_| Refusal::StorageLifecycle)?;
+        .map_err(|_error| Refusal::StorageLifecycle)?;
     let mut initializers = Vec::new();
     for phase in phases.initializers() {
-        let (initializer, cleanup, bytes) = phase.parts();
+        let (initializer, cleanup_site, bytes) = phase.parts();
         let mut matching = schedule
             .initializers()
             .filter(|entry| entry.2 == initializer);
@@ -570,13 +571,13 @@ fn derive_generated_storage_components(
         if matching.next().is_some() {
             return Err(Refusal::StorageLifecycle);
         }
-        let cleanup = CleanupData::from_source(cleanup);
+        let cleanup_data = CleanupData::from_source(cleanup_site);
         initializers.push(GeneratedStorageInitializer {
             field: field.to_owned(),
             program: program.to_owned(),
             initializer: initializer.clone(),
-            none_at: cleanup.none_at,
-            unwind_region: cleanup.unwind_region,
+            none_at: cleanup_data.none_at,
+            unwind_region: cleanup_data.unwind_region,
             bytes,
         });
     }
@@ -3010,8 +3011,8 @@ mod tests {
             .iter()
             .map(|row| {
                 (
-                    row.identity.as_str(),
-                    row.heap.as_ref().expect("program heap exists").peak,
+                    row.identity(),
+                    row.heap().expect("program heap exists").peak,
                 )
             })
             .collect::<BTreeMap<_, _>>();

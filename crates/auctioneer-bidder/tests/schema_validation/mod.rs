@@ -60,9 +60,19 @@ mod tests {
     }
 
     pub(super) struct ProgramHeapAnalysis {
-        pub(super) identity: String,
-        pub(super) heap: Result<MetaCacheHeap, MetaHeapError>,
+        identity: String,
+        heap: Result<MetaCacheHeap, MetaHeapError>,
         components: Result<[usize; 4], String>,
+    }
+
+    impl ProgramHeapAnalysis {
+        pub(super) fn identity(&self) -> &str {
+            &self.identity
+        }
+
+        pub(super) fn heap(&self) -> Result<&MetaCacheHeap, &MetaHeapError> {
+            self.heap.as_ref()
+        }
     }
 
     struct BundleAnalysis {
