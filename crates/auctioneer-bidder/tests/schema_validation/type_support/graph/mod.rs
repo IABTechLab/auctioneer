@@ -578,10 +578,10 @@ mod tests {
                 Drift::ShadowedPrelude => ("fake::request", "Option.hidden"),
                 Drift::Alias => ("fake::request", "Alias"),
                 Drift::DuplicateDeclaration => ("fake::child", "Child"),
-                Drift::ConditionalDeclaration
-                | Drift::UnknownAttribute
-                | Drift::MacroExpansion
-                | Drift::Recursive => ("fake::request", "FakeRequest"),
+                Drift::MacroExpansion => ("fake::request", "macro invocation FakeRequest"),
+                Drift::ConditionalDeclaration | Drift::UnknownAttribute | Drift::Recursive => {
+                    ("fake::request", "FakeRequest")
+                }
                 Drift::GlobImport => ("fake::request", "Option"),
                 Drift::ConditionalImport | Drift::UnresolvedAssociatedType => {
                     ("fake::request", "Child")
@@ -855,7 +855,7 @@ mod tests {
             analyze(&sources),
             Err(Refusal::UnsupportedItem {
                 module: "fake::request".to_owned(),
-                item: "FakeRequest.shadow".to_owned(),
+                item: "Shadow".to_owned(),
             })
         );
 

@@ -3001,8 +3001,61 @@ mod tests {
         }
     }
 
+    fn print_source_storage_literal_candidate(report: &DerivationResults) {
+        use std::io::{self, Write as _};
+
+        if let Some(row) = report
+            .generated_storage
+            .iter()
+            .find(|row| row.schedule.initializers().count() == 1)
+            && let Some(components) = row.components.as_ref()
+        {
+            let site_text = |site: &super::Site| {
+                format!(
+                    "{}:[{}]",
+                    site.function,
+                    site.lexical
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            };
+            let phases = components
+                .initializers
+                .iter()
+                .map(|phase| {
+                    format!(
+                        "{}|{}|{}|{}|{}|{}",
+                        phase.field,
+                        phase.program,
+                        site_text(&phase.initializer),
+                        site_text(&phase.none_at),
+                        site_text(&phase.unwind_region),
+                        phase
+                            .bytes
+                            .iter()
+                            .map(usize::to_string)
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            writeln!(
+                io::stderr().lock(),
+                "source storage literal candidate: owner={} marker={} phases={phases}",
+                row.owner,
+                row.marker
+            )
+            .unwrap_or(());
+        }
+    }
+
     fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
         use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
+
+        print_source_storage_literal_candidate(report);
 
         let heap_rows = inspect_program_heaps(view).0;
         let expected_bundles =
