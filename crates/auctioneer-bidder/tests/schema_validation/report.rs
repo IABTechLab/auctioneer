@@ -3184,14 +3184,11 @@ mod tests {
         );
     }
 
-    fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
-        use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
-
-        assert_staged_schema_phase(report);
-
-        let heap_rows = inspect_program_heaps(view).0;
-        let expected_bundles =
-            expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
+    fn assert_single_dispatch_storage(
+        report: &DerivationResults,
+        view: ValidationView<'_>,
+        expected_bundles: &BTreeMap<String, [usize; 4]>,
+    ) {
         let declarations = view.graph()["declarations"]
             .as_array()
             .expect("declarations");
@@ -3223,17 +3220,15 @@ mod tests {
             }),
             "one dispatcher call selects one owner-specific bundle peak"
         );
-        let heaps_by_identity = heap_rows
-            .iter()
-            .map(|row| {
-                (
-                    row.identity(),
-                    row.heap().expect("program heap exists").peak,
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        assert_eq!(expected_bundles.len(), report.generated_storage.len());
+    }
 
+    fn assert_generated_storage_phases(
+        report: &DerivationResults,
+        view: ValidationView<'_>,
+        expected_bundles: &BTreeMap<String, [usize; 4]>,
+        heaps_by_identity: &BTreeMap<&str, usize>,
+    ) {
+        assert_eq!(expected_bundles.len(), report.generated_storage.len());
         for row in &report.generated_storage {
             let components = row
                 .components
@@ -3298,6 +3293,26 @@ mod tests {
                 row.owner
             );
         }
+    }
+
+    fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
+        use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
+
+        assert_staged_schema_phase(report);
+        let heap_rows = inspect_program_heaps(view).0;
+        let expected_bundles =
+            expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
+        assert_single_dispatch_storage(report, view, &expected_bundles);
+        let heaps_by_identity = heap_rows
+            .iter()
+            .map(|row| {
+                (
+                    row.identity(),
+                    row.heap().expect("program heap exists").peak,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert_generated_storage_phases(report, view, &expected_bundles, &heaps_by_identity);
     }
 
     fn assert_generated_stack_sources(report: &DerivationResults, bodies: &Bodies<'_>) {
