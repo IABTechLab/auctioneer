@@ -48,14 +48,40 @@ pub(super) struct CallbackOverlap {
 // Own-source transfer relation; dependency semantics/cost remain a premise.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct OptionMapTransfer<'a> {
-    pub(in crate::schema_validation) site: &'a Site,
-    pub(in crate::schema_validation) protocol: Primitive,
-    pub(in crate::schema_validation) callee: &'a str,
-    pub(in crate::schema_validation) input: &'a Binding,
-    pub(in crate::schema_validation) payload: &'a Binding,
-    pub(in crate::schema_validation) field: &'a str,
-    pub(in crate::schema_validation) destination: &'a Binding,
-    pub(in crate::schema_validation) output: &'a Binding,
+    site: &'a Site,
+    protocol: Primitive,
+    callee: &'a str,
+    input: &'a Binding,
+    payload: &'a Binding,
+    field: &'a str,
+    destination: &'a Binding,
+    output: &'a Binding,
+}
+
+impl<'a> OptionMapTransfer<'a> {
+    pub(in crate::schema_validation) fn parts(
+        self,
+    ) -> (
+        &'a Site,
+        Primitive,
+        &'a str,
+        &'a Binding,
+        &'a Binding,
+        &'a str,
+        &'a Binding,
+        &'a Binding,
+    ) {
+        (
+            self.site,
+            self.protocol,
+            self.callee,
+            self.input,
+            self.payload,
+            self.field,
+            self.destination,
+            self.output,
+        )
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]

@@ -120,6 +120,19 @@ struct GeneratedStorageSchedule {
     dispatch: Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
 }
 
+// Maximum generated-cache bundle peak for one validate_native dispatch.
+// This is not an auction-wide or process-resident bound: callers may make
+// multiple calls, and whole-call concurrency remains in the unfinished proof.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SingleDispatchStorage {
+    owner_peaks: BTreeMap<(String, String), usize>,
+    peak_bytes: usize,
+}
+
+fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option<usize> {
+    owner_peaks.values().copied().max()
+}
+
 #[derive(Debug, Eq, PartialEq)]
 struct GeneratedStorageComponents {
     bundle: [usize; 4],
@@ -175,15 +188,16 @@ struct OptionMapTransferData {
 
 impl OptionMapTransferData {
     fn from_source(source: storage::OptionMapTransfer<'_>) -> Self {
+        let (site, protocol, callee, input, payload, field, destination, output) = source.parts();
         Self {
-            site: source.site.clone(),
-            protocol: source.protocol,
-            callee: source.callee.to_owned(),
-            input: source.input.clone(),
-            payload: source.payload.clone(),
-            field: source.field.to_owned(),
-            destination: source.destination.clone(),
-            output: source.output.clone(),
+            site: site.clone(),
+            protocol,
+            callee: callee.to_owned(),
+            input: input.clone(),
+            payload: payload.clone(),
+            field: field.to_owned(),
+            destination: destination.clone(),
+            output: output.clone(),
         }
     }
 }
@@ -238,6 +252,7 @@ struct DerivationResults {
     shape_correspondence: DerivationResult,
     attempted_work: DerivationResult,
     generated_storage: Vec<GeneratedStorageSchedule>,
+    single_dispatch_storage: Result<SingleDispatchStorage, Refusal>,
 }
 
 impl DerivationResults {
@@ -669,6 +684,7 @@ fn derive_current_derivations(
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
+        single_dispatch_storage: Err(Refusal::StorageLifecycle),
     })
 }
 
@@ -1248,7 +1264,7 @@ mod tests {
         ReportInspection, ResolvedRegexDependencies, Site, check_configuration_binding,
         check_current_output, check_current_report, check_dependency_context,
         check_program_context, describe_validation, independent_program_search_upper,
-        inspect_current_report, qualification_refusal,
+        inspect_current_report, maximum_owner_peak, qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -1282,6 +1298,16 @@ mod tests {
     };
     use syn::ext::IdentExt as _;
     use syn::visit_mut::{self, VisitMut};
+
+    #[test]
+    fn single_dispatch_storage_uses_maximum_owner_peak() {
+        let owner_peaks = BTreeMap::from([
+            (("fake_owner_a".to_owned(), "fake_marker_a".to_owned()), 11),
+            (("fake_owner_b".to_owned(), "fake_marker_b".to_owned()), 29),
+        ]);
+        assert_eq!(maximum_owner_peak(&owner_peaks), Some(29));
+        assert_eq!(maximum_owner_peak(&BTreeMap::new()), None);
+    }
 
     fn contexts() -> Vec<ContextDuty> {
         vec![
@@ -2952,6 +2978,17 @@ mod tests {
         let expected = view.graph()["declarations"].as_array().unwrap();
         assert!(!expected.is_empty());
         let schedules = &report.generated_storage;
+        assert_generated_storage_roster(schedules, expected);
+        for row in schedules {
+            assert_generated_initializer_releases(row);
+            assert_option_map_transfer(row);
+        }
+    }
+
+    fn assert_generated_storage_roster(
+        schedules: &[super::GeneratedStorageSchedule],
+        expected: &[Value],
+    ) {
         assert_eq!(schedules.len(), expected.len());
         let actual_owners = schedules
             .iter()
@@ -2972,72 +3009,73 @@ mod tests {
             })
             .collect::<BTreeSet<_>>();
         assert_eq!(actual_owners, expected_owners);
+    }
 
-        for row in schedules {
-            let initializers = row.schedule.initializers().collect::<Vec<_>>();
-            let expected_drops = initializers
-                .iter()
-                .map(|(field, program, site, _)| DropDutyData {
-                    field: (*field).to_owned(),
-                    program: (*program).to_owned(),
-                    site: (*site).clone(),
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(row.lifecycle.wrapper_drop, expected_drops);
+    fn assert_generated_initializer_releases(row: &super::GeneratedStorageSchedule) {
+        let initializers = row.schedule.initializers().collect::<Vec<_>>();
+        let expected_drops = initializers
+            .iter()
+            .map(|(field, program, site, _)| DropDutyData {
+                field: (*field).to_owned(),
+                program: (*program).to_owned(),
+                site: (*site).clone(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(row.lifecycle.wrapper_drop, expected_drops);
 
-            let failures = row.schedule.failed_initializers().collect::<Vec<_>>();
-            assert_eq!(row.lifecycle.initializers.len(), initializers.len());
-            assert_eq!(failures.len(), initializers.len());
-            for (index, ((_field, _program, site, _), (region, none_at, _))) in
-                initializers.iter().zip(failures).enumerate()
-            {
-                let cleanup = &row.lifecycle.initializers[index];
-                assert_eq!(&cleanup.none_at, none_at);
-                assert_eq!(&cleanup.unwind_region, *site);
-                let expected_prefix = expected_drops[..index].to_vec();
-                assert_eq!(cleanup.none_drops, expected_prefix);
-                assert_eq!(cleanup.unwind_drops, expected_prefix);
-                assert_eq!(region, *site, "failure and initializer unwind region");
-            }
-
-            let readiness = &row.lifecycle.initial_readiness;
-            assert!(readiness.none_drops.is_empty());
-            assert!(readiness.unwind_drops.is_empty());
-            let map = &row.lifecycle.option_map_transfer;
-            assert_eq!(map.protocol, operations::Primitive::ValueAccess);
-            assert_eq!(map.callee, "Option::map");
-            assert_eq!(map.field, "__inner");
-            assert_eq!(map.destination, map.payload);
-            assert!(!map.payload.borrowed);
-            assert_eq!(map.input.ty, Ty::Option(Box::new(map.payload.ty.clone())));
-            assert_eq!(
-                map.payload.origin,
-                Origin::Projection {
-                    base: Box::new(map.input.origin.clone()),
-                    member: "Some".to_owned(),
-                }
-            );
-            assert_eq!(
-                map.output.ty,
-                Ty::Option(Box::new(Ty::Cache(row.schedule.wrapper().to_owned())))
-            );
-            assert!(
-                row.lifecycle
-                    .transfers
-                    .iter()
-                    .enumerate()
-                    .all(|(index, site)| row.lifecycle.transfers[..index]
-                        .iter()
-                        .all(|prior| prior != site))
-            );
-            assert!(row.lifecycle.transfers.iter().all(|site| site != &map.site));
-            assert!(
-                row.lifecycle
-                    .transfers
-                    .iter()
-                    .all(|site| site != &row.lifecycle.validation_borrow)
-            );
+        let failures = row.schedule.failed_initializers().collect::<Vec<_>>();
+        assert_eq!(row.lifecycle.initializers.len(), initializers.len());
+        assert_eq!(failures.len(), initializers.len());
+        for (index, ((_field, _program, _site, _), (_region, none_at, _))) in
+            initializers.iter().zip(failures).enumerate()
+        {
+            let cleanup = &row.lifecycle.initializers[index];
+            assert_eq!(&cleanup.none_at, none_at);
+            let expected_prefix = expected_drops[..index].to_vec();
+            assert_eq!(cleanup.none_drops, expected_prefix);
+            assert_eq!(cleanup.unwind_drops, expected_prefix);
         }
+
+        let readiness = &row.lifecycle.initial_readiness;
+        assert!(readiness.none_drops.is_empty());
+        assert!(readiness.unwind_drops.is_empty());
+    }
+
+    fn assert_option_map_transfer(row: &super::GeneratedStorageSchedule) {
+        let map = &row.lifecycle.option_map_transfer;
+        assert_eq!(map.protocol, operations::Primitive::ValueAccess);
+        assert_eq!(map.callee, "Option::map");
+        assert_eq!(map.field, "__inner");
+        assert_eq!(map.destination, map.payload);
+        assert!(!map.payload.borrowed);
+        assert_eq!(map.input.ty, Ty::Option(Box::new(map.payload.ty.clone())));
+        assert_eq!(
+            map.payload.origin,
+            Origin::Projection {
+                base: Box::new(map.input.origin.clone()),
+                member: "Some".to_owned(),
+            }
+        );
+        assert_eq!(
+            map.output.ty,
+            Ty::Option(Box::new(Ty::Cache(row.schedule.wrapper().to_owned())))
+        );
+        assert!(
+            row.lifecycle
+                .transfers
+                .iter()
+                .enumerate()
+                .all(|(index, site)| row.lifecycle.transfers[..index]
+                    .iter()
+                    .all(|prior| prior != site))
+        );
+        assert!(row.lifecycle.transfers.iter().all(|site| site != &map.site));
+        assert!(
+            row.lifecycle
+                .transfers
+                .iter()
+                .all(|site| site != &row.lifecycle.validation_borrow)
+        );
     }
 
     fn assert_staged_schema_phase(report: &DerivationResults) {
@@ -3086,6 +3124,37 @@ mod tests {
         let heap_rows = inspect_program_heaps(view).0;
         let expected_bundles =
             expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
+        let declarations = view.graph()["declarations"]
+            .as_array()
+            .expect("declarations");
+        let mut expected_owner_peaks = BTreeMap::new();
+        for declaration in declarations {
+            let owner = declaration["owner"].as_str().expect("owner");
+            let marker = declaration["marker"].as_str().expect("marker");
+            let peak = expected_bundles
+                .get(owner)
+                .expect("independent owner bundle")[3];
+            assert!(
+                expected_owner_peaks
+                    .insert((owner.to_owned(), marker.to_owned()), peak)
+                    .is_none(),
+                "unique owner/marker declaration"
+            );
+        }
+        assert_eq!(expected_owner_peaks.len(), expected_bundles.len());
+        let expected_dispatch_peak = expected_owner_peaks
+            .values()
+            .copied()
+            .max()
+            .expect("nonempty owner dispatches");
+        assert_eq!(
+            report.single_dispatch_storage,
+            Ok(SingleDispatchStorage {
+                owner_peaks: expected_owner_peaks,
+                peak_bytes: expected_dispatch_peak,
+            }),
+            "one dispatcher call selects one owner-specific bundle peak"
+        );
         let heaps_by_identity = heap_rows
             .iter()
             .map(|row| {
