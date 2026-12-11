@@ -306,6 +306,12 @@ pub(in crate::schema_validation) fn current_uuid_primitive(
 pub(in crate::schema_validation) struct HostnameCacheLifecycle {
     constructor: source_syntax::OriginalCall,
     search: source_syntax::OriginalCall,
+    release_scope: HostnameCacheReleaseScope,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum HostnameCacheReleaseScope {
+    IsSomeAndThenClosureExit,
 }
 
 impl HostnameCacheLifecycle {
@@ -315,6 +321,10 @@ impl HostnameCacheLifecycle {
 
     pub(in crate::schema_validation) fn search_call(&self) -> &source_syntax::OriginalCall {
         &self.search
+    }
+
+    pub(in crate::schema_validation) const fn release_scope(&self) -> HostnameCacheReleaseScope {
+        self.release_scope
     }
 }
 
@@ -378,6 +388,7 @@ pub(in crate::schema_validation) fn current_hostname_cache_lifecycle(
     Ok(HostnameCacheLifecycle {
         constructor: (*constructor).clone(),
         search: (*search).clone(),
+        release_scope: HostnameCacheReleaseScope::IsSomeAndThenClosureExit,
     })
 }
 
@@ -1594,9 +1605,10 @@ mod tests {
     fn hostname_callback_requires_a_fresh_local_cache_lifecycle() {
         let source = hostname_lifecycle_fixture();
         let bytes = source.to_token_stream().to_string();
+        let lifecycle = super::current_hostname_cache_lifecycle(bytes.as_bytes()).unwrap();
         assert_eq!(
-            super::current_hostname_cache_lifecycle(bytes.as_bytes()).map(|_| ()),
-            Ok(())
+            lifecycle.release_scope(),
+            super::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
         );
 
         for mutation in ["omitted-cache", "unreleased-cache", "different-cache"] {

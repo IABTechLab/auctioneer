@@ -1257,10 +1257,11 @@ mod tests {
         check_sources, derive_owner, native_roots,
     };
     use crate::schema_build::application::CapturedSeed;
-    use crate::schema_bundle_heap::{BundleHeapError, CacheBundleHeap, format_peak};
+    use crate::schema_bundle_heap::{BundleHeapError, CacheBundleHeap};
     use crate::schema_heap_layout::HeapLayout;
     use crate::schema_hybrid_prefix::for_meta_pattern;
     use crate::schema_meta_heap::MetaCacheHeap;
+    use crate::schema_residency::descriptor::ValidationView;
     use crate::schema_residency::with_current_descriptor;
     use crate::schema_validation::{
         handoff,
@@ -1529,7 +1530,7 @@ mod tests {
                 let roots = native_roots(view.graph(), &analysis.owner, &analysis.marker);
                 assert_owner(analysis, declaration, &roots);
                 assert_actual_field_lifecycle(analysis);
-                assert_actual_component_phases(analysis, &programs);
+                assert_actual_component_phases(analysis, view, &programs);
             }
             let mut changed = CapturedSeed {
                 identity_sha256: seed.identity_sha256.clone(),
@@ -1652,26 +1653,22 @@ mod tests {
 
     fn assert_actual_component_phases(
         analysis: &OwnerAnalysis,
+        view: ValidationView<'_>,
         programs: &BTreeMap<String, (String, [&NFA; 2])>,
     ) {
         let schedule = &analysis.schedule;
+        let layout = HeapLayout::new(size_of::<usize>(), 16).expect("reviewed native cache layout");
+        let program_peak = |identity: &str| {
+            let (pattern, nfas) = programs
+                .get(identity)
+                .expect("actual descriptor contains each initialized regex program");
+            MetaCacheHeap::from_nfas(*nfas, 0x0001_0000, layout, || for_meta_pattern(pattern))
+                .expect("actual retained NFAs admit the reviewed conditional cache component")
+                .peak
+        };
         let program_peaks = schedule
             .initializers()
-            .map(|(_, program, _, _)| {
-                let (pattern, nfas) = programs
-                    .get(program)
-                    .expect("actual descriptor contains each initialized regex program");
-                let layout =
-                    HeapLayout::new(size_of::<usize>(), 16).expect("reviewed native cache layout");
-                (
-                    program.to_owned(),
-                    MetaCacheHeap::from_nfas(*nfas, 0x0001_0000, layout, || {
-                        for_meta_pattern(pattern)
-                    })
-                    .expect("actual retained NFAs admit the reviewed conditional cache component")
-                    .peak,
-                )
-            })
+            .map(|(_, program, _, _)| (program.to_owned(), program_peak(program)))
             .collect::<Vec<_>>();
         let callback_formats = schedule
             .callbacks()
@@ -1693,8 +1690,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let has_hostname = callback_formats.contains(&"hostname");
-        let hostname_peak = has_hostname
-            .then(|| format_peak(callback_formats.iter().copied()).expect("covered formats"));
+        let hostname_peak = has_hostname.then(|| {
+            let (identity, _) = view.runtime_hostname();
+            program_peak(identity)
+                .checked_add(size_of::<Cache>())
+                .expect("hostname descriptor cache bundle is representable")
+        });
         let inline_bytes = schedule
             .initializers()
             .count()

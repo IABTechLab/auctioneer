@@ -138,6 +138,7 @@ struct StorageReleaseJoin {
     partial_unwind_drop_counts: Vec<usize>,
     wrapper_drop_count: usize,
     dispatch_release_counts: [usize; 4],
+    hostname_callback_release_count: usize,
 }
 
 fn derive_storage_release_join(
@@ -146,6 +147,7 @@ fn derive_storage_release_join(
     schedule: &storage::OwnerSchedule,
     lifecycle: &GeneratedFieldLifecycleData,
     dispatch: &Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
+    components: &GeneratedStorageComponents,
 ) -> Result<StorageReleaseJoin, Refusal> {
     let (dispatch_owner, dispatch_marker, dispatch_roots) = dispatch
         .as_ref()
@@ -213,6 +215,25 @@ fn derive_storage_release_join(
     if dispatch_releases != expected_dispatch {
         return Err(Refusal::StorageLifecycle);
     }
+    let expected_hostname_callbacks = schedule
+        .callbacks()
+        .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+        .collect::<Vec<_>>();
+    if components.hostname_callbacks.len() != expected_hostname_callbacks.len()
+        || components
+            .hostname_callbacks
+            .iter()
+            .zip(expected_hostname_callbacks)
+            .any(|(actual, (site, _helper, wrapper))| {
+                actual.site != *site
+                    || actual.wrapper != wrapper
+                    || actual.release_scope
+                        != operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
+                    || actual.bytes == 0
+            })
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
     let field_count = initializers.len();
     Ok(StorageReleaseJoin {
         owner: owner.to_owned(),
@@ -222,6 +243,7 @@ fn derive_storage_release_join(
         partial_unwind_drop_counts,
         wrapper_drop_count: lifecycle.wrapper_drop.len(),
         dispatch_release_counts: dispatch_releases.map(|rows| rows.len()),
+        hostname_callback_release_count: components.hostname_callbacks.len(),
     })
 }
 
@@ -270,23 +292,24 @@ fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option
     owner_peaks.values().copied().max()
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneratedStorageComponents {
     bundle: [usize; 4],
     initializers: Vec<GeneratedStorageInitializer>,
     hostname_callbacks: Vec<GeneratedHostnameCallback>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneratedHostnameCallback {
     site: Site,
     wrapper: String,
     constructor: operations::source_syntax::OriginalCall,
     search: operations::source_syntax::OriginalCall,
+    release_scope: operations::HostnameCacheReleaseScope,
     bytes: usize,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneratedStorageInitializer {
     field: String,
     program: String,
@@ -781,6 +804,7 @@ fn derive_generated_storage_components(
                 wrapper: wrapper.to_owned(),
                 constructor: hostname_lifecycle.constructor_call().clone(),
                 search: hostname_lifecycle.search_call().clone(),
+                release_scope: hostname_lifecycle.release_scope(),
                 bytes: hostname_peak.ok_or(Refusal::StorageLifecycle)?,
             })
         })
@@ -900,6 +924,7 @@ fn derive_current_derivations(
                 &row.schedule,
                 &row.lifecycle,
                 &row.dispatch,
+                row.components.as_ref().ok_or(Refusal::StorageLifecycle)?,
             )
         })
         .collect();
@@ -3640,6 +3665,10 @@ mod tests {
                 assert!(actual.constructor.arguments.is_empty());
                 assert_eq!(actual.search.function, "formats::hostname");
                 assert_eq!(actual.search.callee, "search_half_with");
+                assert_eq!(
+                    actual.release_scope,
+                    operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
+                );
                 assert_eq!(actual.search.receiver.as_deref(), Some("pattern"));
                 assert!(
                     actual
@@ -3761,6 +3790,12 @@ mod tests {
                     partial_unwind_drop_counts: (0..field_count).collect(),
                     wrapper_drop_count: field_count,
                     dispatch_release_counts: [0, 0, field_count, field_count],
+                    hostname_callback_release_count: row["callbacks"]
+                        .as_array()
+                        .expect("declared callbacks")
+                        .iter()
+                        .filter(|callback| callback.as_str() == Some("hostname"))
+                        .count(),
                 }
             })
             .collect::<Vec<_>>();
@@ -3773,10 +3808,34 @@ mod tests {
     }
 
     fn assert_storage_release_join_refusals(rows: &[super::GeneratedStorageSchedule]) {
+        let callback_row = rows
+            .iter()
+            .find(|row| {
+                row.components
+                    .as_ref()
+                    .is_some_and(|components| !components.hostname_callbacks.is_empty())
+            })
+            .expect("the captured catalog includes a hostname callback owner");
+        let mut missing_callback_release = callback_row.components.clone().unwrap();
+        assert!(missing_callback_release.hostname_callbacks.pop().is_some());
+        assert_eq!(
+            super::derive_storage_release_join(
+                &callback_row.owner,
+                &callback_row.marker,
+                &callback_row.schedule,
+                &callback_row.lifecycle,
+                &callback_row.dispatch,
+                &missing_callback_release,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "each hostname callback cache retains its validated lexical release"
+        );
+
         let row = rows
             .iter()
             .find(|row| row.schedule.initializers().count() > 1)
             .expect("a captured owner has a partial-initialization prefix");
+        let components = row.components.as_ref().unwrap();
 
         let mut missing_wrapper_release = row.lifecycle.clone();
         assert!(missing_wrapper_release.wrapper_drop.pop().is_some());
@@ -3787,6 +3846,7 @@ mod tests {
                 &row.schedule,
                 &missing_wrapper_release,
                 &row.dispatch,
+                components,
             ),
             Err(Refusal::StorageLifecycle),
             "every initialized field remains owned by the wrapper"
@@ -3806,6 +3866,7 @@ mod tests {
                 &row.schedule,
                 &missing_partial_unwind,
                 &row.dispatch,
+                components,
             ),
             Err(Refusal::StorageLifecycle),
             "initializer unwind retains the completed sibling release"
@@ -3822,6 +3883,7 @@ mod tests {
                 &row.schedule,
                 &row.lifecycle,
                 &Ok(missing_dispatch_release),
+                components,
             ),
             Err(Refusal::StorageLifecycle),
             "validation unwind retains each dispatcher-owned cache release"
