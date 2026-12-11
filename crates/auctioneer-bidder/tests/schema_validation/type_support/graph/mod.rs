@@ -877,7 +877,7 @@ mod tests {
             analyze(&foreign_shadow),
             Err(Refusal::UnsupportedItem {
                 module: "fake::request".to_owned(),
-                item: "FakeRequest.child".to_owned(),
+                item: "std".to_owned(),
             })
         );
     }

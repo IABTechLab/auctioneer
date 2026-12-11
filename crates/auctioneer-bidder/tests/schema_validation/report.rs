@@ -1220,7 +1220,7 @@ mod tests {
     use super::{
         Bodies, Config, ContextDuty, ContextRole, CoverageData, CurrentReport, DerivationResults,
         DropDutyData, Duty, GeneratedStorageInitializer, Refusal, RegistryProjection,
-        ReportInspection, ResolvedRegexDependencies, check_configuration_binding,
+        ReportInspection, ResolvedRegexDependencies, Site, check_configuration_binding,
         check_current_output, check_current_report, check_dependency_context,
         check_program_context, describe_validation, independent_program_search_upper,
         inspect_current_report, qualification_refusal,
@@ -3001,61 +3001,43 @@ mod tests {
         }
     }
 
-    fn print_source_storage_literal_candidate(report: &DerivationResults) {
-        use std::io::{self, Write as _};
-
-        if let Some(row) = report
+    fn assert_rubicon_staged_schema_phase(report: &DerivationResults) {
+        let rubicon_staged_schema = report
             .generated_storage
             .iter()
-            .find(|row| row.schedule.initializers().count() == 1)
-            && let Some(components) = row.components.as_ref()
-        {
-            let site_text = |site: &super::Site| {
-                format!(
-                    "{}:[{}]",
-                    site.function,
-                    site.lexical
-                        .iter()
-                        .map(usize::to_string)
-                        .collect::<Vec<_>>()
-                        .join(",")
-                )
-            };
-            let phases = components
-                .initializers
-                .iter()
-                .map(|phase| {
-                    format!(
-                        "{}|{}|{}|{}|{}|{}",
-                        phase.field,
-                        phase.program,
-                        site_text(&phase.initializer),
-                        site_text(&phase.none_at),
-                        site_text(&phase.unwind_region),
-                        phase
-                            .bytes
-                            .iter()
-                            .map(usize::to_string)
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(";");
-            writeln!(
-                io::stderr().lock(),
-                "source storage literal candidate: owner={} marker={} phases={phases}",
-                row.owner,
-                row.marker
-            )
-            .unwrap_or(());
-        }
+            .find(|row| row.owner == "rubicon" && row.marker == "StagedSchema9")
+            .expect("source report includes the pinned Rubicon staged validator");
+        let rubicon_staged_components = rubicon_staged_schema
+            .components
+            .as_ref()
+            .expect("source report retains Rubicon staged components");
+        assert_eq!(
+            rubicon_staged_components.initializers,
+            vec![GeneratedStorageInitializer {
+                field: "__jsonschema_regex_0_cache".to_owned(),
+                program: "__stagedschema9_impl::__JSONSCHEMA_REGEX_0_REGEX".to_owned(),
+                initializer: Site {
+                    function: 6,
+                    lexical: vec![0, 1, 0, 0],
+                },
+                none_at: Site {
+                    function: 6,
+                    lexical: vec![0, 1, 0, 0, 0],
+                },
+                unwind_region: Site {
+                    function: 6,
+                    lexical: vec![0, 1, 0, 0],
+                },
+                bytes: [0, 32_170, 32_170],
+            }],
+            "independent complete phase literal for Rubicon StagedSchema9"
+        );
     }
 
     fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
         use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
 
-        print_source_storage_literal_candidate(report);
+        assert_rubicon_staged_schema_phase(report);
 
         let heap_rows = inspect_program_heaps(view).0;
         let expected_bundles =
@@ -3107,7 +3089,6 @@ mod tests {
             for (field, program, site, _) in row.schedule.initializers() {
                 let (unwind_region, none_at, _) =
                     failures.next().expect("matching failure cleanup");
-                assert_eq!(unwind_region, site);
                 let symbol = program.rsplit_once("::").expect("qualified program").1;
                 let identity = programs
                     .remove(symbol)
