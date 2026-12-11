@@ -4,7 +4,10 @@
 //! proofs at their caller. Unmentioned ledger components remain unproved.
 //! No engine/private-standard-library body is interpreted here.
 
-use super::{Binding, Premise, PremiseData, Refusal, RequiredConstants, programs, validate};
+use super::{
+    FixtureBinding, FixturePremiseData, Premise, Refusal, RequiredConstants, programs,
+    validate_fixture,
+};
 use crate::schema_validation::operations::WorkLedger;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,11 +105,11 @@ pub(super) fn current_p1_search_upper(
 }
 
 fn program_effects(
-    packet: &PremiseData<'_>,
-    binding: &Binding<'_>,
+    packet: &FixturePremiseData<'_>,
+    binding: &FixtureBinding<'_>,
     input: ProgramInputs,
 ) -> Result<ProgramEffects, EffectRefusal> {
-    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    validate_fixture(packet, binding).map_err(EffectRefusal::Premise)?;
     let byte_limit = multiply(input.search_calls, packet.binding.caps.bytes)?;
     if input.nfa_states == 0
         || input.map_buckets == 0
@@ -189,11 +192,11 @@ fn program_effects(
 }
 
 fn scalar_effects(
-    packet: &PremiseData<'_>,
-    binding: &Binding<'_>,
+    packet: &FixturePremiseData<'_>,
+    binding: &FixtureBinding<'_>,
     input: ScalarInputs,
 ) -> Result<WorkLedger, EffectRefusal> {
-    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    validate_fixture(packet, binding).map_err(EffectRefusal::Premise)?;
     let c = &packet.constants;
     let events = add(
         add(
@@ -214,12 +217,12 @@ fn scalar_effects(
 }
 
 fn uuid_effects(
-    packet: &PremiseData<'_>,
-    binding: &Binding<'_>,
+    packet: &FixturePremiseData<'_>,
+    binding: &FixtureBinding<'_>,
     length: u64,
     calls: u64,
 ) -> Result<WorkLedger, EffectRefusal> {
-    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    validate_fixture(packet, binding).map_err(EffectRefusal::Premise)?;
     let c = &packet.constants;
     let length_guards = multiply(required(c.u1_length_guard, Premise::U1)?, calls)?;
     let parsed_calls = if length == required(c.u1_length, Premise::U1)? {
@@ -250,11 +253,11 @@ fn uuid_effects(
 // scalar-only source recipe, precheck, Counter protocol and dependency join.
 // This is neither a work charge nor a claim about unbounded generic Serialize.
 fn counter_serialization_upper(
-    packet: &PremiseData<'_>,
-    binding: &Binding<'_>,
+    packet: &FixturePremiseData<'_>,
+    binding: &FixtureBinding<'_>,
     usize_bits: u32,
 ) -> Result<u64, EffectRefusal> {
-    validate(packet, binding).map_err(EffectRefusal::Premise)?;
+    validate_fixture(packet, binding).map_err(EffectRefusal::Premise)?;
     counter_prefix_upper(&packet.constants, packet.binding.caps.bytes, usize_bits)
 }
 
@@ -286,7 +289,7 @@ mod tests {
     use crate::schema_validation::operations::premises::{
         Premise,
         tests::{binding, packet},
-        validate,
+        validate_fixture,
     };
 
     fn input() -> ProgramInputs {
@@ -306,7 +309,10 @@ mod tests {
     fn program_effects_keep_units_and_intermediate_owners_disjoint() {
         let packet = packet();
         let binding = binding();
-        assert_eq!(validate(&packet, &binding).as_ref().map(|_| ()), Ok(()));
+        assert_eq!(
+            validate_fixture(&packet, &binding).as_ref().map(|_| ()),
+            Ok(())
+        );
         let result = program_effects(&packet, &binding, input());
         assert_eq!(result.as_ref().map(|_| ()), Ok(()));
         let effect = result.unwrap();

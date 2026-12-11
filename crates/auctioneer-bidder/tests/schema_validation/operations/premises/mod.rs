@@ -182,7 +182,7 @@ struct SearchProfile {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::schema_validation) struct Binding<'a> {
+pub(in crate::schema_validation) struct FixtureBinding<'a> {
     premise_digest: &'a str,
     dependencies: Dependencies<'a>,
     regex_patch: &'a str,
@@ -199,9 +199,9 @@ pub(in crate::schema_validation) struct Binding<'a> {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::schema_validation) struct PremiseData<'a> {
+pub(in crate::schema_validation) struct FixturePremiseData<'a> {
     qualification: Qualification,
-    binding: Binding<'a>,
+    binding: FixtureBinding<'a>,
     constants: RequiredConstants,
 }
 
@@ -222,7 +222,7 @@ pub(in crate::schema_validation) enum Refusal {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::schema_validation) struct CurrentContext<'a, 'source: 'a> {
+pub(in crate::schema_validation) struct Binding<'a, 'source: 'a> {
     pub build: &'a CurrentBuildData,
     pub registry: &'a RegistryProjection,
     pub programs: &'a programs::CurrentPrograms<'source>,
@@ -260,15 +260,13 @@ pub(in crate::schema_validation) enum TargetRequirement {
 }
 
 // A candidate retains real owners; it grants no applicability or covered-by closure.
-pub(in crate::schema_validation) struct CurrentPremiseData<'a, 'source: 'a> {
+pub(in crate::schema_validation) struct PremiseData<'a> {
     qualification: Qualification,
-    context: CurrentContext<'a, 'source>,
     constants: RequiredConstants,
     programs: Vec<programs::Association<'a, &'a HalfSearchCertificate>>,
     caps: Caps,
     scalar_profile: CurrentScalarProfile,
     scalar_sites: Vec<ScalarSourceDisposition>,
-    target_requirements: [TargetRequirement; 5],
 }
 
 // Owned correspondence DATA, not cost, layout or qualification authority.
@@ -311,14 +309,19 @@ impl CurrentPremiseObservation {
     }
 }
 
-impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
+impl<'a> PremiseData<'a> {
     pub(in crate::schema_validation) fn from_current(
-        context: CurrentContext<'a, 'source>,
+        context: Binding<'a, '_>,
     ) -> Result<CurrentPremiseObservation, Refusal> {
-        Self::observe(context)?.bind()?.into_observation()
+        let packet = Self::observe(context)?;
+        validate(&packet, &context)?;
+        packet.into_observation(context)
     }
 
-    fn into_observation(self) -> Result<CurrentPremiseObservation, Refusal> {
+    fn into_observation(
+        self,
+        context: Binding<'a, '_>,
+    ) -> Result<CurrentPremiseObservation, Refusal> {
         let scalar_counter_prefix_upper = [32, 64]
             .into_iter()
             .try_fold(0_u64, |upper, bits| {
@@ -362,19 +365,18 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             scalar_profile: self.scalar_profile,
             scalar_counter_prefix_upper: Some(scalar_counter_prefix_upper),
             scalar_sites: self.scalar_sites,
-            target_requirements: self.target_requirements,
-            binding: self.context.view.binding().clone(),
+            target_requirements: unavailable_target_requirements(),
+            binding: context.view.binding().clone(),
             programs,
             program_search_transition_upper,
         })
     }
 
     // Project observations without granting applicability or source completeness.
-    fn observe(context: CurrentContext<'a, 'source>) -> Result<Self, Refusal> {
+    fn observe(context: Binding<'a, '_>) -> Result<Self, Refusal> {
         let caps = current_caps(context)?;
         Ok(Self {
             qualification: Qualification::Unqualified,
-            context,
             constants: RequiredConstants::reviewed(),
             programs: context
                 .programs
@@ -392,40 +394,11 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             // against the same source owner before this observation escapes.
             scalar_sites: scalar_source_dispositions(context.scalar_calls)
                 .map_err(|_error| Refusal::ScalarProfile)?,
-            target_requirements: [
-                TargetRequirement::Unavailable(TargetFact::ArtifactAbiPanicLayoutAndFrames),
-                TargetRequirement::Unavailable(TargetFact::AllocatorAllocationSuccess),
-                TargetRequirement::Unavailable(TargetFact::ClockService),
-                TargetRequirement::Unavailable(TargetFact::EntropyService),
-                TargetRequirement::Unavailable(TargetFact::TargetPolicyAndFundingAcceptance),
-            ],
         })
     }
 
-    fn bind(self) -> Result<Self, Refusal> {
-        check_current_build(
-            self.context.build,
-            self.context.manifest,
-            self.context.view.binding(),
-            self.context.view.compiler(),
-        )?;
-        validate_dependencies(
-            self.context.registry,
-            self.context.dependencies.engine_source(),
-            self.context.dependencies.engine_features(),
-        )?;
-        super::lower::check_primitives(slice::from_ref(self.context.uuid))
-            .map_err(|_error| Refusal::Identity)?;
-        programs::check_program_context(self.context.view, self.context.programs)?;
-        self.check_associations()?;
-        self.check_caps()?;
-        self.check_scalar()?;
-        check_constants(&self.constants)?;
-        Ok(self)
-    }
-
-    fn check_associations(&self) -> Result<(), Refusal> {
-        let original = &self.context.programs.certificates;
+    fn check_associations(&self, context: &Binding<'_, '_>) -> Result<(), Refusal> {
+        let original = &context.programs.certificates;
         if self.programs.len() != original.len() {
             return Err(Refusal::ProgramProfile);
         }
@@ -445,7 +418,7 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
         Ok(())
     }
 
-    fn check_caps(&self) -> Result<(), Refusal> {
+    fn check_caps(&self, context: &Binding<'_, '_>) -> Result<(), Refusal> {
         let reviewed = Caps {
             bytes: 0x0001_0000,
             nodes: 4_096,
@@ -455,17 +428,17 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
             hybrid_bytes: 0x0001_0000,
             pool: 1,
         };
-        if self.caps != reviewed || self.caps != current_caps(self.context)? {
+        if self.caps != reviewed || self.caps != current_caps(*context)? {
             return Err(Refusal::Cap);
         }
         Ok(())
     }
 
-    fn check_scalar(&self) -> Result<(), Refusal> {
+    fn check_scalar(&self, context: &Binding<'_, '_>) -> Result<(), Refusal> {
         let profile = self.scalar_profile;
-        let source_sites = scalar_source_dispositions(self.context.scalar_calls)
+        let source_sites = scalar_source_dispositions(context.scalar_calls)
             .map_err(|_error| Refusal::ScalarProfile)?;
-        if profile != self.context.scalar.current_profile()
+        if profile != context.scalar.current_profile()
             || profile.writes_per_nonempty_request_upper != 1
             || profile.writes_per_empty_request_upper != 0
             || profile.interrupted_retries_upper != 0
@@ -478,11 +451,32 @@ impl<'a, 'source: 'a> CurrentPremiseData<'a, 'source> {
     }
 }
 
-fn validate_current_packet(_context: CurrentContext<'_, '_>) -> Result<Qualification, Refusal> {
-    Err(Refusal::CurrentContext)
+pub(in crate::schema_validation) fn validate(
+    packet: &PremiseData<'_>,
+    binding: &Binding<'_, '_>,
+) -> Result<Qualification, Refusal> {
+    check_current_build(
+        binding.build,
+        binding.manifest,
+        binding.view.binding(),
+        binding.view.compiler(),
+    )?;
+    validate_dependencies(
+        binding.registry,
+        binding.dependencies.engine_source(),
+        binding.dependencies.engine_features(),
+    )?;
+    super::lower::check_primitives(slice::from_ref(binding.uuid))
+        .map_err(|_error| Refusal::Identity)?;
+    programs::check_program_context(binding.view, binding.programs)?;
+    packet.check_associations(binding)?;
+    packet.check_caps(binding)?;
+    packet.check_scalar(binding)?;
+    check_constants(&packet.constants)?;
+    Ok(packet.qualification)
 }
 
-fn current_caps(context: CurrentContext<'_, '_>) -> Result<Caps, Refusal> {
+fn current_caps(context: Binding<'_, '_>) -> Result<Caps, Refusal> {
     let limits = context.programs.histories.input_limits;
     let (hostname, _) = context.view.runtime_hostname();
     let hostname_bytes = context
@@ -509,6 +503,16 @@ fn current_caps(context: CurrentContext<'_, '_>) -> Result<Caps, Refusal> {
             .map_err(|_error| Refusal::Cap)?,
         pool: u64::try_from(config.get_pool_capacity()).map_err(|_error| Refusal::Cap)?,
     })
+}
+
+fn unavailable_target_requirements() -> [TargetRequirement; 5] {
+    [
+        TargetRequirement::Unavailable(TargetFact::ArtifactAbiPanicLayoutAndFrames),
+        TargetRequirement::Unavailable(TargetFact::AllocatorAllocationSuccess),
+        TargetRequirement::Unavailable(TargetFact::ClockService),
+        TargetRequirement::Unavailable(TargetFact::EntropyService),
+        TargetRequirement::Unavailable(TargetFact::TargetPolicyAndFundingAcceptance),
+    ]
 }
 
 // Actual retained-owner observations, not a qualification or target receipt.
@@ -716,9 +720,9 @@ fn validate_engine(engine: &VerifiedSource, features: &[String]) -> Result<(), R
     Ok(())
 }
 
-pub(in crate::schema_validation) fn validate(
-    packet: &PremiseData<'_>,
-    binding: &Binding<'_>,
+pub(in crate::schema_validation) fn validate_fixture(
+    packet: &FixturePremiseData<'_>,
+    binding: &FixtureBinding<'_>,
 ) -> Result<Qualification, Refusal> {
     let actual = &packet.binding;
     for (value, bound) in [
@@ -838,10 +842,10 @@ fn check_constants(constants: &RequiredConstants) -> Result<(), Refusal> {
 pub(in crate::schema_validation) mod tests {
     use super::validate_dependencies;
     use super::{
-        Binding, Caps, CurrentContext, CurrentPremiseData, CurrentPremiseObservation,
-        CurrentScalarProfile, Dependencies, Dependency, MatchKind, Premise, PremiseData,
-        Qualification, Refusal, RequiredConstants, SearchApi, SearchProfile, TargetFact,
-        TargetRequirement, validate, validate_current_packet,
+        Binding, Caps, CurrentPremiseObservation, CurrentScalarProfile, Dependencies, Dependency,
+        FixtureBinding, FixturePremiseData, MatchKind, Premise, PremiseData, Qualification,
+        Refusal, RequiredConstants, SearchApi, SearchProfile, TargetFact, TargetRequirement,
+        validate, validate_fixture,
     };
     use crate::schema_build::{RegistryPackage, RegistryProjection, schema_regex_vendor};
     use crate::schema_cache_bounds::NfaDimensions;
@@ -1086,17 +1090,17 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn current_probe<'a, 'source: 'a>(
-        context: CurrentContext<'a, 'source>,
-        edit: impl FnOnce(&mut CurrentPremiseData<'a, 'source>) -> Result<(), Refusal>,
+        context: Binding<'a, 'source>,
+        edit: impl FnOnce(&mut PremiseData<'a>) -> Result<(), Refusal>,
     ) -> Result<(), Refusal> {
-        let mut candidate = CurrentPremiseData::observe(context)?;
+        let mut candidate = PremiseData::observe(context)?;
         edit(&mut candidate)?;
-        candidate.bind().map(|_packet| ())
+        validate(&candidate, &context).map(|_qualification| ())
     }
 
     // Association controls edit projected DATA only; report asserts after closing.
     pub(in crate::schema_validation) fn collect_current_scalar_site_controls(
-        context: CurrentContext<'_, '_>,
+        context: Binding<'_, '_>,
     ) -> Vec<CurrentPremiseControl> {
         type CallEdit = fn(&mut OriginalCall);
         let edits: [(&str, CallEdit); 6] = [
@@ -1185,7 +1189,7 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn collect_scalar_site_edit(
-        context: CurrentContext<'_, '_>,
+        context: Binding<'_, '_>,
         name: &str,
         edit: impl Fn(&mut Vec<ScalarSourceDisposition>),
         controls: &mut Vec<CurrentPremiseControl>,
@@ -1232,9 +1236,9 @@ pub(in crate::schema_validation) mod tests {
 
     // Return every outcome; the report owner asserts only after its closing checks.
     pub(in crate::schema_validation) fn collect_current_premise_controls(
-        context: CurrentContext<'_, '_>,
+        context: Binding<'_, '_>,
     ) -> Vec<CurrentPremiseControl> {
-        let positive = CurrentPremiseData::from_current(context)
+        let positive = PremiseData::from_current(context)
             .map(|packet| (packet.qualification, packet.target_requirements));
         let mut controls = vec![CurrentPremiseControl {
             name: "actual numeric association remains unqualified".into(),
@@ -1245,7 +1249,9 @@ pub(in crate::schema_validation) mod tests {
         }];
         controls.push(CurrentPremiseControl {
             name: "actual capture validates a typed premise packet".into(),
-            actual: validate_current_packet(context).map(|_qualification| ()),
+            actual: PremiseData::observe(context)
+                .and_then(|packet| validate(&packet, &context))
+                .map(|_qualification| ()),
             expected: Ok(()),
         });
         controls.push(CurrentPremiseControl {
@@ -1277,13 +1283,13 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn collect_current_constant_controls(
-        context: CurrentContext<'_, '_>,
+        context: Binding<'_, '_>,
         controls: &mut Vec<CurrentPremiseControl>,
     ) {
         for (index, (premise, slot, expected)) in constants().into_iter().enumerate() {
             controls.push(CurrentPremiseControl {
                 name: format!("actual numeric before-state {index}: {premise:?}"),
-                actual: CurrentPremiseData::observe(context).and_then(|mut packet| {
+                actual: PremiseData::observe(context).and_then(|mut packet| {
                     if *slot(&mut packet.constants) == Some(expected) {
                         Ok(())
                     } else {
@@ -1304,7 +1310,7 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn collect_current_cap_controls(
-        context: CurrentContext<'_, '_>,
+        context: Binding<'_, '_>,
         controls: &mut Vec<CurrentPremiseControl>,
     ) {
         let caps: [(&str, CapSlot, u64, u64); 7] = [
@@ -1319,7 +1325,7 @@ pub(in crate::schema_validation) mod tests {
         for (name, slot, expected, changed) in caps {
             controls.push(CurrentPremiseControl {
                 name: format!("actual cap before-state: {name}"),
-                actual: CurrentPremiseData::observe(context).and_then(|mut packet| {
+                actual: PremiseData::observe(context).and_then(|mut packet| {
                     if *slot(&mut packet.caps) == expected {
                         Ok(())
                     } else {
@@ -1340,7 +1346,7 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn collect_current_program_controls(
-        context: CurrentContext<'_, '_>,
+        context: Binding<'_, '_>,
         controls: &mut Vec<CurrentPremiseControl>,
     ) {
         controls.push(CurrentPremiseControl {
@@ -1387,14 +1393,14 @@ pub(in crate::schema_validation) mod tests {
     }
 
     fn collect_current_scalar_controls(
-        context: CurrentContext<'_, '_>,
+        context: Binding<'_, '_>,
         controls: &mut Vec<CurrentPremiseControl>,
     ) {
         type ScalarEdit = fn(&mut CurrentScalarProfile);
 
         controls.push(CurrentPremiseControl {
             name: "actual scalar protocol before-state".into(),
-            actual: CurrentPremiseData::observe(context).and_then(|packet| {
+            actual: PremiseData::observe(context).and_then(|packet| {
                 let profile = packet.scalar_profile;
                 if profile.raw_utf8_with_quotes_upper == 0
                     && profile.writes_per_nonempty_request_upper == 1
@@ -1692,8 +1698,8 @@ pub(in crate::schema_validation) mod tests {
         }
     }
 
-    pub(in crate::schema_validation) fn binding() -> Binding<'static> {
-        Binding {
+    pub(in crate::schema_validation) fn binding() -> FixtureBinding<'static> {
+        FixtureBinding {
             premise_digest: "synthetic-unqualified-packet",
             dependencies: Dependencies {
                 regex: Dependency {
@@ -1753,8 +1759,8 @@ pub(in crate::schema_validation) mod tests {
         }
     }
 
-    pub(in crate::schema_validation) fn packet() -> PremiseData<'static> {
-        PremiseData {
+    pub(in crate::schema_validation) fn packet() -> FixturePremiseData<'static> {
+        FixturePremiseData {
             qualification: Qualification::Unqualified,
             binding: binding(),
             constants: RequiredConstants {
@@ -1807,43 +1813,43 @@ pub(in crate::schema_validation) mod tests {
     }
 
     pub(in crate::schema_validation) fn compiler_slot<'a>(
-        binding: &'a mut Binding<'static>,
+        binding: &'a mut FixtureBinding<'static>,
     ) -> &'a mut &'static str {
         &mut binding.compiler
     }
 
     pub(in crate::schema_validation) fn std_abi_allocator_service_slot<'a>(
-        binding: &'a mut Binding<'static>,
+        binding: &'a mut FixtureBinding<'static>,
     ) -> &'a mut &'static str {
         &mut binding.std_abi_allocator_service
     }
 
     pub(in crate::schema_validation) fn packet_binding_mut<'a>(
-        packet: &'a mut PremiseData<'static>,
-    ) -> &'a mut Binding<'static> {
+        packet: &'a mut FixturePremiseData<'static>,
+    ) -> &'a mut FixtureBinding<'static> {
         &mut packet.binding
     }
 
-    fn assert_valid(packet: &PremiseData<'_>, bound: &Binding<'_>) {
+    fn assert_valid(packet: &FixturePremiseData<'_>, bound: &FixtureBinding<'_>) {
         assert_eq!(packet.qualification, Qualification::Unqualified);
         assert_eq!(
-            validate(packet, bound),
+            validate_fixture(packet, bound),
             Ok(Qualification::Unqualified),
             "complete synthetic before-state must be accepted without qualification"
         );
     }
 
     fn assert_binding_drift(
-        original: &PremiseData<'static>,
-        bound: &Binding<'static>,
-        changed: &Binding<'static>,
+        original: &FixturePremiseData<'static>,
+        bound: &FixtureBinding<'static>,
+        changed: &FixtureBinding<'static>,
         expected: Refusal,
     ) {
         assert_ne!(changed, bound, "each control must alter the before-state");
-        assert_eq!(validate(original, changed), Err(expected));
+        assert_eq!(validate_fixture(original, changed), Err(expected));
         let mut changed_packet = original.clone();
         changed_packet.binding = changed.clone();
-        assert_eq!(validate(&changed_packet, bound), Err(expected));
+        assert_eq!(validate_fixture(&changed_packet, bound), Err(expected));
     }
 
     fn neighboring_values(expected: u64) -> BTreeSet<u64> {
@@ -1857,7 +1863,7 @@ pub(in crate::schema_validation) mod tests {
         }
     }
 
-    type IdentitySlot = for<'a> fn(&'a mut Binding<'static>) -> &'a mut &'static str;
+    type IdentitySlot = for<'a> fn(&'a mut FixtureBinding<'static>) -> &'a mut &'static str;
     type DependencySlot = for<'a> fn(&'a mut Dependencies<'static>) -> &'a mut Dependency<'static>;
     type CapSlot = fn(&mut Caps) -> &mut u64;
     type NumericSlot = fn(&mut RequiredConstants) -> &mut Option<u64>;
@@ -1948,10 +1954,16 @@ pub(in crate::schema_validation) mod tests {
             let mut changed_packet = original.clone();
             assert!(!slot(&mut changed_packet.binding).is_empty());
             *slot(&mut changed_packet.binding) = "changed-unqualified-identity";
-            assert_eq!(validate(&changed_packet, &bound), Err(Refusal::Identity));
+            assert_eq!(
+                validate_fixture(&changed_packet, &bound),
+                Err(Refusal::Identity)
+            );
             let mut changed_bound = bound.clone();
             *slot(&mut changed_bound) = "changed-unqualified-identity";
-            assert_eq!(validate(&original, &changed_bound), Err(Refusal::Identity));
+            assert_eq!(
+                validate_fixture(&original, &changed_bound),
+                Err(Refusal::Identity)
+            );
         }
     }
 
@@ -2067,7 +2079,7 @@ pub(in crate::schema_validation) mod tests {
             assert_eq!(*slot(&mut changed.constants), Some(expected));
             *slot(&mut changed.constants) = None;
             assert_eq!(
-                validate(&changed, &bound),
+                validate_fixture(&changed, &bound),
                 Err(Refusal::MissingNumeric(premise))
             );
         }
@@ -2084,7 +2096,7 @@ pub(in crate::schema_validation) mod tests {
                 assert_eq!(*slot(&mut changed.constants), Some(expected));
                 *slot(&mut changed.constants) = Some(replacement);
                 assert_eq!(
-                    validate(&changed, &bound),
+                    validate_fixture(&changed, &bound),
                     Err(Refusal::NumericChanged(premise))
                 );
             }

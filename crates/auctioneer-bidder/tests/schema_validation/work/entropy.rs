@@ -97,8 +97,8 @@ struct CallbackData {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ConstructionData {
-    premise: premises::PremiseData<'static>,
-    binding: premises::Binding<'static>,
+    premise: premises::FixturePremiseData<'static>,
+    binding: premises::FixtureBinding<'static>,
     compiler: CompilerData,
     workspace: PathBuf,
     features: BTreeSet<String>,
@@ -479,8 +479,8 @@ mod tests {
             *count = 0;
         }
         zero.hostname.1 = 0;
-        let slots: [for<'a> fn(&'a mut premises::Binding<'static>) -> &'a mut &'static str; 2] =
-            [compiler_slot, std_abi_allocator_service_slot];
+        let slots: [for<'a> fn(&'a mut premises::FixtureBinding<'static>) -> &'a mut &'static str;
+            2] = [compiler_slot, std_abi_allocator_service_slot];
         for calls in [&invocations, &zero] {
             for slot in slots {
                 let mut changed_binding = data.clone();
@@ -808,7 +808,7 @@ fn source_contract(
     expected_compiler: &CompilerData,
     invocations: &InvocationData,
 ) -> Result<SeedContract, Refusal> {
-    premises::validate(&data.premise, &data.binding).map_err(Refusal::Premise)?;
+    premises::validate_fixture(&data.premise, &data.binding).map_err(Refusal::Premise)?;
     let hostname_caches = source::check(data, expected_compiler)?;
     // Exactly the existing validated SeedMultiplicity ceiling, including eager
     // inactive siblings; no private constructor or std service body is parsed.

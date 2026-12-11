@@ -760,21 +760,19 @@ fn inspect_current_sources(
         .and_then(|_profile| work::scalar_source_dispositions(&inspection.calls.coordinator));
     let input_stack = work::matched_context_definitions(inputs, seed, view)
         .map(|definitions| stack::input_stack_data(&definitions));
-    let numeric = operations::premises::CurrentPremiseData::from_current(
-        operations::premises::CurrentContext {
-            build: &build,
-            registry,
-            programs: &programs,
-            scalar: scalar.as_ref().map_err(|_error| {
-                Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
-            })?,
-            scalar_calls: &inspection.calls.coordinator,
-            uuid: &primitive,
-            manifest,
-            view,
-            dependencies,
-        },
-    )
+    let numeric = operations::premises::PremiseData::from_current(operations::premises::Binding {
+        build: &build,
+        registry,
+        programs: &programs,
+        scalar: scalar.as_ref().map_err(|_error| {
+            Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
+        })?,
+        scalar_calls: &inspection.calls.coordinator,
+        uuid: &primitive,
+        manifest,
+        view,
+        dependencies,
+    })
     .map_err(Refusal::DependencyProfile)?;
     Ok(CurrentSourceInspection {
         primitive,
@@ -1239,7 +1237,7 @@ mod tests {
         CurrentPremiseControl, collect_current_observation_controls,
         collect_current_premise_controls, collect_current_scalar_site_controls,
     };
-    use crate::schema_validation::operations::premises::{CurrentBuildData, CurrentContext};
+    use crate::schema_validation::operations::premises::{Binding, CurrentBuildData};
     use crate::schema_validation::{
         handoff, operations, public_names as dispositions, stack, type_support,
         work::{self, CallerInspection, SourceHistories},
@@ -1963,7 +1961,7 @@ mod tests {
                 .map_err(|_error| {
                     Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
                 })?;
-        let context = CurrentContext {
+        let context = Binding {
             build: &build,
             registry,
             programs: &programs,
