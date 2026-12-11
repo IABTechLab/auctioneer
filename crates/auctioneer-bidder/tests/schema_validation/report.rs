@@ -635,6 +635,42 @@ fn derive_generated_storage_components(
     })
 }
 
+fn derive_single_dispatch_storage(
+    schedules: &[GeneratedStorageSchedule],
+) -> Result<SingleDispatchStorage, Refusal> {
+    let mut owner_peaks = BTreeMap::new();
+    for row in schedules {
+        let dispatch = row
+            .dispatch
+            .as_ref()
+            .map_err(|_error| Refusal::StorageLifecycle)?;
+        let (owner, marker, roots) = dispatch.association();
+        let (factory, validation) = row.schedule.roots();
+        if owner != row.owner.as_str()
+            || marker != row.marker.as_str()
+            || roots != [factory, validation]
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+        let peak = row
+            .components
+            .as_ref()
+            .ok_or(Refusal::StorageLifecycle)?
+            .bundle[3];
+        if owner_peaks
+            .insert((owner.to_owned(), marker.to_owned()), peak)
+            .is_some()
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
+    let peak_bytes = maximum_owner_peak(&owner_peaks).ok_or(Refusal::StorageLifecycle)?;
+    Ok(SingleDispatchStorage {
+        owner_peaks,
+        peak_bytes,
+    })
+}
+
 fn derive_current_derivations(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
@@ -677,6 +713,7 @@ fn derive_current_derivations(
             schedule,
         });
     }
+    let single_dispatch_storage = derive_single_dispatch_storage(&generated_storage)?;
     Ok(DerivationResults {
         storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -684,7 +721,7 @@ fn derive_current_derivations(
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
-        single_dispatch_storage: Err(Refusal::StorageLifecycle),
+        single_dispatch_storage: Ok(single_dispatch_storage),
     })
 }
 
