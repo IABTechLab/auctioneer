@@ -59,9 +59,9 @@ mod tests {
         phases: Vec<PhaseObservation>,
     }
 
-    struct ProgramHeapAnalysis {
-        identity: String,
-        heap: Result<MetaCacheHeap, MetaHeapError>,
+    pub(super) struct ProgramHeapAnalysis {
+        pub(super) identity: String,
+        pub(super) heap: Result<MetaCacheHeap, MetaHeapError>,
         components: Result<[usize; 4], String>,
     }
 
@@ -98,7 +98,9 @@ mod tests {
         ])
     }
 
-    fn inspect_program_heaps(view: ValidationView<'_>) -> (Vec<ProgramHeapAnalysis>, Vec<String>) {
+    pub(super) fn inspect_program_heaps(
+        view: ValidationView<'_>,
+    ) -> (Vec<ProgramHeapAnalysis>, Vec<String>) {
         use crate::schema_hybrid_prefix::for_meta_pattern;
 
         // Supplied native model DATA, not actual target/layout authority.
@@ -350,7 +352,7 @@ mod tests {
     // Independent metadata join, not a second numeric oracle. Literal unit
     // rows own arithmetic; this follows descriptor IDs rather than initializer
     // symbols or program_peak, keeping the lookup under test out of its oracle.
-    fn expected_cache_bundles(
+    pub(super) fn expected_cache_bundles(
         view: ValidationView<'_>,
         heaps: &[ProgramHeapAnalysis],
     ) -> Result<BTreeMap<String, [usize; 4]>, String> {

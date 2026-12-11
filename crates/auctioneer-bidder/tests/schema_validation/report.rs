@@ -114,8 +114,25 @@ struct GeneratedStorageSchedule {
     marker: String,
     schedule: storage::OwnerSchedule,
     lifecycle: GeneratedFieldLifecycleData,
+    components: Option<GeneratedStorageComponents>,
     stack: Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
     dispatch: Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct GeneratedStorageComponents {
+    bundle: [usize; 4],
+    initializers: Vec<GeneratedStorageInitializer>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct GeneratedStorageInitializer {
+    field: String,
+    program: String,
+    initializer: Site,
+    none_at: Site,
+    unwind_region: Site,
+    bytes: [usize; 3],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -462,6 +479,7 @@ fn derive_current_derivations(
             owner: owner.clone(),
             marker: marker.clone(),
             lifecycle: GeneratedFieldLifecycleData::from_source(&lifecycle),
+            components: None,
             stack: stack::generated_stack_data(body.recipe(), &schedule),
             dispatch: stack::generated_dispatch_stack_data(
                 body.recipe(),
@@ -2749,6 +2767,7 @@ mod tests {
                     describe_validation(seed, view, bodies, forwarding, census, coverage).unwrap();
                 assert_eq!(report.document, current);
                 assert_generated_storage_sources(&report, view);
+                assert_generated_storage_components(&report, view);
                 assert_generated_stack_sources(&report, bodies);
                 assert_generated_dispatch_sources(&report, view);
                 assert_source_derivation_output(&report);
@@ -2831,6 +2850,93 @@ mod tests {
                     .transfers
                     .iter()
                     .all(|site| site != &row.lifecycle.validation_borrow)
+            );
+        }
+    }
+
+    fn assert_generated_storage_components(report: &CurrentReport, view: ValidationView<'_>) {
+        use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
+
+        let heap_rows = inspect_program_heaps(view).0;
+        let expected_bundles =
+            expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
+        let heaps_by_identity = heap_rows
+            .iter()
+            .map(|row| {
+                (
+                    row.identity.as_str(),
+                    row.heap.as_ref().expect("program heap exists").peak,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            expected_bundles.len(),
+            report.derivations.generated_storage.len()
+        );
+
+        for row in &report.derivations.generated_storage {
+            let components = row
+                .components
+                .as_ref()
+                .expect("canonical report retains actual component/prefix join");
+            let expected_bundle = expected_bundles
+                .get(&row.owner)
+                .expect("each generated owner has a component bundle");
+            assert_eq!(
+                components.bundle, *expected_bundle,
+                "independent bundle oracle for {}",
+                row.owner
+            );
+
+            let declarations = view.graph()["declarations"]
+                .as_array()
+                .expect("declarations");
+            let mut matching = declarations.iter().filter(|declaration| {
+                declaration["owner"].as_str() == Some(row.owner.as_str())
+                    && declaration["marker"].as_str() == Some(row.marker.as_str())
+            });
+            let declaration = matching.next().expect("source declaration");
+            assert!(matching.next().is_none(), "unique source declaration");
+            let mut programs = BTreeMap::new();
+            for program in declaration["programs"].as_array().expect("programs") {
+                let symbol = program["symbol"].as_str().expect("program symbol");
+                let identity = program["identity"].as_str().expect("program identity");
+                assert!(programs.insert(symbol, identity).is_none());
+            }
+
+            let mut completed_bytes = 0_usize;
+            let mut failures = row.schedule.failed_initializers();
+            let mut expected_phases = Vec::new();
+            for (field, program, site, _) in row.schedule.initializers() {
+                let (unwind_region, none_at, _) =
+                    failures.next().expect("matching failure cleanup");
+                assert_eq!(unwind_region, site);
+                let symbol = program.rsplit_once("::").expect("qualified program").1;
+                let identity = programs
+                    .remove(symbol)
+                    .expect("declared initializer program");
+                let constructor_bytes = *heaps_by_identity
+                    .get(identity)
+                    .expect("initializer program heap");
+                let peak_bytes = completed_bytes
+                    .checked_add(constructor_bytes)
+                    .expect("component prefix arithmetic");
+                expected_phases.push(GeneratedStorageInitializer {
+                    field: field.to_owned(),
+                    program: program.to_owned(),
+                    initializer: site.clone(),
+                    none_at: none_at.clone(),
+                    unwind_region: unwind_region.clone(),
+                    bytes: [completed_bytes, constructor_bytes, peak_bytes],
+                });
+                completed_bytes = peak_bytes;
+            }
+            assert!(programs.is_empty(), "all declared programs are initialized");
+            assert!(failures.next().is_none(), "all cleanup rows are consumed");
+            assert_eq!(
+                components.initializers, expected_phases,
+                "prefix phases for {}",
+                row.owner
             );
         }
     }
