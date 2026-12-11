@@ -117,6 +117,18 @@ impl<'a> Registry<'a> {
     }
 
     fn symbol(&self, module: &str, name: &str) -> Result<Option<Symbol<'a>>, Refusal> {
+        let (resolved, unresolved_import) = self.lookup_symbol(module, name)?;
+        if resolved.is_none() && unresolved_import {
+            return Err(unsupported_item(module, name));
+        }
+        Ok(resolved)
+    }
+
+    fn lookup_symbol(
+        &self,
+        module: &str,
+        name: &str,
+    ) -> Result<(Option<Symbol<'a>>, bool), Refusal> {
         let file = self.module(module)?;
         let mut found = Vec::new();
         let mut unresolved_import = false;
@@ -166,10 +178,16 @@ impl<'a> Registry<'a> {
                 found.push(Symbol::Unsupported);
             }
             if let syn::Item::Macro(macro_item) = item {
-                // A module-level invocation can synthesize any reached item.
-                // A definition only conflicts with the queried macro name.
+                // A macro definition is inert until called. For an invocation,
+                // only the invoked macro whose path names this item can affect
+                // the lookup; unrelated module macros do not blanket-refuse it.
                 if macro_item.ident.is_none()
-                    || macro_item.ident.as_ref().is_some_and(|ident| ident == name)
+                    && macro_item
+                        .mac
+                        .path
+                        .segments
+                        .last()
+                        .is_some_and(|segment| segment.ident == name)
                 {
                     found.push(Symbol::Unsupported);
                 }
@@ -194,14 +212,11 @@ impl<'a> Registry<'a> {
         if found.len() > 1 {
             return Err(unsupported_item(module, name));
         }
-        if found.is_empty() && unresolved_import {
-            return Err(unsupported_item(module, name));
-        }
         let resolved = found.pop();
         if matches!(resolved, Some(Symbol::Unsupported)) {
             return Err(unsupported_item(module, name));
         }
-        Ok(resolved)
+        Ok((resolved, unresolved_import))
     }
 
     fn named(
@@ -217,7 +232,8 @@ impl<'a> Registry<'a> {
             .split_first()
             .ok_or_else(|| unsupported_item(module, "<empty path>"))?;
         if !absolute && !matches!(first.as_str(), "crate" | "self" | "super") {
-            if let Some(symbol) = self.symbol(module, first)? {
+            let (symbol, unresolved_import) = self.lookup_symbol(module, first)?;
+            if let Some(symbol) = symbol {
                 return match symbol {
                     Symbol::Declaration(_) if tail.is_empty() => Ok(Ty::Own(Id {
                         module: module.to_owned(),
@@ -254,6 +270,13 @@ impl<'a> Registry<'a> {
                         Err(unsupported_item(module, first))
                     }
                 };
+            }
+            if unresolved_import {
+                if let Some(name) = foreign(&parts.join("::")) {
+                    return external(name, arguments)
+                        .map_err(|_error| unsupported_item(module, first));
+                }
+                return Err(unsupported_item(module, first));
             }
             if tail.is_empty()
                 && let Some(name) = prelude(first)
