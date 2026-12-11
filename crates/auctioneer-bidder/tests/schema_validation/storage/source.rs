@@ -1515,6 +1515,7 @@ mod tests {
                     .unwrap();
                 let roots = native_roots(view.graph(), &analysis.owner, &analysis.marker);
                 assert_owner(analysis, declaration, &roots);
+                assert_actual_field_lifecycle(analysis);
             }
             let mut changed = CapturedSeed {
                 identity_sha256: seed.identity_sha256.clone(),
@@ -1534,6 +1535,105 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    fn assert_actual_field_lifecycle(analysis: &OwnerAnalysis) {
+        let recipe = analysis.operations.recipe();
+        let lifecycle = analysis
+            .schedule
+            .generated_field_lifecycle(recipe)
+            .expect("actual source schedule has a generated lifecycle");
+        let factory = recipe
+            .functions
+            .get(&analysis.schedule.factory_root)
+            .expect("actual source factory root");
+        let mapped = super::single_expression(&factory.body).expect("single cache mapping");
+        let (cache_factory_root, _, _) = super::factory_link(
+            recipe,
+            analysis.schedule.factory_root,
+            &analysis.schedule.wrapper,
+        )
+        .expect("actual cache factory link");
+        let cache_factory = recipe
+            .functions
+            .get(&cache_factory_root)
+            .expect("actual inner cache factory");
+        let Kind::Scope { steps, .. } = &cache_factory.body.kind else {
+            panic!("actual inner factory scope")
+        };
+        let [readiness, _] = steps.as_slice() else {
+            panic!("actual readiness and construction steps")
+        };
+        let Kind::Choice { arms, .. } = &readiness.kind else {
+            panic!("actual readiness choice")
+        };
+        let [failure, _] = arms.as_slice() else {
+            panic!("actual readiness failure and success arms")
+        };
+        let readiness_none =
+            super::single_expression(&failure.body).expect("actual readiness None expression");
+        let (
+            transfer_site,
+            protocol,
+            callee,
+            input,
+            payload,
+            transferred_field,
+            destination,
+            output,
+        ) = lifecycle.option_map_transfer().parts();
+        assert_eq!(transfer_site, &mapped.site);
+        assert_eq!(protocol, Primitive::ValueAccess);
+        assert_eq!(callee, "Option::map");
+        assert_eq!(transferred_field, "__inner");
+        assert_eq!(destination, payload);
+        assert_eq!(input.ty, Ty::Option(Box::new(payload.ty.clone())));
+        assert_eq!(output.ty, Ty::Cache(analysis.schedule.wrapper.clone()));
+
+        let expected_drops = analysis
+            .schedule
+            .initializers
+            .iter()
+            .map(|initializer| {
+                let (field, program, site, _) = initializer.parts();
+                (field, program, site)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lifecycle.on_wrapper_drop().duties().collect::<Vec<_>>(),
+            expected_drops,
+            "every actual cache field is owned by the wrapper drop"
+        );
+
+        let (readiness_site, readiness_drops) = lifecycle.initial_readiness().on_none();
+        assert_eq!(readiness_site, &readiness_none.site);
+        assert!(readiness_drops.duties().next().is_none());
+        let (readiness_unwind_site, readiness_unwind_drops) =
+            lifecycle.initial_readiness().on_unwind_in_region();
+        assert_eq!(readiness_unwind_site, &readiness.site);
+        assert!(readiness_unwind_drops.duties().next().is_none());
+        let field_cleanups = lifecycle.field_initializers();
+        assert_eq!(field_cleanups.len(), analysis.schedule.initializers.len());
+        for (index, cleanup) in field_cleanups.enumerate() {
+            let initializer = &analysis.schedule.initializers[index];
+            let expected_prefix = analysis
+                .schedule
+                .initializers
+                .iter()
+                .take(index)
+                .map(|completed| {
+                    let (field, program, site, _) = completed.parts();
+                    (field, program, site)
+                })
+                .collect::<Vec<_>>();
+            let (none_site, none_drops) = cleanup.on_none();
+            assert_eq!(none_site, &initializer.early_return);
+            assert_eq!(none_drops.duties().collect::<Vec<_>>(), expected_prefix);
+
+            let (unwind_site, unwind_drops) = cleanup.on_unwind_in_region();
+            assert_eq!(unwind_site, &initializer.site);
+            assert_eq!(unwind_drops.duties().collect::<Vec<_>>(), expected_prefix);
+        }
     }
 
     // Private emitter-shaped input only; it never enters the actual-source join.
@@ -1653,10 +1753,13 @@ mod tests {
             else {
                 return;
             };
-            if callee != "Option::map" {
+            if callee != "Option::map" || !contains_inner_wrapper_constructor(body) {
                 return;
             }
-            assert!(!map_callback_found, "one optional cache map callback");
+            assert!(
+                !map_callback_found,
+                "one Option::map transfers the cache into its wrapper"
+            );
             map_callback_found = true;
             match mutation {
                 "borrowed-parameter" => {
@@ -1690,6 +1793,17 @@ mod tests {
         if matches!(mutation, "different-field" | "different-destination") {
             assert!(wrapper_constructor_found, "one inner-wrapper transfer");
         }
+    }
+
+    fn contains_inner_wrapper_constructor(op: &Op) -> bool {
+        let mut found = false;
+        let walked = model::walk(op, &mut |candidate| {
+            if let Kind::Construct { fields, .. } = &candidate.kind {
+                found |= fields.iter().any(|(field, _)| field == "__inner");
+            }
+            Ok(())
+        });
+        walked.is_ok() && found
     }
 
     fn walk_mut(op: &mut Op, visit: &mut impl FnMut(&mut Op)) {
