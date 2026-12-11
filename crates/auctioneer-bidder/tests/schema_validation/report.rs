@@ -1261,10 +1261,11 @@ mod tests {
     use super::{
         Bodies, Config, ContextDuty, ContextRole, CoverageData, CurrentReport, DerivationResults,
         DropDutyData, Duty, GeneratedStorageInitializer, Refusal, RegistryProjection,
-        ReportInspection, ResolvedRegexDependencies, Site, check_configuration_binding,
-        check_current_output, check_current_report, check_dependency_context,
-        check_program_context, describe_validation, independent_program_search_upper,
-        inspect_current_report, maximum_owner_peak, qualification_refusal,
+        ReportInspection, ResolvedRegexDependencies, SingleDispatchStorage, Site,
+        check_configuration_binding, check_current_output, check_current_report,
+        check_dependency_context, check_program_context, describe_validation,
+        independent_program_search_upper, inspect_current_report, maximum_owner_peak,
+        qualification_refusal,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
