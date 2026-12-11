@@ -676,8 +676,19 @@ mod tests {
         let mut results = Vec::new();
         for (name, addition, derives, refuses) in lexical_expansion_cases() {
             let mut changed = fixture();
+            let mut unvisited = syn::File {
+                frontmatter: None,
+                shebang: None,
+                attrs: Vec::new(),
+                items: Vec::new(),
+            };
             let before = analyze(&baseline);
-            changed[1].items.push(addition);
+            let unvisited_case = matches!(name, "unvisited function" | "unvisited type");
+            if unvisited_case {
+                unvisited.items.push(addition);
+            } else {
+                changed[1].items.push(addition);
+            }
             if let Some(attribute) = derives {
                 request(&mut changed).attrs.push(attribute);
                 if name.contains("serde") {
@@ -686,11 +697,31 @@ mod tests {
                     ));
                 }
             }
+            let mut changed_tokens = changed.iter().map(tokens).collect::<Vec<_>>();
+            if unvisited_case {
+                changed_tokens.push(tokens(&unvisited));
+            }
             assert_ne!(
-                changed.iter().map(tokens).collect::<Vec<_>>(),
+                changed_tokens,
                 baseline.iter().map(tokens).collect::<Vec<_>>(),
                 "{name}"
             );
+            let altered = if unvisited_case {
+                let mut sources = source_modules(&changed);
+                sources.push(SourceModule {
+                    module: "fake::unused",
+                    file: &unvisited,
+                });
+                derive(
+                    &sources,
+                    &[Root {
+                        module: "fake::request",
+                        name: "FakeRequest",
+                    }],
+                )
+            } else {
+                analyze(&changed)
+            };
             let expected_changed = if refuses {
                 Err(Refusal::UnsupportedItem {
                     module: "fake::request".to_owned(),
@@ -699,13 +730,7 @@ mod tests {
             } else {
                 Ok(wanted.clone())
             };
-            results.push((
-                name,
-                before,
-                analyze(&changed),
-                expected_changed,
-                analyze(&fixture()),
-            ));
+            results.push((name, before, altered, expected_changed, analyze(&fixture())));
         }
         assert_eq!(
             results.len(),
@@ -1029,6 +1054,7 @@ mod tests {
             let syn::Fields::Named(fields) = &mut request.fields else {
                 panic!("fixture request fields are named");
             };
+            fields.named.clear();
             fields
                 .named
                 .push(syn::parse_quote!(pub unresolved: Option<Child>));

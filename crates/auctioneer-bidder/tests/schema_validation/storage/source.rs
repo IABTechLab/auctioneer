@@ -1635,63 +1635,113 @@ mod tests {
         }
     }
 
-    fn single_expression_mut(op: &mut Op) -> Result<&mut Op, Refusal> {
-        if !matches!(&op.kind, Kind::Scope { .. }) {
-            return Ok(op);
-        }
-        let Kind::Scope {
-            label,
-            steps,
-            locals,
-        } = &mut op.kind
-        else {
-            return Err(Refusal::NotDerived);
-        };
-        if label.is_some() || !locals.is_empty() {
-            return Err(Refusal::NotDerived);
-        }
-        let [expression] = steps.as_mut_slice() else {
-            return Err(Refusal::NotDerived);
-        };
-        single_expression_mut(expression)
-    }
-
     fn mutate_option_map_transfer(recipe: &mut Recipe, mutation: &str) {
         let factory = recipe
             .functions
             .values_mut()
             .find(|function| function.identity == "__fakemarker_impl::new_search_cache")
             .expect("fixture cache factory");
-        let mapped = single_expression_mut(&mut factory.body).expect("single map expression");
-        let Kind::Callback {
-            callee,
-            parameters,
-            body,
-            ..
-        } = &mut mapped.kind
-        else {
-            panic!("factory maps the optional inner cache");
-        };
-        match mutation {
-            "borrowed-parameter" => {
-                parameters.first_mut().expect("one map parameter").borrowed = true;
+        let mut map_callback_found = false;
+        let mut wrapper_constructor_found = false;
+        walk_mut(&mut factory.body, &mut |op| {
+            let Kind::Callback {
+                callee,
+                parameters,
+                body,
+                ..
+            } = &mut op.kind
+            else {
+                return;
+            };
+            if callee != "Option::map" {
+                return;
             }
-            "different-callee" => *callee = "Option::and_then".to_owned(),
-            "different-field" | "different-destination" => {
-                let transfer = single_expression_mut(body).expect("single wrapper expression");
-                let Kind::Construct { fields, .. } = &mut transfer.kind else {
-                    panic!("map body constructs the wrapper");
-                };
-                let [(field, value)] = fields.as_mut_slice() else {
-                    panic!("wrapper has one inner field");
-                };
-                if mutation == "different-field" {
-                    *field = "__other".to_owned();
-                } else {
-                    value.value.place.push_str("_other");
+            assert!(!map_callback_found, "one optional cache map callback");
+            map_callback_found = true;
+            match mutation {
+                "borrowed-parameter" => {
+                    parameters.first_mut().expect("one map parameter").borrowed = true;
+                }
+                "different-callee" => *callee = "Option::and_then".to_owned(),
+                "different-field" | "different-destination" => {
+                    walk_mut(body, &mut |transfer| {
+                        let Kind::Construct { fields, .. } = &mut transfer.kind else {
+                            return;
+                        };
+                        let Some(index) = fields.iter().position(|(field, _)| field == "__inner")
+                        else {
+                            return;
+                        };
+                        assert!(!wrapper_constructor_found, "one inner-wrapper transfer");
+                        wrapper_constructor_found = true;
+                        assert_eq!(fields.len(), 1, "wrapper has one inner field");
+                        let (field, value) = &mut fields[index];
+                        if mutation == "different-field" {
+                            *field = "__other".to_owned();
+                        } else {
+                            value.value.place.push_str("_other");
+                        }
+                    });
+                }
+                _ => panic!("undeclared Option::map transfer mutation"),
+            }
+        });
+        assert!(map_callback_found, "one optional cache map callback");
+        if matches!(mutation, "different-field" | "different-destination") {
+            assert!(wrapper_constructor_found, "one inner-wrapper transfer");
+        }
+    }
+
+    fn walk_mut(op: &mut Op, visit: &mut impl FnMut(&mut Op)) {
+        visit(op);
+        match &mut op.kind {
+            Kind::Scope { steps, .. }
+            | Kind::Evaluate(_, steps)
+            | Kind::ScalarTest(_, steps)
+            | Kind::ShortCircuit(_, steps) => {
+                for step in steps {
+                    walk_mut(step, visit);
                 }
             }
-            _ => panic!("undeclared Option::map transfer mutation"),
+            Kind::Bind { value, .. } | Kind::Exit(_, Some(value)) => walk_mut(value, visit),
+            Kind::Choice { selector, arms } => {
+                walk_mut(selector, visit);
+                for arm in arms {
+                    if let Some(guard) = &mut arm.guard {
+                        walk_mut(guard, visit);
+                    }
+                    walk_mut(&mut arm.body, visit);
+                }
+            }
+            Kind::Call { evaluation, .. } => {
+                for argument in evaluation {
+                    walk_mut(argument, visit);
+                }
+            }
+            Kind::Primitive {
+                arguments,
+                source_calls,
+                ..
+            } => {
+                for child in arguments.iter_mut().chain(source_calls) {
+                    walk_mut(child, visit);
+                }
+            }
+            Kind::Iterate {
+                body, evaluation, ..
+            }
+            | Kind::Callback {
+                body, evaluation, ..
+            } => {
+                walk_mut(evaluation, visit);
+                walk_mut(body, visit);
+            }
+            Kind::Construct { fields, .. } => {
+                for (_, value) in fields {
+                    walk_mut(value, visit);
+                }
+            }
+            Kind::Value(_) | Kind::Service(_) | Kind::Exit(_, None) => {}
         }
     }
 
