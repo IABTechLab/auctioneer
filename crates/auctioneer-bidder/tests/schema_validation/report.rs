@@ -3014,10 +3014,7 @@ mod tests {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        assert_eq!(
-            expected_bundles.len(),
-            report.generated_storage.len()
-        );
+        assert_eq!(expected_bundles.len(), report.generated_storage.len());
 
         for row in &report.generated_storage {
             let components = row
