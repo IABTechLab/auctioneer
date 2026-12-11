@@ -1538,7 +1538,7 @@ mod tests {
                         .map_err(|_error| ())?;
                     let hostname_lifecycle =
                         operations::current_hostname_cache_lifecycle(bytes).map_err(|_error| ())?;
-                    Ok((forwarding, hostname_lifecycle))
+                    Ok::<_, ()>((forwarding, hostname_lifecycle))
                 })
                 .expect("current staging source owns its validation and cache lifecycle");
             let lane = if cfg!(feature = "insecure-bidders") {
@@ -3479,7 +3479,7 @@ mod tests {
             for (actual, (site, helper, wrapper)) in
                 components.hostname_callbacks.iter().zip(expected)
             {
-                assert_eq!(*helper, operations::Primitive::HostnameFormat);
+                assert_eq!(helper, operations::Primitive::HostnameFormat);
                 assert_eq!(&actual.site, site);
                 assert_eq!(&actual.wrapper, wrapper);
                 assert_eq!(actual.constructor.function, "formats::hostname");
