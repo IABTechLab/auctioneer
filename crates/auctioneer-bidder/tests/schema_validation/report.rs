@@ -473,12 +473,12 @@ fn storage_program_peak(
         .map_err(|_| Refusal::StorageLifecycle)
 }
 
-fn storage_program_identity<'a>(
-    view: ValidationView<'a>,
+fn storage_program_identity(
+    view: ValidationView<'_>,
     owner: &str,
     marker: &str,
     program: &str,
-) -> Result<&'a str, Refusal> {
+) -> Result<String, Refusal> {
     let symbol = program
         .rsplit_once("::")
         .map(|(_, symbol)| symbol)
@@ -512,6 +512,7 @@ fn storage_program_identity<'a>(
     program
         .get("identity")
         .and_then(Value::as_str)
+        .map(str::to_owned)
         .ok_or(Refusal::StorageLifecycle)
 }
 
@@ -534,7 +535,7 @@ fn derive_generated_storage_components(
             let identity = storage_program_identity(view, owner, marker, program)?;
             program_peaks.push((
                 program.to_owned(),
-                storage_program_peak(view, identity, layout)?,
+                storage_program_peak(view, &identity, layout)?,
             ));
         }
     }
