@@ -1257,7 +1257,10 @@ mod tests {
         check_sources, derive_owner, native_roots,
     };
     use crate::schema_build::application::CapturedSeed;
-    use crate::schema_bundle_heap::{BundleHeapError, CacheBundleHeap};
+    use crate::schema_bundle_heap::{BundleHeapError, CacheBundleHeap, format_peak};
+    use crate::schema_heap_layout::HeapLayout;
+    use crate::schema_hybrid_prefix::for_meta_pattern;
+    use crate::schema_meta_heap::MetaCacheHeap;
     use crate::schema_residency::with_current_descriptor;
     use crate::schema_validation::{
         handoff,
@@ -1266,6 +1269,7 @@ mod tests {
             model::{self, Action, Atom, Binding, Exit, Kind, Op, Origin, Recipe, Site, Ty},
         },
     };
+    use regex_automata::{meta::Cache, nfa::thompson::NFA};
     use serde_json::Value;
     use std::collections::{BTreeMap, BTreeSet};
     use std::ptr;
@@ -1507,6 +1511,15 @@ mod tests {
                 .map(|row| row["owner"].as_str().unwrap())
                 .collect::<BTreeSet<_>>();
             assert_eq!(actual, expected);
+            let mut programs = BTreeMap::new();
+            for (program, pattern, nfas) in view.programs() {
+                assert!(
+                    programs
+                        .insert(program.to_owned(), (pattern.to_owned(), nfas))
+                        .is_none(),
+                    "program identities are unique in the actual descriptor"
+                );
+            }
             for result in checked.analyses() {
                 let analysis = result.as_ref().unwrap();
                 let declaration = declarations
@@ -1516,6 +1529,7 @@ mod tests {
                 let roots = native_roots(view.graph(), &analysis.owner, &analysis.marker);
                 assert_owner(analysis, declaration, &roots);
                 assert_actual_field_lifecycle(analysis);
+                assert_actual_component_phases(analysis, &programs);
             }
             let mut changed = CapturedSeed {
                 identity_sha256: seed.identity_sha256.clone(),
@@ -1634,6 +1648,97 @@ mod tests {
             assert_eq!(unwind_site, &initializer.site);
             assert_eq!(unwind_drops.duties().collect::<Vec<_>>(), expected_prefix);
         }
+    }
+
+    fn assert_actual_component_phases(
+        analysis: &OwnerAnalysis,
+        programs: &BTreeMap<String, (String, [&NFA; 2])>,
+    ) {
+        let schedule = &analysis.schedule;
+        let program_peaks = schedule
+            .initializers()
+            .map(|(_, program, _, _)| {
+                let (pattern, nfas) = programs
+                    .get(program)
+                    .expect("actual descriptor contains each initialized regex program");
+                let layout =
+                    HeapLayout::new(size_of::<usize>(), 16).expect("reviewed native cache layout");
+                (
+                    program.to_owned(),
+                    MetaCacheHeap::from_nfas(*nfas, 0x0001_0000, layout, || {
+                        for_meta_pattern(pattern)
+                    })
+                    .expect("actual retained NFAs admit the reviewed conditional cache component")
+                    .peak,
+                )
+            })
+            .collect::<Vec<_>>();
+        let callback_formats = schedule
+            .callbacks()
+            .map(|(_, helper, _)| match helper {
+                Primitive::HostnameFormat => "hostname",
+                Primitive::UuidFormat => "uuid",
+                Primitive::StateMapConstruction
+                | Primitive::ValueAccess
+                | Primitive::StringAccess
+                | Primitive::MapAccess
+                | Primitive::IteratorProtocol
+                | Primitive::Numeric
+                | Primitive::RegexSearch
+                | Primitive::CacheConstruction
+                | Primitive::Readiness
+                | Primitive::Equality
+                | Primitive::Uniqueness
+                | Primitive::Cleanup => panic!("only covered format callbacks are admitted"),
+            })
+            .collect::<Vec<_>>();
+        let has_hostname = callback_formats.contains(&"hostname");
+        let hostname_peak = has_hostname
+            .then(|| format_peak(callback_formats.iter().copied()).expect("covered formats"));
+        let inline_bytes = schedule
+            .initializers()
+            .count()
+            .checked_mul(size_of::<Cache>())
+            .expect("bounded generated cache field count");
+        let recipe = analysis.operations.recipe();
+        let phases = schedule
+            .cache_component_phases(recipe, &program_peaks, inline_bytes, hostname_peak)
+            .expect("actual source schedule composes existing cache components");
+        assert_eq!(phases.initializers().len(), schedule.initializers().count());
+
+        let mut completed_bytes = 0_usize;
+        for ((_, program, site, _), phase) in schedule.initializers().zip(phases.initializers()) {
+            let constructor_bytes = program_peaks
+                .iter()
+                .find_map(|(candidate, bytes)| (candidate.as_str() == program).then_some(*bytes))
+                .expect("actual initialized program has one component envelope");
+            let peak_bytes = completed_bytes
+                .checked_add(constructor_bytes)
+                .expect("reviewed component sums remain checked");
+            let (phase_site, _, values) = phase.parts();
+            assert_eq!(phase_site, site);
+            assert_eq!(
+                values,
+                [completed_bytes, constructor_bytes, peak_bytes],
+                "source initializer carries its completed sibling prefix"
+            );
+            completed_bytes = peak_bytes;
+        }
+
+        let pattern_bytes = program_peaks
+            .iter()
+            .try_fold(0_usize, |sum, (_, bytes)| sum.checked_add(*bytes))
+            .expect("reviewed component sum is representable");
+        let format_bytes = hostname_peak.unwrap_or(0);
+        let expected_peak = pattern_bytes
+            .checked_add(inline_bytes)
+            .and_then(|bytes| bytes.checked_add(format_bytes))
+            .expect("reviewed bundle sum is representable");
+        let bundle = phases.into_bundle();
+        assert_eq!(bundle.pattern_bytes, pattern_bytes);
+        assert_eq!(bundle.inline_bytes, inline_bytes);
+        assert_eq!(bundle.format_bytes, format_bytes);
+        assert_eq!(bundle.peak, expected_peak);
     }
 
     // Private emitter-shaped input only; it never enters the actual-source join.
