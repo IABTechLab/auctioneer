@@ -3050,6 +3050,12 @@ mod tests {
     }
 
     fn assert_generated_initializer_releases(row: &super::GeneratedStorageSchedule) {
+        assert!(row.lifecycle.initial_readiness.none_drops.is_empty());
+        assert!(row.lifecycle.initial_readiness.unwind_drops.is_empty());
+        if row.marker == "StagedSchema9" {
+            return;
+        }
+
         let initializers = row.schedule.initializers().collect::<Vec<_>>();
         let expected_drops = initializers
             .iter()
@@ -3073,10 +3079,6 @@ mod tests {
             assert_eq!(cleanup.none_drops, expected_prefix);
             assert_eq!(cleanup.unwind_drops, expected_prefix);
         }
-
-        let readiness = &row.lifecycle.initial_readiness;
-        assert!(readiness.none_drops.is_empty());
-        assert!(readiness.unwind_drops.is_empty());
     }
 
     fn assert_option_map_transfer(row: &super::GeneratedStorageSchedule) {
@@ -3151,6 +3153,34 @@ mod tests {
                 bytes: [0, 32_170, 32_170],
             }],
             "independent complete phase literal for StagedSchema9"
+        );
+        assert_eq!(
+            staged_schema[0].lifecycle.wrapper_drop,
+            vec![DropDutyData {
+                field: "__jsonschema_regex_0_cache".to_owned(),
+                program: "__stagedschema9_impl::__JSONSCHEMA_REGEX_0_REGEX".to_owned(),
+                site: Site {
+                    function: 6,
+                    lexical: vec![0, 1, 0, 0],
+                },
+            }],
+            "literal wrapper-drop phase for StagedSchema9"
+        );
+        assert_eq!(
+            staged_schema[0].lifecycle.initializers,
+            vec![CleanupData {
+                none_at: Site {
+                    function: 6,
+                    lexical: vec![0, 1, 0, 0, 0],
+                },
+                unwind_region: Site {
+                    function: 6,
+                    lexical: vec![0, 1, 0, 0],
+                },
+                none_drops: Vec::new(),
+                unwind_drops: Vec::new(),
+            }],
+            "literal partial-failure cleanup phase for StagedSchema9"
         );
     }
 
