@@ -1998,7 +1998,7 @@ mod tests {
     fn assert_current_numeric_controls(controls: Vec<CurrentPremiseControl>) {
         assert_eq!(
             controls.len(),
-            107,
+            108,
             "every actual-numeric control must execute"
         );
         assert_current_control_outcomes(controls);
