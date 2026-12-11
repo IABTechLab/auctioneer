@@ -165,10 +165,14 @@ impl<'a> Registry<'a> {
             {
                 found.push(Symbol::Unsupported);
             }
-            if let syn::Item::Macro(macro_item) = item
-                && macro_item.ident.as_ref().is_some_and(|ident| ident == name)
-            {
-                found.push(Symbol::Unsupported);
+            if let syn::Item::Macro(macro_item) = item {
+                // A module-level invocation can synthesize any reached item.
+                // A definition only conflicts with the queried macro name.
+                if macro_item.ident.is_none()
+                    || macro_item.ident.as_ref().is_some_and(|ident| ident == name)
+                {
+                    found.push(Symbol::Unsupported);
+                }
             }
             if let syn::Item::Use(import) = item {
                 let mut entries = Vec::new();
@@ -231,6 +235,18 @@ impl<'a> Registry<'a> {
                         if !enabled || !imports.insert((module.to_owned(), first.clone())) {
                             return Err(unsupported_item(module, first));
                         }
+                        if tail.is_empty()
+                            && let Some(name) = foreign(&path.join("::"))
+                        {
+                            return external(name, arguments)
+                                .map_err(|_error| unsupported_item(module, first));
+                        }
+                        if !tail.is_empty() {
+                            // A type alias followed by an associated path is outside
+                            // this structural resolver's supported language.
+                            self.named(module, first, &path, rooted, arguments, imports)?;
+                            return Err(unsupported_item(module, first));
+                        }
                         let joined = [path.as_slice(), tail].concat();
                         self.named(module, item, &joined, rooted, arguments, imports)
                     }
@@ -277,9 +293,8 @@ impl<'a> Registry<'a> {
                 }
                 self.named(module, source_item, &target, rooted, arguments, imports)
             }
-            Some(Symbol::Module(_) | Symbol::Unsupported) | None => {
-                Err(unsupported_item(module, name))
-            }
+            Some(Symbol::Module(_) | Symbol::Unsupported) => Err(unsupported_item(module, name)),
+            None => Err(unsupported_item(source_module, source_item)),
         }
     }
 

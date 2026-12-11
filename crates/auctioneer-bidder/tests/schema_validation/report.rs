@@ -2387,10 +2387,10 @@ mod tests {
         assert_current_input_stack(input_stack_result);
         assert_retained_work_bounds(&work_bounds);
         assert_identity_support(&identity_support);
-        assert_scalar_profile(scalar, &diagnostics);
+        assert_scalar_profile(scalar);
         assert_numeric_control_groups(numeric_controls, observation_controls);
         assert_current_scalar_sites(&scalar_sites, scalar_counter_prefix_upper);
-        assert_current_report_complete(&report, &diagnostics);
+        assert_current_report_complete(&report);
     }
 
     fn assert_program_search_bounds(inspection: &ReportInspection) {
@@ -2430,10 +2430,7 @@ mod tests {
         );
     }
 
-    fn assert_scalar_profile(
-        scalar: Result<work::ScalarContract, work::ScalarRefusal>,
-        diagnostics: &Value,
-    ) {
+    fn assert_scalar_profile(scalar: Result<work::ScalarContract, work::ScalarRefusal>) {
         assert_eq!(
             scalar.map(|profile| (
                 profile.raw_utf8_with_quotes_upper(),
@@ -2442,14 +2439,20 @@ mod tests {
                 profile.interrupted_retries_upper(),
             )),
             Ok((0, 1, 0, 0)),
-            "actual scalar protocol must consume the checked source/registry window; schema-original-call-data: {diagnostics:#}",
+            "actual scalar protocol must consume the checked source/registry window",
         );
     }
 
-    fn assert_current_report_complete(report: &Value, diagnostics: &Value) {
+    fn assert_current_report_complete(report: &Value) {
         assert_eq!(
-            report["status"], "CommonSourceComplete",
-            "the current-source completion gate cannot accept an incomplete diagnostic; schema-original-call-data: {diagnostics:#}"
+            report["status"],
+            "CommonSourceComplete",
+            "current-source completion gate; derivation statuses: storage={:?}, work={:?}, structural_stack={:?}, shape_correspondence={:?}, attempted_work={:?}",
+            report["derivations"]["storage"]["status"],
+            report["derivations"]["work"]["status"],
+            report["derivations"]["structural_stack"]["status"],
+            report["derivations"]["shape_correspondence"]["status"],
+            report["derivations"]["attempted_work"]["status"],
         );
         for derivation in [
             "storage",
