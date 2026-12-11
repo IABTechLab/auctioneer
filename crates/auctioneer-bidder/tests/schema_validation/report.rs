@@ -6,7 +6,7 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::operations::model::Site;
+use super::operations::model::{Binding, Origin, Site, Ty};
 use super::{handoff, operations, public_names, stack, storage, type_support, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
@@ -154,18 +154,47 @@ struct CleanupData {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneratedFieldLifecycleData {
     transfers: [Site; 3],
-    pending_option_map: Site,
+    option_map_transfer: OptionMapTransferData,
     validation_borrow: Site,
     initial_readiness: CleanupData,
     initializers: Vec<CleanupData>,
     wrapper_drop: Vec<DropDutyData>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct OptionMapTransferData {
+    site: Site,
+    protocol: operations::Primitive,
+    callee: String,
+    input: Binding,
+    payload: Binding,
+    field: String,
+    destination: Binding,
+    output: Binding,
+}
+
+impl OptionMapTransferData {
+    fn from_source(source: storage::OptionMapTransfer<'_>) -> Self {
+        Self {
+            site: source.site.clone(),
+            protocol: source.protocol,
+            callee: source.callee.to_owned(),
+            input: source.input.clone(),
+            payload: source.payload.clone(),
+            field: source.field.to_owned(),
+            destination: source.destination.clone(),
+            output: source.output.clone(),
+        }
+    }
+}
+
 impl GeneratedFieldLifecycleData {
     fn from_source(source: &storage::GeneratedFieldLifecycle<'_>) -> Self {
         Self {
             transfers: source.transfer_sites().map(Clone::clone),
-            pending_option_map: source.pending_option_map_boundary().clone(),
+            option_map_transfer: OptionMapTransferData::from_source(
+                source.option_map_transfer(),
+            ),
             validation_borrow: source.validation_borrow().clone(),
             initial_readiness: CleanupData::from_source(source.initial_readiness()),
             initializers: source
@@ -2975,6 +3004,24 @@ mod tests {
             let readiness = &row.lifecycle.initial_readiness;
             assert!(readiness.none_drops.is_empty());
             assert!(readiness.unwind_drops.is_empty());
+            let map = &row.lifecycle.option_map_transfer;
+            assert_eq!(map.protocol, operations::Primitive::ValueAccess);
+            assert_eq!(map.callee, "Option::map");
+            assert_eq!(map.field, "__inner");
+            assert_eq!(map.destination, map.payload);
+            assert!(!map.payload.borrowed);
+            assert_eq!(map.input.ty, Ty::Option(Box::new(map.payload.ty.clone())));
+            assert_eq!(
+                map.payload.origin,
+                Origin::Projection {
+                    base: Box::new(map.input.origin.clone()),
+                    member: "Some".to_owned(),
+                }
+            );
+            assert_eq!(
+                map.output.ty,
+                Ty::Option(Box::new(Ty::Cache(row.schedule.wrapper().to_owned())))
+            );
             assert!(
                 row.lifecycle
                     .transfers
@@ -2988,7 +3035,7 @@ mod tests {
                 row.lifecycle
                     .transfers
                     .iter()
-                    .all(|site| site != &row.lifecycle.pending_option_map)
+                    .all(|site| site != &map.site)
             );
             assert!(
                 row.lifecycle

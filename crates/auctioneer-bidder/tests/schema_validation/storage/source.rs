@@ -45,6 +45,19 @@ pub(super) struct CallbackOverlap {
     wrapper: String,
 }
 
+// Own-source transfer relation; dependency semantics/cost remain a premise.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct OptionMapTransfer<'a> {
+    pub(in crate::schema_validation) site: &'a Site,
+    pub(in crate::schema_validation) protocol: Primitive,
+    pub(in crate::schema_validation) callee: &'a str,
+    pub(in crate::schema_validation) input: &'a Binding,
+    pub(in crate::schema_validation) payload: &'a Binding,
+    pub(in crate::schema_validation) field: &'a str,
+    pub(in crate::schema_validation) destination: &'a Binding,
+    pub(in crate::schema_validation) output: &'a Binding,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct OwnerSchedule {
     wrapper: String,
@@ -95,7 +108,7 @@ impl<'a> PrefixCleanup<'a> {
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct GeneratedFieldLifecycle<'a> {
     transfers: [&'a Site; 3],
-    pending_option_map: &'a Site,
+    option_map_transfer: OptionMapTransfer<'a>,
     validation_borrow: &'a Site,
     initial_readiness: PrefixCleanup<'a>,
     initializers: Vec<PrefixCleanup<'a>>,
@@ -108,9 +121,8 @@ impl<'a> GeneratedFieldLifecycle<'a> {
         self.transfers
     }
 
-    // Pending helper protocol boundary; no ownership or unwind proof is issued.
-    pub(in crate::schema_validation) fn pending_option_map_boundary(&self) -> &'a Site {
-        self.pending_option_map
+    pub(in crate::schema_validation) fn option_map_transfer(&self) -> OptionMapTransfer<'a> {
+        self.option_map_transfer
     }
 
     pub(in crate::schema_validation) fn validation_borrow(&self) -> &'a Site {
@@ -135,7 +147,8 @@ impl<'a> GeneratedFieldLifecycle<'a> {
 }
 
 // Cache-component evidence only, conditional on the supplied component envelopes.
-// Helpers/Option::map, callback cleanup, entropy and external release stay missing.
+// The map transfer shape is source-proved, but its helper effect, callback
+// cleanup, entropy and external release are not yet joined here.
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct InitializerComponentPhase<'a> {
     initializer: &'a Site,
@@ -194,7 +207,8 @@ impl OwnerSchedule {
         if derive_owner(recipe, &roots)? != *self {
             return Err(Refusal::Constructor);
         }
-        let (factory, _) = factory_link(recipe, self.factory_root, &self.wrapper)?;
+        let (factory, _, option_map_transfer) =
+            factory_link(recipe, self.factory_root, &self.wrapper)?;
         let Kind::Scope { steps, .. } = &function(factory)?.body.kind else {
             return Err(Refusal::Constructor);
         };
@@ -235,7 +249,7 @@ impl OwnerSchedule {
             .collect::<Result<Vec<_>, Refusal>>()?;
         Ok(GeneratedFieldLifecycle {
             transfers: [&inner.site, &success.site, &wrapped.site],
-            pending_option_map: &mapped.site,
+            option_map_transfer,
             validation_borrow: &validation.site,
             initial_readiness: PrefixCleanup {
                 none_at: &none.site,
@@ -332,6 +346,10 @@ impl OwnerSchedule {
 
     pub(in crate::schema_validation) fn roots(&self) -> (usize, usize) {
         (self.factory_root, self.validation_root)
+    }
+
+    pub(in crate::schema_validation) fn wrapper(&self) -> &str {
+        &self.wrapper
     }
 
     pub(in crate::schema_validation) fn initializers(
@@ -544,7 +562,7 @@ fn factory_link<'a>(
     recipe: &'a Recipe,
     id: usize,
     wrapper: &str,
-) -> Result<(usize, &'a str), Refusal> {
+) -> Result<(usize, &'a str, OptionMapTransfer<'a>), Refusal> {
     let factory = recipe.functions.get(&id).ok_or(Refusal::MissingRoot)?;
     if !factory.parameters.is_empty()
         || factory.result != Ty::Option(Box::new(Ty::Cache(wrapper.to_owned())))
@@ -612,7 +630,20 @@ fn factory_link<'a>(
     {
         return Err(Refusal::Constructor);
     }
-    Ok((*target, inner))
+    Ok((
+        *target,
+        inner,
+        OptionMapTransfer {
+            site: &mapped.site,
+            protocol: *protocol,
+            callee,
+            input: receiver,
+            payload: parameter,
+            field,
+            destination: &value.value,
+            output: &mapped.value,
+        },
+    ))
 }
 
 fn readiness_guard(
@@ -862,7 +893,7 @@ pub(in crate::schema_validation) fn factory_initializers_data(
     let Ty::Cache(wrapper) = result.as_ref() else {
         return Err(Refusal::Constructor);
     };
-    let (factory, inner) = factory_link(recipe, root, wrapper)?;
+    let (factory, inner, _) = factory_link(recipe, root, wrapper)?;
     field_schedule(recipe, factory, inner)
 }
 
@@ -1144,7 +1175,7 @@ fn derive_owner(recipe: &Recipe, roots: &NativeRoots) -> Result<OwnerSchedule, R
     let factory_root = root_id(recipe, roots.factory.as_deref())?;
     let validation_root = root_id(recipe, roots.validation.as_deref())?;
     let wrapper = roots.wrapper.as_deref().ok_or(Refusal::CallbackOverlap)?;
-    let (factory, inner) = factory_link(recipe, factory_root, wrapper)?;
+    let (factory, inner, _) = factory_link(recipe, factory_root, wrapper)?;
     let initializers = field_schedule(recipe, factory, inner)?;
     let validation = validation_functions(recipe, validation_root, wrapper, factory, inner)?;
     let callbacks = callback_schedule(recipe, &validation, wrapper)?;
@@ -1867,7 +1898,25 @@ mod tests {
                 anchors["wrapper"].clone(),
             ]
         );
-        assert_eq!(lifecycle.pending_option_map_boundary(), &anchors["map"]);
+        let map = lifecycle.option_map_transfer();
+        assert_eq!(map.site, &anchors["map"]);
+        assert_eq!(map.protocol, Primitive::ValueAccess);
+        assert_eq!(map.callee, "Option::map");
+        assert_eq!(map.field, "__inner");
+        assert_eq!(map.destination, map.payload);
+        assert!(!map.payload.borrowed);
+        assert_eq!(map.input.ty, Ty::Option(Box::new(map.payload.ty.clone())));
+        assert_eq!(
+            map.output.ty,
+            Ty::Option(Box::new(Ty::Cache("FakeMarkerSearchCache".into())))
+        );
+        assert_eq!(
+            map.payload.origin,
+            Origin::Projection {
+                base: Box::new(map.input.origin.clone()),
+                member: "Some".to_owned(),
+            }
+        );
         assert_eq!(
             lifecycle.initial_readiness().on_none().0,
             &anchors["initial_none"]

@@ -9,7 +9,7 @@
 
 mod source;
 pub(super) use source::{
-    FieldInitializer, GeneratedFieldLifecycle, OwnerSchedule, PrefixCleanup,
+    FieldInitializer, GeneratedFieldLifecycle, OptionMapTransfer, OwnerSchedule, PrefixCleanup,
     factory_initializers_data, owner_schedule_data,
 };
 
