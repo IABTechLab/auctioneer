@@ -358,7 +358,7 @@ fn dispatch_calls(
             return Err(DispatchRefusal::ArmSet);
         }
         check_dispatch_arm(arm, &row_owner, row_marker)?;
-        release_roster.push((row_owner.clone(), row_marker.clone()));
+        release_roster.push((row_owner.clone(), (*row_marker).to_owned()));
         let syn::Expr::Block(block) = arm.body.as_ref() else {
             return Err(DispatchRefusal::ArmCalls);
         };
@@ -4485,6 +4485,8 @@ mod tests {
         recipe: &mut Recipe,
         roots: (usize, usize),
     ) {
+        use super::dispatch_arm_owner;
+
         match edit {
             DispatchEdit::MissingDispatcher => auxiliary.retain(|item| {
                 !matches!(item, syn::Item::Fn(function) if function.sig.ident == "validate_native")
