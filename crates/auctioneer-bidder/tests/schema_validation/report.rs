@@ -134,6 +134,7 @@ struct StorageReleaseJoin {
     owner: String,
     marker: String,
     field_count: usize,
+    hostname_callback_call_upper: u64,
     random_state_seed_entries: u64,
     partial_none_drop_counts: Vec<usize>,
     partial_unwind_drop_counts: Vec<usize>,
@@ -149,6 +150,7 @@ fn derive_storage_release_join(
     lifecycle: &GeneratedFieldLifecycleData,
     dispatch: &Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
     components: &GeneratedStorageComponents,
+    declaration: Option<&work::DeclarationHistory>,
     seed_entries_per_cache: Option<u64>,
 ) -> Result<StorageReleaseJoin, Refusal> {
     let (dispatch_owner, dispatch_marker, dispatch_roots) = dispatch
@@ -218,9 +220,20 @@ fn derive_storage_release_join(
         return Err(Refusal::StorageLifecycle);
     }
     let hostname_callback_count = validated_hostname_callback_count(schedule, components)?;
+    let declaration = declaration.ok_or(Refusal::StorageLifecycle)?;
+    if declaration.owner != owner
+        || declaration.marker != marker
+        || declaration.hostname_callbacks_upper < declaration.hostname_callbacks_per_validation
+        || (hostname_callback_count == 0
+            && (declaration.hostname_callbacks_per_validation != 0
+                || declaration.hostname_callbacks_upper != 0))
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let hostname_callback_call_upper = declaration.hostname_callbacks_upper;
     let random_state_seed_entries = random_state_seed_entries(
         u64::try_from(initializers.len()).map_err(|_error| Refusal::StorageLifecycle)?,
-        u64::try_from(hostname_callback_count).map_err(|_error| Refusal::StorageLifecycle)?,
+        hostname_callback_call_upper,
         seed_entries_per_cache,
     )?;
     let field_count = initializers.len();
@@ -228,6 +241,7 @@ fn derive_storage_release_join(
         owner: owner.to_owned(),
         marker: marker.to_owned(),
         field_count,
+        hostname_callback_call_upper,
         random_state_seed_entries,
         partial_none_drop_counts,
         partial_unwind_drop_counts,
@@ -262,16 +276,32 @@ fn validated_hostname_callback_count(
     Ok(count)
 }
 
+fn declaration_history<'a>(
+    histories: &'a work::SourceHistories,
+    owner: &str,
+    marker: &str,
+) -> Result<&'a work::DeclarationHistory, Refusal> {
+    let mut matching = histories
+        .declarations
+        .iter()
+        .filter(|row| row.owner == owner && row.marker == marker);
+    let declaration = matching.next().ok_or(Refusal::StorageLifecycle)?;
+    if matching.next().is_some() {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(declaration)
+}
+
 fn random_state_seed_entries(
     initializer_count: u64,
-    hostname_callback_count: u64,
+    hostname_callback_call_upper: u64,
     seed_entries_per_cache: Option<u64>,
 ) -> Result<u64, Refusal> {
     let nonzero_seed_entries_per_cache = seed_entries_per_cache
         .filter(|count| *count > 0)
         .ok_or(Refusal::StorageLifecycle)?;
     initializer_count
-        .checked_add(hostname_callback_count)
+        .checked_add(hostname_callback_call_upper)
         .and_then(|cache_count| cache_count.checked_mul(nonzero_seed_entries_per_cache))
         .ok_or(Refusal::StorageLifecycle)
 }
@@ -877,6 +907,7 @@ fn derive_current_derivations(
     bodies: &Bodies<'_>,
     forwarding: Option<&operations::source_syntax::OriginalCall>,
     numeric: Option<&operations::premises::CurrentPremiseObservation>,
+    histories: Option<&work::SourceHistories>,
     hostname_lifecycle: &operations::HostnameCacheLifecycle,
 ) -> Result<DerivationResults, Refusal> {
     let classified = bodies
@@ -933,6 +964,9 @@ fn derive_current_derivations(
     let storage_release_joins = generated_storage
         .iter()
         .map(|row| {
+            let declaration = histories
+                .ok_or(Refusal::StorageLifecycle)
+                .and_then(|histories| declaration_history(histories, &row.owner, &row.marker))?;
             derive_storage_release_join(
                 &row.owner,
                 &row.marker,
@@ -940,6 +974,7 @@ fn derive_current_derivations(
                 &row.lifecycle,
                 &row.dispatch,
                 row.components.as_ref().ok_or(Refusal::StorageLifecycle)?,
+                Some(declaration),
                 numeric.and_then(
                     operations::premises::CurrentPremiseObservation::seed_entries_per_cache,
                 ),
@@ -963,6 +998,7 @@ fn derive_current_derivations(
 struct ValidationSourceFacts<'a> {
     forwarding: Option<&'a operations::source_syntax::OriginalCall>,
     numeric: Option<&'a operations::premises::CurrentPremiseObservation>,
+    histories: Option<&'a work::SourceHistories>,
     hostname_lifecycle: &'a operations::HostnameCacheLifecycle,
 }
 
@@ -974,6 +1010,7 @@ impl<'a> ValidationSourceFacts<'a> {
         Self {
             forwarding,
             numeric: None,
+            histories: None,
             hostname_lifecycle,
         }
     }
@@ -1003,6 +1040,7 @@ fn describe_validation(
             bodies,
             Some(validation_forwarding),
             source.numeric,
+            source.histories,
             source.hostname_lifecycle,
         )?;
         let document = render_current_document(
@@ -1179,6 +1217,7 @@ fn inspect_current_report(
                 ValidationSourceFacts {
                     forwarding: Some(&source.validation_forwarding),
                     numeric: Some(&source.numeric),
+                    histories: Some(&source.histories),
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
                 },
                 census,
@@ -2922,7 +2961,11 @@ mod tests {
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
                 assert_eq!(inspection.numeric.seed_entries_per_cache(), Some(2));
-                assert_generated_storage_release_joins(&inspection.derivations, view);
+                assert_generated_storage_release_joins(
+                    &inspection.derivations,
+                    view,
+                    &inspection.histories,
+                );
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [
@@ -3815,12 +3858,16 @@ mod tests {
     fn assert_generated_storage_release_joins(
         report: &DerivationResults,
         view: ValidationView<'_>,
+        histories: &super::work::SourceHistories,
     ) {
         let expected = view.graph()["declarations"]
             .as_array()
             .expect("declarations")
             .iter()
-            .map(|row| {
+            .map(|row| -> Result<_, Refusal> {
+                let owner = row["owner"].as_str().ok_or(Refusal::StorageLifecycle)?;
+                let marker = row["marker"].as_str().ok_or(Refusal::StorageLifecycle)?;
+                let history = super::declaration_history(histories, owner, marker)?;
                 let field_count = row["initialization"]
                     .as_array()
                     .expect("initializer declarations")
@@ -3831,14 +3878,16 @@ mod tests {
                     .iter()
                     .filter(|callback| callback.as_str() == Some("hostname"))
                     .count();
-                let cache_constructions = field_count
-                    .checked_add(hostname_callbacks)
-                    .and_then(|count| u64::try_from(count).ok())
-                    .expect("descriptor cache construction count fits u64");
-                StorageReleaseJoin {
-                    owner: row["owner"].as_str().expect("owner").to_owned(),
-                    marker: row["marker"].as_str().expect("marker").to_owned(),
+                let field_constructions =
+                    u64::try_from(field_count).map_err(|_error| Refusal::StorageLifecycle)?;
+                let cache_constructions = field_constructions
+                    .checked_add(history.hostname_callbacks_upper)
+                    .ok_or(Refusal::StorageLifecycle)?;
+                Ok(StorageReleaseJoin {
+                    owner: owner.to_owned(),
+                    marker: marker.to_owned(),
                     field_count,
+                    hostname_callback_call_upper: history.hostname_callbacks_upper,
                     random_state_seed_entries: cache_constructions
                         .checked_mul(2)
                         .expect("reviewed seed-entry count fits u64"),
@@ -3847,20 +3896,21 @@ mod tests {
                     wrapper_drop_count: field_count,
                     dispatch_release_counts: [0, 0, field_count, field_count],
                     hostname_callback_release_count: hostname_callbacks,
-                }
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, _>>()
+            .expect("every descriptor declaration has one source-derived history");
         assert_eq!(
             report.storage_release_joins.as_ref(),
             Ok(&expected),
             "the storage producer joins source-derived field cleanup to dispatcher exits"
         );
-        assert_storage_release_join_refusals(&report.generated_storage);
+        assert_storage_release_join_refusals(&report.generated_storage, histories);
     }
 
     #[test]
     fn random_state_seed_entry_count_uses_checked_dispatch_multiplicity() {
-        assert_eq!(random_state_seed_entries(3, 1, Some(2)), Ok(8));
+        assert_eq!(random_state_seed_entries(3, 7, Some(2)), Ok(20));
         assert_eq!(random_state_seed_entries(0, 0, Some(2)), Ok(0));
         assert_eq!(
             random_state_seed_entries(1, 0, None),
@@ -3880,7 +3930,10 @@ mod tests {
         );
     }
 
-    fn assert_storage_release_join_refusals(rows: &[super::GeneratedStorageSchedule]) {
+    fn assert_storage_release_join_refusals(
+        rows: &[super::GeneratedStorageSchedule],
+        histories: &super::work::SourceHistories,
+    ) {
         let callback_row = rows
             .iter()
             .find(|row| {
@@ -3889,6 +3942,9 @@ mod tests {
                     .is_some_and(|components| !components.hostname_callbacks.is_empty())
             })
             .expect("the captured catalog includes a hostname callback owner");
+        let callback_history =
+            super::declaration_history(histories, &callback_row.owner, &callback_row.marker)
+                .expect("callback owner has source-derived population");
         let mut missing_callback_release = callback_row.components.clone().unwrap();
         assert!(missing_callback_release.hostname_callbacks.pop().is_some());
         assert_eq!(
@@ -3899,10 +3955,11 @@ mod tests {
                 &callback_row.lifecycle,
                 &callback_row.dispatch,
                 &missing_callback_release,
+                Some(callback_history),
                 Some(2),
             ),
             Err(Refusal::StorageLifecycle),
-            "each hostname callback cache retains its validated lexical release"
+            "each hostname callback source site retains its local-cache release"
         );
 
         let row = rows
@@ -3910,6 +3967,23 @@ mod tests {
             .find(|row| row.schedule.initializers().count() > 1)
             .expect("a captured owner has a partial-initialization prefix");
         let components = row.components.as_ref().unwrap();
+        let row_history = super::declaration_history(histories, &row.owner, &row.marker)
+            .expect("partial-initialization owner has source-derived population");
+
+        assert_eq!(
+            super::derive_storage_release_join(
+                &callback_row.owner,
+                &callback_row.marker,
+                &callback_row.schedule,
+                &callback_row.lifecycle,
+                &callback_row.dispatch,
+                callback_row.components.as_ref().unwrap(),
+                None,
+                Some(2),
+            ),
+            Err(Refusal::StorageLifecycle),
+            "storage refuses a callback site without its owner population history"
+        );
 
         for missing_or_invalid_seed_count in [None, Some(0)] {
             assert_eq!(
@@ -3920,6 +3994,7 @@ mod tests {
                     &row.lifecycle,
                     &row.dispatch,
                     components,
+                    Some(row_history),
                     missing_or_invalid_seed_count,
                 ),
                 Err(Refusal::StorageLifecycle),
@@ -3937,6 +4012,7 @@ mod tests {
                 &missing_wrapper_release,
                 &row.dispatch,
                 components,
+                Some(row_history),
                 Some(2),
             ),
             Err(Refusal::StorageLifecycle),
@@ -3958,6 +4034,7 @@ mod tests {
                 &missing_partial_unwind,
                 &row.dispatch,
                 components,
+                Some(row_history),
                 Some(2),
             ),
             Err(Refusal::StorageLifecycle),
@@ -3976,10 +4053,81 @@ mod tests {
                 &row.lifecycle,
                 &Ok(missing_dispatch_release),
                 components,
+                Some(row_history),
                 Some(2),
             ),
             Err(Refusal::StorageLifecycle),
             "validation unwind retains each dispatcher-owned cache release"
+        );
+
+        let baseline = super::derive_storage_release_join(
+            &callback_row.owner,
+            &callback_row.marker,
+            &callback_row.schedule,
+            &callback_row.lifecycle,
+            &callback_row.dispatch,
+            callback_row.components.as_ref().unwrap(),
+            Some(callback_history),
+            Some(2),
+        )
+        .expect("actual callback population derives a storage join");
+        let mut larger_population = callback_history.clone();
+        larger_population.hostname_callbacks_upper = larger_population
+            .hostname_callbacks_upper
+            .checked_add(3)
+            .expect("test population increment fits");
+        let increased = super::derive_storage_release_join(
+            &callback_row.owner,
+            &callback_row.marker,
+            &callback_row.schedule,
+            &callback_row.lifecycle,
+            &callback_row.dispatch,
+            callback_row.components.as_ref().unwrap(),
+            Some(&larger_population),
+            Some(2),
+        )
+        .expect("increased source population remains chargeable");
+        assert_eq!(
+            increased.random_state_seed_entries,
+            baseline.random_state_seed_entries + 6,
+            "each additional callback construction adds its reviewed seed entries"
+        );
+
+        let mut mismatched_population = callback_history.clone();
+        mismatched_population.owner = "fake_other_owner".to_owned();
+        assert_eq!(
+            super::derive_storage_release_join(
+                &callback_row.owner,
+                &callback_row.marker,
+                &callback_row.schedule,
+                &callback_row.lifecycle,
+                &callback_row.dispatch,
+                callback_row.components.as_ref().unwrap(),
+                Some(&mismatched_population),
+                Some(2),
+            ),
+            Err(Refusal::StorageLifecycle),
+            "callback population cannot be borrowed from another owner"
+        );
+
+        let mut underbounded_population = callback_history.clone();
+        underbounded_population.hostname_callbacks_per_validation = underbounded_population
+            .hostname_callbacks_upper
+            .checked_add(1)
+            .expect("test population increment fits");
+        assert_eq!(
+            super::derive_storage_release_join(
+                &callback_row.owner,
+                &callback_row.marker,
+                &callback_row.schedule,
+                &callback_row.lifecycle,
+                &callback_row.dispatch,
+                callback_row.components.as_ref().unwrap(),
+                Some(&underbounded_population),
+                Some(2),
+            ),
+            Err(Refusal::StorageLifecycle),
+            "total callback upper bound must cover the per-validation bound"
         );
     }
 
