@@ -944,7 +944,73 @@ fn check_constants(constants: &RequiredConstants) -> Result<(), Refusal> {
             }
         }
     }
+    check_helper_constants(&constants.helpers)?;
     Ok(())
+}
+
+fn check_helper_constants(helpers: &HelperConstants) -> Result<(), Refusal> {
+    for (premise, values, expected_values) in [
+        (
+            Premise::A1,
+            &helpers.a1_accessor,
+            [16, 2, 2, 0, 2_048, 256, 256],
+        ),
+        (
+            Premise::A1,
+            &helpers.a1_option_map,
+            [16, 2, 2, 0, 2_048, 256, 256],
+        ),
+        (
+            Premise::R1,
+            &helpers.r1_str_view,
+            [16, 0, 0, 0, 2_048, 256, 256],
+        ),
+        (
+            Premise::R1,
+            &helpers.r1_compare_base,
+            [16, 4, 2, 0, 2_048, 256, 256],
+        ),
+        (
+            Premise::R1,
+            &helpers.r1_compare_per_byte,
+            [8, 2, 2, 4, 1_024, 128, 128],
+        ),
+        (
+            Premise::I1,
+            &helpers.i1_frame,
+            [64, 32, 32, 0, 8_192, 1_024, 1_024],
+        ),
+        (
+            Premise::I1,
+            &helpers.i1_per_advance,
+            [0, 0, 0, 0, 399_360, 3_120, 3_120],
+        ),
+        (
+            Premise::N1,
+            &helpers.n1_number_compare,
+            [64, 32, 32, 0, 8_192, 1_024, 1_024],
+        ),
+        (
+            Premise::N1,
+            &helpers.n1_integer_classification,
+            [1_480, 404, 292, 448, 189_624, 23_808, 23_808],
+        ),
+    ] {
+        for (value, expected) in values.iter().zip(expected_values) {
+            match value {
+                None => return Err(Refusal::MissingNumeric(premise)),
+                Some(number) if *number != expected => {
+                    return Err(Refusal::NumericChanged(premise));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    match helpers.i1_map_nodes_per_advance {
+        None => Err(Refusal::MissingNumeric(Premise::I1)),
+        Some(195) => Ok(()),
+        Some(_) => Err(Refusal::NumericChanged(Premise::I1)),
+    }
 }
 
 #[cfg(test)]

@@ -41,7 +41,6 @@ pub(super) enum EffectRefusal {
     Premise(Refusal),
     Inputs,
     Overflow,
-    NotDerived,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,13 +64,119 @@ pub(super) enum HelperOperation {
     N1IntegerClassification,
 }
 
-// Tests-first seam: the approved row set is declared, but no ledger is
-// produced until the hosted assertion RED has been recorded.
 pub(super) fn whole_helper_effect(
-    _constants: &RequiredConstants,
-    _operation: HelperOperation,
+    constants: &RequiredConstants,
+    operation: HelperOperation,
 ) -> Result<WorkLedger, EffectRefusal> {
-    Err(EffectRefusal::NotDerived)
+    super::check_helper_constants(&constants.helpers).map_err(EffectRefusal::Premise)?;
+    let helpers = &constants.helpers;
+    match operation {
+        HelperOperation::A1Accessor => Ok(helper_ledger(
+            helper_units(&helpers.a1_accessor, Premise::A1)?,
+            None,
+            None,
+        )),
+        HelperOperation::A1OptionMap => Ok(helper_ledger(
+            helper_units(&helpers.a1_option_map, Premise::A1)?,
+            None,
+            None,
+        )),
+        HelperOperation::R1StrView => Ok(helper_ledger(
+            helper_units(&helpers.r1_str_view, Premise::R1)?,
+            None,
+            None,
+        )),
+        HelperOperation::R1Compare {
+            receiver_bytes,
+            literal_bytes,
+        } => {
+            let base = helper_units(&helpers.r1_compare_base, Premise::R1)?;
+            let per_byte = helper_units(&helpers.r1_compare_per_byte, Premise::R1)?;
+            let units = add_scaled(base, per_byte, receiver_bytes.min(literal_bytes))?;
+            Ok(helper_ledger(units, None, None))
+        }
+        HelperOperation::I1Slice {
+            successful_advances,
+            reached_none,
+        } => iterator_effect(helpers, successful_advances, reached_none, false),
+        HelperOperation::I1BTreeMap {
+            successful_advances,
+            reached_none,
+        } => iterator_effect(helpers, successful_advances, reached_none, true),
+        HelperOperation::N1NumberCompare => Ok(helper_ledger(
+            helper_units(&helpers.n1_number_compare, Premise::N1)?,
+            None,
+            None,
+        )),
+        HelperOperation::N1IntegerClassification => Ok(helper_ledger(
+            helper_units(&helpers.n1_integer_classification, Premise::N1)?,
+            None,
+            None,
+        )),
+    }
+}
+
+fn helper_units(values: &[Option<u64>; 7], premise: Premise) -> Result<[u64; 7], EffectRefusal> {
+    let mut units = [0; 7];
+    for (index, value) in values.iter().copied().enumerate() {
+        let target = units.get_mut(index).ok_or(EffectRefusal::Inputs)?;
+        *target = required(value, premise)?;
+    }
+    Ok(units)
+}
+
+fn add_scaled(
+    base_units: [u64; 7],
+    rate_units: [u64; 7],
+    factor: u64,
+) -> Result<[u64; 7], EffectRefusal> {
+    let mut result = [0; 7];
+    for (index, (base_unit, rate_unit)) in base_units.into_iter().zip(rate_units).enumerate() {
+        let target = result.get_mut(index).ok_or(EffectRefusal::Inputs)?;
+        *target = add(base_unit, multiply(rate_unit, factor)?)?;
+    }
+    Ok(result)
+}
+
+fn helper_ledger(
+    units: [u64; 7],
+    iterator_visits: Option<u64>,
+    map_visits: Option<u64>,
+) -> WorkLedger {
+    WorkLedger {
+        source_visits: Some(units[0]),
+        control_visits: Some(units[1]),
+        scalar_comparisons: Some(units[2]),
+        scanned_bytes: Some(units[3]),
+        copied_bytes: Some(units[4]),
+        construction_visits: Some(units[5]),
+        cleanup_visits: Some(units[6]),
+        iterator_visits,
+        map_visits,
+        ..WorkLedger::default()
+    }
+}
+
+fn iterator_effect(
+    helpers: &super::HelperConstants,
+    successful_advances: u64,
+    reached_none: bool,
+    is_map: bool,
+) -> Result<WorkLedger, EffectRefusal> {
+    let terminal_advance = u64::from(reached_none);
+    let advances = add(successful_advances, terminal_advance)?;
+    let frame_multiplier = add(2, advances)?;
+    let frame = helper_units(&helpers.i1_frame, Premise::I1)?;
+    let per_advance = helper_units(&helpers.i1_per_advance, Premise::I1)?;
+    let frame_units = add_scaled([0; 7], frame, frame_multiplier)?;
+    let units = add_scaled(frame_units, per_advance, successful_advances)?;
+    let map_visits = if is_map {
+        let nodes_per_advance = required(helpers.i1_map_nodes_per_advance, Premise::I1)?;
+        Some(multiply(nodes_per_advance, successful_advances)?)
+    } else {
+        Some(0)
+    };
+    Ok(helper_ledger(units, Some(advances), map_visits))
 }
 
 fn required(value: Option<u64>, premise: Premise) -> Result<u64, EffectRefusal> {
