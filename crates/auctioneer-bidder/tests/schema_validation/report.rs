@@ -710,10 +710,7 @@ fn join_storage_cleanup_paths(
 
     let initializers = schedule.initializers().collect::<Vec<_>>();
     let field_count = initializers.len();
-    if field_count == 0
-        || lifecycle.initializers.len() != field_count
-        || components.initializers.len() != field_count
-    {
+    if lifecycle.initializers.len() != field_count || components.initializers.len() != field_count {
         return Err(Refusal::StorageLifecycle);
     }
     let partial_paths = paths
@@ -3795,6 +3792,11 @@ mod tests {
                 row.owner,
                 row.marker
             );
+            if field_count == 0 {
+                assert_eq!(row.cleanup.partial_return_paths, 0);
+                assert_eq!(row.cleanup.unwind_paths, 1);
+                assert_eq!(row.cleanup.wrapper_drop_fields, 0);
+            }
         }
         let openx = report
             .generated_storage
