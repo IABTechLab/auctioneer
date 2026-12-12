@@ -675,16 +675,37 @@ fn derive_generated_storage_components(
 
 fn derive_single_dispatch_storage(
     schedules: &[GeneratedStorageSchedule],
+    graph: &Value,
 ) -> Result<SingleDispatchStorage, Refusal> {
+    let expected_release_roster = dispatch_release_roster(graph)?;
+    let mut scheduled_roster = schedules
+        .iter()
+        .map(|row| (row.owner.clone(), row.marker.clone()))
+        .collect::<Vec<_>>();
+    scheduled_roster.sort();
+    if scheduled_roster != expected_release_roster {
+        return Err(Refusal::StorageLifecycle);
+    }
     let owner_peaks = schedules
         .iter()
         .map(|row| {
+            let dispatch = row
+                .dispatch
+                .as_ref()
+                .map_err(|_error| Refusal::StorageLifecycle)?;
             require_dispatch_association(
-                row.dispatch.as_ref().map(|dispatch| dispatch.association()),
+                Ok(dispatch.association()),
                 &row.owner,
                 &row.marker,
                 row.schedule.roots().into(),
             )?;
+            let actual_release_roster = dispatch
+                .release_roster()
+                .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
+                .collect::<Vec<_>>();
+            if actual_release_roster != expected_release_roster {
+                return Err(Refusal::StorageLifecycle);
+            }
             let peak = row
                 .components
                 .as_ref()
@@ -698,6 +719,34 @@ fn derive_single_dispatch_storage(
         owner_peaks,
         peak_bytes,
     })
+}
+
+fn dispatch_release_roster(graph: &Value) -> Result<Vec<(String, String)>, Refusal> {
+    let declarations = graph
+        .get("declarations")
+        .and_then(Value::as_array)
+        .filter(|declarations| !declarations.is_empty())
+        .ok_or(Refusal::StorageLifecycle)?;
+    let mut roster = Vec::with_capacity(declarations.len());
+    let mut identities = BTreeSet::new();
+    for declaration in declarations {
+        let owner = declaration
+            .get("owner")
+            .and_then(Value::as_str)
+            .filter(|owner| !owner.is_empty())
+            .ok_or(Refusal::StorageLifecycle)?;
+        let marker = declaration
+            .get("marker")
+            .and_then(Value::as_str)
+            .filter(|marker| !marker.is_empty())
+            .ok_or(Refusal::StorageLifecycle)?;
+        if !identities.insert((owner.to_owned(), marker.to_owned())) {
+            return Err(Refusal::StorageLifecycle);
+        }
+        roster.push((owner.to_owned(), marker.to_owned()));
+    }
+    roster.sort();
+    Ok(roster)
 }
 
 fn derive_current_derivations(
@@ -757,7 +806,7 @@ fn derive_current_derivations(
             schedule,
         });
     }
-    let single_dispatch_storage = derive_single_dispatch_storage(&generated_storage)?;
+    let single_dispatch_storage = derive_single_dispatch_storage(&generated_storage, view.graph())?;
     Ok(DerivationResults {
         storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -3572,34 +3621,31 @@ mod tests {
 
     fn assert_generated_dispatch_sources(report: &DerivationResults, view: ValidationView<'_>) {
         let expected_forwarding = expected_validation_forwarding();
-        let expected = view.graph()["declarations"]
+        let mut expected_roster = view.graph()["declarations"]
             .as_array()
             .unwrap()
             .iter()
             .map(|row| {
                 (
-                    (
-                        row["owner"].as_str().unwrap(),
-                        row["marker"].as_str().unwrap(),
-                    ),
-                    row["initialization"].as_array().unwrap().len(),
+                    row["owner"].as_str().unwrap(),
+                    row["marker"].as_str().unwrap(),
                 )
             })
-            .collect::<BTreeMap<_, _>>();
+            .collect::<Vec<_>>();
+        expected_roster.sort();
         let outcomes = report
             .generated_storage
             .iter()
             .map(|row| {
                 let owner = row.owner.as_str();
                 let marker = row.marker.as_str();
-                let fields = expected[&(owner, marker)];
                 let (factory, validation) = row.schedule.roots();
                 (
                     owner,
                     row.dispatch.as_ref().map(|joined| {
                         (
                             joined.association() == (owner, marker, [factory, validation]),
-                            joined.release_counts() == Some([0, 0, fields, fields]),
+                            joined.release_roster().collect::<Vec<_>>() == expected_roster,
                             joined.caller_frame_unavailable(),
                             joined.caller_forwarding() == &expected_forwarding,
                         )
@@ -3607,13 +3653,13 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        assert_eq!(outcomes.len(), expected.len());
+        assert_eq!(outcomes.len(), expected_roster.len());
         assert!(!outcomes.is_empty());
         assert!(
             outcomes
                 .iter()
                 .all(|(_, result)| *result == Ok((true, true, true, true))),
-            "canonical report must retain the actual dispatch roots and local cache-release branches: {outcomes:?}"
+            "canonical report must retain the AST-derived dispatch roots and cache-release roster: {outcomes:?}"
         );
     }
 

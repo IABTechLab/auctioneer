@@ -129,26 +129,10 @@ impl GeneratedStackData {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DispatchExitKind {
-    FactoryNone,
-    FactoryUnwind,
-    NormalReturn,
-    ValidationUnwind,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DispatchCall {
     source: OriginalCall,
     generated_root: usize,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct DispatchExit {
-    kind: DispatchExitKind,
-    generated_frames: Vec<FrameKey>,
-    wrapper_drop: bool,
-    cache_drops: Vec<StackDuty>,
 }
 
 // Conditional source composition: the dispatcher remains active around each
@@ -162,7 +146,9 @@ pub(in crate::schema_validation) struct GeneratedDispatchStackData {
     forwarding: OriginalCall,
     frame: Option<FrameBytes>,
     calls: [DispatchCall; 2],
-    exits: Vec<DispatchExit>,
+    // Actual arms are listed only after their exact local-cache lifetime
+    // shape has been recognized from the dispatcher AST.
+    release_roster: Vec<(String, String)>,
 }
 
 impl GeneratedDispatchStackData {
@@ -182,23 +168,18 @@ impl GeneratedDispatchStackData {
         self.frame.is_none()
     }
 
-    pub(in crate::schema_validation) fn release_counts(&self) -> Option<[usize; 4]> {
-        let [none, factory_unwind, normal, validation_unwind] = self.exits.as_slice() else {
-            return None;
-        };
-        let expected = [
-            (DispatchExitKind::FactoryNone, false),
-            (DispatchExitKind::FactoryUnwind, false),
-            (DispatchExitKind::NormalReturn, true),
-            (DispatchExitKind::ValidationUnwind, true),
-        ];
-        if self.exits.iter().zip(expected).any(|(exit, (kind, drop))| {
-            exit.kind != kind || exit.wrapper_drop != drop || !exit.generated_frames.is_empty()
-        }) {
-            return None;
-        }
-        Some([none, factory_unwind, normal, validation_unwind].map(|exit| exit.cache_drops.len()))
+    pub(in crate::schema_validation) fn release_roster(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&str, &str)> {
+        self.release_roster
+            .iter()
+            .map(|(owner, marker)| (owner.as_str(), marker.as_str()))
     }
+}
+
+struct DispatchCalls {
+    selected: [OriginalCall; 2],
+    release_roster: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -238,22 +219,6 @@ pub(in crate::schema_validation) fn generated_dispatch_stack_data(
     schedule
         .generated_field_lifecycle(recipe)
         .map_err(|_error| DispatchRefusal::Lifecycle)?;
-    let drops = schedule
-        .initializers()
-        .map(|(field, program, site, _)| StackDuty {
-            site: site.clone(),
-            kind: DutyKind::CacheDrop {
-                field: field.to_owned(),
-                program: program.to_owned(),
-            },
-        })
-        .collect::<Vec<_>>();
-    let exit = |kind, wrapper_drop, cache_drops| DispatchExit {
-        kind,
-        generated_frames: Vec::new(),
-        wrapper_drop,
-        cache_drops,
-    };
     Ok(GeneratedDispatchStackData {
         owner: owner.to_owned(),
         marker: marker.to_owned(),
@@ -262,20 +227,15 @@ pub(in crate::schema_validation) fn generated_dispatch_stack_data(
         frame: None,
         calls: [
             DispatchCall {
-                source: calls[0].clone(),
+                source: calls.selected[0].clone(),
                 generated_root: roots.0,
             },
             DispatchCall {
-                source: calls[1].clone(),
+                source: calls.selected[1].clone(),
                 generated_root: roots.1,
             },
         ],
-        exits: vec![
-            exit(DispatchExitKind::FactoryNone, false, Vec::new()),
-            exit(DispatchExitKind::FactoryUnwind, false, Vec::new()),
-            exit(DispatchExitKind::NormalReturn, true, drops.clone()),
-            exit(DispatchExitKind::ValidationUnwind, true, drops),
-        ],
+        release_roster: calls.release_roster,
     })
 }
 
@@ -356,7 +316,7 @@ fn dispatch_calls(
     function: &syn::ItemFn,
     declarations: &[(String, String)],
     owner: &str,
-) -> Result<[OriginalCall; 2], DispatchRefusal> {
+) -> Result<DispatchCalls, DispatchRefusal> {
     if !dispatch_header_matches(function) {
         return Err(DispatchRefusal::HeaderShape);
     }
@@ -388,6 +348,7 @@ fn dispatch_calls(
     let mut selected = None;
     let mut flattened = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut release_roster = Vec::new();
     for arm in actual_arms {
         let row_owner = dispatch_arm_owner(arm)?;
         let row_marker = markers_by_owner
@@ -397,6 +358,7 @@ fn dispatch_calls(
             return Err(DispatchRefusal::ArmSet);
         }
         check_dispatch_arm(arm, &row_owner, row_marker)?;
+        release_roster.push((row_owner.clone(), row_marker.clone()));
         let syn::Expr::Block(block) = arm.body.as_ref() else {
             return Err(DispatchRefusal::ArmCalls);
         };
@@ -432,7 +394,11 @@ fn dispatch_calls(
     if flattened != operations::source_syntax::original_calls("validate_native", &function.block) {
         return Err(DispatchRefusal::CallSequence);
     }
-    selected.ok_or(DispatchRefusal::Owner)
+    release_roster.sort();
+    Ok(DispatchCalls {
+        selected: selected.ok_or(DispatchRefusal::Owner)?,
+        release_roster,
+    })
 }
 
 fn dispatch_arm_owner(arm: &syn::Arm) -> Result<String, DispatchRefusal> {
@@ -462,6 +428,9 @@ fn dispatch_header_matches(function: &syn::ItemFn) -> bool {
             == operations::source_syntax::tokens(&expected_signature)
 }
 
+// The exact two-statement arm keeps a successfully created cache local to its
+// block; `?` exits before a binding exists, and validation only borrows it.
+// Rust drops that local on normal block exit and on unwind.
 fn check_dispatch_arm(arm: &syn::Arm, owner: &str, marker: &str) -> Result<(), DispatchRefusal> {
     let marker_ident =
         syn::parse_str::<syn::Ident>(marker).map_err(|_error| DispatchRefusal::Owner)?;
@@ -4406,6 +4375,7 @@ mod tests {
         EmptyDispatcher,
         WrongArmOwner,
         MissingCacheTry,
+        LeakedCache,
         MissingOwner,
         MissingFactory,
         MissingValidation,
@@ -4417,7 +4387,7 @@ mod tests {
         graph: &Value,
         schedule: &OwnerSchedule,
     ) -> super::GeneratedDispatchStackData {
-        use super::{DispatchCall, DispatchExit, DispatchExitKind, GeneratedDispatchStackData};
+        use super::{DispatchCall, GeneratedDispatchStackData};
         use crate::schema_validation::operations::source_syntax::{OriginalCall, tokens};
 
         let retention = graph["auxiliary"]["roots"]
@@ -4456,25 +4426,21 @@ mod tests {
             panic!("fixture has one staging forwarding call");
         };
         let (factory_root, validation_root) = schedule.roots();
-        let drops = schedule
-            .initializers()
-            .map(|(field, program, site, _)| StackDuty {
-                site: site.clone(),
-                kind: DutyKind::CacheDrop {
-                    field: field.to_owned(),
-                    program: program.to_owned(),
-                },
-            })
-            .collect::<Vec<_>>();
         let base_ordinal = ordinal
             .checked_mul(3)
             .expect("fixture owner ordinal fits the original call census");
-        let exit = |kind, wrapper_drop, cache_drops| DispatchExit {
-            kind,
-            wrapper_drop,
-            cache_drops,
-            generated_frames: Vec::new(),
-        };
+        let mut release_roster = graph["declarations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["owner"].as_str().unwrap().to_owned(),
+                    row["marker"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        release_roster.sort();
         GeneratedDispatchStackData {
             owner: analysis.owner.clone(),
             marker: analysis.marker.clone(),
@@ -4507,12 +4473,7 @@ mod tests {
                     generated_root: validation_root,
                 },
             ],
-            exits: vec![
-                exit(DispatchExitKind::FactoryNone, false, Vec::new()),
-                exit(DispatchExitKind::FactoryUnwind, false, Vec::new()),
-                exit(DispatchExitKind::NormalReturn, true, drops.clone()),
-                exit(DispatchExitKind::ValidationUnwind, true, drops),
-            ],
+            release_roster,
         }
     }
 
@@ -4591,6 +4552,34 @@ mod tests {
                         continue;
                     };
                     initializer.expr = attempt.expr.clone();
+                    break;
+                }
+            }
+            DispatchEdit::LeakedCache => {
+                for item in auxiliary {
+                    let syn::Item::Fn(function) = item else {
+                        continue;
+                    };
+                    if function.sig.ident != "validate_native" {
+                        continue;
+                    }
+                    let Some(syn::Stmt::Expr(syn::Expr::Match(dispatch), None)) =
+                        function.block.stmts.first_mut()
+                    else {
+                        continue;
+                    };
+                    let Some(arm) = dispatch.arms.iter_mut().find(|arm| {
+                        dispatch_arm_owner(arm).as_deref() == Ok(analysis.owner.as_str())
+                    }) else {
+                        continue;
+                    };
+                    let syn::Expr::Block(block) = arm.body.as_mut() else {
+                        continue;
+                    };
+                    block
+                        .block
+                        .stmts
+                        .insert(1, syn::parse_quote!(std::mem::forget(cache);));
                     break;
                 }
             }
@@ -4744,6 +4733,7 @@ mod tests {
             (DispatchEdit::EmptyDispatcher, DispatchRefusal::MatchShape),
             (DispatchEdit::WrongArmOwner, DispatchRefusal::ArmShape),
             (DispatchEdit::MissingCacheTry, DispatchRefusal::ArmShape),
+            (DispatchEdit::LeakedCache, DispatchRefusal::ArmShape),
             (DispatchEdit::MissingOwner, DispatchRefusal::Owner),
             (DispatchEdit::MissingFactory, DispatchRefusal::Root),
             (DispatchEdit::MissingValidation, DispatchRefusal::Root),
@@ -4788,7 +4778,7 @@ mod tests {
         assert_eq!(
             controls.len(),
             owners
-                .checked_mul(34)
+                .checked_mul(37)
                 .expect("fixture owner count fits its named controls"),
             "all owner/branch controls must execute"
         );
