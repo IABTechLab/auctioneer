@@ -3061,7 +3061,7 @@ mod tests {
                 assert_generated_storage_components(
                     &inspection.derivations,
                     view,
-                    &inspection.hostname_cache_lifecycle,
+                    hostname_lifecycle,
                 );
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
