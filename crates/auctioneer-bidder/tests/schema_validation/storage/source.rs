@@ -1634,6 +1634,8 @@ mod tests {
             transfer_site,
             protocol,
             callee,
+            constructor,
+            inner_cache_type,
             input,
             payload,
             transferred_field,
@@ -1643,6 +1645,12 @@ mod tests {
         assert_eq!(transfer_site, &mapped.site);
         assert_eq!(protocol, Primitive::ValueAccess);
         assert_eq!(callee, "Option::map");
+        let (constructor_module, constructor_name) = constructor
+            .rsplit_once("::")
+            .expect("cache constructor identity is qualified");
+        let expected_inner_type = format!("{constructor_module}::__SearchCache");
+        assert_eq!(constructor_name, "new_search_cache");
+        assert_eq!(inner_cache_type, expected_inner_type.as_str());
         assert_eq!(transferred_field, "__inner");
         assert_eq!(destination, payload);
         assert_eq!(input.ty, Ty::Option(Box::new(payload.ty.clone())));
