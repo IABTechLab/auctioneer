@@ -1603,7 +1603,10 @@ mod tests {
         assert_eq!(transferred_field, "__inner");
         assert_eq!(destination, payload);
         assert_eq!(input.ty, Ty::Option(Box::new(payload.ty.clone())));
-        assert_eq!(output.ty, Ty::Cache(analysis.schedule.wrapper.clone()));
+        assert_eq!(
+            output.ty,
+            Ty::Option(Box::new(Ty::Cache(analysis.schedule.wrapper.clone())))
+        );
 
         let expected_drops = analysis
             .schedule
@@ -1845,7 +1848,7 @@ mod tests {
         let factory = recipe
             .functions
             .values_mut()
-            .find(|function| function.identity == "__fakemarker_impl::new_search_cache")
+            .find(|function| function.identity == "FakeMarker::new_search_cache")
             .expect("fixture cache factory");
         let mut map_callback_found = false;
         let mut wrapper_constructor_found = false;
