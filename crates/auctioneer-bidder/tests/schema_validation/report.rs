@@ -134,6 +134,7 @@ struct StorageReleaseJoin {
     owner: String,
     marker: String,
     field_count: usize,
+    random_state_seed_entries: u64,
     partial_none_drop_counts: Vec<usize>,
     partial_unwind_drop_counts: Vec<usize>,
     wrapper_drop_count: usize,
@@ -239,6 +240,7 @@ fn derive_storage_release_join(
         owner: owner.to_owned(),
         marker: marker.to_owned(),
         field_count,
+        random_state_seed_entries: 0,
         partial_none_drop_counts,
         partial_unwind_drop_counts,
         wrapper_drop_count: lifecycle.wrapper_drop.len(),
@@ -3767,20 +3769,28 @@ mod tests {
                     .as_array()
                     .expect("initializer declarations")
                     .len();
+                let hostname_callbacks = row["callbacks"]
+                    .as_array()
+                    .expect("declared callbacks")
+                    .iter()
+                    .filter(|callback| callback.as_str() == Some("hostname"))
+                    .count();
+                let cache_constructions = field_count
+                    .checked_add(hostname_callbacks)
+                    .and_then(|count| u64::try_from(count).ok())
+                    .expect("descriptor cache construction count fits u64");
                 StorageReleaseJoin {
                     owner: row["owner"].as_str().expect("owner").to_owned(),
                     marker: row["marker"].as_str().expect("marker").to_owned(),
                     field_count,
+                    random_state_seed_entries: cache_constructions
+                        .checked_mul(2)
+                        .expect("reviewed seed-entry count fits u64"),
                     partial_none_drop_counts: (0..field_count).collect(),
                     partial_unwind_drop_counts: (0..field_count).collect(),
                     wrapper_drop_count: field_count,
                     dispatch_release_counts: [0, 0, field_count, field_count],
-                    hostname_callback_release_count: row["callbacks"]
-                        .as_array()
-                        .expect("declared callbacks")
-                        .iter()
-                        .filter(|callback| callback.as_str() == Some("hostname"))
-                        .count(),
+                    hostname_callback_release_count: hostname_callbacks,
                 }
             })
             .collect::<Vec<_>>();
