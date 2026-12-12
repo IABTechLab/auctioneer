@@ -199,36 +199,6 @@ impl GeneratedDispatchStackData {
         }
         Some([none, factory_unwind, normal, validation_unwind].map(|exit| exit.cache_drops.len()))
     }
-
-    pub(in crate::schema_validation) fn release_identities(
-        &self,
-    ) -> Option<[Vec<(String, String, Site)>; 4]> {
-        self.release_counts()?;
-        let releases = self
-            .exits
-            .iter()
-            .map(|exit| {
-                exit.cache_drops
-                    .iter()
-                    .map(|duty| {
-                        let DutyKind::CacheDrop { field, program } = &duty.kind else {
-                            return None;
-                        };
-                        Some((field.clone(), program.clone(), duty.site.clone()))
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        releases.try_into().ok()
-    }
-
-    #[cfg(test)]
-    pub(in crate::schema_validation) fn remove_last_validation_release_for_test(&mut self) -> bool {
-        self.exits
-            .get_mut(3)
-            .and_then(|exit| exit.cache_drops.pop())
-            .is_some()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

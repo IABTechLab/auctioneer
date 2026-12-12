@@ -314,6 +314,12 @@ pub(in crate::schema_validation) struct FixturePremiseData<'a> {
     constants: RequiredConstants,
 }
 
+impl FixturePremiseData<'_> {
+    pub(in crate::schema_validation) fn seed_entries_per_cache(&self) -> Option<u64> {
+        self.constants.seed_entries
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     RegistryCoverage,

@@ -54,6 +54,7 @@ enum Condition {
     PatternScope,
     CacheBranch,
     HostnameGuard,
+    SeedMultiplicity,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -171,6 +172,34 @@ mod tests {
 
     fn source_requirements() -> BTreeSet<SourceUnit> {
         BTreeSet::from([SourceUnit::Hostname])
+    }
+
+    #[test]
+    fn seed_entry_work_uses_invocation_population_and_refuses_bad_premises() {
+        assert_eq!(seed_entries_per_cache(Some(2)), Ok(2));
+        assert_eq!(
+            seed_entries_per_cache(None),
+            Err(Refusal::MissingCondition(Condition::SeedMultiplicity))
+        );
+        assert_eq!(
+            seed_entries_per_cache(Some(0)),
+            Err(Refusal::MissingCondition(Condition::SeedMultiplicity))
+        );
+        assert_eq!(random_state_seed_entries(10, Some(2)), Ok(20));
+        assert_eq!(random_state_seed_entries(10, Some(3)), Ok(30));
+        assert_eq!(random_state_seed_entries(0, Some(2)), Ok(0));
+        assert_eq!(
+            random_state_seed_entries(10, None),
+            Err(Refusal::MissingCondition(Condition::SeedMultiplicity))
+        );
+        assert_eq!(
+            random_state_seed_entries(10, Some(0)),
+            Err(Refusal::MissingCondition(Condition::SeedMultiplicity))
+        );
+        assert_eq!(
+            random_state_seed_entries(u64::MAX, Some(2)),
+            Err(Refusal::Overflow)
+        );
     }
 
     fn ordinary_obligations() -> BTreeSet<Primitive> {
@@ -810,9 +839,9 @@ fn source_contract(
 ) -> Result<SeedContract, Refusal> {
     premises::validate_fixture(&data.premise, &data.binding).map_err(Refusal::Premise)?;
     let hostname_caches = source::check(data, expected_compiler)?;
-    // Exactly the existing validated SeedMultiplicity ceiling, including eager
-    // inactive siblings; no private constructor or std service body is parsed.
-    let per_cache = 2;
+    // The per-cache coefficient comes from the same validated premise packet;
+    // invocation multiplicity remains Work-owned, including repeated callbacks.
+    let per_cache = seed_entries_per_cache(data.premise.seed_entries_per_cache())?;
     for row in &data.constructors {
         conditions(row.scope, row.branch)?;
         directions(&row.directions)?;
@@ -831,16 +860,14 @@ fn source_contract(
     check_schedule(&schedule, data)?;
     let prefixes = prefixes(&schedule, per_cache)?;
     let (generated_cache_calls, hostname_cache_calls) = invocation_counts(data, invocations)?;
-    let generated_entries = generated_cache_calls
-        .checked_mul(per_cache)
-        .ok_or(Refusal::Overflow)?;
-    let hostname_entries = hostname_cache_calls
+    let hostname_cache_constructions = hostname_cache_calls
         .checked_mul(hostname_caches)
-        .and_then(|calls| calls.checked_mul(per_cache))
         .ok_or(Refusal::Overflow)?;
-    let seed_entries = generated_entries
-        .checked_add(hostname_entries)
+    let cache_constructions = generated_cache_calls
+        .checked_add(hostname_cache_constructions)
         .ok_or(Refusal::Overflow)?;
+    let seed_entries =
+        random_state_seed_entries(cache_constructions, data.premise.seed_entries_per_cache())?;
     Ok(SeedContract {
         entry: "std::hash::RandomState::new",
         constructor_sites: data
@@ -867,6 +894,21 @@ fn source_contract(
         ]),
         ledger: WorkLedger::default(),
     })
+}
+
+fn seed_entries_per_cache(value: Option<u64>) -> Result<u64, Refusal> {
+    value
+        .filter(|count| *count > 0)
+        .ok_or(Refusal::MissingCondition(Condition::SeedMultiplicity))
+}
+
+fn random_state_seed_entries(
+    cache_constructions: u64,
+    per_cache: Option<u64>,
+) -> Result<u64, Refusal> {
+    cache_constructions
+        .checked_mul(seed_entries_per_cache(per_cache)?)
+        .ok_or(Refusal::Overflow)
 }
 
 fn conditions(scope: Option<PatternScope>, branch: Option<CacheBranch>) -> Result<(), Refusal> {
