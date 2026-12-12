@@ -41,6 +41,37 @@ pub(super) enum EffectRefusal {
     Premise(Refusal),
     Inputs,
     Overflow,
+    NotDerived,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HelperOperation {
+    A1Accessor,
+    A1OptionMap,
+    R1StrView,
+    R1Compare {
+        receiver_bytes: u64,
+        literal_bytes: u64,
+    },
+    I1Slice {
+        successful_advances: u64,
+        reached_none: bool,
+    },
+    I1BTreeMap {
+        successful_advances: u64,
+        reached_none: bool,
+    },
+    N1NumberCompare,
+    N1IntegerClassification,
+}
+
+// Tests-first seam: the approved row set is declared, but no ledger is
+// produced until the hosted assertion RED has been recorded.
+pub(super) fn whole_helper_effect(
+    _constants: &RequiredConstants,
+    _operation: HelperOperation,
+) -> Result<WorkLedger, EffectRefusal> {
+    Err(EffectRefusal::NotDerived)
 }
 
 fn required(value: Option<u64>, premise: Premise) -> Result<u64, EffectRefusal> {
@@ -287,7 +318,7 @@ pub(super) fn counter_prefix_upper(
 mod tests {
     use super::*;
     use crate::schema_validation::operations::premises::{
-        Premise,
+        Premise, Qualification,
         tests::{binding, packet},
         validate_fixture,
     };
@@ -303,6 +334,134 @@ mod tests {
             map_buckets: 7,
             cache_histories: 1,
         }
+    }
+
+    fn helper_ledger(
+        units: [u64; 7],
+        iterator_visits: Option<u64>,
+        map_visits: Option<u64>,
+    ) -> WorkLedger {
+        WorkLedger {
+            source_visits: Some(units[0]),
+            control_visits: Some(units[1]),
+            scalar_comparisons: Some(units[2]),
+            scanned_bytes: Some(units[3]),
+            copied_bytes: Some(units[4]),
+            construction_visits: Some(units[5]),
+            cleanup_visits: Some(units[6]),
+            iterator_visits,
+            map_visits,
+            ..WorkLedger::default()
+        }
+    }
+
+    type HelperCase = (HelperOperation, Result<WorkLedger, EffectRefusal>);
+
+    fn helper_row(operation: HelperOperation, units: [u64; 7]) -> HelperCase {
+        (operation, Ok(helper_ledger(units, None, None)))
+    }
+
+    fn helper_traversal(
+        operation: HelperOperation,
+        units: [u64; 7],
+        advances: u64,
+        map_visits: u64,
+    ) -> HelperCase {
+        (
+            operation,
+            Ok(helper_ledger(units, Some(advances), Some(map_visits))),
+        )
+    }
+
+    fn helper_cases() -> Vec<HelperCase> {
+        vec![
+            helper_row(HelperOperation::A1Accessor, [16, 2, 2, 0, 2_048, 256, 256]),
+            helper_row(HelperOperation::A1OptionMap, [16, 2, 2, 0, 2_048, 256, 256]),
+            helper_row(HelperOperation::R1StrView, [16, 0, 0, 0, 2_048, 256, 256]),
+            helper_row(
+                HelperOperation::R1Compare {
+                    receiver_bytes: 3,
+                    literal_bytes: 5,
+                },
+                [40, 10, 8, 12, 5_120, 640, 640],
+            ),
+            helper_row(
+                HelperOperation::R1Compare {
+                    receiver_bytes: 0,
+                    literal_bytes: 0,
+                },
+                [16, 4, 2, 0, 2_048, 256, 256],
+            ),
+            helper_traversal(
+                HelperOperation::I1Slice {
+                    successful_advances: 0,
+                    reached_none: false,
+                },
+                [128, 64, 64, 0, 0x4000, 2_048, 2_048],
+                0,
+                0,
+            ),
+            helper_traversal(
+                HelperOperation::I1BTreeMap {
+                    successful_advances: 3,
+                    reached_none: true,
+                },
+                [384, 192, 192, 0, 1_247_232, 15_504, 15_504],
+                4,
+                585,
+            ),
+            helper_traversal(
+                HelperOperation::I1BTreeMap {
+                    successful_advances: 3,
+                    reached_none: false,
+                },
+                [320, 160, 160, 0, 1_239_040, 14_480, 14_480],
+                3,
+                585,
+            ),
+            helper_row(
+                HelperOperation::N1NumberCompare,
+                [64, 32, 32, 0, 8_192, 1_024, 1_024],
+            ),
+            helper_row(
+                HelperOperation::N1IntegerClassification,
+                [1_480, 404, 292, 448, 189_624, 23_808, 23_808],
+            ),
+            (
+                HelperOperation::I1Slice {
+                    successful_advances: u64::MAX,
+                    reached_none: true,
+                },
+                Err(EffectRefusal::Overflow),
+            ),
+            (
+                HelperOperation::R1Compare {
+                    receiver_bytes: u64::MAX,
+                    literal_bytes: u64::MAX,
+                },
+                Err(EffectRefusal::Overflow),
+            ),
+        ]
+    }
+
+    #[test]
+    fn approved_whole_helper_rows_preserve_each_unit_and_boundary() {
+        let packet = packet();
+        let binding = binding();
+        assert_eq!(
+            validate_fixture(&packet, &binding),
+            Ok(Qualification::Unqualified)
+        );
+        let cases = helper_cases();
+        let actual = cases
+            .iter()
+            .map(|(operation, _)| whole_helper_effect(&packet.constants, *operation))
+            .collect::<Vec<_>>();
+        let expected = cases
+            .into_iter()
+            .map(|(_, result)| result)
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
     }
 
     #[test]

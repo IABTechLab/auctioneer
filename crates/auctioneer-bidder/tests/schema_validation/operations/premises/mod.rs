@@ -48,6 +48,113 @@ pub(in crate::schema_validation) enum Premise {
     U1,
     H,
     E,
+    A1,
+    R1,
+    I1,
+    N1,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct HelperConstants {
+    a1_accessor: [Option<u64>; 7],
+    a1_option_map: [Option<u64>; 7],
+    r1_str_view: [Option<u64>; 7],
+    r1_compare_base: [Option<u64>; 7],
+    r1_compare_per_byte: [Option<u64>; 7],
+    i1_frame: [Option<u64>; 7],
+    i1_per_advance: [Option<u64>; 7],
+    i1_map_nodes_per_advance: Option<u64>,
+    n1_number_compare: [Option<u64>; 7],
+    n1_integer_classification: [Option<u64>; 7],
+}
+
+impl HelperConstants {
+    fn reviewed() -> Self {
+        Self {
+            a1_accessor: [
+                Some(16),
+                Some(2),
+                Some(2),
+                Some(0),
+                Some(2_048),
+                Some(256),
+                Some(256),
+            ],
+            a1_option_map: [
+                Some(16),
+                Some(2),
+                Some(2),
+                Some(0),
+                Some(2_048),
+                Some(256),
+                Some(256),
+            ],
+            r1_str_view: [
+                Some(16),
+                Some(0),
+                Some(0),
+                Some(0),
+                Some(2_048),
+                Some(256),
+                Some(256),
+            ],
+            r1_compare_base: [
+                Some(16),
+                Some(4),
+                Some(2),
+                Some(0),
+                Some(2_048),
+                Some(256),
+                Some(256),
+            ],
+            r1_compare_per_byte: [
+                Some(8),
+                Some(2),
+                Some(2),
+                Some(4),
+                Some(1_024),
+                Some(128),
+                Some(128),
+            ],
+            i1_frame: [
+                Some(64),
+                Some(32),
+                Some(32),
+                Some(0),
+                Some(8_192),
+                Some(1_024),
+                Some(1_024),
+            ],
+            i1_per_advance: [
+                Some(0),
+                Some(0),
+                Some(0),
+                Some(0),
+                Some(399_360),
+                Some(3_120),
+                Some(3_120),
+            ],
+            i1_map_nodes_per_advance: Some(195),
+            n1_number_compare: [
+                Some(64),
+                Some(32),
+                Some(32),
+                Some(0),
+                Some(8_192),
+                Some(1_024),
+                Some(1_024),
+            ],
+            n1_integer_classification: [
+                Some(1_480),
+                Some(404),
+                Some(292),
+                Some(448),
+                Some(189_624),
+                Some(23_808),
+                Some(23_808),
+            ],
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -80,6 +187,7 @@ struct RequiredConstants {
     u1_cold_initialization: Option<u64>,
     h_coefficients: [Option<u64>; 7],
     e_coefficients: [Option<u64>; 7],
+    helpers: HelperConstants,
 }
 
 impl RequiredConstants {
@@ -129,6 +237,7 @@ impl RequiredConstants {
                 Some(256),
                 Some(256),
             ],
+            helpers: HelperConstants::reviewed(),
         }
     }
 }
@@ -843,9 +952,9 @@ pub(in crate::schema_validation) mod tests {
     use super::validate_dependencies;
     use super::{
         Binding, Caps, CurrentPremiseObservation, CurrentScalarProfile, Dependencies, Dependency,
-        FixtureBinding, FixturePremiseData, MatchKind, Premise, PremiseData, Qualification,
-        Refusal, RequiredConstants, SearchApi, SearchProfile, TargetFact, TargetRequirement,
-        validate, validate_fixture,
+        FixtureBinding, FixturePremiseData, HelperConstants, MatchKind, Premise, PremiseData,
+        Qualification, Refusal, RequiredConstants, SearchApi, SearchProfile, TargetFact,
+        TargetRequirement, validate, validate_fixture,
     };
     use crate::schema_build::{RegistryPackage, RegistryProjection, schema_regex_vendor};
     use crate::schema_cache_bounds::NfaDimensions;
@@ -1808,6 +1917,7 @@ pub(in crate::schema_validation) mod tests {
                     Some(256),
                     Some(256),
                 ],
+                helpers: HelperConstants::reviewed(),
             },
         }
     }
@@ -1867,6 +1977,57 @@ pub(in crate::schema_validation) mod tests {
     type DependencySlot = for<'a> fn(&'a mut Dependencies<'static>) -> &'a mut Dependency<'static>;
     type CapSlot = fn(&mut Caps) -> &mut u64;
     type NumericSlot = fn(&mut RequiredConstants) -> &mut Option<u64>;
+    type HelperRowSlot = fn(&mut HelperConstants) -> &mut [Option<u64>; 7];
+
+    fn helper_rows() -> [(Premise, HelperRowSlot, [u64; 7]); 9] {
+        [
+            (
+                Premise::A1,
+                |helpers| &mut helpers.a1_accessor,
+                [16, 2, 2, 0, 2_048, 256, 256],
+            ),
+            (
+                Premise::A1,
+                |helpers| &mut helpers.a1_option_map,
+                [16, 2, 2, 0, 2_048, 256, 256],
+            ),
+            (
+                Premise::R1,
+                |helpers| &mut helpers.r1_str_view,
+                [16, 0, 0, 0, 2_048, 256, 256],
+            ),
+            (
+                Premise::R1,
+                |helpers| &mut helpers.r1_compare_base,
+                [16, 4, 2, 0, 2_048, 256, 256],
+            ),
+            (
+                Premise::R1,
+                |helpers| &mut helpers.r1_compare_per_byte,
+                [8, 2, 2, 4, 1_024, 128, 128],
+            ),
+            (
+                Premise::I1,
+                |helpers| &mut helpers.i1_frame,
+                [64, 32, 32, 0, 8_192, 1_024, 1_024],
+            ),
+            (
+                Premise::I1,
+                |helpers| &mut helpers.i1_per_advance,
+                [0, 0, 0, 0, 399_360, 3_120, 3_120],
+            ),
+            (
+                Premise::N1,
+                |helpers| &mut helpers.n1_number_compare,
+                [64, 32, 32, 0, 8_192, 1_024, 1_024],
+            ),
+            (
+                Premise::N1,
+                |helpers| &mut helpers.n1_integer_classification,
+                [1_480, 404, 292, 448, 189_624, 23_808, 23_808],
+            ),
+        ]
+    }
 
     fn dependencies() -> [DependencySlot; 6] {
         [
@@ -2100,6 +2261,69 @@ pub(in crate::schema_validation) mod tests {
                     Err(Refusal::NumericChanged(premise))
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_approved_whole_helper_cell_is_required_and_fixed() {
+        let original = packet();
+        let bound = binding();
+        assert_valid(&original, &bound);
+        for (premise, slot, row_expected) in helper_rows() {
+            assert_eq!(
+                *slot(&mut original.clone().constants.helpers),
+                row_expected.map(Some),
+                "independent literal helper row {premise:?}"
+            );
+            for (index, expected_value) in row_expected.into_iter().enumerate() {
+                let mut missing = original.clone();
+                assert_eq!(
+                    slot(&mut missing.constants.helpers)[index],
+                    Some(expected_value)
+                );
+                slot(&mut missing.constants.helpers)[index] = None;
+                assert_eq!(
+                    validate_fixture(&missing, &bound),
+                    Err(Refusal::MissingNumeric(premise)),
+                    "missing {premise:?} coefficient {index}"
+                );
+                for replacement in neighboring_values(expected_value) {
+                    let mut changed = original.clone();
+                    assert_eq!(
+                        slot(&mut changed.constants.helpers)[index],
+                        Some(expected_value)
+                    );
+                    slot(&mut changed.constants.helpers)[index] = Some(replacement);
+                    assert_eq!(
+                        validate_fixture(&changed, &bound),
+                        Err(Refusal::NumericChanged(premise)),
+                        "changed {premise:?} coefficient {index}"
+                    );
+                }
+            }
+        }
+
+        let mut missing = original.clone();
+        assert_eq!(
+            missing.constants.helpers.i1_map_nodes_per_advance,
+            Some(195)
+        );
+        missing.constants.helpers.i1_map_nodes_per_advance = None;
+        assert_eq!(
+            validate_fixture(&missing, &bound),
+            Err(Refusal::MissingNumeric(Premise::I1))
+        );
+        for replacement in neighboring_values(195) {
+            let mut changed = original.clone();
+            assert_eq!(
+                changed.constants.helpers.i1_map_nodes_per_advance,
+                Some(195)
+            );
+            changed.constants.helpers.i1_map_nodes_per_advance = Some(replacement);
+            assert_eq!(
+                validate_fixture(&changed, &bound),
+                Err(Refusal::NumericChanged(Premise::I1))
+            );
         }
     }
 }
