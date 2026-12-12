@@ -128,6 +128,8 @@ struct StorageCleanupComposition {
     unwind_paths: usize,
     wrapper_drop_fields: usize,
     hostname_callbacks: usize,
+    largest_initializer_prefix_bytes: usize,
+    covered_bundle_peak_bytes: usize,
 }
 
 // Maximum generated-cache bundle peak for one validate_native dispatch.
@@ -213,6 +215,8 @@ struct OptionMapTransferData {
     site: Site,
     protocol: operations::Primitive,
     callee: String,
+    constructor: String,
+    inner_cache_type: String,
     input: Binding,
     payload: Binding,
     field: String,
@@ -222,11 +226,24 @@ struct OptionMapTransferData {
 
 impl OptionMapTransferData {
     fn from_source(source: storage::OptionMapTransfer<'_>) -> Self {
-        let (site, protocol, callee, input, payload, field, destination, output) = source.parts();
+        let (
+            site,
+            protocol,
+            callee,
+            constructor,
+            inner_cache_type,
+            input,
+            payload,
+            field,
+            destination,
+            output,
+        ) = source.parts();
         Self {
             site: site.clone(),
             protocol,
             callee: callee.to_owned(),
+            constructor: constructor.to_owned(),
+            inner_cache_type: inner_cache_type.to_owned(),
             input: input.clone(),
             payload: payload.clone(),
             field: field.to_owned(),
@@ -282,8 +299,16 @@ fn check_option_map_transfer(
     lifecycle: &GeneratedFieldLifecycleData,
 ) -> Result<(), Refusal> {
     let map = &lifecycle.option_map_transfer;
+    let constructor_module = map
+        .constructor
+        .strip_suffix("::new_search_cache")
+        .filter(|module| !module.is_empty())
+        .ok_or(Refusal::StorageLifecycle)?;
+    let expected_inner_type = format!("{constructor_module}::__SearchCache");
     if map.protocol != operations::Primitive::ValueAccess
         || map.callee != "Option::map"
+        || map.inner_cache_type != expected_inner_type
+        || map.payload.ty != Ty::Cache(map.inner_cache_type.clone())
         || map.field != "__inner"
         || map.destination != map.payload
         || map.payload.borrowed
@@ -881,6 +906,38 @@ fn validate_hostname_callback_cleanup(
     Ok(callbacks.len())
 }
 
+fn check_component_prefix_coverage(
+    components: &GeneratedStorageComponents,
+) -> Result<usize, Refusal> {
+    let [
+        pattern_bytes,
+        _inline_bytes,
+        _format_bytes,
+        bundle_peak_bytes,
+    ] = components.bundle;
+    let mut completed_bytes = 0_usize;
+    let mut largest_prefix_bytes = 0_usize;
+    for initializer in &components.initializers {
+        let [actual_completed, constructor_bytes, actual_peak] = initializer.bytes;
+        let expected_peak = actual_completed
+            .checked_add(constructor_bytes)
+            .ok_or(Refusal::StorageLifecycle)?;
+        if actual_completed != completed_bytes
+            || actual_peak != expected_peak
+            || actual_peak > pattern_bytes
+            || actual_peak > bundle_peak_bytes
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+        completed_bytes = actual_peak;
+        largest_prefix_bytes = largest_prefix_bytes.max(actual_peak);
+    }
+    if completed_bytes != pattern_bytes {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(largest_prefix_bytes)
+}
+
 fn join_storage_cleanup_paths(
     schedule: &storage::OwnerSchedule,
     lifecycle: &GeneratedFieldLifecycleData,
@@ -935,6 +992,7 @@ fn join_storage_cleanup_paths(
 
     let hostname_callbacks =
         validate_hostname_callback_cleanup(schedule, components, hostname_lifecycle)?;
+    let largest_initializer_prefix_bytes = check_component_prefix_coverage(components)?;
 
     let component_sum = components.bundle[0]
         .checked_add(components.bundle[1])
@@ -949,7 +1007,46 @@ fn join_storage_cleanup_paths(
         unwind_paths: unwind_paths.len(),
         wrapper_drop_fields: lifecycle.wrapper_drop.len(),
         hostname_callbacks,
+        largest_initializer_prefix_bytes,
+        covered_bundle_peak_bytes: components.bundle[3],
     })
+}
+
+fn check_dispatch_release_coverage(
+    association: Result<(&str, &str, [usize; 2]), &stack::DispatchRefusal>,
+    release_roster: &[(String, String)],
+    expected_release_roster: &[(String, String)],
+    schedule: &storage::OwnerSchedule,
+    lifecycle: &GeneratedFieldLifecycleData,
+    cleanup: &StorageCleanupComposition,
+    components: &GeneratedStorageComponents,
+    owner: &str,
+    marker: &str,
+) -> Result<(), Refusal> {
+    require_dispatch_association(association, owner, marker, schedule.roots().into())?;
+    let field_count = schedule.initializers().count();
+    let callback_count = schedule
+        .callbacks()
+        .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+        .count();
+    let expected_unwind_paths = field_count
+        .checked_add(1)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let expected_largest_initializer_prefix = check_component_prefix_coverage(components)?;
+    if release_roster != expected_release_roster
+        || cleanup.fields != field_count
+        || cleanup.partial_return_paths != field_count
+        || cleanup.unwind_paths != expected_unwind_paths
+        || cleanup.wrapper_drop_fields != lifecycle.wrapper_drop.len()
+        || cleanup.wrapper_drop_fields != field_count
+        || cleanup.hostname_callbacks != callback_count
+        || cleanup.covered_bundle_peak_bytes != components.bundle[3]
+        || cleanup.largest_initializer_prefix_bytes != expected_largest_initializer_prefix
+        || cleanup.largest_initializer_prefix_bytes > cleanup.covered_bundle_peak_bytes
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(())
 }
 
 fn cleanup_duties(duties: &[DropDutyData]) -> Vec<stack::CacheCleanupDuty> {
@@ -983,24 +1080,23 @@ fn derive_single_dispatch_storage(
                 .dispatch
                 .as_ref()
                 .map_err(|_error| Refusal::StorageLifecycle)?;
-            require_dispatch_association(
-                Ok(dispatch.association()),
-                &row.owner,
-                &row.marker,
-                row.schedule.roots().into(),
-            )?;
+            let components = row.components.as_ref().ok_or(Refusal::StorageLifecycle)?;
             let actual_release_roster = dispatch
                 .release_roster()
                 .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
                 .collect::<Vec<_>>();
-            if actual_release_roster != expected_release_roster {
-                return Err(Refusal::StorageLifecycle);
-            }
-            let peak = row
-                .components
-                .as_ref()
-                .ok_or(Refusal::StorageLifecycle)?
-                .bundle[3];
+            check_dispatch_release_coverage(
+                Ok(dispatch.association()),
+                &actual_release_roster,
+                &expected_release_roster,
+                &row.schedule,
+                &row.lifecycle,
+                &row.cleanup,
+                components,
+                &row.owner,
+                &row.marker,
+            )?;
+            let peak = components.bundle[3];
             Ok(((row.owner.clone(), row.marker.clone()), peak))
         })
         .collect::<Result<BTreeMap<_, _>, Refusal>>()?;
@@ -3709,6 +3805,9 @@ mod tests {
     enum OptionMapTransferMutation {
         WrongPrimitive,
         WrongCallee,
+        WrongConstructor,
+        WrongInnerCacheType,
+        WrongPayloadCacheType,
         WrongField,
         WrongDestination,
         BorrowedPayload,
@@ -3721,9 +3820,12 @@ mod tests {
     }
 
     impl OptionMapTransferMutation {
-        const ALL: [Self; 11] = [
+        const ALL: [Self; 14] = [
             Self::WrongPrimitive,
             Self::WrongCallee,
+            Self::WrongConstructor,
+            Self::WrongInnerCacheType,
+            Self::WrongPayloadCacheType,
             Self::WrongField,
             Self::WrongDestination,
             Self::BorrowedPayload,
@@ -3739,6 +3841,9 @@ mod tests {
             match self {
                 Self::WrongPrimitive => "wrong primitive",
                 Self::WrongCallee => "wrong callee",
+                Self::WrongConstructor => "wrong constructor",
+                Self::WrongInnerCacheType => "wrong inner cache type",
+                Self::WrongPayloadCacheType => "wrong payload cache type",
                 Self::WrongField => "wrong field",
                 Self::WrongDestination => "wrong destination",
                 Self::BorrowedPayload => "borrowed payload",
@@ -3757,6 +3862,20 @@ mod tests {
                     lifecycle.option_map_transfer.protocol = operations::Primitive::StringAccess;
                 }
                 Self::WrongCallee => lifecycle.option_map_transfer.callee = "unexpected".to_owned(),
+                Self::WrongConstructor => {
+                    lifecycle.option_map_transfer.constructor =
+                        "unexpected::new_search_cache".to_owned();
+                }
+                Self::WrongInnerCacheType => {
+                    let map = &mut lifecycle.option_map_transfer;
+                    map.inner_cache_type = "unexpected::__SearchCache".to_owned();
+                    map.payload.ty = Ty::Cache(map.inner_cache_type.clone());
+                    map.input.ty = Ty::Option(Box::new(map.payload.ty.clone()));
+                }
+                Self::WrongPayloadCacheType => {
+                    lifecycle.option_map_transfer.payload.ty =
+                        Ty::Cache("unexpected::__SearchCache".to_owned());
+                }
                 Self::WrongField => lifecycle.option_map_transfer.field = "other".to_owned(),
                 Self::WrongDestination => {
                     lifecycle.option_map_transfer.destination =
@@ -4008,9 +4127,15 @@ mod tests {
         }
     }
 
-    fn assert_generated_storage_counts(report: &DerivationResults) {
+    fn assert_generated_storage_counts(
+        report: &DerivationResults,
+        expected_bundles: &BTreeMap<String, [usize; 4]>,
+    ) {
         for row in &report.generated_storage {
             let field_count = row.schedule.initializers().count();
+            let expected_bundle = expected_bundles
+                .get(&row.owner)
+                .expect("independent bundle oracle includes every generated owner");
             assert_eq!(
                 row.cleanup,
                 StorageCleanupComposition {
@@ -4025,6 +4150,8 @@ mod tests {
                             *helper == operations::Primitive::HostnameFormat
                         })
                         .count(),
+                    largest_initializer_prefix_bytes: expected_bundle[0],
+                    covered_bundle_peak_bytes: expected_bundle[3],
                 },
                 "source cleanup and component join for {}::{}",
                 row.owner,
@@ -4036,6 +4163,202 @@ mod tests {
                 assert_eq!(row.cleanup.wrapper_drop_fields, 0);
             }
         }
+    }
+
+    #[derive(Clone, Copy)]
+    enum DispatchReleaseMutation {
+        WrongRoster,
+        WrongFieldCount,
+        WrongPartialReturnCount,
+        WrongUnwindCount,
+        WrongWrapperDropCount,
+        WrongHostnameCallbackCount,
+        WrongLargestPrefix,
+        WrongCoveredBundlePeak,
+        PrefixExceedsBundlePeak,
+    }
+
+    impl DispatchReleaseMutation {
+        const ALL: [Self; 9] = [
+            Self::WrongRoster,
+            Self::WrongFieldCount,
+            Self::WrongPartialReturnCount,
+            Self::WrongUnwindCount,
+            Self::WrongWrapperDropCount,
+            Self::WrongHostnameCallbackCount,
+            Self::WrongLargestPrefix,
+            Self::WrongCoveredBundlePeak,
+            Self::PrefixExceedsBundlePeak,
+        ];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::WrongRoster => "wrong release roster",
+                Self::WrongFieldCount => "wrong field count",
+                Self::WrongPartialReturnCount => "wrong partial-return count",
+                Self::WrongUnwindCount => "wrong unwind count",
+                Self::WrongWrapperDropCount => "wrong wrapper-drop count",
+                Self::WrongHostnameCallbackCount => "wrong hostname-callback count",
+                Self::WrongLargestPrefix => "wrong largest initializer prefix",
+                Self::WrongCoveredBundlePeak => "wrong covered bundle peak",
+                Self::PrefixExceedsBundlePeak => "initializer prefix exceeds bundle peak",
+            }
+        }
+
+        fn apply(
+            self,
+            release_roster: &mut [(String, String)],
+            cleanup: &mut StorageCleanupComposition,
+        ) {
+            match self {
+                Self::WrongRoster => {
+                    release_roster
+                        .first_mut()
+                        .expect("the generated dispatch roster is nonempty")
+                        .1
+                        .push_str("_unexpected");
+                }
+                Self::WrongFieldCount => cleanup.fields = cleanup.fields.saturating_add(1),
+                Self::WrongPartialReturnCount => {
+                    cleanup.partial_return_paths = cleanup.partial_return_paths.saturating_add(1);
+                }
+                Self::WrongUnwindCount => {
+                    cleanup.unwind_paths = cleanup.unwind_paths.saturating_add(1);
+                }
+                Self::WrongWrapperDropCount => {
+                    cleanup.wrapper_drop_fields = cleanup.wrapper_drop_fields.saturating_add(1);
+                }
+                Self::WrongHostnameCallbackCount => {
+                    cleanup.hostname_callbacks = cleanup.hostname_callbacks.saturating_add(1);
+                }
+                Self::WrongLargestPrefix => {
+                    cleanup.largest_initializer_prefix_bytes =
+                        cleanup.largest_initializer_prefix_bytes.saturating_sub(1);
+                }
+                Self::WrongCoveredBundlePeak => {
+                    cleanup.covered_bundle_peak_bytes =
+                        cleanup.covered_bundle_peak_bytes.saturating_add(1);
+                }
+                Self::PrefixExceedsBundlePeak => {
+                    cleanup.largest_initializer_prefix_bytes =
+                        cleanup.covered_bundle_peak_bytes.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    fn assert_dispatch_release_refusals(
+        row: &super::GeneratedStorageSchedule,
+        expected_release_roster: &[(String, String)],
+    ) {
+        let dispatch = row
+            .dispatch
+            .as_ref()
+            .expect("generated owner has dispatch evidence");
+        let components = row
+            .components
+            .as_ref()
+            .expect("generated owner has storage components");
+        let actual_release_roster = dispatch
+            .release_roster()
+            .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
+            .collect::<Vec<_>>();
+        let observed = DispatchReleaseMutation::ALL
+            .into_iter()
+            .map(|mutation| {
+                let mut release_roster = actual_release_roster.clone();
+                let mut cleanup = row.cleanup.clone();
+                mutation.apply(&mut release_roster, &mut cleanup);
+                let result = super::check_dispatch_release_coverage(
+                    Ok(dispatch.association()),
+                    &release_roster,
+                    expected_release_roster,
+                    &row.schedule,
+                    &row.lifecycle,
+                    &cleanup,
+                    components,
+                    &row.owner,
+                    &row.marker,
+                );
+                (mutation.label(), result)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            observed
+                .iter()
+                .all(|(_, result)| matches!(result, Err(Refusal::StorageLifecycle))),
+            "dispatch release join must refuse each corrupted relation: {observed:?}"
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum InitializerPrefixMutation {
+        WrongCompletedPrefix,
+        WrongPrefixPeak,
+        MissingInitializer,
+        BundleDoesNotCoverPrefix,
+    }
+
+    impl InitializerPrefixMutation {
+        const ALL: [Self; 4] = [
+            Self::WrongCompletedPrefix,
+            Self::WrongPrefixPeak,
+            Self::MissingInitializer,
+            Self::BundleDoesNotCoverPrefix,
+        ];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::WrongCompletedPrefix => "wrong completed prefix",
+                Self::WrongPrefixPeak => "wrong initializer peak",
+                Self::MissingInitializer => "missing initializer",
+                Self::BundleDoesNotCoverPrefix => "bundle does not cover prefix",
+            }
+        }
+
+        fn apply(self, components: &mut GeneratedStorageComponents) {
+            match self {
+                Self::WrongCompletedPrefix => {
+                    components.initializers[0].bytes[0] =
+                        components.initializers[0].bytes[0].saturating_add(1);
+                }
+                Self::WrongPrefixPeak => {
+                    components.initializers[0].bytes[2] =
+                        components.initializers[0].bytes[2].saturating_add(1);
+                }
+                Self::MissingInitializer => {
+                    components.initializers.pop();
+                }
+                Self::BundleDoesNotCoverPrefix => components.bundle[3] = 0,
+            }
+        }
+    }
+
+    fn assert_initializer_prefix_refusals(row: &super::GeneratedStorageSchedule) {
+        let components = row
+            .components
+            .as_ref()
+            .expect("generated owner has storage components")
+            .clone();
+        assert!(
+            components.initializers.len() >= 2,
+            "prefix mutation fixture has multiple initializers"
+        );
+        let observed = InitializerPrefixMutation::ALL
+            .into_iter()
+            .map(|mutation| {
+                let mut mutated = components.clone();
+                mutation.apply(&mut mutated);
+                (
+                    mutation.label(),
+                    super::check_component_prefix_coverage(&mutated),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            observed.iter().all(|(_, result)| result.is_err()),
+            "storage prefix proof must refuse each corrupted phase: {observed:?}"
+        );
     }
 
     fn assert_multi_cache_path_refusals(
@@ -4263,7 +4586,7 @@ mod tests {
         let expected_bundles =
             expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
         assert_single_dispatch_storage(report, view, &expected_bundles);
-        assert_generated_storage_counts(report);
+        assert_generated_storage_counts(report, &expected_bundles);
         let multi_cache = report
             .generated_storage
             .iter()
@@ -4273,6 +4596,10 @@ mod tests {
         assert_eq!(multi_cache.cleanup.partial_return_paths, 3);
         assert_eq!(multi_cache.cleanup.unwind_paths, 4);
         assert_option_map_transfer_refusals(multi_cache, hostname_lifecycle);
+        assert_initializer_prefix_refusals(multi_cache);
+        let expected_release_roster = super::dispatch_release_roster(view.graph())
+            .expect("dispatch release roster is source-derived");
+        assert_dispatch_release_refusals(multi_cache, &expected_release_roster);
         let multi_cache_paths = multi_cache
             .stack
             .as_ref()
