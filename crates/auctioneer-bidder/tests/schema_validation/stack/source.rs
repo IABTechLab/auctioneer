@@ -4515,8 +4515,6 @@ mod tests {
         analysis: &OwnerAnalysis,
         auxiliary: &mut Vec<syn::Item>,
     ) {
-        use super::dispatch_arm_owner;
-
         match edit {
             DispatchEdit::MissingDispatcher => auxiliary.retain(|item| {
                 !matches!(item, syn::Item::Fn(function) if function.sig.ident == "validate_native")
