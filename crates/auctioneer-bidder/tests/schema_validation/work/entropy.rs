@@ -235,8 +235,8 @@ mod tests {
     };
     use quote::{ToTokens as _, quote};
     use sha2::{Digest as _, Sha256};
-    use std::path::Path;
     use std::str::from_utf8;
+    use std::{path::Path, slice};
 
     fn source_requirements() -> BTreeSet<SourceUnit> {
         BTreeSet::from([SourceUnit::Hostname])
@@ -302,7 +302,7 @@ mod tests {
     fn seed_entry_population_refuses_missing_duplicate_and_overflowing_inputs() {
         let one = declaration("fake_alpha", "FakeSchema0", &[1], 2, 6);
         assert_eq!(
-            seed_entry_population(std::slice::from_ref(&one), None),
+            seed_entry_population(slice::from_ref(&one), None),
             Err(Refusal::MissingCondition(Condition::SeedMultiplicity))
         );
         assert_eq!(

@@ -2777,6 +2777,38 @@ mod tests {
         }
     }
 
+    fn assert_seed_entry_population(inspection: &ReportInspection) {
+        assert_eq!(inspection.numeric.seed_entries_per_cache(), Some(2));
+        let generated_cache_constructions_upper = inspection
+            .histories
+            .declarations
+            .iter()
+            .flat_map(|row| &row.programs)
+            .map(|program| program.cache_constructions_upper)
+            .sum::<u64>();
+        let hostname_cache_constructions_upper = inspection
+            .histories
+            .declarations
+            .iter()
+            .map(|row| row.hostname_callbacks_upper)
+            .sum::<u64>();
+        let cache_constructions_upper =
+            generated_cache_constructions_upper + hostname_cache_constructions_upper;
+        assert_eq!(
+            inspection
+                .seed_entries
+                .as_ref()
+                .map(work::SeedEntryPopulation::counts),
+            Ok((
+                generated_cache_constructions_upper,
+                hostname_cache_constructions_upper,
+                cache_constructions_upper,
+                2,
+                cache_constructions_upper * 2,
+            ))
+        );
+    }
+
     #[test]
     fn current_source_covers_every_discovered_owner() {
         let (
@@ -2810,39 +2842,11 @@ mod tests {
                 assert_retained_build_data(&inspection, seed, view);
                 assert_report_call_inventory(&inspection, view);
                 assert_program_search_bounds(&inspection);
+                assert_seed_entry_population(&inspection);
                 assert_generated_storage_roster_and_transfers(&inspection.derivations, view);
                 assert_generated_storage_components(&inspection.derivations, view);
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
-                assert_eq!(inspection.numeric.seed_entries_per_cache(), Some(2));
-                let generated_cache_constructions_upper = inspection
-                    .histories
-                    .declarations
-                    .iter()
-                    .flat_map(|row| &row.programs)
-                    .map(|program| program.cache_constructions_upper)
-                    .sum::<u64>();
-                let hostname_cache_constructions_upper = inspection
-                    .histories
-                    .declarations
-                    .iter()
-                    .map(|row| row.hostname_callbacks_upper)
-                    .sum::<u64>();
-                let cache_constructions_upper =
-                    generated_cache_constructions_upper + hostname_cache_constructions_upper;
-                assert_eq!(
-                    inspection
-                        .seed_entries
-                        .as_ref()
-                        .map(work::SeedEntryPopulation::counts),
-                    Ok((
-                        generated_cache_constructions_upper,
-                        hostname_cache_constructions_upper,
-                        cache_constructions_upper,
-                        2,
-                        cache_constructions_upper * 2,
-                    ))
-                );
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [

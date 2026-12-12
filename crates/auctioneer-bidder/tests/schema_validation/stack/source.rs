@@ -4587,38 +4587,44 @@ mod tests {
                     break;
                 }
             }
-            DispatchEdit::LeakedCache => {
-                for item in auxiliary {
-                    let syn::Item::Fn(function) = item else {
-                        continue;
-                    };
-                    if function.sig.ident != "validate_native" {
-                        continue;
-                    }
-                    let Some(syn::Stmt::Expr(syn::Expr::Match(dispatch), None)) =
-                        function.block.stmts.first_mut()
-                    else {
-                        continue;
-                    };
-                    let Some(arm) = dispatch.arms.iter_mut().find(|arm| {
-                        dispatch_arm_owner(arm).as_deref() == Ok(analysis.owner.as_str())
-                    }) else {
-                        continue;
-                    };
-                    let syn::Expr::Block(block) = arm.body.as_mut() else {
-                        continue;
-                    };
-                    block
-                        .block
-                        .stmts
-                        .insert(1, syn::parse_quote!(std::mem::forget(cache);));
-                    break;
-                }
-            }
+            DispatchEdit::LeakedCache => leak_dispatch_cache(analysis, auxiliary),
             DispatchEdit::MissingOwner
             | DispatchEdit::MissingFactory
             | DispatchEdit::MissingValidation
             | DispatchEdit::FactoryResult => {}
+        }
+    }
+
+    fn leak_dispatch_cache(analysis: &OwnerAnalysis, auxiliary: &mut [syn::Item]) {
+        use super::dispatch_arm_owner;
+
+        for item in auxiliary {
+            let syn::Item::Fn(function) = item else {
+                continue;
+            };
+            if function.sig.ident != "validate_native" {
+                continue;
+            }
+            let Some(syn::Stmt::Expr(syn::Expr::Match(dispatch), None)) =
+                function.block.stmts.first_mut()
+            else {
+                continue;
+            };
+            let Some(arm) = dispatch
+                .arms
+                .iter_mut()
+                .find(|arm| dispatch_arm_owner(arm).as_deref() == Ok(analysis.owner.as_str()))
+            else {
+                continue;
+            };
+            let syn::Expr::Block(block) = arm.body.as_mut() else {
+                continue;
+            };
+            block
+                .block
+                .stmts
+                .insert(1, syn::parse_quote!(std::mem::forget(cache);));
+            break;
         }
     }
 
