@@ -1,9 +1,11 @@
 //! Sufficient reported-capacity proof, not physical memory or meta fallback.
 
 use crate::schema_cache_bounds::BoundsError;
+use crate::schema_heap_layout::HeapLayout;
 use crate::schema_hybrid_bounds::{HybridDimensions, QuitAdmissionError, require_no_quit};
 use crate::schema_hybrid_graph::{GraphCertificate, GraphError, QUALIFICATION_BUDGET, certify};
 use crate::schema_hybrid_heap::HybridHeap;
+use crate::schema_hybrid_population::HybridPopulation;
 use regex_automata::hybrid::dfa::DFA;
 use std::fmt;
 use std::mem::size_of;
@@ -22,6 +24,12 @@ pub(crate) enum CapacityError {
 pub(crate) struct ReportedCapacityProof {
     pub required: usize,
     pub configured: usize,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ReportedCapacityBound {
+    pub capacity: ReportedCapacityProof,
+    pub map_buckets: usize,
 }
 
 impl From<BoundsError> for CapacityError {
@@ -68,23 +76,56 @@ impl fmt::Display for ReportedCapacityProof {
 }
 
 impl ReportedCapacityProof {
-    pub(crate) fn from_non_quitting_dfa(dfa: &DFA) -> Result<Self, CapacityError> {
+    pub(crate) fn derive_non_quitting(dfa: &DFA) -> Result<ReportedCapacityBound, CapacityError> {
         require_no_quit(dfa).map_err(CapacityError::Quit)?;
-        Self::from_dfa(dfa)
+        Self::derive(dfa)
+    }
+
+    fn derive(dfa: &DFA) -> Result<ReportedCapacityBound, CapacityError> {
+        let word = size_of::<usize>();
+        let coarse =
+            HybridPopulation::from_dfa(dfa, word)?.ok_or(CapacityError::RecoveryUnavailable)?;
+        let storage = HybridDimensions::from_dfa(dfa)?;
+        let layout = HeapLayout::new(word, 16).map_err(BoundsError::from)?;
+        // Establish the independent checked envelope before the engine's
+        // unchecked report or graph traversal. No observed report funds itself.
+        HybridHeap::project(&storage, &coarse, layout)?;
+        let graph = certify(dfa, QUALIFICATION_BUDGET)?;
+        Self::project_with_map(
+            &storage,
+            &coarse,
+            &graph,
+            dfa.get_config().get_cache_capacity(),
+            word,
+        )
+    }
+
+    fn project_with_map(
+        storage: &HybridDimensions,
+        coarse: &HybridPopulation,
+        graph: &GraphCertificate,
+        configured: usize,
+        word: usize,
+    ) -> Result<ReportedCapacityBound, CapacityError> {
+        let capacity = Self::project(storage, graph, configured, word)?;
+        let population = HybridHeap::closed_population(storage, coarse, graph.ordinary_states)?;
+        let layout = HeapLayout::new(word, 16).map_err(BoundsError::from)?;
+        let map_buckets = layout
+            .state_map_with_buckets(population.states)
+            .map_err(BoundsError::from)?
+            .buckets;
+        Ok(ReportedCapacityBound {
+            capacity,
+            map_buckets,
+        })
+    }
+
+    pub(crate) fn from_non_quitting_dfa(dfa: &DFA) -> Result<Self, CapacityError> {
+        Self::derive_non_quitting(dfa).map(|bound| bound.capacity)
     }
 
     pub(crate) fn from_dfa(dfa: &DFA) -> Result<Self, CapacityError> {
-        // Establish the independent checked envelope before the engine's
-        // unchecked report or graph traversal. No observed report funds itself.
-        HybridHeap::from_dfa(dfa)?.ok_or(CapacityError::RecoveryUnavailable)?;
-        let storage = HybridDimensions::from_dfa(dfa)?;
-        let graph = certify(dfa, QUALIFICATION_BUDGET)?;
-        Self::project(
-            &storage,
-            &graph,
-            dfa.get_config().get_cache_capacity(),
-            size_of::<usize>(),
-        )
+        Self::derive(dfa).map(|bound| bound.capacity)
     }
 
     fn project(
@@ -211,6 +252,7 @@ mod tests {
 
     #[test]
     fn reported_requirement_varies_each_independent_storage_owner() {
+        assert_bucket_populations_are_not_entry_counts();
         // Arithmetic inputs, not standalone completed graph certificates.
         for (reported, word, stride, branches, payload, required) in [
             (100_usize, 8, 4_usize, 1, 32, 264),
@@ -252,6 +294,41 @@ mod tests {
                 ReportedCapacityProof::project(&storage(), &graph(100, 4), configured, 8),
                 expected
             );
+        }
+    }
+
+    fn assert_bucket_populations_are_not_entry_counts() {
+        for word in [4_usize, 8] {
+            for (ordinary, coarse_states, buckets) in [
+                (3_usize, 20_usize, 8_usize),
+                (4, 20, 16),
+                (100, 6, 8),
+                (100, 8, 16),
+                (0, 20, 8),
+            ] {
+                let coarse = HybridPopulation {
+                    states: coarse_states,
+                    transition_entries: coarse_states.checked_mul(4).unwrap(),
+                    encoded_payload_envelope: 1024,
+                };
+                let result = ReportedCapacityProof::project_with_map(
+                    &storage(),
+                    &coarse,
+                    &graph(100, ordinary),
+                    1024,
+                    word,
+                );
+                assert_eq!(
+                    result,
+                    Ok(super::ReportedCapacityBound {
+                        capacity: ReportedCapacityProof {
+                            required: if word == 8 { 264 } else { 248 },
+                            configured: 1024,
+                        },
+                        map_buckets: buckets,
+                    })
+                );
+            }
         }
     }
 
@@ -321,6 +398,17 @@ mod tests {
                 })
             };
             assert_eq!(ReportedCapacityProof::from_dfa(&dfa), expected);
+            if configured == required {
+                let bound = ReportedCapacityProof::derive_non_quitting(&dfa);
+                assert_eq!(bound.as_ref().map(|row| row.map_buckets), Ok(8));
+                assert_eq!(
+                    bound.map(|row| row.capacity),
+                    Ok(ReportedCapacityProof {
+                        required,
+                        configured
+                    })
+                );
+            }
         }
     }
 
@@ -380,7 +468,11 @@ mod tests {
             .configure(DFA::config().cache_capacity(usize::MAX.checked_div(2).unwrap()))
             .build_from_nfa(NFA::never_match())
             .unwrap();
-        assert!(HybridPopulation::from_dfa(&dfa).unwrap().is_some());
+        assert!(
+            HybridPopulation::from_dfa(&dfa, size_of::<usize>())
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(
             ReportedCapacityProof::from_dfa(&dfa),
             Err(CapacityError::Projection(BoundsError::Arithmetic))

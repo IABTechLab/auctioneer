@@ -175,6 +175,16 @@ pub struct Audio {
     pub other: serde_json::Map<String, serde_json::Value>,
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(BidRequest) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(BidRequestExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(Imp) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(Banner) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(Format) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(Video) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(Native) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(Audio) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+
 #[cfg(test)]
 mod tests {
     use super::*;

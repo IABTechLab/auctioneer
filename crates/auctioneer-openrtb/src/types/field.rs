@@ -55,6 +55,15 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonField<T> {
     }
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+fn move_payload<T>(value: JsonField<T>) -> Option<T> {
+    match value {
+        JsonField::Missing | JsonField::Null => Option::None,
+        JsonField::Value(payload) => Option::Some(payload),
+    }
+}
+const _: fn(JsonField<()>) -> Option<()> = move_payload::<()>;
+
 #[cfg(test)]
 mod tests {
     use super::JsonField;

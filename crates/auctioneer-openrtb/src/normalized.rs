@@ -95,6 +95,16 @@ impl WarningCode {
     }
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(NonFatalWarning) -> String = |value| value.message;
+const _: () = {
+    use ::core::mem::needs_drop;
+    ::core::assert!(
+        !needs_drop::<WarningCode>(),
+        "schema scalar must have no destructor"
+    );
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

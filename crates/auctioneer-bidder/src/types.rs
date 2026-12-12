@@ -630,6 +630,9 @@ pub struct TypedBid {
     pub source_seat: Option<Arc<str>>,
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(BidderName) -> Box<str> = |value| value.0;
+
 #[cfg(test)]
 mod tests {
     use super::{

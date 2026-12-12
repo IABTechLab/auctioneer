@@ -31,7 +31,9 @@ pub mod guest;
 pub mod inspection;
 mod layout_api;
 mod regex_dependencies;
-pub use regex_dependencies::{ResolvedRegexDependencies, resolved_regex_dependencies};
+pub use regex_dependencies::{
+    RegistryPackage, RegistryProjection, ResolvedRegexDependencies, resolved_regex_dependencies,
+};
 pub(crate) mod native_dwarf;
 mod schema_artifact;
 pub mod schema_regex_vendor;
@@ -343,11 +345,12 @@ pub fn manifest(root_manifest: &Value) -> Result<String, String> {
     }
     let vendor = schema_vendor::verify(&root())?;
     let engine = schema_regex_vendor::verify(&root()).map_err(|error| error.to_string())?;
+    let compiler_path = vendor
+        .canonical_root()
+        .to_str()
+        .ok_or("non UTF-8 compiler path")?;
     let mut compiler = toml::Table::new();
-    compiler.insert(
-        "path".into(),
-        Value::String(vendor.to_str().ok_or("non UTF-8 compiler path")?.into()),
-    );
+    compiler.insert("path".into(), Value::String(compiler_path.into()));
     let mut patches = toml::Table::new();
     patches.insert("jsonschema-macros-core".into(), Value::Table(compiler));
     let mut declaration = toml::Table::new();
@@ -498,7 +501,7 @@ pub fn resolved_engine_features(
     source: &schema_regex_vendor::VerifiedSource,
 ) -> Result<Vec<String>, String> {
     let dependencies: ResolvedRegexDependencies = resolved_regex_dependencies(source)?;
-    Ok(dependencies.engine_features)
+    Ok(dependencies.into_engine_features())
 }
 
 pub fn verify_compiler_metadata(bytes: &[u8], vendor: &Path) -> Result<(), String> {
@@ -1152,7 +1155,10 @@ fn verify_probe_workspace(directory: &Path) -> Result<(), String> {
         cargo(directory).args(["metadata", "--offline", "--format-version", "1"]),
         Duration::from_secs(60),
     )?;
-    verify_compiler_metadata(&metadata.stdout, &schema_vendor::verify(&root())?)?;
+    verify_compiler_metadata(
+        &metadata.stdout,
+        schema_vendor::verify(&root())?.canonical_root(),
+    )?;
     let engine = schema_regex_vendor::verify(&root()).map_err(|error| error.to_string())?;
     schema_regex_vendor::verify_metadata(&metadata.stdout, &engine.canonical_root)?;
     let lock =
@@ -1866,8 +1872,11 @@ mod tests {
                 .unwrap(),
             super::schema_regex_vendor::FEATURES
         );
-        super::verify_compiler_metadata(&metadata.stdout, &schema_vendor::verify(&root).unwrap())
-            .unwrap();
+        super::verify_compiler_metadata(
+            &metadata.stdout,
+            schema_vendor::verify(&root).unwrap().canonical_root(),
+        )
+        .unwrap();
     }
 
     #[test]

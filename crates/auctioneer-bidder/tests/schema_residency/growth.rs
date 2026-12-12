@@ -23,7 +23,7 @@ use std::env::{self, consts};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read as _, Write};
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::str;
 
@@ -90,6 +90,29 @@ const MEASUREMENT_SOURCES: &[(&str, &[u8])] = measurement_sources!(
     "crates/auctioneer-bidder/tests/schema_selection/mod.rs",
     "crates/auctioneer-bidder/tests/schema_selection_source/mod.rs",
     "crates/auctioneer-bidder/tests/schema_qualification/mod.rs",
+);
+
+// Current measurement machinery on BOTH sides, never historical Git data.
+const MEASUREMENT_MODEL_SOURCES: &[(&str, &[u8])] = measurement_sources!(
+    "crates/auctioneer-openrtb/src/lib.rs",
+    "crates/auctioneer-openrtb/src/types/mod.rs",
+    "crates/auctioneer-openrtb/src/types/bid_request.rs",
+    "crates/auctioneer-openrtb/src/types/device.rs",
+    "crates/auctioneer-openrtb/src/types/inventory.rs",
+    "crates/auctioneer-openrtb/src/types/user.rs",
+    "crates/auctioneer-openrtb/src/types/regs.rs",
+    "crates/auctioneer-openrtb/src/types/source.rs",
+    "crates/auctioneer-openrtb/src/types/field.rs",
+    "crates/auctioneer-openrtb/src/ext/mod.rs",
+    "crates/auctioneer-openrtb/src/ext/imp.rs",
+    "crates/auctioneer-openrtb/src/ext/misc.rs",
+    "crates/auctioneer-openrtb/src/ext/request_prebid.rs",
+    "crates/auctioneer-openrtb/src/normalized.rs",
+    "crates/auctioneer-exchange/src/lib.rs",
+    "crates/auctioneer-exchange/src/split/mod.rs",
+    "crates/auctioneer-exchange/src/response.rs",
+    "crates/auctioneer-bidder/src/lib.rs",
+    "crates/auctioneer-bidder/src/types.rs",
 );
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -628,7 +651,7 @@ fn regular_metadata(path: &Path) -> Result<fs::Metadata, String> {
     fs::symlink_metadata(path).map_err(|error| error.to_string())
 }
 
-pub(super) fn read_regular(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_regular(path: &Path) -> Result<Vec<u8>, String> {
     let metadata = regular_metadata(path)?;
     if !metadata.is_file() {
         return Err("growth source is not a file".into());
@@ -701,7 +724,7 @@ fn source_files(
 
 fn compiled_sources(workspace: &Path) -> Result<Value, String> {
     let mut sources = Map::new();
-    for &(relative, compiled) in MEASUREMENT_SOURCES {
+    for &(relative, compiled) in MEASUREMENT_SOURCES.iter().chain(MEASUREMENT_MODEL_SOURCES) {
         if read_regular(&workspace.join(relative))? != compiled {
             return Err(format!(
                 "measurement source differs from compiled bytes: {relative}"
@@ -730,6 +753,101 @@ fn compiled_sources(workspace: &Path) -> Result<Value, String> {
         }
     }
     Ok(Value::Object(sources))
+}
+
+fn measurement_models(manifest: &Value, measurement: &Value) -> Result<Value, String> {
+    let mut files = Map::new();
+    for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+        let witness = file_witness(compiled);
+        if value_at(measurement, &["measurement_sources", relative]) != &witness
+            || files.insert(relative.into(), witness).is_some()
+        {
+            return Err("measurement model witness mismatch".into());
+        }
+    }
+    let rows = value_at(manifest, &["identity", "inputs"])
+        .as_array()
+        .ok_or("missing measurement model inputs")?;
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let id = row["id"].as_str().ok_or("missing measurement input id")?;
+        if row["kind"] != "ModelSource" && !files.contains_key(id) {
+            continue;
+        }
+        let witness = files.get(id).ok_or("unexpected measurement model input")?;
+        if row["kind"] != "ModelSource" || row["sha256"] != witness["sha256"] || !seen.insert(id) {
+            return Err("measurement model input mismatch".into());
+        }
+    }
+    if seen.len() != files.len() {
+        return Err("measurement model input set mismatch".into());
+    }
+    Ok(json!({"origin":"same-build-current-measurement","files":files}))
+}
+
+fn check_measurement_models(workspace: &Path) -> Result<(), String> {
+    for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+        if read_regular(&workspace.join(relative))? != compiled {
+            return Err(format!("measurement model bytes changed: {relative}"));
+        }
+    }
+    Ok(())
+}
+
+fn materialize_measurement_models(destination: &Path) -> Result<(), String> {
+    let root = regular_metadata(destination)?;
+    if !root.is_dir() || root.permissions().mode() & 0o777 != 0o700 {
+        return Err("measurement models require private destination".into());
+    }
+    // Preflight the entire disjoint addition. Even identical existing bytes
+    // refuse: historical files and earlier partial materializations are immutable.
+    for &(relative, _compiled) in MEASUREMENT_MODEL_SOURCES {
+        match fs::symlink_metadata(destination.join(relative)) {
+            Ok(_) => return Err("measurement model destination already exists".into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+        let relative_path = Path::new(relative);
+        let mut directory = destination.to_owned();
+        for part in relative_path
+            .parent()
+            .ok_or("missing model parent")?
+            .components()
+        {
+            if !matches!(part, Component::Normal(_)) {
+                return Err("non-normal measurement model path".into());
+            }
+            directory.push(part);
+            match fs::DirBuilder::new().mode(0o700).create(&directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.to_string()),
+            }
+            let metadata = regular_metadata(&directory)?;
+            if !metadata.is_dir() || metadata.permissions().mode() & 0o777 != 0o700 {
+                return Err("measurement model parent is not private".into());
+            }
+        }
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(destination.join(relative_path))
+            .map_err(|error| error.to_string())?;
+        output
+            .write_all(compiled)
+            .map_err(|error| error.to_string())?;
+        if !output
+            .metadata()
+            .map_err(|error| error.to_string())?
+            .is_file()
+        {
+            return Err("measurement model output is not regular".into());
+        }
+    }
+    check_measurement_models(destination)
 }
 
 fn recheck_build_outputs() -> Result<(), String> {
@@ -903,7 +1021,9 @@ fn measurement_identity(
     Ok(json!({"build":build,"environment":environment,"abi":abi,
         "measurement_lock_sha256":expanded::digest(&read_regular(&workspace.join("Cargo.lock"))?),
         "measurement_sources":sources,"regex_source":regex,"regex_features":features,
-        "compiler_source":{"root":compiler,"inputs":compiler_inputs},
+        "compiler_source":{"root":compiler.canonical_root(),
+            "archive_sha256":compiler.archive_sha256(),"patches":compiler.patches(),
+            "inputs":compiler_inputs},
         "generator_options":CANDIDATE_OPTIONS,
         "build_outputs":{"schema-staging.json":file_witness(CURRENT_MANIFEST),
             "schema-staging.rs":file_witness(CURRENT_RUST),
@@ -1196,6 +1316,7 @@ fn reconstruct(
     mut source: Value,
     extra_paths: &BTreeSet<PathBuf>,
 ) -> Result<Capture, String> {
+    check_measurement_models(workspace)?;
     let crate_root = workspace.join("crates/auctioneer-bidder");
     let discovery = bidder_discovery::scan(&crate_root)?;
     let metadata = declarations(&discovery)?;
@@ -1227,6 +1348,10 @@ fn reconstruct(
     )?;
     let programs = schedule(&graph, &owners)?;
     let source_object = object_at(&mut source, &[])?;
+    source_object.insert(
+        "measurement_model_inputs".into(),
+        measurement_models(&manifest, &measurement.identity)?,
+    );
     source_object.insert(
         "files".into(),
         source_files(workspace, &paths, &snapshot_paths)?,
@@ -1286,6 +1411,7 @@ fn check_materialized_reference(
 }
 
 fn rechecked_view(capture: &Capture, measurement: &Value) -> Result<View, String> {
+    check_measurement_models(&capture.workspace)?;
     capture.seed.recheck_snapshots()?;
     if read_regular(&capture.seed.out_dir.join("schema-staging.json"))?
         != capture.seed.manifest_bytes
@@ -1319,7 +1445,7 @@ fn attach_source_recipes(
     let regex = schema_regex_vendor::verify(workspace).map_err(|error| error.to_string())?;
     let dependencies = schema_build::resolved_regex_dependencies(&regex)?;
     let features = dependencies
-        .engine_features
+        .engine_features()
         .iter()
         .cloned()
         .collect::<BTreeSet<_>>();
@@ -1336,10 +1462,11 @@ fn attach_source_recipes(
             &capture.graph,
             &descriptor::Sources {
                 workspace,
-                syntax: &dependencies.syntax_root,
+                syntax: dependencies.syntax_root(),
                 rust_release: release,
                 features: &features,
             },
+            &regex,
         )
         .map_err(|error| format!("matched source descriptor refused: {error:?}"))?;
         let source_report = recipe.report();
@@ -1469,6 +1596,80 @@ fn attach_metadata_observations(
     Ok(())
 }
 
+/// Reuse only the current reconstruction; no historical data or child build.
+pub(crate) fn with_current_descriptor<R>(
+    inspect: impl FnOnce(
+        &CapturedSeed,
+        &descriptor::ActualSourceDescriptor,
+        &schema_build::ResolvedRegexDependencies,
+    ) -> Result<R, String>,
+) -> Result<R, String> {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let workspace = crate_root
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("missing workspace")?;
+    let measurement = current_measurement(workspace)?;
+    check_current_artifact(&crate_root, &measurement)?;
+    let temporary = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|error| error.to_string())?;
+    let output = temporary
+        .path()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if regular_metadata(&output)?.permissions().mode() & 0o777 != 0o700 {
+        return Err("current reconstruction requires private tempfile0700".into());
+    }
+    let capture = reconstruct(
+        workspace,
+        &output,
+        &measurement,
+        json!({"kind":"current-source-content-snapshot"}),
+        &BTreeSet::new(),
+    )?;
+    let regex = schema_regex_vendor::verify(workspace).map_err(|error| error.to_string())?;
+    let dependencies = schema_build::resolved_regex_dependencies(&regex)?;
+    let features = dependencies
+        .engine_features()
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let release = measurement
+        .build
+        .compiler_verbose
+        .lines()
+        .find_map(|line| line.strip_prefix("release: "))
+        .ok_or("missing current compiler release")?;
+    let descriptor = descriptor::describe(
+        &capture.seed,
+        &capture.graph,
+        &descriptor::Sources {
+            workspace,
+            syntax: dependencies.syntax_root(),
+            rust_release: release,
+            features: &features,
+        },
+        &regex,
+    )
+    .map_err(|error| format!("current source descriptor refused: {error:?}"))?;
+    let result = inspect(&capture.seed, &descriptor, &dependencies);
+    let after = measurement_identity(
+        workspace,
+        &measurement.manifest,
+        &measurement.build,
+        &measurement.environment,
+    )?;
+    check_current_artifact(&crate_root, &measurement)?;
+    if after != measurement.identity || rechecked_view(&capture, &after)? != capture.view {
+        return Err("current source capture changed during inspection".into());
+    }
+    result
+}
+
 fn run_real() -> Result<Value, String> {
     if cfg!(feature = "schema-artifact-staging") {
         return Err("inspection-only staging cannot observe a serving registry".into());
@@ -1501,6 +1702,9 @@ fn run_real() -> Result<Value, String> {
     reference_data
         .materialize(&reference_source)
         .map_err(|error| format!("catalog reference materialization refused: {error:?}"))?;
+    // The current producer consumes these on both sides. They are explicitly
+    // outside SourceSnapshot and its frozen Git census, with no overwrite.
+    materialize_measurement_models(&reference_source)?;
     let reference_output = private_directory(&private_root, "reference-out")?;
     let candidate_output = private_directory(&private_root, "candidate-out")?;
     let reference_paths = reference_data
@@ -2293,6 +2497,78 @@ mod tests {
             "frozen inputs changed"
         );
         verify_frozen(&token, &reference, &candidate).unwrap();
+        measurement_model_fixture_controls();
+    }
+
+    fn measurement_model_fixture_controls() {
+        let manifest: Value = serde_json::from_slice(CURRENT_MANIFEST).unwrap();
+        let files = MEASUREMENT_MODEL_SOURCES
+            .iter()
+            .map(|&(path, bytes)| (path.to_owned(), file_witness(bytes)))
+            .collect::<Map<_, _>>();
+        assert_eq!(files.len(), 19_usize);
+        let identity = json!({"measurement_sources":files});
+        let origin = measurement_models(&manifest, &identity).unwrap();
+        assert_eq!(origin["origin"], "same-build-current-measurement");
+        let temporary = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let destination = temporary.path().canonicalize().unwrap();
+        materialize_measurement_models(&destination).unwrap();
+        check_measurement_models(&destination).unwrap();
+        assert!(materialize_measurement_models(&destination).is_err());
+        check_measurement_models(&destination).unwrap();
+        for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+            let path = destination.join(relative);
+            assert_eq!(read_regular(&path).unwrap(), compiled);
+            let mut changed = compiled.to_vec();
+            changed.push(b'\n');
+            fs::write(&path, changed).unwrap();
+            assert!(check_measurement_models(&destination).is_err());
+            fs::remove_file(&path).unwrap();
+            assert!(check_measurement_models(&destination).is_err());
+            fs::write(&path, compiled).unwrap();
+        }
+        check_measurement_models(&destination).unwrap();
+        let rows = value_at(&manifest, &["identity", "inputs"])
+            .as_array()
+            .unwrap();
+        let model_index = rows
+            .iter()
+            .position(|row| row["kind"] == "ModelSource")
+            .unwrap();
+        for drift in ["missing", "duplicate", "digest", "kind", "unexpected"] {
+            let mut changed = manifest.clone();
+            let inputs = changed["identity"]["inputs"].as_array_mut().unwrap();
+            let Some(model_row) = inputs.get_mut(model_index) else {
+                panic!("fixture model row");
+            };
+            match drift {
+                "missing" => {
+                    inputs.remove(model_index);
+                }
+                "duplicate" => {
+                    let duplicate = model_row.clone();
+                    inputs.push(duplicate);
+                }
+                "digest" => model_row["sha256"] = json!("changed"),
+                "kind" => model_row["kind"] = json!("GeneratorSource"),
+                "unexpected" => inputs.push(json!({
+                    "id":"Cargo.toml","kind":"ModelSource","sha256":"unexpected"
+                })),
+                _ => panic!("fixture drift"),
+            }
+            assert!(measurement_models(&changed, &identity).is_err(), "{drift}");
+        }
+        let mut changed_identity = identity.clone();
+        let path = MEASUREMENT_MODEL_SOURCES.first().unwrap().0;
+        changed_identity["measurement_sources"][path] = json!("changed");
+        assert_eq!(
+            measurement_models(&manifest, &changed_identity),
+            Err("measurement model witness mismatch".to_owned())
+        );
+        assert_eq!(measurement_models(&manifest, &identity).unwrap(), origin);
     }
 
     #[test]

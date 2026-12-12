@@ -11,6 +11,8 @@ mod input;
 mod native;
 pub(crate) mod staging;
 
+use std::mem::needs_drop;
+
 pub use native::{
     NATIVE_CATALOG_INITIALIZATION_BYTES, NATIVE_CATALOG_RESIDENT_BYTES,
     NATIVE_SCHEMA_SCRATCH_BYTES, NativeSchemaError, controlled_native_costs,
@@ -108,6 +110,12 @@ pub struct SchemaWorkBudget {
     limits: SchemaWorkLimits,
     remaining: u64,
 }
+
+// This also rejects destructor implementations added elsewhere in the crate.
+const _: () = {
+    let requires_drop = needs_drop::<SchemaWorkBudget>();
+    assert!(!requires_drop, "schema work budget must not require drop");
+};
 
 impl SchemaWorkBudget {
     /// Use exactly the limits supplied by the composition owner.

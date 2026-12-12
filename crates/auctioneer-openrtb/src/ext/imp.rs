@@ -108,6 +108,10 @@ const _: () = {
     );
 };
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(ImpExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(ExtImpPrebid) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+
 #[cfg(test)]
 mod tests {
     use super::*;
