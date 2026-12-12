@@ -149,6 +149,7 @@ fn derive_storage_release_join(
     lifecycle: &GeneratedFieldLifecycleData,
     dispatch: &Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
     components: &GeneratedStorageComponents,
+    seed_entries_per_cache: Option<u64>,
 ) -> Result<StorageReleaseJoin, Refusal> {
     let (dispatch_owner, dispatch_marker, dispatch_roots) = dispatch
         .as_ref()
@@ -235,18 +236,38 @@ fn derive_storage_release_join(
     {
         return Err(Refusal::StorageLifecycle);
     }
+    let random_state_seed_entries = random_state_seed_entries(
+        u64::try_from(initializers.len()).map_err(|_error| Refusal::StorageLifecycle)?,
+        u64::try_from(expected_hostname_callbacks.len())
+            .map_err(|_error| Refusal::StorageLifecycle)?,
+        seed_entries_per_cache,
+    )?;
     let field_count = initializers.len();
     Ok(StorageReleaseJoin {
         owner: owner.to_owned(),
         marker: marker.to_owned(),
         field_count,
-        random_state_seed_entries: 0,
+        random_state_seed_entries,
         partial_none_drop_counts,
         partial_unwind_drop_counts,
         wrapper_drop_count: lifecycle.wrapper_drop.len(),
         dispatch_release_counts: dispatch_releases.map(|rows| rows.len()),
         hostname_callback_release_count: components.hostname_callbacks.len(),
     })
+}
+
+fn random_state_seed_entries(
+    initializer_count: u64,
+    hostname_callback_count: u64,
+    seed_entries_per_cache: Option<u64>,
+) -> Result<u64, Refusal> {
+    let seed_entries_per_cache = seed_entries_per_cache
+        .filter(|count| *count > 0)
+        .ok_or(Refusal::StorageLifecycle)?;
+    initializer_count
+        .checked_add(hostname_callback_count)
+        .and_then(|cache_count| cache_count.checked_mul(seed_entries_per_cache))
+        .ok_or(Refusal::StorageLifecycle)
 }
 
 fn derive_partial_release_counts(
@@ -849,6 +870,7 @@ fn derive_current_derivations(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
     forwarding: Option<&operations::source_syntax::OriginalCall>,
+    numeric: Option<&operations::premises::CurrentPremiseObservation>,
     hostname_lifecycle: &operations::HostnameCacheLifecycle,
 ) -> Result<DerivationResults, Refusal> {
     let classified = bodies
@@ -912,6 +934,7 @@ fn derive_current_derivations(
                 &row.lifecycle,
                 &row.dispatch,
                 row.components.as_ref().ok_or(Refusal::StorageLifecycle)?,
+                numeric.and_then(|observation| observation.seed_entries_per_cache()),
             )
         })
         .collect();
@@ -933,6 +956,7 @@ fn describe_validation(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
     forwarding: Option<&operations::source_syntax::OriginalCall>,
+    numeric: Option<&operations::premises::CurrentPremiseObservation>,
     hostname_lifecycle: &operations::HostnameCacheLifecycle,
     census: &PublicNameCensus,
     coverage: &CoverageData,
@@ -952,6 +976,7 @@ fn describe_validation(
             view,
             bodies,
             Some(validation_forwarding),
+            numeric,
             hostname_lifecycle,
         )?;
         let document = render_current_document(
@@ -1126,6 +1151,7 @@ fn inspect_current_report(
                 view,
                 &bodies,
                 Some(&source.validation_forwarding),
+                Some(&source.numeric),
                 &source.hostname_cache_lifecycle,
                 census,
                 &coverage,
@@ -1516,7 +1542,7 @@ mod tests {
         Site, StorageReleaseJoin, check_configuration_binding, check_current_output,
         check_current_report, check_dependency_context, check_program_context, describe_validation,
         independent_program_search_upper, inspect_current_report, maximum_owner_peak,
-        qualification_refusal,
+        qualification_refusal, random_state_seed_entries,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -1752,6 +1778,7 @@ mod tests {
                 view,
                 bodies,
                 forwarding,
+                None,
                 hostname_lifecycle,
                 census,
                 coverage
@@ -1866,6 +1893,7 @@ mod tests {
                     view,
                     bodies,
                     forwarding,
+                    None,
                     hostname_lifecycle,
                     census,
                     changed,
@@ -1882,6 +1910,7 @@ mod tests {
                 view,
                 bodies,
                 forwarding,
+                None,
                 hostname_lifecycle,
                 census,
                 &stale,
@@ -1917,6 +1946,7 @@ mod tests {
                         view,
                         bodies,
                         forwarding,
+                        None,
                         hostname_lifecycle,
                         census,
                         changed,
@@ -1936,6 +1966,7 @@ mod tests {
                             view,
                             bodies,
                             forwarding,
+                            None,
                             hostname_lifecycle,
                             census,
                             changed,
@@ -2865,6 +2896,7 @@ mod tests {
                 assert_generated_storage_components(&inspection.derivations, view);
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
+                assert_eq!(inspection.numeric.seed_entries_per_cache(), Some(2));
                 assert_generated_storage_release_joins(&inspection.derivations, view);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
@@ -3300,6 +3332,7 @@ mod tests {
                     view,
                     bodies,
                     forwarding,
+                    None,
                     hostname_lifecycle,
                     census,
                     coverage,
@@ -3802,6 +3835,28 @@ mod tests {
         assert_storage_release_join_refusals(&report.generated_storage);
     }
 
+    #[test]
+    fn random_state_seed_entry_count_uses_checked_dispatch_multiplicity() {
+        assert_eq!(random_state_seed_entries(3, 1, Some(2)), Ok(8));
+        assert_eq!(random_state_seed_entries(0, 0, Some(2)), Ok(0));
+        assert_eq!(
+            random_state_seed_entries(1, 0, None),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            random_state_seed_entries(1, 0, Some(0)),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            random_state_seed_entries(u64::MAX, 1, Some(2)),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            random_state_seed_entries(u64::MAX / 2 + 1, 0, Some(2)),
+            Err(Refusal::StorageLifecycle)
+        );
+    }
+
     fn assert_storage_release_join_refusals(rows: &[super::GeneratedStorageSchedule]) {
         let callback_row = rows
             .iter()
@@ -3821,6 +3876,7 @@ mod tests {
                 &callback_row.lifecycle,
                 &callback_row.dispatch,
                 &missing_callback_release,
+                Some(2),
             ),
             Err(Refusal::StorageLifecycle),
             "each hostname callback cache retains its validated lexical release"
@@ -3832,6 +3888,22 @@ mod tests {
             .expect("a captured owner has a partial-initialization prefix");
         let components = row.components.as_ref().unwrap();
 
+        for missing_or_invalid_seed_count in [None, Some(0)] {
+            assert_eq!(
+                super::derive_storage_release_join(
+                    &row.owner,
+                    &row.marker,
+                    &row.schedule,
+                    &row.lifecycle,
+                    &row.dispatch,
+                    components,
+                    missing_or_invalid_seed_count,
+                ),
+                Err(Refusal::StorageLifecycle),
+                "storage refuses an absent or invalid RandomState premise"
+            );
+        }
+
         let mut missing_wrapper_release = row.lifecycle.clone();
         assert!(missing_wrapper_release.wrapper_drop.pop().is_some());
         assert_eq!(
@@ -3842,6 +3914,7 @@ mod tests {
                 &missing_wrapper_release,
                 &row.dispatch,
                 components,
+                Some(2),
             ),
             Err(Refusal::StorageLifecycle),
             "every initialized field remains owned by the wrapper"
@@ -3862,6 +3935,7 @@ mod tests {
                 &missing_partial_unwind,
                 &row.dispatch,
                 components,
+                Some(2),
             ),
             Err(Refusal::StorageLifecycle),
             "initializer unwind retains the completed sibling release"
@@ -3879,6 +3953,7 @@ mod tests {
                 &row.lifecycle,
                 &Ok(missing_dispatch_release),
                 components,
+                Some(2),
             ),
             Err(Refusal::StorageLifecycle),
             "validation unwind retains each dispatcher-owned cache release"
@@ -4740,6 +4815,7 @@ mod tests {
                     view,
                     bodies,
                     forwarding,
+                    None,
                     hostname_lifecycle,
                     census,
                     coverage,

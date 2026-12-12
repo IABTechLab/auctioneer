@@ -394,6 +394,12 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
 }
 
 impl CurrentPremiseObservation {
+    /// Reviewed RandomState seed entries for one cache construction.
+    /// This is per-construction work data, not a process/thread population.
+    pub(in crate::schema_validation) fn seed_entries_per_cache(&self) -> Option<u64> {
+        self.constants.seed_entries
+    }
+
     /// Conditional per-serialization Counter prefix byte ceiling for usize32/64
     /// under the selected S1/S2 source protocol, independent of attempts.
     /// Not a target fact, serializer infallibility or writer-only error claim.
