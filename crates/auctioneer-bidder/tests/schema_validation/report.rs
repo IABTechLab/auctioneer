@@ -3346,22 +3346,24 @@ mod tests {
             .map_err(|_error| super::Refusal::StorageLifecycle)?;
         let (readiness_none, none_drops) = source.initial_readiness().on_none();
         let (readiness_unwind, unwind_drops) = source.initial_readiness().on_unwind_in_region();
-        let initial_readiness = CleanupData {
+        let initial_readiness = super::CleanupData {
             none_at: readiness_none.clone(),
             unwind_region: readiness_unwind.clone(),
-            none_drops: own_drop_duties(none_drops.duties()),
-            unwind_drops: own_drop_duties(unwind_drops.duties()),
+            none_drops: super::own_drop_duties(none_drops.duties()),
+            unwind_drops: super::own_drop_duties(unwind_drops.duties()),
         };
-        let expected = GeneratedFieldLifecycleData {
+        let expected = super::GeneratedFieldLifecycleData {
             transfers: source.transfer_sites().map(Clone::clone),
-            option_map_transfer: OptionMapTransferData::from_source(source.option_map_transfer()),
+            option_map_transfer: super::OptionMapTransferData::from_source(
+                source.option_map_transfer(),
+            ),
             validation_borrow: source.validation_borrow().clone(),
             initial_readiness: Some(initial_readiness),
             initializers: source
                 .field_initializers()
-                .map(CleanupData::from_source)
+                .map(super::CleanupData::from_source)
                 .collect(),
-            wrapper_drop: own_drop_duties(source.on_wrapper_drop().duties()),
+            wrapper_drop: super::own_drop_duties(source.on_wrapper_drop().duties()),
         };
         if row.lifecycle != expected {
             return Err(super::Refusal::StorageLifecycle);
