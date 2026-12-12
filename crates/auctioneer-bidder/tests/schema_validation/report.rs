@@ -312,6 +312,7 @@ struct ReportInspection {
     scalar_sites: Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
     histories: work::SourceHistories,
+    seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
 }
 
 fn independent_program_search_upper(
@@ -907,6 +908,7 @@ struct CurrentSourceInspection {
     histories: work::SourceHistories,
     build: operations::premises::CurrentBuildData,
     numeric: operations::premises::CurrentPremiseObservation,
+    seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
 }
 
 fn inspect_current_sources(
@@ -973,6 +975,10 @@ fn inspect_current_sources(
         dependencies,
     })
     .map_err(Refusal::DependencyProfile)?;
+    let seed_entries = work::seed_entry_population(
+        &programs.histories.declarations,
+        numeric.seed_entries_per_cache(),
+    );
     Ok(CurrentSourceInspection {
         primitive,
         hostname_cache_lifecycle,
@@ -986,6 +992,7 @@ fn inspect_current_sources(
         histories: programs.histories,
         build,
         numeric,
+        seed_entries,
     })
 }
 
@@ -1052,6 +1059,7 @@ fn inspect_current_report(
                 scalar_sites: source.scalar_sites,
                 input_stack: source.input_stack,
                 histories: source.histories,
+                seed_entries: source.seed_entries,
             })
         })();
         recheck(seed, view, None)?;
@@ -2807,6 +2815,31 @@ mod tests {
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
                 assert_eq!(inspection.numeric.seed_entries_per_cache(), Some(2));
+                let generated_cache_constructions_upper = inspection
+                    .histories
+                    .declarations
+                    .iter()
+                    .flat_map(|row| &row.programs)
+                    .map(|program| program.cache_constructions_upper)
+                    .sum::<u64>();
+                let hostname_cache_constructions_upper = inspection
+                    .histories
+                    .declarations
+                    .iter()
+                    .map(|row| row.hostname_callbacks_upper)
+                    .sum::<u64>();
+                let cache_constructions_upper =
+                    generated_cache_constructions_upper + hostname_cache_constructions_upper;
+                assert_eq!(
+                    inspection.seed_entries,
+                    Ok(work::SeedEntryPopulation {
+                        generated_cache_constructions_upper,
+                        hostname_cache_constructions_upper,
+                        cache_constructions_upper,
+                        seed_entries_per_cache: 2,
+                        seed_entries_upper: cache_constructions_upper * 2,
+                    })
+                );
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [

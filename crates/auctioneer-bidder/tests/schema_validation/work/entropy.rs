@@ -16,6 +16,7 @@
 //! program certificates and bracket source interpretation with existing reads.
 //! This file opens no new loader, classifier, engine or source-completion path.
 
+use super::histories::DeclarationHistory;
 use crate::schema_validation::operations::{
     Primitive, WorkLedger,
     model::{Recipe, Site},
@@ -27,12 +28,12 @@ use std::path::PathBuf;
 
 // Source roles only, not additional WorkLedger units.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum SourceUnit {
+pub(in crate::schema_validation) enum SourceUnit {
     Hostname,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Direction {
+pub(in crate::schema_validation) enum Direction {
     Forward,
     Reverse,
 }
@@ -50,7 +51,7 @@ enum CacheBranch {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Condition {
+pub(in crate::schema_validation) enum Condition {
     PatternScope,
     CacheBranch,
     HostnameGuard,
@@ -133,7 +134,7 @@ struct SeedContract {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-enum Refusal {
+pub(in crate::schema_validation) enum Refusal {
     Premise(premises::Refusal),
     MissingSourceProof,
     MissingSource(SourceUnit),
@@ -150,11 +151,29 @@ enum Refusal {
     DuplicateDirection(Direction),
     DirectionOrder,
     MissingInvocation,
+    DuplicateInvocation,
     Overflow,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct SeedEntryPopulation {
+    pub(in crate::schema_validation) generated_cache_constructions_upper: u64,
+    pub(in crate::schema_validation) hostname_cache_constructions_upper: u64,
+    pub(in crate::schema_validation) cache_constructions_upper: u64,
+    pub(in crate::schema_validation) seed_entries_per_cache: u64,
+    pub(in crate::schema_validation) seed_entries_upper: u64,
+}
+
+pub(in crate::schema_validation) fn seed_entry_population(
+    _declarations: &[DeclarationHistory],
+    _seed_entries_per_cache: Option<u64>,
+) -> Result<SeedEntryPopulation, Refusal> {
+    Err(Refusal::MissingSourceProof)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::histories::ProgramPopulation;
     use super::*;
     use crate::schema_build::schema_regex_vendor::FEATURES;
     use crate::schema_build::selected::probe_compiler;
@@ -172,6 +191,89 @@ mod tests {
 
     fn source_requirements() -> BTreeSet<SourceUnit> {
         BTreeSet::from([SourceUnit::Hostname])
+    }
+
+    fn declaration(
+        owner: &str,
+        marker: &str,
+        constructors: &[u64],
+        hostname_per_validation: u64,
+        hostname_upper: u64,
+    ) -> DeclarationHistory {
+        DeclarationHistory {
+            owner: owner.to_owned(),
+            marker: marker.to_owned(),
+            programs: constructors
+                .iter()
+                .enumerate()
+                .map(|(index, upper)| ProgramPopulation {
+                    history: super::super::histories::SearchHistory {
+                        identity: format!("{owner}:program:{index}"),
+                        pattern: "^fake".to_owned(),
+                        input_bytes: 12,
+                        calls: 1,
+                    },
+                    cache_constructions_upper: *upper,
+                })
+                .collect(),
+            hostname_callbacks_per_validation: hostname_per_validation,
+            hostname_callbacks_upper: hostname_upper,
+        }
+    }
+
+    #[test]
+    fn seed_entry_population_uses_source_bounded_callback_invocations() {
+        let declarations = [
+            declaration("fake_alpha", "FakeSchema0", &[3, 2], 4, 12),
+            declaration("fake_beta", "FakeSchema1", &[1], 7, 21),
+        ];
+        assert_eq!(
+            seed_entry_population(&declarations, Some(2)),
+            Ok(SeedEntryPopulation {
+                generated_cache_constructions_upper: 6,
+                hostname_cache_constructions_upper: 33,
+                cache_constructions_upper: 39,
+                seed_entries_per_cache: 2,
+                seed_entries_upper: 78,
+            })
+        );
+
+        let repeated_callbacks = [
+            declaration("fake_alpha", "FakeSchema0", &[3, 2], 4, 13),
+            declarations[1].clone(),
+        ];
+        assert_eq!(
+            seed_entry_population(&repeated_callbacks, Some(2))
+                .map(|population| population.seed_entries_upper),
+            Ok(80)
+        );
+    }
+
+    #[test]
+    fn seed_entry_population_refuses_missing_duplicate_and_overflowing_inputs() {
+        let one = declaration("fake_alpha", "FakeSchema0", &[1], 2, 6);
+        assert_eq!(
+            seed_entry_population(&[one.clone()], None),
+            Err(Refusal::MissingCondition(Condition::SeedMultiplicity))
+        );
+        assert_eq!(
+            seed_entry_population(&[], Some(2)),
+            Err(Refusal::MissingSourceProof)
+        );
+        assert_eq!(
+            seed_entry_population(&[one.clone(), one.clone()], Some(2)),
+            Err(Refusal::DuplicateInvocation)
+        );
+        let inconsistent = declaration("fake_beta", "FakeSchema1", &[1], 7, 6);
+        assert_eq!(
+            seed_entry_population(&[inconsistent], Some(2)),
+            Err(Refusal::MissingInvocation)
+        );
+        let overflow = declaration("fake_overflow", "FakeSchema2", &[u64::MAX, 1], 0, 0);
+        assert_eq!(
+            seed_entry_population(&[overflow], Some(2)),
+            Err(Refusal::Overflow)
+        );
     }
 
     #[test]

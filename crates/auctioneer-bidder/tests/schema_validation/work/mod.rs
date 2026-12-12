@@ -46,6 +46,7 @@ pub(super) use caller::{
 };
 #[cfg(test)]
 pub(super) use context::{StackSelectionRefusal, stack_function, stack_profile_matches};
+pub(super) use entropy::{Refusal as SeedRefusal, SeedEntryPopulation, seed_entry_population};
 pub(super) use histories::{
     Refusal as HistoryRefusal, SourceCallCensus, SourceHistories, inspect_source_histories,
     source_search_histories,
