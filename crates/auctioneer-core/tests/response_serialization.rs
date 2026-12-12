@@ -216,6 +216,39 @@ mod tests {
     }
 
     #[test]
+    fn response_currency_omission_preserves_exact_byte_caps() {
+        for populated in [false, true] {
+            for currency in [None, Some("USD")] {
+                let mut expected = json!({"id":"fictional-auction"});
+                if populated {
+                    expected["seatbid"] = json!([{"seat":"fictional-seat","bid":[{
+                        "id":"fictional-bid","impid":"fictional-slot","price":1.5_f64
+                    }]}]);
+                }
+                if let Some(value) = currency {
+                    expected["cur"] = json!(value);
+                }
+                let response: BidResponse =
+                    serde_json::from_value(expected.clone()).expect("decode fixture");
+                let bytes = serde_json::to_vec(&expected).expect("encode independent oracle");
+                let exact = bytes.len();
+                let actual = serialize_response_within(&response, exact).expect("exact fit");
+                // Value's map order can differ from the struct's declared field order.
+                assert_eq!(actual.len(), exact);
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&actual).unwrap(),
+                    expected
+                );
+                let cap = exact.checked_sub(1).expect("fixture is nonempty");
+                assert!(matches!(
+                    serialize_response_within(&response, cap),
+                    Err(SerializeError::OverCap { cap: actual_cap }) if actual_cap == cap
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn escaped_json_one_byte_over_cap_returns_no_prefix() {
         let response = escaped_response();
         let expected = serde_json::to_vec(&response).expect("reference serialization");
