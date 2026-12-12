@@ -1012,36 +1012,46 @@ fn join_storage_cleanup_paths(
     })
 }
 
+struct DispatchReleaseProofInputs<'a> {
+    expected_release_roster: &'a [(String, String)],
+    schedule: &'a storage::OwnerSchedule,
+    lifecycle: &'a GeneratedFieldLifecycleData,
+    cleanup: &'a StorageCleanupComposition,
+    components: &'a GeneratedStorageComponents,
+    owner: &'a str,
+    marker: &'a str,
+}
+
 fn check_dispatch_release_coverage(
     association: Result<(&str, &str, [usize; 2]), &stack::DispatchRefusal>,
     release_roster: &[(String, String)],
-    expected_release_roster: &[(String, String)],
-    schedule: &storage::OwnerSchedule,
-    lifecycle: &GeneratedFieldLifecycleData,
-    cleanup: &StorageCleanupComposition,
-    components: &GeneratedStorageComponents,
-    owner: &str,
-    marker: &str,
+    inputs: DispatchReleaseProofInputs<'_>,
 ) -> Result<(), Refusal> {
-    require_dispatch_association(association, owner, marker, schedule.roots().into())?;
-    let field_count = schedule.initializers().count();
-    let callback_count = schedule
+    require_dispatch_association(
+        association,
+        inputs.owner,
+        inputs.marker,
+        inputs.schedule.roots().into(),
+    )?;
+    let field_count = inputs.schedule.initializers().count();
+    let callback_count = inputs
+        .schedule
         .callbacks()
         .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
         .count();
     let expected_unwind_paths = field_count
         .checked_add(1)
         .ok_or(Refusal::StorageLifecycle)?;
-    let expected_largest_initializer_prefix = check_component_prefix_coverage(components)?;
-    if release_roster != expected_release_roster
-        || cleanup.fields != field_count
-        || cleanup.partial_return_paths != field_count
-        || cleanup.unwind_paths != expected_unwind_paths
-        || cleanup.wrapper_drop_fields != lifecycle.wrapper_drop.len()
-        || cleanup.wrapper_drop_fields != field_count
-        || cleanup.hostname_callbacks != callback_count
-        || cleanup.covered_bundle_peak_bytes != components.bundle[3]
-        || cleanup.largest_initializer_prefix_bytes != expected_largest_initializer_prefix
+    let expected_largest_initializer_prefix = check_component_prefix_coverage(inputs.components)?;
+    if release_roster != inputs.expected_release_roster
+        || inputs.cleanup.fields != field_count
+        || inputs.cleanup.partial_return_paths != field_count
+        || inputs.cleanup.unwind_paths != expected_unwind_paths
+        || inputs.cleanup.wrapper_drop_fields != inputs.lifecycle.wrapper_drop.len()
+        || inputs.cleanup.wrapper_drop_fields != field_count
+        || inputs.cleanup.hostname_callbacks != callback_count
+        || inputs.cleanup.covered_bundle_peak_bytes != inputs.components.bundle[3]
+        || inputs.cleanup.largest_initializer_prefix_bytes != expected_largest_initializer_prefix
     {
         return Err(Refusal::StorageLifecycle);
     }
@@ -1087,13 +1097,15 @@ fn derive_single_dispatch_storage(
             check_dispatch_release_coverage(
                 Ok(dispatch.association()),
                 &actual_release_roster,
-                &expected_release_roster,
-                &row.schedule,
-                &row.lifecycle,
-                &row.cleanup,
-                components,
-                &row.owner,
-                &row.marker,
+                DispatchReleaseProofInputs {
+                    expected_release_roster: &expected_release_roster,
+                    schedule: &row.schedule,
+                    lifecycle: &row.lifecycle,
+                    cleanup: &row.cleanup,
+                    components,
+                    owner: &row.owner,
+                    marker: &row.marker,
+                },
             )?;
             let peak = components.bundle[3];
             Ok(((row.owner.clone(), row.marker.clone()), peak))
@@ -3892,9 +3904,9 @@ mod tests {
                         Ty::Option(Box::new(Ty::Cache("unexpected".to_owned())));
                 }
                 Self::DuplicateAggregateTransfer => {
-                    let cloned_first = lifecycle.transfers.first().cloned();
+                    let cloned_first_transfer = lifecycle.transfers.first().cloned();
                     if let (Some(cloned_first), Some(second_slot)) =
-                        (cloned_first, lifecycle.transfers.get_mut(1))
+                        (cloned_first_transfer, lifecycle.transfers.get_mut(1))
                     {
                         *second_slot = cloned_first;
                     }
@@ -4167,38 +4179,38 @@ mod tests {
 
     #[derive(Clone, Copy)]
     enum DispatchReleaseMutation {
-        WrongRoster,
-        WrongFieldCount,
-        WrongPartialReturnCount,
-        WrongUnwindCount,
-        WrongWrapperDropCount,
-        WrongHostnameCallbackCount,
-        WrongLargestPrefix,
-        WrongCoveredBundlePeak,
+        RosterMismatch,
+        FieldCountMismatch,
+        PartialReturnCountMismatch,
+        UnwindCountMismatch,
+        WrapperDropCountMismatch,
+        HostnameCallbackCountMismatch,
+        LargestPrefixMismatch,
+        CoveredBundlePeakMismatch,
     }
 
     impl DispatchReleaseMutation {
         const ALL: [Self; 8] = [
-            Self::WrongRoster,
-            Self::WrongFieldCount,
-            Self::WrongPartialReturnCount,
-            Self::WrongUnwindCount,
-            Self::WrongWrapperDropCount,
-            Self::WrongHostnameCallbackCount,
-            Self::WrongLargestPrefix,
-            Self::WrongCoveredBundlePeak,
+            Self::RosterMismatch,
+            Self::FieldCountMismatch,
+            Self::PartialReturnCountMismatch,
+            Self::UnwindCountMismatch,
+            Self::WrapperDropCountMismatch,
+            Self::HostnameCallbackCountMismatch,
+            Self::LargestPrefixMismatch,
+            Self::CoveredBundlePeakMismatch,
         ];
 
         fn label(self) -> &'static str {
             match self {
-                Self::WrongRoster => "wrong release roster",
-                Self::WrongFieldCount => "wrong field count",
-                Self::WrongPartialReturnCount => "wrong partial-return count",
-                Self::WrongUnwindCount => "wrong unwind count",
-                Self::WrongWrapperDropCount => "wrong wrapper-drop count",
-                Self::WrongHostnameCallbackCount => "wrong hostname-callback count",
-                Self::WrongLargestPrefix => "wrong largest initializer prefix",
-                Self::WrongCoveredBundlePeak => "wrong covered bundle peak",
+                Self::RosterMismatch => "wrong release roster",
+                Self::FieldCountMismatch => "wrong field count",
+                Self::PartialReturnCountMismatch => "wrong partial-return count",
+                Self::UnwindCountMismatch => "wrong unwind count",
+                Self::WrapperDropCountMismatch => "wrong wrapper-drop count",
+                Self::HostnameCallbackCountMismatch => "wrong hostname-callback count",
+                Self::LargestPrefixMismatch => "wrong largest initializer prefix",
+                Self::CoveredBundlePeakMismatch => "wrong covered bundle peak",
             }
         }
 
@@ -4208,31 +4220,31 @@ mod tests {
             cleanup: &mut StorageCleanupComposition,
         ) {
             match self {
-                Self::WrongRoster => {
+                Self::RosterMismatch => {
                     release_roster
                         .first_mut()
                         .expect("the generated dispatch roster is nonempty")
                         .1
                         .push_str("_unexpected");
                 }
-                Self::WrongFieldCount => cleanup.fields = cleanup.fields.saturating_add(1),
-                Self::WrongPartialReturnCount => {
+                Self::FieldCountMismatch => cleanup.fields = cleanup.fields.saturating_add(1),
+                Self::PartialReturnCountMismatch => {
                     cleanup.partial_return_paths = cleanup.partial_return_paths.saturating_add(1);
                 }
-                Self::WrongUnwindCount => {
+                Self::UnwindCountMismatch => {
                     cleanup.unwind_paths = cleanup.unwind_paths.saturating_add(1);
                 }
-                Self::WrongWrapperDropCount => {
+                Self::WrapperDropCountMismatch => {
                     cleanup.wrapper_drop_fields = cleanup.wrapper_drop_fields.saturating_add(1);
                 }
-                Self::WrongHostnameCallbackCount => {
+                Self::HostnameCallbackCountMismatch => {
                     cleanup.hostname_callbacks = cleanup.hostname_callbacks.saturating_add(1);
                 }
-                Self::WrongLargestPrefix => {
+                Self::LargestPrefixMismatch => {
                     cleanup.largest_initializer_prefix_bytes =
                         cleanup.largest_initializer_prefix_bytes.saturating_sub(1);
                 }
-                Self::WrongCoveredBundlePeak => {
+                Self::CoveredBundlePeakMismatch => {
                     cleanup.covered_bundle_peak_bytes =
                         cleanup.covered_bundle_peak_bytes.saturating_add(1);
                 }
@@ -4265,13 +4277,15 @@ mod tests {
                 let result = super::check_dispatch_release_coverage(
                     Ok(dispatch.association()),
                     &release_roster,
-                    expected_release_roster,
-                    &row.schedule,
-                    &row.lifecycle,
-                    &cleanup,
-                    components,
-                    &row.owner,
-                    &row.marker,
+                    super::DispatchReleaseProofInputs {
+                        expected_release_roster,
+                        schedule: &row.schedule,
+                        lifecycle: &row.lifecycle,
+                        cleanup: &cleanup,
+                        components,
+                        owner: &row.owner,
+                        marker: &row.marker,
+                    },
                 );
                 (mutation.label(), result)
             })
@@ -4315,7 +4329,7 @@ mod tests {
                     let next = &mut components.initializers[1].bytes;
                     assert!(next[1] > 0, "next initializer has a nonzero allocation");
                     next[0] = next[0].saturating_add(1);
-                    next[1] -= 1;
+                    next[1] = next[1].saturating_sub(1);
                 }
                 Self::WrongPrefixPeak => {
                     components.initializers[0].bytes[2] =
@@ -4323,7 +4337,7 @@ mod tests {
                     let next = &mut components.initializers[1].bytes;
                     assert!(next[1] > 0, "next initializer has a nonzero allocation");
                     next[0] = next[0].saturating_add(1);
-                    next[1] -= 1;
+                    next[1] = next[1].saturating_sub(1);
                 }
                 Self::MissingInitializer => {
                     components.initializers.pop();

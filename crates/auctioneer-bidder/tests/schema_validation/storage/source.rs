@@ -1645,12 +1645,7 @@ mod tests {
         assert_eq!(transfer_site, &mapped.site);
         assert_eq!(protocol, Primitive::ValueAccess);
         assert_eq!(callee, "Option::map");
-        let (constructor_module, constructor_name) = constructor
-            .rsplit_once("::")
-            .expect("cache constructor identity is qualified");
-        let expected_inner_type = format!("{constructor_module}::__SearchCache");
-        assert_eq!(constructor_name, "new_search_cache");
-        assert_eq!(inner_cache_type, expected_inner_type.as_str());
+        assert_option_map_constructor_type(constructor, inner_cache_type);
         assert_eq!(transferred_field, "__inner");
         assert_eq!(destination, payload);
         assert_eq!(input.ty, Ty::Option(Box::new(payload.ty.clone())));
@@ -1703,6 +1698,15 @@ mod tests {
             assert_eq!(unwind_site, &initializer.site);
             assert_eq!(unwind_drops.duties().collect::<Vec<_>>(), expected_prefix);
         }
+    }
+
+    fn assert_option_map_constructor_type(constructor: &str, inner_cache_type: &str) {
+        let (constructor_module, constructor_name) = constructor
+            .rsplit_once("::")
+            .expect("cache constructor identity is qualified");
+        let expected_inner_type = format!("{constructor_module}::__SearchCache");
+        assert_eq!(constructor_name, "new_search_cache");
+        assert_eq!(inner_cache_type, expected_inner_type.as_str());
     }
 
     fn assert_actual_component_phases(
