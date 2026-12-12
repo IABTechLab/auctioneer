@@ -91,6 +91,28 @@ struct UnwindCleanupPath {
     cache_drops: Vec<ActivePath>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CacheCleanupKind {
+    ReturnedNone,
+    Unwind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CacheCleanupDuty {
+    pub(in crate::schema_validation) field: String,
+    pub(in crate::schema_validation) program: String,
+    pub(in crate::schema_validation) site: Site,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CacheCleanupPath {
+    pub(in crate::schema_validation) kind: CacheCleanupKind,
+    pub(in crate::schema_validation) initializer: Option<Site>,
+    pub(in crate::schema_validation) trigger: Site,
+    pub(in crate::schema_validation) initialized_fields: Vec<String>,
+    pub(in crate::schema_validation) drops: Vec<CacheCleanupDuty>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     MissingCallee(usize),
@@ -127,6 +149,52 @@ impl GeneratedStackData {
     pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> bool {
         self.shape.frames.iter().all(|frame| frame.bytes.is_none())
     }
+
+    pub(in crate::schema_validation) fn cache_cleanup_paths(
+        &self,
+    ) -> Result<Vec<CacheCleanupPath>, Refusal> {
+        let mut paths = Vec::new();
+        for partial in &self.partial_cleanup {
+            paths.push(CacheCleanupPath {
+                kind: CacheCleanupKind::ReturnedNone,
+                initializer: Some(partial.initializer.clone()),
+                trigger: partial.early_return.clone(),
+                initialized_fields: partial.initialized_fields.clone(),
+                drops: cache_cleanup_duties(&partial.cache_drops)?,
+            });
+        }
+        for unwind in &self.unwind_cleanup {
+            let drops = cache_cleanup_duties(&unwind.cache_drops)?;
+            let initialized_fields = drops.iter().map(|drop| drop.field.clone()).collect();
+            paths.push(CacheCleanupPath {
+                kind: CacheCleanupKind::Unwind,
+                initializer: None,
+                trigger: unwind.region.clone(),
+                initialized_fields,
+                drops,
+            });
+        }
+        Ok(paths)
+    }
+}
+
+fn cache_cleanup_duties(paths: &[ActivePath]) -> Result<Vec<CacheCleanupDuty>, Refusal> {
+    paths
+        .iter()
+        .map(|path| {
+            let [duty] = path.duties.as_slice() else {
+                return Err(Refusal::PartialCleanup);
+            };
+            let DutyKind::CacheDrop { field, program } = &duty.kind else {
+                return Err(Refusal::PartialCleanup);
+            };
+            Ok(CacheCleanupDuty {
+                field: field.clone(),
+                program: program.clone(),
+                site: duty.site.clone(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

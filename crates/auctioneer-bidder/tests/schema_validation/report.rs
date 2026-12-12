@@ -116,8 +116,17 @@ struct GeneratedStorageSchedule {
     schedule: storage::OwnerSchedule,
     lifecycle: GeneratedFieldLifecycleData,
     components: Option<GeneratedStorageComponents>,
+    cleanup: StorageCleanupComposition,
     stack: Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
     dispatch: Result<stack::GeneratedDispatchStackData, stack::DispatchRefusal>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StorageCleanupComposition {
+    fields: usize,
+    partial_return_paths: usize,
+    unwind_paths: usize,
+    wrapper_drop_fields: usize,
 }
 
 // Maximum generated-cache bundle peak for one validate_native dispatch.
@@ -676,6 +685,154 @@ fn derive_generated_storage_components(
     })
 }
 
+fn derive_storage_cleanup_composition(
+    schedule: &storage::OwnerSchedule,
+    lifecycle: &GeneratedFieldLifecycleData,
+    components: &GeneratedStorageComponents,
+    stack_data: &Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
+) -> Result<StorageCleanupComposition, Refusal> {
+    let stack_data = stack_data
+        .as_ref()
+        .map_err(|_error| Refusal::StorageLifecycle)?;
+    let paths = stack_data
+        .cache_cleanup_paths()
+        .map_err(|_error| Refusal::StorageLifecycle)?;
+    join_storage_cleanup_paths(schedule, lifecycle, components, &paths)
+}
+
+fn join_storage_cleanup_paths(
+    schedule: &storage::OwnerSchedule,
+    lifecycle: &GeneratedFieldLifecycleData,
+    components: &GeneratedStorageComponents,
+    paths: &[stack::CacheCleanupPath],
+) -> Result<StorageCleanupComposition, Refusal> {
+    use stack::CacheCleanupKind::{ReturnedNone, Unwind};
+
+    let initializers = schedule.initializers().collect::<Vec<_>>();
+    let field_count = initializers.len();
+    if field_count == 0
+        || lifecycle.initializers.len() != field_count
+        || components.initializers.len() != field_count
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let partial_paths = paths
+        .iter()
+        .filter(|path| path.kind == ReturnedNone)
+        .collect::<Vec<_>>();
+    let unwind_paths = paths
+        .iter()
+        .filter(|path| path.kind == Unwind)
+        .collect::<Vec<_>>();
+    if partial_paths.len() != field_count || unwind_paths.len() != field_count + 1 {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let mut expected_unwind_regions = Vec::with_capacity(field_count + 1);
+    expected_unwind_regions.push(lifecycle.initial_readiness.unwind_region.clone());
+    expected_unwind_regions.extend(
+        lifecycle
+            .initializers
+            .iter()
+            .map(|cleanup| cleanup.unwind_region.clone()),
+    );
+    if expected_unwind_regions
+        .iter()
+        .enumerate()
+        .any(|(index, region)| expected_unwind_regions[..index].contains(region))
+        || unwind_paths.iter().enumerate().any(|(index, path)| {
+            !expected_unwind_regions.contains(&path.trigger)
+                || unwind_paths[..index]
+                    .iter()
+                    .any(|previous| previous.trigger == path.trigger)
+        })
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    for (index, ((field, program, initializer, _), cleanup)) in
+        initializers.iter().zip(&lifecycle.initializers).enumerate()
+    {
+        let partial = partial_paths[index];
+        let component = &components.initializers[index];
+        let initialized_fields = initializers[..index]
+            .iter()
+            .map(|(field, _, _, _)| (*field).to_owned())
+            .collect::<Vec<_>>();
+        if partial.initializer.as_ref() != Some(*initializer)
+            || partial.trigger != cleanup.none_at
+            || partial.initialized_fields != initialized_fields
+            || partial.drops != cleanup_duties(&cleanup.none_drops)
+            || component.field.as_str() != *field
+            || component.program.as_str() != *program
+            || &component.initializer != *initializer
+            || component.none_at != cleanup.none_at
+            || component.unwind_region != cleanup.unwind_region
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+        let unwind = unwind_paths
+            .iter()
+            .find(|path| path.trigger == cleanup.unwind_region)
+            .ok_or(Refusal::StorageLifecycle)?;
+        if unwind.initializer.is_some()
+            || unwind.initialized_fields != initialized_fields
+            || unwind.drops != cleanup_duties(&cleanup.unwind_drops)
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
+
+    let readiness = &lifecycle.initial_readiness;
+    let readiness_path = unwind_paths
+        .iter()
+        .find(|path| path.trigger == readiness.unwind_region)
+        .ok_or(Refusal::StorageLifecycle)?;
+    if readiness_path.initializer.is_some()
+        || !readiness_path.initialized_fields.is_empty()
+        || readiness_path.drops != cleanup_duties(&readiness.unwind_drops)
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let expected_wrapper = initializers
+        .iter()
+        .map(|(field, program, site, _)| DropDutyData {
+            field: (*field).to_owned(),
+            program: (*program).to_owned(),
+            site: (*site).clone(),
+        })
+        .collect::<Vec<_>>();
+    if lifecycle.wrapper_drop != expected_wrapper {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let component_sum = components.bundle[0]
+        .checked_add(components.bundle[1])
+        .and_then(|bytes| bytes.checked_add(components.bundle[2]))
+        .ok_or(Refusal::StorageLifecycle)?;
+    if component_sum != components.bundle[3] {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(StorageCleanupComposition {
+        fields: field_count,
+        partial_return_paths: partial_paths.len(),
+        unwind_paths: unwind_paths.len(),
+        wrapper_drop_fields: lifecycle.wrapper_drop.len(),
+    })
+}
+
+fn cleanup_duties(duties: &[DropDutyData]) -> Vec<stack::CacheCleanupDuty> {
+    duties
+        .iter()
+        .map(|duty| stack::CacheCleanupDuty {
+            field: duty.field.clone(),
+            program: duty.program.clone(),
+            site: duty.site.clone(),
+        })
+        .collect()
+}
+
 fn derive_single_dispatch_storage(
     schedules: &[GeneratedStorageSchedule],
     graph: &Value,
@@ -791,11 +948,15 @@ fn derive_current_derivations(
             view,
             hostname_lifecycle,
         )?;
+        let lifecycle_data = GeneratedFieldLifecycleData::from_source(&lifecycle);
+        let cleanup =
+            derive_storage_cleanup_composition(&schedule, &lifecycle_data, &components, &stack)?;
         generated_storage.push(GeneratedStorageSchedule {
             owner: owner.clone(),
             marker: marker.clone(),
-            lifecycle: GeneratedFieldLifecycleData::from_source(&lifecycle),
+            lifecycle: lifecycle_data,
             components: Some(components),
+            cleanup,
             stack,
             dispatch: stack::generated_dispatch_stack_data(
                 body.recipe(),
@@ -3619,6 +3780,153 @@ mod tests {
         let expected_bundles =
             expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
         assert_single_dispatch_storage(report, view, &expected_bundles);
+        for row in &report.generated_storage {
+            let field_count = row.schedule.initializers().count();
+            let components = row
+                .components
+                .as_ref()
+                .expect("source cleanup join retains components");
+            assert_eq!(
+                row.cleanup,
+                StorageCleanupComposition {
+                    fields: field_count,
+                    partial_return_paths: field_count,
+                    unwind_paths: field_count + 1,
+                    wrapper_drop_fields: field_count,
+                },
+                "source cleanup and component join for {}::{}",
+                row.owner,
+                row.marker
+            );
+        }
+        let openx = report
+            .generated_storage
+            .iter()
+            .find(|row| row.owner == "openx" && row.marker == "StagedSchema6")
+            .expect("multi-cache OpenX declaration is present");
+        assert_eq!(openx.cleanup.fields, 3);
+        assert_eq!(openx.cleanup.partial_return_paths, 3);
+        assert_eq!(openx.cleanup.unwind_paths, 4);
+        let mut missing_drop = openx
+            .stack
+            .as_ref()
+            .expect("OpenX stack source is available")
+            .cache_cleanup_paths()
+            .expect("OpenX cleanup paths are source-derived");
+        let partial = missing_drop
+            .iter_mut()
+            .find(|path| {
+                path.kind == stack::CacheCleanupKind::ReturnedNone && !path.drops.is_empty()
+            })
+            .expect("OpenX has a returned-None path with completed siblings");
+        partial.drops.pop();
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &openx.schedule,
+                &openx.lifecycle,
+                openx
+                    .components
+                    .as_ref()
+                    .expect("OpenX component source is available"),
+                &missing_drop,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the report join refuses a dropped completed-sibling release"
+        );
+        let mut missing_unwind_drop = openx
+            .stack
+            .as_ref()
+            .expect("OpenX stack source is available")
+            .cache_cleanup_paths()
+            .expect("OpenX cleanup paths are source-derived");
+        let unwind = missing_unwind_drop
+            .iter_mut()
+            .find(|path| path.kind == stack::CacheCleanupKind::Unwind && !path.drops.is_empty())
+            .expect("OpenX has an unwind path with completed caches");
+        unwind.drops.pop();
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &openx.schedule,
+                &openx.lifecycle,
+                openx
+                    .components
+                    .as_ref()
+                    .expect("OpenX component source is available"),
+                &missing_unwind_drop,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the report join refuses an omitted unwind release"
+        );
+        let mut duplicate_unwind = openx
+            .stack
+            .as_ref()
+            .expect("OpenX stack source is available")
+            .cache_cleanup_paths()
+            .expect("OpenX cleanup paths are source-derived");
+        let unwind_triggers = duplicate_unwind
+            .iter()
+            .enumerate()
+            .filter(|(_, path)| path.kind == stack::CacheCleanupKind::Unwind)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let duplicate_trigger = duplicate_unwind[unwind_triggers[0]].trigger.clone();
+        duplicate_unwind[unwind_triggers[1]].trigger = duplicate_trigger;
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &openx.schedule,
+                &openx.lifecycle,
+                openx
+                    .components
+                    .as_ref()
+                    .expect("OpenX component source is available"),
+                &duplicate_unwind,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the report join refuses duplicate unwind identities"
+        );
+        let mut missing_wrapper_drop = openx.lifecycle.clone();
+        missing_wrapper_drop.wrapper_drop.pop();
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &openx.schedule,
+                &missing_wrapper_drop,
+                openx
+                    .components
+                    .as_ref()
+                    .expect("OpenX component source is available"),
+                &openx
+                    .stack
+                    .as_ref()
+                    .expect("OpenX stack source is available")
+                    .cache_cleanup_paths()
+                    .expect("OpenX cleanup paths are source-derived"),
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the report join refuses an omitted wrapper release"
+        );
+        let mut mismatched_bundle = openx
+            .components
+            .as_ref()
+            .expect("OpenX component source is available")
+            .clone();
+        mismatched_bundle.bundle[0] = mismatched_bundle.bundle[0]
+            .checked_add(1)
+            .expect("fixture component has room for one byte");
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &openx.schedule,
+                &openx.lifecycle,
+                &mismatched_bundle,
+                &openx
+                    .stack
+                    .as_ref()
+                    .expect("OpenX stack source is available")
+                    .cache_cleanup_paths()
+                    .expect("OpenX cleanup paths are source-derived"),
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the report join refuses a bundle total that omits component bytes"
+        );
         let heaps_by_identity = heap_rows
             .iter()
             .map(|row| {
