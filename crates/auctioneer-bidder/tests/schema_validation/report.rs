@@ -193,7 +193,7 @@ struct GeneratedFieldLifecycleData {
     transfers: [Site; 3],
     option_map_transfer: OptionMapTransferData,
     validation_borrow: Site,
-    initial_readiness: Option<CleanupData>,
+    initial_readiness: CleanupData,
     initializers: Vec<CleanupData>,
     wrapper_drop: Vec<DropDutyData>,
 }
@@ -232,7 +232,7 @@ impl GeneratedFieldLifecycleData {
             transfers: source.transfer_sites().map(Clone::clone),
             option_map_transfer: OptionMapTransferData::from_source(source.option_map_transfer()),
             validation_borrow: source.validation_borrow().clone(),
-            initial_readiness: None,
+            initial_readiness: CleanupData::from_source(source.initial_readiness()),
             initializers: source
                 .field_initializers()
                 .map(CleanupData::from_source)
@@ -3358,7 +3358,7 @@ mod tests {
                 source.option_map_transfer(),
             ),
             validation_borrow: source.validation_borrow().clone(),
-            initial_readiness: Some(initial_readiness),
+            initial_readiness,
             initializers: source
                 .field_initializers()
                 .map(super::CleanupData::from_source)
