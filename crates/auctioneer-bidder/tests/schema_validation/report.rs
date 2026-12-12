@@ -193,6 +193,7 @@ struct GeneratedFieldLifecycleData {
     transfers: [Site; 3],
     option_map_transfer: OptionMapTransferData,
     validation_borrow: Site,
+    initial_readiness: Option<CleanupData>,
     initializers: Vec<CleanupData>,
     wrapper_drop: Vec<DropDutyData>,
 }
@@ -231,6 +232,7 @@ impl GeneratedFieldLifecycleData {
             transfers: source.transfer_sites().map(Clone::clone),
             option_map_transfer: OptionMapTransferData::from_source(source.option_map_transfer()),
             validation_borrow: source.validation_borrow().clone(),
+            initial_readiness: None,
             initializers: source
                 .field_initializers()
                 .map(CleanupData::from_source)
@@ -2847,7 +2849,11 @@ mod tests {
                 assert_report_call_inventory(&inspection, view);
                 assert_program_search_bounds(&inspection);
                 assert_seed_entry_population(&inspection);
-                assert_generated_storage_roster_and_transfers(&inspection.derivations, view);
+                assert_generated_storage_roster_and_transfers(
+                    &inspection.derivations,
+                    view,
+                    bodies,
+                );
                 assert_generated_storage_components(&inspection.derivations, view);
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
@@ -3290,7 +3296,7 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(report.document, current);
-                assert_generated_storage_roster_and_transfers(&report.derivations, view);
+                assert_generated_storage_roster_and_transfers(&report.derivations, view, bodies);
                 assert_generated_storage_components(&report.derivations, view);
                 assert_generated_stack_sources(&report.derivations, bodies);
                 assert_generated_dispatch_sources(&report.derivations, view);
@@ -3302,6 +3308,7 @@ mod tests {
     fn assert_generated_storage_roster_and_transfers(
         report: &DerivationResults,
         view: ValidationView<'_>,
+        bodies: &Bodies<'_>,
     ) {
         let expected = view.graph()["declarations"].as_array().unwrap();
         assert!(!expected.is_empty());
@@ -3309,7 +3316,57 @@ mod tests {
         assert_generated_storage_roster(schedules, expected);
         for row in schedules {
             assert_option_map_transfer(row);
+            assert_eq!(
+                check_generated_field_lifecycle(row, bodies),
+                Ok(()),
+                "report retains the complete source-derived field lifecycle for {}",
+                row.owner
+            );
         }
+    }
+
+    fn check_generated_field_lifecycle(
+        row: &super::GeneratedStorageSchedule,
+        bodies: &Bodies<'_>,
+    ) -> Result<(), super::Refusal> {
+        let mut matching = bodies
+            .analyses()
+            .iter()
+            .filter(|(owner, marker, _)| owner == &row.owner && marker == &row.marker);
+        let (_, _, analysis) = matching.next().ok_or(super::Refusal::StorageLifecycle)?;
+        if matching.next().is_some() {
+            return Err(super::Refusal::StorageLifecycle);
+        }
+        let body = analysis
+            .as_ref()
+            .map_err(|_error| super::Refusal::StorageLifecycle)?;
+        let source = row
+            .schedule
+            .generated_field_lifecycle(body.recipe())
+            .map_err(|_error| super::Refusal::StorageLifecycle)?;
+        let (readiness_none, none_drops) = source.initial_readiness().on_none();
+        let (readiness_unwind, unwind_drops) = source.initial_readiness().on_unwind_in_region();
+        let initial_readiness = CleanupData {
+            none_at: readiness_none.clone(),
+            unwind_region: readiness_unwind.clone(),
+            none_drops: own_drop_duties(none_drops.duties()),
+            unwind_drops: own_drop_duties(unwind_drops.duties()),
+        };
+        let expected = GeneratedFieldLifecycleData {
+            transfers: source.transfer_sites().map(Clone::clone),
+            option_map_transfer: OptionMapTransferData::from_source(source.option_map_transfer()),
+            validation_borrow: source.validation_borrow().clone(),
+            initial_readiness: Some(initial_readiness),
+            initializers: source
+                .field_initializers()
+                .map(CleanupData::from_source)
+                .collect(),
+            wrapper_drop: own_drop_duties(source.on_wrapper_drop().duties()),
+        };
+        if row.lifecycle != expected {
+            return Err(super::Refusal::StorageLifecycle);
+        }
+        Ok(())
     }
 
     fn assert_generated_storage_roster(
