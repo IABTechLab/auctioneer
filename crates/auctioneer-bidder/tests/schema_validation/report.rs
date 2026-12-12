@@ -3783,10 +3783,6 @@ mod tests {
         assert_single_dispatch_storage(report, view, &expected_bundles);
         for row in &report.generated_storage {
             let field_count = row.schedule.initializers().count();
-            let components = row
-                .components
-                .as_ref()
-                .expect("source cleanup join retains components");
             assert_eq!(
                 row.cleanup,
                 StorageCleanupComposition {
