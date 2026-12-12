@@ -133,6 +133,19 @@ fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option
     owner_peaks.values().copied().max()
 }
 
+fn require_dispatch_association(
+    dispatch: Result<(&str, &str, [usize; 2]), &stack::DispatchRefusal>,
+    owner: &str,
+    marker: &str,
+    roots: [usize; 2],
+) -> Result<(), Refusal> {
+    let dispatch = dispatch.map_err(|_error| Refusal::StorageLifecycle)?;
+    if dispatch.association() != (owner, marker, roots) {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneratedStorageComponents {
     bundle: [usize; 4],
@@ -666,6 +679,12 @@ fn derive_single_dispatch_storage(
     let owner_peaks = schedules
         .iter()
         .map(|row| {
+            require_dispatch_association(
+                row.dispatch.as_ref().map(|dispatch| dispatch.association()),
+                &row.owner,
+                &row.marker,
+                row.schedule.roots(),
+            )?;
             let peak = row
                 .components
                 .as_ref()
@@ -1400,6 +1419,43 @@ mod tests {
         ]);
         assert_eq!(maximum_owner_peak(&owner_peaks), Some(29));
         assert_eq!(maximum_owner_peak(&BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn single_dispatch_storage_refuses_missing_dispatch_evidence() {
+        assert_eq!(
+            require_dispatch_association(
+                Err(&stack::DispatchRefusal::MissingDispatcher),
+                "fake_owner",
+                "fake_marker",
+                [1, 2],
+            ),
+            Err(Refusal::StorageLifecycle)
+        );
+    }
+
+    #[test]
+    fn single_dispatch_storage_requires_exact_dispatch_identity() {
+        assert_eq!(
+            require_dispatch_association(
+                Ok(("fake_owner", "fake_marker", [1, 2])),
+                "fake_owner",
+                "fake_marker",
+                [1, 2],
+            ),
+            Ok(())
+        );
+        for (field, association) in [
+            ("owner", ("fake_other", "fake_marker", [1, 2])),
+            ("marker", ("fake_owner", "fake_other", [1, 2])),
+            ("roots", ("fake_owner", "fake_marker", [1, 3])),
+        ] {
+            assert_eq!(
+                require_dispatch_association(Ok(association), "fake_owner", "fake_marker", [1, 2],),
+                Err(Refusal::StorageLifecycle),
+                "mismatched dispatch {field} must refuse"
+            );
+        }
     }
 
     fn contexts() -> Vec<ContextDuty> {
@@ -3141,7 +3197,7 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(report.document, current);
-                assert_generated_storage_sources(&report.derivations, view);
+                assert_generated_storage_roster_and_transfers(&report.derivations, view);
                 assert_generated_storage_components(&report.derivations, view);
                 assert_generated_stack_sources(&report.derivations, bodies);
                 assert_generated_dispatch_sources(&report.derivations, view);
