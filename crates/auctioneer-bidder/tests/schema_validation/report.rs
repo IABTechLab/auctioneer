@@ -127,6 +127,7 @@ struct StorageCleanupComposition {
     partial_return_paths: usize,
     unwind_paths: usize,
     wrapper_drop_fields: usize,
+    hostname_callbacks: usize,
 }
 
 // Maximum generated-cache bundle peak for one validate_native dispatch.
@@ -689,6 +690,7 @@ fn derive_storage_cleanup_composition(
     schedule: &storage::OwnerSchedule,
     lifecycle: &GeneratedFieldLifecycleData,
     components: &GeneratedStorageComponents,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
     stack_data: &Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
 ) -> Result<StorageCleanupComposition, Refusal> {
     let stack_data = stack_data
@@ -697,13 +699,14 @@ fn derive_storage_cleanup_composition(
     let paths = stack_data
         .cache_cleanup_paths()
         .map_err(|_error| Refusal::StorageLifecycle)?;
-    join_storage_cleanup_paths(schedule, lifecycle, components, &paths)
+    join_storage_cleanup_paths(schedule, lifecycle, components, hostname_lifecycle, &paths)
 }
 
 fn join_storage_cleanup_paths(
     schedule: &storage::OwnerSchedule,
     lifecycle: &GeneratedFieldLifecycleData,
     components: &GeneratedStorageComponents,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
     paths: &[stack::CacheCleanupPath],
 ) -> Result<StorageCleanupComposition, Refusal> {
     use stack::CacheCleanupKind::{ReturnedNone, Unwind};
@@ -804,6 +807,42 @@ fn join_storage_cleanup_paths(
         return Err(Refusal::StorageLifecycle);
     }
 
+    let hostname_callbacks = schedule
+        .callbacks()
+        .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+        .collect::<Vec<_>>();
+    if components.hostname_callbacks.len() != hostname_callbacks.len() {
+        return Err(Refusal::StorageLifecycle);
+    }
+    if hostname_callbacks.is_empty() {
+        if components.bundle[2] != 0 {
+            return Err(Refusal::StorageLifecycle);
+        }
+    } else {
+        let mut callback_bytes = BTreeSet::new();
+        for (actual, (site, _helper, wrapper)) in components
+            .hostname_callbacks
+            .iter()
+            .zip(&hostname_callbacks)
+        {
+            if &actual.site != *site
+                || actual.wrapper != *wrapper
+                || &actual.constructor != hostname_lifecycle.constructor_call()
+                || &actual.search != hostname_lifecycle.search_call()
+                || actual.release_scope != hostname_lifecycle.release_scope()
+                || actual.bytes == 0
+            {
+                return Err(Refusal::StorageLifecycle);
+            }
+            callback_bytes.insert(actual.bytes);
+        }
+        if callback_bytes.len() != 1
+            || callback_bytes.first().copied() != Some(components.bundle[2])
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
+
     let component_sum = components.bundle[0]
         .checked_add(components.bundle[1])
         .and_then(|bytes| bytes.checked_add(components.bundle[2]))
@@ -816,6 +855,7 @@ fn join_storage_cleanup_paths(
         partial_return_paths: partial_paths.len(),
         unwind_paths: unwind_paths.len(),
         wrapper_drop_fields: lifecycle.wrapper_drop.len(),
+        hostname_callbacks: hostname_callbacks.len(),
     })
 }
 
@@ -946,8 +986,13 @@ fn derive_current_derivations(
             hostname_lifecycle,
         )?;
         let lifecycle_data = GeneratedFieldLifecycleData::from_source(&lifecycle);
-        let cleanup =
-            derive_storage_cleanup_composition(&schedule, &lifecycle_data, &components, &stack)?;
+        let cleanup = derive_storage_cleanup_composition(
+            &schedule,
+            &lifecycle_data,
+            &components,
+            hostname_lifecycle,
+            &stack,
+        )?;
         generated_storage.push(GeneratedStorageSchedule {
             owner: owner.clone(),
             marker: marker.clone(),
@@ -3013,7 +3058,11 @@ mod tests {
                     view,
                     bodies,
                 );
-                assert_generated_storage_components(&inspection.derivations, view);
+                assert_generated_storage_components(
+                    &inspection.derivations,
+                    view,
+                    &inspection.hostname_cache_lifecycle,
+                );
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
@@ -3456,7 +3505,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(report.document, current);
                 assert_generated_storage_roster_and_transfers(&report.derivations, view, bodies);
-                assert_generated_storage_components(&report.derivations, view);
+                assert_generated_storage_components(&report.derivations, view, hostname_lifecycle);
                 assert_generated_stack_sources(&report.derivations, bodies);
                 assert_generated_dispatch_sources(&report.derivations, view);
                 assert_source_derivation_output(&report);
@@ -3770,7 +3819,11 @@ mod tests {
         }
     }
 
-    fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
+    fn assert_generated_storage_components(
+        report: &DerivationResults,
+        view: ValidationView<'_>,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    ) {
         use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
 
         assert_staged_schema_phase(report);
@@ -3787,6 +3840,13 @@ mod tests {
                     partial_return_paths: field_count,
                     unwind_paths: field_count + 1,
                     wrapper_drop_fields: field_count,
+                    hostname_callbacks: row
+                        .schedule
+                        .callbacks()
+                        .filter(|(_, helper, _)| {
+                            *helper == operations::Primitive::HostnameFormat
+                        })
+                        .count(),
                 },
                 "source cleanup and component join for {}::{}",
                 row.owner,
@@ -3798,70 +3858,63 @@ mod tests {
                 assert_eq!(row.cleanup.wrapper_drop_fields, 0);
             }
         }
-        let openx = report
+        let multi_cache = report
             .generated_storage
             .iter()
-            .find(|row| row.owner == "openx" && row.marker == "StagedSchema6")
-            .expect("multi-cache OpenX declaration is present");
-        assert_eq!(openx.cleanup.fields, 3);
-        assert_eq!(openx.cleanup.partial_return_paths, 3);
-        assert_eq!(openx.cleanup.unwind_paths, 4);
-        let mut missing_drop = openx
+            .find(|row| row.schedule.initializers().count() == 3)
+            .expect("a three-field generated owner exercises sibling cleanup");
+        assert_eq!(multi_cache.cleanup.fields, 3);
+        assert_eq!(multi_cache.cleanup.partial_return_paths, 3);
+        assert_eq!(multi_cache.cleanup.unwind_paths, 4);
+        let multi_cache_paths = multi_cache
             .stack
             .as_ref()
-            .expect("OpenX stack source is available")
+            .expect("multi-cache stack source is available")
             .cache_cleanup_paths()
-            .expect("OpenX cleanup paths are source-derived");
+            .expect("multi-cache cleanup paths are source-derived");
+        let mut missing_drop = multi_cache_paths.clone();
         let partial = missing_drop
             .iter_mut()
             .find(|path| {
                 path.kind == stack::CacheCleanupKind::ReturnedNone && !path.drops.is_empty()
             })
-            .expect("OpenX has a returned-None path with completed siblings");
+            .expect("a returned-None path releases completed siblings");
         partial.drops.pop();
         assert_eq!(
             join_storage_cleanup_paths(
-                &openx.schedule,
-                &openx.lifecycle,
-                openx
+                &multi_cache.schedule,
+                &multi_cache.lifecycle,
+                multi_cache
                     .components
                     .as_ref()
-                    .expect("OpenX component source is available"),
+                    .expect("multi-cache component source is available"),
+                hostname_lifecycle,
                 &missing_drop,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses a dropped completed-sibling release"
         );
-        let mut missing_unwind_drop = openx
-            .stack
-            .as_ref()
-            .expect("OpenX stack source is available")
-            .cache_cleanup_paths()
-            .expect("OpenX cleanup paths are source-derived");
+        let mut missing_unwind_drop = multi_cache_paths.clone();
         let unwind = missing_unwind_drop
             .iter_mut()
             .find(|path| path.kind == stack::CacheCleanupKind::Unwind && !path.drops.is_empty())
-            .expect("OpenX has an unwind path with completed caches");
+            .expect("an unwind path releases completed caches");
         unwind.drops.pop();
         assert_eq!(
             join_storage_cleanup_paths(
-                &openx.schedule,
-                &openx.lifecycle,
-                openx
+                &multi_cache.schedule,
+                &multi_cache.lifecycle,
+                multi_cache
                     .components
                     .as_ref()
-                    .expect("OpenX component source is available"),
+                    .expect("multi-cache component source is available"),
+                hostname_lifecycle,
                 &missing_unwind_drop,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses an omitted unwind release"
         );
-        let mut duplicate_unwind = openx
-            .stack
-            .as_ref()
-            .expect("OpenX stack source is available")
-            .cache_cleanup_paths()
-            .expect("OpenX cleanup paths are source-derived");
+        let mut duplicate_unwind = multi_cache_paths.clone();
         let unwind_triggers = duplicate_unwind
             .iter()
             .enumerate()
@@ -3872,56 +3925,49 @@ mod tests {
         duplicate_unwind[unwind_triggers[1]].trigger = duplicate_trigger;
         assert_eq!(
             join_storage_cleanup_paths(
-                &openx.schedule,
-                &openx.lifecycle,
-                openx
+                &multi_cache.schedule,
+                &multi_cache.lifecycle,
+                multi_cache
                     .components
                     .as_ref()
-                    .expect("OpenX component source is available"),
+                    .expect("multi-cache component source is available"),
+                hostname_lifecycle,
                 &duplicate_unwind,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses duplicate unwind identities"
         );
-        let mut missing_wrapper_drop = openx.lifecycle.clone();
+        let mut missing_wrapper_drop = multi_cache.lifecycle.clone();
         missing_wrapper_drop.wrapper_drop.pop();
         assert_eq!(
             join_storage_cleanup_paths(
-                &openx.schedule,
+                &multi_cache.schedule,
                 &missing_wrapper_drop,
-                openx
+                multi_cache
                     .components
                     .as_ref()
-                    .expect("OpenX component source is available"),
-                &openx
-                    .stack
-                    .as_ref()
-                    .expect("OpenX stack source is available")
-                    .cache_cleanup_paths()
-                    .expect("OpenX cleanup paths are source-derived"),
+                    .expect("multi-cache component source is available"),
+                hostname_lifecycle,
+                &multi_cache_paths,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses an omitted wrapper release"
         );
-        let mut mismatched_bundle = openx
+        let mut mismatched_bundle = multi_cache
             .components
             .as_ref()
-            .expect("OpenX component source is available")
+            .expect("multi-cache component source is available")
             .clone();
         mismatched_bundle.bundle[0] = mismatched_bundle.bundle[0]
             .checked_add(1)
             .expect("fixture component has room for one byte");
         assert_eq!(
             join_storage_cleanup_paths(
-                &openx.schedule,
-                &openx.lifecycle,
+                &multi_cache.schedule,
+                &multi_cache.lifecycle,
                 &mismatched_bundle,
-                &openx
-                    .stack
-                    .as_ref()
-                    .expect("OpenX stack source is available")
-                    .cache_cleanup_paths()
-                    .expect("OpenX cleanup paths are source-derived"),
+                hostname_lifecycle,
+                &multi_cache_paths,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses a bundle total that omits component bytes"
@@ -3935,64 +3981,102 @@ mod tests {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        assert_generated_storage_phases(report, view, &expected_bundles, &heaps_by_identity);
-        assert_hostname_callback_storage_consistency(report);
-    }
+        let callback_row = report
+            .generated_storage
+            .iter()
+            .find(|row| {
+                row.components
+                    .as_ref()
+                    .is_some_and(|components| !components.hostname_callbacks.is_empty())
+            })
+            .expect("a generated owner exercises hostname-format callback storage");
+        let callback_components = callback_row
+            .components
+            .as_ref()
+            .expect("callback component source is available");
+        let callback_paths = callback_row
+            .stack
+            .as_ref()
+            .expect("callback owner has an acyclic stack")
+            .cache_cleanup_paths()
+            .expect("callback cleanup paths are source-derived");
+        let mut missing_callback = callback_components.clone();
+        missing_callback.hostname_callbacks.pop();
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &callback_row.schedule,
+                &callback_row.lifecycle,
+                &missing_callback,
+                hostname_lifecycle,
+                &callback_paths,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the storage join refuses an omitted callback owner"
+        );
+        let mut wrong_callback_source = callback_components.clone();
+        wrong_callback_source.hostname_callbacks[0].search.callee = "unexpected".to_owned();
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &callback_row.schedule,
+                &callback_row.lifecycle,
+                &wrong_callback_source,
+                hostname_lifecycle,
+                &callback_paths,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the storage join refuses a callback not bound to the parsed source"
+        );
+        let mut wrong_callback_bytes = callback_components.clone();
+        wrong_callback_bytes.hostname_callbacks[0].bytes += 1;
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &callback_row.schedule,
+                &callback_row.lifecycle,
+                &wrong_callback_bytes,
+                hostname_lifecycle,
+                &callback_paths,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the storage join refuses callback bytes outside the format component"
+        );
 
-    // This cross-checks report rows against their source schedule. Release
-    // authority remains in the hostname lifecycle and dispatcher AST proofs.
-    fn assert_hostname_callback_storage_consistency(report: &DerivationResults) {
-        for row in &report.generated_storage {
-            let components = row
-                .components
-                .as_ref()
-                .expect("hostname callbacks share the generated storage owner");
-            let expected = row
-                .schedule
-                .callbacks()
-                .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
-                .collect::<Vec<_>>();
-            assert_eq!(components.hostname_callbacks.len(), expected.len());
-            if expected.is_empty() {
-                assert_eq!(components.bundle[2], 0);
-                continue;
-            }
-            assert!(
-                row.stack.is_ok(),
-                "callback overlap needs an acyclic call graph"
-            );
-            let mut callback_bytes = BTreeSet::new();
-            for (actual, (site, helper, wrapper)) in
-                components.hostname_callbacks.iter().zip(expected)
-            {
-                assert_eq!(helper, operations::Primitive::HostnameFormat);
-                assert_eq!(&actual.site, site);
-                assert_eq!(&actual.wrapper, wrapper);
-                assert_eq!(actual.constructor.function, "formats::hostname");
-                assert_eq!(actual.constructor.callee, "create_cache");
-                assert_eq!(actual.constructor.receiver.as_deref(), Some("pattern"));
-                assert!(actual.constructor.arguments.is_empty());
-                assert_eq!(actual.search.function, "formats::hostname");
-                assert_eq!(actual.search.callee, "search_half_with");
-                assert_eq!(
-                    actual.release_scope,
-                    operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
-                );
-                assert_eq!(actual.search.receiver.as_deref(), Some("pattern"));
-                assert!(
-                    actual
-                        .search
-                        .arguments
-                        .first()
-                        .is_some_and(|arg| arg.contains("cache"))
-                );
-                assert!(actual.constructor.ordinal < actual.search.ordinal);
-                assert!(actual.bytes > 0);
-                callback_bytes.insert(actual.bytes);
-            }
-            assert_eq!(callback_bytes.len(), 1);
-            assert_eq!(callback_bytes.first().copied(), Some(components.bundle[2]));
-        }
+        let no_callback_row = report
+            .generated_storage
+            .iter()
+            .find(|row| {
+                row.components
+                    .as_ref()
+                    .is_some_and(|components| components.hostname_callbacks.is_empty())
+            })
+            .expect("a generated owner has no hostname-format callback");
+        let mut unexpected_callback_bytes = no_callback_row
+            .components
+            .as_ref()
+            .expect("non-callback component source is available")
+            .clone();
+        unexpected_callback_bytes.bundle[2] = 1;
+        unexpected_callback_bytes.bundle[3] = unexpected_callback_bytes.bundle[3]
+            .checked_add(1)
+            .expect("fixture component has room for one byte");
+        let no_callback_paths = no_callback_row
+            .stack
+            .as_ref()
+            .expect("non-callback owner stack is available")
+            .cache_cleanup_paths()
+            .expect("non-callback cleanup paths are source-derived");
+        assert_eq!(
+            join_storage_cleanup_paths(
+                &no_callback_row.schedule,
+                &no_callback_row.lifecycle,
+                &unexpected_callback_bytes,
+                hostname_lifecycle,
+                &no_callback_paths,
+            ),
+            Err(Refusal::StorageLifecycle),
+            "the storage join refuses format storage without a callback"
+        );
+
+        assert_generated_storage_phases(report, view, &expected_bundles, &heaps_by_identity);
     }
 
     fn assert_generated_stack_sources(report: &DerivationResults, bodies: &Bodies<'_>) {
