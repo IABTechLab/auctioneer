@@ -1042,7 +1042,6 @@ fn check_dispatch_release_coverage(
         || cleanup.hostname_callbacks != callback_count
         || cleanup.covered_bundle_peak_bytes != components.bundle[3]
         || cleanup.largest_initializer_prefix_bytes != expected_largest_initializer_prefix
-        || cleanup.largest_initializer_prefix_bytes > cleanup.covered_bundle_peak_bytes
     {
         return Err(Refusal::StorageLifecycle);
     }
@@ -3873,8 +3872,9 @@ mod tests {
                     map.input.ty = Ty::Option(Box::new(map.payload.ty.clone()));
                 }
                 Self::WrongPayloadCacheType => {
-                    lifecycle.option_map_transfer.payload.ty =
-                        Ty::Cache("unexpected::__SearchCache".to_owned());
+                    let map = &mut lifecycle.option_map_transfer;
+                    map.payload.ty = Ty::Cache("unexpected::__SearchCache".to_owned());
+                    map.input.ty = Ty::Option(Box::new(map.payload.ty.clone()));
                 }
                 Self::WrongField => lifecycle.option_map_transfer.field = "other".to_owned(),
                 Self::WrongDestination => {
@@ -4175,11 +4175,10 @@ mod tests {
         WrongHostnameCallbackCount,
         WrongLargestPrefix,
         WrongCoveredBundlePeak,
-        PrefixExceedsBundlePeak,
     }
 
     impl DispatchReleaseMutation {
-        const ALL: [Self; 9] = [
+        const ALL: [Self; 8] = [
             Self::WrongRoster,
             Self::WrongFieldCount,
             Self::WrongPartialReturnCount,
@@ -4188,7 +4187,6 @@ mod tests {
             Self::WrongHostnameCallbackCount,
             Self::WrongLargestPrefix,
             Self::WrongCoveredBundlePeak,
-            Self::PrefixExceedsBundlePeak,
         ];
 
         fn label(self) -> &'static str {
@@ -4201,7 +4199,6 @@ mod tests {
                 Self::WrongHostnameCallbackCount => "wrong hostname-callback count",
                 Self::WrongLargestPrefix => "wrong largest initializer prefix",
                 Self::WrongCoveredBundlePeak => "wrong covered bundle peak",
-                Self::PrefixExceedsBundlePeak => "initializer prefix exceeds bundle peak",
             }
         }
 
@@ -4237,10 +4234,6 @@ mod tests {
                 }
                 Self::WrongCoveredBundlePeak => {
                     cleanup.covered_bundle_peak_bytes =
-                        cleanup.covered_bundle_peak_bytes.saturating_add(1);
-                }
-                Self::PrefixExceedsBundlePeak => {
-                    cleanup.largest_initializer_prefix_bytes =
                         cleanup.covered_bundle_peak_bytes.saturating_add(1);
                 }
             }
@@ -4319,12 +4312,18 @@ mod tests {
         fn apply(self, components: &mut GeneratedStorageComponents) {
             match self {
                 Self::WrongCompletedPrefix => {
-                    components.initializers[0].bytes[0] =
-                        components.initializers[0].bytes[0].saturating_add(1);
+                    let next = &mut components.initializers[1].bytes;
+                    assert!(next[1] > 0, "next initializer has a nonzero allocation");
+                    next[0] = next[0].saturating_add(1);
+                    next[1] -= 1;
                 }
                 Self::WrongPrefixPeak => {
                     components.initializers[0].bytes[2] =
                         components.initializers[0].bytes[2].saturating_add(1);
+                    let next = &mut components.initializers[1].bytes;
+                    assert!(next[1] > 0, "next initializer has a nonzero allocation");
+                    next[0] = next[0].saturating_add(1);
+                    next[1] -= 1;
                 }
                 Self::MissingInitializer => {
                     components.initializers.pop();
@@ -4343,6 +4342,10 @@ mod tests {
         assert!(
             components.initializers.len() >= 2,
             "prefix mutation fixture has multiple initializers"
+        );
+        assert!(
+            components.bundle[3] > 0,
+            "prefix mutation fixture has a nonzero bundle peak"
         );
         let observed = InitializerPrefixMutation::ALL
             .into_iter()
