@@ -140,7 +140,7 @@ fn require_dispatch_association(
     roots: [usize; 2],
 ) -> Result<(), Refusal> {
     let dispatch = dispatch.map_err(|_error| Refusal::StorageLifecycle)?;
-    if dispatch.association() != (owner, marker, roots) {
+    if dispatch != (owner, marker, roots) {
         return Err(Refusal::StorageLifecycle);
     }
     Ok(())
@@ -683,7 +683,7 @@ fn derive_single_dispatch_storage(
                 row.dispatch.as_ref().map(|dispatch| dispatch.association()),
                 &row.owner,
                 &row.marker,
-                row.schedule.roots(),
+                row.schedule.roots().into(),
             )?;
             let peak = row
                 .components
@@ -1376,7 +1376,7 @@ mod tests {
         Site, ValidationSourceFacts, check_configuration_binding, check_current_output,
         check_current_report, check_dependency_context, check_program_context, describe_validation,
         independent_program_search_upper, inspect_current_report, maximum_owner_peak,
-        qualification_refusal,
+        qualification_refusal, require_dispatch_association,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
