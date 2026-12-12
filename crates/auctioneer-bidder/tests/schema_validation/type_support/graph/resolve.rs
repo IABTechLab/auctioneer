@@ -690,11 +690,9 @@ fn declaration_symbol<'a>(source_item: &'a syn::Item, name: &str) -> Option<Symb
 
 fn non_expanding_attribute(attribute: &syn::Attribute) -> bool {
     attribute.path().is_ident("doc")
-        || [
-            "cfg", "allow", "expect", "inline", "must_use", "repr", "test",
-        ]
-        .iter()
-        .any(|name| attribute.path().is_ident(name))
+        || ["cfg", "allow", "expect", "inline", "must_use", "repr"]
+            .iter()
+            .any(|name| attribute.path().is_ident(name))
 }
 
 fn item_name(source_item: &syn::Item) -> String {

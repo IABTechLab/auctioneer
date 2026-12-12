@@ -887,6 +887,13 @@ mod tests {
         for (item, expected_name) in [
             (
                 syn::parse_quote!(
+                    #[test]
+                    fn helper() {}
+                ),
+                "helper",
+            ),
+            (
+                syn::parse_quote!(
                     #[fake_expand]
                     fn helper() {}
                 ),

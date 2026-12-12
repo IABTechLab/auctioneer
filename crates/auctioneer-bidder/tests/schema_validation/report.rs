@@ -6,7 +6,7 @@
 //! by listing them. Common derivations and matched target facts remain missing.
 //! No historical reader, component assembler, source loader or build is added.
 
-use super::operations::model::{Binding, Site};
+use super::operations::model::{Binding, Origin, Site, Ty};
 use super::{handoff, operations, public_names, stack, storage, type_support, work};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
@@ -275,6 +275,40 @@ fn own_drop_duties<'a>(
             site: site.clone(),
         })
         .collect()
+}
+
+fn check_option_map_transfer(
+    wrapper: &str,
+    lifecycle: &GeneratedFieldLifecycleData,
+) -> Result<(), Refusal> {
+    let map = &lifecycle.option_map_transfer;
+    if map.protocol != operations::Primitive::ValueAccess
+        || map.callee != "Option::map"
+        || map.field != "__inner"
+        || map.destination != map.payload
+        || map.payload.borrowed
+        || map.input.ty != Ty::Option(Box::new(map.payload.ty.clone()))
+        || map.payload.origin
+            != (Origin::Projection {
+                base: Box::new(map.input.origin.clone()),
+                member: "Some".to_owned(),
+            })
+        || map.output.ty != Ty::Option(Box::new(Ty::Cache(wrapper.to_owned())))
+        || lifecycle.transfers.iter().enumerate().any(|(index, site)| {
+            lifecycle
+                .transfers
+                .iter()
+                .take(index)
+                .any(|prior| prior == site)
+        })
+        || lifecycle
+            .transfers
+            .iter()
+            .any(|site| site == &map.site || site == &lifecycle.validation_borrow)
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(())
 }
 
 // Retained partial source results, not common-source proof authority.
@@ -693,96 +727,105 @@ fn derive_storage_cleanup_composition(
     hostname_lifecycle: &operations::HostnameCacheLifecycle,
     stack_data: &Result<stack::GeneratedStackData, stack::GeneratedStackRefusal>,
 ) -> Result<StorageCleanupComposition, Refusal> {
-    let stack_data = stack_data
+    let resolved_stack_data = stack_data
         .as_ref()
         .map_err(|_error| Refusal::StorageLifecycle)?;
-    let paths = stack_data
+    let paths = resolved_stack_data
         .cache_cleanup_paths()
         .map_err(|_error| Refusal::StorageLifecycle)?;
     join_storage_cleanup_paths(schedule, lifecycle, components, hostname_lifecycle, &paths)
 }
 
-fn join_storage_cleanup_paths(
-    schedule: &storage::OwnerSchedule,
+fn validate_unique_unwind_regions(
     lifecycle: &GeneratedFieldLifecycleData,
-    components: &GeneratedStorageComponents,
-    hostname_lifecycle: &operations::HostnameCacheLifecycle,
-    paths: &[stack::CacheCleanupPath],
-) -> Result<StorageCleanupComposition, Refusal> {
-    use stack::CacheCleanupKind::{ReturnedNone, Unwind};
-
-    let initializers = schedule.initializers().collect::<Vec<_>>();
-    let field_count = initializers.len();
-    if lifecycle.initializers.len() != field_count || components.initializers.len() != field_count {
-        return Err(Refusal::StorageLifecycle);
-    }
-    let partial_paths = paths
-        .iter()
-        .filter(|path| path.kind == ReturnedNone)
-        .collect::<Vec<_>>();
-    let unwind_paths = paths
-        .iter()
-        .filter(|path| path.kind == Unwind)
-        .collect::<Vec<_>>();
-    if partial_paths.len() != field_count || unwind_paths.len() != field_count + 1 {
-        return Err(Refusal::StorageLifecycle);
-    }
-
-    let mut expected_unwind_regions = Vec::with_capacity(field_count + 1);
-    expected_unwind_regions.push(lifecycle.initial_readiness.unwind_region.clone());
-    expected_unwind_regions.extend(
+    unwind_paths: &[&stack::CacheCleanupPath],
+) -> Result<(), Refusal> {
+    let expected_count = lifecycle
+        .initializers
+        .len()
+        .checked_add(1)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let mut expected_regions = Vec::with_capacity(expected_count);
+    expected_regions.push(lifecycle.initial_readiness.unwind_region.clone());
+    expected_regions.extend(
         lifecycle
             .initializers
             .iter()
             .map(|cleanup| cleanup.unwind_region.clone()),
     );
-    if expected_unwind_regions
+    if expected_regions.iter().enumerate().any(|(index, region)| {
+        expected_regions
+            .iter()
+            .take(index)
+            .any(|prior| prior == region)
+    }) || unwind_paths.iter().enumerate().any(|(index, path)| {
+        !expected_regions.contains(&path.trigger)
+            || unwind_paths
+                .iter()
+                .take(index)
+                .any(|prior| prior.trigger == path.trigger)
+    }) {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(())
+}
+
+type ScheduledInitializer<'a> = (&'a str, &'a str, &'a Site, &'a [String]);
+
+fn validate_initializer_cleanup(
+    index: usize,
+    initializers: &[ScheduledInitializer<'_>],
+    lifecycle: &GeneratedFieldLifecycleData,
+    components: &GeneratedStorageComponents,
+    partial_paths: &[&stack::CacheCleanupPath],
+    unwind_paths: &[&stack::CacheCleanupPath],
+) -> Result<(), Refusal> {
+    let ((field, program, initializer, _), cleanup) = initializers
+        .get(index)
+        .zip(lifecycle.initializers.get(index))
+        .ok_or(Refusal::StorageLifecycle)?;
+    let partial = partial_paths
+        .get(index)
+        .copied()
+        .ok_or(Refusal::StorageLifecycle)?;
+    let component = components
+        .initializers
+        .get(index)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let initialized_fields = initializers
         .iter()
-        .enumerate()
-        .any(|(index, region)| expected_unwind_regions[..index].contains(region))
-        || unwind_paths.iter().enumerate().any(|(index, path)| {
-            !expected_unwind_regions.contains(&path.trigger)
-                || unwind_paths[..index]
-                    .iter()
-                    .any(|previous| previous.trigger == path.trigger)
-        })
+        .take(index)
+        .map(|(initialized_field, _, _, _)| (*initialized_field).to_owned())
+        .collect::<Vec<_>>();
+    if partial.initializer.as_ref() != Some(*initializer)
+        || partial.trigger != cleanup.none_at
+        || partial.initialized_fields != initialized_fields
+        || partial.drops != cleanup_duties(&cleanup.none_drops)
+        || component.field.as_str() != *field
+        || component.program.as_str() != *program
+        || &component.initializer != *initializer
+        || component.none_at != cleanup.none_at
+        || component.unwind_region != cleanup.unwind_region
     {
         return Err(Refusal::StorageLifecycle);
     }
-
-    for (index, ((field, program, initializer, _), cleanup)) in
-        initializers.iter().zip(&lifecycle.initializers).enumerate()
+    let unwind = unwind_paths
+        .iter()
+        .find(|path| path.trigger == cleanup.unwind_region)
+        .ok_or(Refusal::StorageLifecycle)?;
+    if unwind.initializer.is_some()
+        || unwind.initialized_fields != initialized_fields
+        || unwind.drops != cleanup_duties(&cleanup.unwind_drops)
     {
-        let partial = partial_paths[index];
-        let component = &components.initializers[index];
-        let initialized_fields = initializers[..index]
-            .iter()
-            .map(|(field, _, _, _)| (*field).to_owned())
-            .collect::<Vec<_>>();
-        if partial.initializer.as_ref() != Some(*initializer)
-            || partial.trigger != cleanup.none_at
-            || partial.initialized_fields != initialized_fields
-            || partial.drops != cleanup_duties(&cleanup.none_drops)
-            || component.field.as_str() != *field
-            || component.program.as_str() != *program
-            || &component.initializer != *initializer
-            || component.none_at != cleanup.none_at
-            || component.unwind_region != cleanup.unwind_region
-        {
-            return Err(Refusal::StorageLifecycle);
-        }
-        let unwind = unwind_paths
-            .iter()
-            .find(|path| path.trigger == cleanup.unwind_region)
-            .ok_or(Refusal::StorageLifecycle)?;
-        if unwind.initializer.is_some()
-            || unwind.initialized_fields != initialized_fields
-            || unwind.drops != cleanup_duties(&cleanup.unwind_drops)
-        {
-            return Err(Refusal::StorageLifecycle);
-        }
+        return Err(Refusal::StorageLifecycle);
     }
+    Ok(())
+}
 
+fn validate_readiness_cleanup(
+    lifecycle: &GeneratedFieldLifecycleData,
+    unwind_paths: &[&stack::CacheCleanupPath],
+) -> Result<(), Refusal> {
     let readiness = &lifecycle.initial_readiness;
     let readiness_path = unwind_paths
         .iter()
@@ -794,36 +837,29 @@ fn join_storage_cleanup_paths(
     {
         return Err(Refusal::StorageLifecycle);
     }
+    Ok(())
+}
 
-    let expected_wrapper = initializers
-        .iter()
-        .map(|(field, program, site, _)| DropDutyData {
-            field: (*field).to_owned(),
-            program: (*program).to_owned(),
-            site: (*site).clone(),
-        })
-        .collect::<Vec<_>>();
-    if lifecycle.wrapper_drop != expected_wrapper {
-        return Err(Refusal::StorageLifecycle);
-    }
-
-    let hostname_callbacks = schedule
+fn validate_hostname_callback_cleanup(
+    schedule: &storage::OwnerSchedule,
+    components: &GeneratedStorageComponents,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
+) -> Result<usize, Refusal> {
+    let callbacks = schedule
         .callbacks()
         .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
         .collect::<Vec<_>>();
-    if components.hostname_callbacks.len() != hostname_callbacks.len() {
+    if components.hostname_callbacks.len() != callbacks.len() {
         return Err(Refusal::StorageLifecycle);
     }
-    if hostname_callbacks.is_empty() {
+    if callbacks.is_empty() {
         if components.bundle[2] != 0 {
             return Err(Refusal::StorageLifecycle);
         }
     } else {
         let mut callback_bytes = BTreeSet::new();
-        for (actual, (site, _helper, wrapper)) in components
-            .hostname_callbacks
-            .iter()
-            .zip(&hostname_callbacks)
+        for (actual, (site, _helper, wrapper)) in
+            components.hostname_callbacks.iter().zip(&callbacks)
         {
             if &actual.site != *site
                 || actual.wrapper != *wrapper
@@ -842,6 +878,63 @@ fn join_storage_cleanup_paths(
             return Err(Refusal::StorageLifecycle);
         }
     }
+    Ok(callbacks.len())
+}
+
+fn join_storage_cleanup_paths(
+    schedule: &storage::OwnerSchedule,
+    lifecycle: &GeneratedFieldLifecycleData,
+    components: &GeneratedStorageComponents,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    paths: &[stack::CacheCleanupPath],
+) -> Result<StorageCleanupComposition, Refusal> {
+    use stack::CacheCleanupKind::{ReturnedNone, Unwind};
+
+    check_option_map_transfer(schedule.wrapper(), lifecycle)?;
+    let initializers = schedule.initializers().collect::<Vec<_>>();
+    let field_count = initializers.len();
+    if lifecycle.initializers.len() != field_count || components.initializers.len() != field_count {
+        return Err(Refusal::StorageLifecycle);
+    }
+    let partial_paths = paths
+        .iter()
+        .filter(|path| path.kind == ReturnedNone)
+        .collect::<Vec<_>>();
+    let unwind_paths = paths
+        .iter()
+        .filter(|path| path.kind == Unwind)
+        .collect::<Vec<_>>();
+    if partial_paths.len() != field_count || field_count.checked_add(1) != Some(unwind_paths.len())
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    validate_unique_unwind_regions(lifecycle, &unwind_paths)?;
+    for (index, _) in initializers.iter().enumerate() {
+        validate_initializer_cleanup(
+            index,
+            &initializers,
+            lifecycle,
+            components,
+            &partial_paths,
+            &unwind_paths,
+        )?;
+    }
+    validate_readiness_cleanup(lifecycle, &unwind_paths)?;
+
+    let expected_wrapper = initializers
+        .iter()
+        .map(|(field, program, site, _)| DropDutyData {
+            field: (*field).to_owned(),
+            program: (*program).to_owned(),
+            site: (*site).clone(),
+        })
+        .collect::<Vec<_>>();
+    if lifecycle.wrapper_drop != expected_wrapper {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let hostname_callbacks =
+        validate_hostname_callback_cleanup(schedule, components, hostname_lifecycle)?;
 
     let component_sum = components.bundle[0]
         .checked_add(components.bundle[1])
@@ -855,7 +948,7 @@ fn join_storage_cleanup_paths(
         partial_return_paths: partial_paths.len(),
         unwind_paths: unwind_paths.len(),
         wrapper_drop_fields: lifecycle.wrapper_drop.len(),
-        hostname_callbacks: hostname_callbacks.len(),
+        hostname_callbacks,
     })
 }
 
@@ -3606,84 +3699,105 @@ mod tests {
     }
 
     fn assert_option_map_transfer(row: &super::GeneratedStorageSchedule) {
-        let map = &row.lifecycle.option_map_transfer;
-        assert_eq!(map.protocol, operations::Primitive::ValueAccess);
-        assert_eq!(map.callee, "Option::map");
-        assert_eq!(map.field, "__inner");
-        assert_eq!(map.destination, map.payload);
-        assert!(!map.payload.borrowed);
-        assert_eq!(map.input.ty, Ty::Option(Box::new(map.payload.ty.clone())));
         assert_eq!(
-            map.payload.origin,
-            Origin::Projection {
-                base: Box::new(map.input.origin.clone()),
-                member: "Some".to_owned(),
+            super::check_option_map_transfer(row.schedule.wrapper(), &row.lifecycle),
+            Ok(())
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum OptionMapTransferMutation {
+        WrongPrimitive,
+        WrongCallee,
+        WrongField,
+        WrongDestination,
+        BorrowedPayload,
+        WrongInputType,
+        WrongPayloadOrigin,
+        WrongOutputType,
+        DuplicateAggregateTransfer,
+        TransferAliasesMapSite,
+        TransferAliasesValidationBorrow,
+    }
+
+    impl OptionMapTransferMutation {
+        const ALL: [Self; 11] = [
+            Self::WrongPrimitive,
+            Self::WrongCallee,
+            Self::WrongField,
+            Self::WrongDestination,
+            Self::BorrowedPayload,
+            Self::WrongInputType,
+            Self::WrongPayloadOrigin,
+            Self::WrongOutputType,
+            Self::DuplicateAggregateTransfer,
+            Self::TransferAliasesMapSite,
+            Self::TransferAliasesValidationBorrow,
+        ];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::WrongPrimitive => "wrong primitive",
+                Self::WrongCallee => "wrong callee",
+                Self::WrongField => "wrong field",
+                Self::WrongDestination => "wrong destination",
+                Self::BorrowedPayload => "borrowed payload",
+                Self::WrongInputType => "wrong input type",
+                Self::WrongPayloadOrigin => "wrong payload origin",
+                Self::WrongOutputType => "wrong output type",
+                Self::DuplicateAggregateTransfer => "duplicate aggregate transfer",
+                Self::TransferAliasesMapSite => "transfer aliases map site",
+                Self::TransferAliasesValidationBorrow => "transfer aliases validation borrow",
             }
-        );
-        assert_eq!(
-            map.output.ty,
-            Ty::Option(Box::new(Ty::Cache(row.schedule.wrapper().to_owned())))
-        );
-        assert!(
-            row.lifecycle
-                .transfers
-                .iter()
-                .enumerate()
-                .all(|(index, site)| row.lifecycle.transfers[..index]
-                    .iter()
-                    .all(|prior| prior != site))
-        );
-        assert!(row.lifecycle.transfers.iter().all(|site| site != &map.site));
-        assert!(
-            row.lifecycle
-                .transfers
-                .iter()
-                .all(|site| site != &row.lifecycle.validation_borrow)
-        );
+        }
+
+        fn apply(self, lifecycle: &mut super::GeneratedFieldLifecycleData) {
+            match self {
+                Self::WrongPrimitive => {
+                    lifecycle.option_map_transfer.protocol = operations::Primitive::StringAccess;
+                }
+                Self::WrongCallee => lifecycle.option_map_transfer.callee = "unexpected".to_owned(),
+                Self::WrongField => lifecycle.option_map_transfer.field = "other".to_owned(),
+                Self::WrongDestination => {
+                    lifecycle.option_map_transfer.destination =
+                        lifecycle.option_map_transfer.input.clone();
+                }
+                Self::BorrowedPayload => lifecycle.option_map_transfer.payload.borrowed = true,
+                Self::WrongInputType => lifecycle.option_map_transfer.input.ty = Ty::Value,
+                Self::WrongPayloadOrigin => {
+                    lifecycle.option_map_transfer.payload.origin =
+                        Origin::Static("unexpected".to_owned());
+                }
+                Self::WrongOutputType => {
+                    lifecycle.option_map_transfer.output.ty =
+                        Ty::Option(Box::new(Ty::Cache("unexpected".to_owned())));
+                }
+                Self::DuplicateAggregateTransfer => {
+                    let cloned_first = lifecycle.transfers.first().cloned();
+                    if let (Some(cloned_first), Some(second_slot)) =
+                        (cloned_first, lifecycle.transfers.get_mut(1))
+                    {
+                        *second_slot = cloned_first;
+                    }
+                }
+                Self::TransferAliasesMapSite => {
+                    if let Some(first) = lifecycle.transfers.first_mut() {
+                        *first = lifecycle.option_map_transfer.site.clone();
+                    }
+                }
+                Self::TransferAliasesValidationBorrow => {
+                    if let Some(first) = lifecycle.transfers.first_mut() {
+                        *first = lifecycle.validation_borrow.clone();
+                    }
+                }
+            }
+        }
     }
 
     fn assert_option_map_transfer_refusals(
         row: &super::GeneratedStorageSchedule,
         hostname_lifecycle: &operations::HostnameCacheLifecycle,
     ) {
-        let mutations: [(&str, fn(&mut super::GeneratedFieldLifecycleData)); 11] = [
-            ("wrong primitive", |lifecycle| {
-                lifecycle.option_map_transfer.protocol = operations::Primitive::StringAccess;
-            }),
-            ("wrong callee", |lifecycle| {
-                lifecycle.option_map_transfer.callee = "unexpected".to_owned();
-            }),
-            ("wrong field", |lifecycle| {
-                lifecycle.option_map_transfer.field = "other".to_owned();
-            }),
-            ("wrong destination", |lifecycle| {
-                lifecycle.option_map_transfer.destination =
-                    lifecycle.option_map_transfer.input.clone();
-            }),
-            ("borrowed payload", |lifecycle| {
-                lifecycle.option_map_transfer.payload.borrowed = true;
-            }),
-            ("wrong input type", |lifecycle| {
-                lifecycle.option_map_transfer.input.ty = Ty::Value;
-            }),
-            ("wrong payload origin", |lifecycle| {
-                lifecycle.option_map_transfer.payload.origin =
-                    Origin::Static("unexpected".to_owned());
-            }),
-            ("wrong output type", |lifecycle| {
-                lifecycle.option_map_transfer.output.ty =
-                    Ty::Option(Box::new(Ty::Cache("unexpected".to_owned())));
-            }),
-            ("duplicate aggregate transfer", |lifecycle| {
-                lifecycle.transfers[1] = lifecycle.transfers[0].clone();
-            }),
-            ("transfer aliases map site", |lifecycle| {
-                lifecycle.transfers[0] = lifecycle.option_map_transfer.site.clone();
-            }),
-            ("transfer aliases validation borrow", |lifecycle| {
-                lifecycle.transfers[0] = lifecycle.validation_borrow.clone();
-            }),
-        ];
         let components = row
             .components
             .as_ref()
@@ -3694,11 +3808,11 @@ mod tests {
             .expect("generated storage stack is available")
             .cache_cleanup_paths()
             .expect("generated cleanup paths are source-derived");
-        let observed = mutations
+        let observed = OptionMapTransferMutation::ALL
             .into_iter()
-            .map(|(label, mutate)| {
+            .map(|mutation| {
                 let mut lifecycle = row.lifecycle.clone();
-                mutate(&mut lifecycle);
+                mutation.apply(&mut lifecycle);
                 let result = super::join_storage_cleanup_paths(
                     &row.schedule,
                     &lifecycle,
@@ -3706,7 +3820,7 @@ mod tests {
                     hostname_lifecycle,
                     &paths,
                 );
-                (label, result)
+                (mutation.label(), result)
             })
             .collect::<Vec<_>>();
         assert!(
@@ -3894,18 +4008,7 @@ mod tests {
         }
     }
 
-    fn assert_generated_storage_components(
-        report: &DerivationResults,
-        view: ValidationView<'_>,
-        hostname_lifecycle: &operations::HostnameCacheLifecycle,
-    ) {
-        use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
-
-        assert_staged_schema_phase(report);
-        let heap_rows = inspect_program_heaps(view).0;
-        let expected_bundles =
-            expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
-        assert_single_dispatch_storage(report, view, &expected_bundles);
+    fn assert_generated_storage_counts(report: &DerivationResults) {
         for row in &report.generated_storage {
             let field_count = row.schedule.initializers().count();
             assert_eq!(
@@ -3913,7 +4016,7 @@ mod tests {
                 StorageCleanupComposition {
                     fields: field_count,
                     partial_return_paths: field_count,
-                    unwind_paths: field_count + 1,
+                    unwind_paths: field_count.saturating_add(1),
                     wrapper_drop_fields: field_count,
                     hostname_callbacks: row
                         .schedule
@@ -3933,22 +4036,18 @@ mod tests {
                 assert_eq!(row.cleanup.wrapper_drop_fields, 0);
             }
         }
-        let multi_cache = report
-            .generated_storage
-            .iter()
-            .find(|row| row.schedule.initializers().count() == 3)
-            .expect("a three-field generated owner exercises sibling cleanup");
-        assert_eq!(multi_cache.cleanup.fields, 3);
-        assert_eq!(multi_cache.cleanup.partial_return_paths, 3);
-        assert_eq!(multi_cache.cleanup.unwind_paths, 4);
-        assert_option_map_transfer_refusals(multi_cache, hostname_lifecycle);
-        let multi_cache_paths = multi_cache
-            .stack
+    }
+
+    fn assert_multi_cache_path_refusals(
+        multi_cache: &super::GeneratedStorageSchedule,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
+        multi_cache_paths: &[stack::CacheCleanupPath],
+    ) {
+        let components = multi_cache
+            .components
             .as_ref()
-            .expect("multi-cache stack source is available")
-            .cache_cleanup_paths()
-            .expect("multi-cache cleanup paths are source-derived");
-        let mut missing_drop = multi_cache_paths.clone();
+            .expect("multi-cache component source is available");
+        let mut missing_drop = multi_cache_paths.to_vec();
         let partial = missing_drop
             .iter_mut()
             .find(|path| {
@@ -3960,17 +4059,14 @@ mod tests {
             join_storage_cleanup_paths(
                 &multi_cache.schedule,
                 &multi_cache.lifecycle,
-                multi_cache
-                    .components
-                    .as_ref()
-                    .expect("multi-cache component source is available"),
+                components,
                 hostname_lifecycle,
                 &missing_drop,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses a dropped completed-sibling release"
         );
-        let mut missing_unwind_drop = multi_cache_paths.clone();
+        let mut missing_unwind_drop = multi_cache_paths.to_vec();
         let unwind = missing_unwind_drop
             .iter_mut()
             .find(|path| path.kind == stack::CacheCleanupKind::Unwind && !path.drops.is_empty())
@@ -3980,60 +4076,61 @@ mod tests {
             join_storage_cleanup_paths(
                 &multi_cache.schedule,
                 &multi_cache.lifecycle,
-                multi_cache
-                    .components
-                    .as_ref()
-                    .expect("multi-cache component source is available"),
+                components,
                 hostname_lifecycle,
                 &missing_unwind_drop,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses an omitted unwind release"
         );
-        let mut duplicate_unwind = multi_cache_paths.clone();
-        let unwind_triggers = duplicate_unwind
-            .iter()
-            .enumerate()
-            .filter(|(_, path)| path.kind == stack::CacheCleanupKind::Unwind)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        let duplicate_trigger = duplicate_unwind[unwind_triggers[0]].trigger.clone();
-        duplicate_unwind[unwind_triggers[1]].trigger = duplicate_trigger;
+        let mut duplicate_unwind = multi_cache_paths.to_vec();
+        let mut unwind_paths = duplicate_unwind
+            .iter_mut()
+            .filter(|path| path.kind == stack::CacheCleanupKind::Unwind);
+        let first_trigger = unwind_paths
+            .next()
+            .map(|path| path.trigger.clone())
+            .expect("multi-cache source has unwind paths");
+        let second_unwind = unwind_paths
+            .next()
+            .expect("multi-cache source has multiple unwind paths");
+        second_unwind.trigger = first_trigger;
         assert_eq!(
             join_storage_cleanup_paths(
                 &multi_cache.schedule,
                 &multi_cache.lifecycle,
-                multi_cache
-                    .components
-                    .as_ref()
-                    .expect("multi-cache component source is available"),
+                components,
                 hostname_lifecycle,
                 &duplicate_unwind,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses duplicate unwind identities"
         );
+    }
+
+    fn assert_multi_cache_owner_refusals(
+        multi_cache: &super::GeneratedStorageSchedule,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
+        multi_cache_paths: &[stack::CacheCleanupPath],
+    ) {
+        let components = multi_cache
+            .components
+            .as_ref()
+            .expect("multi-cache component source is available");
         let mut missing_wrapper_drop = multi_cache.lifecycle.clone();
         missing_wrapper_drop.wrapper_drop.pop();
         assert_eq!(
             join_storage_cleanup_paths(
                 &multi_cache.schedule,
                 &missing_wrapper_drop,
-                multi_cache
-                    .components
-                    .as_ref()
-                    .expect("multi-cache component source is available"),
+                components,
                 hostname_lifecycle,
-                &multi_cache_paths,
+                multi_cache_paths,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses an omitted wrapper release"
         );
-        let mut mismatched_bundle = multi_cache
-            .components
-            .as_ref()
-            .expect("multi-cache component source is available")
-            .clone();
+        let mut mismatched_bundle = components.clone();
         mismatched_bundle.bundle[0] = mismatched_bundle.bundle[0]
             .checked_add(1)
             .expect("fixture component has room for one byte");
@@ -4043,20 +4140,17 @@ mod tests {
                 &multi_cache.lifecycle,
                 &mismatched_bundle,
                 hostname_lifecycle,
-                &multi_cache_paths,
+                multi_cache_paths,
             ),
             Err(Refusal::StorageLifecycle),
             "the report join refuses a bundle total that omits component bytes"
         );
-        let heaps_by_identity = heap_rows
-            .iter()
-            .map(|row| {
-                (
-                    row.identity(),
-                    row.heap().expect("program heap exists").peak,
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
+    }
+
+    fn assert_hostname_callback_refusals(
+        report: &DerivationResults,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    ) {
         let callback_row = report
             .generated_storage
             .iter()
@@ -4090,7 +4184,9 @@ mod tests {
             "the storage join refuses an omitted callback owner"
         );
         let mut wrong_callback_source = callback_components.clone();
-        wrong_callback_source.hostname_callbacks[0].search.callee = "unexpected".to_owned();
+        if let Some(callback) = wrong_callback_source.hostname_callbacks.first_mut() {
+            callback.search.callee = "unexpected".to_owned();
+        }
         assert_eq!(
             join_storage_cleanup_paths(
                 &callback_row.schedule,
@@ -4103,7 +4199,9 @@ mod tests {
             "the storage join refuses a callback not bound to the parsed source"
         );
         let mut wrong_callback_bytes = callback_components.clone();
-        wrong_callback_bytes.hostname_callbacks[0].bytes += 1;
+        if let Some(callback) = wrong_callback_bytes.hostname_callbacks.first_mut() {
+            callback.bytes = callback.bytes.saturating_add(1);
+        }
         assert_eq!(
             join_storage_cleanup_paths(
                 &callback_row.schedule,
@@ -4151,7 +4249,48 @@ mod tests {
             Err(Refusal::StorageLifecycle),
             "the storage join refuses format storage without a callback"
         );
+    }
 
+    fn assert_generated_storage_components(
+        report: &DerivationResults,
+        view: ValidationView<'_>,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    ) {
+        use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
+
+        assert_staged_schema_phase(report);
+        let heap_rows = inspect_program_heaps(view).0;
+        let expected_bundles =
+            expected_cache_bundles(view, &heap_rows).expect("independent component bundle oracle");
+        assert_single_dispatch_storage(report, view, &expected_bundles);
+        assert_generated_storage_counts(report);
+        let multi_cache = report
+            .generated_storage
+            .iter()
+            .find(|row| row.schedule.initializers().count() == 3)
+            .expect("a three-field generated owner exercises sibling cleanup");
+        assert_eq!(multi_cache.cleanup.fields, 3);
+        assert_eq!(multi_cache.cleanup.partial_return_paths, 3);
+        assert_eq!(multi_cache.cleanup.unwind_paths, 4);
+        assert_option_map_transfer_refusals(multi_cache, hostname_lifecycle);
+        let multi_cache_paths = multi_cache
+            .stack
+            .as_ref()
+            .expect("multi-cache stack source is available")
+            .cache_cleanup_paths()
+            .expect("multi-cache cleanup paths are source-derived");
+        assert_multi_cache_path_refusals(multi_cache, hostname_lifecycle, &multi_cache_paths);
+        assert_multi_cache_owner_refusals(multi_cache, hostname_lifecycle, &multi_cache_paths);
+        let heaps_by_identity = heap_rows
+            .iter()
+            .map(|row| {
+                (
+                    row.identity(),
+                    row.heap().expect("program heap exists").peak,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert_hostname_callback_refusals(report, hostname_lifecycle);
         assert_generated_storage_phases(report, view, &expected_bundles, &heaps_by_identity);
     }
 

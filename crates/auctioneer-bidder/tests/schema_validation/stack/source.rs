@@ -99,18 +99,18 @@ pub(in crate::schema_validation) enum CacheCleanupKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CacheCleanupDuty {
-    pub(in crate::schema_validation) field: String,
-    pub(in crate::schema_validation) program: String,
-    pub(in crate::schema_validation) site: Site,
+    pub field: String,
+    pub program: String,
+    pub site: Site,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CacheCleanupPath {
-    pub(in crate::schema_validation) kind: CacheCleanupKind,
-    pub(in crate::schema_validation) initializer: Option<Site>,
-    pub(in crate::schema_validation) trigger: Site,
-    pub(in crate::schema_validation) initialized_fields: Vec<String>,
-    pub(in crate::schema_validation) drops: Vec<CacheCleanupDuty>,
+    pub kind: CacheCleanupKind,
+    pub initializer: Option<Site>,
+    pub trigger: Site,
+    pub initialized_fields: Vec<String>,
+    pub drops: Vec<CacheCleanupDuty>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
