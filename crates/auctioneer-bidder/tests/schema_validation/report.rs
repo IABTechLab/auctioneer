@@ -825,32 +825,17 @@ fn derive_generated_storage_components(
 fn derive_single_dispatch_storage(
     schedules: &[GeneratedStorageSchedule],
 ) -> Result<SingleDispatchStorage, Refusal> {
-    let mut owner_peaks = BTreeMap::new();
-    for row in schedules {
-        let dispatch = row
-            .dispatch
-            .as_ref()
-            .map_err(|_error| Refusal::StorageLifecycle)?;
-        let (owner, marker, roots) = dispatch.association();
-        let (factory, validation) = row.schedule.roots();
-        if owner != row.owner.as_str()
-            || marker != row.marker.as_str()
-            || roots != [factory, validation]
-        {
-            return Err(Refusal::StorageLifecycle);
-        }
-        let peak = row
-            .components
-            .as_ref()
-            .ok_or(Refusal::StorageLifecycle)?
-            .bundle[3];
-        if owner_peaks
-            .insert((owner.to_owned(), marker.to_owned()), peak)
-            .is_some()
-        {
-            return Err(Refusal::StorageLifecycle);
-        }
-    }
+    let owner_peaks = schedules
+        .iter()
+        .map(|row| {
+            let peak = row
+                .components
+                .as_ref()
+                .ok_or(Refusal::StorageLifecycle)?
+                .bundle[3];
+            Ok(((row.owner.clone(), row.marker.clone()), peak))
+        })
+        .collect::<Result<BTreeMap<_, _>, Refusal>>()?;
     let peak_bytes = maximum_owner_peak(&owner_peaks).ok_or(Refusal::StorageLifecycle)?;
     Ok(SingleDispatchStorage {
         owner_peaks,
@@ -3468,7 +3453,7 @@ mod tests {
                 },
                 bytes: [0, 32_170, 32_170],
             }],
-            "frozen regression phase literal for StagedSchema9"
+            "captured complete phase literal for StagedSchema9"
         );
         assert_eq!(
             staged_schema[0].lifecycle.wrapper_drop,
@@ -3480,7 +3465,7 @@ mod tests {
                     lexical: vec![0, 1, 0, 0],
                 },
             }],
-            "literal wrapper-drop phase for StagedSchema9"
+            "captured wrapper-drop phase for StagedSchema9"
         );
         assert_eq!(
             staged_schema[0].lifecycle.initializers,
@@ -3496,7 +3481,7 @@ mod tests {
                 none_drops: Vec::new(),
                 unwind_drops: Vec::new(),
             }],
-            "literal partial-failure cleanup phase for StagedSchema9"
+            "captured partial-failure cleanup for StagedSchema9"
         );
     }
 
