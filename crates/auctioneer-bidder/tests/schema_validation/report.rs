@@ -959,6 +959,7 @@ fn derive_current_derivations(
     })
 }
 
+#[derive(Clone, Copy)]
 struct ValidationSourceFacts<'a> {
     forwarding: Option<&'a operations::source_syntax::OriginalCall>,
     numeric: Option<&'a operations::premises::CurrentPremiseObservation>,
