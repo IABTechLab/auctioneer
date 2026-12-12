@@ -5,6 +5,10 @@ advisory document review approved commit `eb86538b5d785878b35440dca9361434fc00c4
 without findings. Planning review, the user's planning-PR merge decision and
 default-branch integration remain required before implementation.
 
+Review corrections retain that runtime design and clarify live handler
+expectations, example lint compliance and final-head compatibility evidence.
+The revised documents await PR re-review.
+
 Implementation plan: [Omitted Response Currency](../plans/2026-12-11-omitted-response-currency.md).
 
 Issue: [#270](https://github.com/IABTechLab/auctioneer/issues/270).
@@ -108,6 +112,14 @@ Exercise the new omitted-currency output through that owner as well as explicit
 USD. Native controls are not guest execution, physical memory-fit or hosted
 provider qualification. No resource threshold or historical capture is updated.
 
+The [GDPR section-two expected response](../../../crates/auctioneer-core/tests/fixtures/gdpr_applies_section2_expected.json)
+is a live handler contract, consumed by
+[response_gdpr_applies](../../../crates/auctioneer-core/tests/response_gdpr_applies.rs),
+not historical evidence. During implementation, remove only its explicit empty
+`cur` member to reflect the reviewed wire change. Keep its ID, no-bid reason,
+privacy warnings, seat-nonbid rows and every handler assertion unchanged. This
+specific contract migration does not authorize recapturing other expectations.
+
 ## 5. Acceptance Criteria
 
 1. Default-constructed populated and empty raw responses omit `cur` through the
@@ -125,17 +137,24 @@ provider qualification. No resource threshold or historical capture is updated.
 5. Public Rust field types and construction remain compatible. The change adds
    no dependency or storage owner and does not alter engine validation policy,
    request/extension contracts, limits or adapter-specific behavior.
-6. After implementation, record an immutable compatible canonical Git revision
-   and passing standalone consumer evidence for Trusted Server. The consumer
-   uses that exact source without local path overrides or workspace patches;
-   record its lockfile/source identity and executed counts. Its seven controls
+6. The compatible canonical Git revision handed to Trusted Server is the final
+   approved implementation PR head, not the generated default-branch merge
+   commit. After every head change, repin and rerun the standalone consumer;
+   prior-head receipts cannot qualify the new head. Before merging, require
+   the final approval, PR head and successful consumer receipt to identify the
+   same full SHA. The consumer uses that exact source without local path
+   overrides or workspace patches; record its lockfile/source identity and
+   executed counts. Record the later merge SHA separately. Its seven controls
    retain the issue's populated/empty omission cases, explicit USD, typed
    extensions and three host-owned raw-extension construction cases. This is
    an upstream compatibility handoff, not a claim that Trusted Server's full
    migration or cross-adapter acceptance passed.
-7. Update the active response-shape specification to describe serialized
-   omission while retaining its in-memory empty-string rule. Keep historical
-   evidence and external captures unchanged.
+7. Update the active response-shape specification and clarify the shared
+   foundations specification/plan to describe serialized omission while
+   retaining their in-memory empty-string rule. Migrate only the live GDPR
+   section-two expected response identified above, with a failing-before and
+   passing-after handler check. Keep historical evidence and external captures
+   unchanged.
 
 ## 6. Validation Strategy
 
@@ -169,8 +188,15 @@ change project status or add new issue relationships. Coordinate under #51.
 This correction enables
 [Trusted Server #1652](https://github.com/IABTechLab/trusted-server/issues/1652)
 and its later host binding; their completion is not a prerequisite for this
-raw-model change. SDK alignment (#265), host ownership/cutoff APIs (#266) and
-response-extension ambiguity (#149) remain separate scopes.
+raw-model change. SDK alignment (#265), host ownership/cutoff APIs (#266),
+response-extension ambiguity (#149) and the shared auction/currency work in
+[#36](https://github.com/IABTechLab/auctioneer/issues/36) /
+[#54](https://github.com/IABTechLab/auctioneer/issues/54) remain separate scopes.
+Clarify the no-bid convention in the active
+[foundations specification](2026-11-18-shared-auction-foundations-design.md)
+and [plan](../plans/2026-11-18-shared-auction-foundations.md) during implementation:
+currency is empty in memory and omitted on the wire. Do not implement their
+conversion, policy or activation work in #270.
 
 Follow PRfection's separate planning and implementation PRs. The planning PR
 contains this specification and its implementation plan, references #270 and

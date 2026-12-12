@@ -44,11 +44,18 @@ copying its version or dependency pins into this plan.
 | `crates/auctioneer-exchange/tests/run_auction/main.rs` | Assert explicit USD on the existing fake-bidder auction output |
 | `crates/auctioneer-exchange/tests/run_auction/tests/provider_conformance.rs` | Extend existing currency admission/refusal controls with output assertions |
 | `crates/auctioneer-core/tests/response_serialization.rs` | Exact-cap/refusal coverage in the existing isolated allocator target |
+| `crates/auctioneer-core/tests/fixtures/gdpr_applies_section2_expected.json` | Deliberate live handler contract migration: remove only empty `cur`; preserve all privacy expectations |
+| `crates/auctioneer-core/tests/response_gdpr_applies.rs` | Existing seven-case handler owner to execute unchanged before and after that fixture migration |
 | `docs/superpowers/specs/2026-05-21-auctioneer-openrtb-server-design.md` | Correct E.5's wire description while keeping the empty-string in-memory rule |
+| `docs/superpowers/specs/2026-11-18-shared-auction-foundations-design.md` | Clarify no-bid currency as empty in memory and omitted on the wire |
+| `docs/superpowers/plans/2026-11-18-shared-auction-foundations.md` | Apply the same clarification to the future currency builder task |
 | `target/issue-270-consumer/Cargo.toml`, `src/lib.rs`, `Cargo.lock` | Temporary independent canonical-Git compatibility probe; do not commit build artifacts |
 
 No new crate, integration binary, public helper, dependency, serializer branch,
 workload limit, ceiling or historical capture is needed.
+The named GDPR JSON file is a live checked handler expectation, not a frozen
+capture. Its reviewed one-member migration is specified in Task 5; no other
+fixture or privacy assertion may be rewritten to obtain green.
 
 ## Task 1: Establish Raw-Model Regression Coverage
 
@@ -147,10 +154,11 @@ fn nonempty_response_currency_preserves_exact_bytes() {
 #[test]
 fn nonstring_response_currency_stays_invalid() {
     for populated in [false, true] {
-        for currency in [json!(null), json!(17), json!(true), json!([]), json!({})] {
+        for currency in [json!(null), json!(17_i32), json!(true), json!([]), json!({})] {
             let mut input = expected_currency_response(populated);
             input["cur"] = currency;
-            assert!(serde_json::from_value::<BidResponse>(input).is_err());
+            serde_json::from_value::<BidResponse>(input)
+                .expect_err("non-string currency must not decode");
         }
     }
 }
@@ -221,7 +229,7 @@ reduced fixture corpus.
 - [ ] **Step 1: Extend `empty_seatbid_returns_cur_empty_string`** in
   `src/response.rs`: keep its `resp.cur == ""` assertion, serialize the response
   by reference, assert `cur` is absent, and compare the remaining full output to
-  `json!({"id":"", "ext":{"prebid":{"auctiontimestamp":1700000000000_u64},
+  `json!({"id":"", "ext":{"prebid":{"auctiontimestamp":1_700_000_000_000_u64},
   "tmaxrequest":750_u32}})`. Confirm this independent expected object against
   current `assemble_ext` before editing; preserve every existing field.
 
@@ -324,7 +332,10 @@ boot envelope in the new test, or change any ceiling.
 ## Task 5: Reconcile The Contract And Validate The Final Tree
 
 **Modify:** E.5 of
-`docs/superpowers/specs/2026-05-21-auctioneer-openrtb-server-design.md`.
+`docs/superpowers/specs/2026-05-21-auctioneer-openrtb-server-design.md`, the active
+foundations specification/plan and the live GDPR expected JSON named in the
+file map. **Test without changing its assertions:**
+`crates/auctioneer-core/tests/response_gdpr_applies.rs`.
 
 - [ ] **Step 1: Separate in-memory and wire currency descriptions.** Keep the
   builder rule USD iff `seatbid` is nonempty, empty string otherwise. State that
@@ -332,8 +343,42 @@ boot envelope in the new test, or change any ceiling.
   currency cells to `omitted`. Leave their status, `nbr`, warning/error and
   seat-bid requirements intact. Add a link to the approved #270 specification;
   do not rewrite historical evidence or captures.
+  In the foundations specification's currency section and its plan's builder
+  task, clarify that no-bid currency is empty in memory and omitted on the
+  wire, with a link to the #270 specification. This is a representation
+  clarification for #36/#54, not their currency-conversion implementation.
 
-- [ ] **Step 2: Run focused final-tree and public/adapter controls.** Install
+- [ ] **Step 2: Expose the live GDPR expectation mismatch before editing it.**
+  With Task 2's attribute present and the existing expected JSON unchanged:
+
+```sh
+cargo test --locked -p auctioneer-core --test response_gdpr_applies -- --list
+cargo test --locked -p auctioneer-core --test response_gdpr_applies
+```
+
+Expected at the inspected source: seven tests enumerate and execute. The
+`empty_active_gpp_section_two_never_retries_granting_legacy_consent` and
+`invalid_active_gpp_section_two_never_retries_granting_legacy_consent` cases fail
+only because the live expectation still contains `"cur":""`; the other five
+pass. Record actual output. Any different failure needs investigation rather
+than a fixture recapture or weaker comparison.
+
+- [ ] **Step 3: Migrate that one live expected member and verify the owner.**
+  First assert that `gdpr_applies_section2_expected.json` contains an empty
+  `cur`, ID `auc-gdpr-section2`, `nbr: 7`, no `seatbid`, and its existing warning
+  and seat-nonbid trees. Remove only its `cur` member using an editor. Check the
+  parsed before/after objects differ only by that removal; do not change
+  `response_gdpr_applies.rs` or its comparisons. Re-run:
+
+```sh
+cargo test --locked -p auctioneer-core --test response_gdpr_applies
+```
+
+Expected: all seven cases pass, including both denied-consent cases, with no
+ignored or filtered tests. This is the authorized live wire-contract update;
+historical evidence and external captures retain their original bytes.
+
+- [ ] **Step 4: Run focused final-tree and public/adapter controls.** Install
   `.tool-versions` and use the source prerequisites from development ownership.
   At minimum, missing external sources are blockers, not permission to skip.
 
@@ -345,7 +390,7 @@ cargo fetch --locked --target wasm32-unknown-unknown --target wasm32-wasip1 --ta
 cargo fmt --all -- --check
 cargo test --locked -p auctioneer-openrtb --all-targets
 cargo test --locked -p auctioneer-exchange --all-targets
-cargo test --locked -p auctioneer-core --test response_serialization
+cargo test --locked -p auctioneer-core --test response_serialization --test response_gdpr_applies
 cargo test --locked -p auctioneer-core --features conformance-suite --test fanout_conformance --test bidder_handler_conformance --test native_bidder_onboarding
 cargo test --locked -p auctioneer-adapter-axum --all-targets
 cargo test --locked -p auctioneer-adapter-cloudflare -p auctioneer-adapter-fastly -p auctioneer-adapter-spin --features conformance-suite --test fanout_conformance
@@ -357,8 +402,8 @@ Expected: successful executed tests with nonzero required dispatch and no
 weakened assertions. These focused commands do not replace the full hosted
 matrix below. Native adapter tests do not establish guest/provider readiness.
 
-- [ ] **Step 3: Commit the specification update** with title
-  `Document omitted empty-response currency`. Freeze the candidate head, record
+- [ ] **Step 5: Commit the active contracts and live fixture update** with title
+  `Align no-bid currency contracts`. Freeze the candidate head, record
   `git rev-parse HEAD`, and re-run any affected final-tree check after a content
   change. Check the complete implementation diff against its actual base;
   it remains a runtime change even if the latest commit contains only prose.
@@ -382,6 +427,11 @@ matrix below. Native adapter tests do not establish guest/provider readiness.
   path dependency, or substitute another response type.
 
 - [ ] **Step 3: Acquire and freeze the consumer lockfile, then execute.**
+  The handoff revision is the final approved implementation PR head, never an
+  untested generated merge SHA. After every head change, repeat Step 2 with the
+  new full SHA and rerun this entire step, including lock generation, metadata
+  source validation and all seven tests. Record the final head's actual result
+  in the PR; a receipt from any earlier head does not cover a revised head.
 
 ```sh
 compatible_rev="$(git rev-parse HEAD)"
@@ -452,10 +502,17 @@ thresholds, CI or acceptance criteria.
 
 - [ ] **Step 6: Complete PRfection's review handoff and await REVIEWER.** Every
   GitHub comment begins `CREATOR: `. Preserve REVIEWER's thread ownership and
-  current-head approval requirements. Do not close #270 or merge until the
-  applicable validation, accepted findings and user merge decision permit it.
-  After default-branch integration, record the merge SHA, verify/repair issue
-  closure and perform guarded non-forcing cleanup of this phase's resources.
+  current-head approval requirements. Before merging, read back the PR head and
+  final approval and compare both with the successful Step 3 receipt's
+  `compatible_rev`. Retain/read that revision from the receipt; do not reset it
+  to HEAD without rerunning the consumer. A mismatch requires repinning,
+  re-execution and re-review. Only then may `Closes #270` take effect on the
+  accepted default-branch merge. After integration, read back that the merged
+  PR head equals that approved/tested head, record the distinct merge SHA and
+  verify/repair issue closure. Do not relabel the merge SHA as the consumer's
+  tested revision. Perform guarded non-forcing cleanup of this phase's
+  resources. The applicable validation, accepted findings and user's merge
+  decision remain required throughout.
 
 ## Planning-Only Validation
 
