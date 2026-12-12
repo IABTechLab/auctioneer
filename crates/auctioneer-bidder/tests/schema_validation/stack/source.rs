@@ -4485,6 +4485,36 @@ mod tests {
         recipe: &mut Recipe,
         roots: (usize, usize),
     ) {
+        match edit {
+            DispatchEdit::MissingDispatcher
+            | DispatchEdit::DuplicateDispatcher
+            | DispatchEdit::EmptyDispatcher
+            | DispatchEdit::WrongArmOwner
+            | DispatchEdit::MissingCacheTry
+            | DispatchEdit::LeakedCache => {
+                edit_dispatcher_source(edit, analysis, auxiliary);
+            }
+            DispatchEdit::MissingOwner => graph["declarations"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["owner"] != analysis.owner),
+            DispatchEdit::MissingFactory => {
+                recipe.functions.remove(&roots.0).unwrap();
+            }
+            DispatchEdit::MissingValidation => {
+                recipe.functions.remove(&roots.1).unwrap();
+            }
+            DispatchEdit::FactoryResult => {
+                recipe.functions.get_mut(&roots.0).unwrap().result = Ty::Bool;
+            }
+        }
+    }
+
+    fn edit_dispatcher_source(
+        edit: DispatchEdit,
+        analysis: &OwnerAnalysis,
+        auxiliary: &mut Vec<syn::Item>,
+    ) {
         use super::dispatch_arm_owner;
 
         match edit {
@@ -4585,13 +4615,10 @@ mod tests {
                     break;
                 }
             }
-            DispatchEdit::MissingOwner => graph["declarations"].as_array_mut().unwrap()
-                .retain(|row| row["owner"] != analysis.owner),
-            DispatchEdit::MissingFactory => { recipe.functions.remove(&roots.0).unwrap(); }
-            DispatchEdit::MissingValidation => { recipe.functions.remove(&roots.1).unwrap(); }
-            DispatchEdit::FactoryResult => {
-                recipe.functions.get_mut(&roots.0).unwrap().result = Ty::Bool;
-            }
+            DispatchEdit::MissingOwner
+            | DispatchEdit::MissingFactory
+            | DispatchEdit::MissingValidation
+            | DispatchEdit::FactoryResult => {}
         }
     }
 

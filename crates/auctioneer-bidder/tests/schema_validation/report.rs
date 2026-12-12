@@ -139,8 +139,8 @@ fn require_dispatch_association(
     marker: &str,
     roots: [usize; 2],
 ) -> Result<(), Refusal> {
-    let dispatch = dispatch.map_err(|_error| Refusal::StorageLifecycle)?;
-    if dispatch != (owner, marker, roots) {
+    let joined_dispatch = dispatch.map_err(|_error| Refusal::StorageLifecycle)?;
+    if joined_dispatch != (owner, marker, roots) {
         return Err(Refusal::StorageLifecycle);
     }
     Ok(())
@@ -2831,14 +2831,17 @@ mod tests {
                 let cache_constructions_upper =
                     generated_cache_constructions_upper + hostname_cache_constructions_upper;
                 assert_eq!(
-                    inspection.seed_entries,
-                    Ok(work::SeedEntryPopulation {
+                    inspection
+                        .seed_entries
+                        .as_ref()
+                        .map(work::SeedEntryPopulation::counts),
+                    Ok((
                         generated_cache_constructions_upper,
                         hostname_cache_constructions_upper,
                         cache_constructions_upper,
-                        seed_entries_per_cache: 2,
-                        seed_entries_upper: cache_constructions_upper * 2,
-                    })
+                        2,
+                        cache_constructions_upper * 2,
+                    ))
                 );
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
                 let caller = inspection.caller.as_ref().unwrap();
@@ -3559,10 +3562,12 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         assert_generated_storage_phases(report, view, &expected_bundles, &heaps_by_identity);
-        assert_hostname_callback_storage(report);
+        assert_hostname_callback_storage_consistency(report);
     }
 
-    fn assert_hostname_callback_storage(report: &DerivationResults) {
+    // This cross-checks report rows against their source schedule. Release
+    // authority remains in the hostname lifecycle and dispatcher AST proofs.
+    fn assert_hostname_callback_storage_consistency(report: &DerivationResults) {
         for row in &report.generated_storage {
             let components = row
                 .components
@@ -3665,7 +3670,7 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        expected_roster.sort();
+        expected_roster.sort_unstable();
         let outcomes = report
             .generated_storage
             .iter()

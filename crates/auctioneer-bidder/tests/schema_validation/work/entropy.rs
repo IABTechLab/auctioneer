@@ -7,8 +7,9 @@
 //! Map setup, initial-state insertion, hashing/probing/growth and cleanup remain
 //! ordinary common obligations. No ledger unit is priced by this sidecar.
 //! Seed multiplicity is the validated technical premise, not a derivation from
-//! private engine/std bodies. Construction/callback populations and ordered
-//! partial prefixes remain our own Recipe/storage-schedule obligations.
+//! private engine/std bodies. Constructor and hostname invocation populations
+//! are source-derived in Work from Recipe and bounded caller populations;
+//! ordered partial prefixes remain Storage schedule obligations.
 //!
 //! All branch/pattern conditions, compiler/features, source snapshots, ordered
 //! caller rows and invocation ceilings below are DATA. Actual use must join the
@@ -157,18 +158,66 @@ pub(in crate::schema_validation) enum Refusal {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct SeedEntryPopulation {
-    pub(in crate::schema_validation) generated_cache_constructions_upper: u64,
-    pub(in crate::schema_validation) hostname_cache_constructions_upper: u64,
-    pub(in crate::schema_validation) cache_constructions_upper: u64,
-    pub(in crate::schema_validation) seed_entries_per_cache: u64,
-    pub(in crate::schema_validation) seed_entries_upper: u64,
+    generated_cache_constructions_upper: u64,
+    hostname_cache_constructions_upper: u64,
+    cache_constructions_upper: u64,
+    seed_entries_per_cache: u64,
+    seed_entries_upper: u64,
+}
+
+impl SeedEntryPopulation {
+    pub(in crate::schema_validation) fn counts(&self) -> (u64, u64, u64, u64, u64) {
+        (
+            self.generated_cache_constructions_upper,
+            self.hostname_cache_constructions_upper,
+            self.cache_constructions_upper,
+            self.seed_entries_per_cache,
+            self.seed_entries_upper,
+        )
+    }
 }
 
 pub(in crate::schema_validation) fn seed_entry_population(
-    _declarations: &[DeclarationHistory],
-    _seed_entries_per_cache: Option<u64>,
+    declarations: &[DeclarationHistory],
+    seed_entries_per_cache_premise: Option<u64>,
 ) -> Result<SeedEntryPopulation, Refusal> {
-    Err(Refusal::MissingSourceProof)
+    let seed_entries_per_cache = seed_entries_per_cache(seed_entries_per_cache_premise)?;
+    if declarations.is_empty() {
+        return Err(Refusal::MissingSourceProof);
+    }
+
+    let mut identities = BTreeSet::new();
+    let mut generated_cache_constructions_upper = 0_u64;
+    let mut hostname_cache_constructions_upper = 0_u64;
+    for declaration in declarations {
+        if !identities.insert((declaration.owner.as_str(), declaration.marker.as_str())) {
+            return Err(Refusal::DuplicateInvocation);
+        }
+        if declaration.hostname_callbacks_upper < declaration.hostname_callbacks_per_validation {
+            return Err(Refusal::MissingInvocation);
+        }
+        for program in &declaration.programs {
+            generated_cache_constructions_upper = generated_cache_constructions_upper
+                .checked_add(program.cache_constructions_upper)
+                .ok_or(Refusal::Overflow)?;
+        }
+        hostname_cache_constructions_upper = hostname_cache_constructions_upper
+            .checked_add(declaration.hostname_callbacks_upper)
+            .ok_or(Refusal::Overflow)?;
+    }
+
+    let cache_constructions_upper = generated_cache_constructions_upper
+        .checked_add(hostname_cache_constructions_upper)
+        .ok_or(Refusal::Overflow)?;
+    let seed_entries_upper =
+        random_state_seed_entries(cache_constructions_upper, Some(seed_entries_per_cache))?;
+    Ok(SeedEntryPopulation {
+        generated_cache_constructions_upper,
+        hostname_cache_constructions_upper,
+        cache_constructions_upper,
+        seed_entries_per_cache,
+        seed_entries_upper,
+    })
 }
 
 #[cfg(test)]
@@ -253,7 +302,7 @@ mod tests {
     fn seed_entry_population_refuses_missing_duplicate_and_overflowing_inputs() {
         let one = declaration("fake_alpha", "FakeSchema0", &[1], 2, 6);
         assert_eq!(
-            seed_entry_population(&[one.clone()], None),
+            seed_entry_population(std::slice::from_ref(&one), None),
             Err(Refusal::MissingCondition(Condition::SeedMultiplicity))
         );
         assert_eq!(
@@ -261,7 +310,7 @@ mod tests {
             Err(Refusal::MissingSourceProof)
         );
         assert_eq!(
-            seed_entry_population(&[one.clone(), one.clone()], Some(2)),
+            seed_entry_population(&[one.clone(), one], Some(2)),
             Err(Refusal::DuplicateInvocation)
         );
         let inconsistent = declaration("fake_beta", "FakeSchema1", &[1], 7, 6);
