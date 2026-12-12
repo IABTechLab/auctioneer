@@ -4,7 +4,8 @@
 
 mod source;
 pub(in crate::schema_validation) use source::{
-    DispatchRefusal, GeneratedDispatchStackData, GeneratedStackData, InputStackData,
+    CacheCleanupDuty, CacheCleanupKind, CacheCleanupPath, DispatchRefusal,
+    GeneratedDispatchStackData, GeneratedStackData, InputStackData,
     Refusal as GeneratedStackRefusal, generated_dispatch_stack_data, generated_stack_data,
     input_stack_data,
 };
