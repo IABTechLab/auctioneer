@@ -217,26 +217,7 @@ fn derive_storage_release_join(
     if dispatch_releases != expected_dispatch {
         return Err(Refusal::StorageLifecycle);
     }
-    let expected_hostname_callbacks = schedule
-        .callbacks()
-        .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
-        .collect::<Vec<_>>();
-    let hostname_callback_count = expected_hostname_callbacks.len();
-    if components.hostname_callbacks.len() != expected_hostname_callbacks.len()
-        || components
-            .hostname_callbacks
-            .iter()
-            .zip(expected_hostname_callbacks)
-            .any(|(actual, (site, _helper, wrapper))| {
-                actual.site != *site
-                    || actual.wrapper != wrapper
-                    || actual.release_scope
-                        != operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
-                    || actual.bytes == 0
-            })
-    {
-        return Err(Refusal::StorageLifecycle);
-    }
+    let hostname_callback_count = validated_hostname_callback_count(schedule, components)?;
     let random_state_seed_entries = random_state_seed_entries(
         u64::try_from(initializers.len()).map_err(|_error| Refusal::StorageLifecycle)?,
         u64::try_from(hostname_callback_count).map_err(|_error| Refusal::StorageLifecycle)?,
@@ -256,17 +237,42 @@ fn derive_storage_release_join(
     })
 }
 
+fn validated_hostname_callback_count(
+    schedule: &storage::OwnerSchedule,
+    components: &GeneratedStorageComponents,
+) -> Result<usize, Refusal> {
+    let expected = schedule
+        .callbacks()
+        .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+        .collect::<Vec<_>>();
+    let count = expected.len();
+    if components.hostname_callbacks.len() != count
+        || components.hostname_callbacks.iter().zip(expected).any(
+            |(actual, (site, _helper, wrapper))| {
+                actual.site != *site
+                    || actual.wrapper != wrapper
+                    || actual.release_scope
+                        != operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
+                    || actual.bytes == 0
+            },
+        )
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(count)
+}
+
 fn random_state_seed_entries(
     initializer_count: u64,
     hostname_callback_count: u64,
     seed_entries_per_cache: Option<u64>,
 ) -> Result<u64, Refusal> {
-    let seed_entries_per_cache = seed_entries_per_cache
+    let nonzero_seed_entries_per_cache = seed_entries_per_cache
         .filter(|count| *count > 0)
         .ok_or(Refusal::StorageLifecycle)?;
     initializer_count
         .checked_add(hostname_callback_count)
-        .and_then(|cache_count| cache_count.checked_mul(seed_entries_per_cache))
+        .and_then(|cache_count| cache_count.checked_mul(nonzero_seed_entries_per_cache))
         .ok_or(Refusal::StorageLifecycle)
 }
 
@@ -934,7 +940,9 @@ fn derive_current_derivations(
                 &row.lifecycle,
                 &row.dispatch,
                 row.components.as_ref().ok_or(Refusal::StorageLifecycle)?,
-                numeric.and_then(|observation| observation.seed_entries_per_cache()),
+                numeric.and_then(
+                    operations::premises::CurrentPremiseObservation::seed_entries_per_cache,
+                ),
             )
         })
         .collect();
@@ -951,13 +959,30 @@ fn derive_current_derivations(
     })
 }
 
+struct ValidationSourceFacts<'a> {
+    forwarding: Option<&'a operations::source_syntax::OriginalCall>,
+    numeric: Option<&'a operations::premises::CurrentPremiseObservation>,
+    hostname_lifecycle: &'a operations::HostnameCacheLifecycle,
+}
+
+impl<'a> ValidationSourceFacts<'a> {
+    fn without_numeric_premise(
+        forwarding: Option<&'a operations::source_syntax::OriginalCall>,
+        hostname_lifecycle: &'a operations::HostnameCacheLifecycle,
+    ) -> Self {
+        Self {
+            forwarding,
+            numeric: None,
+            hostname_lifecycle,
+        }
+    }
+}
+
 fn describe_validation(
     seed: &CapturedSeed,
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
-    forwarding: Option<&operations::source_syntax::OriginalCall>,
-    numeric: Option<&operations::premises::CurrentPremiseObservation>,
-    hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    source: ValidationSourceFacts<'_>,
     census: &PublicNameCensus,
     coverage: &CoverageData,
 ) -> Result<CurrentReport, Refusal> {
@@ -971,13 +996,13 @@ fn describe_validation(
         check_contexts(&coverage.contexts)?;
         public_names::check_public_dispositions(seed, view, census)
             .map_err(|_error| Refusal::Binding)?;
-        let validation_forwarding = forwarding.ok_or(Refusal::FormatProfile)?;
+        let validation_forwarding = source.forwarding.ok_or(Refusal::FormatProfile)?;
         let derivations = derive_current_derivations(
             view,
             bodies,
             Some(validation_forwarding),
-            numeric,
-            hostname_lifecycle,
+            source.numeric,
+            source.hostname_lifecycle,
         )?;
         let document = render_current_document(
             view.binding(),
@@ -1150,9 +1175,11 @@ fn inspect_current_report(
                 seed,
                 view,
                 &bodies,
-                Some(&source.validation_forwarding),
-                Some(&source.numeric),
-                &source.hostname_cache_lifecycle,
+                ValidationSourceFacts {
+                    forwarding: Some(&source.validation_forwarding),
+                    numeric: Some(&source.numeric),
+                    hostname_lifecycle: &source.hostname_cache_lifecycle,
+                },
                 census,
                 &coverage,
             )?;
@@ -1539,10 +1566,11 @@ mod tests {
         Bodies, CleanupData, Config, ContextDuty, ContextRole, CoverageData, CurrentReport,
         DerivationResults, DropDutyData, Duty, GeneratedStorageInitializer, Refusal,
         RegistryProjection, ReportInspection, ResolvedRegexDependencies, SingleDispatchStorage,
-        Site, StorageReleaseJoin, check_configuration_binding, check_current_output,
-        check_current_report, check_dependency_context, check_program_context, describe_validation,
-        independent_program_search_upper, inspect_current_report, maximum_owner_peak,
-        qualification_refusal, random_state_seed_entries,
+        Site, StorageReleaseJoin, ValidationSourceFacts, check_configuration_binding,
+        check_current_output, check_current_report, check_dependency_context,
+        check_program_context, describe_validation, independent_program_search_upper,
+        inspect_current_report, maximum_owner_peak, qualification_refusal,
+        random_state_seed_entries,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -1777,9 +1805,7 @@ mod tests {
                 seed,
                 view,
                 bodies,
-                forwarding,
-                None,
-                hostname_lifecycle,
+                ValidationSourceFacts::without_numeric_premise(forwarding, hostname_lifecycle),
                 census,
                 coverage
             )
@@ -1892,9 +1918,7 @@ mod tests {
                     seed,
                     view,
                     bodies,
-                    forwarding,
-                    None,
-                    hostname_lifecycle,
+                    ValidationSourceFacts::without_numeric_premise(forwarding, hostname_lifecycle),
                     census,
                     changed,
                 ),
@@ -1909,9 +1933,7 @@ mod tests {
                 seed,
                 view,
                 bodies,
-                forwarding,
-                None,
-                hostname_lifecycle,
+                ValidationSourceFacts::without_numeric_premise(forwarding, hostname_lifecycle),
                 census,
                 &stale,
             ),
@@ -1945,9 +1967,10 @@ mod tests {
                         seed,
                         view,
                         bodies,
-                        forwarding,
-                        None,
-                        hostname_lifecycle,
+                        ValidationSourceFacts::without_numeric_premise(
+                            forwarding,
+                            hostname_lifecycle,
+                        ),
                         census,
                         changed,
                     ),
@@ -1965,9 +1988,10 @@ mod tests {
                             seed,
                             view,
                             bodies,
-                            forwarding,
-                            None,
-                            hostname_lifecycle,
+                            ValidationSourceFacts::without_numeric_premise(
+                                forwarding,
+                                hostname_lifecycle,
+                            ),
                             census,
                             changed,
                         ),
@@ -3331,9 +3355,7 @@ mod tests {
                     seed,
                     view,
                     bodies,
-                    forwarding,
-                    None,
-                    hostname_lifecycle,
+                    ValidationSourceFacts::without_numeric_premise(forwarding, hostname_lifecycle),
                     census,
                     coverage,
                 )
@@ -3852,7 +3874,7 @@ mod tests {
             Err(Refusal::StorageLifecycle)
         );
         assert_eq!(
-            random_state_seed_entries(u64::MAX / 2 + 1, 0, Some(2)),
+            random_state_seed_entries(u64::MAX, 0, Some(2)),
             Err(Refusal::StorageLifecycle)
         );
     }
@@ -4814,9 +4836,7 @@ mod tests {
                     seed,
                     view,
                     bodies,
-                    forwarding,
-                    None,
-                    hostname_lifecycle,
+                    ValidationSourceFacts::without_numeric_premise(forwarding, hostname_lifecycle),
                     census,
                     coverage,
                 );

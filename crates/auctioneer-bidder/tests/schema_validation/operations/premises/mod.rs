@@ -394,7 +394,7 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
 }
 
 impl CurrentPremiseObservation {
-    /// Reviewed RandomState seed entries for one cache construction.
+    /// Reviewed `RandomState` seed entries for one cache construction.
     /// This is per-construction work data, not a process/thread population.
     pub(in crate::schema_validation) fn seed_entries_per_cache(&self) -> Option<u64> {
         self.constants.seed_entries
