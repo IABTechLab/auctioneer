@@ -1,8 +1,11 @@
 # Omitted Response Currency
 
-Status: proposed written specification; the maintainer approved the design in
-conversation on 2026-12-11. Written-specification approval and planning review
-remain required before implementation.
+Status: maintainer-approved for implementation planning on 2026-12-11, after
+advisory document review approved commit `eb86538b5d785878b35440dca9361434fc00c4a4`
+without findings. Planning review, the user's planning-PR merge decision and
+default-branch integration remain required before implementation.
+
+Implementation plan: [Omitted Response Currency](../plans/2026-12-11-omitted-response-currency.md).
 
 Issue: [#270](https://github.com/IABTechLab/auctioneer/issues/270).
 Coordination: [#51](https://github.com/IABTechLab/auctioneer/issues/51).
