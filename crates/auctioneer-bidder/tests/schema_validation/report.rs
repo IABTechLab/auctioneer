@@ -221,6 +221,7 @@ fn derive_storage_release_join(
         .callbacks()
         .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
         .collect::<Vec<_>>();
+    let hostname_callback_count = expected_hostname_callbacks.len();
     if components.hostname_callbacks.len() != expected_hostname_callbacks.len()
         || components
             .hostname_callbacks
@@ -238,8 +239,7 @@ fn derive_storage_release_join(
     }
     let random_state_seed_entries = random_state_seed_entries(
         u64::try_from(initializers.len()).map_err(|_error| Refusal::StorageLifecycle)?,
-        u64::try_from(expected_hostname_callbacks.len())
-            .map_err(|_error| Refusal::StorageLifecycle)?,
+        u64::try_from(hostname_callback_count).map_err(|_error| Refusal::StorageLifecycle)?,
         seed_entries_per_cache,
     )?;
     let field_count = initializers.len();
