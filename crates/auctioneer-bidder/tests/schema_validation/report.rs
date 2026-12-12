@@ -2792,8 +2792,12 @@ mod tests {
             .iter()
             .map(|row| row.hostname_callbacks_upper)
             .sum::<u64>();
-        let cache_constructions_upper =
-            generated_cache_constructions_upper + hostname_cache_constructions_upper;
+        let cache_constructions_upper = generated_cache_constructions_upper
+            .checked_add(hostname_cache_constructions_upper)
+            .expect("source-bounded cache construction total fits u64");
+        let seed_entries_upper = cache_constructions_upper
+            .checked_mul(2)
+            .expect("reviewed seed multiplicity fits source-bounded total");
         assert_eq!(
             inspection
                 .seed_entries
@@ -2804,7 +2808,7 @@ mod tests {
                 hostname_cache_constructions_upper,
                 cache_constructions_upper,
                 2,
-                cache_constructions_upper * 2,
+                seed_entries_upper,
             ))
         );
     }
