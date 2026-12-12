@@ -3642,6 +3642,81 @@ mod tests {
         );
     }
 
+    fn assert_option_map_transfer_refusals(
+        row: &super::GeneratedStorageSchedule,
+        hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    ) {
+        let mutations: [(&str, fn(&mut super::GeneratedFieldLifecycleData)); 11] = [
+            ("wrong primitive", |lifecycle| {
+                lifecycle.option_map_transfer.protocol = operations::Primitive::StringAccess;
+            }),
+            ("wrong callee", |lifecycle| {
+                lifecycle.option_map_transfer.callee = "unexpected".to_owned();
+            }),
+            ("wrong field", |lifecycle| {
+                lifecycle.option_map_transfer.field = "other".to_owned();
+            }),
+            ("wrong destination", |lifecycle| {
+                lifecycle.option_map_transfer.destination =
+                    lifecycle.option_map_transfer.input.clone();
+            }),
+            ("borrowed payload", |lifecycle| {
+                lifecycle.option_map_transfer.payload.borrowed = true;
+            }),
+            ("wrong input type", |lifecycle| {
+                lifecycle.option_map_transfer.input.ty = Ty::Value;
+            }),
+            ("wrong payload origin", |lifecycle| {
+                lifecycle.option_map_transfer.payload.origin =
+                    Origin::Static("unexpected".to_owned());
+            }),
+            ("wrong output type", |lifecycle| {
+                lifecycle.option_map_transfer.output.ty =
+                    Ty::Option(Box::new(Ty::Cache("unexpected".to_owned())));
+            }),
+            ("duplicate aggregate transfer", |lifecycle| {
+                lifecycle.transfers[1] = lifecycle.transfers[0].clone();
+            }),
+            ("transfer aliases map site", |lifecycle| {
+                lifecycle.transfers[0] = lifecycle.option_map_transfer.site.clone();
+            }),
+            ("transfer aliases validation borrow", |lifecycle| {
+                lifecycle.transfers[0] = lifecycle.validation_borrow.clone();
+            }),
+        ];
+        let components = row
+            .components
+            .as_ref()
+            .expect("generated storage components are available");
+        let paths = row
+            .stack
+            .as_ref()
+            .expect("generated storage stack is available")
+            .cache_cleanup_paths()
+            .expect("generated cleanup paths are source-derived");
+        let observed = mutations
+            .into_iter()
+            .map(|(label, mutate)| {
+                let mut lifecycle = row.lifecycle.clone();
+                mutate(&mut lifecycle);
+                let result = super::join_storage_cleanup_paths(
+                    &row.schedule,
+                    &lifecycle,
+                    components,
+                    hostname_lifecycle,
+                    &paths,
+                );
+                (label, result)
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            observed
+                .iter()
+                .all(|(_, result)| matches!(result, Err(Refusal::StorageLifecycle))),
+            "storage join must refuse each unowned Option::map mutation: {observed:?}"
+        );
+    }
+
     fn assert_staged_schema_phase(report: &DerivationResults) {
         let staged_schema = report
             .generated_storage
@@ -3866,6 +3941,7 @@ mod tests {
         assert_eq!(multi_cache.cleanup.fields, 3);
         assert_eq!(multi_cache.cleanup.partial_return_paths, 3);
         assert_eq!(multi_cache.cleanup.unwind_paths, 4);
+        assert_option_map_transfer_refusals(multi_cache, hostname_lifecycle);
         let multi_cache_paths = multi_cache
             .stack
             .as_ref()
