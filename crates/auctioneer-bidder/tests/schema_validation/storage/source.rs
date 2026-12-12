@@ -1257,7 +1257,8 @@ mod tests {
         check_sources, derive_owner, native_roots,
     };
     use crate::schema_build::application::CapturedSeed;
-    use crate::schema_bundle_heap::{BundleHeapError, CacheBundleHeap};
+    use crate::schema_bundle_heap::{BundleHeapError, CacheBundleHeap, format_peak};
+    use crate::schema_formats::HOSTNAME_SOURCE;
     use crate::schema_heap_layout::HeapLayout;
     use crate::schema_hybrid_prefix::for_meta_pattern;
     use crate::schema_meta_heap::MetaCacheHeap;
@@ -1279,6 +1280,40 @@ mod tests {
         row.get(key)
             .and_then(Value::as_str)
             .expect("required descriptor string")
+    }
+
+    fn descriptor_program_identity<'a>(
+        graph: &'a Value,
+        owner: &str,
+        marker: &str,
+        program: &str,
+    ) -> &'a str {
+        let declarations = graph["declarations"]
+            .as_array()
+            .expect("actual descriptor declaration rows");
+        let mut owners = declarations.iter().filter(|declaration| {
+            declaration["owner"].as_str() == Some(owner)
+                && declaration["marker"].as_str() == Some(marker)
+        });
+        let declaration = owners.next().expect("actual owner and marker declaration");
+        assert!(owners.next().is_none());
+        let declared_programs = declaration["programs"]
+            .as_array()
+            .expect("actual declaration program rows");
+        let symbol = program
+            .rsplit_once("::")
+            .expect("source initializer has a qualified symbol")
+            .1;
+        let mut program_matches = declared_programs
+            .iter()
+            .filter(|candidate| candidate["symbol"].as_str() == Some(symbol));
+        let descriptor_program = program_matches
+            .next()
+            .expect("actual symbol has a descriptor program");
+        assert!(program_matches.next().is_none());
+        descriptor_program["identity"]
+            .as_str()
+            .expect("descriptor program identity")
     }
 
     fn callbacks(recipe: &Recipe) -> Vec<(Site, Primitive)> {
@@ -1671,7 +1706,15 @@ mod tests {
         };
         let program_peaks = schedule
             .initializers()
-            .map(|(_, program, _, _)| (program.to_owned(), program_peak(program)))
+            .map(|(_, program, _, _)| {
+                let identity = descriptor_program_identity(
+                    view.graph(),
+                    &analysis.owner,
+                    &analysis.marker,
+                    program,
+                );
+                (program.to_owned(), program_peak(identity))
+            })
             .collect::<Vec<_>>();
         let callback_formats = schedule
             .callbacks()
@@ -1694,10 +1737,9 @@ mod tests {
             .collect::<Vec<_>>();
         let has_hostname = callback_formats.contains(&"hostname");
         let hostname_peak = has_hostname.then(|| {
-            let (identity, _) = view.runtime_hostname();
-            program_peak(identity)
-                .checked_add(size_of::<Cache>())
-                .expect("hostname descriptor cache bundle is representable")
+            let (_, pattern) = view.runtime_hostname();
+            assert_eq!(pattern, HOSTNAME_SOURCE);
+            format_peak(["hostname"]).expect("authenticated hostname cache bundle")
         });
         let inline_bytes = schedule
             .initializers()
