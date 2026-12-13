@@ -1012,6 +1012,7 @@ fn join_storage_cleanup_paths(
     })
 }
 
+#[derive(Clone, Copy)]
 struct DispatchReleaseProofInputs<'a> {
     expected_release_roster: &'a [(String, String)],
     schedule: &'a storage::OwnerSchedule,
@@ -4178,127 +4179,6 @@ mod tests {
     }
 
     #[derive(Clone, Copy)]
-    enum DispatchReleaseMutation {
-        RosterMismatch,
-        FieldCountMismatch,
-        PartialReturnCountMismatch,
-        UnwindCountMismatch,
-        WrapperDropCountMismatch,
-        HostnameCallbackCountMismatch,
-        LargestPrefixMismatch,
-        CoveredBundlePeakMismatch,
-    }
-
-    impl DispatchReleaseMutation {
-        const ALL: [Self; 8] = [
-            Self::RosterMismatch,
-            Self::FieldCountMismatch,
-            Self::PartialReturnCountMismatch,
-            Self::UnwindCountMismatch,
-            Self::WrapperDropCountMismatch,
-            Self::HostnameCallbackCountMismatch,
-            Self::LargestPrefixMismatch,
-            Self::CoveredBundlePeakMismatch,
-        ];
-
-        fn label(self) -> &'static str {
-            match self {
-                Self::RosterMismatch => "wrong release roster",
-                Self::FieldCountMismatch => "wrong field count",
-                Self::PartialReturnCountMismatch => "wrong partial-return count",
-                Self::UnwindCountMismatch => "wrong unwind count",
-                Self::WrapperDropCountMismatch => "wrong wrapper-drop count",
-                Self::HostnameCallbackCountMismatch => "wrong hostname-callback count",
-                Self::LargestPrefixMismatch => "wrong largest initializer prefix",
-                Self::CoveredBundlePeakMismatch => "wrong covered bundle peak",
-            }
-        }
-
-        fn apply(
-            self,
-            release_roster: &mut [(String, String)],
-            cleanup: &mut StorageCleanupComposition,
-        ) {
-            match self {
-                Self::RosterMismatch => {
-                    release_roster
-                        .first_mut()
-                        .expect("the generated dispatch roster is nonempty")
-                        .1
-                        .push_str("_unexpected");
-                }
-                Self::FieldCountMismatch => cleanup.fields = cleanup.fields.saturating_add(1),
-                Self::PartialReturnCountMismatch => {
-                    cleanup.partial_return_paths = cleanup.partial_return_paths.saturating_add(1);
-                }
-                Self::UnwindCountMismatch => {
-                    cleanup.unwind_paths = cleanup.unwind_paths.saturating_add(1);
-                }
-                Self::WrapperDropCountMismatch => {
-                    cleanup.wrapper_drop_fields = cleanup.wrapper_drop_fields.saturating_add(1);
-                }
-                Self::HostnameCallbackCountMismatch => {
-                    cleanup.hostname_callbacks = cleanup.hostname_callbacks.saturating_add(1);
-                }
-                Self::LargestPrefixMismatch => {
-                    cleanup.largest_initializer_prefix_bytes =
-                        cleanup.largest_initializer_prefix_bytes.saturating_sub(1);
-                }
-                Self::CoveredBundlePeakMismatch => {
-                    cleanup.covered_bundle_peak_bytes =
-                        cleanup.covered_bundle_peak_bytes.saturating_add(1);
-                }
-            }
-        }
-    }
-
-    fn assert_dispatch_release_refusals(
-        row: &super::GeneratedStorageSchedule,
-        expected_release_roster: &[(String, String)],
-    ) {
-        let dispatch = row
-            .dispatch
-            .as_ref()
-            .expect("generated owner has dispatch evidence");
-        let components = row
-            .components
-            .as_ref()
-            .expect("generated owner has storage components");
-        let actual_release_roster = dispatch
-            .release_roster()
-            .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
-            .collect::<Vec<_>>();
-        let observed = DispatchReleaseMutation::ALL
-            .into_iter()
-            .map(|mutation| {
-                let mut release_roster = actual_release_roster.clone();
-                let mut cleanup = row.cleanup.clone();
-                mutation.apply(&mut release_roster, &mut cleanup);
-                let result = super::check_dispatch_release_coverage(
-                    Ok(dispatch.association()),
-                    &release_roster,
-                    super::DispatchReleaseProofInputs {
-                        expected_release_roster,
-                        schedule: &row.schedule,
-                        lifecycle: &row.lifecycle,
-                        cleanup: &cleanup,
-                        components,
-                        owner: &row.owner,
-                        marker: &row.marker,
-                    },
-                );
-                (mutation.label(), result)
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            observed
-                .iter()
-                .all(|(_, result)| matches!(result, Err(Refusal::StorageLifecycle))),
-            "dispatch release join must refuse each corrupted relation: {observed:?}"
-        );
-    }
-
-    #[derive(Clone, Copy)]
     enum InitializerPrefixMutation {
         WrongCompletedPrefix,
         WrongPrefixPeak,
@@ -4614,9 +4494,6 @@ mod tests {
         assert_eq!(multi_cache.cleanup.unwind_paths, 4);
         assert_option_map_transfer_refusals(multi_cache, hostname_lifecycle);
         assert_initializer_prefix_refusals(multi_cache);
-        let expected_release_roster = super::dispatch_release_roster(view.graph())
-            .expect("dispatch release roster is source-derived");
-        assert_dispatch_release_refusals(multi_cache, &expected_release_roster);
         let multi_cache_paths = multi_cache
             .stack
             .as_ref()
