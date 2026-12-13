@@ -3875,6 +3875,13 @@ mod tests {
                 .map(|population| population.counts()),
             Ok(work_counts)
         );
+        assert!(inspection.derivations.single_dispatch_storage.is_ok());
+        assert!(inspection.derivations.callback_storage_peak_bytes.is_ok());
+        assert_eq!(
+            inspection.derivations.storage.document(),
+            json!({"status":"Complete"}),
+            "Storage completion follows the actual dispatch, owner, callback and entropy joins"
+        );
         assert_storage_entropy_count_mutations(storage_join, work_counts);
         assert_storage_entropy_owner_mutations(storage_join, work_counts);
         assert_storage_entropy_overflow_mutations(storage_join, work_counts);
