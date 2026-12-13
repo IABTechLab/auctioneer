@@ -252,6 +252,7 @@ mod tests {
         DeclarationHistory {
             owner: owner.to_owned(),
             marker: marker.to_owned(),
+            factory_wrapper_map_site: None,
             programs: constructors
                 .iter()
                 .enumerate()
