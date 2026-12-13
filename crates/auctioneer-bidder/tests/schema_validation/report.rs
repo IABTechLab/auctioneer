@@ -163,6 +163,7 @@ struct SingleDispatchStorage {
 struct StorageWorkOwnerJoin {
     owner: String,
     marker: String,
+    option_map_transfer_site: operations::model::Site,
     programs: Vec<String>,
     generated_cache_constructions_upper: u64,
     hostname_callback_sites: u64,
@@ -223,6 +224,7 @@ struct StorageWorkCallbackStorage {
 struct StorageWorkScheduleInput {
     owner: String,
     marker: String,
+    option_map_transfer_site: operations::model::Site,
     roots: [usize; 2],
     dispatch: Result<StorageWorkDispatchAssociation, Refusal>,
     initializer_programs: Vec<String>,
@@ -1519,6 +1521,7 @@ fn storage_work_schedule_inputs(
             Ok(StorageWorkScheduleInput {
                 owner: schedule.owner.clone(),
                 marker: schedule.marker.clone(),
+                option_map_transfer_site: schedule.lifecycle.option_map_transfer.site.clone(),
                 roots: [owner_roots.0, owner_roots.1],
                 dispatch,
                 initializer_programs: components
@@ -1645,6 +1648,7 @@ fn derive_storage_work_owner_join(
     Ok(StorageWorkOwnerJoin {
         owner: schedule.owner.clone(),
         marker: schedule.marker.clone(),
+        option_map_transfer_site: schedule.option_map_transfer_site.clone(),
         programs: work_programs
             .values()
             .map(|(identity, _)| (*identity).to_owned())
@@ -4120,6 +4124,7 @@ mod tests {
     ) {
         let schedule_inputs = storage_work_schedule_inputs(schedules).unwrap();
         assert_storage_work_identity_refusals(&schedule_inputs, declarations);
+        assert_storage_work_option_map_site_refusals(&schedule_inputs, declarations);
         assert_storage_initializer_path_refusals(&schedule_inputs, declarations);
         assert_storage_work_dispatch_refusals(&schedule_inputs, declarations);
         assert_storage_work_callback_work_refusals(&schedule_inputs, declarations);
@@ -4181,6 +4186,14 @@ mod tests {
                 .find(|schedule| schedule.owner == row.owner && schedule.marker == row.marker)
                 .unwrap();
             let components = schedule.components.as_ref().unwrap();
+            assert_eq!(
+                row.option_map_transfer_site,
+                schedule.lifecycle.option_map_transfer.site
+            );
+            assert_eq!(
+                declaration.factory_wrapper_map_site.as_ref(),
+                Some(&row.option_map_transfer_site)
+            );
             let mut programs = declaration
                 .programs
                 .iter()
@@ -4227,6 +4240,60 @@ mod tests {
             &inspection.histories.declarations,
         );
         assert_callback_storage_peak_ignores_invocation_multiplicity(inspection, storage_work);
+    }
+
+    fn assert_storage_work_option_map_site_refusals(
+        schedules: &[super::StorageWorkScheduleInput],
+        declarations: &[work::DeclarationHistory],
+    ) {
+        let expected = Err(Refusal::StorageLifecycle);
+        for schedule in schedules {
+            let declaration = declarations
+                .iter()
+                .find(|declaration| {
+                    declaration.owner == schedule.owner && declaration.marker == schedule.marker
+                })
+                .expect("each Storage owner has a Work declaration");
+            assert_eq!(
+                declaration.factory_wrapper_map_site.as_ref(),
+                Some(&schedule.option_map_transfer_site),
+                "Storage and Work independently identify the same wrapper Option::map site"
+            );
+        }
+
+        let mut storage_site_drift = schedules.to_vec();
+        storage_site_drift[0]
+            .option_map_transfer_site
+            .lexical
+            .push(usize::MAX);
+
+        let mut work_site_drift = declarations.to_vec();
+        let first = work_site_drift
+            .iter_mut()
+            .find(|declaration| declaration.factory_wrapper_map_site.is_some())
+            .expect("source fixture has a Work wrapper Option::map site");
+        first
+            .factory_wrapper_map_site
+            .as_mut()
+            .expect("selected Work declaration has a wrapper site")
+            .lexical
+            .push(usize::MAX);
+
+        let mut missing_work_site = declarations.to_vec();
+        let first = missing_work_site
+            .iter_mut()
+            .find(|declaration| declaration.factory_wrapper_map_site.is_some())
+            .expect("source fixture has a Work wrapper Option::map site");
+        first.factory_wrapper_map_site = None;
+
+        assert_eq!(
+            [
+                storage_work_outcome(derive_storage_work_join(&storage_site_drift, declarations,)),
+                storage_work_outcome(derive_storage_work_join(schedules, &work_site_drift,)),
+                storage_work_outcome(derive_storage_work_join(schedules, &missing_work_site,)),
+            ],
+            [expected; 3]
+        );
     }
 
     fn storage_work_join_refusal_detail(inspection: &ReportInspection) -> String {

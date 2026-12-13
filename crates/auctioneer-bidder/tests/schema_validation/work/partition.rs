@@ -248,6 +248,10 @@ impl CoupledSearchBounds {
         self.input.population
     }
 
+    pub(in crate::schema_validation) fn factory_wrapper_map_site(&self) -> &Site {
+        &self.input.factory.wrapper_map.site
+    }
+
     pub(in crate::schema_validation) fn check_own_source_populations(
         &self,
     ) -> Result<(), CoupledRefusal> {

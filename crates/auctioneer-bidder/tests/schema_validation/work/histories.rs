@@ -35,6 +35,7 @@ pub(in crate::schema_validation) struct ProgramPopulation {
 pub(in crate::schema_validation) struct DeclarationHistory {
     pub owner: String,
     pub marker: String,
+    pub factory_wrapper_map_site: Option<operations::model::Site>,
     pub programs: Vec<ProgramPopulation>,
     pub hostname_factory_callback_sites: Vec<operations::model::Site>,
     pub hostname_validation_callback_sites: Vec<operations::model::Site>,
@@ -218,6 +219,7 @@ fn bind_populations<'a>(
     Ok(DeclarationHistory {
         owner: owner.to_owned(),
         marker: marker.to_owned(),
+        factory_wrapper_map_site: None,
         programs,
         hostname_factory_callback_sites: Vec::new(),
         hostname_validation_callback_sites: Vec::new(),
@@ -406,6 +408,7 @@ fn declaration_history(
     let populations = bounds
         .program_populations()
         .map_err(|_error| Refusal::ProgramPopulations)?;
+    let factory_wrapper_map_site = bounds.factory_wrapper_map_site().clone();
     let mut declaration = bind_populations(
         graph,
         body.owner,
@@ -414,6 +417,7 @@ fn declaration_history(
         schedule.limits.serialized_bytes,
         hostname,
     )?;
+    declaration.factory_wrapper_map_site = Some(factory_wrapper_map_site);
     declaration.hostname_factory_callback_sites = hostname_factory_callback_sites;
     declaration.hostname_validation_callback_sites = hostname_validation_callback_sites;
     let profiles = DeclarationProfiles {
@@ -732,6 +736,7 @@ mod tests {
                 Ok(DeclarationHistory {
                     owner: "fake_schema".into(),
                     marker: "StagedSchema7".into(),
+                    factory_wrapper_map_site: None,
                     hostname_factory_callback_sites: Vec::new(),
                     hostname_validation_callback_sites: Vec::new(),
                     programs: vec![
@@ -825,6 +830,7 @@ mod tests {
                 Ok(DeclarationHistory {
                     owner: "fake_schema".into(),
                     marker: "StagedSchema7".into(),
+                    factory_wrapper_map_site: None,
                     programs: Vec::new(),
                     hostname_factory_callback_sites: Vec::new(),
                     hostname_validation_callback_sites: Vec::new(),
