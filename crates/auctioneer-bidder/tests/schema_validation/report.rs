@@ -195,6 +195,17 @@ fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option
     owner_peaks.values().copied().max()
 }
 
+fn project_dispatch_association(
+    association: Result<(&str, &str, [usize; 2]), &stack::DispatchRefusal>,
+) -> Result<StorageWorkDispatchAssociation, Refusal> {
+    let (owner, marker, roots) = association.map_err(|_error| Refusal::StorageLifecycle)?;
+    Ok(StorageWorkDispatchAssociation {
+        owner: owner.to_owned(),
+        marker: marker.to_owned(),
+        roots,
+    })
+}
+
 fn require_dispatch_association(
     dispatch: Result<&StorageWorkDispatchAssociation, Refusal>,
     owner: &str,
@@ -1082,8 +1093,9 @@ fn check_dispatch_release_coverage(
     release_roster: &[(String, String)],
     inputs: DispatchReleaseProofInputs<'_>,
 ) -> Result<(), Refusal> {
+    let association = project_dispatch_association(association)?;
     require_dispatch_association(
-        association,
+        Ok(&association),
         inputs.owner,
         inputs.marker,
         inputs.schedule.roots().into(),
@@ -2175,34 +2187,44 @@ mod tests {
     #[test]
     fn single_dispatch_storage_refuses_missing_dispatch_evidence() {
         assert_eq!(
-            require_dispatch_association(
-                Err(&stack::DispatchRefusal::MissingDispatcher),
-                "fake_owner",
-                "fake_marker",
-                [1, 2],
-            ),
+            super::project_dispatch_association(Ok(("fake_owner", "fake_marker", [1, 2]))),
+            Ok(super::StorageWorkDispatchAssociation {
+                owner: "fake_owner".to_owned(),
+                marker: "fake_marker".to_owned(),
+                roots: [1, 2],
+            })
+        );
+        assert_eq!(
+            super::project_dispatch_association(Err(
+                &super::stack::DispatchRefusal::MissingDispatcher
+            )),
             Err(Refusal::StorageLifecycle)
         );
     }
 
     #[test]
     fn single_dispatch_storage_requires_exact_dispatch_identity() {
+        let association = StorageWorkDispatchAssociation {
+            owner: "fake_owner".to_owned(),
+            marker: "fake_marker".to_owned(),
+            roots: [1, 2],
+        };
         assert_eq!(
-            require_dispatch_association(
-                Ok(("fake_owner", "fake_marker", [1, 2])),
-                "fake_owner",
-                "fake_marker",
-                [1, 2],
-            ),
+            require_dispatch_association(Ok(&association), "fake_owner", "fake_marker", [1, 2]),
             Ok(())
         );
-        for (field, association) in [
-            ("owner", ("fake_other", "fake_marker", [1, 2])),
-            ("marker", ("fake_owner", "fake_other", [1, 2])),
-            ("roots", ("fake_owner", "fake_marker", [1, 3])),
+        for (field, owner, marker, roots) in [
+            ("owner", "fake_other", "fake_marker", [1, 2]),
+            ("marker", "fake_owner", "fake_other", [1, 2]),
+            ("roots", "fake_owner", "fake_marker", [1, 3]),
         ] {
+            let association = StorageWorkDispatchAssociation {
+                owner: owner.to_owned(),
+                marker: marker.to_owned(),
+                roots,
+            };
             assert_eq!(
-                require_dispatch_association(Ok(association), "fake_owner", "fake_marker", [1, 2],),
+                require_dispatch_association(Ok(&association), "fake_owner", "fake_marker", [1, 2],),
                 Err(Refusal::StorageLifecycle),
                 "mismatched dispatch {field} must refuse"
             );
