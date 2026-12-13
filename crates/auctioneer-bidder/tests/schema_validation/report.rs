@@ -3799,58 +3799,60 @@ mod tests {
             .checked_add(1)
             .expect("aggregate total has headroom");
 
-        assert_eq!(
-            [
-                super::derive_storage_entropy_lifetime_join(storage, None, Some(per_cache_premise),),
-                super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), None),
-                super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), Some(0),),
-                super::derive_storage_entropy_lifetime_join(
-                    storage,
-                    Some(changed_per_cache),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &changed_owner,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &changed_owner_hostname,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &empty_owners,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &duplicate_owner,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &overflowing_owners,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &changed_generated,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &changed_hostname,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-                super::derive_storage_entropy_lifetime_join(
-                    &changed_total,
-                    Some(seed_entries),
-                    Some(per_cache_premise),
-                ),
-            ],
-            [Err(Refusal::StorageLifecycle); 12]
+        let refusal_results = [
+            super::derive_storage_entropy_lifetime_join(storage, None, Some(per_cache_premise)),
+            super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), None),
+            super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), Some(0)),
+            super::derive_storage_entropy_lifetime_join(
+                storage,
+                Some(changed_per_cache),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &changed_owner,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &changed_owner_hostname,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &empty_owners,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &duplicate_owner,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &overflowing_owners,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &changed_generated,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &changed_hostname,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+            super::derive_storage_entropy_lifetime_join(
+                &changed_total,
+                Some(seed_entries),
+                Some(per_cache_premise),
+            ),
+        ];
+        let expected = Err(Refusal::StorageLifecycle);
+        assert!(
+            refusal_results.iter().all(|result| result == &expected),
+            "each independently mutated join input must refuse"
         );
     }
 
