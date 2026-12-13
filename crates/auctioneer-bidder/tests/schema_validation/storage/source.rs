@@ -1739,10 +1739,10 @@ mod tests {
             .map(|row| (row.site.clone(), row.helper, row.callee.clone()))
             .collect::<Vec<_>>();
         assert_eq!(actual_primitives, expected_primitives);
-        let mut missing_inventory = schedule.clone();
+        let mut missing_inventory = (*schedule).clone();
         missing_inventory.primitive_storage.clear();
         assert!(!missing_inventory.primitive_storage_is_complete());
-        let mut unknown_effect = schedule.clone();
+        let mut unknown_effect = (*schedule).clone();
         let Some(row) = unknown_effect
             .primitive_storage
             .iter_mut()
