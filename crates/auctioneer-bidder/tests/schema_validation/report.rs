@@ -4759,19 +4759,30 @@ mod tests {
         expected_draft4_owners
             .sort_by(|left, right| (&left.owner, &left.marker).cmp(&(&right.owner, &right.marker)));
         assert!(!expected_draft4_owners.is_empty());
-        let has_unclassified_primitive = inspection
+        let unclassified_primitives = inspection
             .derivations
             .generated_storage
             .iter()
             .flat_map(|schedule| schedule.schedule.primitive_storage())
-            .any(|(_, helper, _, effect)| {
-                effect.is_none()
-                    && matches!(
-                        helper,
-                        operations::Primitive::Equality | operations::Primitive::Uniqueness
-                    )
+            .filter_map(|(_, helper, callee, effect)| {
+                effect.is_none().then_some((helper, callee.to_owned()))
             });
-        assert!(has_unclassified_primitive);
+        let unclassified_primitives =
+            unclassified_primitives.collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            unclassified_primitives,
+            std::collections::BTreeSet::from([
+                (
+                    operations::Primitive::Equality,
+                    "jsonschema::__private::cmp::equal".to_owned(),
+                ),
+                (
+                    operations::Primitive::Uniqueness,
+                    "jsonschema::__private::unique_items::is_unique".to_owned(),
+                ),
+            ]),
+            "only the reviewed-but-unbounded equality and uniqueness dependency calls remain open"
+        );
         assert_eq!(
             inspection
                 .derivations

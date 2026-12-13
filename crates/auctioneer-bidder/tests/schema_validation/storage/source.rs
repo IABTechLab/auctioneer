@@ -1966,6 +1966,7 @@ mod tests {
     #[test]
     fn unreviewed_primitive_storage_effects_refuse() {
         let unclassified = [
+            (Primitive::Equality, "jsonschema::__private::cmp::equal"),
             (Primitive::Equality, "serde_json::Value::eq"),
             (
                 Primitive::Uniqueness,
@@ -1973,7 +1974,7 @@ mod tests {
             ),
             (Primitive::Cleanup, "std::mem::drop"),
         ];
-        assert_eq!(unclassified.len(), 3);
+        assert_eq!(unclassified.len(), 4);
         for (helper, callee) in unclassified {
             assert_eq!(
                 super::primitive_storage_effect(helper, callee, None, None),
