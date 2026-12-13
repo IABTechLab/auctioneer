@@ -1592,8 +1592,8 @@ fn derive_storage_entropy_lifetime_join(
     seed_entries: Option<work::SeedEntryPopulation>,
     seed_entries_per_cache: Option<u64>,
 ) -> Result<StorageEntropyLifetimeJoin, Refusal> {
-    let seed_entries = seed_entries.ok_or(Refusal::StorageLifecycle)?;
-    let seed_entries_per_cache = seed_entries_per_cache
+    let required_seed_entries = seed_entries.ok_or(Refusal::StorageLifecycle)?;
+    let required_seed_entries_per_cache = seed_entries_per_cache
         .filter(|count| *count > 0)
         .ok_or(Refusal::StorageLifecycle)?;
     if storage.owners.is_empty() {
@@ -1628,14 +1628,14 @@ fn derive_storage_entropy_lifetime_join(
     }
 
     let (seed_generated, seed_hostname, seed_total, seed_per_cache, seed_entries_upper) =
-        seed_entries.counts();
+        required_seed_entries.counts();
     let checked_seed_entries = seed_total
         .checked_mul(seed_per_cache)
         .ok_or(Refusal::StorageLifecycle)?;
     if seed_generated != generated_cache_constructions_upper
         || seed_hostname != hostname_cache_constructions_upper
         || seed_total != cache_constructions_upper
-        || seed_per_cache != seed_entries_per_cache
+        || seed_per_cache != required_seed_entries_per_cache
         || seed_entries_upper != checked_seed_entries
     {
         return Err(Refusal::StorageLifecycle);
@@ -1645,7 +1645,7 @@ fn derive_storage_entropy_lifetime_join(
         generated_cache_constructions_upper,
         hostname_cache_constructions_upper,
         cache_constructions_upper,
-        seed_entries_per_cache,
+        seed_entries_per_cache: required_seed_entries_per_cache,
         seed_entries_upper,
         callback_storage_peak_bytes,
     })
@@ -4205,39 +4205,40 @@ mod tests {
     ) {
         let expected = Err(Refusal::StorageLifecycle);
         let mut module_drift = schedules.to_vec();
-        let schedule = module_drift
+        let module_drift_schedule = module_drift
             .iter_mut()
-            .find(|schedule| !schedule.initializer_programs.is_empty())
+            .find(|module_candidate| !module_candidate.initializer_programs.is_empty())
             .expect("source fixture includes a generated initializer");
-        let initializer = schedule
+        let module_drift_initializer = module_drift_schedule
             .initializer_programs
             .first_mut()
             .expect("selected schedule has an initializer");
-        let (module, symbol) = initializer
+        let (module_prefix, module_symbol_name) = module_drift_initializer
             .rsplit_once("::")
             .expect("generated initializer is module-qualified");
-        *initializer = format!("{module}_drift::{symbol}");
+        *module_drift_initializer = format!("{module_prefix}_drift::{module_symbol_name}");
 
         let mut symbol_drift = schedules.to_vec();
-        let schedule = symbol_drift
+        let symbol_drift_schedule = symbol_drift
             .iter_mut()
-            .find(|schedule| !schedule.initializer_programs.is_empty())
+            .find(|symbol_candidate| !symbol_candidate.initializer_programs.is_empty())
             .expect("source fixture includes a generated initializer");
-        let initializer = schedule
+        let symbol_drift_initializer = symbol_drift_schedule
             .initializer_programs
             .first_mut()
             .expect("selected schedule has an initializer");
-        let (module, symbol) = initializer
+        let (symbol_module_path, symbol_drift_name) = symbol_drift_initializer
             .rsplit_once("::")
             .expect("generated initializer is module-qualified");
-        *initializer = format!("{module}::{symbol}_drift");
+        *symbol_drift_initializer = format!("{symbol_module_path}::{symbol_drift_name}_drift");
 
         let mut duplicate_initializer = schedules.to_vec();
-        let schedule = duplicate_initializer
+        let duplicate_schedule = duplicate_initializer
             .iter_mut()
-            .find(|schedule| schedule.initializer_programs.len() > 1)
+            .find(|duplicate_candidate| duplicate_candidate.initializer_programs.len() > 1)
             .expect("source fixture includes an owner with multiple initializers");
-        schedule.initializer_programs[1] = schedule.initializer_programs[0].clone();
+        duplicate_schedule.initializer_programs[1] =
+            duplicate_schedule.initializer_programs[0].clone();
 
         assert_eq!(
             [
