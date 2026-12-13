@@ -4524,8 +4524,12 @@ mod tests {
             "the serialized source report stays incomplete until primitive and entropy lifetime proofs close"
         );
         assert_storage_proof_prerequisites_refuse_independently(inspection);
+        assert!(inspection.derivations.storage.matches_document(&json!({
+            "status":"Incomplete",
+            "reason":"storage_lifecycle_not_closed"
+        })));
         assert!(
-            inspection
+            !inspection
                 .derivations
                 .storage
                 .matches_document(&json!({"status":"Complete"}))
