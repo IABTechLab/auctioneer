@@ -182,6 +182,27 @@ struct StorageWorkJoin {
     cache_constructions_upper: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct StorageEntropyPopulation {
+    generated_cache_constructions_upper: u64,
+    hostname_cache_constructions_upper: u64,
+    cache_constructions_upper: u64,
+    seed_entries_per_cache: u64,
+    seed_entries_upper: u64,
+}
+
+impl StorageEntropyPopulation {
+    fn counts(self) -> (u64, u64, u64, u64, u64) {
+        (
+            self.generated_cache_constructions_upper,
+            self.hostname_cache_constructions_upper,
+            self.cache_constructions_upper,
+            self.seed_entries_per_cache,
+            self.seed_entries_upper,
+        )
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageWorkDispatchAssociation {
     owner: String,
@@ -473,6 +494,7 @@ struct ReportInspection {
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
     histories: work::SourceHistories,
     seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    storage_entropy_population: Result<StorageEntropyPopulation, Refusal>,
 }
 
 fn independent_program_search_upper(
@@ -505,6 +527,7 @@ pub(super) enum Refusal {
     SourceWindow,
     FormatProfile,
     ProgramProfile,
+    StorageEntropyPopulation,
     DependencyProfile(operations::premises::Refusal),
     DerivationOutput,
 }
@@ -1714,6 +1737,20 @@ fn derive_storage_work_join(
     })
 }
 
+fn derive_storage_entropy_population(
+    _storage: &StorageWorkJoin,
+    seed_counts: (u64, u64, u64, u64, u64),
+) -> Result<StorageEntropyPopulation, Refusal> {
+    let (generated, hostname, total, per_cache, seed_entries) = seed_counts;
+    Ok(StorageEntropyPopulation {
+        generated_cache_constructions_upper: generated,
+        hostname_cache_constructions_upper: hostname,
+        cache_constructions_upper: total,
+        seed_entries_per_cache: per_cache,
+        seed_entries_upper: seed_entries,
+    })
+}
+
 fn derive_callback_storage_peak_bytes(storage: &StorageWorkJoin) -> Result<usize, Refusal> {
     if storage.owners.is_empty() {
         return Err(Refusal::StorageLifecycle);
@@ -1964,6 +2001,13 @@ fn inspect_current_report(
                 census,
                 &coverage,
             )?;
+            let storage_entropy_population =
+                match (&current.derivations.storage_work_join, &source.seed_entries) {
+                    (Ok(storage), Ok(seed_entries)) => {
+                        derive_storage_entropy_population(storage, seed_entries.counts())
+                    }
+                    _ => Err(Refusal::StorageEntropyPopulation),
+                };
             Ok(ReportInspection {
                 document: current.document,
                 derivations: current.derivations,
@@ -1978,6 +2022,7 @@ fn inspect_current_report(
                 input_stack: source.input_stack,
                 histories: source.histories,
                 seed_entries: source.seed_entries,
+                storage_entropy_population,
             })
         })();
         recheck(seed, view, None)?;
@@ -3747,6 +3792,32 @@ mod tests {
                 seed_entries_upper,
             ))
         );
+        let storage = &inspection.derivations.storage_work_join;
+        assert!(storage.is_ok(), "actual source storage/work join");
+        let Ok(storage) = storage else {
+            return;
+        };
+        let work_counts = match &inspection.seed_entries {
+            Ok(population) => population.counts(),
+            Err(error) => panic!("actual Work-owned entropy population: {error:?}"),
+        };
+        assert_eq!(
+            inspection
+                .storage_entropy_population
+                .as_ref()
+                .map(|population| population.counts()),
+            Ok(work_counts)
+        );
+        for index in 0..5 {
+            let mut changed = work_counts;
+            changed[index] = changed[index].saturating_add(1);
+            assert_ne!(changed, work_counts);
+            assert_eq!(
+                super::derive_storage_entropy_population(storage, changed),
+                Err(super::Refusal::StorageEntropyPopulation),
+                "Storage/Work rejects entropy-population drift at count {index}"
+            );
+        }
     }
 
     fn assert_callback_storage_peak_ignores_invocation_multiplicity(
