@@ -165,6 +165,16 @@ struct StorageWorkJoin {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct StorageEntropyLifetimeJoin {
+    generated_cache_constructions_upper: u64,
+    hostname_cache_constructions_upper: u64,
+    cache_constructions_upper: u64,
+    seed_entries_per_cache: u64,
+    seed_entries_upper: u64,
+    callback_storage_peak_bytes: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageWorkDispatchAssociation {
     owner: String,
     marker: String,
@@ -416,6 +426,7 @@ struct DerivationResults {
     generated_storage: Vec<GeneratedStorageSchedule>,
     single_dispatch_storage: Result<SingleDispatchStorage, Refusal>,
     storage_work_join: Result<StorageWorkJoin, Refusal>,
+    storage_entropy_lifetime_join: Result<StorageEntropyLifetimeJoin, Refusal>,
 }
 
 impl DerivationResults {
@@ -1292,6 +1303,14 @@ fn derive_current_derivations(
         let inputs = storage_work_schedule_inputs(&generated_storage)?;
         derive_storage_work_join(&inputs, facts.declarations)
     });
+    let storage_entropy_lifetime_join = match (storage_work_join.as_ref(), storage_work) {
+        (Ok(join), Some(facts)) => derive_storage_entropy_lifetime_join(
+            join,
+            facts.seed_entries,
+            facts.seed_entries_per_cache,
+        ),
+        _ => Err(Refusal::StorageLifecycle),
+    };
     Ok(DerivationResults {
         storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -1301,6 +1320,7 @@ fn derive_current_derivations(
         generated_storage,
         single_dispatch_storage: Ok(single_dispatch_storage),
         storage_work_join,
+        storage_entropy_lifetime_join,
     })
 }
 
@@ -1516,6 +1536,14 @@ fn derive_storage_work_join(
     })
 }
 
+fn derive_storage_entropy_lifetime_join(
+    _storage: &StorageWorkJoin,
+    _seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    _seed_entries_per_cache: Option<u64>,
+) -> Result<StorageEntropyLifetimeJoin, Refusal> {
+    Err(Refusal::StorageLifecycle)
+}
+
 #[derive(Clone, Copy)]
 struct ValidationSourceFacts<'a> {
     forwarding: Option<&'a operations::source_syntax::OriginalCall>,
@@ -1526,6 +1554,8 @@ struct ValidationSourceFacts<'a> {
 #[derive(Clone, Copy)]
 struct StorageWorkFacts<'a> {
     declarations: &'a [work::DeclarationHistory],
+    seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    seed_entries_per_cache: Option<u64>,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -1749,6 +1779,8 @@ fn inspect_current_report(
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
                     storage_work: Some(StorageWorkFacts {
                         declarations: &source.histories.declarations,
+                        seed_entries: source.seed_entries,
+                        seed_entries_per_cache: source.numeric.seed_entries_per_cache(),
                     }),
                 },
                 census,
@@ -3533,6 +3565,142 @@ mod tests {
         );
     }
 
+    fn assert_storage_entropy_lifetime_join(inspection: &ReportInspection) {
+        let storage = inspection
+            .derivations
+            .storage_work_join
+            .as_ref()
+            .expect("source Storage/Work owner join is available");
+        let seed_entries = inspection
+            .seed_entries
+            .as_ref()
+            .expect("source-bounded Work seed population is available");
+        let (generated, hostname, total, per_cache, entries) = seed_entries.counts();
+        let callback_storage_peak_bytes = storage
+            .owners
+            .iter()
+            .map(|owner| owner.callback_storage_bytes_once)
+            .max()
+            .unwrap_or(0);
+        assert_eq!(
+            inspection.derivations.storage_entropy_lifetime_join,
+            Ok(super::StorageEntropyLifetimeJoin {
+                generated_cache_constructions_upper: generated,
+                hostname_cache_constructions_upper: hostname,
+                cache_constructions_upper: total,
+                seed_entries_per_cache: per_cache,
+                seed_entries_upper: entries,
+                callback_storage_peak_bytes,
+            })
+        );
+
+        let per_cache_premise = inspection
+            .numeric
+            .seed_entries_per_cache()
+            .expect("current reviewed premise supplies per-cache seed entries");
+        assert_extra_hostname_invocation_keeps_peak(
+            inspection,
+            per_cache_premise,
+            hostname,
+            entries,
+            callback_storage_peak_bytes,
+        );
+        assert_storage_entropy_join_refusals(
+            inspection,
+            storage,
+            per_cache_premise,
+            hostname,
+            total,
+        );
+    }
+
+    fn assert_extra_hostname_invocation_keeps_peak(
+        inspection: &ReportInspection,
+        per_cache_premise: u64,
+        hostname: u64,
+        entries: u64,
+        callback_storage_peak_bytes: usize,
+    ) {
+        let schedules =
+            super::storage_work_schedule_inputs(&inspection.derivations.generated_storage)
+                .expect("actual storage schedules project to the cross-owner input");
+        let mut declarations = inspection.histories.declarations.clone();
+        let callback = declarations
+            .iter_mut()
+            .find(|row| row.hostname_callbacks_upper > 0)
+            .expect("source fixture has a hostname callback owner");
+        callback.hostname_callbacks_upper = callback
+            .hostname_callbacks_upper
+            .checked_add(1)
+            .expect("callback invocation bound has headroom");
+        let more_calls_storage = super::derive_storage_work_join(&schedules, &declarations)
+            .expect("a source-bounded extra invocation keeps the same callback site");
+        let more_calls_seed = work::seed_entry_population(&declarations, Some(per_cache_premise))
+            .expect("source-bounded additional invocation has checked seed work");
+        let more_calls = super::derive_storage_entropy_lifetime_join(
+            &more_calls_storage,
+            Ok(more_calls_seed),
+            Some(per_cache_premise),
+        )
+        .expect("work invocation and one-live-cache storage populations join");
+        assert_eq!(
+            more_calls.hostname_cache_constructions_upper,
+            hostname
+                .checked_add(1)
+                .expect("hostname bound has headroom")
+        );
+        assert_eq!(
+            more_calls.seed_entries_upper,
+            entries
+                .checked_add(per_cache_premise)
+                .expect("seed-entry total has headroom")
+        );
+        assert_eq!(
+            more_calls.callback_storage_peak_bytes,
+            callback_storage_peak_bytes
+        );
+    }
+
+    fn assert_storage_entropy_join_refusals(
+        inspection: &ReportInspection,
+        storage: &super::StorageWorkJoin,
+        per_cache_premise: u64,
+        hostname: u64,
+        total: u64,
+    ) {
+        let changed_per_cache = work::seed_entry_population(
+            &inspection.histories.declarations,
+            per_cache_premise.checked_add(1),
+        )
+        .expect("changed per-cache input still produces a candidate Work result");
+        assert_eq!(
+            super::derive_storage_entropy_lifetime_join(
+                storage,
+                Ok(changed_per_cache),
+                Some(per_cache_premise),
+            ),
+            Err(Refusal::StorageLifecycle)
+        );
+
+        let mut changed_storage = storage.clone();
+        changed_storage.hostname_cache_constructions_upper = hostname
+            .checked_add(1)
+            .expect("hostname bound has headroom");
+        changed_storage.cache_constructions_upper = total
+            .checked_add(1)
+            .expect("total cache bound has headroom");
+        assert_eq!(
+            super::derive_storage_entropy_lifetime_join(
+                &changed_storage,
+                inspection
+                    .seed_entries
+                    .expect("source seed population is available"),
+                Some(per_cache_premise),
+            ),
+            Err(Refusal::StorageLifecycle)
+        );
+    }
+
     #[test]
     fn current_source_covers_every_discovered_owner() {
         let (
@@ -3568,6 +3736,7 @@ mod tests {
                 assert_report_call_inventory(&inspection, view);
                 assert_program_search_bounds(&inspection);
                 assert_seed_entry_population(&inspection);
+                assert_storage_entropy_lifetime_join(&inspection);
                 assert_generated_storage_roster_and_transfers(
                     &inspection.derivations,
                     view,
