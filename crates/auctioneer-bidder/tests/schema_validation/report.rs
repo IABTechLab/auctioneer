@@ -159,6 +159,21 @@ struct SingleDispatchStorage {
     peak_bytes: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct StorageProofInputs {
+    primitive_storage_coverage: Result<(), Refusal>,
+    entropy_lifetime_composition: Result<(), Refusal>,
+}
+
+impl StorageProofInputs {
+    fn pending() -> Self {
+        Self {
+            primitive_storage_coverage: Err(Refusal::MissingComponentStoragePremise),
+            entropy_lifetime_composition: Err(Refusal::MissingEntropyLifetimeComposition),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageWorkOwnerJoin {
     owner: String,
@@ -459,6 +474,7 @@ struct DerivationResults {
     storage_work_join: Result<StorageWorkJoin, Refusal>,
     callback_storage_peak_bytes: Result<usize, Refusal>,
     storage_entropy_population: Result<StorageEntropyPopulation, Refusal>,
+    storage_proof_inputs: StorageProofInputs,
 }
 
 impl DerivationResults {
@@ -530,6 +546,8 @@ pub(super) enum Refusal {
     FormatProfile,
     ProgramProfile,
     StorageEntropyPopulation,
+    MissingComponentStoragePremise,
+    MissingEntropyLifetimeComposition,
     DependencyProfile(operations::premises::Refusal),
     DerivationOutput,
 }
@@ -679,7 +697,8 @@ fn render_current_document(
             "conditional_on":"allocation_success", "ordinary_error_unwind_cleanup_excluded":false}],
         "derivations":derivations,
         "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
-            "clock_service_facts","entropy_service_facts","target_policy_and_funding_acceptance"],
+            "clock_service_facts","entropy_service_facts","thread_retained_random_state_storage",
+            "target_policy_and_funding_acceptance"],
         "observations":{"status":"not_collected","scope":"non_qualifying","rows":[]},
         "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established",
         "target_status":"TargetIncomplete", "resource_qualification":false,
@@ -1495,11 +1514,13 @@ fn derive_current_derivations(
             }),
         _ => Err(Refusal::StorageEntropyPopulation),
     };
+    let storage_proof_inputs = StorageProofInputs::pending();
     let storage = derive_storage_result(
         &single_dispatch_storage,
         &storage_work_join,
         &callback_storage_peak_bytes,
         &storage_entropy_population,
+        &storage_proof_inputs,
     );
     Ok(DerivationResults {
         storage,
@@ -1512,6 +1533,7 @@ fn derive_current_derivations(
         storage_work_join,
         callback_storage_peak_bytes,
         storage_entropy_population,
+        storage_proof_inputs,
     })
 }
 
@@ -1850,7 +1872,7 @@ fn derive_callback_storage_peak_bytes(storage: &StorageWorkJoin) -> Result<usize
         .ok_or(Refusal::StorageLifecycle)
 }
 
-fn derive_storage_result(
+fn derive_storage_components_result(
     single_dispatch_storage: &Result<SingleDispatchStorage, Refusal>,
     storage_work_join: &Result<StorageWorkJoin, Refusal>,
     callback_storage_peak_bytes: &Result<usize, Refusal>,
@@ -1860,6 +1882,31 @@ fn derive_storage_result(
         && storage_work_join.is_ok()
         && callback_storage_peak_bytes.is_ok()
         && storage_entropy_population.is_ok()
+    {
+        DerivationResult::Complete
+    } else {
+        DerivationResult::Incomplete(DerivationGap::StorageLifecycle)
+    }
+}
+
+// The component joins are necessary but not sufficient for the canonical
+// Storage row. Every reached primitive needs a storage disposition, and
+// RandomState overlap/retention must be owned at its actual lifetime sites.
+fn derive_storage_result(
+    single_dispatch_storage: &Result<SingleDispatchStorage, Refusal>,
+    storage_work_join: &Result<StorageWorkJoin, Refusal>,
+    callback_storage_peak_bytes: &Result<usize, Refusal>,
+    storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
+    proof_inputs: &StorageProofInputs,
+) -> DerivationResult {
+    if derive_storage_components_result(
+        single_dispatch_storage,
+        storage_work_join,
+        callback_storage_peak_bytes,
+        storage_entropy_population,
+    ) == DerivationResult::Complete
+        && proof_inputs.primitive_storage_coverage.is_ok()
+        && proof_inputs.entropy_lifetime_composition.is_ok()
     {
         DerivationResult::Complete
     } else {
@@ -2305,6 +2352,7 @@ fn check_report_policy(document: &Value) -> Result<(), Refusal> {
                 "allocator_allocation_success",
                 "clock_service_facts",
                 "entropy_service_facts",
+                "thread_retained_random_state_storage",
                 "target_policy_and_funding_acceptance"
             ]),
         ),
@@ -2864,7 +2912,8 @@ mod tests {
                 "attempted_work":{"status":"Incomplete","reason":"caller_attempt_closure_not_closed"}
             },
             "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
-                "clock_service_facts","entropy_service_facts","target_policy_and_funding_acceptance"],
+            "clock_service_facts","entropy_service_facts","thread_retained_random_state_storage",
+            "target_policy_and_funding_acceptance"],
             "observations":{"status":"not_collected","scope":"non_qualifying","rows":[]},
             "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established",
             "target_status":"TargetIncomplete", "resource_qualification":false,
@@ -3926,7 +3975,7 @@ mod tests {
 
     fn assert_storage_completion_status(inspection: &ReportInspection) {
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &inspection.derivations.single_dispatch_storage,
                 &inspection.derivations.storage_work_join,
                 &inspection.derivations.callback_storage_peak_bytes,
@@ -3944,7 +3993,7 @@ mod tests {
         let missing_entropy: Result<super::StorageEntropyPopulation, super::Refusal> =
             Err(super::Refusal::StorageEntropyPopulation);
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &missing_dispatch,
                 &inspection.derivations.storage_work_join,
                 &inspection.derivations.callback_storage_peak_bytes,
@@ -3954,7 +4003,7 @@ mod tests {
             "missing the single-dispatch peak keeps Storage incomplete"
         );
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &inspection.derivations.single_dispatch_storage,
                 &missing_join,
                 &inspection.derivations.callback_storage_peak_bytes,
@@ -3964,7 +4013,7 @@ mod tests {
             "missing the cross-owner join keeps Storage incomplete"
         );
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &inspection.derivations.single_dispatch_storage,
                 &inspection.derivations.storage_work_join,
                 &missing_callback,
@@ -3974,7 +4023,7 @@ mod tests {
             "missing the callback peak keeps Storage incomplete"
         );
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &inspection.derivations.single_dispatch_storage,
                 &inspection.derivations.storage_work_join,
                 &inspection.derivations.callback_storage_peak_bytes,
@@ -3984,9 +4033,55 @@ mod tests {
             "missing the entropy population keeps Storage incomplete"
         );
         assert_eq!(
-            inspection.derivations.storage.document(),
-            json!({"status":"Complete"}),
-            "Storage completion follows the actual dispatch, owner, callback and entropy joins"
+            inspection.document["derivations"]["storage"],
+            json!({"status":"Incomplete","reason":"storage_lifecycle_not_closed"}),
+            "the serialized source report stays incomplete until primitive and entropy lifetime proofs close"
+        );
+        assert_eq!(
+            inspection
+                .derivations
+                .storage_proof_inputs
+                .primitive_storage_coverage,
+            Err(super::Refusal::MissingComponentStoragePremise),
+            "primitive storage coverage is explicitly not derived"
+        );
+        assert_eq!(
+            inspection
+                .derivations
+                .storage_proof_inputs
+                .entropy_lifetime_composition,
+            Err(super::Refusal::MissingEntropyLifetimeComposition),
+            "population equality does not establish entropy overlap or retention"
+        );
+        let only_entropy_missing = super::StorageProofInputs {
+            primitive_storage_coverage: Ok(()),
+            entropy_lifetime_composition: Err(super::Refusal::MissingEntropyLifetimeComposition),
+        };
+        let only_primitive_missing = super::StorageProofInputs {
+            primitive_storage_coverage: Err(super::Refusal::MissingComponentStoragePremise),
+            entropy_lifetime_composition: Ok(()),
+        };
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &inspection.derivations.storage_work_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &inspection.derivations.storage_entropy_population,
+                &only_entropy_missing,
+            ),
+            incomplete,
+            "entropy lifetime composition is an independent Storage prerequisite"
+        );
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &inspection.derivations.storage_work_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &inspection.derivations.storage_entropy_population,
+                &only_primitive_missing,
+            ),
+            incomplete,
+            "primitive storage coverage is an independent Storage prerequisite"
         );
         assert!(
             inspection
@@ -4021,7 +4116,7 @@ mod tests {
         let missing_entropy: Result<super::StorageEntropyPopulation, super::Refusal> =
             Err(super::Refusal::StorageEntropyPopulation);
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &missing_dispatch,
                 &inspection.derivations.storage_work_join,
                 &inspection.derivations.callback_storage_peak_bytes,
@@ -4031,7 +4126,7 @@ mod tests {
             "missing the single-dispatch peak keeps Storage incomplete"
         );
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &inspection.derivations.single_dispatch_storage,
                 &missing_join,
                 &inspection.derivations.callback_storage_peak_bytes,
@@ -4041,7 +4136,7 @@ mod tests {
             "missing the cross-owner join keeps Storage incomplete"
         );
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &inspection.derivations.single_dispatch_storage,
                 &inspection.derivations.storage_work_join,
                 &missing_callback,
@@ -4051,7 +4146,7 @@ mod tests {
             "missing the callback peak keeps Storage incomplete"
         );
         assert_eq!(
-            super::derive_storage_result(
+            super::derive_storage_components_result(
                 &inspection.derivations.single_dispatch_storage,
                 &inspection.derivations.storage_work_join,
                 &inspection.derivations.callback_storage_peak_bytes,
