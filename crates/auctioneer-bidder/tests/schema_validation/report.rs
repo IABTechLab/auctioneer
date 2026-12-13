@@ -3801,6 +3801,13 @@ mod tests {
             Ok(population) => population.counts(),
             Err(error) => panic!("actual Work-owned entropy population: {error:?}"),
         };
+        let original_axes = [
+            work_counts.0,
+            work_counts.1,
+            work_counts.2,
+            work_counts.3,
+            work_counts.4,
+        ];
         assert_eq!(
             inspection
                 .storage_entropy_population
@@ -3809,11 +3816,14 @@ mod tests {
             Ok(work_counts)
         );
         for index in 0..5 {
-            let mut changed = work_counts;
+            let mut changed = original_axes;
             changed[index] = changed[index].saturating_add(1);
-            assert_ne!(changed, work_counts);
+            assert_ne!(changed, original_axes);
             assert_eq!(
-                super::derive_storage_entropy_population(storage, changed),
+                super::derive_storage_entropy_population(
+                    storage,
+                    (changed[0], changed[1], changed[2], changed[3], changed[4]),
+                ),
                 Err(super::Refusal::StorageEntropyPopulation),
                 "Storage/Work rejects entropy-population drift at count {index}"
             );
