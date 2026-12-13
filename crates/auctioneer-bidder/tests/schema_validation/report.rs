@@ -3891,7 +3891,10 @@ mod tests {
             ))
         );
         let storage_result = &inspection.derivations.storage_work_join;
-        assert!(storage_result.is_ok(), "actual source storage/work join");
+        assert!(
+            matches!(storage_result, Ok(_)),
+            "actual source storage/work join"
+        );
         let Ok(storage_join) = storage_result else {
             return;
         };
@@ -3899,6 +3902,18 @@ mod tests {
             Ok(population) => population.counts(),
             Err(error) => panic!("actual Work-owned entropy population: {error:?}"),
         };
+        assert_storage_entropy_population(inspection, work_counts);
+        assert_storage_completion_refusals(inspection);
+        assert_storage_completion_status(inspection);
+        assert_storage_entropy_count_mutations(storage_join, work_counts);
+        assert_storage_entropy_owner_mutations(storage_join, work_counts);
+        assert_storage_entropy_overflow_mutations(storage_join, work_counts);
+    }
+
+    fn assert_storage_entropy_population(
+        inspection: &ReportInspection,
+        work_counts: (u64, u64, u64, u64, u64),
+    ) {
         assert_eq!(
             inspection
                 .derivations
@@ -3907,8 +3922,9 @@ mod tests {
                 .map(|population| population.counts()),
             Ok(work_counts)
         );
-        assert!(inspection.derivations.single_dispatch_storage.is_ok());
-        assert!(inspection.derivations.callback_storage_peak_bytes.is_ok());
+    }
+
+    fn assert_storage_completion_status(inspection: &ReportInspection) {
         assert_eq!(
             super::derive_storage_result(
                 &inspection.derivations.single_dispatch_storage,
@@ -3984,9 +4000,66 @@ mod tests {
                 .storage
                 .matches_document(&json!({"status":"Complete","extra":true}))
         );
-        assert_storage_entropy_count_mutations(storage_join, work_counts);
-        assert_storage_entropy_owner_mutations(storage_join, work_counts);
-        assert_storage_entropy_overflow_mutations(storage_join, work_counts);
+    }
+
+    fn assert_storage_completion_refusals(inspection: &ReportInspection) {
+        assert!(matches!(
+            &inspection.derivations.single_dispatch_storage,
+            Ok(_)
+        ));
+        assert!(matches!(
+            &inspection.derivations.callback_storage_peak_bytes,
+            Ok(_)
+        ));
+        let incomplete =
+            super::DerivationResult::Incomplete(super::DerivationGap::StorageLifecycle);
+        let missing_dispatch: Result<super::SingleDispatchStorage, super::Refusal> =
+            Err(super::Refusal::StorageLifecycle);
+        let missing_join: Result<super::StorageWorkJoin, super::Refusal> =
+            Err(super::Refusal::StorageLifecycle);
+        let missing_callback: Result<usize, super::Refusal> = Err(super::Refusal::StorageLifecycle);
+        let missing_entropy: Result<super::StorageEntropyPopulation, super::Refusal> =
+            Err(super::Refusal::StorageEntropyPopulation);
+        assert_eq!(
+            super::derive_storage_result(
+                &missing_dispatch,
+                &inspection.derivations.storage_work_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &inspection.derivations.storage_entropy_population,
+            ),
+            incomplete,
+            "missing the single-dispatch peak keeps Storage incomplete"
+        );
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &missing_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &inspection.derivations.storage_entropy_population,
+            ),
+            incomplete,
+            "missing the cross-owner join keeps Storage incomplete"
+        );
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &inspection.derivations.storage_work_join,
+                &missing_callback,
+                &inspection.derivations.storage_entropy_population,
+            ),
+            incomplete,
+            "missing the callback peak keeps Storage incomplete"
+        );
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &inspection.derivations.storage_work_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &missing_entropy,
+            ),
+            incomplete,
+            "missing the entropy population keeps Storage incomplete"
+        );
     }
 
     fn assert_storage_entropy_count_mutations(
