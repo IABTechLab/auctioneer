@@ -904,7 +904,7 @@ fn validate_initializer_cleanup(
     partial_paths: &[&stack::CacheCleanupPath],
     unwind_paths: &[&stack::CacheCleanupPath],
 ) -> Result<(), Refusal> {
-    let ((field, program, initializer, _), cleanup) = initializers
+    let ((field, program, initializer, completed_siblings), cleanup) = initializers
         .get(index)
         .zip(lifecycle.initializers.get(index))
         .ok_or(Refusal::StorageLifecycle)?;
@@ -924,6 +924,7 @@ fn validate_initializer_cleanup(
     if partial.initializer.as_ref() != Some(*initializer)
         || partial.trigger != cleanup.none_at
         || partial.initialized_fields != initialized_fields
+        || !completed_siblings.iter().eq(initialized_fields.iter())
         || partial.drops != cleanup_duties(&cleanup.none_drops)
         || component.field.as_str() != *field
         || component.program.as_str() != *program
@@ -962,6 +963,126 @@ fn validate_readiness_cleanup(
         return Err(Refusal::StorageLifecycle);
     }
     Ok(())
+}
+
+fn derive_storage_field_release(
+    index: usize,
+    initializers: &[ScheduledInitializer<'_>],
+    lifecycle: &GeneratedFieldLifecycleData,
+    components: &GeneratedStorageComponents,
+    paths: &[stack::CacheCleanupPath],
+    wrapper: &str,
+) -> Result<StorageFieldRelease, Refusal> {
+    use stack::CacheCleanupKind::{ReturnedNone, Unwind};
+
+    let (field, program, initializer, completed_siblings) =
+        *initializers.get(index).ok_or(Refusal::StorageLifecycle)?;
+    let cleanup = lifecycle
+        .initializers
+        .get(index)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let component = components
+        .initializers
+        .get(index)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let partial = paths
+        .iter()
+        .find(|path| path.kind == ReturnedNone && path.initializer.as_ref() == Some(initializer))
+        .ok_or(Refusal::StorageLifecycle)?;
+    let unwind = paths
+        .iter()
+        .find(|path| path.kind == Unwind && path.trigger == cleanup.unwind_region)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let initialized_fields = initializers
+        .iter()
+        .take(index)
+        .map(|(initialized_field, _, _, _)| (*initialized_field).to_owned())
+        .collect::<Vec<_>>();
+    let wrapper_drop = lifecycle
+        .wrapper_drop
+        .get(index)
+        .ok_or(Refusal::StorageLifecycle)?
+        .clone();
+    let expected_wrapper_drop = DropDutyData {
+        field: field.to_owned(),
+        program: program.to_owned(),
+        site: initializer.clone(),
+    };
+    if partial.trigger != cleanup.none_at
+        || partial.initialized_fields != initialized_fields
+        || !completed_siblings.iter().eq(initialized_fields.iter())
+        || partial.drops != cleanup_duties(&cleanup.none_drops)
+        || unwind.initializer.is_some()
+        || unwind.initialized_fields != initialized_fields
+        || unwind.drops != cleanup_duties(&cleanup.unwind_drops)
+        || component.field.as_str() != field
+        || component.program.as_str() != program
+        || &component.initializer != initializer
+        || component.none_at != cleanup.none_at
+        || component.unwind_region != cleanup.unwind_region
+        || wrapper_drop != expected_wrapper_drop
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(StorageFieldRelease {
+        wrapper: wrapper.to_owned(),
+        field: field.to_owned(),
+        program: program.to_owned(),
+        initializer: initializer.clone(),
+        completed_siblings: completed_siblings.to_vec(),
+        partial_path: partial.trigger.clone(),
+        partial_initialized_fields: partial.initialized_fields.clone(),
+        partial_drops: partial.drops.clone(),
+        unwind_path: unwind.trigger.clone(),
+        unwind_initialized_fields: unwind.initialized_fields.clone(),
+        unwind_drops: unwind.drops.clone(),
+        wrapper_drop,
+        component_bytes: component.bytes,
+    })
+}
+
+fn derive_storage_field_releases(
+    schedule: &storage::OwnerSchedule,
+    lifecycle: &GeneratedFieldLifecycleData,
+    components: &GeneratedStorageComponents,
+    paths: &[stack::CacheCleanupPath],
+) -> Result<Vec<StorageFieldRelease>, Refusal> {
+    let initializers = schedule.initializers().collect::<Vec<_>>();
+    let partial_count = paths
+        .iter()
+        .filter(|path| path.kind == stack::CacheCleanupKind::ReturnedNone)
+        .count();
+    let unwind_count = paths
+        .iter()
+        .filter(|path| path.kind == stack::CacheCleanupKind::Unwind)
+        .count();
+    let expected_unwind_count = initializers
+        .len()
+        .checked_add(1)
+        .ok_or(Refusal::StorageLifecycle)?;
+    if lifecycle.initializers.len() != initializers.len()
+        || lifecycle.wrapper_drop.len() != initializers.len()
+        || components.initializers.len() != initializers.len()
+        || partial_count != initializers.len()
+        || unwind_count != expected_unwind_count
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    initializers
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            derive_storage_field_release(
+                index,
+                &initializers,
+                lifecycle,
+                components,
+                paths,
+                schedule.wrapper(),
+            )
+        })
+        .collect()
 }
 
 fn validate_hostname_callback_cleanup(
@@ -1102,6 +1223,7 @@ fn join_storage_cleanup_paths(
     if component_sum != components.bundle[3] {
         return Err(Refusal::StorageLifecycle);
     }
+    let field_releases = derive_storage_field_releases(schedule, lifecycle, components, paths)?;
     Ok(StorageCleanupComposition {
         fields: field_count,
         partial_return_paths: partial_paths.len(),
@@ -1110,7 +1232,7 @@ fn join_storage_cleanup_paths(
         hostname_callbacks,
         largest_initializer_prefix_bytes,
         covered_bundle_peak_bytes: components.bundle[3],
-        field_releases: Vec::new(),
+        field_releases,
     })
 }
 
@@ -1121,6 +1243,7 @@ struct DispatchReleaseProofInputs<'a> {
     lifecycle: &'a GeneratedFieldLifecycleData,
     cleanup: &'a StorageCleanupComposition,
     components: &'a GeneratedStorageComponents,
+    stack_data: &'a stack::GeneratedStackData,
     owner: &'a str,
     marker: &'a str,
 }
@@ -1131,6 +1254,16 @@ fn check_dispatch_release_coverage(
     inputs: DispatchReleaseProofInputs<'_>,
 ) -> Result<(), Refusal> {
     let association = project_dispatch_association(association_result)?;
+    let stack_paths = inputs
+        .stack_data
+        .cache_cleanup_paths()
+        .map_err(|_error| Refusal::StorageLifecycle)?;
+    let expected_field_releases = derive_storage_field_releases(
+        inputs.schedule,
+        inputs.lifecycle,
+        inputs.components,
+        &stack_paths,
+    )?;
     require_dispatch_association(
         Ok(&association),
         inputs.owner,
@@ -1156,6 +1289,7 @@ fn check_dispatch_release_coverage(
         || inputs.cleanup.hostname_callbacks != callback_count
         || inputs.cleanup.covered_bundle_peak_bytes != inputs.components.bundle[3]
         || inputs.cleanup.largest_initializer_prefix_bytes != expected_largest_initializer_prefix
+        || inputs.cleanup.field_releases != expected_field_releases
     {
         return Err(Refusal::StorageLifecycle);
     }
@@ -1194,6 +1328,10 @@ fn derive_single_dispatch_storage(
                 .as_ref()
                 .map_err(|_error| Refusal::StorageLifecycle)?;
             let components = row.components.as_ref().ok_or(Refusal::StorageLifecycle)?;
+            let stack_data = row
+                .stack
+                .as_ref()
+                .map_err(|_error| Refusal::StorageLifecycle)?;
             let actual_release_roster = dispatch
                 .release_roster()
                 .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
@@ -1207,6 +1345,7 @@ fn derive_single_dispatch_storage(
                     lifecycle: &row.lifecycle,
                     cleanup: &row.cleanup,
                     components,
+                    stack_data,
                     owner: &row.owner,
                     marker: &row.marker,
                 },
@@ -5500,6 +5639,158 @@ mod tests {
                 .all(|(_, result)| *result == Ok((true, true, true, true))),
             "canonical report must retain the AST-derived dispatch roots and cache-release roster: {outcomes:?}"
         );
+        let mut checked_release_rows = 0_usize;
+        for row in &report.generated_storage {
+            if row.cleanup.field_releases.is_empty() {
+                continue;
+            }
+            assert_dispatch_release_rows_refuse_mutations(row);
+            checked_release_rows += 1;
+        }
+        assert!(
+            checked_release_rows > 0,
+            "the source fixture exercises at least one generated cache release row"
+        );
+    }
+
+    fn assert_dispatch_release_rows_refuse_mutations(row: &super::GeneratedStorageSchedule) {
+        let dispatch = row
+            .dispatch
+            .as_ref()
+            .expect("current source has parsed dispatcher release evidence");
+        let stack_data = row
+            .stack
+            .as_ref()
+            .expect("current source has parsed stack cleanup evidence");
+        let components = row
+            .components
+            .as_ref()
+            .expect("current source has generated component accounting");
+        let release_roster = dispatch
+            .release_roster()
+            .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
+            .collect::<Vec<_>>();
+        let verify = |cleanup: &super::StorageCleanupComposition| {
+            super::check_dispatch_release_coverage(
+                Ok(dispatch.association()),
+                &release_roster,
+                super::DispatchReleaseProofInputs {
+                    expected_release_roster: &release_roster,
+                    schedule: &row.schedule,
+                    lifecycle: &row.lifecycle,
+                    cleanup,
+                    components,
+                    stack_data,
+                    owner: &row.owner,
+                    marker: &row.marker,
+                },
+            )
+        };
+
+        let mutations = storage_release_mutations(&row.cleanup);
+        let outcomes = mutations.iter().map(verify).collect::<Vec<_>>();
+        assert_eq!(
+            outcomes,
+            vec![Err(Refusal::StorageLifecycle); 11],
+            "dispatcher release coverage refuses each independently changed source row"
+        );
+    }
+
+    fn storage_release_mutations(
+        cleanup: &super::StorageCleanupComposition,
+    ) -> [super::StorageCleanupComposition; 11] {
+        let mut missing_release = cleanup.clone();
+        assert!(missing_release.field_releases.pop().is_some());
+
+        let mut changed_field = cleanup.clone();
+        first_field_release_mut(&mut changed_field)
+            .field
+            .push_str("_drift");
+        let mut changed_siblings = cleanup.clone();
+        first_field_release_mut(&mut changed_siblings)
+            .completed_siblings
+            .push("unowned_sibling".to_owned());
+
+        let mut changed_partial_path = cleanup.clone();
+        let partial_function = first_field_release_mut(&mut changed_partial_path)
+            .partial_path
+            .function;
+        first_field_release_mut(&mut changed_partial_path)
+            .partial_path
+            .function = partial_function
+            .checked_add(1)
+            .expect("source fixture site has headroom");
+        let mut changed_partial_fields = cleanup.clone();
+        first_field_release_mut(&mut changed_partial_fields)
+            .partial_initialized_fields
+            .push("unowned_field".to_owned());
+        let mut changed_partial_drops = cleanup.clone();
+        let partial_release = first_field_release_mut(&mut changed_partial_drops);
+        let partial_site = partial_release.initializer.clone();
+        partial_release.partial_drops.push(stack::CacheCleanupDuty {
+            field: "unowned_field".to_owned(),
+            program: "unowned_program".to_owned(),
+            site: partial_site,
+        });
+
+        let mut changed_unwind_path = cleanup.clone();
+        let unwind_function = first_field_release_mut(&mut changed_unwind_path)
+            .unwind_path
+            .function;
+        first_field_release_mut(&mut changed_unwind_path)
+            .unwind_path
+            .function = unwind_function
+            .checked_add(1)
+            .expect("source fixture site has headroom");
+        let mut changed_unwind_fields = cleanup.clone();
+        first_field_release_mut(&mut changed_unwind_fields)
+            .unwind_initialized_fields
+            .push("unowned_field".to_owned());
+        let mut changed_unwind_drops = cleanup.clone();
+        let unwind_release = first_field_release_mut(&mut changed_unwind_drops);
+        let unwind_site = unwind_release.initializer.clone();
+        unwind_release.unwind_drops.push(stack::CacheCleanupDuty {
+            field: "unowned_field".to_owned(),
+            program: "unowned_program".to_owned(),
+            site: unwind_site,
+        });
+
+        let mut changed_wrapper_drop = cleanup.clone();
+        first_field_release_mut(&mut changed_wrapper_drop)
+            .wrapper_drop
+            .field
+            .push_str("_drift");
+        let mut changed_component_bytes = cleanup.clone();
+        let component_bytes = first_field_release_mut(&mut changed_component_bytes)
+            .component_bytes
+            .first_mut()
+            .expect("source fixture has an initializer component");
+        *component_bytes = component_bytes
+            .checked_add(1)
+            .expect("source fixture component has headroom");
+
+        [
+            missing_release,
+            changed_field,
+            changed_siblings,
+            changed_partial_path,
+            changed_partial_fields,
+            changed_partial_drops,
+            changed_unwind_path,
+            changed_unwind_fields,
+            changed_unwind_drops,
+            changed_wrapper_drop,
+            changed_component_bytes,
+        ]
+    }
+
+    fn first_field_release_mut(
+        cleanup: &mut super::StorageCleanupComposition,
+    ) -> &mut super::StorageFieldRelease {
+        cleanup
+            .field_releases
+            .first_mut()
+            .expect("source fixture has a generated field release")
     }
 
     fn assert_source_derivation_output(report: &CurrentReport) {
