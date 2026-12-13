@@ -424,11 +424,7 @@ impl OwnerSchedule {
     }
 
     pub(in crate::schema_validation) fn primitive_storage_is_complete(&self) -> bool {
-        !self.primitive_storage.is_empty()
-            && self
-                .primitive_storage
-                .iter()
-                .all(|row| row.effect.is_some())
+        primitive_storage_effects_are_complete(self.primitive_storage.iter().map(|row| row.effect))
     }
 
     pub(in crate::schema_validation) fn has_draft4_temporary(&self) -> bool {
@@ -1220,6 +1216,19 @@ fn validation_functions(
     Ok(visited)
 }
 
+fn primitive_storage_effects_are_complete(
+    effects: impl Iterator<Item = Option<PrimitiveStorageEffect>>,
+) -> bool {
+    let mut saw_effect = false;
+    for effect in effects {
+        saw_effect = true;
+        if effect.is_none() {
+            return false;
+        }
+    }
+    saw_effect
+}
+
 fn typed_method(receiver: Option<&Binding>, callee: &str, ty: &Ty, method: &str) -> bool {
     receiver
         .is_some_and(|binding| &binding.ty == ty && callee == format!("{:?}::{method}", binding.ty))
@@ -1739,19 +1748,28 @@ mod tests {
             .map(|row| (row.site.clone(), row.helper, row.callee.clone()))
             .collect::<Vec<_>>();
         assert_eq!(actual_primitives, expected_primitives);
-        let mut missing_inventory = (*schedule).clone();
-        missing_inventory.primitive_storage.clear();
-        assert!(!missing_inventory.primitive_storage_is_complete());
-        let mut unknown_effect = (*schedule).clone();
-        let Some(row) = unknown_effect
+        assert!(!super::primitive_storage_effects_are_complete(
+            std::iter::empty()
+        ));
+        let mut replaced_effect = false;
+        if !schedule
             .primitive_storage
-            .iter_mut()
-            .find(|row| row.effect.is_some())
-        else {
+            .iter()
+            .any(|row| row.effect.is_some())
+        {
             panic!("each owner reaches a primitive with a reviewed storage disposition");
-        };
-        row.effect = None;
-        assert!(!unknown_effect.primitive_storage_is_complete());
+        }
+        let unknown_effect = schedule.primitive_storage.iter().map(|row| {
+            if !replaced_effect && row.effect.is_some() {
+                replaced_effect = true;
+                None
+            } else {
+                row.effect
+            }
+        });
+        assert!(!super::primitive_storage_effects_are_complete(
+            unknown_effect
+        ));
         for row in &schedule.primitive_storage {
             if row.helper == Primitive::Numeric
                 && row.callee == "jsonschema::__private::types::is_integer_draft4"
