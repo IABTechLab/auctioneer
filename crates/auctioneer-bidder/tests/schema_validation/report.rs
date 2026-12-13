@@ -2031,12 +2031,14 @@ mod tests {
     use super::{
         Bodies, CleanupData, Config, ContextDuty, ContextRole, CoverageData, CurrentReport,
         DerivationResults, DropDutyData, Duty, GeneratedStorageComponents,
-        GeneratedStorageInitializer, Refusal, RegistryProjection, ReportInspection,
-        ResolvedRegexDependencies, SingleDispatchStorage, Site, StorageCleanupComposition,
-        ValidationSourceFacts, check_configuration_binding, check_current_output,
-        check_current_report, check_dependency_context, check_program_context, describe_validation,
-        independent_program_search_upper, inspect_current_report, join_storage_cleanup_paths,
-        maximum_owner_peak, qualification_refusal, require_dispatch_association,
+        GeneratedStorageInitializer, GeneratedStorageSchedule, Refusal, RegistryProjection,
+        ReportInspection, ResolvedRegexDependencies, SingleDispatchStorage, Site,
+        StorageCleanupComposition, StorageWorkJoin, ValidationSourceFacts,
+        check_configuration_binding, check_current_output, check_current_report,
+        check_dependency_context, check_program_context, derive_storage_work_join,
+        describe_validation, independent_program_search_upper, inspect_current_report,
+        join_storage_cleanup_paths, maximum_owner_peak, qualification_refusal,
+        require_dispatch_association,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
