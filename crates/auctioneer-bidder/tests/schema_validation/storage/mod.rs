@@ -10,7 +10,7 @@
 mod source;
 pub(super) use source::{
     FieldInitializer, GeneratedFieldLifecycle, OptionMapTransfer, OwnerSchedule, PrefixCleanup,
-    factory_initializers_data, owner_schedule_data,
+    PrimitiveStorageEffect, factory_initializers_data, owner_schedule_data,
 };
 
 use std::iter::once;

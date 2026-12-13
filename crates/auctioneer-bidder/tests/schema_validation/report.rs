@@ -4363,7 +4363,7 @@ mod tests {
                     iterator_sites += 1;
                     assert_eq!(
                         effect,
-                        Some(storage::PrimitiveStorageEffect::NoAdditionalHeap),
+                        Some(super::storage::PrimitiveStorageEffect::NoAdditionalHeap),
                         "I1 storage applies only to exact borrowed iterator constructors: {callee}"
                     );
                 }
