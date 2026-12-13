@@ -644,6 +644,9 @@ fn factory_link<'a>(
         || target_function.result != Ty::Option(Box::new(parameter.ty.clone()))
         || receiver.ty != target_function.result
         || mapped.value.ty != factory.result
+        || mapped.value.borrowed
+        || mapped.value.origin != Origin::Temporary(mapped.site.clone())
+        || mapped.value.declaration.is_some()
         || parameter.origin
             != (Origin::Projection {
                 base: Box::new(receiver.origin.clone()),

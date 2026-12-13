@@ -383,6 +383,9 @@ fn check_option_map_transfer(
                 member: "Some".to_owned(),
             })
         || map.output.ty != Ty::Option(Box::new(Ty::Cache(wrapper.to_owned())))
+        || map.output.borrowed
+        || map.output.origin != Origin::Temporary(map.site.clone())
+        || map.output.declaration.is_some()
         || lifecycle.transfers.iter().enumerate().any(|(index, site)| {
             lifecycle
                 .transfers
@@ -4400,6 +4403,32 @@ mod tests {
             super::check_option_map_transfer(row.schedule.wrapper(), &row.lifecycle),
             Ok(())
         );
+        for mutation in [
+            "borrowed-output",
+            "foreign-output-origin",
+            "wrong-output-site",
+            "declared-output",
+        ] {
+            let mut lifecycle = row.lifecycle.clone();
+            let map = &mut lifecycle.option_map_transfer;
+            match mutation {
+                "borrowed-output" => map.output.borrowed = true,
+                "foreign-output-origin" => {
+                    map.output.origin = super::Origin::Static("fake_foreign_output".to_owned());
+                }
+                "wrong-output-site" => match &mut map.output.origin {
+                    super::Origin::Temporary(site) => site.lexical.push(0),
+                    _ => panic!("the output starts as a temporary"),
+                },
+                "declared-output" => map.output.declaration = Some(map.site.clone()),
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                super::check_option_map_transfer(row.schedule.wrapper(), &lifecycle),
+                Err(super::Refusal::StorageLifecycle),
+                "report rejects {mutation}"
+            );
+        }
     }
 
     fn assert_staged_schema_phase(report: &DerivationResults) {
