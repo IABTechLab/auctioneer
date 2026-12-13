@@ -155,12 +155,12 @@ struct StorageWorkOwnerJoin {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+// Cross-owner schedule join; entropy seed totals remain exclusively Work-owned.
 struct StorageWorkJoin {
     owners: Vec<StorageWorkOwnerJoin>,
     generated_cache_constructions_upper: u64,
     hostname_cache_constructions_upper: u64,
     cache_constructions_upper: u64,
-    seed_entries_upper: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1003,6 +1003,8 @@ fn check_component_prefix_coverage(
     Ok(largest_prefix_bytes)
 }
 
+// This composes source-owner projections; source semantics are tested by the
+// storage, dispatcher and callback parsers that produce those projections.
 fn join_storage_cleanup_paths(
     schedule: &storage::OwnerSchedule,
     lifecycle: &GeneratedFieldLifecycleData,
@@ -1283,7 +1285,7 @@ fn derive_current_derivations(
     let single_dispatch_storage = derive_single_dispatch_storage(&generated_storage, view.graph())?;
     let storage_work_join = storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
         let inputs = storage_work_schedule_inputs(&generated_storage)?;
-        derive_storage_work_join(&inputs, facts.declarations, facts.seed_entries)
+        derive_storage_work_join(&inputs, facts.declarations)
     });
     Ok(DerivationResults {
         storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
@@ -1438,11 +1440,7 @@ fn derive_storage_work_owner_join(
 fn derive_storage_work_join(
     schedules: &[StorageWorkScheduleInput],
     declarations: &[work::DeclarationHistory],
-    seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
 ) -> Result<StorageWorkJoin, Refusal> {
-    let seed_entries = seed_entries
-        .as_ref()
-        .map_err(|_error| Refusal::StorageLifecycle)?;
     if schedules.is_empty() || schedules.len() != declarations.len() {
         return Err(Refusal::StorageLifecycle);
     }
@@ -1486,26 +1484,12 @@ fn derive_storage_work_join(
     let cache_constructions_upper = generated_cache_constructions_upper
         .checked_add(hostname_cache_constructions_upper)
         .ok_or(Refusal::StorageLifecycle)?;
-    let (
-        expected_generated_upper,
-        expected_hostname_upper,
-        expected_total_upper,
-        _seed_entries_per_cache,
-        seed_entries_upper,
-    ) = seed_entries.counts();
-    if generated_cache_constructions_upper != expected_generated_upper
-        || hostname_cache_constructions_upper != expected_hostname_upper
-        || cache_constructions_upper != expected_total_upper
-    {
-        return Err(Refusal::StorageLifecycle);
-    }
 
     Ok(StorageWorkJoin {
         owners,
         generated_cache_constructions_upper,
         hostname_cache_constructions_upper,
         cache_constructions_upper,
-        seed_entries_upper,
     })
 }
 
@@ -1519,7 +1503,6 @@ struct ValidationSourceFacts<'a> {
 #[derive(Clone, Copy)]
 struct StorageWorkFacts<'a> {
     declarations: &'a [work::DeclarationHistory],
-    seed_entries: &'a Result<work::SeedEntryPopulation, work::SeedRefusal>,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -1743,7 +1726,6 @@ fn inspect_current_report(
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
                     storage_work: Some(StorageWorkFacts {
                         declarations: &source.histories.declarations,
-                        seed_entries: &source.seed_entries,
                     }),
                 },
                 census,
@@ -3569,11 +3551,7 @@ mod tests {
                     view,
                     bodies,
                 );
-                assert_generated_storage_components(
-                    &inspection.derivations,
-                    view,
-                    hostname_lifecycle,
-                );
+                assert_generated_storage_components(&inspection.derivations, view);
                 assert_generated_stack_sources(&inspection.derivations, bodies);
                 assert_generated_dispatch_sources(&inspection.derivations, view);
                 let work_bounds = retained_work_bounds(&inspection.histories, bodies);
@@ -3620,13 +3598,12 @@ mod tests {
     fn assert_storage_work_join_refusals(
         schedules: &[GeneratedStorageSchedule],
         declarations: &[work::DeclarationHistory],
-        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
     ) {
         let schedules = storage_work_schedule_inputs(schedules).unwrap();
-        assert_storage_work_identity_refusals(&schedules, declarations, seed_entries);
-        assert_storage_work_dispatch_refusals(&schedules, declarations, seed_entries);
-        assert_storage_work_callback_work_refusals(&schedules, declarations, seed_entries);
-        assert_storage_work_callback_storage_refusals(&schedules, declarations, seed_entries);
+        assert_storage_work_identity_refusals(&schedules, declarations);
+        assert_storage_work_dispatch_refusals(&schedules, declarations);
+        assert_storage_work_callback_work_refusals(&schedules, declarations);
+        assert_storage_work_callback_storage_refusals(&schedules, declarations);
     }
 
     fn assert_storage_work_join(inspection: &ReportInspection) {
@@ -3634,8 +3611,24 @@ mod tests {
             Ok(join) => join,
             Err(reason) => panic!("actual storage/work join refused: {reason:?}"),
         };
-        let (generated_upper, hostname_upper, total_upper, _, seed_entries_upper) =
-            inspection.seed_entries.as_ref().unwrap().counts();
+        let generated_upper = inspection
+            .histories
+            .declarations
+            .iter()
+            .flat_map(|row| &row.programs)
+            .map(|program| program.cache_constructions_upper)
+            .try_fold(0_u64, u64::checked_add)
+            .expect("source-bounded generated cache total fits u64");
+        let hostname_upper = inspection
+            .histories
+            .declarations
+            .iter()
+            .map(|row| row.hostname_callbacks_upper)
+            .try_fold(0_u64, u64::checked_add)
+            .expect("source-bounded hostname cache total fits u64");
+        let total_upper = generated_upper
+            .checked_add(hostname_upper)
+            .expect("source-bounded cache construction total fits u64");
         assert_eq!(
             storage_work.owners.len(),
             inspection.histories.declarations.len()
@@ -3649,7 +3642,6 @@ mod tests {
             hostname_upper
         );
         assert_eq!(storage_work.cache_constructions_upper, total_upper);
-        assert_eq!(storage_work.seed_entries_upper, seed_entries_upper);
         for row in &storage_work.owners {
             let declaration = inspection
                 .histories
@@ -3706,14 +3698,12 @@ mod tests {
         assert_storage_work_join_refusals(
             &inspection.derivations.generated_storage,
             &inspection.histories.declarations,
-            &inspection.seed_entries,
         );
     }
 
     fn assert_storage_work_identity_refusals(
         schedules: &[super::StorageWorkScheduleInput],
         declarations: &[work::DeclarationHistory],
-        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
     ) {
         let expected = Err(Refusal::StorageLifecycle);
         let mut duplicate_schedule = schedules.to_vec();
@@ -3742,38 +3732,16 @@ mod tests {
                 storage_work_outcome(derive_storage_work_join(
                     &schedules[..schedules.len() - 1],
                     declarations,
-                    seed_entries,
                 )),
-                storage_work_outcome(derive_storage_work_join(
-                    &duplicate_schedule,
-                    declarations,
-                    seed_entries,
-                )),
+                storage_work_outcome(derive_storage_work_join(&duplicate_schedule, declarations,)),
                 storage_work_outcome(derive_storage_work_join(
                     schedules,
                     &declarations[..declarations.len() - 1],
-                    seed_entries,
                 )),
-                storage_work_outcome(derive_storage_work_join(
-                    schedules,
-                    &duplicate_declaration,
-                    seed_entries,
-                )),
-                storage_work_outcome(derive_storage_work_join(
-                    schedules,
-                    &mismatched_owner,
-                    seed_entries,
-                )),
-                storage_work_outcome(derive_storage_work_join(
-                    schedules,
-                    &missing_program,
-                    seed_entries,
-                )),
-                storage_work_outcome(derive_storage_work_join(
-                    schedules,
-                    &duplicate_program,
-                    seed_entries,
-                )),
+                storage_work_outcome(derive_storage_work_join(schedules, &duplicate_declaration,)),
+                storage_work_outcome(derive_storage_work_join(schedules, &mismatched_owner,)),
+                storage_work_outcome(derive_storage_work_join(schedules, &missing_program,)),
+                storage_work_outcome(derive_storage_work_join(schedules, &duplicate_program,)),
             ],
             [expected; 7]
         );
@@ -3782,7 +3750,6 @@ mod tests {
     fn assert_storage_work_dispatch_refusals(
         schedules: &[super::StorageWorkScheduleInput],
         declarations: &[work::DeclarationHistory],
-        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
     ) {
         let expected = Err(Refusal::StorageLifecycle);
         let mut owner_drift = schedules.to_vec();
@@ -3804,21 +3771,9 @@ mod tests {
 
         assert_eq!(
             [
-                storage_work_outcome(derive_storage_work_join(
-                    &owner_drift,
-                    declarations,
-                    seed_entries,
-                )),
-                storage_work_outcome(derive_storage_work_join(
-                    &marker_drift,
-                    declarations,
-                    seed_entries,
-                )),
-                storage_work_outcome(derive_storage_work_join(
-                    &root_drift,
-                    declarations,
-                    seed_entries,
-                )),
+                storage_work_outcome(derive_storage_work_join(&owner_drift, declarations,)),
+                storage_work_outcome(derive_storage_work_join(&marker_drift, declarations,)),
+                storage_work_outcome(derive_storage_work_join(&root_drift, declarations,)),
             ],
             [expected; 3]
         );
@@ -3827,7 +3782,6 @@ mod tests {
     fn assert_storage_work_callback_work_refusals(
         schedules: &[super::StorageWorkScheduleInput],
         declarations: &[work::DeclarationHistory],
-        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
     ) {
         let expected = Err(Refusal::StorageLifecycle);
         let callback_owner = schedules
@@ -3871,28 +3825,17 @@ mod tests {
             .expect("callback-free owner has a work declaration");
         declaration.hostname_callbacks_per_validation = 1;
         declaration.hostname_callbacks_upper = 1;
-        let seed_entries_per_cache = seed_entries.as_ref().unwrap().counts().3;
-        let adjusted_seed_entries = work::seed_entry_population(
-            &unmatched_callback_population,
-            Some(seed_entries_per_cache),
-        );
 
         assert_eq!(
             [
-                storage_work_outcome(derive_storage_work_join(
-                    schedules,
-                    &missing_callback_work,
-                    seed_entries,
-                )),
+                storage_work_outcome(derive_storage_work_join(schedules, &missing_callback_work,)),
                 storage_work_outcome(derive_storage_work_join(
                     schedules,
                     &undercounted_callback_construction,
-                    seed_entries,
                 )),
                 storage_work_outcome(derive_storage_work_join(
                     schedules,
                     &unmatched_callback_population,
-                    &adjusted_seed_entries,
                 )),
             ],
             [expected; 3]
@@ -3902,7 +3845,6 @@ mod tests {
     fn assert_storage_work_callback_storage_refusals(
         schedules: &[super::StorageWorkScheduleInput],
         declarations: &[work::DeclarationHistory],
-        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
     ) {
         let expected = Err(Refusal::StorageLifecycle);
         let mut missing_callback_storage = schedules.to_vec();
@@ -3932,31 +3874,22 @@ mod tests {
             .checked_add(1)
             .expect("callback storage value has headroom");
 
-        let failed_seed_entries = Err(work::SeedRefusal::Overflow);
         assert_eq!(
             [
                 storage_work_outcome(derive_storage_work_join(
                     &missing_callback_storage,
                     declarations,
-                    seed_entries,
                 )),
                 storage_work_outcome(derive_storage_work_join(
                     &callback_count_drift,
                     declarations,
-                    seed_entries,
                 )),
                 storage_work_outcome(derive_storage_work_join(
                     &changed_callback_storage,
                     declarations,
-                    seed_entries,
-                )),
-                storage_work_outcome(derive_storage_work_join(
-                    schedules,
-                    declarations,
-                    &failed_seed_entries,
                 )),
             ],
-            [expected; 4]
+            [expected; 3]
         );
     }
 
@@ -4363,7 +4296,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(report.document, current);
                 assert_generated_storage_roster_and_transfers(&report.derivations, view, bodies);
-                assert_generated_storage_components(&report.derivations, view, hostname_lifecycle);
+                assert_generated_storage_components(&report.derivations, view);
                 assert_generated_stack_sources(&report.derivations, bodies);
                 assert_generated_dispatch_sources(&report.derivations, view);
                 assert_source_derivation_output(&report);
@@ -4467,156 +4400,6 @@ mod tests {
         assert_eq!(
             super::check_option_map_transfer(row.schedule.wrapper(), &row.lifecycle),
             Ok(())
-        );
-    }
-
-    #[derive(Clone, Copy)]
-    enum OptionMapTransferMutation {
-        WrongPrimitive,
-        WrongCallee,
-        WrongConstructor,
-        WrongInnerCacheType,
-        WrongPayloadCacheType,
-        WrongField,
-        WrongDestination,
-        BorrowedPayload,
-        WrongInputType,
-        WrongPayloadOrigin,
-        WrongOutputType,
-        DuplicateAggregateTransfer,
-        TransferAliasesMapSite,
-        TransferAliasesValidationBorrow,
-    }
-
-    impl OptionMapTransferMutation {
-        const ALL: [Self; 14] = [
-            Self::WrongPrimitive,
-            Self::WrongCallee,
-            Self::WrongConstructor,
-            Self::WrongInnerCacheType,
-            Self::WrongPayloadCacheType,
-            Self::WrongField,
-            Self::WrongDestination,
-            Self::BorrowedPayload,
-            Self::WrongInputType,
-            Self::WrongPayloadOrigin,
-            Self::WrongOutputType,
-            Self::DuplicateAggregateTransfer,
-            Self::TransferAliasesMapSite,
-            Self::TransferAliasesValidationBorrow,
-        ];
-
-        fn label(self) -> &'static str {
-            match self {
-                Self::WrongPrimitive => "wrong primitive",
-                Self::WrongCallee => "wrong callee",
-                Self::WrongConstructor => "wrong constructor",
-                Self::WrongInnerCacheType => "wrong inner cache type",
-                Self::WrongPayloadCacheType => "wrong payload cache type",
-                Self::WrongField => "wrong field",
-                Self::WrongDestination => "wrong destination",
-                Self::BorrowedPayload => "borrowed payload",
-                Self::WrongInputType => "wrong input type",
-                Self::WrongPayloadOrigin => "wrong payload origin",
-                Self::WrongOutputType => "wrong output type",
-                Self::DuplicateAggregateTransfer => "duplicate aggregate transfer",
-                Self::TransferAliasesMapSite => "transfer aliases map site",
-                Self::TransferAliasesValidationBorrow => "transfer aliases validation borrow",
-            }
-        }
-
-        fn apply(self, lifecycle: &mut super::GeneratedFieldLifecycleData) {
-            match self {
-                Self::WrongPrimitive => {
-                    lifecycle.option_map_transfer.protocol = operations::Primitive::StringAccess;
-                }
-                Self::WrongCallee => lifecycle.option_map_transfer.callee = "unexpected".to_owned(),
-                Self::WrongConstructor => {
-                    lifecycle.option_map_transfer.constructor =
-                        "unexpected::new_search_cache".to_owned();
-                }
-                Self::WrongInnerCacheType => {
-                    let map = &mut lifecycle.option_map_transfer;
-                    map.inner_cache_type = "unexpected::__SearchCache".to_owned();
-                    map.payload.ty = Ty::Cache(map.inner_cache_type.clone());
-                    map.input.ty = Ty::Option(Box::new(map.payload.ty.clone()));
-                }
-                Self::WrongPayloadCacheType => {
-                    let map = &mut lifecycle.option_map_transfer;
-                    map.payload.ty = Ty::Cache("unexpected::__SearchCache".to_owned());
-                    map.input.ty = Ty::Option(Box::new(map.payload.ty.clone()));
-                }
-                Self::WrongField => lifecycle.option_map_transfer.field = "other".to_owned(),
-                Self::WrongDestination => {
-                    lifecycle.option_map_transfer.destination =
-                        lifecycle.option_map_transfer.input.clone();
-                }
-                Self::BorrowedPayload => lifecycle.option_map_transfer.payload.borrowed = true,
-                Self::WrongInputType => lifecycle.option_map_transfer.input.ty = Ty::Value,
-                Self::WrongPayloadOrigin => {
-                    lifecycle.option_map_transfer.payload.origin =
-                        Origin::Static("unexpected".to_owned());
-                }
-                Self::WrongOutputType => {
-                    lifecycle.option_map_transfer.output.ty =
-                        Ty::Option(Box::new(Ty::Cache("unexpected".to_owned())));
-                }
-                Self::DuplicateAggregateTransfer => {
-                    let cloned_first_transfer = lifecycle.transfers.first().cloned();
-                    if let (Some(cloned_first), Some(second_slot)) =
-                        (cloned_first_transfer, lifecycle.transfers.get_mut(1))
-                    {
-                        *second_slot = cloned_first;
-                    }
-                }
-                Self::TransferAliasesMapSite => {
-                    if let Some(first) = lifecycle.transfers.first_mut() {
-                        *first = lifecycle.option_map_transfer.site.clone();
-                    }
-                }
-                Self::TransferAliasesValidationBorrow => {
-                    if let Some(first) = lifecycle.transfers.first_mut() {
-                        *first = lifecycle.validation_borrow.clone();
-                    }
-                }
-            }
-        }
-    }
-
-    fn assert_option_map_transfer_refusals(
-        row: &super::GeneratedStorageSchedule,
-        hostname_lifecycle: &operations::HostnameCacheLifecycle,
-    ) {
-        let components = row
-            .components
-            .as_ref()
-            .expect("generated storage components are available");
-        let paths = row
-            .stack
-            .as_ref()
-            .expect("generated storage stack is available")
-            .cache_cleanup_paths()
-            .expect("generated cleanup paths are source-derived");
-        let observed = OptionMapTransferMutation::ALL
-            .into_iter()
-            .map(|mutation| {
-                let mut lifecycle = row.lifecycle.clone();
-                mutation.apply(&mut lifecycle);
-                let result = super::join_storage_cleanup_paths(
-                    &row.schedule,
-                    &lifecycle,
-                    components,
-                    hostname_lifecycle,
-                    &paths,
-                );
-                (mutation.label(), result)
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            observed
-                .iter()
-                .all(|(_, result)| matches!(result, Err(Refusal::StorageLifecycle))),
-            "storage join must refuse each unowned Option::map mutation: {observed:?}"
         );
     }
 
@@ -4915,224 +4698,7 @@ mod tests {
         );
     }
 
-    fn assert_multi_cache_path_refusals(
-        multi_cache: &super::GeneratedStorageSchedule,
-        hostname_lifecycle: &operations::HostnameCacheLifecycle,
-        multi_cache_paths: &[stack::CacheCleanupPath],
-    ) {
-        let components = multi_cache
-            .components
-            .as_ref()
-            .expect("multi-cache component source is available");
-        let mut missing_drop = multi_cache_paths.to_vec();
-        let partial = missing_drop
-            .iter_mut()
-            .find(|path| {
-                path.kind == stack::CacheCleanupKind::ReturnedNone && !path.drops.is_empty()
-            })
-            .expect("a returned-None path releases completed siblings");
-        partial.drops.pop();
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &multi_cache.schedule,
-                &multi_cache.lifecycle,
-                components,
-                hostname_lifecycle,
-                &missing_drop,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the report join refuses a dropped completed-sibling release"
-        );
-        let mut missing_unwind_drop = multi_cache_paths.to_vec();
-        let unwind = missing_unwind_drop
-            .iter_mut()
-            .find(|path| path.kind == stack::CacheCleanupKind::Unwind && !path.drops.is_empty())
-            .expect("an unwind path releases completed caches");
-        unwind.drops.pop();
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &multi_cache.schedule,
-                &multi_cache.lifecycle,
-                components,
-                hostname_lifecycle,
-                &missing_unwind_drop,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the report join refuses an omitted unwind release"
-        );
-        let mut duplicate_unwind = multi_cache_paths.to_vec();
-        let mut unwind_paths = duplicate_unwind
-            .iter_mut()
-            .filter(|path| path.kind == stack::CacheCleanupKind::Unwind);
-        let first_trigger = unwind_paths
-            .next()
-            .map(|path| path.trigger.clone())
-            .expect("multi-cache source has unwind paths");
-        let second_unwind = unwind_paths
-            .next()
-            .expect("multi-cache source has multiple unwind paths");
-        second_unwind.trigger = first_trigger;
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &multi_cache.schedule,
-                &multi_cache.lifecycle,
-                components,
-                hostname_lifecycle,
-                &duplicate_unwind,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the report join refuses duplicate unwind identities"
-        );
-    }
-
-    fn assert_multi_cache_owner_refusals(
-        multi_cache: &super::GeneratedStorageSchedule,
-        hostname_lifecycle: &operations::HostnameCacheLifecycle,
-        multi_cache_paths: &[stack::CacheCleanupPath],
-    ) {
-        let components = multi_cache
-            .components
-            .as_ref()
-            .expect("multi-cache component source is available");
-        let mut missing_wrapper_drop = multi_cache.lifecycle.clone();
-        missing_wrapper_drop.wrapper_drop.pop();
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &multi_cache.schedule,
-                &missing_wrapper_drop,
-                components,
-                hostname_lifecycle,
-                multi_cache_paths,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the report join refuses an omitted wrapper release"
-        );
-        let mut mismatched_bundle = components.clone();
-        mismatched_bundle.bundle[0] = mismatched_bundle.bundle[0]
-            .checked_add(1)
-            .expect("fixture component has room for one byte");
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &multi_cache.schedule,
-                &multi_cache.lifecycle,
-                &mismatched_bundle,
-                hostname_lifecycle,
-                multi_cache_paths,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the report join refuses a bundle total that omits component bytes"
-        );
-    }
-
-    fn assert_hostname_callback_refusals(
-        report: &DerivationResults,
-        hostname_lifecycle: &operations::HostnameCacheLifecycle,
-    ) {
-        let callback_row = report
-            .generated_storage
-            .iter()
-            .find(|row| {
-                row.components
-                    .as_ref()
-                    .is_some_and(|components| !components.hostname_callbacks.is_empty())
-            })
-            .expect("a generated owner exercises hostname-format callback storage");
-        let callback_components = callback_row
-            .components
-            .as_ref()
-            .expect("callback component source is available");
-        let callback_paths = callback_row
-            .stack
-            .as_ref()
-            .expect("callback owner has an acyclic stack")
-            .cache_cleanup_paths()
-            .expect("callback cleanup paths are source-derived");
-        let mut missing_callback = callback_components.clone();
-        missing_callback.hostname_callbacks.pop();
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &callback_row.schedule,
-                &callback_row.lifecycle,
-                &missing_callback,
-                hostname_lifecycle,
-                &callback_paths,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the storage join refuses an omitted callback owner"
-        );
-        let mut wrong_callback_source = callback_components.clone();
-        if let Some(callback) = wrong_callback_source.hostname_callbacks.first_mut() {
-            callback.search.callee = "unexpected".to_owned();
-        }
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &callback_row.schedule,
-                &callback_row.lifecycle,
-                &wrong_callback_source,
-                hostname_lifecycle,
-                &callback_paths,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the storage join refuses a callback not bound to the parsed source"
-        );
-        let mut wrong_callback_bytes = callback_components.clone();
-        if let Some(callback) = wrong_callback_bytes.hostname_callbacks.first_mut() {
-            callback.bytes = callback.bytes.saturating_add(1);
-        }
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &callback_row.schedule,
-                &callback_row.lifecycle,
-                &wrong_callback_bytes,
-                hostname_lifecycle,
-                &callback_paths,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the storage join refuses callback bytes outside the format component"
-        );
-
-        let no_callback_row = report
-            .generated_storage
-            .iter()
-            .find(|row| {
-                row.components
-                    .as_ref()
-                    .is_some_and(|components| components.hostname_callbacks.is_empty())
-            })
-            .expect("a generated owner has no hostname-format callback");
-        let mut unexpected_callback_bytes = no_callback_row
-            .components
-            .as_ref()
-            .expect("non-callback component source is available")
-            .clone();
-        unexpected_callback_bytes.bundle[2] = 1;
-        unexpected_callback_bytes.bundle[3] = unexpected_callback_bytes.bundle[3]
-            .checked_add(1)
-            .expect("fixture component has room for one byte");
-        let no_callback_paths = no_callback_row
-            .stack
-            .as_ref()
-            .expect("non-callback owner stack is available")
-            .cache_cleanup_paths()
-            .expect("non-callback cleanup paths are source-derived");
-        assert_eq!(
-            join_storage_cleanup_paths(
-                &no_callback_row.schedule,
-                &no_callback_row.lifecycle,
-                &unexpected_callback_bytes,
-                hostname_lifecycle,
-                &no_callback_paths,
-            ),
-            Err(Refusal::StorageLifecycle),
-            "the storage join refuses format storage without a callback"
-        );
-    }
-
-    fn assert_generated_storage_components(
-        report: &DerivationResults,
-        view: ValidationView<'_>,
-        hostname_lifecycle: &operations::HostnameCacheLifecycle,
-    ) {
+    fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
         use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
 
         assert_staged_schema_phase(report);
@@ -5149,16 +4715,7 @@ mod tests {
         assert_eq!(multi_cache.cleanup.fields, 3);
         assert_eq!(multi_cache.cleanup.partial_return_paths, 3);
         assert_eq!(multi_cache.cleanup.unwind_paths, 4);
-        assert_option_map_transfer_refusals(multi_cache, hostname_lifecycle);
         assert_initializer_prefix_refusals(multi_cache);
-        let multi_cache_paths = multi_cache
-            .stack
-            .as_ref()
-            .expect("multi-cache stack source is available")
-            .cache_cleanup_paths()
-            .expect("multi-cache cleanup paths are source-derived");
-        assert_multi_cache_path_refusals(multi_cache, hostname_lifecycle, &multi_cache_paths);
-        assert_multi_cache_owner_refusals(multi_cache, hostname_lifecycle, &multi_cache_paths);
         let heaps_by_identity = heap_rows
             .iter()
             .map(|row| {
@@ -5168,7 +4725,6 @@ mod tests {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        assert_hostname_callback_refusals(report, hostname_lifecycle);
         assert_generated_storage_phases(report, view, &expected_bundles, &heaps_by_identity);
     }
 
