@@ -12,7 +12,8 @@ pub struct BidResponse {
     /// `nbr` — present only when no live bidders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nbr: Option<i32>,
-    #[serde(default)]
+    /// Unspecified when empty; omitted from serialized responses in that case.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cur: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ext: Option<serde_json::Value>,
@@ -62,8 +63,44 @@ pub struct Bid {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
     use crate::test_support::round_trip;
+
+    fn currency_response(populated: bool) -> BidResponse {
+        let seatbid = if populated {
+            vec![SeatBid {
+                seat: "fictional-seat".into(),
+                bid: vec![Bid {
+                    id: "fictional-bid".into(),
+                    impid: "fictional-slot".into(),
+                    price: 1.5,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }]
+        } else {
+            Vec::new()
+        };
+        BidResponse {
+            id: "fictional-auction".into(),
+            seatbid,
+            ..Default::default()
+        }
+    }
+
+    fn expected_currency_response(populated: bool) -> Value {
+        if populated {
+            json!({"id":"fictional-auction","seatbid":[{
+                "seat":"fictional-seat","bid":[{
+                    "id":"fictional-bid","impid":"fictional-slot","price":1.5_f64
+                }]
+            }]})
+        } else {
+            json!({"id":"fictional-auction"})
+        }
+    }
 
     #[test]
     fn bidresponse_with_seatbid_round_trips() {
@@ -83,5 +120,86 @@ mod tests {
         assert!(response.seatbid[0].seat.is_empty());
         assert_eq!(response.seatbid[0].bid[0].id, "b");
         assert_eq!(serde_json::to_value(response).unwrap(), input);
+    }
+
+    #[test]
+    fn default_response_currency_is_omitted() {
+        for populated in [false, true] {
+            let response = currency_response(populated);
+            assert!(response.cur.is_empty());
+            assert_eq!(
+                serde_json::to_value(response).expect("serialize response"),
+                expected_currency_response(populated)
+            );
+        }
+    }
+
+    #[test]
+    fn missing_and_empty_response_currency_normalize_to_omission() {
+        for populated in [false, true] {
+            for currency in [None, Some("")] {
+                let expected = expected_currency_response(populated);
+                let mut input = expected.clone();
+                if let Some(value) = currency {
+                    input["cur"] = json!(value);
+                }
+                let response: BidResponse = serde_json::from_value(input).expect("decode response");
+                assert!(response.cur.is_empty());
+                assert_eq!(
+                    serde_json::to_value(response).expect("serialize response"),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nonempty_response_currency_preserves_exact_bytes() {
+        for populated in [false, true] {
+            for currency in ["USD", "EUR", "usd", " ", " USD "] {
+                let mut expected = expected_currency_response(populated);
+                expected["cur"] = json!(currency);
+                let response: BidResponse =
+                    serde_json::from_value(expected.clone()).expect("decode currency");
+                assert_eq!(response.cur, currency);
+                assert_eq!(
+                    serde_json::to_value(response).expect("serialize response"),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nonstring_response_currency_stays_invalid() {
+        for populated in [false, true] {
+            for currency in [
+                json!(null),
+                json!(17_i32),
+                json!(true),
+                json!([]),
+                json!({}),
+            ] {
+                let mut input = expected_currency_response(populated);
+                input["cur"] = currency;
+                serde_json::from_value::<BidResponse>(input)
+                    .expect_err("non-string currency must not decode");
+            }
+        }
+    }
+
+    #[test]
+    fn clearing_explicit_response_currency_removes_the_wire_field() {
+        for populated in [false, true] {
+            let mut response = currency_response(populated);
+            response.cur = "USD".into();
+            let before = serde_json::to_value(&response).expect("serialize explicit USD");
+            assert_eq!(before.get("cur"), Some(&json!("USD")));
+            response.cur.clear();
+            assert_eq!(
+                serde_json::to_value(response).expect("serialize cleared currency"),
+                expected_currency_response(populated)
+            );
+        }
     }
 }

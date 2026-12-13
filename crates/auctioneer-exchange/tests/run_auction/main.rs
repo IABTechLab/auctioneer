@@ -1023,6 +1023,7 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.id, "auc-1");
             assert_eq!(resp.cur, "USD");
+            assert_eq!(serde_json::to_value(&resp).unwrap()["cur"], "USD");
             let raw = serde_json::to_string(resp.ext.as_ref().unwrap()).unwrap();
             assert!(raw.contains("\"responsetimemillis\""));
             assert!(raw.contains("\"tmaxrequest\""));

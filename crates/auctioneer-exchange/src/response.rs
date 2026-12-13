@@ -378,6 +378,19 @@ mod tests {
         assert!(response.seatbid.is_empty());
         assert!(response.cur.is_empty());
         assert!(response.nbr.is_none());
+        let serialized = serde_json::to_value(&response).unwrap();
+        assert!(serialized.get("cur").is_none());
+        assert_eq!(
+            serialized["ext"]["prebid"]["fledge"]["auctionconfigs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            serialized["ext"]["prebid"]["fledge"]["auctionconfigs"],
+            response.ext.as_ref().unwrap()["prebid"]["fledge"]["auctionconfigs"]
+        );
         let ext = response.ext.unwrap();
         let records = ext["prebid"]["fledge"]["auctionconfigs"]
             .as_array()
@@ -484,6 +497,18 @@ mod tests {
         };
         let resp = build_response(input).expect("build_response infallible on typed inputs");
         assert_eq!(resp.cur, "");
+        let serialized = serde_json::to_value(&resp).expect("serialize empty response");
+        assert!(serialized.get("cur").is_none());
+        assert_eq!(
+            serialized,
+            json!({
+                "id": "",
+                "ext": {
+                    "prebid": {"auctiontimestamp": 1_700_000_000_000_u64},
+                    "tmaxrequest": 750_u32,
+                },
+            })
+        );
     }
 
     #[test]
