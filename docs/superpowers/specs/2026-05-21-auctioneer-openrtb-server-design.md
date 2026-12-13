@@ -8138,17 +8138,20 @@ Per imp, the winner is chosen by `is_new_winning_bid`:
 
 ## E.5 `BidResponse` shape & empty/failed cases (review finding 10)
 
-`cur` rule: `"USD"` iff `seatbid` is non-empty, else `""`.
+In memory, the builder sets `cur` to `"USD"` iff `seatbid` is non-empty, else
+an empty string (`""`). Serialization omits an empty `cur`, as specified in
+[Omitted Response Currency (#270)](2026-12-11-omitted-response-currency-design.md).
+The table's `cur` column describes wire output.
 
 | Case                                                                      | Status | `seatbid`                       | `nbr`                 | `cur`   | `ext`                             |
 | ------------------------------------------------------------------------- | ------ | ------------------------------- | --------------------- | ------- | --------------------------------- |
 | Invalid request (parse / validation)                                      | `400`  | — (plain-text body)             | —                     | —       | —                                 |
 | Malformed account config                                                  | `500`  | — (plain-text body)             | —                     | —       | —                                 |
 | Account disabled                                                          | `503`  | — (plain-text body)             | —                     | —       | —                                 |
-| No live bidders (all dropped by split / privacy / limits before dispatch) | `200`  | `[]`                            | `NoBidInvalidRequest` | `""`    | `ext.warnings` per dropped bidder |
-| Live bidders, all transport-failed                                        | `200`  | `[]`                            | unset                 | `""`    | `ext.errors` per bidder           |
-| Live bidders, responded with no bids                                      | `200`  | `[]`                            | unset                 | `""`    | —                                 |
-| Bids returned but all currency-dropped (non-USD)                          | `200`  | `[]`                            | unset                 | `""`    | `ext.warnings` per dropped seat   |
+| No live bidders (all dropped by split / privacy / limits before dispatch) | `200`  | `[]`                            | `NoBidInvalidRequest` | omitted | `ext.warnings` per dropped bidder |
+| Live bidders, all transport-failed                                        | `200`  | `[]`                            | unset                 | omitted | `ext.errors` per bidder           |
+| Live bidders, responded with no bids                                      | `200`  | `[]`                            | unset                 | omitted | —                                 |
+| Bids returned but all currency-dropped (non-USD)                          | `200`  | `[]`                            | unset                 | omitted | `ext.warnings` per dropped seat   |
 | Normal                                                                    | `200`  | one seat per bidder with ≥1 bid | unset                 | `"USD"` | `errors` / `warnings` if any      |
 
 **`NoBidInvalidRequest` for the no-live-bidders row** mirrors upstream's

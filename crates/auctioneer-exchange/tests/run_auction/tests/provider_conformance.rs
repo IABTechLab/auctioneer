@@ -144,6 +144,13 @@ fn unsupported_currency_warnings_do_not_echo_payloads() {
             response.seatbid.is_empty(),
             "unsupported currency bids must stay dropped"
         );
+        assert_eq!(response.cur, "");
+        assert!(
+            serde_json::to_value(&response)
+                .unwrap()
+                .get("cur")
+                .is_none()
+        );
         assert!(
             !serde_json::to_string(&response)
                 .unwrap()
@@ -171,6 +178,7 @@ fn default_or_usd_currency_keeps_bids_without_response_diagnostics() {
         let response =
             auction_with_bidder_response(&bid_response_with_currency(currency), &bidders);
         assert_eq!(response.cur, "USD");
+        assert_eq!(serde_json::to_value(&response).unwrap()["cur"], "USD");
         assert_eq!(response.seatbid.len(), bidders.len());
         for seat in &response.seatbid {
             assert_eq!(seat.bid.len(), 1);

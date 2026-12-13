@@ -93,7 +93,7 @@ Adapters supply the currency of the source response, not the requested currency 
 
 This is an end-to-end hard cut, including decoders that currently erase a declared response currency. Remove those resets and their fixed-USD active expectations in the same delivery as exchange conversion; they are not grandfathered by reference fidelity or section 7's otherwise-unchanged protocol rule. Preserve every nonempty declared code through the adapter boundary for shared validation/conversion, including invalid codes for fixed refusal rather than silent USD substitution. Only the absent/empty default above remains. Bidder-owned tests prove the decoded code and unchanged source amount; shared fake tests independently prove conversion. A fake that already supplies the right currency cannot prove a real decoder stopped discarding it.
 
-When bids are returned, response `cur` equals the selected auction currency. Preserve the existing empty-`cur` convention on a response containing no bids. No numeric bid survives with an unconverted source price under the selected response label.
+When bids are returned, response `cur` equals the selected auction currency. On a response containing no bids, keep `cur` empty in memory and omit it on the wire, as specified in [Omitted Response Currency (#270)](2026-12-11-omitted-response-currency-design.md). No numeric bid survives with an unconverted source price under the selected response label.
 
 ### 4.2 Reuse And Generalize The Existing Snapshot
 
