@@ -1538,7 +1538,7 @@ fn derive_storage_work_join(
 
 fn derive_storage_entropy_lifetime_join(
     _storage: &StorageWorkJoin,
-    _seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    _seed_entries: Option<work::SeedEntryPopulation>,
     _seed_entries_per_cache: Option<u64>,
 ) -> Result<StorageEntropyLifetimeJoin, Refusal> {
     Err(Refusal::StorageLifecycle)
@@ -1554,7 +1554,7 @@ struct ValidationSourceFacts<'a> {
 #[derive(Clone, Copy)]
 struct StorageWorkFacts<'a> {
     declarations: &'a [work::DeclarationHistory],
-    seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    seed_entries: Option<work::SeedEntryPopulation>,
     seed_entries_per_cache: Option<u64>,
 }
 
@@ -1779,7 +1779,7 @@ fn inspect_current_report(
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
                     storage_work: Some(StorageWorkFacts {
                         declarations: &source.histories.declarations,
-                        seed_entries: source.seed_entries,
+                        seed_entries: source.seed_entries.as_ref().ok().copied(),
                         seed_entries_per_cache: source.numeric.seed_entries_per_cache(),
                     }),
                 },
@@ -3639,7 +3639,7 @@ mod tests {
             .expect("source-bounded additional invocation has checked seed work");
         let more_calls = super::derive_storage_entropy_lifetime_join(
             &more_calls_storage,
-            Ok(more_calls_seed),
+            Some(more_calls_seed),
             Some(per_cache_premise),
         )
         .expect("work invocation and one-live-cache storage populations join");
@@ -3676,7 +3676,7 @@ mod tests {
         assert_eq!(
             super::derive_storage_entropy_lifetime_join(
                 storage,
-                Ok(changed_per_cache),
+                Some(changed_per_cache),
                 Some(per_cache_premise),
             ),
             Err(Refusal::StorageLifecycle)
@@ -3692,9 +3692,11 @@ mod tests {
         assert_eq!(
             super::derive_storage_entropy_lifetime_join(
                 &changed_storage,
-                inspection
-                    .seed_entries
-                    .expect("source seed population is available"),
+                Some(
+                    inspection
+                        .seed_entries
+                        .expect("source seed population is available")
+                ),
                 Some(per_cache_premise),
             ),
             Err(Refusal::StorageLifecycle)
