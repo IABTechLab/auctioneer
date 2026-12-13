@@ -2417,7 +2417,7 @@ fn split_gates(matched: &[Matched]) -> Result<(), Refusal> {
     let bidder_loop = only(
         grouping_body.stmts.iter().filter_map(|statement| {
             if let syn::Stmt::Expr(syn::Expr::ForLoop(loop_), None) = statement
-                && tokens(&loop_.expr) == quote!(bidders_on_imp)
+                && tokens(&loop_.expr) == quote!(bidders_on_imp).to_string()
             {
                 Some(loop_)
             } else {
@@ -2686,7 +2686,7 @@ pub(super) mod tests {
     use super::{
         BorrowDuty, BorrowedCallerSource, CALLER_PATHS, CallerContract, CallerUnit, CapExpression,
         CapField, CleanupDuty, GuardSource, Owner, Refusal, ScopeGuard, SourceAnchor,
-        check_context_receipt, match_method, method_rule,
+        check_context_receipt, match_method, method_rule, tokens,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::descriptor::ValidationView;
@@ -3923,6 +3923,35 @@ pub(super) mod tests {
         block
     }
 
+    fn changed_grouped_map_control(file: &syn::File) -> syn::Block {
+        struct ChangeRequestedMap {
+            changed: usize,
+        }
+
+        impl VisitMut for ChangeRequestedMap {
+            fn visit_local_mut(&mut self, node: &mut syn::Local) {
+                if matches!(&node.pat, syn::Pat::Ident(pattern) if pattern.ident == "per_bidder_imps")
+                {
+                    let Some(initializer) = node.init.as_mut() else {
+                        panic!("requested-impression map initializer");
+                    };
+                    initializer.expr = Box::new(syn::parse_quote!(HashMap::new()));
+                    self.changed += 1;
+                }
+                visit_mut::visit_local_mut(self, node);
+            }
+        }
+
+        let mut block = function(file, "group_by_bidder");
+        let mut visitor = ChangeRequestedMap { changed: 0 };
+        visitor.visit_block_mut(&mut block);
+        assert_eq!(
+            visitor.changed, 1,
+            "one requested-impression map initializer"
+        );
+        block
+    }
+
     fn duplicated_scope_control(file: &syn::File) -> syn::Block {
         let mut block = function(file, "run_auction");
         let loops = block
@@ -4007,7 +4036,7 @@ pub(super) mod tests {
 
     fn requested_key_controls(
         original: &super::ParsedSources,
-    ) -> [(&'static str, Owner, &'static str, syn::Block); 13] {
+    ) -> [(&'static str, Owner, &'static str, syn::Block); 14] {
         let run_owner = Owner::Context(SourceRole::ExchangeRun);
         let split_owner = Owner::Context(SourceRole::ExchangeSplit);
         let run = original.file(run_owner).unwrap();
@@ -4062,6 +4091,12 @@ pub(super) mod tests {
                 split_owner,
                 "group_one_imp",
                 grouped_base_key_control(original.file(split_owner).unwrap()),
+            ),
+            (
+                "requested-impression map shape changes",
+                split_owner,
+                "group_by_bidder",
+                changed_grouped_map_control(original.file(split_owner).unwrap()),
             ),
             (
                 "materialized alias replaced by base",
@@ -4217,6 +4252,10 @@ pub(super) mod tests {
                 ),
                 (
                     "grouped scope keyed by base",
+                    refused(SourceRole::ExchangeSplit)
+                ),
+                (
+                    "requested-impression map shape changes",
                     refused(SourceRole::ExchangeSplit)
                 ),
                 (
