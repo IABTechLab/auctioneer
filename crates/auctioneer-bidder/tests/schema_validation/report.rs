@@ -1628,7 +1628,7 @@ fn derive_current_derivations(
         &storage_proof_inputs,
     );
     let partial_source_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
-        derive_partial_source_work(bodies, facts)
+        derive_partial_source_work(bodies, facts, &storage_work_join)
     });
     Ok(DerivationResults {
         storage,
@@ -1692,12 +1692,18 @@ fn derive_i1_source_work(
 fn derive_partial_source_work(
     bodies: &Bodies<'_>,
     facts: StorageWorkFacts<'_>,
+    storage_work_join: &Result<StorageWorkJoin, Refusal>,
 ) -> Result<operations::WorkLedger, Refusal> {
     let iterator_work = derive_i1_source_work(bodies, facts)?;
+    let storage_work_join = storage_work_join
+        .as_ref()
+        .map_err(|_error| Refusal::HelperWork)?;
     let search_transitions = derive_p1_search_transition_upper(
         &facts.histories.searches,
         facts.numeric.programs(),
         facts.numeric.program_search_transition_upper(),
+        facts.declarations,
+        storage_work_join,
     )?;
     iterator_work
         .with_disjoint_search_transitions(search_transitions)
@@ -1708,14 +1714,23 @@ fn derive_p1_search_transition_upper(
     histories: &[work::SearchHistory],
     programs: &BTreeMap<String, operations::premises::programs::ProgramCorrespondence>,
     transition_upper: &BTreeMap<String, u64>,
+    declarations: &[work::DeclarationHistory],
+    storage_work_join: &StorageWorkJoin,
 ) -> Result<u64, Refusal> {
-    if histories.len() != programs.len() || programs.len() != transition_upper.len() {
+    let (generated, hostname_callbacks_upper) =
+        derive_p1_search_population(declarations, storage_work_join)?;
+    if histories.len() != programs.len()
+        || programs.len() != transition_upper.len()
+        || generated.len().checked_add(1) != Some(programs.len())
+    {
         return Err(Refusal::HelperWork);
     }
     let mut seen = BTreeSet::new();
     let mut total = 0_u64;
+    // Generated counters already include their validation populations; the
+    // hostname certificate describes one callback and needs its joined count.
     for history in histories {
-        if !seen.insert(history.identity.as_str()) {
+        if !seen.insert(history.identity.clone()) {
             return Err(Refusal::HelperWork);
         }
         let program = programs.get(&history.identity).ok_or(Refusal::HelperWork)?;
@@ -1726,18 +1741,95 @@ fn derive_p1_search_transition_upper(
         let input_bytes =
             usize::try_from(history.input_bytes).map_err(|_error| Refusal::HelperWork)?;
         let searched_bytes = input_bytes.checked_mul(calls).ok_or(Refusal::HelperWork)?;
+        let endpoint = input_bytes.checked_add(1).ok_or(Refusal::HelperWork)?;
         if history.pattern != program.pattern
             || calls != program.counters.calls
             || searched_bytes != program.counters.searched_bytes
+            || endpoint != program.counters.endpoint
         {
             return Err(Refusal::HelperWork);
         }
-        total = total.checked_add(*upper).ok_or(Refusal::HelperWork)?;
+        if generated.contains(&history.identity) {
+            total = total.checked_add(*upper).ok_or(Refusal::HelperWork)?;
+        } else {
+            let callback_upper = upper
+                .checked_mul(hostname_callbacks_upper)
+                .ok_or(Refusal::HelperWork)?;
+            total = total
+                .checked_add(callback_upper)
+                .ok_or(Refusal::HelperWork)?;
+        }
     }
-    if seen.len() != programs.len() {
+    if seen.len() != programs.len() || !generated.is_subset(&seen) {
         return Err(Refusal::HelperWork);
     }
     Ok(total)
+}
+
+fn derive_p1_search_population(
+    declarations: &[work::DeclarationHistory],
+    storage_work_join: &StorageWorkJoin,
+) -> Result<(BTreeSet<String>, u64), Refusal> {
+    let mut owners = BTreeMap::new();
+    for owner in &storage_work_join.owners {
+        if owners
+            .insert((owner.owner.as_str(), owner.marker.as_str()), owner)
+            .is_some()
+        {
+            return Err(Refusal::HelperWork);
+        }
+    }
+    if owners.len() != declarations.len() {
+        return Err(Refusal::HelperWork);
+    }
+    let mut generated = BTreeSet::new();
+    let mut generated_cache_constructions_upper = 0_u64;
+    let mut hostname_callbacks_upper = 0_u64;
+    for declaration in declarations {
+        if !declaration.hostname_factory_callback_sites.is_empty() {
+            return Err(Refusal::HelperWork);
+        }
+        let owner = owners
+            .remove(&(declaration.owner.as_str(), declaration.marker.as_str()))
+            .ok_or(Refusal::HelperWork)?;
+        hostname_callbacks_upper = hostname_callbacks_upper
+            .checked_add(declaration.hostname_callbacks_upper)
+            .ok_or(Refusal::HelperWork)?;
+        let mut owner_generated = 0_u64;
+        let mut owner_programs = BTreeSet::new();
+        for population in &declaration.programs {
+            if !generated.insert(population.history.identity.clone()) {
+                return Err(Refusal::HelperWork);
+            }
+            owner_programs.insert(population.history.identity.clone());
+            owner_generated = owner_generated
+                .checked_add(population.cache_constructions_upper)
+                .ok_or(Refusal::HelperWork)?;
+            generated_cache_constructions_upper = generated_cache_constructions_upper
+                .checked_add(population.cache_constructions_upper)
+                .ok_or(Refusal::HelperWork)?;
+        }
+        if owner.programs.len() != owner_programs.len()
+            || owner_programs != owner.programs.iter().cloned().collect::<BTreeSet<_>>()
+            || owner_generated != owner.generated_cache_constructions_upper
+            || declaration.hostname_callbacks_upper != owner.hostname_callbacks_upper
+        {
+            return Err(Refusal::HelperWork);
+        }
+    }
+    let cache_constructions_upper = generated_cache_constructions_upper
+        .checked_add(hostname_callbacks_upper)
+        .ok_or(Refusal::HelperWork)?;
+    if hostname_callbacks_upper == 0
+        || hostname_callbacks_upper != storage_work_join.hostname_cache_constructions_upper
+        || generated_cache_constructions_upper
+            != storage_work_join.generated_cache_constructions_upper
+        || cache_constructions_upper != storage_work_join.cache_constructions_upper
+        || !owners.is_empty()
+    {
+        return Err(Refusal::HelperWork);
+    }
+    Ok((generated, hostname_callbacks_upper))
 }
 
 fn storage_work_schedule_inputs(
@@ -4618,12 +4710,15 @@ mod tests {
         }
         assert!(components[2].is_some_and(|visits| visits > 0));
         assert!(components[13].is_some_and(|transitions| transitions > 0));
+        let storage_work_join = actual_storage_work_join(inspection);
         assert_eq!(
             components[13],
             super::derive_p1_search_transition_upper(
                 &inspection.histories.searches,
                 inspection.numeric.programs(),
                 inspection.numeric.program_search_transition_upper(),
+                &inspection.histories.declarations,
+                storage_work_join,
             )
             .ok(),
             "partial Work retains the exact P1 aggregate"
@@ -5778,6 +5873,13 @@ mod tests {
         result.map(|_| ())
     }
 
+    fn actual_storage_work_join(inspection: &ReportInspection) -> &StorageWorkJoin {
+        match &inspection.derivations.storage_work_join {
+            Ok(join) => join,
+            Err(error) => panic!("actual hostname callback population join: {error:?}"),
+        }
+    }
+
     fn assert_program_search_bounds(inspection: &ReportInspection) {
         let independent_bounds = inspection
             .numeric
@@ -5813,100 +5915,588 @@ mod tests {
                 .collect::<BTreeSet<_>>(),
             "P1 bounds must have the exact captured-program population"
         );
-        let total = checked_bounds
-            .values()
-            .try_fold(0_u64, |sum, upper| sum.checked_add(*upper));
+        let generated = inspection
+            .histories
+            .declarations
+            .iter()
+            .flat_map(|declaration| &declaration.programs)
+            .map(|population| population.history.identity.as_str())
+            .collect::<BTreeSet<_>>();
+        let storage_work_join = actual_storage_work_join(inspection);
+        let hostname_rows = checked_bounds
+            .iter()
+            .filter(|(identity, _)| !generated.contains(identity.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(hostname_rows.len(), 1, "one non-generated hostname program");
+        let generated_total = checked_bounds
+            .iter()
+            .filter(|(identity, _)| generated.contains(identity.as_str()))
+            .try_fold(0_u64, |sum, (_, upper)| sum.checked_add(*upper));
+        let hostname_total = hostname_rows[0]
+            .1
+            .checked_mul(storage_work_join.hostname_cache_constructions_upper);
+        let total = generated_total.and_then(|generated| {
+            hostname_total.and_then(|hostname| generated.checked_add(hostname))
+        });
         assert!(
             total.is_some(),
-            "captured P1 bounds must aggregate without overflow"
+            "attempt-weighted generated and callback-weighted hostname P1 bounds fit"
         );
         assert_eq!(
             super::derive_p1_search_transition_upper(
                 &inspection.histories.searches,
                 inspection.numeric.programs(),
                 inspection.numeric.program_search_transition_upper(),
+                &inspection.histories.declarations,
+                storage_work_join,
             ),
             total.ok_or(Refusal::HelperWork),
-            "the source Work join aggregates only the independently checked per-program bounds"
+            "generated P1 bounds already include attempts; hostname P1 is multiplied by callback population"
         );
         assert_p1_search_join_refusals(inspection);
     }
 
     fn assert_p1_search_join_refusals(inspection: &ReportInspection) {
-        let expected = Err(Refusal::HelperWork);
+        assert_p1_history_refusals(inspection);
+        assert_p1_owner_population_refusals(inspection);
+        assert_p1_overflow_refusals(inspection);
+    }
+
+    fn p1_join_refuses(
+        histories: &[work::SearchHistory],
+        programs: &BTreeMap<String, operations::premises::programs::ProgramCorrespondence>,
+        transition_upper: &BTreeMap<String, u64>,
+        declarations: &[work::DeclarationHistory],
+        storage_work_join: &StorageWorkJoin,
+    ) -> bool {
+        super::derive_p1_search_transition_upper(
+            histories,
+            programs,
+            transition_upper,
+            declarations,
+            storage_work_join,
+        ) == Err(Refusal::HelperWork)
+    }
+
+    fn assert_p1_history_refusals(inspection: &ReportInspection) {
         let histories = &inspection.histories.searches;
-        assert!(
-            !histories.is_empty(),
-            "source capture includes searched programs"
-        );
         let programs = inspection.numeric.programs();
         let transition_upper = inspection.numeric.program_search_transition_upper();
-
-        let mut missing_history = histories.to_vec();
-        missing_history.remove(0);
-        let mut duplicate_history = histories.to_vec();
-        duplicate_history.push(histories[0].clone());
+        let declarations = &inspection.histories.declarations;
+        let storage_work_join = actual_storage_work_join(inspection);
+        let rejects = |histories, declarations| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let mut missing = histories.to_vec();
+        missing.remove(0);
+        let mut duplicate = histories.to_vec();
+        duplicate.push(histories[0].clone());
         let mut changed_pattern = histories.to_vec();
         changed_pattern[0].pattern.push('x');
         let mut changed_calls = histories.to_vec();
-        changed_calls[0].calls += 1;
+        changed_calls[0].calls = changed_calls[0]
+            .calls
+            .checked_add(1)
+            .expect("test call count has mutation headroom");
         let mut changed_bytes = histories.to_vec();
-        changed_bytes[0].input_bytes += 1;
+        changed_bytes[0].input_bytes = changed_bytes[0]
+            .input_bytes
+            .checked_add(1)
+            .expect("test input size has mutation headroom");
+        assert!(
+            [
+                rejects(&missing, declarations),
+                rejects(&duplicate, declarations),
+                rejects(&changed_pattern, declarations),
+                rejects(&changed_calls, declarations),
+                rejects(&changed_bytes, declarations),
+            ]
+            .into_iter()
+            .all(|refused| refused),
+            "P1 refuses missing, duplicate, pattern, call and byte-history drift"
+        );
+        assert_p1_endpoint_and_bound_refusals(inspection);
+    }
+
+    fn assert_p1_endpoint_and_bound_refusals(inspection: &ReportInspection) {
+        let histories = &inspection.histories.searches;
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+        let declarations = &inspection.histories.declarations;
+        let storage_work_join = actual_storage_work_join(inspection);
+        let rejects = |histories, programs| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let rejects_with_upper = |histories, transition_upper| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let endpoint_history = histories
+            .iter()
+            .enumerate()
+            .map(|(index, history)| {
+                let mut history = history.clone();
+                if index == 0 {
+                    history.input_bytes = history
+                        .input_bytes
+                        .checked_add(1)
+                        .expect("test input size has mutation headroom");
+                }
+                history
+            })
+            .collect::<Vec<_>>();
+        let endpoint_identity = endpoint_history[0].identity.clone();
+        let endpoint_bytes =
+            usize::try_from(endpoint_history[0].input_bytes).expect("test endpoint fits usize");
+        let endpoint_programs = programs
+            .iter()
+            .map(|(identity, program)| {
+                let searched_bytes = if identity == &endpoint_identity {
+                    endpoint_bytes
+                        .checked_mul(program.counters.calls)
+                        .expect("test search byte total fits usize")
+                } else {
+                    program.counters.searched_bytes
+                };
+                (
+                    identity.clone(),
+                    operations::premises::programs::ProgramCorrespondence {
+                        pattern: program.pattern.clone(),
+                        direction: program.direction,
+                        nfa: program.nfa,
+                        counters: crate::schema_selected_half_search::CounterBound {
+                            calls: program.counters.calls,
+                            searched_bytes,
+                            endpoint: program.counters.endpoint,
+                        },
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert!(
+            rejects(&endpoint_history, &endpoint_programs),
+            "P1 refuses endpoint-only drift after searched-byte agreement"
+        );
         let mut missing_upper = transition_upper.clone();
         missing_upper.remove(&histories[0].identity);
         let mut extra_upper = transition_upper.clone();
         extra_upper.insert("unbound-program".to_owned(), 1);
-
-        assert_eq!(
-            [
-                super::derive_p1_search_transition_upper(
-                    &missing_history,
-                    programs,
-                    transition_upper
-                ),
-                super::derive_p1_search_transition_upper(
-                    &duplicate_history,
-                    programs,
-                    transition_upper
-                ),
-                super::derive_p1_search_transition_upper(
-                    &changed_pattern,
-                    programs,
-                    transition_upper
-                ),
-                super::derive_p1_search_transition_upper(
-                    &changed_calls,
-                    programs,
-                    transition_upper
-                ),
-                super::derive_p1_search_transition_upper(
-                    &changed_bytes,
-                    programs,
-                    transition_upper
-                ),
-                super::derive_p1_search_transition_upper(histories, programs, &missing_upper),
-                super::derive_p1_search_transition_upper(histories, programs, &extra_upper),
-            ],
-            [expected; 7],
-            "P1 composition refuses missing, duplicate, mismatched and unowned rows"
+        assert!(
+            rejects_with_upper(histories, &missing_upper)
+                && rejects_with_upper(histories, &extra_upper),
+            "P1 requires exact bound identity"
         );
-        let mut overflow = transition_upper.clone();
-        assert!(overflow.len() >= 2, "source profile has multiple programs");
-        {
-            let mut rows = overflow.values_mut();
-            let Some(first) = rows.next() else {
-                panic!("first source program bound is present");
-            };
-            let Some(second) = rows.next() else {
-                panic!("second source program bound is present");
-            };
-            *first = u64::MAX;
-            *second = 1;
+    }
+
+    fn assert_p1_owner_population_refusals(inspection: &ReportInspection) {
+        assert_p1_callback_population_refusals(inspection);
+        assert_p1_generated_population_refusals(inspection);
+    }
+
+    fn assert_p1_callback_population_refusals(inspection: &ReportInspection) {
+        let histories = &inspection.histories.searches;
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+        let declarations = &inspection.histories.declarations;
+        let storage_work_join = actual_storage_work_join(inspection);
+        let rejects = |declarations, storage_work_join| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let mut callback_drift = declarations.to_vec();
+        callback_drift[0].hostname_callbacks_upper = callback_drift[0]
+            .hostname_callbacks_upper
+            .checked_add(1)
+            .expect("callback population has arithmetic headroom");
+        let mut callback_total_drift = declarations.to_vec();
+        let callback_row = callback_total_drift
+            .iter_mut()
+            .find(|declaration| declaration.hostname_callbacks_upper > 0)
+            .expect("source capture has a hostname callback owner");
+        callback_row.hostname_callbacks_upper = callback_row
+            .hostname_callbacks_upper
+            .checked_add(1)
+            .expect("callback upper has mutation headroom");
+        let callback_owner_key = (callback_row.owner.clone(), callback_row.marker.clone());
+        let mut callback_total_join = storage_work_join.clone();
+        callback_total_join
+            .owners
+            .iter_mut()
+            .find(|owner| {
+                owner.owner == callback_owner_key.0 && owner.marker == callback_owner_key.1
+            })
+            .expect("callback declaration has its storage owner")
+            .hostname_callbacks_upper = callback_row.hostname_callbacks_upper;
+        let mut zero_callbacks = declarations.to_vec();
+        for declaration in &mut zero_callbacks {
+            declaration.hostname_callbacks_upper = 0;
         }
+        let mut zero_callback_join = storage_work_join.clone();
+        for owner in &mut zero_callback_join.owners {
+            owner.hostname_callbacks_upper = 0;
+        }
+        zero_callback_join.hostname_cache_constructions_upper = 0;
+        zero_callback_join.cache_constructions_upper =
+            zero_callback_join.generated_cache_constructions_upper;
+        let mut factory_callback = declarations.to_vec();
+        let validation_site = declarations
+            .iter()
+            .flat_map(|declaration| &declaration.hostname_validation_callback_sites)
+            .next()
+            .expect("source capture has a validation hostname callback")
+            .clone();
+        factory_callback[0]
+            .hostname_factory_callback_sites
+            .push(validation_site);
+        assert!(
+            [
+                rejects(&callback_drift, storage_work_join),
+                rejects(&callback_total_drift, &callback_total_join),
+                rejects(&zero_callbacks, &zero_callback_join),
+                rejects(&factory_callback, storage_work_join),
+            ]
+            .into_iter()
+            .all(|refused| refused),
+            "P1 refuses callback population drift, zero callbacks and unpriced factory callbacks"
+        );
+    }
+
+    fn assert_p1_generated_population_refusals(inspection: &ReportInspection) {
+        assert_p1_generated_identity_refusals(inspection);
+        assert_p1_storage_total_refusals(inspection);
+    }
+
+    fn assert_p1_generated_identity_refusals(inspection: &ReportInspection) {
+        let histories = &inspection.histories.searches;
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+        let declarations = &inspection.histories.declarations;
+        let storage_work_join = actual_storage_work_join(inspection);
+        let rejects = |declarations, storage_work_join| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let mut missing_generated = declarations.to_vec();
+        missing_generated
+            .iter_mut()
+            .find(|declaration| !declaration.programs.is_empty())
+            .expect("captured declarations own generated programs")
+            .programs
+            .pop();
+        let mut duplicate_generated = declarations.to_vec();
+        let (owner, marker, population) = duplicate_generated
+            .iter()
+            .find_map(|declaration| {
+                declaration.programs.first().map(|population| {
+                    (
+                        declaration.owner.clone(),
+                        declaration.marker.clone(),
+                        population.clone(),
+                    )
+                })
+            })
+            .expect("captured declarations own generated programs");
+        duplicate_generated
+            .iter_mut()
+            .find(|declaration| declaration.owner == owner && declaration.marker == marker)
+            .expect("program retains its declaration owner")
+            .programs
+            .push(population);
+        let mut owner_drift = storage_work_join.clone();
+        owner_drift.owners[0]
+            .programs
+            .push("foreign-program".to_owned());
+        let mut duplicate_owner = storage_work_join.clone();
+        assert!(
+            duplicate_owner.owners.len() > 1,
+            "multiple storage owners exist"
+        );
+        duplicate_owner.owners[0] = duplicate_owner.owners[1].clone();
+        let mut owner_cache_drift = storage_work_join.clone();
+        let owner_with_cache = owner_cache_drift
+            .owners
+            .iter_mut()
+            .find(|owner| owner.generated_cache_constructions_upper > 0)
+            .expect("storage owner has a generated cache population");
+        owner_with_cache.generated_cache_constructions_upper = owner_with_cache
+            .generated_cache_constructions_upper
+            .checked_add(1)
+            .expect("owner cache count has mutation headroom");
+        let mut duplicate_owner_program = storage_work_join.clone();
+        let duplicate_owner = duplicate_owner_program
+            .owners
+            .iter_mut()
+            .find(|owner| !owner.programs.is_empty())
+            .expect("storage owner has a generated program");
+        let first_program = duplicate_owner
+            .programs
+            .first()
+            .expect("storage owner has a generated program")
+            .clone();
+        duplicate_owner.programs.push(first_program);
+        assert!(
+            [
+                rejects(&missing_generated, storage_work_join),
+                rejects(&duplicate_generated, storage_work_join),
+                rejects(declarations, &owner_drift),
+                rejects(declarations, &duplicate_owner),
+                rejects(declarations, &owner_cache_drift),
+                rejects(declarations, &duplicate_owner_program),
+            ]
+            .into_iter()
+            .all(|refused| refused),
+            "P1 refuses duplicate owners, generated identity and owner-program/cache drift"
+        );
+    }
+
+    fn assert_p1_storage_total_refusals(inspection: &ReportInspection) {
+        let histories = &inspection.histories.searches;
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+        let declarations = &inspection.histories.declarations;
+        let storage_work_join = actual_storage_work_join(inspection);
+        let rejects = |storage_work_join| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let mut generated_total_drift = storage_work_join.clone();
+        generated_total_drift.generated_cache_constructions_upper = generated_total_drift
+            .generated_cache_constructions_upper
+            .checked_add(1)
+            .expect("generated cache count has mutation headroom");
+        generated_total_drift.cache_constructions_upper = generated_total_drift
+            .cache_constructions_upper
+            .checked_add(1)
+            .expect("cache count has mutation headroom");
+        let mut cache_total_drift = storage_work_join.clone();
+        cache_total_drift.cache_constructions_upper = cache_total_drift
+            .cache_constructions_upper
+            .checked_add(1)
+            .expect("cache count has mutation headroom");
+        assert!(
+            rejects(&generated_total_drift) && rejects(&cache_total_drift),
+            "P1 refuses aggregate generated/cache population drift"
+        );
+    }
+
+    fn assert_p1_overflow_refusals(inspection: &ReportInspection) {
+        let histories = &inspection.histories.searches;
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+        let declarations = &inspection.histories.declarations;
+        let storage_work_join = actual_storage_work_join(inspection);
+        let rejects = |declarations, storage_work_join| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let generated = declarations
+            .iter()
+            .flat_map(|declaration| &declaration.programs)
+            .map(|population| population.history.identity.as_str())
+            .collect::<BTreeSet<_>>();
+        let hostname = histories
+            .iter()
+            .find(|history| !generated.contains(history.identity.as_str()))
+            .expect("one hostname history exists");
+        let hostname_upper = transition_upper[&hostname.identity];
+        assert!(
+            hostname_upper > 1,
+            "hostname callback multiplication can overflow"
+        );
+        let mut callback_overflow = declarations.to_vec();
+        let mut callback_overflow_join = storage_work_join.clone();
+        let callback_index = callback_overflow
+            .iter()
+            .position(|declaration| declaration.hostname_callbacks_per_validation > 0)
+            .expect("hostname callback has a validation population");
+        let other_callbacks = callback_overflow
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != callback_index)
+            .try_fold(0_u64, |total, (_, declaration)| {
+                total.checked_add(declaration.hostname_callbacks_upper)
+            })
+            .expect("other callback populations fit below u64::MAX");
+        let callback_upper = u64::MAX
+            .checked_sub(storage_work_join.generated_cache_constructions_upper)
+            .and_then(|upper| upper.checked_sub(other_callbacks))
+            .expect("generated cache population fits below u64::MAX");
+        assert!(
+            callback_upper > callback_overflow[callback_index].hostname_callbacks_per_validation,
+            "callback overflow mutation preserves the per-validation floor"
+        );
+        let callback_declaration = &mut callback_overflow[callback_index];
+        callback_declaration.hostname_callbacks_upper = callback_upper;
+        callback_overflow_join
+            .owners
+            .iter_mut()
+            .find(|owner| {
+                owner.owner == callback_declaration.owner
+                    && owner.marker == callback_declaration.marker
+            })
+            .expect("callback declaration has its storage owner")
+            .hostname_callbacks_upper = callback_upper;
+        callback_overflow_join.hostname_cache_constructions_upper = callback_upper
+            .checked_add(other_callbacks)
+            .expect("callback population is exactly the remaining total capacity");
+        callback_overflow_join.cache_constructions_upper = u64::MAX;
+
+        let mut callback_sum_overflow = declarations.to_vec();
+        assert!(callback_sum_overflow.len() > 1, "multiple owner rows exist");
+        for declaration in &mut callback_sum_overflow {
+            declaration.hostname_callbacks_upper = 0;
+        }
+        callback_sum_overflow[0].hostname_callbacks_upper = u64::MAX;
+        callback_sum_overflow[1].hostname_callbacks_upper = 1;
+        let mut callback_sum_join = storage_work_join.clone();
+        for owner in &mut callback_sum_join.owners {
+            owner.hostname_callbacks_upper = 0;
+        }
+        for declaration in &callback_sum_overflow[..2] {
+            callback_sum_join
+                .owners
+                .iter_mut()
+                .find(|owner| {
+                    owner.owner == declaration.owner && owner.marker == declaration.marker
+                })
+                .expect("callback declaration has its storage owner")
+                .hostname_callbacks_upper = declaration.hostname_callbacks_upper;
+        }
+        assert!(
+            rejects(&callback_overflow, &callback_overflow_join)
+                && rejects(&callback_sum_overflow, &callback_sum_join),
+            "P1 refuses callback multiplication and population overflow"
+        );
+        assert_p1_generated_sum_overflow(inspection);
+        assert_p1_cache_total_overflow(inspection);
+    }
+
+    fn assert_p1_cache_total_overflow(inspection: &ReportInspection) {
+        let histories = &inspection.histories.searches;
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+        let mut declarations = inspection.histories.declarations.clone();
+        let mut storage_work_join = actual_storage_work_join(inspection).clone();
+        let mut first = true;
+        for declaration in &mut declarations {
+            for population in &mut declaration.programs {
+                population.cache_constructions_upper = if first {
+                    first = false;
+                    u64::MAX
+                } else {
+                    0
+                };
+            }
+        }
+        assert!(!first, "captured declarations own generated programs");
+        for owner in &mut storage_work_join.owners {
+            let declaration = declarations
+                .iter()
+                .find(|declaration| {
+                    declaration.owner == owner.owner && declaration.marker == owner.marker
+                })
+                .expect("storage owner has a declaration");
+            owner.generated_cache_constructions_upper = declaration
+                .programs
+                .iter()
+                .map(|population| population.cache_constructions_upper)
+                .try_fold(0_u64, u64::checked_add)
+                .expect("per-owner generated cache population fits");
+        }
+        storage_work_join.generated_cache_constructions_upper = storage_work_join
+            .owners
+            .iter()
+            .map(|owner| owner.generated_cache_constructions_upper)
+            .try_fold(0_u64, u64::checked_add)
+            .expect("aggregate generated cache population fits");
+        storage_work_join.cache_constructions_upper = u64::MAX;
         assert_eq!(
-            super::derive_p1_search_transition_upper(histories, programs, &overflow),
-            expected,
-            "P1 aggregate overflow refuses instead of wrapping"
+            storage_work_join.generated_cache_constructions_upper,
+            u64::MAX,
+            "one generated cache row carries the synthetic maximum"
+        );
+        assert!(
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                &declarations,
+                &storage_work_join,
+            ),
+            "P1 refuses overflow when composing generated and hostname cache populations"
+        );
+    }
+
+    fn assert_p1_generated_sum_overflow(inspection: &ReportInspection) {
+        let histories = &inspection.histories.searches;
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+        let declarations = &inspection.histories.declarations;
+        let storage_work_join = actual_storage_work_join(inspection);
+        let rejects = |transition_upper| {
+            p1_join_refuses(
+                histories,
+                programs,
+                transition_upper,
+                declarations,
+                storage_work_join,
+            )
+        };
+        let generated = declarations
+            .iter()
+            .flat_map(|declaration| &declaration.programs)
+            .map(|population| population.history.identity.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut aggregate_overflow = transition_upper.clone();
+        let mut generated_rows = generated.iter();
+        let first = generated_rows
+            .next()
+            .expect("first generated program exists");
+        let second = generated_rows
+            .next()
+            .expect("multiple generated programs exist");
+        aggregate_overflow.insert((*first).to_owned(), u64::MAX);
+        aggregate_overflow.insert((*second).to_owned(), 1);
+        assert!(
+            rejects(&aggregate_overflow),
+            "P1 refuses generated aggregate overflow"
         );
     }
 
