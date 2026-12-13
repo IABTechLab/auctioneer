@@ -2447,10 +2447,12 @@ fn split_gates(matched: &[Matched]) -> Result<(), Refusal> {
         grouping_by_bidder,
         "per_bidder_imps",
     )?;
+    let requested_map_initializer: syn::Stmt =
+        syn::parse_quote!(let mut per_bidder_imps = BTreeMap::new(););
     same(
         grouping_by_bidder.owner,
         requested_map,
-        &syn::parse_quote!(let mut per_bidder_imps = BTreeMap::new();),
+        &requested_map_initializer,
     )?;
     let materialization = context_anchor(ExchangeSplit, "materialize_per_bidder");
     let materialization_body = body(matched, materialization)?;
@@ -3898,7 +3900,7 @@ pub(super) mod tests {
 
     fn pre_schema_error_write_control(file: &syn::File) -> syn::Block {
         let mut block = function(file, "run_make_requests");
-        let schema_admission = syn::parse_quote! {
+        let schema_admission: syn::Stmt = syn::parse_quote! {
             if !schema::admit(ctx, pbr, tmax, out) { return; }
         };
         let matches = block
