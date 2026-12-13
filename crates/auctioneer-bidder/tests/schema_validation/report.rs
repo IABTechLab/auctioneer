@@ -3300,21 +3300,21 @@ mod tests {
                     Err(reason) => panic!("actual storage/work join refused: {reason:?}"),
                 };
                 let (generated_upper, hostname_upper, total_upper, _, seed_entries_upper) =
-                    inspection.seed_entries.as_ref().unwrap();
+                    inspection.seed_entries.as_ref().unwrap().counts();
                 assert_eq!(
                     storage_work.owners.len(),
                     inspection.histories.declarations.len()
                 );
                 assert_eq!(
                     storage_work.generated_cache_constructions_upper,
-                    *generated_upper
+                    generated_upper
                 );
                 assert_eq!(
                     storage_work.hostname_cache_constructions_upper,
-                    *hostname_upper
+                    hostname_upper
                 );
-                assert_eq!(storage_work.cache_constructions_upper, *total_upper);
-                assert_eq!(storage_work.seed_entries_upper, *seed_entries_upper);
+                assert_eq!(storage_work.cache_constructions_upper, total_upper);
+                assert_eq!(storage_work.seed_entries_upper, seed_entries_upper);
                 for row in &storage_work.owners {
                     let declaration = inspection
                         .histories
