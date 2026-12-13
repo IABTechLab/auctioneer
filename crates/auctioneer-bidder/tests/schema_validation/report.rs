@@ -1389,17 +1389,24 @@ fn derive_storage_work_owner_join(
         schedule.roots,
     )?;
 
-    let storage_programs = schedule
-        .initializer_programs
-        .iter()
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let mut storage_programs = BTreeSet::new();
+    for program in &schedule.initializer_programs {
+        let symbol = storage_initializer_symbol(program, &schedule.marker)?;
+        if !storage_programs.insert(symbol.to_owned()) {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
     let mut work_programs = BTreeMap::new();
     for program in &declaration.programs {
+        let symbol =
+            work_program_symbol(&program.history.identity, &schedule.owner, &schedule.marker)?;
         if work_programs
             .insert(
-                program.history.identity.clone(),
-                program.cache_constructions_upper,
+                symbol.to_owned(),
+                (
+                    program.history.identity.as_str(),
+                    program.cache_constructions_upper,
+                ),
             )
             .is_some()
         {
@@ -1412,7 +1419,7 @@ fn derive_storage_work_owner_join(
 
     let generated_cache_constructions_upper = work_programs
         .values()
-        .try_fold(0_u64, |total, count| total.checked_add(*count))
+        .try_fold(0_u64, |total, (_, count)| total.checked_add(*count))
         .ok_or(Refusal::StorageLifecycle)?;
     let callback_site_count = schedule.hostname_callback_sites;
     let callback_sites =
@@ -1469,7 +1476,10 @@ fn derive_storage_work_owner_join(
     Ok(StorageWorkOwnerJoin {
         owner: schedule.owner.clone(),
         marker: schedule.marker.clone(),
-        programs: storage_programs.into_iter().collect(),
+        programs: work_programs
+            .values()
+            .map(|(identity, _)| (*identity).to_owned())
+            .collect(),
         generated_cache_constructions_upper,
         hostname_callback_sites: callback_sites,
         hostname_validation_callback_sites: validation_callback_sites,
@@ -1478,6 +1488,28 @@ fn derive_storage_work_owner_join(
         callback_storage_bytes_once,
         bundle_peak_bytes: schedule.bundle[3],
     })
+}
+
+fn storage_initializer_symbol<'a>(program: &'a str, marker: &str) -> Result<&'a str, Refusal> {
+    let expected_module = format!("__{}_impl", marker.to_lowercase());
+    let (module, symbol) = program.rsplit_once("::").ok_or(Refusal::StorageLifecycle)?;
+    if module != expected_module || symbol.is_empty() {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(symbol)
+}
+
+fn work_program_symbol<'a>(
+    identity: &'a str,
+    owner: &str,
+    marker: &str,
+) -> Result<&'a str, Refusal> {
+    let expected_prefix = format!("{owner}::{marker}::");
+    let symbol = identity
+        .strip_prefix(&expected_prefix)
+        .filter(|symbol| !symbol.is_empty() && !symbol.contains("::"))
+        .ok_or(Refusal::StorageLifecycle)?;
+    Ok(symbol)
 }
 
 fn derive_storage_work_join(
@@ -2176,7 +2208,8 @@ mod tests {
         check_current_report, check_dependency_context, check_program_context,
         derive_storage_work_join, describe_validation, independent_program_search_upper,
         inspect_current_report, maximum_owner_peak, qualification_refusal,
-        require_dispatch_association, storage_work_schedule_inputs,
+        require_dispatch_association, storage_initializer_symbol, storage_work_schedule_inputs,
+        work_program_symbol,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -3801,6 +3834,7 @@ mod tests {
     ) {
         let schedule_inputs = storage_work_schedule_inputs(schedules).unwrap();
         assert_storage_work_identity_refusals(&schedule_inputs, declarations);
+        assert_storage_initializer_path_refusals(&schedule_inputs, declarations);
         assert_storage_work_dispatch_refusals(&schedule_inputs, declarations);
         assert_storage_work_callback_work_refusals(&schedule_inputs, declarations);
         assert_storage_work_callback_storage_refusals(&schedule_inputs, declarations);
@@ -3927,17 +3961,17 @@ mod tests {
         let owner_results = schedules
             .iter()
             .map(|schedule| {
-                let declaration = inspection.histories.declarations.iter().find(|row| {
+                let matched_declaration = inspection.histories.declarations.iter().find(|row| {
                     row.owner == schedule.owner && row.marker == schedule.marker
                 });
-                match declaration {
-                    Some(declaration) => format!(
+                match matched_declaration {
+                    Some(declaration_row) => format!(
                         "{}/{}: {:?}; init={:?}; work_programs={:?}; factory_sites={:?}; validation_sites={:?}; callbacks={}/{}, cleanup={}, stored_sites={:?}, bundle={:?}",
                         schedule.owner,
                         schedule.marker,
-                        super::derive_storage_work_owner_join(schedule, declaration),
+                        super::derive_storage_work_owner_join(schedule, declaration_row),
                         schedule.initializer_programs,
-                        declaration
+                        declaration_row
                             .programs
                             .iter()
                             .map(|program| (
@@ -3945,10 +3979,10 @@ mod tests {
                                 program.cache_constructions_upper,
                             ))
                             .collect::<Vec<_>>(),
-                        declaration.hostname_factory_callback_sites,
-                        declaration.hostname_validation_callback_sites,
-                        declaration.hostname_callbacks_per_validation,
-                        declaration.hostname_callbacks_upper,
+                        declaration_row.hostname_factory_callback_sites,
+                        declaration_row.hostname_validation_callback_sites,
+                        declaration_row.hostname_callbacks_per_validation,
+                        declaration_row.hostname_callbacks_upper,
                         schedule.cleanup_hostname_callbacks,
                         schedule
                             .callback_storage
@@ -4030,6 +4064,114 @@ mod tests {
                 storage_work_outcome(derive_storage_work_join(schedules, &duplicate_program,)),
             ],
             [expected; 7]
+        );
+    }
+
+    fn assert_storage_initializer_path_refusals(
+        schedules: &[super::StorageWorkScheduleInput],
+        declarations: &[work::DeclarationHistory],
+    ) {
+        let expected = Err(Refusal::StorageLifecycle);
+        let mut module_drift = schedules.to_vec();
+        let schedule = module_drift
+            .iter_mut()
+            .find(|schedule| !schedule.initializer_programs.is_empty())
+            .expect("source fixture includes a generated initializer");
+        let initializer = schedule
+            .initializer_programs
+            .first_mut()
+            .expect("selected schedule has an initializer");
+        let (module, symbol) = initializer
+            .rsplit_once("::")
+            .expect("generated initializer is module-qualified");
+        *initializer = format!("{module}_drift::{symbol}");
+
+        let mut symbol_drift = schedules.to_vec();
+        let schedule = symbol_drift
+            .iter_mut()
+            .find(|schedule| !schedule.initializer_programs.is_empty())
+            .expect("source fixture includes a generated initializer");
+        let initializer = schedule
+            .initializer_programs
+            .first_mut()
+            .expect("selected schedule has an initializer");
+        let (module, symbol) = initializer
+            .rsplit_once("::")
+            .expect("generated initializer is module-qualified");
+        *initializer = format!("{module}::{symbol}_drift");
+
+        let mut duplicate_initializer = schedules.to_vec();
+        let schedule = duplicate_initializer
+            .iter_mut()
+            .find(|schedule| schedule.initializer_programs.len() > 1)
+            .expect("source fixture includes an owner with multiple initializers");
+        schedule.initializer_programs[1] = schedule.initializer_programs[0].clone();
+
+        assert_eq!(
+            [
+                storage_work_outcome(derive_storage_work_join(&module_drift, declarations,)),
+                storage_work_outcome(derive_storage_work_join(&symbol_drift, declarations,)),
+                storage_work_outcome(derive_storage_work_join(
+                    &duplicate_initializer,
+                    declarations,
+                )),
+            ],
+            [expected; 3]
+        );
+    }
+
+    #[test]
+    fn storage_work_program_paths_join_only_by_owner_scoped_symbol() {
+        let marker = "StagedSchema6";
+        let symbol = "__JSONSCHEMA_REGEX_0_REGEX";
+        assert_eq!(
+            storage_initializer_symbol("__stagedschema6_impl::__JSONSCHEMA_REGEX_0_REGEX", marker,),
+            Ok(symbol)
+        );
+        assert_eq!(
+            work_program_symbol(
+                "fake_bidder::StagedSchema6::__JSONSCHEMA_REGEX_0_REGEX",
+                "fake_bidder",
+                marker,
+            ),
+            Ok(symbol)
+        );
+
+        assert_eq!(
+            storage_initializer_symbol("__stagedschema7_impl::__JSONSCHEMA_REGEX_0_REGEX", marker,),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            storage_initializer_symbol("__stagedschema6_impl::", marker),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            work_program_symbol(
+                "other_bidder::StagedSchema6::__JSONSCHEMA_REGEX_0_REGEX",
+                "fake_bidder",
+                marker,
+            ),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            work_program_symbol(
+                "fake_bidder::StagedSchema7::__JSONSCHEMA_REGEX_0_REGEX",
+                "fake_bidder",
+                marker,
+            ),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            work_program_symbol("fake_bidder::StagedSchema6::", "fake_bidder", marker),
+            Err(Refusal::StorageLifecycle)
+        );
+        assert_eq!(
+            work_program_symbol(
+                "fake_bidder::StagedSchema6::nested::PROGRAM",
+                "fake_bidder",
+                marker,
+            ),
+            Err(Refusal::StorageLifecycle)
         );
     }
 
