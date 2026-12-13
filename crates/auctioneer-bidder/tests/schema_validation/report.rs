@@ -88,24 +88,24 @@ impl DerivationGap {
     }
 }
 
-// No completed-source capability exists yet. Adding one requires the actual
-// whole derivation, not a decoded status or a successful component projection.
+// A derivation is complete only when its owner-specific joins have succeeded;
+// this is not authority for CommonSourceComplete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DerivationResult {
+    Complete,
     Incomplete(DerivationGap),
 }
 
 impl DerivationResult {
     fn document(self) -> Value {
         match self {
+            Self::Complete => json!({"status":"Complete"}),
             Self::Incomplete(gap) => json!({"status":"Incomplete","reason":gap.reason()}),
         }
     }
 
     fn matches_document(self, row: &Value) -> bool {
-        match self {
-            Self::Incomplete(gap) => row["status"] == "Incomplete" && row["reason"] == gap.reason(),
-        }
+        row == &self.document()
     }
 }
 
@@ -458,6 +458,7 @@ struct DerivationResults {
     single_dispatch_storage: Result<SingleDispatchStorage, Refusal>,
     storage_work_join: Result<StorageWorkJoin, Refusal>,
     callback_storage_peak_bytes: Result<usize, Refusal>,
+    storage_entropy_population: Result<StorageEntropyPopulation, Refusal>,
 }
 
 impl DerivationResults {
@@ -496,7 +497,6 @@ struct ReportInspection {
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
     histories: work::SourceHistories,
     seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
-    storage_entropy_population: Result<StorageEntropyPopulation, Refusal>,
 }
 
 fn independent_program_search_upper(
@@ -1473,7 +1473,10 @@ fn derive_current_derivations(
             schedule,
         });
     }
-    let single_dispatch_storage = derive_single_dispatch_storage(&generated_storage, view.graph())?;
+    let single_dispatch_storage = Ok(derive_single_dispatch_storage(
+        &generated_storage,
+        view.graph(),
+    )?);
     let storage_work_join = storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
         let inputs = storage_work_schedule_inputs(&generated_storage)?;
         derive_storage_work_join(&inputs, facts.declarations)
@@ -1482,16 +1485,33 @@ fn derive_current_derivations(
         .as_ref()
         .map_err(|_error| Refusal::StorageLifecycle)
         .and_then(derive_callback_storage_peak_bytes);
+    let storage_entropy_population = match (storage_work, storage_work_join.as_ref()) {
+        (Some(facts), Ok(storage)) => facts
+            .seed_entries
+            .as_ref()
+            .map_err(|_error| Refusal::StorageEntropyPopulation)
+            .and_then(|seed_entries| {
+                derive_storage_entropy_population(storage, seed_entries.counts())
+            }),
+        _ => Err(Refusal::StorageEntropyPopulation),
+    };
+    let storage = derive_storage_result(
+        &single_dispatch_storage,
+        &storage_work_join,
+        &callback_storage_peak_bytes,
+        &storage_entropy_population,
+    );
     Ok(DerivationResults {
-        storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
+        storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
         structural_stack: DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
-        single_dispatch_storage: Ok(single_dispatch_storage),
+        single_dispatch_storage,
         storage_work_join,
         callback_storage_peak_bytes,
+        storage_entropy_population,
     })
 }
 
@@ -1830,6 +1850,23 @@ fn derive_callback_storage_peak_bytes(storage: &StorageWorkJoin) -> Result<usize
         .ok_or(Refusal::StorageLifecycle)
 }
 
+fn derive_storage_result(
+    single_dispatch_storage: &Result<SingleDispatchStorage, Refusal>,
+    storage_work_join: &Result<StorageWorkJoin, Refusal>,
+    callback_storage_peak_bytes: &Result<usize, Refusal>,
+    storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
+) -> DerivationResult {
+    if single_dispatch_storage.is_ok()
+        && storage_work_join.is_ok()
+        && callback_storage_peak_bytes.is_ok()
+        && storage_entropy_population.is_ok()
+    {
+        DerivationResult::Complete
+    } else {
+        DerivationResult::Incomplete(DerivationGap::StorageLifecycle)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ValidationSourceFacts<'a> {
     forwarding: Option<&'a operations::source_syntax::OriginalCall>,
@@ -1840,6 +1877,7 @@ struct ValidationSourceFacts<'a> {
 #[derive(Clone, Copy)]
 struct StorageWorkFacts<'a> {
     declarations: &'a [work::DeclarationHistory],
+    seed_entries: &'a Result<work::SeedEntryPopulation, work::SeedRefusal>,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -2063,18 +2101,12 @@ fn inspect_current_report(
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
                     storage_work: Some(StorageWorkFacts {
                         declarations: &source.histories.declarations,
+                        seed_entries: &source.seed_entries,
                     }),
                 },
                 census,
                 &coverage,
             )?;
-            let storage_entropy_population =
-                match (&current.derivations.storage_work_join, &source.seed_entries) {
-                    (Ok(storage), Ok(seed_entries)) => {
-                        derive_storage_entropy_population(storage, seed_entries.counts())
-                    }
-                    _ => Err(Refusal::StorageEntropyPopulation),
-                };
             Ok(ReportInspection {
                 document: current.document,
                 derivations: current.derivations,
@@ -2089,7 +2121,6 @@ fn inspect_current_report(
                 input_stack: source.input_stack,
                 histories: source.histories,
                 seed_entries: source.seed_entries,
-                storage_entropy_population,
             })
         })();
         recheck(seed, view, None)?;
@@ -3870,6 +3901,7 @@ mod tests {
         };
         assert_eq!(
             inspection
+                .derivations
                 .storage_entropy_population
                 .as_ref()
                 .map(|population| population.counts()),
@@ -3878,9 +3910,79 @@ mod tests {
         assert!(inspection.derivations.single_dispatch_storage.is_ok());
         assert!(inspection.derivations.callback_storage_peak_bytes.is_ok());
         assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &inspection.derivations.storage_work_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &inspection.derivations.storage_entropy_population,
+            ),
+            super::DerivationResult::Complete
+        );
+        let incomplete =
+            super::DerivationResult::Incomplete(super::DerivationGap::StorageLifecycle);
+        let missing_dispatch: Result<super::SingleDispatchStorage, super::Refusal> =
+            Err(super::Refusal::StorageLifecycle);
+        let missing_join: Result<super::StorageWorkJoin, super::Refusal> =
+            Err(super::Refusal::StorageLifecycle);
+        let missing_callback: Result<usize, super::Refusal> = Err(super::Refusal::StorageLifecycle);
+        let missing_entropy: Result<super::StorageEntropyPopulation, super::Refusal> =
+            Err(super::Refusal::StorageEntropyPopulation);
+        assert_eq!(
+            super::derive_storage_result(
+                &missing_dispatch,
+                &inspection.derivations.storage_work_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &inspection.derivations.storage_entropy_population,
+            ),
+            incomplete,
+            "missing the single-dispatch peak keeps Storage incomplete"
+        );
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &missing_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &inspection.derivations.storage_entropy_population,
+            ),
+            incomplete,
+            "missing the cross-owner join keeps Storage incomplete"
+        );
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &inspection.derivations.storage_work_join,
+                &missing_callback,
+                &inspection.derivations.storage_entropy_population,
+            ),
+            incomplete,
+            "missing the callback peak keeps Storage incomplete"
+        );
+        assert_eq!(
+            super::derive_storage_result(
+                &inspection.derivations.single_dispatch_storage,
+                &inspection.derivations.storage_work_join,
+                &inspection.derivations.callback_storage_peak_bytes,
+                &missing_entropy,
+            ),
+            incomplete,
+            "missing the entropy population keeps Storage incomplete"
+        );
+        assert_eq!(
             inspection.derivations.storage.document(),
             json!({"status":"Complete"}),
             "Storage completion follows the actual dispatch, owner, callback and entropy joins"
+        );
+        assert!(
+            inspection
+                .derivations
+                .storage
+                .matches_document(&json!({"status":"Complete"}))
+        );
+        assert!(
+            !inspection
+                .derivations
+                .storage
+                .matches_document(&json!({"status":"Complete","extra":true}))
         );
         assert_storage_entropy_count_mutations(storage_join, work_counts);
         assert_storage_entropy_owner_mutations(storage_join, work_counts);
