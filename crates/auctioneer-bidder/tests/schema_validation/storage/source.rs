@@ -1945,7 +1945,7 @@ mod tests {
                 }
                 "wrong-output-site" => match &mut op.value.origin {
                     Origin::Temporary(site) => site.lexical.push(0),
-                    Origin::Static(_) | Origin::Projection { .. } => {
+                    Origin::Parameter { .. } | Origin::Static(_) | Origin::Projection { .. } => {
                         panic!("map output starts as its own temporary");
                     }
                 },

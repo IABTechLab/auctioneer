@@ -4092,7 +4092,6 @@ pub(super) mod tests {
     }
 
     fn requested_key_group_controls(original: &super::ParsedSources) -> [RequestedKeyControl; 4] {
-        let run_owner = Owner::Context(SourceRole::ExchangeRun);
         let split_owner = Owner::Context(SourceRole::ExchangeSplit);
         let schema_owner = Owner::Context(SourceRole::ExchangeSchema);
         [

@@ -4491,7 +4491,9 @@ mod tests {
             } else if mutation == "wrong-output-site" {
                 match &mut map.output.origin {
                     super::Origin::Temporary(site) => site.lexical.push(0),
-                    super::Origin::Static(_) | super::Origin::Projection { .. } => {
+                    super::Origin::Parameter { .. }
+                    | super::Origin::Static(_)
+                    | super::Origin::Projection { .. } => {
                         panic!("the output starts as a temporary");
                     }
                 }
