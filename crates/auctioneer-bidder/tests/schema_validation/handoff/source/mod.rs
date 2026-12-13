@@ -1207,6 +1207,15 @@ mod tests {
         projection: &ProgramProjection,
         caller: &BTreeMap<String, Vec<OriginalCall>>,
     ) {
+        assert_current_declaration_census(census, projection);
+        assert_current_coordinator_census(census, projection.expected_declarations.len());
+        assert_current_caller_census(caller);
+    }
+
+    fn assert_current_declaration_census(
+        census: &work::SourceCallCensus,
+        projection: &ProgramProjection,
+    ) {
         let expected = &projection.expected_declarations;
         assert!(!expected.is_empty());
         assert_eq!(
@@ -1239,6 +1248,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn assert_current_coordinator_census(
+        census: &work::SourceCallCensus,
+        expected_declaration_count: usize,
+    ) {
         assert_eq!(census.coordinator.len(), 22);
         assert_eq!(census.formats["formats::uuid"].len(), 7);
         assert!(
@@ -1273,9 +1288,12 @@ mod tests {
                 .iter()
                 .filter(|call| call.callee.ends_with("initialize_regexes"))
                 .count(),
-            expected.len()
+            expected_declaration_count
         );
         assert!(census.dispatch.contains_key("validate_native"));
+    }
+
+    fn assert_current_caller_census(caller: &BTreeMap<String, Vec<OriginalCall>>) {
         assert_eq!(caller.len(), 33);
         assert!(
             caller["Context(ExchangeRun)::run_auction"]

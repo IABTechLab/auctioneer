@@ -2254,13 +2254,18 @@ mod tests {
             ("marker", "fake_owner", "fake_other", [1, 2]),
             ("roots", "fake_owner", "fake_marker", [1, 3]),
         ] {
-            let association = StorageWorkDispatchAssociation {
+            let changed_association = StorageWorkDispatchAssociation {
                 owner: owner.to_owned(),
                 marker: marker.to_owned(),
                 roots,
             };
             assert_eq!(
-                require_dispatch_association(Ok(&association), "fake_owner", "fake_marker", [1, 2],),
+                require_dispatch_association(
+                    Ok(&changed_association),
+                    "fake_owner",
+                    "fake_marker",
+                    [1, 2],
+                ),
                 Err(Refusal::StorageLifecycle),
                 "mismatched dispatch {field} must refuse"
             );
@@ -3804,7 +3809,10 @@ mod tests {
     fn assert_storage_work_join(inspection: &ReportInspection) {
         let storage_work = match &inspection.derivations.storage_work_join {
             Ok(join) => join,
-            Err(reason) => panic!("actual storage/work join refused: {reason:?}"),
+            Err(reason) => panic!(
+                "actual storage/work join refused: {reason:?}; {}",
+                storage_work_join_refusal_detail(inspection)
+            ),
         };
         let generated_upper = inspection
             .histories
@@ -3898,6 +3906,67 @@ mod tests {
             &inspection.derivations.generated_storage,
             &inspection.histories.declarations,
         );
+    }
+
+    fn storage_work_join_refusal_detail(inspection: &ReportInspection) -> String {
+        let schedules =
+            match super::storage_work_schedule_inputs(&inspection.derivations.generated_storage) {
+                Ok(schedules) => schedules,
+                Err(reason) => return format!("schedule projection refused: {reason:?}"),
+            };
+        let schedule_ids = schedules
+            .iter()
+            .map(|row| (row.owner.as_str(), row.marker.as_str()))
+            .collect::<Vec<_>>();
+        let declaration_ids = inspection
+            .histories
+            .declarations
+            .iter()
+            .map(|row| (row.owner.as_str(), row.marker.as_str()))
+            .collect::<Vec<_>>();
+        let owner_results = schedules
+            .iter()
+            .map(|schedule| {
+                let declaration = inspection.histories.declarations.iter().find(|row| {
+                    row.owner == schedule.owner && row.marker == schedule.marker
+                });
+                match declaration {
+                    Some(declaration) => format!(
+                        "{}/{}: {:?}; init={:?}; work_programs={:?}; factory_sites={:?}; validation_sites={:?}; callbacks={}/{}, cleanup={}, stored_sites={:?}, bundle={:?}",
+                        schedule.owner,
+                        schedule.marker,
+                        super::derive_storage_work_owner_join(schedule, declaration),
+                        schedule.initializer_programs,
+                        declaration
+                            .programs
+                            .iter()
+                            .map(|program| (
+                                program.history.identity.as_str(),
+                                program.cache_constructions_upper,
+                            ))
+                            .collect::<Vec<_>>(),
+                        declaration.hostname_factory_callback_sites,
+                        declaration.hostname_validation_callback_sites,
+                        declaration.hostname_callbacks_per_validation,
+                        declaration.hostname_callbacks_upper,
+                        schedule.cleanup_hostname_callbacks,
+                        schedule
+                            .callback_storage
+                            .iter()
+                            .map(|callback| &callback.site)
+                            .collect::<Vec<_>>(),
+                        schedule.bundle,
+                    ),
+                    None => format!(
+                        "{}/{}: missing declaration",
+                        schedule.owner, schedule.marker
+                    ),
+                }
+            })
+            .collect::<Vec<_>>();
+        format!(
+            "schedule_ids={schedule_ids:?}; declaration_ids={declaration_ids:?}; owner_results={owner_results:?}"
+        )
     }
 
     fn assert_storage_work_identity_refusals(
@@ -4109,8 +4178,11 @@ mod tests {
             .iter_mut()
             .find(|schedule| !schedule.callback_storage.is_empty())
             .expect("source fixture includes a hostname callback owner");
-        assert!(callback_owner.cleanup_hostname_callbacks > 0);
-        callback_owner.cleanup_hostname_callbacks -= 1;
+        let decremented_cleanup_count = callback_owner.cleanup_hostname_callbacks.checked_sub(1);
+        match decremented_cleanup_count {
+            Some(count) => callback_owner.cleanup_hostname_callbacks = count,
+            None => panic!("source callback owner has a positive cleanup count"),
+        }
 
         let mut changed_callback_storage = schedules.to_vec();
         let callback = changed_callback_storage
