@@ -90,6 +90,19 @@ impl WorkLedger {
             self.search_transitions,
         ]
     }
+
+    // P1 regex transitions and I1 iterator effects are disjoint source owners.
+    // Keep all other unknown ledger units unknown.
+    pub(in crate::schema_validation) fn with_disjoint_search_transitions(
+        mut self,
+        transitions: u64,
+    ) -> Option<Self> {
+        if self.search_transitions.is_some() {
+            return None;
+        }
+        self.search_transitions = Some(transitions);
+        Some(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -567,7 +580,8 @@ fn uuid_primitive(items: &[syn::Item]) -> Result<PrimitiveSource, Refusal> {
 mod tests {
     use super::{
         ENTROPY_ENTRY, ExternalService, Primitive, PrimitiveSource, Refusal, RetainedScope,
-        ServiceBinding, ServiceFact, TemporaryScope, TraversalMeasure, classify_source_body,
+        ServiceBinding, ServiceFact, TemporaryScope, TraversalMeasure, WorkLedger,
+        classify_source_body,
     };
     use quote::ToTokens as _;
     use sha2::{Digest as _, Sha256};
@@ -586,6 +600,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn disjoint_search_work_preserves_unknowns_and_refuses_overlap() {
+        let iterator = WorkLedger {
+            iterator_visits: Some(3),
+            ..WorkLedger::default()
+        };
+        let combined = iterator
+            .with_disjoint_search_transitions(17)
+            .unwrap_or_else(|| panic!("iterator ledger has no search owner"));
+        assert_eq!(
+            combined.components(),
+            [
+                None,
+                None,
+                Some(3),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(17),
+            ]
+        );
+        let already_priced = WorkLedger {
+            search_transitions: Some(5),
+            ..WorkLedger::default()
+        };
+        assert!(
+            already_priced
+                .with_disjoint_search_transitions(17)
+                .is_none()
+        );
     }
 
     fn root(syntax: &mut syn::File) -> &mut syn::ItemFn {

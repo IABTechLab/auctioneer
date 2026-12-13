@@ -517,7 +517,7 @@ fn check_option_map_transfer(
 struct DerivationResults {
     storage: DerivationResult,
     work: DerivationResult,
-    i1_source_work: Result<operations::WorkLedger, Refusal>,
+    partial_source_work: Result<operations::WorkLedger, Refusal>,
     structural_stack: DerivationResult,
     shape_correspondence: DerivationResult,
     attempted_work: DerivationResult,
@@ -1627,13 +1627,13 @@ fn derive_current_derivations(
         &storage_entropy_population,
         &storage_proof_inputs,
     );
-    let i1_source_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
-        derive_i1_source_work(bodies, facts)
+    let partial_source_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
+        derive_partial_source_work(bodies, facts)
     });
     Ok(DerivationResults {
         storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
-        i1_source_work,
+        partial_source_work,
         structural_stack: DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
@@ -1687,6 +1687,57 @@ fn derive_i1_source_work(
         .numeric
         .i1_source_effects(&inputs)
         .map_err(|_error| Refusal::HelperWork)
+}
+
+fn derive_partial_source_work(
+    bodies: &Bodies<'_>,
+    facts: StorageWorkFacts<'_>,
+) -> Result<operations::WorkLedger, Refusal> {
+    let iterator_work = derive_i1_source_work(bodies, facts)?;
+    let search_transitions = derive_p1_search_transition_upper(
+        &facts.histories.searches,
+        facts.numeric.programs(),
+        facts.numeric.program_search_transition_upper(),
+    )?;
+    iterator_work
+        .with_disjoint_search_transitions(search_transitions)
+        .ok_or(Refusal::HelperWork)
+}
+
+fn derive_p1_search_transition_upper(
+    histories: &[work::SearchHistory],
+    programs: &BTreeMap<String, operations::premises::programs::ProgramCorrespondence>,
+    transition_upper: &BTreeMap<String, u64>,
+) -> Result<u64, Refusal> {
+    if histories.len() != programs.len() || programs.len() != transition_upper.len() {
+        return Err(Refusal::HelperWork);
+    }
+    let mut seen = BTreeSet::new();
+    let mut total = 0_u64;
+    for history in histories {
+        if !seen.insert(history.identity.as_str()) {
+            return Err(Refusal::HelperWork);
+        }
+        let program = programs.get(&history.identity).ok_or(Refusal::HelperWork)?;
+        let upper = transition_upper
+            .get(&history.identity)
+            .ok_or(Refusal::HelperWork)?;
+        let calls = usize::try_from(history.calls).map_err(|_error| Refusal::HelperWork)?;
+        let input_bytes =
+            usize::try_from(history.input_bytes).map_err(|_error| Refusal::HelperWork)?;
+        let searched_bytes = input_bytes.checked_mul(calls).ok_or(Refusal::HelperWork)?;
+        if history.pattern != program.pattern
+            || calls != program.counters.calls
+            || searched_bytes != program.counters.searched_bytes
+        {
+            return Err(Refusal::HelperWork);
+        }
+        total = total.checked_add(*upper).ok_or(Refusal::HelperWork)?;
+    }
+    if seen.len() != programs.len() {
+        return Err(Refusal::HelperWork);
+    }
+    Ok(total)
 }
 
 fn storage_work_schedule_inputs(
@@ -4557,15 +4608,37 @@ mod tests {
             }
         }
         assert!(iterator_sites > 0, "actual source must exercise I1 storage");
-        let i1_work = match &inspection.derivations.i1_source_work {
+        let source_work = match &inspection.derivations.partial_source_work {
             Ok(work) => work,
-            Err(error) => panic!("actual source iterator sites join I1 effect: {error:?}"),
+            Err(error) => panic!("actual iterator and P1 source work joins: {error:?}"),
         };
-        let components = i1_work.components();
+        let components = source_work.components();
         for index in [0, 1, 2, 3, 5, 6, 7, 10, 12] {
             assert!(components[index].is_some(), "I1 work unit {index} is owned");
         }
         assert!(components[2].is_some_and(|visits| visits > 0));
+        assert!(components[13].is_some_and(|transitions| transitions > 0));
+        assert_eq!(
+            components[13],
+            super::derive_p1_search_transition_upper(
+                &inspection.histories.searches,
+                inspection.numeric.programs(),
+                inspection.numeric.program_search_transition_upper(),
+            )
+            .ok(),
+            "partial Work retains the exact P1 aggregate"
+        );
+        for index in [4, 8, 9, 11] {
+            assert_eq!(
+                components[index], None,
+                "unproved work unit {index} stays open"
+            );
+        }
+        assert_eq!(
+            inspection.document["derivations"]["work"],
+            json!({"status":"Incomplete","reason":"ordinary_primitive_work_not_closed"}),
+            "partial source ledgers do not close the Work derivation"
+        );
     }
 
     fn assert_storage_proof_prerequisites_refuse_independently(inspection: &ReportInspection) {
@@ -5739,6 +5812,101 @@ mod tests {
                 .map(|row| row.identity.as_str())
                 .collect::<BTreeSet<_>>(),
             "P1 bounds must have the exact captured-program population"
+        );
+        let total = checked_bounds
+            .values()
+            .try_fold(0_u64, |sum, upper| sum.checked_add(*upper));
+        assert!(
+            total.is_some(),
+            "captured P1 bounds must aggregate without overflow"
+        );
+        assert_eq!(
+            super::derive_p1_search_transition_upper(
+                &inspection.histories.searches,
+                inspection.numeric.programs(),
+                inspection.numeric.program_search_transition_upper(),
+            ),
+            total.ok_or(Refusal::HelperWork),
+            "the source Work join aggregates only the independently checked per-program bounds"
+        );
+        assert_p1_search_join_refusals(inspection);
+    }
+
+    fn assert_p1_search_join_refusals(inspection: &ReportInspection) {
+        let expected = Err(Refusal::HelperWork);
+        let histories = &inspection.histories.searches;
+        assert!(
+            !histories.is_empty(),
+            "source capture includes searched programs"
+        );
+        let programs = inspection.numeric.programs();
+        let transition_upper = inspection.numeric.program_search_transition_upper();
+
+        let mut missing_history = histories.to_vec();
+        missing_history.remove(0);
+        let mut duplicate_history = histories.to_vec();
+        duplicate_history.push(histories[0].clone());
+        let mut changed_pattern = histories.to_vec();
+        changed_pattern[0].pattern.push('x');
+        let mut changed_calls = histories.to_vec();
+        changed_calls[0].calls += 1;
+        let mut changed_bytes = histories.to_vec();
+        changed_bytes[0].input_bytes += 1;
+        let mut missing_upper = transition_upper.clone();
+        missing_upper.remove(&histories[0].identity);
+        let mut extra_upper = transition_upper.clone();
+        extra_upper.insert("unbound-program".to_owned(), 1);
+
+        assert_eq!(
+            [
+                super::derive_p1_search_transition_upper(
+                    &missing_history,
+                    programs,
+                    transition_upper
+                ),
+                super::derive_p1_search_transition_upper(
+                    &duplicate_history,
+                    programs,
+                    transition_upper
+                ),
+                super::derive_p1_search_transition_upper(
+                    &changed_pattern,
+                    programs,
+                    transition_upper
+                ),
+                super::derive_p1_search_transition_upper(
+                    &changed_calls,
+                    programs,
+                    transition_upper
+                ),
+                super::derive_p1_search_transition_upper(
+                    &changed_bytes,
+                    programs,
+                    transition_upper
+                ),
+                super::derive_p1_search_transition_upper(histories, programs, &missing_upper),
+                super::derive_p1_search_transition_upper(histories, programs, &extra_upper),
+            ],
+            [expected; 7],
+            "P1 composition refuses missing, duplicate, mismatched and unowned rows"
+        );
+        let mut overflow = transition_upper.clone();
+        assert!(overflow.len() >= 2, "source profile has multiple programs");
+        {
+            let mut rows = overflow.values_mut();
+            let Some(first) = rows.next() else {
+                panic!("first source program bound is present");
+            };
+            let Some(second) = rows.next() else {
+                panic!("second source program bound is present");
+            };
+            *first = u64::MAX;
+            *second = 1;
+        }
+        assert_eq!(
+            super::derive_p1_search_transition_upper(histories, programs, &overflow),
+            expected,
+            "P1 aggregate overflow refuses instead of wrapping"
         );
     }
 
