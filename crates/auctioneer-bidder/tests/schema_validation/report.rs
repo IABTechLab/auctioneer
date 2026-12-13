@@ -1569,11 +1569,67 @@ fn derive_storage_work_join(
 }
 
 fn derive_storage_entropy_lifetime_join(
-    _storage: &StorageWorkJoin,
-    _seed_entries: Option<work::SeedEntryPopulation>,
-    _seed_entries_per_cache: Option<u64>,
+    storage: &StorageWorkJoin,
+    seed_entries: Option<work::SeedEntryPopulation>,
+    seed_entries_per_cache: Option<u64>,
 ) -> Result<StorageEntropyLifetimeJoin, Refusal> {
-    Err(Refusal::StorageLifecycle)
+    let seed_entries = seed_entries.ok_or(Refusal::StorageLifecycle)?;
+    let seed_entries_per_cache = seed_entries_per_cache
+        .filter(|count| *count > 0)
+        .ok_or(Refusal::StorageLifecycle)?;
+    if storage.owners.is_empty() {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let mut seen_owners = BTreeSet::new();
+    let mut generated_cache_constructions_upper = 0_u64;
+    let mut hostname_cache_constructions_upper = 0_u64;
+    let mut callback_storage_peak_bytes = 0_usize;
+    for owner in &storage.owners {
+        if !seen_owners.insert((owner.owner.as_str(), owner.marker.as_str())) {
+            return Err(Refusal::StorageLifecycle);
+        }
+        generated_cache_constructions_upper = generated_cache_constructions_upper
+            .checked_add(owner.generated_cache_constructions_upper)
+            .ok_or(Refusal::StorageLifecycle)?;
+        hostname_cache_constructions_upper = hostname_cache_constructions_upper
+            .checked_add(owner.hostname_callbacks_upper)
+            .ok_or(Refusal::StorageLifecycle)?;
+        callback_storage_peak_bytes =
+            callback_storage_peak_bytes.max(owner.callback_storage_bytes_once);
+    }
+    let cache_constructions_upper = generated_cache_constructions_upper
+        .checked_add(hostname_cache_constructions_upper)
+        .ok_or(Refusal::StorageLifecycle)?;
+    if storage.generated_cache_constructions_upper != generated_cache_constructions_upper
+        || storage.hostname_cache_constructions_upper != hostname_cache_constructions_upper
+        || storage.cache_constructions_upper != cache_constructions_upper
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let (seed_generated, seed_hostname, seed_total, seed_per_cache, seed_entries_upper) =
+        seed_entries.counts();
+    let checked_seed_entries = seed_total
+        .checked_mul(seed_per_cache)
+        .ok_or(Refusal::StorageLifecycle)?;
+    if seed_generated != generated_cache_constructions_upper
+        || seed_hostname != hostname_cache_constructions_upper
+        || seed_total != cache_constructions_upper
+        || seed_per_cache != seed_entries_per_cache
+        || seed_entries_upper != checked_seed_entries
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    Ok(StorageEntropyLifetimeJoin {
+        generated_cache_constructions_upper,
+        hostname_cache_constructions_upper,
+        cache_constructions_upper,
+        seed_entries_per_cache,
+        seed_entries_upper,
+        callback_storage_peak_bytes,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -3643,13 +3699,7 @@ mod tests {
             entries,
             callback_storage_peak_bytes,
         );
-        assert_storage_entropy_join_refusals(
-            inspection,
-            storage,
-            per_cache_premise,
-            hostname,
-            total,
-        );
+        assert_storage_entropy_join_refusals(inspection, storage, per_cache_premise);
     }
 
     fn assert_extra_hostname_invocation_keeps_peak(
@@ -3703,43 +3753,104 @@ mod tests {
         inspection: &ReportInspection,
         storage: &super::StorageWorkJoin,
         per_cache_premise: u64,
-        hostname: u64,
-        total: u64,
     ) {
         let changed_per_cache = work::seed_entry_population(
             &inspection.histories.declarations,
             per_cache_premise.checked_add(1),
         )
         .expect("changed per-cache input still produces a candidate Work result");
-        assert_eq!(
-            super::derive_storage_entropy_lifetime_join(
-                storage,
-                Some(changed_per_cache),
-                Some(per_cache_premise),
-            ),
-            Err(Refusal::StorageLifecycle)
-        );
+        let seed_entries = inspection
+            .seed_entries
+            .as_ref()
+            .copied()
+            .expect("source seed population is available");
+        let mut changed_owner = storage.clone();
+        changed_owner.owners[0].generated_cache_constructions_upper = changed_owner.owners[0]
+            .generated_cache_constructions_upper
+            .checked_add(1)
+            .expect("owner cache bound has headroom");
+        let mut changed_owner_hostname = storage.clone();
+        changed_owner_hostname.owners[0].hostname_callbacks_upper = changed_owner_hostname.owners
+            [0]
+        .hostname_callbacks_upper
+        .checked_add(1)
+        .expect("owner hostname bound has headroom");
+        let mut empty_owners = storage.clone();
+        empty_owners.owners.clear();
+        let mut duplicate_owner = storage.clone();
+        duplicate_owner.owners[1].owner = duplicate_owner.owners[0].owner.clone();
+        duplicate_owner.owners[1].marker = duplicate_owner.owners[0].marker.clone();
+        let mut overflowing_owners = storage.clone();
+        overflowing_owners.owners[0].generated_cache_constructions_upper = u64::MAX;
+        overflowing_owners.owners[1].generated_cache_constructions_upper = 1;
+        let mut changed_generated = storage.clone();
+        changed_generated.generated_cache_constructions_upper = changed_generated
+            .generated_cache_constructions_upper
+            .checked_add(1)
+            .expect("aggregate cache bound has headroom");
+        let mut changed_hostname = storage.clone();
+        changed_hostname.hostname_cache_constructions_upper = changed_hostname
+            .hostname_cache_constructions_upper
+            .checked_add(1)
+            .expect("aggregate hostname bound has headroom");
+        let mut changed_total = storage.clone();
+        changed_total.cache_constructions_upper = changed_total
+            .cache_constructions_upper
+            .checked_add(1)
+            .expect("aggregate total has headroom");
 
-        let mut changed_storage = storage.clone();
-        changed_storage.hostname_cache_constructions_upper = hostname
-            .checked_add(1)
-            .expect("hostname bound has headroom");
-        changed_storage.cache_constructions_upper = total
-            .checked_add(1)
-            .expect("total cache bound has headroom");
         assert_eq!(
-            super::derive_storage_entropy_lifetime_join(
-                &changed_storage,
-                Some(
-                    inspection
-                        .seed_entries
-                        .as_ref()
-                        .copied()
-                        .expect("source seed population is available")
+            [
+                super::derive_storage_entropy_lifetime_join(storage, None, Some(per_cache_premise),),
+                super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), None),
+                super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), Some(0),),
+                super::derive_storage_entropy_lifetime_join(
+                    storage,
+                    Some(changed_per_cache),
+                    Some(per_cache_premise),
                 ),
-                Some(per_cache_premise),
-            ),
-            Err(Refusal::StorageLifecycle)
+                super::derive_storage_entropy_lifetime_join(
+                    &changed_owner,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+                super::derive_storage_entropy_lifetime_join(
+                    &changed_owner_hostname,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+                super::derive_storage_entropy_lifetime_join(
+                    &empty_owners,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+                super::derive_storage_entropy_lifetime_join(
+                    &duplicate_owner,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+                super::derive_storage_entropy_lifetime_join(
+                    &overflowing_owners,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+                super::derive_storage_entropy_lifetime_join(
+                    &changed_generated,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+                super::derive_storage_entropy_lifetime_join(
+                    &changed_hostname,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+                super::derive_storage_entropy_lifetime_join(
+                    &changed_total,
+                    Some(seed_entries),
+                    Some(per_cache_premise),
+                ),
+            ],
+            [Err(Refusal::StorageLifecycle); 12]
         );
     }
 
