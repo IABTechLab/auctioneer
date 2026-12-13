@@ -3695,6 +3695,8 @@ mod tests {
                 Some(
                     inspection
                         .seed_entries
+                        .as_ref()
+                        .copied()
                         .expect("source seed population is available")
                 ),
                 Some(per_cache_premise),
