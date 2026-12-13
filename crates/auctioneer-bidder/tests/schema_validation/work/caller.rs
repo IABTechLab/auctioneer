@@ -2265,7 +2265,7 @@ fn schema_error_reporting_gates(matched: &[Matched]) -> Result<(), Refusal> {
                 NativeSchemaError::Resource => (5, "bidder schema resource allowance exhausted"),
                 NativeSchemaError::Deadline => (5, "bidder schema deadline expired"),
             };
-            ErrorEntry { code, message: message.into() }
+            ErrorEntry { code, message: message.into(), }
         }},
     )?;
     Ok(())
