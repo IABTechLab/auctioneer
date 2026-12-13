@@ -1554,6 +1554,7 @@ fn derive_storage_work_owner_join(
     schedule: &StorageWorkScheduleInput,
     declaration: &work::DeclarationHistory,
 ) -> Result<StorageWorkOwnerJoin, Refusal> {
+    require_storage_work_option_map_site(schedule, declaration)?;
     require_dispatch_association(
         schedule.dispatch.as_ref().map_err(|error| *error),
         &schedule.owner,
@@ -1561,30 +1562,8 @@ fn derive_storage_work_owner_join(
         schedule.roots,
     )?;
 
-    let mut storage_programs = BTreeSet::new();
-    for program in &schedule.initializer_programs {
-        let symbol = storage_initializer_symbol(program, &schedule.marker)?;
-        if !storage_programs.insert(symbol.to_owned()) {
-            return Err(Refusal::StorageLifecycle);
-        }
-    }
-    let mut work_programs = BTreeMap::new();
-    for program in &declaration.programs {
-        let symbol =
-            work_program_symbol(&program.history.identity, &schedule.owner, &schedule.marker)?;
-        if work_programs
-            .insert(
-                symbol.to_owned(),
-                (
-                    program.history.identity.as_str(),
-                    program.cache_constructions_upper,
-                ),
-            )
-            .is_some()
-        {
-            return Err(Refusal::StorageLifecycle);
-        }
-    }
+    let storage_programs = storage_initializer_symbols(schedule)?;
+    let work_programs = work_program_map(declaration, &schedule.owner, &schedule.marker)?;
     if storage_programs != work_programs.keys().cloned().collect::<BTreeSet<_>>() {
         return Err(Refusal::StorageLifecycle);
     }
@@ -1661,6 +1640,53 @@ fn derive_storage_work_owner_join(
         callback_storage_bytes_once,
         bundle_peak_bytes: schedule.bundle[3],
     })
+}
+
+fn require_storage_work_option_map_site(
+    schedule: &StorageWorkScheduleInput,
+    declaration: &work::DeclarationHistory,
+) -> Result<(), Refusal> {
+    if declaration.factory_wrapper_map_site.as_ref() != Some(&schedule.option_map_transfer_site) {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(())
+}
+
+fn storage_initializer_symbols(
+    schedule: &StorageWorkScheduleInput,
+) -> Result<BTreeSet<String>, Refusal> {
+    let mut symbols = BTreeSet::new();
+    for program in &schedule.initializer_programs {
+        let symbol = storage_initializer_symbol(program, &schedule.marker)?;
+        if !symbols.insert(symbol.to_owned()) {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
+    Ok(symbols)
+}
+
+fn work_program_map<'a>(
+    declaration: &'a work::DeclarationHistory,
+    owner: &str,
+    marker: &str,
+) -> Result<BTreeMap<String, (&'a str, u64)>, Refusal> {
+    let mut programs = BTreeMap::new();
+    for program in &declaration.programs {
+        let symbol = work_program_symbol(&program.history.identity, owner, marker)?;
+        if programs
+            .insert(
+                symbol.to_owned(),
+                (
+                    program.history.identity.as_str(),
+                    program.cache_constructions_upper,
+                ),
+            )
+            .is_some()
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
+    Ok(programs)
 }
 
 fn storage_initializer_symbol<'a>(program: &'a str, marker: &str) -> Result<&'a str, Refusal> {
@@ -1751,19 +1777,18 @@ fn derive_storage_entropy_population(
         return Err(Refusal::StorageEntropyPopulation);
     }
 
-    let (generated, hostname) =
-        storage
-            .owners
-            .iter()
-            .try_fold((0_u64, 0_u64), |(generated, hostname), owner| {
-                let generated = generated
-                    .checked_add(owner.generated_cache_constructions_upper)
-                    .ok_or(Refusal::StorageEntropyPopulation)?;
-                let hostname = hostname
-                    .checked_add(owner.hostname_callbacks_upper)
-                    .ok_or(Refusal::StorageEntropyPopulation)?;
-                Ok((generated, hostname))
-            })?;
+    let (generated, hostname) = storage.owners.iter().try_fold(
+        (0_u64, 0_u64),
+        |(generated_total, hostname_total), owner| {
+            let next_generated = generated_total
+                .checked_add(owner.generated_cache_constructions_upper)
+                .ok_or(Refusal::StorageEntropyPopulation)?;
+            let next_hostname = hostname_total
+                .checked_add(owner.hostname_callbacks_upper)
+                .ok_or(Refusal::StorageEntropyPopulation)?;
+            Ok((next_generated, next_hostname))
+        },
+    )?;
     let total = generated
         .checked_add(hostname)
         .ok_or(Refusal::StorageEntropyPopulation)?;
@@ -3834,22 +3859,15 @@ mod tests {
                 seed_entries_upper,
             ))
         );
-        let storage = &inspection.derivations.storage_work_join;
-        assert!(storage.is_ok(), "actual source storage/work join");
-        let Ok(storage) = storage else {
+        let storage_result = &inspection.derivations.storage_work_join;
+        assert!(storage_result.is_ok(), "actual source storage/work join");
+        let Ok(storage_join) = storage_result else {
             return;
         };
         let work_counts = match &inspection.seed_entries {
             Ok(population) => population.counts(),
             Err(error) => panic!("actual Work-owned entropy population: {error:?}"),
         };
-        let original_axes = [
-            work_counts.0,
-            work_counts.1,
-            work_counts.2,
-            work_counts.3,
-            work_counts.4,
-        ];
         assert_eq!(
             inspection
                 .storage_entropy_population
@@ -3857,6 +3875,22 @@ mod tests {
                 .map(|population| population.counts()),
             Ok(work_counts)
         );
+        assert_storage_entropy_count_mutations(storage_join, work_counts);
+        assert_storage_entropy_owner_mutations(storage_join, work_counts);
+        assert_storage_entropy_overflow_mutations(storage_join, work_counts);
+    }
+
+    fn assert_storage_entropy_count_mutations(
+        storage: &super::StorageWorkJoin,
+        work_counts: (u64, u64, u64, u64, u64),
+    ) {
+        let original_axes = [
+            work_counts.0,
+            work_counts.1,
+            work_counts.2,
+            work_counts.3,
+            work_counts.4,
+        ];
         for index in 0..5 {
             let mut changed = original_axes;
             changed[index] = changed[index].saturating_add(1);
@@ -3871,99 +3905,110 @@ mod tests {
             );
         }
 
-        let mut changed_storage = storage.clone();
-        changed_storage.generated_cache_constructions_upper = changed_storage
+        let mut generated_aggregate_drift = storage.clone();
+        generated_aggregate_drift.generated_cache_constructions_upper = generated_aggregate_drift
             .generated_cache_constructions_upper
             .saturating_add(1);
         assert_eq!(
-            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            super::derive_storage_entropy_population(&generated_aggregate_drift, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "Work rejects drift from Storage's generated-cache aggregate"
         );
 
-        let mut changed_storage = storage.clone();
-        changed_storage.hostname_cache_constructions_upper = changed_storage
+        let mut hostname_aggregate_drift = storage.clone();
+        hostname_aggregate_drift.hostname_cache_constructions_upper = hostname_aggregate_drift
             .hostname_cache_constructions_upper
             .saturating_add(1);
         assert_eq!(
-            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            super::derive_storage_entropy_population(&hostname_aggregate_drift, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "Work rejects drift from Storage's hostname-cache aggregate"
         );
 
-        let mut changed_storage = storage.clone();
-        changed_storage.cache_constructions_upper =
-            changed_storage.cache_constructions_upper.saturating_add(1);
+        let mut total_aggregate_drift = storage.clone();
+        total_aggregate_drift.cache_constructions_upper = total_aggregate_drift
+            .cache_constructions_upper
+            .saturating_add(1);
         assert_eq!(
-            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            super::derive_storage_entropy_population(&total_aggregate_drift, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "Work rejects drift from Storage's combined cache aggregate"
         );
+    }
 
-        let mut changed_storage = storage.clone();
-        let Some(owner) = changed_storage.owners.first_mut() else {
+    fn assert_storage_entropy_owner_mutations(
+        storage: &super::StorageWorkJoin,
+        work_counts: (u64, u64, u64, u64, u64),
+    ) {
+        let mut generated_owner_drift = storage.clone();
+        let Some(generated_owner) = generated_owner_drift.owners.first_mut() else {
             panic!("the source-derived Storage/Work join contains owners");
         };
-        owner.generated_cache_constructions_upper =
-            owner.generated_cache_constructions_upper.saturating_add(1);
+        generated_owner.generated_cache_constructions_upper = generated_owner
+            .generated_cache_constructions_upper
+            .saturating_add(1);
         assert_eq!(
-            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            super::derive_storage_entropy_population(&generated_owner_drift, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "Storage owner drift is rejected before the Work entropy join"
         );
 
-        let mut changed_storage = storage.clone();
-        let Some(owner) = changed_storage.owners.first_mut() else {
+        let mut hostname_owner_drift = storage.clone();
+        let Some(hostname_owner) = hostname_owner_drift.owners.first_mut() else {
             panic!("the source-derived Storage/Work join contains owners");
         };
-        owner.hostname_callbacks_upper = owner.hostname_callbacks_upper.saturating_add(1);
+        hostname_owner.hostname_callbacks_upper =
+            hostname_owner.hostname_callbacks_upper.saturating_add(1);
         assert_eq!(
-            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            super::derive_storage_entropy_population(&hostname_owner_drift, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "Storage callback drift is rejected before the Work entropy join"
         );
+    }
 
-        let mut empty_storage = storage.clone();
-        empty_storage.owners.clear();
+    fn assert_storage_entropy_overflow_mutations(
+        storage: &super::StorageWorkJoin,
+        work_counts: (u64, u64, u64, u64, u64),
+    ) {
+        let mut empty_owner_population = storage.clone();
+        empty_owner_population.owners.clear();
         assert_eq!(
-            super::derive_storage_entropy_population(&empty_storage, work_counts),
+            super::derive_storage_entropy_population(&empty_owner_population, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "an empty Storage owner set cannot establish entropy population"
         );
 
-        let mut overflowing_storage = storage.clone();
-        for owner in &mut overflowing_storage.owners {
-            owner.generated_cache_constructions_upper = 0;
-            owner.hostname_callbacks_upper = 0;
+        let mut combined_population_overflow = storage.clone();
+        for owner_row in &mut combined_population_overflow.owners {
+            owner_row.generated_cache_constructions_upper = 0;
+            owner_row.hostname_callbacks_upper = 0;
         }
-        let Some(owner) = overflowing_storage.owners.first_mut() else {
+        let Some(combined_overflow_owner) = combined_population_overflow.owners.first_mut() else {
             panic!("the source-derived Storage/Work join contains owners");
         };
-        owner.generated_cache_constructions_upper = u64::MAX;
-        owner.hostname_callbacks_upper = 1;
+        combined_overflow_owner.generated_cache_constructions_upper = u64::MAX;
+        combined_overflow_owner.hostname_callbacks_upper = 1;
         assert_eq!(
-            super::derive_storage_entropy_population(&overflowing_storage, work_counts),
+            super::derive_storage_entropy_population(&combined_population_overflow, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "the combined Storage construction population refuses overflow"
         );
 
-        let mut overflowing_storage = storage.clone();
-        for owner in &mut overflowing_storage.owners {
-            owner.generated_cache_constructions_upper = 0;
+        let mut owner_sum_overflow = storage.clone();
+        for owner_row in &mut owner_sum_overflow.owners {
+            owner_row.generated_cache_constructions_upper = 0;
         }
-        {
-            let mut owners = overflowing_storage.owners.iter_mut();
-            let Some(first) = owners.next() else {
-                panic!("the source-derived Storage/Work join contains owners");
-            };
-            let Some(second) = owners.next() else {
-                panic!("the source-derived Storage/Work join contains multiple owners");
-            };
-            first.generated_cache_constructions_upper = u64::MAX;
-            second.generated_cache_constructions_upper = 1;
-        }
+        let mut owners = owner_sum_overflow.owners.iter_mut();
+        let Some(first_owner) = owners.next() else {
+            panic!("the source-derived Storage/Work join contains owners");
+        };
+        let Some(second_owner) = owners.next() else {
+            panic!("the source-derived Storage/Work join contains multiple owners");
+        };
+        first_owner.generated_cache_constructions_upper = u64::MAX;
+        second_owner.generated_cache_constructions_upper = 1;
         assert_eq!(
-            super::derive_storage_entropy_population(&overflowing_storage, work_counts),
+            super::derive_storage_entropy_population(&owner_sum_overflow, work_counts),
             Err(super::Refusal::StorageEntropyPopulation),
             "the Storage owner population refuses aggregation overflow"
         );
@@ -4186,28 +4231,10 @@ mod tests {
                 .find(|schedule| schedule.owner == row.owner && schedule.marker == row.marker)
                 .unwrap();
             let components = schedule.components.as_ref().unwrap();
-            assert_eq!(
-                row.option_map_transfer_site,
-                schedule.lifecycle.option_map_transfer.site
-            );
-            assert_eq!(
-                declaration.factory_wrapper_map_site.as_ref(),
-                Some(&row.option_map_transfer_site)
-            );
-            let mut programs = declaration
-                .programs
-                .iter()
-                .map(|program| program.history.identity.clone())
-                .collect::<Vec<_>>();
-            programs.sort();
-            assert_eq!(row.programs, programs);
-            assert_eq!(
-                row.generated_cache_constructions_upper,
-                declaration
-                    .programs
-                    .iter()
-                    .map(|program| program.cache_constructions_upper)
-                    .sum::<u64>()
+            assert_storage_work_owner_site_and_programs(
+                row,
+                declaration,
+                &schedule.lifecycle.option_map_transfer.site,
             );
             assert_eq!(
                 row.hostname_callback_sites,
@@ -4242,6 +4269,33 @@ mod tests {
         assert_callback_storage_peak_ignores_invocation_multiplicity(inspection, storage_work);
     }
 
+    fn assert_storage_work_owner_site_and_programs(
+        row: &super::StorageWorkOwnerJoin,
+        declaration: &work::DeclarationHistory,
+        storage_site: &operations::model::Site,
+    ) {
+        assert_eq!(row.option_map_transfer_site, *storage_site);
+        assert_eq!(
+            declaration.factory_wrapper_map_site.as_ref(),
+            Some(&row.option_map_transfer_site)
+        );
+        let mut programs = declaration
+            .programs
+            .iter()
+            .map(|program| program.history.identity.clone())
+            .collect::<Vec<_>>();
+        programs.sort();
+        assert_eq!(row.programs, programs);
+        assert_eq!(
+            row.generated_cache_constructions_upper,
+            declaration
+                .programs
+                .iter()
+                .map(|program| program.cache_constructions_upper)
+                .sum::<u64>()
+        );
+    }
+
     fn assert_storage_work_option_map_site_refusals(
         schedules: &[super::StorageWorkScheduleInput],
         declarations: &[work::DeclarationHistory],
@@ -4268,11 +4322,11 @@ mod tests {
             .push(usize::MAX);
 
         let mut work_site_drift = declarations.to_vec();
-        let first = work_site_drift
+        let work_site_drift_declaration = work_site_drift
             .iter_mut()
             .find(|declaration| declaration.factory_wrapper_map_site.is_some())
             .expect("source fixture has a Work wrapper Option::map site");
-        first
+        work_site_drift_declaration
             .factory_wrapper_map_site
             .as_mut()
             .expect("selected Work declaration has a wrapper site")
@@ -4280,11 +4334,11 @@ mod tests {
             .push(usize::MAX);
 
         let mut missing_work_site = declarations.to_vec();
-        let first = missing_work_site
+        let missing_site_declaration = missing_work_site
             .iter_mut()
             .find(|declaration| declaration.factory_wrapper_map_site.is_some())
             .expect("source fixture has a Work wrapper Option::map site");
-        first.factory_wrapper_map_site = None;
+        missing_site_declaration.factory_wrapper_map_site = None;
 
         assert_eq!(
             [
