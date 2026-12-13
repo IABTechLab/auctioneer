@@ -1254,11 +1254,158 @@ fn derive_current_derivations(
 }
 
 fn derive_storage_work_join(
-    _schedules: &[GeneratedStorageSchedule],
-    _declarations: &[work::DeclarationHistory],
-    _seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    schedules: &[GeneratedStorageSchedule],
+    declarations: &[work::DeclarationHistory],
+    seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
 ) -> Result<StorageWorkJoin, Refusal> {
-    Err(Refusal::IncompleteSource)
+    let seed_entries = seed_entries
+        .as_ref()
+        .map_err(|_error| Refusal::StorageLifecycle)?;
+    if schedules.is_empty() || schedules.len() != declarations.len() {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let mut declarations_by_owner = BTreeMap::new();
+    for declaration in declarations {
+        declarations_by_owner.insert(
+            (declaration.owner.clone(), declaration.marker.clone()),
+            declaration,
+        );
+    }
+
+    let mut owners = Vec::with_capacity(schedules.len());
+    let mut generated_cache_constructions_upper = 0_u64;
+    let mut hostname_cache_constructions_upper = 0_u64;
+
+    for schedule in schedules {
+        let identity = (schedule.owner.clone(), schedule.marker.clone());
+        let declaration = declarations_by_owner
+            .remove(&identity)
+            .ok_or(Refusal::StorageLifecycle)?;
+        let components = schedule
+            .components
+            .as_ref()
+            .ok_or(Refusal::StorageLifecycle)?;
+        let roots = schedule.schedule.roots();
+        require_dispatch_association(
+            schedule
+                .dispatch
+                .as_ref()
+                .map(|dispatch| dispatch.association()),
+            &schedule.owner,
+            &schedule.marker,
+            [roots.0, roots.1],
+        )?;
+
+        let mut storage_programs = BTreeSet::new();
+        for initializer in &components.initializers {
+            storage_programs.insert(initializer.program.clone());
+        }
+        let mut work_programs = BTreeMap::new();
+        for program in &declaration.programs {
+            if work_programs
+                .insert(
+                    program.history.identity.clone(),
+                    program.cache_constructions_upper,
+                )
+                .is_some()
+            {
+                return Err(Refusal::StorageLifecycle);
+            }
+        }
+        if storage_programs != work_programs.keys().cloned().collect::<BTreeSet<_>>() {
+            return Err(Refusal::StorageLifecycle);
+        }
+
+        let owner_generated_upper = work_programs
+            .values()
+            .try_fold(0_u64, |total, count| total.checked_add(*count))
+            .ok_or(Refusal::StorageLifecycle)?;
+        generated_cache_constructions_upper = generated_cache_constructions_upper
+            .checked_add(owner_generated_upper)
+            .ok_or(Refusal::StorageLifecycle)?;
+
+        let callback_site_count = schedule
+            .schedule
+            .callbacks()
+            .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+            .count();
+        let callback_sites =
+            u64::try_from(callback_site_count).map_err(|_error| Refusal::StorageLifecycle)?;
+        let callbacks_per_validation = declaration.hostname_callbacks_per_validation;
+        let callback_constructions_upper = declaration.hostname_callbacks_upper;
+        if callback_constructions_upper < callbacks_per_validation
+            || callback_sites > callbacks_per_validation
+            || (callback_sites == 0) != (callbacks_per_validation == 0)
+            || callback_site_count != components.hostname_callbacks.len()
+            || schedule.cleanup.hostname_callbacks != callback_site_count
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+
+        // Invocation totals stay with Work; this local cache contributes once to
+        // the live Storage peak because each callback releases it on return.
+        let callback_storage_bytes_once = if callback_site_count == 0 {
+            if components.bundle[2] != 0 {
+                return Err(Refusal::StorageLifecycle);
+            }
+            0
+        } else {
+            if components.hostname_callbacks.iter().any(|callback| {
+                callback.release_scope
+                    != operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
+                    || callback.bytes == 0
+                    || callback.bytes != components.bundle[2]
+            }) {
+                return Err(Refusal::StorageLifecycle);
+            }
+            components.bundle[2]
+        };
+        if callback_storage_bytes_once > components.bundle[3] {
+            return Err(Refusal::StorageLifecycle);
+        }
+        hostname_cache_constructions_upper = hostname_cache_constructions_upper
+            .checked_add(callback_constructions_upper)
+            .ok_or(Refusal::StorageLifecycle)?;
+
+        owners.push(StorageWorkOwnerJoin {
+            owner: schedule.owner.clone(),
+            marker: schedule.marker.clone(),
+            programs: storage_programs.into_iter().collect(),
+            generated_cache_constructions_upper: owner_generated_upper,
+            hostname_callback_sites: callback_sites,
+            hostname_callbacks_per_validation: callbacks_per_validation,
+            hostname_callbacks_upper: callback_constructions_upper,
+            callback_storage_bytes_once,
+            bundle_peak_bytes: components.bundle[3],
+        });
+    }
+    owners.sort_by_key(|row| (row.owner.clone(), row.marker.clone()));
+
+    let cache_constructions_upper = generated_cache_constructions_upper
+        .checked_add(hostname_cache_constructions_upper)
+        .ok_or(Refusal::StorageLifecycle)?;
+    let (
+        expected_generated_upper,
+        expected_hostname_upper,
+        expected_total_upper,
+        _seed_entries_per_cache,
+        seed_entries_upper,
+    ) = seed_entries.counts();
+    if generated_cache_constructions_upper != expected_generated_upper
+        || hostname_cache_constructions_upper != expected_hostname_upper
+        || cache_constructions_upper != expected_total_upper
+    {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    Ok(StorageWorkJoin {
+        owners,
+        generated_cache_constructions_upper,
+        hostname_cache_constructions_upper,
+        cache_constructions_upper,
+        seed_entries_upper,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -3295,54 +3442,7 @@ mod tests {
                     coverage,
                 );
                 let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
-                let storage_work = match &inspection.derivations.storage_work_join {
-                    Ok(join) => join,
-                    Err(reason) => panic!("actual storage/work join refused: {reason:?}"),
-                };
-                let (generated_upper, hostname_upper, total_upper, _, seed_entries_upper) =
-                    inspection.seed_entries.as_ref().unwrap().counts();
-                assert_eq!(
-                    storage_work.owners.len(),
-                    inspection.histories.declarations.len()
-                );
-                assert_eq!(
-                    storage_work.generated_cache_constructions_upper,
-                    generated_upper
-                );
-                assert_eq!(
-                    storage_work.hostname_cache_constructions_upper,
-                    hostname_upper
-                );
-                assert_eq!(storage_work.cache_constructions_upper, total_upper);
-                assert_eq!(storage_work.seed_entries_upper, seed_entries_upper);
-                for row in &storage_work.owners {
-                    let declaration = inspection
-                        .histories
-                        .declarations
-                        .iter()
-                        .find(|declaration| {
-                            declaration.owner == row.owner && declaration.marker == row.marker
-                        })
-                        .unwrap();
-                    let mut programs = declaration
-                        .programs
-                        .iter()
-                        .map(|program| program.history.identity.clone())
-                        .collect::<Vec<_>>();
-                    programs.sort();
-                    assert_eq!(row.programs, programs);
-                    assert_eq!(
-                        row.generated_cache_constructions_upper,
-                        declaration
-                            .programs
-                            .iter()
-                            .map(|program| program.cache_constructions_upper)
-                            .sum::<u64>()
-                    );
-                    assert!(row.hostname_callback_sites <= row.hostname_callbacks_per_validation);
-                    assert!(row.hostname_callbacks_upper >= row.hostname_callbacks_per_validation);
-                    assert!(row.callback_storage_bytes_once <= row.bundle_peak_bytes);
-                }
+                assert_storage_work_join(&inspection);
                 numeric_controls
                     .scalar_sites
                     .push(retain_scalar_site_control(&inspection));
@@ -3402,6 +3502,329 @@ mod tests {
         assert_numeric_control_groups(numeric_controls, observation_controls);
         assert_current_scalar_sites(&scalar_sites, scalar_counter_prefix_upper);
         assert_current_report_complete(&report);
+    }
+
+    fn assert_storage_work_join_refusals(
+        schedules: &[GeneratedStorageSchedule],
+        declarations: &[work::DeclarationHistory],
+        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    ) {
+        assert_storage_work_identity_refusals(schedules, declarations, seed_entries);
+        assert_storage_work_callback_work_refusals(schedules, declarations, seed_entries);
+        assert_storage_work_callback_storage_refusals(schedules, declarations, seed_entries);
+    }
+
+    fn assert_storage_work_join(inspection: &ReportInspection) {
+        let storage_work = match &inspection.derivations.storage_work_join {
+            Ok(join) => join,
+            Err(reason) => panic!("actual storage/work join refused: {reason:?}"),
+        };
+        let (generated_upper, hostname_upper, total_upper, _, seed_entries_upper) =
+            inspection.seed_entries.as_ref().unwrap().counts();
+        assert_eq!(
+            storage_work.owners.len(),
+            inspection.histories.declarations.len()
+        );
+        assert_eq!(
+            storage_work.generated_cache_constructions_upper,
+            generated_upper
+        );
+        assert_eq!(
+            storage_work.hostname_cache_constructions_upper,
+            hostname_upper
+        );
+        assert_eq!(storage_work.cache_constructions_upper, total_upper);
+        assert_eq!(storage_work.seed_entries_upper, seed_entries_upper);
+        for row in &storage_work.owners {
+            let declaration = inspection
+                .histories
+                .declarations
+                .iter()
+                .find(|declaration| {
+                    declaration.owner == row.owner && declaration.marker == row.marker
+                })
+                .unwrap();
+            let schedule = inspection
+                .derivations
+                .generated_storage
+                .iter()
+                .find(|schedule| schedule.owner == row.owner && schedule.marker == row.marker)
+                .unwrap();
+            let components = schedule.components.as_ref().unwrap();
+            let mut programs = declaration
+                .programs
+                .iter()
+                .map(|program| program.history.identity.clone())
+                .collect::<Vec<_>>();
+            programs.sort();
+            assert_eq!(row.programs, programs);
+            assert_eq!(
+                row.generated_cache_constructions_upper,
+                declaration
+                    .programs
+                    .iter()
+                    .map(|program| program.cache_constructions_upper)
+                    .sum::<u64>()
+            );
+            assert_eq!(
+                row.hostname_callback_sites,
+                u64::try_from(
+                    schedule
+                        .schedule
+                        .callbacks()
+                        .filter(|(_, helper, _)| *helper == operations::Primitive::HostnameFormat)
+                        .count()
+                )
+                .unwrap()
+            );
+            assert_eq!(
+                row.hostname_callbacks_per_validation,
+                declaration.hostname_callbacks_per_validation
+            );
+            assert_eq!(
+                row.hostname_callbacks_upper,
+                declaration.hostname_callbacks_upper
+            );
+            assert_eq!(row.callback_storage_bytes_once, components.bundle[2]);
+            assert_eq!(row.bundle_peak_bytes, components.bundle[3]);
+        }
+        assert_storage_work_join_refusals(
+            &inspection.derivations.generated_storage,
+            &inspection.histories.declarations,
+            &inspection.seed_entries,
+        );
+    }
+
+    fn assert_storage_work_identity_refusals(
+        schedules: &[GeneratedStorageSchedule],
+        declarations: &[work::DeclarationHistory],
+        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    ) {
+        let expected = Err(Refusal::StorageLifecycle);
+        let mut duplicate_schedule = schedules.to_vec();
+        let last = duplicate_schedule.len() - 1;
+        duplicate_schedule[last] = duplicate_schedule[0].clone();
+
+        let mut duplicate_declaration = declarations.to_vec();
+        duplicate_declaration[1] = duplicate_declaration[0].clone();
+        let mut mismatched_owner = declarations.to_vec();
+        mismatched_owner[0].marker.push_str("_drift");
+        let mut missing_program = declarations.to_vec();
+        let declaration = missing_program
+            .iter_mut()
+            .find(|declaration| !declaration.programs.is_empty())
+            .expect("source fixture includes a generated cache owner");
+        declaration.programs.pop();
+        let mut duplicate_program = declarations.to_vec();
+        let declaration = duplicate_program
+            .iter_mut()
+            .find(|declaration| declaration.programs.len() > 1)
+            .expect("source fixture includes an owner with multiple programs");
+        declaration.programs[1].history.identity = declaration.programs[0].history.identity.clone();
+
+        assert_eq!(
+            [
+                storage_work_outcome(derive_storage_work_join(
+                    &schedules[..schedules.len() - 1],
+                    declarations,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    &duplicate_schedule,
+                    declarations,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &declarations[..declarations.len() - 1],
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &duplicate_declaration,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &mismatched_owner,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &missing_program,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &duplicate_program,
+                    seed_entries,
+                )),
+            ],
+            [expected; 7]
+        );
+    }
+
+    fn assert_storage_work_callback_work_refusals(
+        schedules: &[GeneratedStorageSchedule],
+        declarations: &[work::DeclarationHistory],
+        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    ) {
+        let expected = Err(Refusal::StorageLifecycle);
+        let callback_owner = schedules
+            .iter()
+            .find(|schedule| {
+                schedule
+                    .components
+                    .as_ref()
+                    .is_some_and(|components| !components.hostname_callbacks.is_empty())
+            })
+            .expect("source fixture includes a hostname callback owner");
+        let mut missing_callback_work = declarations.to_vec();
+        let declaration = missing_callback_work
+            .iter_mut()
+            .find(|declaration| {
+                declaration.owner == callback_owner.owner
+                    && declaration.marker == callback_owner.marker
+            })
+            .expect("callback owner has a work declaration");
+        declaration.hostname_callbacks_per_validation = 0;
+
+        let mut undercounted_callback_construction = declarations.to_vec();
+        let declaration = undercounted_callback_construction
+            .iter_mut()
+            .find(|declaration| {
+                declaration.owner == callback_owner.owner
+                    && declaration.marker == callback_owner.marker
+            })
+            .expect("callback owner has a work declaration");
+        declaration.hostname_callbacks_upper = declaration
+            .hostname_callbacks_per_validation
+            .checked_sub(1)
+            .expect("callback owner has positive per-validation work");
+
+        let callback_free_schedule = schedules
+            .iter()
+            .find(|schedule| {
+                !schedule
+                    .schedule
+                    .callbacks()
+                    .any(|(_, helper, _)| helper == operations::Primitive::HostnameFormat)
+            })
+            .expect("source fixture includes a callback-free owner");
+        let mut unmatched_callback_population = declarations.to_vec();
+        let declaration = unmatched_callback_population
+            .iter_mut()
+            .find(|declaration| {
+                declaration.owner == callback_free_schedule.owner
+                    && declaration.marker == callback_free_schedule.marker
+            })
+            .expect("callback-free owner has a work declaration");
+        declaration.hostname_callbacks_per_validation = 1;
+        declaration.hostname_callbacks_upper = 1;
+        let seed_entries_per_cache = seed_entries.as_ref().unwrap().counts().3;
+        let adjusted_seed_entries = work::seed_entry_population(
+            &unmatched_callback_population,
+            Some(seed_entries_per_cache),
+        );
+
+        assert_eq!(
+            [
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &missing_callback_work,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &undercounted_callback_construction,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &unmatched_callback_population,
+                    &adjusted_seed_entries,
+                )),
+            ],
+            [expected; 3]
+        );
+    }
+
+    fn assert_storage_work_callback_storage_refusals(
+        schedules: &[GeneratedStorageSchedule],
+        declarations: &[work::DeclarationHistory],
+        seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    ) {
+        let expected = Err(Refusal::StorageLifecycle);
+        let mut missing_callback_storage = schedules.to_vec();
+        let removed_callback = missing_callback_storage.iter_mut().find_map(|schedule| {
+            schedule
+                .components
+                .as_mut()
+                .and_then(|components| components.hostname_callbacks.pop())
+        });
+        assert!(
+            removed_callback.is_some(),
+            "source fixture has callback storage"
+        );
+
+        let mut callback_count_drift = schedules.to_vec();
+        let callback_owner = callback_count_drift
+            .iter_mut()
+            .find(|schedule| {
+                schedule
+                    .components
+                    .as_ref()
+                    .is_some_and(|components| !components.hostname_callbacks.is_empty())
+            })
+            .expect("source fixture includes a hostname callback owner");
+        assert!(callback_owner.cleanup.hostname_callbacks > 0);
+        callback_owner.cleanup.hostname_callbacks -= 1;
+
+        let mut changed_callback_storage = schedules.to_vec();
+        let callback = changed_callback_storage
+            .iter_mut()
+            .find_map(|schedule| {
+                schedule
+                    .components
+                    .as_mut()
+                    .and_then(|components| components.hostname_callbacks.first_mut())
+            })
+            .expect("source fixture has callback storage");
+        callback.bytes = callback
+            .bytes
+            .checked_add(1)
+            .expect("callback storage value has headroom");
+
+        let failed_seed_entries = Err(work::SeedRefusal::Overflow);
+        assert_eq!(
+            [
+                storage_work_outcome(derive_storage_work_join(
+                    &missing_callback_storage,
+                    declarations,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    &callback_count_drift,
+                    declarations,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    &changed_callback_storage,
+                    declarations,
+                    seed_entries,
+                )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    declarations,
+                    &failed_seed_entries,
+                )),
+            ],
+            [expected; 4]
+        );
+    }
+
+    fn storage_work_outcome(result: Result<StorageWorkJoin, Refusal>) -> Result<(), Refusal> {
+        result.map(|_| ())
     }
 
     fn assert_program_search_bounds(inspection: &ReportInspection) {
