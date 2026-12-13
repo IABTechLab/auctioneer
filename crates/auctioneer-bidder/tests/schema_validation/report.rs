@@ -141,6 +141,28 @@ struct SingleDispatchStorage {
     peak_bytes: usize,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StorageWorkOwnerJoin {
+    owner: String,
+    marker: String,
+    programs: Vec<String>,
+    generated_cache_constructions_upper: u64,
+    hostname_callback_sites: u64,
+    hostname_callbacks_per_validation: u64,
+    hostname_callbacks_upper: u64,
+    callback_storage_bytes_once: usize,
+    bundle_peak_bytes: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StorageWorkJoin {
+    owners: Vec<StorageWorkOwnerJoin>,
+    generated_cache_constructions_upper: u64,
+    hostname_cache_constructions_upper: u64,
+    cache_constructions_upper: u64,
+    seed_entries_upper: u64,
+}
+
 fn maximum_owner_peak(owner_peaks: &BTreeMap<(String, String), usize>) -> Option<usize> {
     owner_peaks.values().copied().max()
 }
@@ -346,6 +368,7 @@ struct DerivationResults {
     attempted_work: DerivationResult,
     generated_storage: Vec<GeneratedStorageSchedule>,
     single_dispatch_storage: Result<SingleDispatchStorage, Refusal>,
+    storage_work_join: Result<StorageWorkJoin, Refusal>,
 }
 
 impl DerivationResults {
@@ -1152,6 +1175,7 @@ fn derive_current_derivations(
     bodies: &Bodies<'_>,
     forwarding: Option<&operations::source_syntax::OriginalCall>,
     hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    storage_work: Option<StorageWorkFacts<'_>>,
 ) -> Result<DerivationResults, Refusal> {
     let classified = bodies
         .analyses()
@@ -1214,6 +1238,9 @@ fn derive_current_derivations(
         });
     }
     let single_dispatch_storage = derive_single_dispatch_storage(&generated_storage, view.graph())?;
+    let storage_work_join = storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
+        derive_storage_work_join(&generated_storage, facts.declarations, facts.seed_entries)
+    });
     Ok(DerivationResults {
         storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -1222,13 +1249,29 @@ fn derive_current_derivations(
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
         single_dispatch_storage: Ok(single_dispatch_storage),
+        storage_work_join,
     })
+}
+
+fn derive_storage_work_join(
+    _schedules: &[GeneratedStorageSchedule],
+    _declarations: &[work::DeclarationHistory],
+    _seed_entries: &Result<work::SeedEntryPopulation, work::SeedRefusal>,
+) -> Result<StorageWorkJoin, Refusal> {
+    Err(Refusal::IncompleteSource)
 }
 
 #[derive(Clone, Copy)]
 struct ValidationSourceFacts<'a> {
     forwarding: Option<&'a operations::source_syntax::OriginalCall>,
     hostname_lifecycle: &'a operations::HostnameCacheLifecycle,
+    storage_work: Option<StorageWorkFacts<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct StorageWorkFacts<'a> {
+    declarations: &'a [work::DeclarationHistory],
+    seed_entries: &'a Result<work::SeedEntryPopulation, work::SeedRefusal>,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -1239,6 +1282,7 @@ impl<'a> ValidationSourceFacts<'a> {
         Self {
             forwarding,
             hostname_lifecycle,
+            storage_work: None,
         }
     }
 }
@@ -1267,6 +1311,7 @@ fn describe_validation(
             bodies,
             Some(validation_forwarding),
             source.hostname_lifecycle,
+            source.storage_work,
         )?;
         let document = render_current_document(
             view.binding(),
@@ -1448,6 +1493,10 @@ fn inspect_current_report(
                 ValidationSourceFacts {
                     forwarding: Some(&source.validation_forwarding),
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
+                    storage_work: Some(StorageWorkFacts {
+                        declarations: &source.histories.declarations,
+                        seed_entries: &source.seed_entries,
+                    }),
                 },
                 census,
                 &coverage,
@@ -3246,6 +3295,54 @@ mod tests {
                     coverage,
                 );
                 let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                let storage_work = match &inspection.derivations.storage_work_join {
+                    Ok(join) => join,
+                    Err(reason) => panic!("actual storage/work join refused: {reason:?}"),
+                };
+                let (generated_upper, hostname_upper, total_upper, _, seed_entries_upper) =
+                    inspection.seed_entries.as_ref().unwrap();
+                assert_eq!(
+                    storage_work.owners.len(),
+                    inspection.histories.declarations.len()
+                );
+                assert_eq!(
+                    storage_work.generated_cache_constructions_upper,
+                    *generated_upper
+                );
+                assert_eq!(
+                    storage_work.hostname_cache_constructions_upper,
+                    *hostname_upper
+                );
+                assert_eq!(storage_work.cache_constructions_upper, *total_upper);
+                assert_eq!(storage_work.seed_entries_upper, *seed_entries_upper);
+                for row in &storage_work.owners {
+                    let declaration = inspection
+                        .histories
+                        .declarations
+                        .iter()
+                        .find(|declaration| {
+                            declaration.owner == row.owner && declaration.marker == row.marker
+                        })
+                        .unwrap();
+                    let mut programs = declaration
+                        .programs
+                        .iter()
+                        .map(|program| program.history.identity.clone())
+                        .collect::<Vec<_>>();
+                    programs.sort();
+                    assert_eq!(row.programs, programs);
+                    assert_eq!(
+                        row.generated_cache_constructions_upper,
+                        declaration
+                            .programs
+                            .iter()
+                            .map(|program| program.cache_constructions_upper)
+                            .sum::<u64>()
+                    );
+                    assert!(row.hostname_callback_sites <= row.hostname_callbacks_per_validation);
+                    assert!(row.hostname_callbacks_upper >= row.hostname_callbacks_per_validation);
+                    assert!(row.callback_storage_bytes_once <= row.bundle_peak_bytes);
+                }
                 numeric_controls
                     .scalar_sites
                     .push(retain_scalar_site_control(&inspection));

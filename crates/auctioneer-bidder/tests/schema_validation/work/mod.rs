@@ -48,8 +48,8 @@ pub(super) use caller::{
 pub(super) use context::{StackSelectionRefusal, stack_function, stack_profile_matches};
 pub(super) use entropy::{Refusal as SeedRefusal, SeedEntryPopulation, seed_entry_population};
 pub(super) use histories::{
-    Refusal as HistoryRefusal, SourceCallCensus, SourceHistories, inspect_source_histories,
-    source_search_histories,
+    DeclarationHistory, Refusal as HistoryRefusal, SourceCallCensus, SourceHistories,
+    inspect_source_histories, source_search_histories,
 };
 pub(super) use prefix::{ScalarContract, ScalarRefusal, scalar_source_dispositions};
 use serde_json::Value;
