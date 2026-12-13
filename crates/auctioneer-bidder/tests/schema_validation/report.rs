@@ -5297,16 +5297,9 @@ mod tests {
                         .count(),
                     largest_initializer_prefix_bytes: expected_bundle[0],
                     covered_bundle_peak_bytes: expected_bundle[3],
-                    field_releases: Vec::new(),
+                    field_releases: expected_storage_field_releases(row),
                 },
                 "source cleanup and component join for {}::{}",
-                row.owner,
-                row.marker
-            );
-            assert_eq!(
-                row.cleanup.field_releases,
-                expected_storage_field_releases(row),
-                "source-derived field-to-wrapper release coverage for {}::{}",
                 row.owner,
                 row.marker
             );
