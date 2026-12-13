@@ -45,6 +45,22 @@ pub(super) struct CallbackOverlap {
     wrapper: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum PrimitiveStorageEffect {
+    ExistingCacheBundle,
+    HostnameCallbackCache,
+    NoAdditionalHeap,
+    Draft4StringTemporary,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct PrimitiveStorageSite {
+    site: Site,
+    helper: Primitive,
+    callee: String,
+    effect: Option<PrimitiveStorageEffect>,
+}
+
 // Own-source transfer relation; dependency semantics/cost remain a premise.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct OptionMapTransfer<'a> {
@@ -97,6 +113,7 @@ pub(in crate::schema_validation) struct OwnerSchedule {
     validation_root: usize,
     initializers: Vec<FieldInitializer>,
     callbacks: Vec<CallbackOverlap>,
+    primitive_storage: Vec<PrimitiveStorageSite>,
 }
 
 // Generated fields only. Default Rust drop invokes these duties serially;
@@ -396,6 +413,28 @@ impl OwnerSchedule {
         self.callbacks
             .iter()
             .map(|row| (&row.site, row.helper, row.wrapper.as_str()))
+    }
+
+    pub(in crate::schema_validation) fn primitive_storage(
+        &self,
+    ) -> impl Iterator<Item = (&Site, Primitive, &str, Option<PrimitiveStorageEffect>)> + '_ {
+        self.primitive_storage
+            .iter()
+            .map(|row| (&row.site, row.helper, row.callee.as_str(), row.effect))
+    }
+
+    pub(in crate::schema_validation) fn primitive_storage_is_complete(&self) -> bool {
+        !self.primitive_storage.is_empty()
+            && self
+                .primitive_storage
+                .iter()
+                .all(|row| row.effect.is_some())
+    }
+
+    pub(in crate::schema_validation) fn has_draft4_temporary(&self) -> bool {
+        self.primitive_storage
+            .iter()
+            .any(|row| row.effect == Some(PrimitiveStorageEffect::Draft4StringTemporary))
     }
 
     pub(in crate::schema_validation) fn failed_initializers(
@@ -1181,6 +1220,158 @@ fn validation_functions(
     Ok(visited)
 }
 
+fn typed_method(receiver: Option<&Binding>, callee: &str, ty: &Ty, method: &str) -> bool {
+    receiver
+        .is_some_and(|binding| &binding.ty == ty && callee == format!("{:?}::{method}", binding.ty))
+}
+
+fn option_method(receiver: Option<&Binding>, callee: &str, method: &str) -> bool {
+    receiver.is_some_and(|binding| {
+        matches!(binding.ty, Ty::Option(_)) && callee == format!("{:?}::{method}", binding.ty)
+    })
+}
+
+fn primitive_storage_effect(
+    helper: Primitive,
+    callee: &str,
+    receiver: Option<&Binding>,
+) -> Option<PrimitiveStorageEffect> {
+    use PrimitiveStorageEffect as Effect;
+
+    match helper {
+        Primitive::Numeric if callee == "jsonschema::__private::types::is_integer_draft4" => {
+            Some(Effect::Draft4StringTemporary)
+        }
+        Primitive::Numeric
+            if matches!(
+                callee,
+                "jsonschema::__private::numeric::ge"
+                    | "jsonschema::__private::numeric::gt"
+                    | "jsonschema::__private::numeric::le"
+                    | "jsonschema::__private::numeric::lt"
+                    | "jsonschema::__private::numeric::eq"
+            ) =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::UuidFormat if callee == "crate::schema::staging::formats::uuid" => {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::HostnameFormat if callee == "crate::schema::staging::formats::hostname" => {
+            Some(Effect::HostnameCallbackCache)
+        }
+        Primitive::StateMapConstruction
+            if matches!(
+                callee,
+                "std::collections::HashMap::new"
+                    | "std::collections::HashMap::default"
+                    | "std::hash::RandomState::default"
+            ) =>
+        {
+            Some(Effect::ExistingCacheBundle)
+        }
+        Primitive::CacheConstruction
+            if typed_method(receiver, callee, &Ty::Regex, "create_cache") =>
+        {
+            Some(Effect::ExistingCacheBundle)
+        }
+        Primitive::RegexSearch
+            if callee == "regex_automata::Input::new"
+                || typed_method(receiver, callee, &Ty::Input, "earliest") =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::RegexSearch
+            if typed_method(receiver, callee, &Ty::Regex, "search_half_with") =>
+        {
+            Some(Effect::ExistingCacheBundle)
+        }
+        Primitive::Readiness
+            if receiver.is_some_and(|binding| matches!(binding.ty, Ty::LazyRegex(_)))
+                && callee.ends_with("::as_ref") =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::ValueAccess
+            if [
+                (Ty::Value, "is_string"),
+                (Ty::Value, "is_number"),
+                (Ty::Value, "is_boolean"),
+                (Ty::Value, "is_null"),
+                (Ty::Value, "is_array"),
+                (Ty::Value, "is_object"),
+                (Ty::String, "is_empty"),
+                (Ty::String, "len"),
+                (Ty::Array, "is_empty"),
+                (Ty::Array, "len"),
+                (Ty::Map, "is_empty"),
+                (Ty::Map, "len"),
+            ]
+            .iter()
+            .any(|(ty, method)| typed_method(receiver, callee, ty, method))
+                || ["is_some", "as_ref"]
+                    .iter()
+                    .any(|method| option_method(receiver, callee, method)) =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::StringAccess
+            if typed_method(receiver, callee, &Ty::String, "as_str")
+                || typed_method(receiver, callee, &Ty::String, "starts_with") =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::MapAccess if typed_method(receiver, callee, &Ty::Map, "contains_key") => {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::Equality
+        | Primitive::Uniqueness
+        | Primitive::Cleanup
+        | Primitive::Numeric
+        | Primitive::UuidFormat
+        | Primitive::HostnameFormat
+        | Primitive::StateMapConstruction
+        | Primitive::CacheConstruction
+        | Primitive::RegexSearch
+        | Primitive::Readiness
+        | Primitive::ValueAccess
+        | Primitive::StringAccess
+        | Primitive::MapAccess
+        | Primitive::IteratorProtocol => None,
+    }
+}
+
+fn primitive_storage_sites(
+    recipe: &Recipe,
+    validation: &BTreeSet<usize>,
+) -> Result<Vec<PrimitiveStorageSite>, Refusal> {
+    let mut sites = Vec::new();
+    for id in validation {
+        let function = recipe.functions.get(id).ok_or(Refusal::MissingRoot)?;
+        inspect(&function.body, |op| {
+            if let Kind::Primitive {
+                lemma,
+                callee,
+                receiver,
+                ..
+            } = &op.kind
+            {
+                sites.push(PrimitiveStorageSite {
+                    site: op.site.clone(),
+                    helper: *lemma,
+                    callee: callee.clone(),
+                    effect: primitive_storage_effect(*lemma, callee, receiver.as_ref()),
+                });
+            }
+            Ok(())
+        })?;
+    }
+    sites.sort_by(|left, right| {
+        (&left.site, left.helper, &left.callee).cmp(&(&right.site, right.helper, &right.callee))
+    });
+    Ok(sites)
+}
+
 fn callback_schedule(
     recipe: &Recipe,
     validation: &BTreeSet<usize>,
@@ -1217,12 +1408,14 @@ fn derive_owner(recipe: &Recipe, roots: &NativeRoots) -> Result<OwnerSchedule, R
     let initializers = field_schedule(recipe, factory, inner)?;
     let validation = validation_functions(recipe, validation_root, wrapper, factory, inner)?;
     let callbacks = callback_schedule(recipe, &validation, wrapper)?;
+    let primitive_storage = primitive_storage_sites(recipe, &validation)?;
     Ok(OwnerSchedule {
         wrapper: wrapper.to_owned(),
         factory_root,
         validation_root,
         initializers,
         callbacks,
+        primitive_storage,
     })
 }
 
@@ -1341,6 +1534,38 @@ mod tests {
             .expect("shared recipe traversal");
         }
         result
+    }
+
+    #[test]
+    fn primitive_storage_requires_an_exact_reviewed_effect() {
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::Numeric,
+                "jsonschema::__private::types::is_integer_draft4",
+                None,
+            ),
+            Some(super::PrimitiveStorageEffect::Draft4StringTemporary)
+        );
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::Numeric,
+                "jsonschema::__private::numeric::ge",
+                None,
+            ),
+            Some(super::PrimitiveStorageEffect::NoAdditionalHeap)
+        );
+        assert_eq!(
+            super::primitive_storage_effect(Primitive::Numeric, "fake::is_integer_draft4", None,),
+            None
+        );
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::Uniqueness,
+                "jsonschema::__private::unique_items::is_unique",
+                None,
+            ),
+            None
+        );
     }
 
     fn expected_initializers(
@@ -1491,16 +1716,52 @@ mod tests {
         for callback in &schedule.callbacks {
             assert_eq!(&callback.wrapper, wrapper);
         }
-        assert_eq!(
-            schedule,
-            &OwnerSchedule {
-                wrapper: wrapper.clone(),
-                factory_root,
-                validation_root,
-                initializers,
-                callbacks,
+        let (factory, inner, _) = super::factory_link(recipe, factory_root, wrapper)
+            .expect("source-linked cache factory");
+        let validation =
+            super::validation_functions(recipe, validation_root, wrapper, factory, &inner)
+                .expect("source validation call closure");
+        let mut expected_primitives = Vec::new();
+        for function_id in &validation {
+            let function = recipe.functions.get(function_id).expect("source function");
+            model::walk(&function.body, &mut |op| {
+                if let Kind::Primitive { lemma, callee, .. } = &op.kind {
+                    expected_primitives.push((op.site.clone(), *lemma, callee.clone()));
+                }
+                Ok(())
+            })
+            .expect("walk source primitive sites");
+        }
+        expected_primitives.sort();
+        let actual_primitives = schedule
+            .primitive_storage
+            .iter()
+            .map(|row| (row.site.clone(), row.helper, row.callee.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(actual_primitives, expected_primitives);
+        let mut missing_inventory = schedule.clone();
+        missing_inventory.primitive_storage.clear();
+        assert!(!missing_inventory.primitive_storage_is_complete());
+        let mut unknown_effect = schedule.clone();
+        let Some(row) = unknown_effect
+            .primitive_storage
+            .iter_mut()
+            .find(|row| row.effect.is_some())
+        else {
+            panic!("each owner reaches a primitive with a reviewed storage disposition");
+        };
+        row.effect = None;
+        assert!(!unknown_effect.primitive_storage_is_complete());
+        for row in &schedule.primitive_storage {
+            if row.helper == Primitive::Numeric
+                && row.callee == "jsonschema::__private::types::is_integer_draft4"
+            {
+                assert_eq!(
+                    row.effect,
+                    Some(super::PrimitiveStorageEffect::Draft4StringTemporary)
+                );
             }
-        );
+        }
     }
 
     #[test]
@@ -3048,6 +3309,12 @@ mod tests {
                     site: callback_sites[0].0.clone(),
                     helper: Primitive::HostnameFormat,
                     wrapper: "FakeMarkerSearchCache".into(),
+                }],
+                primitive_storage: vec![super::PrimitiveStorageSite {
+                    site: callback_sites[0].0.clone(),
+                    helper: Primitive::HostnameFormat,
+                    callee: "crate::schema::staging::formats::hostname".into(),
+                    effect: Some(super::PrimitiveStorageEffect::HostnameCallbackCache),
                 }],
             })
         );

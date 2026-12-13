@@ -160,6 +160,7 @@ struct SingleDispatchStorage {
 }
 
 const DRAFT4_TEMPORARY_PEAK_BYTES: usize = 24;
+const THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT: &str = "thread_retained_random_state_storage";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Draft4TemporaryOwner {
@@ -175,11 +176,51 @@ struct StorageProofInputs {
 }
 
 impl StorageProofInputs {
-    fn pending() -> Self {
+    fn from_source_schedules(
+        schedules: &[GeneratedStorageSchedule],
+        storage_work_join: &Result<StorageWorkJoin, Refusal>,
+        storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
+    ) -> Self {
+        let mut primitive_storage_coverage = Ok(());
+        let mut draft4_temporary_owners = Vec::new();
+        let mut seen_owners = BTreeSet::new();
+        let mut owner_roster_is_valid = !schedules.is_empty();
+
+        if schedules.is_empty() {
+            primitive_storage_coverage = Err(Refusal::MissingComponentStoragePremise);
+        }
+        for schedule in schedules {
+            let owner_key = (schedule.owner.clone(), schedule.marker.clone());
+            if !seen_owners.insert(owner_key.clone()) {
+                primitive_storage_coverage = Err(Refusal::MissingComponentStoragePremise);
+                owner_roster_is_valid = false;
+                continue;
+            }
+            if !schedule.schedule.primitive_storage_is_complete() {
+                primitive_storage_coverage = Err(Refusal::MissingComponentStoragePremise);
+            }
+            if schedule.schedule.has_draft4_temporary() {
+                draft4_temporary_owners.push(Draft4TemporaryOwner {
+                    owner: owner_key.0,
+                    marker: owner_key.1,
+                });
+            }
+        }
+
+        draft4_temporary_owners
+            .sort_by(|left, right| (&left.owner, &left.marker).cmp(&(&right.owner, &right.marker)));
         Self {
-            primitive_storage_coverage: Err(Refusal::MissingComponentStoragePremise),
-            draft4_temporary_owners: Err(Refusal::MissingComponentStoragePremise),
-            entropy_lifetime_composition: Err(Refusal::MissingEntropyLifetimeComposition),
+            primitive_storage_coverage,
+            draft4_temporary_owners: if owner_roster_is_valid {
+                Ok(draft4_temporary_owners)
+            } else {
+                Err(Refusal::MissingComponentStoragePremise)
+            },
+            entropy_lifetime_composition: derive_storage_entropy_lifetime_composition(
+                schedules,
+                storage_work_join,
+                storage_entropy_population,
+            ),
         }
     }
 }
@@ -707,7 +748,7 @@ fn render_current_document(
             "conditional_on":"allocation_success", "ordinary_error_unwind_cleanup_excluded":false}],
         "derivations":derivations,
         "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
-            "clock_service_facts","entropy_service_facts","thread_retained_random_state_storage",
+            "clock_service_facts","entropy_service_facts",THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT,
             "target_policy_and_funding_acceptance"],
         "observations":{"status":"not_collected","scope":"non_qualifying","rows":[]},
         "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established",
@@ -1524,7 +1565,11 @@ fn derive_current_derivations(
             }),
         _ => Err(Refusal::StorageEntropyPopulation),
     };
-    let storage_proof_inputs = StorageProofInputs::pending();
+    let storage_proof_inputs = StorageProofInputs::from_source_schedules(
+        &generated_storage,
+        &storage_work_join,
+        &storage_entropy_population,
+    );
     let storage = derive_storage_result(
         &single_dispatch_storage,
         &storage_work_join,
@@ -1868,6 +1913,169 @@ fn derive_storage_entropy_population(
         seed_entries_per_cache: per_cache,
         seed_entries_upper: seed_entries,
     })
+}
+
+fn derive_storage_entropy_lifetime_composition(
+    schedules: &[GeneratedStorageSchedule],
+    storage_work_join: &Result<StorageWorkJoin, Refusal>,
+    storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
+) -> Result<(), Refusal> {
+    let storage_work_join = storage_work_join
+        .as_ref()
+        .map_err(|_error| Refusal::MissingEntropyLifetimeComposition)?;
+    let population = storage_entropy_population
+        .as_ref()
+        .map_err(|_error| Refusal::MissingEntropyLifetimeComposition)?;
+    if schedules.is_empty() || schedules.len() != storage_work_join.owners.len() {
+        return Err(Refusal::MissingEntropyLifetimeComposition);
+    }
+
+    let mut work_owners = BTreeMap::new();
+    for owner in &storage_work_join.owners {
+        if work_owners
+            .insert((owner.owner.as_str(), owner.marker.as_str()), owner)
+            .is_some()
+        {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+    }
+    let mut schedule_owners = BTreeSet::new();
+    for schedule in schedules {
+        let owner_key = (schedule.owner.as_str(), schedule.marker.as_str());
+        if !schedule_owners.insert(owner_key) {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+        let work_owner = work_owners
+            .remove(&owner_key)
+            .ok_or(Refusal::MissingEntropyLifetimeComposition)?;
+        let components = schedule
+            .components
+            .as_ref()
+            .ok_or(Refusal::MissingEntropyLifetimeComposition)?;
+
+        let mut source_initializers = schedule
+            .schedule
+            .initializers()
+            .map(|(field, program, site, _)| (field.to_owned(), program.to_owned(), site.clone()))
+            .collect::<Vec<_>>();
+        source_initializers.sort();
+        let source_programs = source_initializers
+            .iter()
+            .map(|(_, program, _)| program.as_str())
+            .collect::<BTreeSet<_>>();
+        let work_programs = work_owner
+            .programs
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        if source_programs.len() != source_initializers.len() || source_programs != work_programs {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+
+        let mut component_initializers = components
+            .initializers
+            .iter()
+            .map(|row| {
+                (
+                    row.field.clone(),
+                    row.program.clone(),
+                    row.initializer.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        component_initializers.sort();
+        if component_initializers != source_initializers {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+        let [_, _, _, bundle_peak] = components.bundle;
+        for initializer in &components.initializers {
+            let [completed, constructing, peak] = initializer.bytes;
+            if !cache_construction_peak_is_covered(completed, constructing, peak, bundle_peak) {
+                return Err(Refusal::MissingEntropyLifetimeComposition);
+            }
+        }
+
+        let source_hostname_callbacks: BTreeSet<operations::model::Site> = schedule
+            .schedule
+            .callbacks()
+            .filter_map(|(site, helper, _)| {
+                (helper == operations::Primitive::HostnameFormat).then(|| (*site).clone())
+            })
+            .collect::<BTreeSet<_>>();
+        let callback_sites = u64::try_from(source_hostname_callbacks.len())
+            .map_err(|_error| Refusal::MissingEntropyLifetimeComposition)?;
+        if callback_sites != work_owner.hostname_callback_sites
+            || work_owner.hostname_callbacks_upper < work_owner.hostname_callbacks_per_validation
+            || work_owner.bundle_peak_bytes != bundle_peak
+        {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+
+        let component_callback_sites = components
+            .hostname_callbacks
+            .iter()
+            .map(|callback| callback.site.clone())
+            .collect::<BTreeSet<_>>();
+        let [_, _, hostname_peak, _] = components.bundle;
+        if component_callback_sites.len() != components.hostname_callbacks.len()
+            || component_callback_sites != source_hostname_callbacks
+        {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+        if source_hostname_callbacks.is_empty()
+            && (work_owner.callback_storage_bytes_once != 0 || hostname_peak != 0)
+        {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+        for callback in &components.hostname_callbacks {
+            if !hostname_callback_peak_is_covered(
+                callback.bytes,
+                work_owner.callback_storage_bytes_once,
+                hostname_peak,
+                callback.release_scope,
+            ) {
+                return Err(Refusal::MissingEntropyLifetimeComposition);
+            }
+        }
+    }
+
+    let expected_seed_entries = storage_work_join
+        .cache_constructions_upper
+        .checked_mul(population.seed_entries_per_cache)
+        .ok_or(Refusal::MissingEntropyLifetimeComposition)?;
+    if !work_owners.is_empty()
+        || population.generated_cache_constructions_upper
+            != storage_work_join.generated_cache_constructions_upper
+        || population.hostname_cache_constructions_upper
+            != storage_work_join.hostname_cache_constructions_upper
+        || population.cache_constructions_upper != storage_work_join.cache_constructions_upper
+        || population.seed_entries_upper != expected_seed_entries
+    {
+        return Err(Refusal::MissingEntropyLifetimeComposition);
+    }
+    Ok(())
+}
+
+fn cache_construction_peak_is_covered(
+    completed_bytes: usize,
+    constructing_bytes: usize,
+    peak_bytes: usize,
+    bundle_peak_bytes: usize,
+) -> bool {
+    completed_bytes.checked_add(constructing_bytes) == Some(peak_bytes)
+        && peak_bytes <= bundle_peak_bytes
+}
+
+fn hostname_callback_peak_is_covered(
+    callback_bytes: usize,
+    owner_bytes: usize,
+    hostname_peak_bytes: usize,
+    release_scope: operations::HostnameCacheReleaseScope,
+) -> bool {
+    release_scope == operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
+        && callback_bytes != 0
+        && callback_bytes == owner_bytes
+        && callback_bytes == hostname_peak_bytes
 }
 
 fn derive_callback_storage_peak_bytes(storage: &StorageWorkJoin) -> Result<usize, Refusal> {
@@ -2400,7 +2608,7 @@ fn check_report_policy(document: &Value) -> Result<(), Refusal> {
                 "allocator_allocation_success",
                 "clock_service_facts",
                 "entropy_service_facts",
-                "thread_retained_random_state_storage",
+                THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT,
                 "target_policy_and_funding_acceptance"
             ]),
         ),
@@ -4148,29 +4356,131 @@ mod tests {
     }
 
     fn assert_storage_proof_prerequisites_refuse_independently(inspection: &ReportInspection) {
+        let mut expected_draft4_owners = inspection
+            .derivations
+            .generated_storage
+            .iter()
+            .filter(|schedule| {
+                schedule
+                    .schedule
+                    .primitive_storage()
+                    .any(|(_, helper, callee, _)| {
+                        helper == operations::Primitive::Numeric
+                            && callee == "jsonschema::__private::types::is_integer_draft4"
+                    })
+            })
+            .map(|schedule| super::Draft4TemporaryOwner {
+                owner: schedule.owner.clone(),
+                marker: schedule.marker.clone(),
+            })
+            .collect::<Vec<_>>();
+        expected_draft4_owners
+            .sort_by(|left, right| (&left.owner, &left.marker).cmp(&(&right.owner, &right.marker)));
+        assert!(!expected_draft4_owners.is_empty());
+        let has_unclassified_primitive = inspection
+            .derivations
+            .generated_storage
+            .iter()
+            .flat_map(|schedule| schedule.schedule.primitive_storage())
+            .any(|(_, helper, _, effect)| {
+                effect.is_none()
+                    && matches!(
+                        helper,
+                        operations::Primitive::Equality | operations::Primitive::Uniqueness
+                    )
+            });
+        assert!(has_unclassified_primitive);
         assert_eq!(
             inspection
                 .derivations
                 .storage_proof_inputs
                 .primitive_storage_coverage,
             Err(super::Refusal::MissingComponentStoragePremise),
-            "primitive storage coverage is explicitly not derived"
+            "unclassified Equality/Uniqueness calls keep source-storage coverage incomplete"
         );
         assert_eq!(
             inspection
                 .derivations
                 .storage_proof_inputs
                 .draft4_temporary_owners,
-            Err(super::Refusal::MissingComponentStoragePremise),
-            "the approved Draft-4 temporary is not yet joined to the live component peak"
+            Ok(expected_draft4_owners),
+            "Draft-4 temporary ownership is derived from actual reached source sites"
         );
         assert_eq!(
             inspection
                 .derivations
                 .storage_proof_inputs
                 .entropy_lifetime_composition,
+            Ok(()),
+            "constructor overlap and callback release are joined at their source sites"
+        );
+        let schedules = &inspection.derivations.generated_storage;
+        let work = &inspection.derivations.storage_work_join;
+        let population = &inspection.derivations.storage_entropy_population;
+        let missing_work: Result<super::StorageWorkJoin, super::Refusal> =
+            Err(super::Refusal::StorageLifecycle);
+        assert_eq!(
+            super::derive_storage_entropy_lifetime_composition(
+                schedules,
+                &missing_work,
+                population
+            ),
             Err(super::Refusal::MissingEntropyLifetimeComposition),
-            "population equality does not establish entropy overlap or retention"
+            "missing Storage/Work owner composition refuses"
+        );
+        let mut owner_identity_drift = match work {
+            Ok(value) => value.clone(),
+            Err(_) => panic!("source Storage/Work owner join is available"),
+        };
+        let Some(owner) = owner_identity_drift.owners.first_mut() else {
+            panic!("source Storage/Work join has an owner");
+        };
+        owner.marker.push_str("_drift");
+        assert_eq!(
+            super::derive_storage_entropy_lifetime_composition(
+                schedules,
+                &Ok(owner_identity_drift),
+                population,
+            ),
+            Err(super::Refusal::MissingEntropyLifetimeComposition),
+            "a changed owner identity cannot borrow another owner's lifetime proof"
+        );
+        let mut bundle_peak_drift = match work {
+            Ok(value) => value.clone(),
+            Err(_) => panic!("source Storage/Work owner join is available"),
+        };
+        let Some(owner) = bundle_peak_drift.owners.first_mut() else {
+            panic!("source Storage/Work join has an owner");
+        };
+        let Some(changed_peak) = owner.bundle_peak_bytes.checked_add(1) else {
+            panic!("source bundle peak leaves one representable test mutation");
+        };
+        owner.bundle_peak_bytes = changed_peak;
+        assert_eq!(
+            super::derive_storage_entropy_lifetime_composition(
+                schedules,
+                &Ok(bundle_peak_drift),
+                population,
+            ),
+            Err(super::Refusal::MissingEntropyLifetimeComposition),
+            "a changed bundle peak cannot detach constructor storage from its owner"
+        );
+        let mut population_drift = match population {
+            Ok(value) => *value,
+            Err(_) => panic!("source entropy population is available"),
+        };
+        let Some(changed_seeds) = population_drift.seed_entries_upper.checked_add(1) else {
+            panic!("source seed population leaves one representable test mutation");
+        };
+        population_drift.seed_entries_upper = changed_seeds;
+        assert_eq!(
+            super::derive_storage_entropy_lifetime_composition(
+                schedules,
+                work,
+                &Ok(population_drift),
+            ),
+            Err(super::Refusal::MissingEntropyLifetimeComposition),
+            "a changed entropy population cannot claim the source cache lifetimes"
         );
         let incomplete =
             super::DerivationResult::Incomplete(super::DerivationGap::StorageLifecycle);
@@ -4206,6 +4516,31 @@ mod tests {
                 "each missing source/storage proof keeps Storage incomplete"
             );
         }
+    }
+
+    #[test]
+    fn storage_lifetime_peak_predicates_reject_uncovered_overlap() {
+        assert!(super::cache_construction_peak_is_covered(10, 5, 15, 15));
+        assert!(!super::cache_construction_peak_is_covered(10, 5, 14, 15));
+        assert!(!super::cache_construction_peak_is_covered(10, 5, 15, 14));
+        assert!(!super::cache_construction_peak_is_covered(
+            usize::MAX,
+            1,
+            0,
+            0
+        ));
+
+        let release = operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit;
+        assert!(super::hostname_callback_peak_is_covered(
+            24, 24, 24, release
+        ));
+        assert!(!super::hostname_callback_peak_is_covered(
+            24, 23, 24, release
+        ));
+        assert!(!super::hostname_callback_peak_is_covered(
+            24, 24, 23, release
+        ));
+        assert!(!super::hostname_callback_peak_is_covered(0, 0, 0, release));
     }
 
     fn assert_storage_completion_refusals(inspection: &ReportInspection) {
