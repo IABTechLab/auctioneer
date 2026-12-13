@@ -5639,16 +5639,16 @@ mod tests {
                 .all(|(_, result)| *result == Ok((true, true, true, true))),
             "canonical report must retain the AST-derived dispatch roots and cache-release roster: {outcomes:?}"
         );
-        let mut checked_release_rows = 0_usize;
+        let mut checked_release_rows = false;
         for row in &report.generated_storage {
             if row.cleanup.field_releases.is_empty() {
                 continue;
             }
             assert_dispatch_release_rows_refuse_mutations(row);
-            checked_release_rows += 1;
+            checked_release_rows = true;
         }
         assert!(
-            checked_release_rows > 0,
+            checked_release_rows,
             "the source fixture exercises at least one generated cache release row"
         );
     }
