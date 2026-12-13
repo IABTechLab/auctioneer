@@ -159,9 +159,18 @@ struct SingleDispatchStorage {
     peak_bytes: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+const DRAFT4_TEMPORARY_PEAK_BYTES: usize = 24;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Draft4TemporaryOwner {
+    owner: String,
+    marker: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageProofInputs {
     primitive_storage_coverage: Result<(), Refusal>,
+    draft4_temporary_owners: Result<Vec<Draft4TemporaryOwner>, Refusal>,
     entropy_lifetime_composition: Result<(), Refusal>,
 }
 
@@ -169,6 +178,7 @@ impl StorageProofInputs {
     fn pending() -> Self {
         Self {
             primitive_storage_coverage: Err(Refusal::MissingComponentStoragePremise),
+            draft4_temporary_owners: Err(Refusal::MissingComponentStoragePremise),
             entropy_lifetime_composition: Err(Refusal::MissingEntropyLifetimeComposition),
         }
     }
@@ -1889,6 +1899,32 @@ fn derive_storage_components_result(
     }
 }
 
+fn compose_draft4_temporary_peaks(
+    storage: &SingleDispatchStorage,
+    owners: &[Draft4TemporaryOwner],
+) -> Result<SingleDispatchStorage, Refusal> {
+    let mut owner_peaks = storage.owner_peaks.clone();
+    let mut seen = BTreeSet::new();
+    for owner in owners {
+        let key = (owner.owner.clone(), owner.marker.clone());
+        if !seen.insert(key.clone()) {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+        let peak = owner_peaks
+            .get_mut(&key)
+            .ok_or(Refusal::MissingComponentStoragePremise)?;
+        *peak = peak
+            .checked_add(DRAFT4_TEMPORARY_PEAK_BYTES)
+            .ok_or(Refusal::MissingComponentStoragePremise)?;
+    }
+    let peak_bytes =
+        maximum_owner_peak(&owner_peaks).ok_or(Refusal::MissingComponentStoragePremise)?;
+    Ok(SingleDispatchStorage {
+        owner_peaks,
+        peak_bytes,
+    })
+}
+
 // The component joins are necessary but not sufficient for the canonical
 // Storage row. Every reached primitive needs a storage disposition, and
 // RandomState overlap/retention must be owned at its actual lifetime sites.
@@ -1899,13 +1935,25 @@ fn derive_storage_result(
     storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
     proof_inputs: &StorageProofInputs,
 ) -> DerivationResult {
-    if derive_storage_components_result(
+    let component_result = derive_storage_components_result(
         single_dispatch_storage,
         storage_work_join,
         callback_storage_peak_bytes,
         storage_entropy_population,
-    ) == DerivationResult::Complete
+    );
+    let draft4_composition = single_dispatch_storage
+        .as_ref()
+        .map_err(|_| Refusal::StorageLifecycle)
+        .and_then(|storage| {
+            proof_inputs
+                .draft4_temporary_owners
+                .as_ref()
+                .map_err(|_| Refusal::MissingComponentStoragePremise)
+                .and_then(|owners| compose_draft4_temporary_peaks(storage, owners))
+        });
+    if component_result == DerivationResult::Complete
         && proof_inputs.primitive_storage_coverage.is_ok()
+        && draft4_composition.is_ok()
         && proof_inputs.entropy_lifetime_composition.is_ok()
     {
         DerivationResult::Complete
@@ -3973,6 +4021,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn draft4_temporary_peak_is_added_once_to_its_source_owner() {
+        let key = ("fake_owner".to_owned(), "fake_marker".to_owned());
+        let storage = super::SingleDispatchStorage {
+            owner_peaks: BTreeMap::from([(key.clone(), 100)]),
+            peak_bytes: 100,
+        };
+        let owner = super::Draft4TemporaryOwner {
+            owner: key.0.clone(),
+            marker: key.1.clone(),
+        };
+        let composed = match super::compose_draft4_temporary_peaks(&storage, &[owner.clone()]) {
+            Ok(value) => value,
+            Err(reason) => {
+                panic!("Draft-4 temporary should compose for a listed owner: {reason:?}")
+            }
+        };
+        assert_eq!(composed.owner_peaks.get(&key), Some(&124));
+        assert_eq!(composed.peak_bytes, 124);
+        assert_eq!(
+            super::compose_draft4_temporary_peaks(&storage, &[owner.clone(), owner]),
+            Err(super::Refusal::MissingComponentStoragePremise)
+        );
+        let unknown = super::Draft4TemporaryOwner {
+            owner: "fake_unknown_owner".to_owned(),
+            marker: "fake_unknown_marker".to_owned(),
+        };
+        assert_eq!(
+            super::compose_draft4_temporary_peaks(&storage, &[unknown]),
+            Err(super::Refusal::MissingComponentStoragePremise)
+        );
+        let overflowing = super::SingleDispatchStorage {
+            owner_peaks: BTreeMap::from([(key.clone(), usize::MAX - 23)]),
+            peak_bytes: usize::MAX - 23,
+        };
+        assert_eq!(
+            super::compose_draft4_temporary_peaks(
+                &overflowing,
+                &[super::Draft4TemporaryOwner {
+                    owner: key.0,
+                    marker: key.1,
+                }]
+            ),
+            Err(super::Refusal::MissingComponentStoragePremise)
+        );
+    }
+
     fn assert_storage_completion_status(inspection: &ReportInspection) {
         assert_eq!(
             super::derive_storage_components_result(
@@ -4037,52 +4132,7 @@ mod tests {
             json!({"status":"Incomplete","reason":"storage_lifecycle_not_closed"}),
             "the serialized source report stays incomplete until primitive and entropy lifetime proofs close"
         );
-        assert_eq!(
-            inspection
-                .derivations
-                .storage_proof_inputs
-                .primitive_storage_coverage,
-            Err(super::Refusal::MissingComponentStoragePremise),
-            "primitive storage coverage is explicitly not derived"
-        );
-        assert_eq!(
-            inspection
-                .derivations
-                .storage_proof_inputs
-                .entropy_lifetime_composition,
-            Err(super::Refusal::MissingEntropyLifetimeComposition),
-            "population equality does not establish entropy overlap or retention"
-        );
-        let only_entropy_missing = super::StorageProofInputs {
-            primitive_storage_coverage: Ok(()),
-            entropy_lifetime_composition: Err(super::Refusal::MissingEntropyLifetimeComposition),
-        };
-        let only_primitive_missing = super::StorageProofInputs {
-            primitive_storage_coverage: Err(super::Refusal::MissingComponentStoragePremise),
-            entropy_lifetime_composition: Ok(()),
-        };
-        assert_eq!(
-            super::derive_storage_result(
-                &inspection.derivations.single_dispatch_storage,
-                &inspection.derivations.storage_work_join,
-                &inspection.derivations.callback_storage_peak_bytes,
-                &inspection.derivations.storage_entropy_population,
-                &only_entropy_missing,
-            ),
-            incomplete,
-            "entropy lifetime composition is an independent Storage prerequisite"
-        );
-        assert_eq!(
-            super::derive_storage_result(
-                &inspection.derivations.single_dispatch_storage,
-                &inspection.derivations.storage_work_join,
-                &inspection.derivations.callback_storage_peak_bytes,
-                &inspection.derivations.storage_entropy_population,
-                &only_primitive_missing,
-            ),
-            incomplete,
-            "primitive storage coverage is an independent Storage prerequisite"
-        );
+        assert_storage_proof_prerequisites_refuse_independently(inspection);
         assert!(
             inspection
                 .derivations
@@ -4095,6 +4145,67 @@ mod tests {
                 .storage
                 .matches_document(&json!({"status":"Complete","extra":true}))
         );
+    }
+
+    fn assert_storage_proof_prerequisites_refuse_independently(inspection: &ReportInspection) {
+        assert_eq!(
+            inspection
+                .derivations
+                .storage_proof_inputs
+                .primitive_storage_coverage,
+            Err(super::Refusal::MissingComponentStoragePremise),
+            "primitive storage coverage is explicitly not derived"
+        );
+        assert_eq!(
+            inspection
+                .derivations
+                .storage_proof_inputs
+                .draft4_temporary_owners,
+            Err(super::Refusal::MissingComponentStoragePremise),
+            "the approved Draft-4 temporary is not yet joined to the live component peak"
+        );
+        assert_eq!(
+            inspection
+                .derivations
+                .storage_proof_inputs
+                .entropy_lifetime_composition,
+            Err(super::Refusal::MissingEntropyLifetimeComposition),
+            "population equality does not establish entropy overlap or retention"
+        );
+        let incomplete =
+            super::DerivationResult::Incomplete(super::DerivationGap::StorageLifecycle);
+        let inputs = [
+            super::StorageProofInputs {
+                primitive_storage_coverage: Err(super::Refusal::MissingComponentStoragePremise),
+                draft4_temporary_owners: Ok(Vec::new()),
+                entropy_lifetime_composition: Ok(()),
+            },
+            super::StorageProofInputs {
+                primitive_storage_coverage: Ok(()),
+                draft4_temporary_owners: Err(super::Refusal::MissingComponentStoragePremise),
+                entropy_lifetime_composition: Ok(()),
+            },
+            super::StorageProofInputs {
+                primitive_storage_coverage: Ok(()),
+                draft4_temporary_owners: Ok(Vec::new()),
+                entropy_lifetime_composition: Err(
+                    super::Refusal::MissingEntropyLifetimeComposition,
+                ),
+            },
+        ];
+        for proof_inputs in inputs {
+            assert_eq!(
+                super::derive_storage_result(
+                    &inspection.derivations.single_dispatch_storage,
+                    &inspection.derivations.storage_work_join,
+                    &inspection.derivations.callback_storage_peak_bytes,
+                    &inspection.derivations.storage_entropy_population,
+                    &proof_inputs,
+                ),
+                incomplete,
+                "each missing source/storage proof keeps Storage incomplete"
+            );
+        }
     }
 
     fn assert_storage_completion_refusals(inspection: &ReportInspection) {
