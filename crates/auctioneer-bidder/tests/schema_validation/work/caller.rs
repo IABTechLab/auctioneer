@@ -2610,6 +2610,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
     use sha2::{Digest as _, Sha256};
     use std::str::from_utf8;
+    use syn::visit_mut::VisitMut as _;
 
     // Owned mutation DATA only; the actual join borrows source-window bytes.
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -3671,6 +3672,91 @@ pub(super) mod tests {
         block
     }
 
+    fn admission_base_key_control(file: &syn::File) -> syn::Block {
+        let mut block = function(file, "admit");
+        let syn::Stmt::Local(binding) = &mut block.stmts[3] else {
+            panic!("schema error map entry binding");
+        };
+        let Some(initializer) = binding.init.as_mut() else {
+            panic!("schema error map initializer");
+        };
+        let syn::Expr::MethodCall(default) = initializer.expr.as_mut() else {
+            panic!("schema error map default");
+        };
+        let syn::Expr::MethodCall(entry) = default.receiver.as_mut() else {
+            panic!("schema error map entry");
+        };
+        assert_eq!(entry.method, "entry");
+        let Some(key) = entry.args.first() else {
+            panic!("schema error map key");
+        };
+        assert_eq!(
+            key.to_token_stream().to_string(),
+            quote!(pbr.bidder.clone()).to_string()
+        );
+        entry.args[0] = syn::parse_quote!(pbr.base.clone());
+        block
+    }
+
+    fn grouped_base_key_control(file: &syn::File) -> syn::Block {
+        struct RebindMapKey {
+            changed: usize,
+        }
+
+        impl VisitMut for RebindMapKey {
+            fn visit_expr_method_call_mut(&mut self, node: &mut syn::ExprMethodCall) {
+                if node.method == "entry"
+                    && node.receiver.to_token_stream().to_string() == "per_bidder_imps"
+                {
+                    assert_eq!(node.args.len(), 1);
+                    assert_eq!(node.args[0].to_token_stream().to_string(), "bidder_name");
+                    node.args[0] = syn::parse_quote!(base.clone());
+                    self.changed += 1;
+                }
+                visit_mut::visit_expr_method_call_mut(self, node);
+            }
+        }
+
+        let mut block = function(file, "group_one_imp");
+        let mut visitor = RebindMapKey { changed: 0 };
+        visitor.visit_block_mut(&mut block);
+        assert_eq!(visitor.changed, 1, "one requested-identity map insertion");
+        block
+    }
+
+    fn materialized_base_key_control(file: &syn::File) -> syn::Block {
+        struct RebindMaterializedIdentity {
+            changed: usize,
+        }
+
+        impl VisitMut for RebindMaterializedIdentity {
+            fn visit_expr_struct_mut(&mut self, node: &mut syn::ExprStruct) {
+                if node.path.to_token_stream().to_string() == "PerBidderRequest" {
+                    let mut fields = node.fields.iter_mut().filter(|field| {
+                        matches!(&field.member, syn::Member::Named(name) if name == "bidder")
+                    });
+                    let Some(field) = fields.next() else {
+                        panic!("requested bidder field");
+                    };
+                    assert!(fields.next().is_none());
+                    assert_eq!(
+                        field.expr.to_token_stream().to_string(),
+                        quote!(bidder_name.clone()).to_string()
+                    );
+                    field.expr = syn::parse_quote!(base.clone());
+                    self.changed += 1;
+                }
+                visit_mut::visit_expr_struct_mut(self, node);
+            }
+        }
+
+        let mut block = function(file, "materialize_per_bidder");
+        let mut visitor = RebindMaterializedIdentity { changed: 0 };
+        visitor.visit_block_mut(&mut block);
+        assert_eq!(visitor.changed, 1, "one materialized requested bidder");
+        block
+    }
+
     fn duplicated_scope_control(file: &syn::File) -> syn::Block {
         let mut block = function(file, "run_auction");
         let loops = block
@@ -3755,7 +3841,7 @@ pub(super) mod tests {
 
     fn requested_key_controls(
         original: &super::ParsedSources,
-    ) -> [(&'static str, Owner, &'static str, syn::Block); 7] {
+    ) -> [(&'static str, Owner, &'static str, syn::Block); 10] {
         let run_owner = Owner::Context(SourceRole::ExchangeRun);
         let split_owner = Owner::Context(SourceRole::ExchangeSplit);
         let run = original.file(run_owner).unwrap();
@@ -3794,6 +3880,28 @@ pub(super) mod tests {
                 run_owner,
                 "run_auction",
                 allocated_error_map_control(run),
+            ),
+            (
+                "schema errors keyed by base",
+                Owner::Context(SourceRole::ExchangeSchema),
+                "admit",
+                admission_base_key_control(
+                    original
+                        .file(Owner::Context(SourceRole::ExchangeSchema))
+                        .unwrap(),
+                ),
+            ),
+            (
+                "grouped scope keyed by base",
+                split_owner,
+                "group_one_imp",
+                grouped_base_key_control(original.file(split_owner).unwrap()),
+            ),
+            (
+                "materialized alias replaced by base",
+                split_owner,
+                "materialize_per_bidder",
+                materialized_base_key_control(original.file(split_owner).unwrap()),
             ),
             (
                 "duplicated requested scope",
@@ -3910,6 +4018,18 @@ pub(super) mod tests {
                 (
                     "allocated empty incoming vectors",
                     refused(SourceRole::ExchangeRun)
+                ),
+                (
+                    "schema errors keyed by base",
+                    refused(SourceRole::ExchangeSchema)
+                ),
+                (
+                    "grouped scope keyed by base",
+                    refused(SourceRole::ExchangeSplit)
+                ),
+                (
+                    "materialized alias replaced by base",
+                    refused(SourceRole::ExchangeSplit)
                 ),
                 (
                     "duplicated requested scope",
