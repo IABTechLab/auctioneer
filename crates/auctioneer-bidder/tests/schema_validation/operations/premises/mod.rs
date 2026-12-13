@@ -11,13 +11,14 @@
 //! Effect arithmetic remains unqualified DATA. Full operation applicability,
 //! lifetime/covered-by composition and all five derivations remain incomplete.
 
-use super::{PrimitiveSource, source_syntax::OriginalCall};
+use super::{PrimitiveSource, WorkLedger, source_syntax::OriginalCall};
 use crate::schema_build::{
     RegistryProjection, ResolvedRegexDependencies, schema_regex_vendor::VerifiedSource,
 };
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate};
 use crate::schema_validation::handoff::SourceInputs;
+use crate::schema_validation::work::partition::IteratorCollection;
 use crate::schema_validation::work::{
     ScalarContract, ScalarSourceDisposition, scalar_source_dispositions,
 };
@@ -333,6 +334,7 @@ pub(in crate::schema_validation) enum Refusal {
     CurrentContext,
     ProgramProfile,
     ProgramWork,
+    HelperWork,
     ScalarProfile,
 }
 
@@ -427,6 +429,13 @@ impl CurrentPremiseObservation {
         &self,
     ) -> &BTreeMap<String, u64> {
         &self.program_search_transition_upper
+    }
+
+    pub(in crate::schema_validation) fn i1_source_effects(
+        &self,
+        inputs: &[(IteratorCollection, u64, u64)],
+    ) -> Result<WorkLedger, Refusal> {
+        effects::i1_source_effects(&self.constants, inputs).map_err(|_error| Refusal::HelperWork)
     }
 }
 

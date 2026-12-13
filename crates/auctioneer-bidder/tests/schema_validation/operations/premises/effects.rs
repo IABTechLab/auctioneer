@@ -53,12 +53,14 @@ pub(super) enum HelperOperation {
         literal_bytes: u64,
     },
     I1Slice {
+        traversals: u64,
         successful_advances: u64,
-        reached_none: bool,
+        terminal_advances: u64,
     },
     I1BTreeMap {
+        traversals: u64,
         successful_advances: u64,
-        reached_none: bool,
+        terminal_advances: u64,
     },
     N1NumberCompare,
     N1IntegerClassification,
@@ -96,13 +98,27 @@ pub(super) fn whole_helper_effect(
             Ok(helper_ledger(units, None, None))
         }
         HelperOperation::I1Slice {
+            traversals,
             successful_advances,
-            reached_none,
-        } => iterator_effect(helpers, successful_advances, reached_none, false),
+            terminal_advances,
+        } => iterator_effect(
+            helpers,
+            traversals,
+            successful_advances,
+            terminal_advances,
+            false,
+        ),
         HelperOperation::I1BTreeMap {
+            traversals,
             successful_advances,
-            reached_none,
-        } => iterator_effect(helpers, successful_advances, reached_none, true),
+            terminal_advances,
+        } => iterator_effect(
+            helpers,
+            traversals,
+            successful_advances,
+            terminal_advances,
+            true,
+        ),
         HelperOperation::N1NumberCompare => Ok(helper_ledger(
             helper_units(&helpers.n1_number_compare, Premise::N1)?,
             None,
@@ -159,13 +175,16 @@ fn helper_ledger(
 
 fn iterator_effect(
     helpers: &super::HelperConstants,
+    traversals: u64,
     successful_advances: u64,
-    reached_none: bool,
+    terminal_advances: u64,
     is_map: bool,
 ) -> Result<WorkLedger, EffectRefusal> {
-    let terminal_advance = u64::from(reached_none);
-    let advances = add(successful_advances, terminal_advance)?;
-    let frame_multiplier = add(2, advances)?;
+    if terminal_advances > traversals || (traversals == 0 && successful_advances != 0) {
+        return Err(EffectRefusal::Inputs);
+    }
+    let advances = add(successful_advances, terminal_advances)?;
+    let frame_multiplier = add(multiply(2, traversals)?, advances)?;
     let frame = helper_units(&helpers.i1_frame, Premise::I1)?;
     let per_advance = helper_units(&helpers.i1_per_advance, Premise::I1)?;
     let frame_units = add_scaled([0; 7], frame, frame_multiplier)?;
@@ -177,6 +196,64 @@ fn iterator_effect(
         Some(0)
     };
     Ok(helper_ledger(units, Some(advances), map_visits))
+}
+
+pub(super) fn i1_source_effects(
+    constants: &RequiredConstants,
+    inputs: &[(
+        crate::schema_validation::work::partition::IteratorCollection,
+        u64,
+        u64,
+    )],
+) -> Result<WorkLedger, EffectRefusal> {
+    let mut total: Option<WorkLedger> = None;
+    for (collection, traversals, successful_advances) in inputs {
+        let terminal_advances = *traversals;
+        let operation = match collection {
+            crate::schema_validation::work::partition::IteratorCollection::Array => {
+                HelperOperation::I1Slice {
+                    traversals: *traversals,
+                    successful_advances: *successful_advances,
+                    terminal_advances,
+                }
+            }
+            crate::schema_validation::work::partition::IteratorCollection::Map => {
+                HelperOperation::I1BTreeMap {
+                    traversals: *traversals,
+                    successful_advances: *successful_advances,
+                    terminal_advances,
+                }
+            }
+        };
+        let next = whole_helper_effect(constants, operation)?;
+        total = Some(match total {
+            Some(prior) => add_helper_ledgers(prior, next)?,
+            None => next,
+        });
+    }
+    total.ok_or(EffectRefusal::Inputs)
+}
+
+fn add_helper_ledgers(left: WorkLedger, right: WorkLedger) -> Result<WorkLedger, EffectRefusal> {
+    let sum = |left: Option<u64>, right: Option<u64>| {
+        add(
+            left.ok_or(EffectRefusal::Inputs)?,
+            right.ok_or(EffectRefusal::Inputs)?,
+        )
+        .map(Some)
+    };
+    Ok(WorkLedger {
+        source_visits: sum(left.source_visits, right.source_visits)?,
+        control_visits: sum(left.control_visits, right.control_visits)?,
+        iterator_visits: sum(left.iterator_visits, right.iterator_visits)?,
+        map_visits: sum(left.map_visits, right.map_visits)?,
+        scalar_comparisons: sum(left.scalar_comparisons, right.scalar_comparisons)?,
+        scanned_bytes: sum(left.scanned_bytes, right.scanned_bytes)?,
+        copied_bytes: sum(left.copied_bytes, right.copied_bytes)?,
+        construction_visits: sum(left.construction_visits, right.construction_visits)?,
+        cleanup_visits: sum(left.cleanup_visits, right.cleanup_visits)?,
+        ..WorkLedger::default()
+    })
 }
 
 fn required(value: Option<u64>, premise: Premise) -> Result<u64, EffectRefusal> {
@@ -499,8 +576,9 @@ mod tests {
             ),
             helper_traversal(
                 HelperOperation::I1Slice {
+                    traversals: 1,
                     successful_advances: 0,
-                    reached_none: false,
+                    terminal_advances: 0,
                 },
                 [128, 64, 64, 0, 0x4000, 2_048, 2_048],
                 0,
@@ -508,8 +586,9 @@ mod tests {
             ),
             helper_traversal(
                 HelperOperation::I1BTreeMap {
+                    traversals: 1,
                     successful_advances: 3,
-                    reached_none: true,
+                    terminal_advances: 1,
                 },
                 [384, 192, 192, 0, 1_247_232, 15_504, 15_504],
                 4,
@@ -517,12 +596,23 @@ mod tests {
             ),
             helper_traversal(
                 HelperOperation::I1BTreeMap {
+                    traversals: 1,
                     successful_advances: 3,
-                    reached_none: false,
+                    terminal_advances: 0,
                 },
                 [320, 160, 160, 0, 1_239_040, 14_480, 14_480],
                 3,
                 585,
+            ),
+            helper_traversal(
+                HelperOperation::I1BTreeMap {
+                    traversals: 2,
+                    successful_advances: 5,
+                    terminal_advances: 2,
+                },
+                [704, 352, 352, 0, 2_086_912, 26_864, 26_864],
+                7,
+                975,
             ),
             helper_row(
                 HelperOperation::N1NumberCompare,
@@ -534,8 +624,9 @@ mod tests {
             ),
             (
                 HelperOperation::I1Slice {
+                    traversals: 1,
                     successful_advances: u64::MAX,
-                    reached_none: true,
+                    terminal_advances: 1,
                 },
                 Err(EffectRefusal::Overflow),
             ),
@@ -567,6 +658,55 @@ mod tests {
             .map(|(_, result)| result)
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn source_iterator_rows_aggregate_each_bound_once() {
+        use crate::schema_validation::work::partition::IteratorCollection;
+
+        let packet = packet();
+        let inputs = [
+            (IteratorCollection::Array, 1, 3),
+            (IteratorCollection::Map, 2, 5),
+        ];
+        let actual = match i1_source_effects(&packet.constants, &inputs) {
+            Ok(ledger) => ledger,
+            Err(error) => panic!("valid source iterator rows must aggregate: {error:?}"),
+        };
+        assert_eq!(
+            actual.components(),
+            [
+                Some(1_088),
+                Some(544),
+                Some(11),
+                Some(975),
+                None,
+                Some(544),
+                Some(0),
+                Some(3_334_144),
+                None,
+                None,
+                Some(42_368),
+                None,
+                Some(42_368),
+                None,
+            ]
+        );
+        assert_eq!(
+            i1_source_effects(&packet.constants, &[]),
+            Err(EffectRefusal::Inputs)
+        );
+        assert_eq!(
+            whole_helper_effect(
+                &packet.constants,
+                HelperOperation::I1Slice {
+                    traversals: 1,
+                    successful_advances: 0,
+                    terminal_advances: 2,
+                }
+            ),
+            Err(EffectRefusal::Inputs)
+        );
     }
 
     #[test]

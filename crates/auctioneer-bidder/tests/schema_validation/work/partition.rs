@@ -163,6 +163,31 @@ struct BoundarySiteBound {
     population: SitePopulationBound,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(in crate::schema_validation) enum IteratorCollection {
+    Array,
+    Map,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct IteratorSiteBound {
+    site: Site,
+    callee: String,
+    collection: IteratorCollection,
+    traversals: SitePopulationBound,
+    successful_advances: SitePopulationBound,
+}
+
+impl IteratorSiteBound {
+    pub(in crate::schema_validation) fn effect_input(&self) -> (IteratorCollection, u64, u64) {
+        (
+            self.collection,
+            self.traversals.invocations_upper,
+            self.successful_advances.invocations_upper,
+        )
+    }
+}
+
 // Original Recipe metadata only, not a dependency cost or source authority.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct BoundaryProfile {
@@ -173,6 +198,7 @@ pub(in crate::schema_validation) struct BoundaryProfile {
     arguments: Vec<(Binding, Option<Atom>)>,
     parameters: Vec<Binding>,
     result: Binding,
+    iteration_collection: Option<Ty>,
     string_patterns: Vec<(Pattern, bool)>,
     // Lexical free-place uses, not compiler capture fields, modes or layouts.
     // Repeated uses retain their distinct source sites. None is not an empty closure.
@@ -230,6 +256,7 @@ pub(in crate::schema_validation) struct CoupledSearchBounds {
     input: CoupledFactoryBounds,
     programs: Vec<ProgramSearchBound>,
     boundary_sites: Vec<BoundarySiteBound>,
+    iterator_sites: Vec<IteratorSiteBound>,
     own_source: Result<OwnSourceBounds, Refusal>,
     per_validation_upper: u64,
     invocations_upper: u64,
@@ -313,6 +340,55 @@ impl CoupledSearchBounds {
             return Err(CoupledRefusal::BoundaryCoverage);
         }
         boundary_inventory(recipe, input, &self.boundary_sites)
+    }
+
+    // Iterator site identities/types are checked against the canonical Recipe
+    // census; populations retain this analysis's cap and attempt arithmetic.
+    pub(in crate::schema_validation) fn iterator_site_bounds(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<&[IteratorSiteBound], CoupledRefusal> {
+        let profiles = self.validation_boundary_profiles(recipe)?;
+        let actual = profiles
+            .iter()
+            .filter(|profile| matches!(&profile.role, BoundaryRole::Iteration(_, _)))
+            .collect::<Vec<_>>();
+        if actual.len() != self.iterator_sites.len() {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        let mut seen = BTreeSet::new();
+        for row in &self.iterator_sites {
+            if !seen.insert((row.site.function, row.site.lexical.clone())) {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            let profile = actual
+                .iter()
+                .find(|profile| profile.site == row.site)
+                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+            let expected_collection = match row.collection {
+                IteratorCollection::Array => Ty::Array,
+                IteratorCollection::Map => Ty::Map,
+            };
+            if profile.role
+                != BoundaryRole::Iteration(Primitive::IteratorProtocol, row.callee.clone())
+                || profile.iteration_collection.as_ref() != Some(&expected_collection)
+                || row.traversals.site != row.site
+                || row.successful_advances.site != row.site
+                || !population_matches(
+                    &row.traversals,
+                    self.input.node_cap,
+                    self.input.population.validations,
+                )?
+                || !population_matches(
+                    &row.successful_advances,
+                    self.input.node_cap,
+                    self.input.population.validations,
+                )?
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+        }
+        Ok(&self.iterator_sites)
     }
 
     // Preserve factory order and the independently bounded F and V populations.
@@ -507,6 +583,7 @@ struct CoupledAnalysis {
     input: CoupledFactoryBounds,
     searches: Vec<SearchOccurrences>,
     boundaries: Vec<BoundaryOccurrences>,
+    iterator_sites: Vec<IteratorOccurrences>,
     own_source: Result<OwnSourceBounds, Refusal>,
 }
 
@@ -534,6 +611,7 @@ fn coupled_partition(
         input: bounded,
         searches: analysis.searches,
         boundaries: analysis.boundaries,
+        iterator_sites: analysis.iterator_sites,
         own_source: analysis.own_source,
     })
 }
@@ -558,6 +636,7 @@ fn search_projection(
         input,
         searches,
         boundaries,
+        iterator_sites,
         own_source,
     } = analysis;
     let cap = NodeCapData {
@@ -636,14 +715,76 @@ fn search_projection(
             },
         });
     }
+    let mut bounded_iterator_sites = Vec::new();
+    for iterator in iterator_sites {
+        let traversal_coefficient = iterator
+            .traversals
+            .coefficient()
+            .map_err(|refusal| coupled_input_refusal(recipe, refusal, input.validation_root))?;
+        let advance_coefficient = iterator
+            .successful_advances
+            .coefficient()
+            .map_err(|refusal| coupled_input_refusal(recipe, refusal, input.validation_root))?;
+        bounded_iterator_sites.push(IteratorSiteBound {
+            site: iterator.site.clone(),
+            callee: iterator.callee,
+            collection: iterator.collection,
+            traversals: site_population(
+                iterator.site.clone(),
+                traversal_coefficient,
+                cap,
+                validations,
+            )?,
+            successful_advances: site_population(
+                iterator.site,
+                advance_coefficient,
+                cap,
+                validations,
+            )?,
+        });
+    }
     Ok(CoupledSearchBounds {
         input,
         programs,
         boundary_sites,
+        iterator_sites: bounded_iterator_sites,
         own_source,
         per_validation_upper,
         invocations_upper,
     })
+}
+
+fn site_population(
+    site: Site,
+    per_validation: SourceBoundCoeff,
+    cap: NodeCapData,
+    attempts: u64,
+) -> Result<SitePopulationBound, CoupledRefusal> {
+    let per_validation_upper =
+        checked_bound(per_validation, cap).map_err(|_error| CoupledRefusal::Overflow)?;
+    let invocations_upper = per_validation_upper
+        .checked_mul(attempts)
+        .ok_or(CoupledRefusal::Overflow)?;
+    Ok(SitePopulationBound {
+        site,
+        per_validation,
+        per_validation_upper,
+        invocations_upper,
+    })
+}
+
+fn population_matches(
+    population: &SitePopulationBound,
+    node_cap: u64,
+    attempts: u64,
+) -> Result<bool, CoupledRefusal> {
+    let expected = site_population(
+        population.site.clone(),
+        population.per_validation,
+        NodeCapData { nodes: node_cap },
+        attempts,
+    )?;
+    Ok(population == &expected)
 }
 
 // Structural coverage is not dependency pricing or proof authority. Actual
@@ -962,7 +1103,7 @@ fn boundary_profile(
     op: &Op,
     role: BoundaryRole,
 ) -> Result<BoundaryProfile, operations::Refusal> {
-    let (receiver, arguments, parameters) = if let Kind::Primitive {
+    let (receiver, arguments, parameters, iteration_collection) = if let Kind::Primitive {
         receiver,
         arguments,
         ..
@@ -984,19 +1125,28 @@ fn boundary_profile(
                 })
                 .collect(),
             Vec::new(),
+            None,
         )
     } else if let Kind::Callback {
         receiver,
         parameters,
         ..
-    }
-    | Kind::Iterate {
+    } = &op.kind
+    {
+        (Some(receiver.clone()), Vec::new(), parameters.clone(), None)
+    } else if let Kind::Iterate {
         receiver,
         parameters,
+        bound,
         ..
     } = &op.kind
     {
-        (Some(receiver.clone()), Vec::new(), parameters.clone())
+        (
+            Some(receiver.clone()),
+            Vec::new(),
+            parameters.clone(),
+            Some(bound.collection.ty.clone()),
+        )
     } else {
         return Err(operations::Refusal::UnsupportedSource);
     };
@@ -1008,6 +1158,7 @@ fn boundary_profile(
         arguments,
         parameters,
         result: op.value.clone(),
+        iteration_collection,
         string_patterns: Vec::new(),
         callback_uses: None,
     })
@@ -1506,10 +1657,19 @@ struct BoundaryOccurrences {
     occurrences: Occurrences,
 }
 
+struct IteratorOccurrences {
+    site: Site,
+    callee: String,
+    collection: IteratorCollection,
+    traversals: Occurrences,
+    successful_advances: Occurrences,
+}
+
 struct PartitionAnalysis {
     input: SourceBounds,
     searches: Vec<SearchOccurrences>,
     boundaries: Vec<BoundaryOccurrences>,
+    iterator_sites: Vec<IteratorOccurrences>,
     own_source: Result<OwnSourceBounds, Refusal>,
 }
 
@@ -1523,6 +1683,7 @@ struct Deriver<'a> {
     calls: Vec<CallOccurrences>,
     searches: Vec<SearchOccurrences>,
     boundaries: Vec<BoundaryOccurrences>,
+    iterator_sites: Vec<IteratorOccurrences>,
     own_source: Result<OwnOccurrences, Refusal>,
     callbacks: Occurrences,
     labels: Vec<String>,
@@ -2138,6 +2299,7 @@ impl Deriver<'_> {
             cap,
         });
         let occurrences = self.occurrences()?;
+        self.record_iterator_work(op, &collection.ty, entries.clone(), occurrences.clone())?;
         self.callbacks.combine(occurrences.clone())?;
         if matches!(&op.kind, Kind::Iterate { callee, .. } if callee == "Iterator::next/for") {
             entries.combine(occurrences)?;
@@ -2156,6 +2318,51 @@ impl Deriver<'_> {
         let result = self.visit(body, &nested);
         self.active_members.pop();
         result
+    }
+
+    fn record_iterator_work(
+        &mut self,
+        op: &Op,
+        collection_type: &Ty,
+        traversals: Occurrences,
+        successful_advances: Occurrences,
+    ) -> Result<(), Refusal> {
+        let Kind::Iterate {
+            protocol, callee, ..
+        } = &op.kind
+        else {
+            return Err(unsupported(op));
+        };
+        let collection = match collection_type {
+            Ty::Array => IteratorCollection::Array,
+            Ty::Map => IteratorCollection::Map,
+            _ => return Err(Refusal::IterationBinding(op.site.clone())),
+        };
+        if *protocol != Primitive::IteratorProtocol
+            || !matches!(callee.as_str(), "Iterator::all" | "Iterator::next/for")
+        {
+            return Err(unsupported(op));
+        }
+        if let Some(prior) = self
+            .iterator_sites
+            .iter_mut()
+            .find(|row| row.site == op.site)
+        {
+            if prior.callee != *callee || prior.collection != collection {
+                return Err(Refusal::IterationBinding(op.site.clone()));
+            }
+            prior.traversals.combine(traversals)?;
+            prior.successful_advances.combine(successful_advances)?;
+        } else {
+            self.iterator_sites.push(IteratorOccurrences {
+                site: op.site.clone(),
+                callee: callee.clone(),
+                collection,
+                traversals,
+                successful_advances,
+            });
+        }
+        Ok(())
     }
 
     fn sequence(&mut self, values: &[Op], bindings: &ProvenanceBindings) -> Result<(), Refusal> {
@@ -2891,6 +3098,7 @@ fn partition_analysis(
         calls: Vec::new(),
         searches: Vec::new(),
         boundaries: Vec::new(),
+        iterator_sites: Vec::new(),
         own_source: Ok(OwnOccurrences::default()),
         callbacks: Occurrences::default(),
         labels: Vec::new(),
@@ -2935,6 +3143,7 @@ fn partition_analysis(
         input,
         searches: deriver.searches,
         boundaries: deriver.boundaries,
+        iterator_sites: deriver.iterator_sites,
         own_source: deriver.own_source.and_then(OwnOccurrences::coefficients),
     })
 }
@@ -5281,9 +5490,10 @@ mod coupled_tests {
 
         mod search_tests {
             use super::super::super::{
-                BoundaryProfile, BoundaryRole, CoupledSearchBounds, NodeCapData, OwnSourceBounds,
-                ProgramSearchBound, Refusal, SourceBoundCoeff, check_boundary_inventory,
-                coupled_partition, coupled_search_bounds, partition_analysis, search_projection,
+                BoundaryProfile, BoundaryRole, CoupledSearchBounds, IteratorCollection,
+                NodeCapData, OwnSourceBounds, ProgramSearchBound, Refusal, SourceBoundCoeff,
+                check_boundary_inventory, coupled_partition, coupled_search_bounds,
+                partition_analysis, search_projection,
             };
             use super::super::{
                 FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
@@ -6825,6 +7035,71 @@ mod coupled_tests {
                         Err(CoupledRefusal::BoundaryCoverage)
                     );
                 }
+            }
+
+            #[test]
+            fn source_iterator_sites_bind_collection_and_both_populations() {
+                let fixture = protocol_fixture(false);
+                let population = CoupledPopulation {
+                    factories: 3,
+                    validations: 2,
+                };
+                let mut bounds = searches(&fixture, 7, population).unwrap();
+                let rows = bounds.iterator_site_bounds(&fixture.recipe).unwrap();
+                assert_eq!(rows.len(), 1);
+                let row = &rows[0];
+                assert_eq!(row.callee, "Iterator::all");
+                assert_eq!(row.collection, IteratorCollection::Map);
+                assert_eq!(
+                    row.traversals.per_validation,
+                    SourceBoundCoeff {
+                        constant: 1,
+                        nodes: 0
+                    }
+                );
+                assert_eq!(row.traversals.per_validation_upper, 1);
+                assert_eq!(row.traversals.invocations_upper, 2);
+                assert_eq!(
+                    row.successful_advances.per_validation,
+                    SourceBoundCoeff {
+                        constant: 0,
+                        nodes: 1
+                    }
+                );
+                assert_eq!(row.successful_advances.per_validation_upper, 7);
+                assert_eq!(row.successful_advances.invocations_upper, 14);
+
+                let mut missing = bounds;
+                missing.iterator_sites.clear();
+                assert_eq!(
+                    missing.iterator_site_bounds(&fixture.recipe),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+
+                let mut duplicate = searches(&fixture, 7, population).unwrap();
+                duplicate
+                    .iterator_sites
+                    .push(duplicate.iterator_sites[0].clone());
+                assert_eq!(
+                    duplicate.iterator_site_bounds(&fixture.recipe),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+
+                let mut wrong_collection = searches(&fixture, 7, population).unwrap();
+                wrong_collection.iterator_sites[0].collection = IteratorCollection::Array;
+                assert_eq!(
+                    wrong_collection.iterator_site_bounds(&fixture.recipe),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+
+                let mut wrong_population = searches(&fixture, 7, population).unwrap();
+                wrong_population.iterator_sites[0]
+                    .successful_advances
+                    .invocations_upper += 1;
+                assert_eq!(
+                    wrong_population.iterator_site_bounds(&fixture.recipe),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
             }
 
             fn assert_profile_contents(profiles: &[BoundaryProfile]) {

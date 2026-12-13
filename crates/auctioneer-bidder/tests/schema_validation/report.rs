@@ -517,6 +517,7 @@ fn check_option_map_transfer(
 struct DerivationResults {
     storage: DerivationResult,
     work: DerivationResult,
+    i1_source_work: Result<operations::WorkLedger, Refusal>,
     structural_stack: DerivationResult,
     shape_correspondence: DerivationResult,
     attempted_work: DerivationResult,
@@ -597,6 +598,7 @@ pub(super) enum Refusal {
     FormatProfile,
     ProgramProfile,
     StorageEntropyPopulation,
+    HelperWork,
     MissingComponentStoragePremise,
     MissingEntropyLifetimeComposition,
     DependencyProfile(operations::premises::Refusal),
@@ -1577,9 +1579,13 @@ fn derive_current_derivations(
         &storage_entropy_population,
         &storage_proof_inputs,
     );
+    let i1_source_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
+        derive_i1_source_work(bodies, facts)
+    });
     Ok(DerivationResults {
         storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
+        i1_source_work,
         structural_stack: DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
@@ -1590,6 +1596,49 @@ fn derive_current_derivations(
         storage_entropy_population,
         storage_proof_inputs,
     })
+}
+
+fn derive_i1_source_work(
+    bodies: &Bodies<'_>,
+    facts: StorageWorkFacts<'_>,
+) -> Result<operations::WorkLedger, Refusal> {
+    if facts.histories.profiles.len() != bodies.analyses().len() {
+        return Err(Refusal::HelperWork);
+    }
+    let mut recipes = BTreeMap::new();
+    for (owner, marker, analysis) in bodies.analyses() {
+        let body = analysis.as_ref().map_err(|_error| Refusal::HelperWork)?;
+        if recipes
+            .insert((owner.clone(), marker.clone()), body.recipe())
+            .is_some()
+        {
+            return Err(Refusal::HelperWork);
+        }
+    }
+    let mut inputs = Vec::new();
+    let mut seen = BTreeSet::new();
+    for profile in &facts.histories.profiles {
+        let identity = (profile.owner.clone(), profile.marker.clone());
+        if !seen.insert(identity.clone()) {
+            return Err(Refusal::HelperWork);
+        }
+        let recipe = recipes.get(&identity).ok_or(Refusal::HelperWork)?;
+        let bounds = profile
+            .bounds
+            .as_ref()
+            .map_err(|_error| Refusal::HelperWork)?;
+        let sites = bounds
+            .iterator_site_bounds(recipe)
+            .map_err(|_error| Refusal::HelperWork)?;
+        inputs.extend(sites.iter().map(|site| site.effect_input()));
+    }
+    if seen.len() != recipes.len() {
+        return Err(Refusal::HelperWork);
+    }
+    facts
+        .numeric
+        .i1_source_effects(&inputs)
+        .map_err(|_error| Refusal::HelperWork)
 }
 
 fn storage_work_schedule_inputs(
@@ -2181,6 +2230,8 @@ struct ValidationSourceFacts<'a> {
 struct StorageWorkFacts<'a> {
     declarations: &'a [work::DeclarationHistory],
     seed_entries: &'a Result<work::SeedEntryPopulation, work::SeedRefusal>,
+    histories: &'a work::SourceHistories,
+    numeric: &'a operations::premises::CurrentPremiseObservation,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -2405,6 +2456,8 @@ fn inspect_current_report(
                     storage_work: Some(StorageWorkFacts {
                         declarations: &source.histories.declarations,
                         seed_entries: &source.seed_entries,
+                        histories: &source.histories,
+                        numeric: &source.numeric,
                     }),
                 },
                 census,
@@ -4370,6 +4423,15 @@ mod tests {
             }
         }
         assert!(iterator_sites > 0, "actual source must exercise I1 storage");
+        let i1_work = match &inspection.derivations.i1_source_work {
+            Ok(work) => work,
+            Err(error) => panic!("actual source iterator sites join I1 effect: {error:?}"),
+        };
+        let components = i1_work.components();
+        for index in [0, 1, 2, 3, 5, 6, 7, 10, 12] {
+            assert!(components[index].is_some(), "I1 work unit {index} is owned");
+        }
+        assert!(components[2].is_some_and(|visits| visits > 0));
     }
 
     fn assert_storage_proof_prerequisites_refuse_independently(inspection: &ReportInspection) {
