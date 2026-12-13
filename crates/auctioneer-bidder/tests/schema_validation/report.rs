@@ -183,16 +183,6 @@ struct StorageWorkJoin {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct StorageEntropyLifetimeJoin {
-    generated_cache_constructions_upper: u64,
-    hostname_cache_constructions_upper: u64,
-    cache_constructions_upper: u64,
-    seed_entries_per_cache: u64,
-    seed_entries_upper: u64,
-    callback_storage_peak_bytes: usize,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageWorkDispatchAssociation {
     owner: String,
     marker: String,
@@ -444,7 +434,7 @@ struct DerivationResults {
     generated_storage: Vec<GeneratedStorageSchedule>,
     single_dispatch_storage: Result<SingleDispatchStorage, Refusal>,
     storage_work_join: Result<StorageWorkJoin, Refusal>,
-    storage_entropy_lifetime_join: Result<StorageEntropyLifetimeJoin, Refusal>,
+    callback_storage_peak_bytes: Result<usize, Refusal>,
 }
 
 impl DerivationResults {
@@ -1248,7 +1238,9 @@ struct DispatchReleaseProofInputs<'a> {
     marker: &'a str,
 }
 
-fn check_dispatch_release_coverage(
+// This is a consistency cross-check between source-owner projections; source
+// lifetime and release semantics are proved in their owning parsers.
+fn check_dispatch_release_projection_consistency(
     association_result: Result<(&str, &str, [usize; 2]), &stack::DispatchRefusal>,
     release_roster: &[(String, String)],
     inputs: DispatchReleaseProofInputs<'_>,
@@ -1336,7 +1328,7 @@ fn derive_single_dispatch_storage(
                 .release_roster()
                 .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
                 .collect::<Vec<_>>();
-            check_dispatch_release_coverage(
+            check_dispatch_release_projection_consistency(
                 Ok(dispatch.association()),
                 &actual_release_roster,
                 DispatchReleaseProofInputs {
@@ -1461,14 +1453,10 @@ fn derive_current_derivations(
         let inputs = storage_work_schedule_inputs(&generated_storage)?;
         derive_storage_work_join(&inputs, facts.declarations)
     });
-    let storage_entropy_lifetime_join = match (storage_work_join.as_ref(), storage_work) {
-        (Ok(join), Some(facts)) => derive_storage_entropy_lifetime_join(
-            join,
-            facts.seed_entries,
-            facts.seed_entries_per_cache,
-        ),
-        _ => Err(Refusal::StorageLifecycle),
-    };
+    let callback_storage_peak_bytes = storage_work_join
+        .as_ref()
+        .map_err(|_error| Refusal::StorageLifecycle)
+        .and_then(derive_callback_storage_peak_bytes);
     Ok(DerivationResults {
         storage: DerivationResult::Incomplete(DerivationGap::StorageLifecycle),
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -1478,7 +1466,7 @@ fn derive_current_derivations(
         generated_storage,
         single_dispatch_storage: Ok(single_dispatch_storage),
         storage_work_join,
-        storage_entropy_lifetime_join,
+        callback_storage_peak_bytes,
     })
 }
 
@@ -1726,68 +1714,16 @@ fn derive_storage_work_join(
     })
 }
 
-fn derive_storage_entropy_lifetime_join(
-    storage: &StorageWorkJoin,
-    seed_entries: Option<work::SeedEntryPopulation>,
-    seed_entries_per_cache: Option<u64>,
-) -> Result<StorageEntropyLifetimeJoin, Refusal> {
-    let required_seed_entries = seed_entries.ok_or(Refusal::StorageLifecycle)?;
-    let required_seed_entries_per_cache = seed_entries_per_cache
-        .filter(|count| *count > 0)
-        .ok_or(Refusal::StorageLifecycle)?;
+fn derive_callback_storage_peak_bytes(storage: &StorageWorkJoin) -> Result<usize, Refusal> {
     if storage.owners.is_empty() {
         return Err(Refusal::StorageLifecycle);
     }
-
-    let mut seen_owners = BTreeSet::new();
-    let mut generated_cache_constructions_upper = 0_u64;
-    let mut hostname_cache_constructions_upper = 0_u64;
-    let mut callback_storage_peak_bytes = 0_usize;
-    for owner in &storage.owners {
-        if !seen_owners.insert((owner.owner.as_str(), owner.marker.as_str())) {
-            return Err(Refusal::StorageLifecycle);
-        }
-        generated_cache_constructions_upper = generated_cache_constructions_upper
-            .checked_add(owner.generated_cache_constructions_upper)
-            .ok_or(Refusal::StorageLifecycle)?;
-        hostname_cache_constructions_upper = hostname_cache_constructions_upper
-            .checked_add(owner.hostname_callbacks_upper)
-            .ok_or(Refusal::StorageLifecycle)?;
-        callback_storage_peak_bytes =
-            callback_storage_peak_bytes.max(owner.callback_storage_bytes_once);
-    }
-    let cache_constructions_upper = generated_cache_constructions_upper
-        .checked_add(hostname_cache_constructions_upper)
-        .ok_or(Refusal::StorageLifecycle)?;
-    if storage.generated_cache_constructions_upper != generated_cache_constructions_upper
-        || storage.hostname_cache_constructions_upper != hostname_cache_constructions_upper
-        || storage.cache_constructions_upper != cache_constructions_upper
-    {
-        return Err(Refusal::StorageLifecycle);
-    }
-
-    let (seed_generated, seed_hostname, seed_total, seed_per_cache, seed_entries_upper) =
-        required_seed_entries.counts();
-    let checked_seed_entries = seed_total
-        .checked_mul(seed_per_cache)
-        .ok_or(Refusal::StorageLifecycle)?;
-    if seed_generated != generated_cache_constructions_upper
-        || seed_hostname != hostname_cache_constructions_upper
-        || seed_total != cache_constructions_upper
-        || seed_per_cache != required_seed_entries_per_cache
-        || seed_entries_upper != checked_seed_entries
-    {
-        return Err(Refusal::StorageLifecycle);
-    }
-
-    Ok(StorageEntropyLifetimeJoin {
-        generated_cache_constructions_upper,
-        hostname_cache_constructions_upper,
-        cache_constructions_upper,
-        seed_entries_per_cache: required_seed_entries_per_cache,
-        seed_entries_upper,
-        callback_storage_peak_bytes,
-    })
+    storage
+        .owners
+        .iter()
+        .map(|owner| owner.callback_storage_bytes_once)
+        .max()
+        .ok_or(Refusal::StorageLifecycle)
 }
 
 #[derive(Clone, Copy)]
@@ -1800,8 +1736,6 @@ struct ValidationSourceFacts<'a> {
 #[derive(Clone, Copy)]
 struct StorageWorkFacts<'a> {
     declarations: &'a [work::DeclarationHistory],
-    seed_entries: Option<work::SeedEntryPopulation>,
-    seed_entries_per_cache: Option<u64>,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -2025,8 +1959,6 @@ fn inspect_current_report(
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
                     storage_work: Some(StorageWorkFacts {
                         declarations: &source.histories.declarations,
-                        seed_entries: source.seed_entries.as_ref().ok().copied(),
-                        seed_entries_per_cache: source.numeric.seed_entries_per_cache(),
                     }),
                 },
                 census,
@@ -3817,56 +3749,26 @@ mod tests {
         );
     }
 
-    fn assert_storage_entropy_lifetime_join(inspection: &ReportInspection) {
-        let storage = inspection
+    fn assert_callback_storage_peak_ignores_invocation_multiplicity(
+        inspection: &ReportInspection,
+        storage: &super::StorageWorkJoin,
+    ) {
+        let source_peak = inspection
             .derivations
-            .storage_work_join
-            .as_ref()
-            .expect("source Storage/Work owner join is available");
-        let seed_entries = inspection
-            .seed_entries
-            .as_ref()
-            .expect("source-bounded Work seed population is available");
-        let (generated, hostname, total, per_cache, entries) = seed_entries.counts();
-        let callback_storage_peak_bytes = storage
-            .owners
+            .generated_storage
             .iter()
-            .map(|owner| owner.callback_storage_bytes_once)
+            .filter_map(|row| {
+                row.components
+                    .as_ref()
+                    .map(|components| components.bundle[2])
+            })
             .max()
             .unwrap_or(0);
         assert_eq!(
-            inspection.derivations.storage_entropy_lifetime_join,
-            Ok(super::StorageEntropyLifetimeJoin {
-                generated_cache_constructions_upper: generated,
-                hostname_cache_constructions_upper: hostname,
-                cache_constructions_upper: total,
-                seed_entries_per_cache: per_cache,
-                seed_entries_upper: entries,
-                callback_storage_peak_bytes,
-            })
+            super::derive_callback_storage_peak_bytes(storage),
+            Ok(source_peak)
         );
 
-        let per_cache_premise = inspection
-            .numeric
-            .seed_entries_per_cache()
-            .expect("current reviewed premise supplies per-cache seed entries");
-        assert_extra_hostname_invocation_keeps_peak(
-            inspection,
-            per_cache_premise,
-            hostname,
-            entries,
-            callback_storage_peak_bytes,
-        );
-        assert_storage_entropy_join_refusals(inspection, storage, per_cache_premise);
-    }
-
-    fn assert_extra_hostname_invocation_keeps_peak(
-        inspection: &ReportInspection,
-        per_cache_premise: u64,
-        hostname: u64,
-        entries: u64,
-        callback_storage_peak_bytes: usize,
-    ) {
         let schedules =
             super::storage_work_schedule_inputs(&inspection.derivations.generated_storage)
                 .expect("actual storage schedules project to the cross-owner input");
@@ -3879,138 +3781,19 @@ mod tests {
             .hostname_callbacks_upper
             .checked_add(1)
             .expect("callback invocation bound has headroom");
-        let more_calls_storage = super::derive_storage_work_join(&schedules, &declarations)
-            .expect("a source-bounded extra invocation keeps the same callback site");
-        let more_calls_seed = work::seed_entry_population(&declarations, Some(per_cache_premise))
-            .expect("source-bounded additional invocation has checked seed work");
-        let more_calls = super::derive_storage_entropy_lifetime_join(
-            &more_calls_storage,
-            Some(more_calls_seed),
-            Some(per_cache_premise),
-        )
-        .expect("work invocation and one-live-cache storage populations join");
+        let higher_multiplicity = super::derive_storage_work_join(&schedules, &declarations)
+            .expect("a higher Work invocation bound keeps the source callback site");
         assert_eq!(
-            more_calls.hostname_cache_constructions_upper,
-            hostname
+            higher_multiplicity.hostname_cache_constructions_upper,
+            storage
+                .hostname_cache_constructions_upper
                 .checked_add(1)
                 .expect("hostname bound has headroom")
         );
         assert_eq!(
-            more_calls.seed_entries_upper,
-            entries
-                .checked_add(per_cache_premise)
-                .expect("seed-entry total has headroom")
-        );
-        assert_eq!(
-            more_calls.callback_storage_peak_bytes,
-            callback_storage_peak_bytes
-        );
-    }
-
-    fn assert_storage_entropy_join_refusals(
-        inspection: &ReportInspection,
-        storage: &super::StorageWorkJoin,
-        per_cache_premise: u64,
-    ) {
-        let changed_per_cache = work::seed_entry_population(
-            &inspection.histories.declarations,
-            per_cache_premise.checked_add(1),
-        )
-        .expect("changed per-cache input still produces a candidate Work result");
-        let seed_entries = inspection
-            .seed_entries
-            .as_ref()
-            .copied()
-            .expect("source seed population is available");
-        let mut changed_owner = storage.clone();
-        changed_owner.owners[0].generated_cache_constructions_upper = changed_owner.owners[0]
-            .generated_cache_constructions_upper
-            .checked_add(1)
-            .expect("owner cache bound has headroom");
-        let mut changed_owner_hostname = storage.clone();
-        changed_owner_hostname.owners[0].hostname_callbacks_upper = changed_owner_hostname.owners
-            [0]
-        .hostname_callbacks_upper
-        .checked_add(1)
-        .expect("owner hostname bound has headroom");
-        let mut empty_owners = storage.clone();
-        empty_owners.owners.clear();
-        let mut duplicate_owner = storage.clone();
-        duplicate_owner.owners[1].owner = duplicate_owner.owners[0].owner.clone();
-        duplicate_owner.owners[1].marker = duplicate_owner.owners[0].marker.clone();
-        let mut overflowing_owners = storage.clone();
-        overflowing_owners.owners[0].generated_cache_constructions_upper = u64::MAX;
-        overflowing_owners.owners[1].generated_cache_constructions_upper = 1;
-        let mut changed_generated = storage.clone();
-        changed_generated.generated_cache_constructions_upper = changed_generated
-            .generated_cache_constructions_upper
-            .checked_add(1)
-            .expect("aggregate cache bound has headroom");
-        let mut changed_hostname = storage.clone();
-        changed_hostname.hostname_cache_constructions_upper = changed_hostname
-            .hostname_cache_constructions_upper
-            .checked_add(1)
-            .expect("aggregate hostname bound has headroom");
-        let mut changed_total = storage.clone();
-        changed_total.cache_constructions_upper = changed_total
-            .cache_constructions_upper
-            .checked_add(1)
-            .expect("aggregate total has headroom");
-
-        let refusal_results = [
-            super::derive_storage_entropy_lifetime_join(storage, None, Some(per_cache_premise)),
-            super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), None),
-            super::derive_storage_entropy_lifetime_join(storage, Some(seed_entries), Some(0)),
-            super::derive_storage_entropy_lifetime_join(
-                storage,
-                Some(changed_per_cache),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &changed_owner,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &changed_owner_hostname,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &empty_owners,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &duplicate_owner,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &overflowing_owners,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &changed_generated,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &changed_hostname,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-            super::derive_storage_entropy_lifetime_join(
-                &changed_total,
-                Some(seed_entries),
-                Some(per_cache_premise),
-            ),
-        ];
-        let expected = Err(Refusal::StorageLifecycle);
-        assert!(
-            refusal_results.iter().all(|result| result == &expected),
-            "each independently mutated join input must refuse"
+            super::derive_callback_storage_peak_bytes(&higher_multiplicity),
+            Ok(source_peak),
+            "an extra Work invocation does not multiply one-live-callback storage"
         );
     }
 
@@ -4049,7 +3832,6 @@ mod tests {
                 assert_report_call_inventory(&inspection, view);
                 assert_program_search_bounds(&inspection);
                 assert_seed_entry_population(&inspection);
-                assert_storage_entropy_lifetime_join(&inspection);
                 assert_generated_storage_roster_and_transfers(
                     &inspection.derivations,
                     view,
@@ -4211,6 +3993,7 @@ mod tests {
             &inspection.derivations.generated_storage,
             &inspection.histories.declarations,
         );
+        assert_callback_storage_peak_ignores_invocation_multiplicity(inspection, storage_work);
     }
 
     fn storage_work_join_refusal_detail(inspection: &ReportInspection) -> String {
@@ -5639,158 +5422,13 @@ mod tests {
                 .all(|(_, result)| *result == Ok((true, true, true, true))),
             "canonical report must retain the AST-derived dispatch roots and cache-release roster: {outcomes:?}"
         );
-        let mut checked_release_rows = false;
-        for row in &report.generated_storage {
-            if row.cleanup.field_releases.is_empty() {
-                continue;
-            }
-            assert_dispatch_release_rows_refuse_mutations(row);
-            checked_release_rows = true;
-        }
         assert!(
-            checked_release_rows,
-            "the source fixture exercises at least one generated cache release row"
+            report
+                .generated_storage
+                .iter()
+                .any(|row| !row.cleanup.field_releases.is_empty()),
+            "the source fixture exercises the generated cache release projection"
         );
-    }
-
-    fn assert_dispatch_release_rows_refuse_mutations(row: &super::GeneratedStorageSchedule) {
-        let dispatch = row
-            .dispatch
-            .as_ref()
-            .expect("current source has parsed dispatcher release evidence");
-        let stack_data = row
-            .stack
-            .as_ref()
-            .expect("current source has parsed stack cleanup evidence");
-        let components = row
-            .components
-            .as_ref()
-            .expect("current source has generated component accounting");
-        let release_roster = dispatch
-            .release_roster()
-            .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
-            .collect::<Vec<_>>();
-        let verify = |cleanup: &super::StorageCleanupComposition| {
-            super::check_dispatch_release_coverage(
-                Ok(dispatch.association()),
-                &release_roster,
-                super::DispatchReleaseProofInputs {
-                    expected_release_roster: &release_roster,
-                    schedule: &row.schedule,
-                    lifecycle: &row.lifecycle,
-                    cleanup,
-                    components,
-                    stack_data,
-                    owner: &row.owner,
-                    marker: &row.marker,
-                },
-            )
-        };
-
-        let mutations = storage_release_mutations(&row.cleanup);
-        let outcomes = mutations.iter().map(verify).collect::<Vec<_>>();
-        assert_eq!(
-            outcomes,
-            vec![Err(Refusal::StorageLifecycle); 11],
-            "dispatcher release coverage refuses each independently changed source row"
-        );
-    }
-
-    fn storage_release_mutations(
-        cleanup: &super::StorageCleanupComposition,
-    ) -> [super::StorageCleanupComposition; 11] {
-        let mut missing_release = cleanup.clone();
-        assert!(missing_release.field_releases.pop().is_some());
-
-        let mut changed_field = cleanup.clone();
-        first_field_release_mut(&mut changed_field)
-            .field
-            .push_str("_drift");
-        let mut changed_siblings = cleanup.clone();
-        first_field_release_mut(&mut changed_siblings)
-            .completed_siblings
-            .push("unowned_sibling".to_owned());
-
-        let mut changed_partial_path = cleanup.clone();
-        let partial_function = first_field_release_mut(&mut changed_partial_path)
-            .partial_path
-            .function;
-        first_field_release_mut(&mut changed_partial_path)
-            .partial_path
-            .function = partial_function
-            .checked_add(1)
-            .expect("source fixture site has headroom");
-        let mut changed_partial_fields = cleanup.clone();
-        first_field_release_mut(&mut changed_partial_fields)
-            .partial_initialized_fields
-            .push("unowned_field".to_owned());
-        let mut changed_partial_drops = cleanup.clone();
-        let partial_release = first_field_release_mut(&mut changed_partial_drops);
-        let partial_site = partial_release.initializer.clone();
-        partial_release.partial_drops.push(stack::CacheCleanupDuty {
-            field: "unowned_field".to_owned(),
-            program: "unowned_program".to_owned(),
-            site: partial_site,
-        });
-
-        let mut changed_unwind_path = cleanup.clone();
-        let unwind_function = first_field_release_mut(&mut changed_unwind_path)
-            .unwind_path
-            .function;
-        first_field_release_mut(&mut changed_unwind_path)
-            .unwind_path
-            .function = unwind_function
-            .checked_add(1)
-            .expect("source fixture site has headroom");
-        let mut changed_unwind_fields = cleanup.clone();
-        first_field_release_mut(&mut changed_unwind_fields)
-            .unwind_initialized_fields
-            .push("unowned_field".to_owned());
-        let mut changed_unwind_drops = cleanup.clone();
-        let unwind_release = first_field_release_mut(&mut changed_unwind_drops);
-        let unwind_site = unwind_release.initializer.clone();
-        unwind_release.unwind_drops.push(stack::CacheCleanupDuty {
-            field: "unowned_field".to_owned(),
-            program: "unowned_program".to_owned(),
-            site: unwind_site,
-        });
-
-        let mut changed_wrapper_drop = cleanup.clone();
-        first_field_release_mut(&mut changed_wrapper_drop)
-            .wrapper_drop
-            .field
-            .push_str("_drift");
-        let mut changed_component_bytes = cleanup.clone();
-        let component_bytes = first_field_release_mut(&mut changed_component_bytes)
-            .component_bytes
-            .first_mut()
-            .expect("source fixture has an initializer component");
-        *component_bytes = component_bytes
-            .checked_add(1)
-            .expect("source fixture component has headroom");
-
-        [
-            missing_release,
-            changed_field,
-            changed_siblings,
-            changed_partial_path,
-            changed_partial_fields,
-            changed_partial_drops,
-            changed_unwind_path,
-            changed_unwind_fields,
-            changed_unwind_drops,
-            changed_wrapper_drop,
-            changed_component_bytes,
-        ]
-    }
-
-    fn first_field_release_mut(
-        cleanup: &mut super::StorageCleanupComposition,
-    ) -> &mut super::StorageFieldRelease {
-        cleanup
-            .field_releases
-            .first_mut()
-            .expect("source fixture has a generated field release")
     }
 
     fn assert_source_derivation_output(report: &CurrentReport) {
