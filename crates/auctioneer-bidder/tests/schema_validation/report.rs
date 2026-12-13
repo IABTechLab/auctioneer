@@ -1111,6 +1111,16 @@ fn derive_storage_field_release(
     {
         return Err(Refusal::StorageLifecycle);
     }
+    validate_cleanup_covered_by_wrapper(
+        &initialized_fields,
+        &partial.drops,
+        &lifecycle.wrapper_drop,
+    )?;
+    validate_cleanup_covered_by_wrapper(
+        &initialized_fields,
+        &unwind.drops,
+        &lifecycle.wrapper_drop,
+    )?;
     Ok(StorageFieldRelease {
         wrapper: wrapper.to_owned(),
         field: field.to_owned(),
@@ -1394,6 +1404,44 @@ fn cleanup_duties(duties: &[DropDutyData]) -> Vec<stack::CacheCleanupDuty> {
             site: duty.site.clone(),
         })
         .collect()
+}
+
+fn validate_cleanup_covered_by_wrapper(
+    initialized_fields: &[String],
+    cleanup_drops: &[stack::CacheCleanupDuty],
+    wrapper_drops: &[DropDutyData],
+) -> Result<(), Refusal> {
+    let initialized = initialized_fields
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    if initialized.len() != initialized_fields.len() || cleanup_drops.len() != initialized.len() {
+        return Err(Refusal::StorageLifecycle);
+    }
+
+    let mut wrapper_owners = BTreeMap::new();
+    for drop in wrapper_drops {
+        if wrapper_owners
+            .insert(drop.field.as_str(), drop.program.as_str())
+            .is_some()
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
+
+    let mut released = BTreeSet::new();
+    for drop in cleanup_drops {
+        if !initialized.contains(drop.field.as_str())
+            || wrapper_owners.get(drop.field.as_str()).copied() != Some(drop.program.as_str())
+            || !released.insert(drop.field.as_str())
+        {
+            return Err(Refusal::StorageLifecycle);
+        }
+    }
+    if released != initialized {
+        return Err(Refusal::StorageLifecycle);
+    }
+    Ok(())
 }
 
 fn derive_single_dispatch_storage(
@@ -2855,7 +2903,7 @@ mod tests {
         derive_storage_work_join, describe_validation, independent_program_search_upper,
         inspect_current_report, maximum_owner_peak, qualification_refusal,
         require_dispatch_association, storage_initializer_symbol, storage_work_schedule_inputs,
-        work_program_symbol,
+        validate_cleanup_covered_by_wrapper, work_program_symbol,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{
@@ -2897,6 +2945,88 @@ mod tests {
         ]);
         assert_eq!(maximum_owner_peak(&owner_peaks), Some(29));
         assert_eq!(maximum_owner_peak(&BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn partial_and_unwind_cleanup_are_covered_by_initialized_wrapper_fields() {
+        use stack::CacheCleanupDuty;
+
+        let site = |function| Site {
+            function,
+            lexical: vec![0],
+        };
+        let wrapper_drops = vec![
+            DropDutyData {
+                field: "fake_cache_a".to_owned(),
+                program: "fake_program::A".to_owned(),
+                site: site(1),
+            },
+            DropDutyData {
+                field: "fake_cache_b".to_owned(),
+                program: "fake_program::B".to_owned(),
+                site: site(2),
+            },
+        ];
+        let initialized = vec!["fake_cache_a".to_owned()];
+        let drop_a = || CacheCleanupDuty {
+            field: "fake_cache_a".to_owned(),
+            program: "fake_program::A".to_owned(),
+            site: site(3),
+        };
+        assert_eq!(
+            validate_cleanup_covered_by_wrapper(&initialized, &[drop_a()], &wrapper_drops),
+            Ok(())
+        );
+        assert_eq!(
+            validate_cleanup_covered_by_wrapper(&[], &[], &wrapper_drops),
+            Ok(())
+        );
+        for (fields, drops, wrapper) in [
+            (initialized.clone(), vec![], wrapper_drops.clone()),
+            (
+                vec!["fake_cache_a".to_owned(), "fake_cache_a".to_owned()],
+                vec![drop_a(), drop_a()],
+                wrapper_drops.clone(),
+            ),
+            (
+                initialized.clone(),
+                vec![CacheCleanupDuty {
+                    field: "fake_foreign_field".to_owned(),
+                    program: "fake_program::A".to_owned(),
+                    site: site(3),
+                }],
+                wrapper_drops.clone(),
+            ),
+            (
+                initialized.clone(),
+                vec![CacheCleanupDuty {
+                    field: "fake_cache_a".to_owned(),
+                    program: "fake_foreign_program::A".to_owned(),
+                    site: site(3),
+                }],
+                wrapper_drops.clone(),
+            ),
+            (
+                initialized.clone(),
+                vec![drop_a()],
+                vec![wrapper_drops[1].clone()],
+            ),
+            (
+                initialized.clone(),
+                vec![drop_a(), drop_a()],
+                wrapper_drops.clone(),
+            ),
+            (
+                initialized.clone(),
+                vec![drop_a()],
+                vec![wrapper_drops[0].clone(), wrapper_drops[0].clone()],
+            ),
+        ] {
+            assert_eq!(
+                validate_cleanup_covered_by_wrapper(&fields, &drops, &wrapper),
+                Err(Refusal::StorageLifecycle)
+            );
+        }
     }
 
     #[test]
@@ -6471,6 +6601,85 @@ mod tests {
         );
     }
 
+    fn assert_cleanup_owner_coverage_refusals(row: &super::GeneratedStorageSchedule) {
+        let initializers = row.schedule.initializers().collect::<Vec<_>>();
+        assert!(
+            initializers.len() >= 2,
+            "a nonempty initialized prefix exists"
+        );
+        let initializer = initializers[1].2.clone();
+        let source_cleanup = row
+            .lifecycle
+            .initializers
+            .get(1)
+            .expect("the second initializer has source cleanup")
+            .clone();
+        let components = row
+            .components
+            .as_ref()
+            .expect("generated owner has storage components");
+        let paths = row
+            .stack
+            .as_ref()
+            .expect("generated owner has parsed stack paths")
+            .cache_cleanup_paths()
+            .expect("generated owner has source cleanup paths");
+
+        for kind in [
+            stack::CacheCleanupKind::ReturnedNone,
+            stack::CacheCleanupKind::Unwind,
+        ] {
+            let path_index = paths
+                .iter()
+                .position(|path| match kind {
+                    stack::CacheCleanupKind::ReturnedNone => {
+                        path.kind == kind && path.initializer.as_ref() == Some(&initializer)
+                    }
+                    stack::CacheCleanupKind::Unwind => {
+                        path.kind == kind && path.trigger == source_cleanup.unwind_region
+                    }
+                })
+                .expect("the second initializer has both cleanup paths");
+            let mut mutated_lifecycle = row.lifecycle.clone();
+            let mut mutated_paths = paths.clone();
+            let cleanup_drops = match kind {
+                stack::CacheCleanupKind::ReturnedNone => {
+                    &mut mutated_lifecycle
+                        .initializers
+                        .get_mut(1)
+                        .expect("source cleanup remains present")
+                        .none_drops
+                }
+                stack::CacheCleanupKind::Unwind => {
+                    &mut mutated_lifecycle
+                        .initializers
+                        .get_mut(1)
+                        .expect("source cleanup remains present")
+                        .unwind_drops
+                }
+            };
+            let path_drops = &mut mutated_paths
+                .get_mut(path_index)
+                .expect("the source path remains present")
+                .drops;
+            assert_eq!(cleanup_drops.len(), 1, "one initialized sibling is dropped");
+            assert_eq!(path_drops.len(), 1, "one initialized sibling is dropped");
+            cleanup_drops[0].field = "fake_unowned_cache".to_owned();
+            path_drops[0].field = "fake_unowned_cache".to_owned();
+
+            assert_eq!(
+                super::derive_storage_field_releases(
+                    &row.schedule,
+                    &mutated_lifecycle,
+                    components,
+                    &mutated_paths,
+                ),
+                Err(Refusal::StorageLifecycle),
+                "{kind:?} drop cannot escape the initialized wrapper-owned prefix"
+            );
+        }
+    }
+
     fn assert_generated_storage_components(report: &DerivationResults, view: ValidationView<'_>) {
         use crate::schema_validation::tests::{expected_cache_bundles, inspect_program_heaps};
 
@@ -6489,6 +6698,7 @@ mod tests {
         assert_eq!(multi_cache.cleanup.partial_return_paths, 3);
         assert_eq!(multi_cache.cleanup.unwind_paths, 4);
         assert_initializer_prefix_refusals(multi_cache);
+        assert_cleanup_owner_coverage_refusals(multi_cache);
         let heaps_by_identity = heap_rows
             .iter()
             .map(|row| {
