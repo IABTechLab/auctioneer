@@ -1737,11 +1737,49 @@ fn derive_storage_work_join(
     })
 }
 
+// Reconcile Storage's owner schedule with Work's entropy population. This
+// establishes population consistency, not cache lifetime overlap.
 fn derive_storage_entropy_population(
-    _storage: &StorageWorkJoin,
+    storage: &StorageWorkJoin,
     seed_counts: (u64, u64, u64, u64, u64),
 ) -> Result<StorageEntropyPopulation, Refusal> {
-    let (generated, hostname, total, per_cache, seed_entries) = seed_counts;
+    if storage.owners.is_empty() {
+        return Err(Refusal::StorageEntropyPopulation);
+    }
+
+    let (generated, hostname) =
+        storage
+            .owners
+            .iter()
+            .try_fold((0_u64, 0_u64), |(generated, hostname), owner| {
+                let generated = generated
+                    .checked_add(owner.generated_cache_constructions_upper)
+                    .ok_or(Refusal::StorageEntropyPopulation)?;
+                let hostname = hostname
+                    .checked_add(owner.hostname_callbacks_upper)
+                    .ok_or(Refusal::StorageEntropyPopulation)?;
+                Ok((generated, hostname))
+            })?;
+    let total = generated
+        .checked_add(hostname)
+        .ok_or(Refusal::StorageEntropyPopulation)?;
+    if generated != storage.generated_cache_constructions_upper
+        || hostname != storage.hostname_cache_constructions_upper
+        || total != storage.cache_constructions_upper
+    {
+        return Err(Refusal::StorageEntropyPopulation);
+    }
+
+    let (seed_generated, seed_hostname, seed_total, per_cache, seed_entries) = seed_counts;
+    if (generated, hostname, total) != (seed_generated, seed_hostname, seed_total)
+        || total
+            .checked_mul(per_cache)
+            .ok_or(Refusal::StorageEntropyPopulation)?
+            != seed_entries
+    {
+        return Err(Refusal::StorageEntropyPopulation);
+    }
+
     Ok(StorageEntropyPopulation {
         generated_cache_constructions_upper: generated,
         hostname_cache_constructions_upper: hostname,
@@ -3828,6 +3866,120 @@ mod tests {
                 "Storage/Work rejects entropy-population drift at count {index}"
             );
         }
+
+        let mut changed_storage = storage.clone();
+        changed_storage.generated_cache_constructions_upper = changed_storage
+            .generated_cache_constructions_upper
+            .saturating_add(1);
+        assert_eq!(
+            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "Work rejects drift from Storage's generated-cache aggregate"
+        );
+
+        let mut changed_storage = storage.clone();
+        changed_storage.hostname_cache_constructions_upper = changed_storage
+            .hostname_cache_constructions_upper
+            .saturating_add(1);
+        assert_eq!(
+            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "Work rejects drift from Storage's hostname-cache aggregate"
+        );
+
+        let mut changed_storage = storage.clone();
+        changed_storage.cache_constructions_upper =
+            changed_storage.cache_constructions_upper.saturating_add(1);
+        assert_eq!(
+            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "Work rejects drift from Storage's combined cache aggregate"
+        );
+
+        let mut changed_storage = storage.clone();
+        let Some(owner) = changed_storage.owners.first_mut() else {
+            panic!("the source-derived Storage/Work join contains owners");
+        };
+        owner.generated_cache_constructions_upper =
+            owner.generated_cache_constructions_upper.saturating_add(1);
+        assert_eq!(
+            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "Storage owner drift is rejected before the Work entropy join"
+        );
+
+        let mut changed_storage = storage.clone();
+        let Some(owner) = changed_storage.owners.first_mut() else {
+            panic!("the source-derived Storage/Work join contains owners");
+        };
+        owner.hostname_callbacks_upper = owner.hostname_callbacks_upper.saturating_add(1);
+        assert_eq!(
+            super::derive_storage_entropy_population(&changed_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "Storage callback drift is rejected before the Work entropy join"
+        );
+
+        let mut empty_storage = storage.clone();
+        empty_storage.owners.clear();
+        assert_eq!(
+            super::derive_storage_entropy_population(&empty_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "an empty Storage owner set cannot establish entropy population"
+        );
+
+        let mut overflowing_storage = storage.clone();
+        for owner in &mut overflowing_storage.owners {
+            owner.generated_cache_constructions_upper = 0;
+            owner.hostname_callbacks_upper = 0;
+        }
+        let Some(owner) = overflowing_storage.owners.first_mut() else {
+            panic!("the source-derived Storage/Work join contains owners");
+        };
+        owner.generated_cache_constructions_upper = u64::MAX;
+        owner.hostname_callbacks_upper = 1;
+        assert_eq!(
+            super::derive_storage_entropy_population(&overflowing_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "the combined Storage construction population refuses overflow"
+        );
+
+        let mut overflowing_storage = storage.clone();
+        for owner in &mut overflowing_storage.owners {
+            owner.generated_cache_constructions_upper = 0;
+        }
+        {
+            let mut owners = overflowing_storage.owners.iter_mut();
+            let Some(first) = owners.next() else {
+                panic!("the source-derived Storage/Work join contains owners");
+            };
+            let Some(second) = owners.next() else {
+                panic!("the source-derived Storage/Work join contains multiple owners");
+            };
+            first.generated_cache_constructions_upper = u64::MAX;
+            second.generated_cache_constructions_upper = 1;
+        }
+        assert_eq!(
+            super::derive_storage_entropy_population(&overflowing_storage, work_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "the Storage owner population refuses aggregation overflow"
+        );
+
+        assert!(
+            work_counts.2 > 1,
+            "the source-derived cache count exercises checked seed multiplication"
+        );
+        let overflowing_seed_counts = (
+            work_counts.0,
+            work_counts.1,
+            work_counts.2,
+            u64::MAX,
+            work_counts.4,
+        );
+        assert_eq!(
+            super::derive_storage_entropy_population(storage, overflowing_seed_counts),
+            Err(super::Refusal::StorageEntropyPopulation),
+            "the Work seed-entry product refuses overflow"
+        );
     }
 
     fn assert_callback_storage_peak_ignores_invocation_multiplicity(
