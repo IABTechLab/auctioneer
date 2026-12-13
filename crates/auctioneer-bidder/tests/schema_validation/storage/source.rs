@@ -1936,6 +1936,15 @@ mod tests {
                 "borrowed-parameter" => {
                     parameters.first_mut().expect("one map parameter").borrowed = true;
                 }
+                "borrowed-output" => op.value.borrowed = true,
+                "foreign-output-origin" => {
+                    op.value.origin = Origin::Static("fake_foreign_map_output".to_owned());
+                }
+                "wrong-output-site" => match &mut op.value.origin {
+                    Origin::Temporary(site) => site.lexical.push(0),
+                    _ => panic!("map output starts as its own temporary"),
+                },
+                "declared-output" => op.value.declaration = Some(op.site.clone()),
                 "different-callee" => *callee = "Option::and_then".to_owned(),
                 "different-field" | "different-destination" => {
                     walk_mut(body, &mut |transfer| {
@@ -2194,6 +2203,10 @@ mod tests {
         let mut checked = 0_usize;
         for mutation in [
             "borrowed-parameter",
+            "borrowed-output",
+            "foreign-output-origin",
+            "wrong-output-site",
+            "declared-output",
             "different-callee",
             "different-field",
             "different-destination",
@@ -2210,7 +2223,7 @@ mod tests {
             );
             checked = checked.checked_add(1).expect("bounded mutation count");
         }
-        assert_eq!(checked, 4, "all unowned transfer shapes are exercised");
+        assert_eq!(checked, 8, "all unowned transfer shapes are exercised");
     }
 
     fn assert_generated_field_lifecycle(recipe: &Recipe, anchors: &[Site], readiness: &[Site]) {
