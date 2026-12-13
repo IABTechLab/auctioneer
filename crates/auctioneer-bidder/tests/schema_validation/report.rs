@@ -130,6 +130,24 @@ struct StorageCleanupComposition {
     hostname_callbacks: usize,
     largest_initializer_prefix_bytes: usize,
     covered_bundle_peak_bytes: usize,
+    field_releases: Vec<StorageFieldRelease>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StorageFieldRelease {
+    wrapper: String,
+    field: String,
+    program: String,
+    initializer: Site,
+    completed_siblings: Vec<String>,
+    partial_path: Site,
+    partial_initialized_fields: Vec<String>,
+    partial_drops: Vec<stack::CacheCleanupDuty>,
+    unwind_path: Site,
+    unwind_initialized_fields: Vec<String>,
+    unwind_drops: Vec<stack::CacheCleanupDuty>,
+    wrapper_drop: DropDutyData,
+    component_bytes: [usize; 3],
 }
 
 // Maximum generated-cache bundle peak for one validate_native dispatch.
@@ -1092,6 +1110,7 @@ fn join_storage_cleanup_paths(
         hostname_callbacks,
         largest_initializer_prefix_bytes,
         covered_bundle_peak_bytes: components.bundle[3],
+        field_releases: Vec::new(),
     })
 }
 
@@ -5187,6 +5206,72 @@ mod tests {
         }
     }
 
+    fn expected_storage_field_releases(
+        row: &super::GeneratedStorageSchedule,
+    ) -> Vec<super::StorageFieldRelease> {
+        let paths = row
+            .stack
+            .as_ref()
+            .expect("generated owner has parsed cleanup paths")
+            .cache_cleanup_paths()
+            .expect("generated owner cleanup paths are source-derived");
+        row.schedule
+            .initializers()
+            .enumerate()
+            .map(
+                |(index, (field, program, initializer, completed_siblings))| {
+                    let cleanup = row
+                        .lifecycle
+                        .initializers
+                        .get(index)
+                        .expect("source lifecycle has each initializer");
+                    let component = row
+                        .components
+                        .as_ref()
+                        .expect("generated owner has components")
+                        .initializers
+                        .get(index)
+                        .expect("component source has each initializer");
+                    let partial = paths
+                        .iter()
+                        .find(|path| {
+                            path.kind == stack::CacheCleanupKind::ReturnedNone
+                                && path.initializer.as_ref() == Some(initializer)
+                        })
+                        .expect("stack source has a partial-return path for each initializer");
+                    let unwind = paths
+                        .iter()
+                        .find(|path| {
+                            path.kind == stack::CacheCleanupKind::Unwind
+                                && path.trigger == cleanup.unwind_region
+                        })
+                        .expect("stack source has an unwind path for each initializer");
+                    let wrapper_drop = row
+                        .lifecycle
+                        .wrapper_drop
+                        .get(index)
+                        .expect("source lifecycle has each wrapper field drop")
+                        .clone();
+                    super::StorageFieldRelease {
+                        wrapper: row.schedule.wrapper().to_owned(),
+                        field: field.to_owned(),
+                        program: program.to_owned(),
+                        initializer: initializer.clone(),
+                        completed_siblings: completed_siblings.to_vec(),
+                        partial_path: partial.trigger.clone(),
+                        partial_initialized_fields: partial.initialized_fields.clone(),
+                        partial_drops: partial.drops.clone(),
+                        unwind_path: unwind.trigger.clone(),
+                        unwind_initialized_fields: unwind.initialized_fields.clone(),
+                        unwind_drops: unwind.drops.clone(),
+                        wrapper_drop,
+                        component_bytes: component.bytes,
+                    }
+                },
+            )
+            .collect()
+    }
+
     fn assert_generated_storage_counts(
         report: &DerivationResults,
         expected_bundles: &BTreeMap<String, [usize; 4]>,
@@ -5212,8 +5297,16 @@ mod tests {
                         .count(),
                     largest_initializer_prefix_bytes: expected_bundle[0],
                     covered_bundle_peak_bytes: expected_bundle[3],
+                    field_releases: Vec::new(),
                 },
                 "source cleanup and component join for {}::{}",
+                row.owner,
+                row.marker
+            );
+            assert_eq!(
+                row.cleanup.field_releases,
+                expected_storage_field_releases(row),
+                "source-derived field-to-wrapper release coverage for {}::{}",
                 row.owner,
                 row.marker
             );
