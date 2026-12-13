@@ -7,11 +7,12 @@ Coordination: [#51](https://github.com/IABTechLab/auctioneer/issues/51),
 [#76](https://github.com/IABTechLab/auctioneer/issues/76), and
 [Trusted Server #1651](https://github.com/IABTechLab/trusted-server/pull/1651).
 
-Status: The maintainer approved the proposed design and explicitly selected
-EdgeZero 1.0.0. This written specification requires document review and
-maintainer approval before implementation planning. Planning and implementation
+Status: The maintainer approved the proposed design, explicitly selected
+EdgeZero 1.0.0 and subsequently approved this written specification. Advisory
+specification review approved it without findings. Planning and implementation
 have separate PRs; this document grants no implementation, merge or deployment
-approval.
+approval. The [implementation plan](../plans/2026-12-12-edgezero-v1-alignment.md)
+defines the next reviewed delivery steps.
 
 ## 1. Outcome And Scope
 
