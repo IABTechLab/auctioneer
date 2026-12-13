@@ -1240,11 +1240,48 @@ fn option_method(receiver: Option<&Binding>, callee: &str, method: &str) -> bool
     })
 }
 
+fn borrowed_iterator_result(receiver: &Ty, method: &str) -> Option<Ty> {
+    match (receiver, method) {
+        (Ty::Array, "iter") | (Ty::Map, "values") => Some(Ty::Iterator(Box::new(Ty::Value))),
+        (Ty::Map, "iter") => Some(Ty::Iterator(Box::new(Ty::Tuple(vec![
+            Ty::String,
+            Ty::Value,
+        ])))),
+        (Ty::Map, "keys") => Some(Ty::Iterator(Box::new(Ty::String))),
+        _ => None,
+    }
+}
+
+fn borrowed_iterator_constructor(
+    receiver: Option<&Binding>,
+    callee: &str,
+    result: Option<&Binding>,
+) -> bool {
+    let Some(receiver) = receiver else {
+        return false;
+    };
+    let Some(result) = result else {
+        return false;
+    };
+    let prefix = format!("{:?}::", receiver.ty);
+    let Some(method) = callee.strip_prefix(&prefix) else {
+        return false;
+    };
+    let Some(item) = borrowed_iterator_result(&receiver.ty, method) else {
+        return false;
+    };
+    receiver.borrowed
+        && result.borrowed
+        && receiver.place == result.place
+        && receiver.origin == result.origin
+        && result.ty == Ty::Iterator(Box::new(item))
+}
+
 fn primitive_storage_effect(
     helper: Primitive,
     callee: &str,
     receiver: Option<&Binding>,
-    _result: Option<&Binding>,
+    result: Option<&Binding>,
 ) -> Option<PrimitiveStorageEffect> {
     use PrimitiveStorageEffect as Effect;
 
@@ -1334,6 +1371,11 @@ fn primitive_storage_effect(
             Some(Effect::NoAdditionalHeap)
         }
         Primitive::MapAccess if typed_method(receiver, callee, &Ty::Map, "contains_key") => {
+            Some(Effect::NoAdditionalHeap)
+        }
+        // I1 bounds heap ownership only; iterator layout/stack remains a
+        // separate target-fact obligation.
+        Primitive::IteratorProtocol if borrowed_iterator_constructor(receiver, callee, result) => {
             Some(Effect::NoAdditionalHeap)
         }
         Primitive::Equality
@@ -1848,6 +1890,16 @@ mod tests {
                 &callee,
                 Some(&receiver),
                 Some(&wrong_result),
+            ),
+            None
+        );
+        let (_, receiver, result) = borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::IteratorProtocol,
+                "Array::unreviewed",
+                Some(&receiver),
+                Some(&result),
             ),
             None
         );
