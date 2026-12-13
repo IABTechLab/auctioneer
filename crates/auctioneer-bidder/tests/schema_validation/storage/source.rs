@@ -1296,8 +1296,10 @@ fn primitive_storage_effect(
             Some(Effect::ExistingCacheBundle)
         }
         Primitive::Readiness
-            if receiver.is_some_and(|binding| matches!(binding.ty, Ty::LazyRegex(_)))
-                && callee.ends_with("::as_ref") =>
+            if receiver.is_some_and(|binding| {
+                matches!(binding.ty, Ty::LazyRegex(_))
+                    && callee == format!("{:?}::as_ref", binding.ty)
+            }) =>
         {
             Some(Effect::NoAdditionalHeap)
         }
@@ -1545,36 +1547,242 @@ mod tests {
         result
     }
 
+    fn assert_typed_storage_effect(
+        helper: Primitive,
+        ty: Ty,
+        method: &str,
+        expected: super::PrimitiveStorageEffect,
+    ) {
+        let callee = format!("{ty:?}::{method}");
+        let receiver = Binding {
+            ty,
+            place: "source_receiver".to_owned(),
+            borrowed: true,
+            origin: Origin::Static("storage_effect_test".to_owned()),
+            declaration: None,
+        };
+        assert_eq!(
+            super::primitive_storage_effect(helper, &callee, Some(&receiver)),
+            Some(expected),
+            "{callee}"
+        );
+    }
+
+    fn assert_plain_storage_effect(
+        helper: Primitive,
+        callee: &str,
+        expected: super::PrimitiveStorageEffect,
+    ) {
+        assert_eq!(
+            super::primitive_storage_effect(helper, callee, None),
+            Some(expected),
+            "{callee}"
+        );
+    }
+
     #[test]
-    fn primitive_storage_requires_an_exact_reviewed_effect() {
-        assert_eq!(
-            super::primitive_storage_effect(
-                Primitive::Numeric,
+    fn primitive_storage_effects_match_reviewed_callee_and_receiver_types() {
+        use super::PrimitiveStorageEffect as Effect;
+
+        let numeric = [
+            (
                 "jsonschema::__private::types::is_integer_draft4",
-                None,
+                Effect::Draft4StringTemporary,
             ),
-            Some(super::PrimitiveStorageEffect::Draft4StringTemporary)
-        );
-        assert_eq!(
-            super::primitive_storage_effect(
-                Primitive::Numeric,
+            (
                 "jsonschema::__private::numeric::ge",
-                None,
+                Effect::NoAdditionalHeap,
             ),
-            Some(super::PrimitiveStorageEffect::NoAdditionalHeap)
+            (
+                "jsonschema::__private::numeric::gt",
+                Effect::NoAdditionalHeap,
+            ),
+            (
+                "jsonschema::__private::numeric::le",
+                Effect::NoAdditionalHeap,
+            ),
+            (
+                "jsonschema::__private::numeric::lt",
+                Effect::NoAdditionalHeap,
+            ),
+            (
+                "jsonschema::__private::numeric::eq",
+                Effect::NoAdditionalHeap,
+            ),
+        ];
+        assert_eq!(numeric.len(), 6);
+        for (callee, effect) in numeric {
+            assert_plain_storage_effect(Primitive::Numeric, callee, effect);
+        }
+
+        let state_map_constructors = [
+            "std::collections::HashMap::new",
+            "std::collections::HashMap::default",
+            "std::hash::RandomState::default",
+        ];
+        assert_eq!(state_map_constructors.len(), 3);
+        for callee in state_map_constructors {
+            assert_plain_storage_effect(
+                Primitive::StateMapConstruction,
+                callee,
+                Effect::ExistingCacheBundle,
+            );
+        }
+        assert_plain_storage_effect(
+            Primitive::UuidFormat,
+            "crate::schema::staging::formats::uuid",
+            Effect::NoAdditionalHeap,
         );
+        assert_plain_storage_effect(
+            Primitive::HostnameFormat,
+            "crate::schema::staging::formats::hostname",
+            Effect::HostnameCallbackCache,
+        );
+
+        let typed_effects = [
+            (
+                Primitive::CacheConstruction,
+                Ty::Regex,
+                "create_cache",
+                Effect::ExistingCacheBundle,
+            ),
+            (
+                Primitive::RegexSearch,
+                Ty::Input,
+                "earliest",
+                Effect::NoAdditionalHeap,
+            ),
+            (
+                Primitive::RegexSearch,
+                Ty::Regex,
+                "search_half_with",
+                Effect::ExistingCacheBundle,
+            ),
+            (
+                Primitive::Readiness,
+                Ty::LazyRegex("hostname".to_owned()),
+                "as_ref",
+                Effect::NoAdditionalHeap,
+            ),
+        ];
+        assert_eq!(typed_effects.len(), 4);
+        for (helper, ty, method, effect) in typed_effects {
+            assert_typed_storage_effect(helper, ty, method, effect);
+        }
+        assert_plain_storage_effect(
+            Primitive::RegexSearch,
+            "regex_automata::Input::new",
+            Effect::NoAdditionalHeap,
+        );
+
+        let value_access = [
+            (Ty::Value, "is_string"),
+            (Ty::Value, "is_number"),
+            (Ty::Value, "is_boolean"),
+            (Ty::Value, "is_null"),
+            (Ty::Value, "is_array"),
+            (Ty::Value, "is_object"),
+            (Ty::String, "is_empty"),
+            (Ty::String, "len"),
+            (Ty::Array, "is_empty"),
+            (Ty::Array, "len"),
+            (Ty::Map, "is_empty"),
+            (Ty::Map, "len"),
+            (Ty::Option(Box::new(Ty::Value)), "is_some"),
+            (Ty::Option(Box::new(Ty::Value)), "as_ref"),
+        ];
+        assert_eq!(value_access.len(), 14);
+        for (ty, method) in value_access {
+            assert_typed_storage_effect(
+                Primitive::ValueAccess,
+                ty,
+                method,
+                Effect::NoAdditionalHeap,
+            );
+        }
+        let specialized_accessors = [
+            (Primitive::StringAccess, Ty::String, "as_str"),
+            (Primitive::StringAccess, Ty::String, "starts_with"),
+            (Primitive::MapAccess, Ty::Map, "contains_key"),
+        ];
+        assert_eq!(specialized_accessors.len(), 3);
+        for (helper, ty, method) in specialized_accessors {
+            assert_typed_storage_effect(helper, ty, method, Effect::NoAdditionalHeap);
+        }
+
         assert_eq!(
             super::primitive_storage_effect(Primitive::Numeric, "fake::is_integer_draft4", None,),
             None
         );
         assert_eq!(
             super::primitive_storage_effect(
-                Primitive::Uniqueness,
-                "jsonschema::__private::unique_items::is_unique",
+                Primitive::StateMapConstruction,
+                "std::collections::HashMap::new",
                 None,
             ),
             None
         );
+        let wrong_receiver = Binding {
+            ty: Ty::Input,
+            place: "source_receiver".to_owned(),
+            borrowed: true,
+            origin: Origin::Static("storage_effect_test".to_owned()),
+            declaration: None,
+        };
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::CacheConstruction,
+                "Regex::create_cache",
+                Some(&wrong_receiver),
+            ),
+            None
+        );
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::Readiness,
+                "Option(Regex)::as_ref",
+                Some(&Binding {
+                    ty: Ty::Option(Box::new(Ty::Regex)),
+                    place: "source_receiver".to_owned(),
+                    borrowed: true,
+                    origin: Origin::Static("storage_effect_test".to_owned()),
+                    declaration: None,
+                }),
+            ),
+            None
+        );
+        let lazy_receiver = Binding {
+            ty: Ty::LazyRegex("hostname".to_owned()),
+            place: "source_receiver".to_owned(),
+            borrowed: true,
+            origin: Origin::Static("storage_effect_test".to_owned()),
+            declaration: None,
+        };
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::Readiness,
+                "unreviewed::as_ref",
+                Some(&lazy_receiver),
+            ),
+            None
+        );
+        let unclassified = [
+            (Primitive::Equality, "serde_json::Value::eq"),
+            (
+                Primitive::Uniqueness,
+                "jsonschema::__private::unique_items::is_unique",
+            ),
+            (Primitive::Cleanup, "std::mem::drop"),
+            (Primitive::IteratorProtocol, "std::slice::Iter::next"),
+        ];
+        assert_eq!(unclassified.len(), 4);
+        for (helper, callee) in unclassified {
+            assert_eq!(
+                super::primitive_storage_effect(helper, callee, None),
+                None,
+                "unreviewed effect must keep storage incomplete: {callee}"
+            );
+        }
     }
 
     fn expected_initializers(
