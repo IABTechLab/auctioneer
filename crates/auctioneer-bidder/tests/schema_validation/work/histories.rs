@@ -36,6 +36,8 @@ pub(in crate::schema_validation) struct DeclarationHistory {
     pub owner: String,
     pub marker: String,
     pub programs: Vec<ProgramPopulation>,
+    pub hostname_factory_callback_sites: Vec<operations::model::Site>,
+    pub hostname_validation_callback_sites: Vec<operations::model::Site>,
     pub hostname_callbacks_per_validation: u64,
     pub hostname_callbacks_upper: u64,
 }
@@ -217,6 +219,8 @@ fn bind_populations<'a>(
         owner: owner.to_owned(),
         marker: marker.to_owned(),
         programs,
+        hostname_factory_callback_sites: Vec::new(),
+        hostname_validation_callback_sites: Vec::new(),
         hostname_callbacks_per_validation: hostname.0,
         hostname_callbacks_upper: hostname.1,
     })
@@ -388,13 +392,21 @@ fn declaration_history(
     let hostname = bounds
         .hostname_populations(classified.recipe())
         .map_err(|_error| Refusal::HostnamePopulations)?;
+    let sites = bounds
+        .validation_boundary_profiles(classified.recipe())
+        .map_err(|_error| Refusal::BoundaryProfiles)?;
+    let factory_sites = bounds
+        .factory_boundary_profiles(classified.recipe())
+        .map_err(|_error| Refusal::BoundaryProfiles)?;
+    let hostname_factory_callback_sites = partition::hostname_profile_sites(&factory_sites);
+    let hostname_validation_callback_sites = partition::hostname_profile_sites(&sites);
     bounds
         .check_own_source_populations()
         .map_err(|_error| Refusal::OwnSourcePopulations)?;
     let populations = bounds
         .program_populations()
         .map_err(|_error| Refusal::ProgramPopulations)?;
-    let declaration = bind_populations(
+    let mut declaration = bind_populations(
         graph,
         body.owner,
         body.marker,
@@ -402,15 +414,13 @@ fn declaration_history(
         schedule.limits.serialized_bytes,
         hostname,
     )?;
+    declaration.hostname_factory_callback_sites = hostname_factory_callback_sites;
+    declaration.hostname_validation_callback_sites = hostname_validation_callback_sites;
     let profiles = DeclarationProfiles {
         owner: body.owner.to_owned(),
         marker: body.marker.to_owned(),
-        sites: bounds
-            .validation_boundary_profiles(classified.recipe())
-            .map_err(|_error| Refusal::BoundaryProfiles)?,
-        factory_sites: bounds
-            .factory_boundary_profiles(classified.recipe())
-            .map_err(|_error| Refusal::BoundaryProfiles)?,
+        sites,
+        factory_sites,
         bounds: Ok(bounds),
     };
     Ok((declaration, profiles))
@@ -722,6 +732,8 @@ mod tests {
                 Ok(DeclarationHistory {
                     owner: "fake_schema".into(),
                     marker: "StagedSchema7".into(),
+                    hostname_factory_callback_sites: Vec::new(),
+                    hostname_validation_callback_sites: Vec::new(),
                     programs: vec![
                         ProgramPopulation {
                             history: SearchHistory {
@@ -814,6 +826,8 @@ mod tests {
                     owner: "fake_schema".into(),
                     marker: "StagedSchema7".into(),
                     programs: Vec::new(),
+                    hostname_factory_callback_sites: Vec::new(),
+                    hostname_validation_callback_sites: Vec::new(),
                     hostname_callbacks_per_validation: per_validation,
                     hostname_callbacks_upper: total,
                 })

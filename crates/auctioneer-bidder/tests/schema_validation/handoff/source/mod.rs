@@ -1276,12 +1276,13 @@ mod tests {
             expected.len()
         );
         assert!(census.dispatch.contains_key("validate_native"));
-        assert_eq!(caller.len(), 32);
+        assert_eq!(caller.len(), 33);
         assert!(
             caller["Context(ExchangeRun)::run_auction"]
                 .iter()
                 .any(|call| call.callee == "entry")
         );
+        assert!(caller.contains_key("Context(ExchangeRun)::fold_prefanout_bookkeeping"));
     }
 
     fn assert_profiles(histories: &work::SourceHistories) {

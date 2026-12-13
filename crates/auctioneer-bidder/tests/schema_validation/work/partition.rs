@@ -344,13 +344,7 @@ impl CoupledSearchBounds {
         let per_validation = self
             .boundary_sites
             .iter()
-            .filter(|row| {
-                matches!(
-                    &row.role,
-                    BoundaryRole::Direct(Primitive::HostnameFormat, callee)
-                        if callee == "crate::schema::staging::formats::hostname"
-                )
-            })
+            .filter(|row| is_hostname_format_role(&row.role))
             .try_fold(0_u64, |total, row| {
                 total
                     .checked_add(row.population.per_validation_upper)
@@ -361,6 +355,24 @@ impl CoupledSearchBounds {
             .ok_or(CoupledRefusal::Overflow)?;
         Ok((per_validation, total))
     }
+}
+
+pub(in crate::schema_validation) fn hostname_profile_sites(
+    profiles: &[BoundaryProfile],
+) -> Vec<Site> {
+    profiles
+        .iter()
+        .filter(|row| is_hostname_format_role(&row.role))
+        .map(|row| row.site.clone())
+        .collect()
+}
+
+fn is_hostname_format_role(role: &BoundaryRole) -> bool {
+    matches!(
+        role,
+        BoundaryRole::Direct(Primitive::HostnameFormat, callee)
+            if callee == "crate::schema::staging::formats::hostname"
+    )
 }
 
 #[derive(Debug, Eq, PartialEq)]

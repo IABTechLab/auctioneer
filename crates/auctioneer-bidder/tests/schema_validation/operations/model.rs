@@ -47,7 +47,7 @@ pub(in crate::schema_validation) enum Origin {
     Projection { base: Box<Self>, member: String },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(in crate::schema_validation) struct Site {
     // A captured lexical anchor. Unresolved primitive source_calls reuse their
     // call-site anchor; they do not pretend their callee bodies were captured.

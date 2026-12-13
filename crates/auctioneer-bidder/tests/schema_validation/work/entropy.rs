@@ -265,6 +265,8 @@ mod tests {
                     cache_constructions_upper: *upper,
                 })
                 .collect(),
+            hostname_factory_callback_sites: Vec::new(),
+            hostname_validation_callback_sites: Vec::new(),
             hostname_callbacks_per_validation: hostname_per_validation,
             hostname_callbacks_upper: hostname_upper,
         }

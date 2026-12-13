@@ -148,6 +148,7 @@ struct StorageWorkOwnerJoin {
     programs: Vec<String>,
     generated_cache_constructions_upper: u64,
     hostname_callback_sites: u64,
+    hostname_validation_callback_sites: u64,
     hostname_callbacks_per_validation: u64,
     hostname_callbacks_upper: u64,
     callback_storage_bytes_once: usize,
@@ -172,6 +173,7 @@ struct StorageWorkDispatchAssociation {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageWorkCallbackStorage {
+    site: operations::model::Site,
     bytes: usize,
     release_scope: operations::HostnameCacheReleaseScope,
 }
@@ -1094,11 +1096,11 @@ struct DispatchReleaseProofInputs<'a> {
 }
 
 fn check_dispatch_release_coverage(
-    association: Result<(&str, &str, [usize; 2]), &stack::DispatchRefusal>,
+    association_result: Result<(&str, &str, [usize; 2]), &stack::DispatchRefusal>,
     release_roster: &[(String, String)],
     inputs: DispatchReleaseProofInputs<'_>,
 ) -> Result<(), Refusal> {
-    let association = project_dispatch_association(association)?;
+    let association = project_dispatch_association(association_result)?;
     require_dispatch_association(
         Ok(&association),
         inputs.owner,
@@ -1312,23 +1314,23 @@ fn storage_work_schedule_inputs(
                 .components
                 .as_ref()
                 .ok_or(Refusal::StorageLifecycle)?;
-            let roots = schedule.schedule.roots();
+            let owner_roots = schedule.schedule.roots();
             let dispatch = schedule
                 .dispatch
                 .as_ref()
                 .map(|dispatch| {
-                    let (owner, marker, roots) = dispatch.association();
+                    let (owner, marker, dispatch_roots) = dispatch.association();
                     StorageWorkDispatchAssociation {
                         owner: owner.to_owned(),
                         marker: marker.to_owned(),
-                        roots,
+                        roots: dispatch_roots,
                     }
                 })
                 .map_err(|_error| Refusal::StorageLifecycle);
             Ok(StorageWorkScheduleInput {
                 owner: schedule.owner.clone(),
                 marker: schedule.marker.clone(),
-                roots: [roots.0, roots.1],
+                roots: [owner_roots.0, owner_roots.1],
                 dispatch,
                 initializer_programs: components
                     .initializers
@@ -1345,6 +1347,7 @@ fn storage_work_schedule_inputs(
                     .hostname_callbacks
                     .iter()
                     .map(|callback| StorageWorkCallbackStorage {
+                        site: callback.site.clone(),
                         bytes: callback.bytes,
                         release_scope: callback.release_scope,
                     })
@@ -1394,11 +1397,27 @@ fn derive_storage_work_owner_join(
     let callback_site_count = schedule.hostname_callback_sites;
     let callback_sites =
         u64::try_from(callback_site_count).map_err(|_error| Refusal::StorageLifecycle)?;
+    let validation_callback_sites =
+        u64::try_from(declaration.hostname_validation_callback_sites.len())
+            .map_err(|_error| Refusal::StorageLifecycle)?;
     let callbacks_per_validation = declaration.hostname_callbacks_per_validation;
     let hostname_callbacks_upper = declaration.hostname_callbacks_upper;
+    let expected_callback_sites = declaration
+        .hostname_factory_callback_sites
+        .iter()
+        .chain(&declaration.hostname_validation_callback_sites)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let actual_callback_sites = schedule
+        .callback_storage
+        .iter()
+        .map(|callback| callback.site.clone())
+        .collect::<BTreeSet<_>>();
     if hostname_callbacks_upper < callbacks_per_validation
-        || callback_sites > callbacks_per_validation
-        || (callback_sites == 0) != (callbacks_per_validation == 0)
+        || declaration.hostname_validation_callback_sites.is_empty()
+            != (callbacks_per_validation == 0)
+        || actual_callback_sites.len() != schedule.callback_storage.len()
+        || expected_callback_sites != actual_callback_sites
         || callback_site_count != schedule.callback_storage.len()
         || schedule.cleanup_hostname_callbacks != callback_site_count
     {
@@ -1433,6 +1452,7 @@ fn derive_storage_work_owner_join(
         programs: storage_programs.into_iter().collect(),
         generated_cache_constructions_upper,
         hostname_callback_sites: callback_sites,
+        hostname_validation_callback_sites: validation_callback_sites,
         hostname_callbacks_per_validation: callbacks_per_validation,
         hostname_callbacks_upper,
         callback_storage_bytes_once,
@@ -3601,11 +3621,11 @@ mod tests {
         schedules: &[GeneratedStorageSchedule],
         declarations: &[work::DeclarationHistory],
     ) {
-        let schedules = storage_work_schedule_inputs(schedules).unwrap();
-        assert_storage_work_identity_refusals(&schedules, declarations);
-        assert_storage_work_dispatch_refusals(&schedules, declarations);
-        assert_storage_work_callback_work_refusals(&schedules, declarations);
-        assert_storage_work_callback_storage_refusals(&schedules, declarations);
+        let schedule_inputs = storage_work_schedule_inputs(schedules).unwrap();
+        assert_storage_work_identity_refusals(&schedule_inputs, declarations);
+        assert_storage_work_dispatch_refusals(&schedule_inputs, declarations);
+        assert_storage_work_callback_work_refusals(&schedule_inputs, declarations);
+        assert_storage_work_callback_storage_refusals(&schedule_inputs, declarations);
     }
 
     fn assert_storage_work_join(inspection: &ReportInspection) {
@@ -3687,6 +3707,10 @@ mod tests {
                 .unwrap()
             );
             assert_eq!(
+                row.hostname_validation_callback_sites,
+                u64::try_from(declaration.hostname_validation_callback_sites.len()).unwrap()
+            );
+            assert_eq!(
                 row.hostname_callbacks_per_validation,
                 declaration.hostname_callbacks_per_validation
             );
@@ -3709,37 +3733,55 @@ mod tests {
     ) {
         let expected = Err(Refusal::StorageLifecycle);
         let mut duplicate_schedule = schedules.to_vec();
-        let last = duplicate_schedule.len() - 1;
-        duplicate_schedule[last] = duplicate_schedule[0].clone();
+        let last = duplicate_schedule
+            .len()
+            .checked_sub(1)
+            .expect("source fixture includes an owner schedule");
+        duplicate_schedule[last] = duplicate_schedule
+            .first()
+            .cloned()
+            .expect("source fixture includes an owner schedule");
 
         let mut duplicate_declaration = declarations.to_vec();
         duplicate_declaration[1] = duplicate_declaration[0].clone();
         let mut mismatched_owner = declarations.to_vec();
         mismatched_owner[0].marker.push_str("_drift");
         let mut missing_program = declarations.to_vec();
-        let declaration = missing_program
+        let missing_program_declaration = missing_program
             .iter_mut()
             .find(|declaration| !declaration.programs.is_empty())
             .expect("source fixture includes a generated cache owner");
-        declaration.programs.pop();
+        missing_program_declaration.programs.pop();
         let mut duplicate_program = declarations.to_vec();
-        let declaration = duplicate_program
+        let duplicate_program_declaration = duplicate_program
             .iter_mut()
             .find(|declaration| declaration.programs.len() > 1)
             .expect("source fixture includes an owner with multiple programs");
-        declaration.programs[1].history.identity = declaration.programs[0].history.identity.clone();
+        duplicate_program_declaration.programs[1].history.identity = duplicate_program_declaration
+            .programs[0]
+            .history
+            .identity
+            .clone();
+        let schedule_prefix_len = schedules
+            .len()
+            .checked_sub(1)
+            .expect("source fixture includes an owner schedule");
+        let schedule_prefix = schedules
+            .get(..schedule_prefix_len)
+            .expect("schedule prefix is within the fixture");
+        let declaration_prefix_len = declarations
+            .len()
+            .checked_sub(1)
+            .expect("source fixture includes a work declaration");
+        let declaration_prefix = declarations
+            .get(..declaration_prefix_len)
+            .expect("declaration prefix is within the fixture");
 
         assert_eq!(
             [
-                storage_work_outcome(derive_storage_work_join(
-                    &schedules[..schedules.len() - 1],
-                    declarations,
-                )),
+                storage_work_outcome(derive_storage_work_join(schedule_prefix, declarations,)),
                 storage_work_outcome(derive_storage_work_join(&duplicate_schedule, declarations,)),
-                storage_work_outcome(derive_storage_work_join(
-                    schedules,
-                    &declarations[..declarations.len() - 1],
-                )),
+                storage_work_outcome(derive_storage_work_join(schedules, declaration_prefix,)),
                 storage_work_outcome(derive_storage_work_join(schedules, &duplicate_declaration,)),
                 storage_work_outcome(derive_storage_work_join(schedules, &mismatched_owner,)),
                 storage_work_outcome(derive_storage_work_join(schedules, &missing_program,)),
@@ -3769,7 +3811,14 @@ mod tests {
             .marker
             .push_str("_drift");
         let mut root_drift = schedules.to_vec();
-        root_drift[0].dispatch.as_mut().unwrap().roots[0] += 1;
+        let root = root_drift[0]
+            .dispatch
+            .as_mut()
+            .unwrap()
+            .roots
+            .first_mut()
+            .unwrap();
+        *root = root.checked_add(1).expect("root identity has headroom");
 
         assert_eq!(
             [
@@ -3786,47 +3835,67 @@ mod tests {
         declarations: &[work::DeclarationHistory],
     ) {
         let expected = Err(Refusal::StorageLifecycle);
+        let callback_declaration = declarations
+            .iter()
+            .find(|declaration| !declaration.hostname_validation_callback_sites.is_empty())
+            .expect("source fixture includes a validation hostname callback owner");
         let callback_owner = schedules
             .iter()
-            .find(|schedule| !schedule.callback_storage.is_empty())
-            .expect("source fixture includes a hostname callback owner");
+            .find(|schedule| {
+                schedule.owner == callback_declaration.owner
+                    && schedule.marker == callback_declaration.marker
+            })
+            .expect("validation callback owner has a storage schedule");
         let mut missing_callback_work = declarations.to_vec();
-        let declaration = missing_callback_work
+        let missing_work_declaration = missing_callback_work
             .iter_mut()
             .find(|declaration| {
                 declaration.owner == callback_owner.owner
                     && declaration.marker == callback_owner.marker
             })
             .expect("callback owner has a work declaration");
-        declaration.hostname_callbacks_per_validation = 0;
+        missing_work_declaration.hostname_callbacks_per_validation = 0;
 
         let mut undercounted_callback_construction = declarations.to_vec();
-        let declaration = undercounted_callback_construction
+        let undercounted_construction_declaration = undercounted_callback_construction
             .iter_mut()
             .find(|declaration| {
                 declaration.owner == callback_owner.owner
                     && declaration.marker == callback_owner.marker
             })
             .expect("callback owner has a work declaration");
-        declaration.hostname_callbacks_upper = declaration
-            .hostname_callbacks_per_validation
-            .checked_sub(1)
-            .expect("callback owner has positive per-validation work");
+        undercounted_construction_declaration.hostname_callbacks_upper =
+            undercounted_construction_declaration
+                .hostname_callbacks_per_validation
+                .checked_sub(1)
+                .expect("callback owner has positive per-validation work");
 
-        let callback_free_schedule = schedules
+        let callback_free_declaration = declarations
             .iter()
-            .find(|schedule| schedule.callback_storage.is_empty())
-            .expect("source fixture includes a callback-free owner");
+            .find(|declaration| declaration.hostname_validation_callback_sites.is_empty())
+            .expect("source fixture includes an owner without validation callbacks");
         let mut unmatched_callback_population = declarations.to_vec();
-        let declaration = unmatched_callback_population
+        let unmatched_population_declaration = unmatched_callback_population
             .iter_mut()
             .find(|declaration| {
-                declaration.owner == callback_free_schedule.owner
-                    && declaration.marker == callback_free_schedule.marker
+                declaration.owner == callback_free_declaration.owner
+                    && declaration.marker == callback_free_declaration.marker
             })
             .expect("callback-free owner has a work declaration");
-        declaration.hostname_callbacks_per_validation = 1;
-        declaration.hostname_callbacks_upper = 1;
+        unmatched_population_declaration.hostname_callbacks_per_validation = 1;
+        unmatched_population_declaration.hostname_callbacks_upper = 1;
+
+        let mut changed_validation_callback_site = declarations.to_vec();
+        let changed_site_declaration = changed_validation_callback_site
+            .iter_mut()
+            .find(|declaration| !declaration.hostname_validation_callback_sites.is_empty())
+            .expect("source fixture includes a validation hostname callback owner");
+        changed_site_declaration
+            .hostname_validation_callback_sites
+            .first_mut()
+            .expect("validation callback owner has a source site")
+            .lexical
+            .push(0);
 
         assert_eq!(
             [
@@ -3839,8 +3908,12 @@ mod tests {
                     schedules,
                     &unmatched_callback_population,
                 )),
+                storage_work_outcome(derive_storage_work_join(
+                    schedules,
+                    &changed_validation_callback_site,
+                )),
             ],
-            [expected; 3]
+            [expected; 4]
         );
     }
 
@@ -4411,17 +4484,21 @@ mod tests {
         ] {
             let mut lifecycle = row.lifecycle.clone();
             let map = &mut lifecycle.option_map_transfer;
-            match mutation {
-                "borrowed-output" => map.output.borrowed = true,
-                "foreign-output-origin" => {
-                    map.output.origin = super::Origin::Static("fake_foreign_output".to_owned());
-                }
-                "wrong-output-site" => match &mut map.output.origin {
+            if mutation == "borrowed-output" {
+                map.output.borrowed = true;
+            } else if mutation == "foreign-output-origin" {
+                map.output.origin = super::Origin::Static("fake_foreign_output".to_owned());
+            } else if mutation == "wrong-output-site" {
+                match &mut map.output.origin {
                     super::Origin::Temporary(site) => site.lexical.push(0),
-                    _ => panic!("the output starts as a temporary"),
-                },
-                "declared-output" => map.output.declaration = Some(map.site.clone()),
-                _ => unreachable!(),
+                    super::Origin::Static(_) | super::Origin::Projection { .. } => {
+                        panic!("the output starts as a temporary");
+                    }
+                }
+            } else if mutation == "declared-output" {
+                map.output.declaration = Some(map.site.clone());
+            } else {
+                panic!("unknown Option::map transfer mutation: {mutation}");
             }
             assert_eq!(
                 super::check_option_map_transfer(row.schedule.wrapper(), &lifecycle),

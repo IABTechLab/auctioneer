@@ -1945,7 +1945,9 @@ mod tests {
                 }
                 "wrong-output-site" => match &mut op.value.origin {
                     Origin::Temporary(site) => site.lexical.push(0),
-                    _ => panic!("map output starts as its own temporary"),
+                    Origin::Static(_) | Origin::Projection { .. } => {
+                        panic!("map output starts as its own temporary");
+                    }
                 },
                 "declared-output" => op.value.declaration = Some(op.site.clone()),
                 "different-callee" => *callee = "Option::and_then".to_owned(),

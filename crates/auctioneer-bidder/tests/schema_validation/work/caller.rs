@@ -3797,16 +3797,16 @@ pub(super) mod tests {
         }
 
         impl VisitMut for RebindMapKey {
-            fn visit_expr_method_call_mut(&mut self, node: &mut syn::ExprMethodCall) {
-                if node.method == "entry"
-                    && node.receiver.to_token_stream().to_string() == "per_bidder_imps"
+            fn visit_expr_method_call_mut(&mut self, i: &mut syn::ExprMethodCall) {
+                if i.method == "entry"
+                    && i.receiver.to_token_stream().to_string() == "per_bidder_imps"
                 {
-                    assert_eq!(node.args.len(), 1);
-                    assert_eq!(node.args[0].to_token_stream().to_string(), "bidder_name");
-                    node.args[0] = syn::parse_quote!(base.clone());
-                    self.changed += 1;
+                    assert_eq!(i.args.len(), 1);
+                    assert_eq!(i.args[0].to_token_stream().to_string(), "bidder_name");
+                    i.args[0] = syn::parse_quote!(base.clone());
+                    self.changed = self.changed.checked_add(1).expect("mutation count fits");
                 }
-                visit_mut::visit_expr_method_call_mut(self, node);
+                visit_mut::visit_expr_method_call_mut(self, i);
             }
         }
 
@@ -3823,9 +3823,9 @@ pub(super) mod tests {
         }
 
         impl VisitMut for RebindMaterializedIdentity {
-            fn visit_expr_struct_mut(&mut self, node: &mut syn::ExprStruct) {
-                if node.path.to_token_stream().to_string() == "PerBidderRequest" {
-                    let mut fields = node.fields.iter_mut().filter(|field| {
+            fn visit_expr_struct_mut(&mut self, i: &mut syn::ExprStruct) {
+                if i.path.to_token_stream().to_string() == "PerBidderRequest" {
+                    let mut fields = i.fields.iter_mut().filter(|field| {
                         matches!(&field.member, syn::Member::Named(name) if name == "bidder")
                     });
                     let Some(field) = fields.next() else {
@@ -3837,9 +3837,9 @@ pub(super) mod tests {
                         quote!(bidder_name.clone()).to_string()
                     );
                     field.expr = syn::parse_quote!(base.clone());
-                    self.changed += 1;
+                    self.changed = self.changed.checked_add(1).expect("mutation count fits");
                 }
-                visit_mut::visit_expr_struct_mut(self, node);
+                visit_mut::visit_expr_struct_mut(self, i);
             }
         }
 
@@ -3856,14 +3856,13 @@ pub(super) mod tests {
         }
 
         impl VisitMut for RemoveSchemaErrorPush {
-            fn visit_expr_method_call_mut(&mut self, node: &mut syn::ExprMethodCall) {
-                if node.method == "push" && node.receiver.to_token_stream().to_string() == "errors"
-                {
-                    assert_eq!(node.args.len(), 1);
-                    *node = syn::parse_quote!(errors.clear());
-                    self.changed += 1;
+            fn visit_expr_method_call_mut(&mut self, i: &mut syn::ExprMethodCall) {
+                if i.method == "push" && i.receiver.to_token_stream().to_string() == "errors" {
+                    assert_eq!(i.args.len(), 1);
+                    *i = syn::parse_quote!(errors.clear());
+                    self.changed = self.changed.checked_add(1).expect("mutation count fits");
                 }
-                visit_mut::visit_expr_method_call_mut(self, node);
+                visit_mut::visit_expr_method_call_mut(self, i);
             }
         }
 
@@ -3931,16 +3930,16 @@ pub(super) mod tests {
         }
 
         impl VisitMut for ChangeRequestedMap {
-            fn visit_local_mut(&mut self, node: &mut syn::Local) {
-                if matches!(&node.pat, syn::Pat::Ident(pattern) if pattern.ident == "per_bidder_imps")
+            fn visit_local_mut(&mut self, i: &mut syn::Local) {
+                if matches!(&i.pat, syn::Pat::Ident(pattern) if pattern.ident == "per_bidder_imps")
                 {
-                    let Some(initializer) = node.init.as_mut() else {
+                    let Some(initializer) = i.init.as_mut() else {
                         panic!("requested-impression map initializer");
                     };
-                    initializer.expr = Box::new(syn::parse_quote!(HashMap::new()));
-                    self.changed += 1;
+                    *initializer.expr = syn::parse_quote!(HashMap::new());
+                    self.changed = self.changed.checked_add(1).expect("mutation count fits");
                 }
-                visit_mut::visit_local_mut(self, node);
+                visit_mut::visit_local_mut(self, i);
             }
         }
 
@@ -4036,9 +4035,20 @@ pub(super) mod tests {
             .collect()
     }
 
+    type RequestedKeyControl = (&'static str, Owner, &'static str, syn::Block);
+
     fn requested_key_controls(
         original: &super::ParsedSources,
-    ) -> [(&'static str, Owner, &'static str, syn::Block); 14] {
+    ) -> impl Iterator<Item = RequestedKeyControl> {
+        requested_key_identity_controls(original)
+            .into_iter()
+            .chain(requested_key_group_controls(original))
+            .chain(requested_key_closure_controls(original))
+    }
+
+    fn requested_key_identity_controls(
+        original: &super::ParsedSources,
+    ) -> [RequestedKeyControl; 4] {
         let run_owner = Owner::Context(SourceRole::ExchangeRun);
         let split_owner = Owner::Context(SourceRole::ExchangeSplit);
         let run = original.file(run_owner).unwrap();
@@ -4078,15 +4088,19 @@ pub(super) mod tests {
                 "run_auction",
                 allocated_error_map_control(run),
             ),
+        ]
+    }
+
+    fn requested_key_group_controls(original: &super::ParsedSources) -> [RequestedKeyControl; 4] {
+        let run_owner = Owner::Context(SourceRole::ExchangeRun);
+        let split_owner = Owner::Context(SourceRole::ExchangeSplit);
+        let schema_owner = Owner::Context(SourceRole::ExchangeSchema);
+        [
             (
                 "schema errors keyed by base",
-                Owner::Context(SourceRole::ExchangeSchema),
+                schema_owner,
                 "admit",
-                admission_base_key_control(
-                    original
-                        .file(Owner::Context(SourceRole::ExchangeSchema))
-                        .unwrap(),
-                ),
+                admission_base_key_control(original.file(schema_owner).unwrap()),
             ),
             (
                 "grouped scope keyed by base",
@@ -4106,6 +4120,14 @@ pub(super) mod tests {
                 "materialize_per_bidder",
                 materialized_base_key_control(original.file(split_owner).unwrap()),
             ),
+        ]
+    }
+
+    fn requested_key_closure_controls(original: &super::ParsedSources) -> [RequestedKeyControl; 6] {
+        let run_owner = Owner::Context(SourceRole::ExchangeRun);
+        let schema_owner = Owner::Context(SourceRole::ExchangeSchema);
+        let run = original.file(run_owner).unwrap();
+        [
             (
                 "schema vector populated before admission",
                 run_owner,
@@ -4116,21 +4138,13 @@ pub(super) mod tests {
                 "schema validation omits its error append",
                 Owner::Context(SourceRole::ExchangeSchema),
                 "retain_valid",
-                retain_without_schema_error_control(
-                    original
-                        .file(Owner::Context(SourceRole::ExchangeSchema))
-                        .unwrap(),
-                ),
+                retain_without_schema_error_control(original.file(schema_owner).unwrap()),
             ),
             (
                 "schema error mapping changes",
                 Owner::Context(SourceRole::ExchangeSchema),
                 "error",
-                changed_schema_error_mapping_control(
-                    original
-                        .file(Owner::Context(SourceRole::ExchangeSchema))
-                        .unwrap(),
-                ),
+                changed_schema_error_mapping_control(original.file(schema_owner).unwrap()),
             ),
             (
                 "duplicated requested scope",
