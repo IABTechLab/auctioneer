@@ -1283,6 +1283,12 @@ fn exchange_rules() -> Vec<Rule> {
             },
         ),
         free_rule(
+            context_anchor(ExchangeSchema, "error"),
+            syn::parse_quote! {
+                fn error(reason: NativeSchemaError) -> ErrorEntry {}
+            },
+        ),
+        free_rule(
             context_anchor(ExchangeRun, "fold_prefanout_bookkeeping"),
             syn::parse_quote! {
                 fn fold_prefanout_bookkeeping(
@@ -2171,6 +2177,14 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
     statement(
         body(matched, admit)?,
         admit,
+        3,
+        &syn::parse_quote! {
+            let errors = out.bidder_pre_errors.entry(pbr.bidder.clone()).or_default();
+        },
+    )?;
+    statement(
+        body(matched, admit)?,
+        admit,
         4,
         &syn::parse_quote! {
             if ctx.schema_scratch_bytes < NATIVE_SCHEMA_SCRATCH_BYTES || ctx.projection_reservation.is_none() {
@@ -2218,6 +2232,43 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
             source: admit,
         },
     ])
+}
+
+fn schema_error_reporting_gates(matched: &[Matched]) -> Result<(), Refusal> {
+    use super::SourceRole::ExchangeSchema;
+    exact_body(
+        matched,
+        context_anchor(ExchangeSchema, "retain_valid"),
+        &syn::parse_quote! {{
+            request.imp.retain(|imp| {
+                let result = imp.ext.as_ref()
+                    .and_then(|ext| ext.bidder.as_ref())
+                    .ok_or(NativeSchemaError::InvalidParameters)
+                    .and_then(&mut validate);
+                match result {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        errors.push(error(reason));
+                        false
+                    }
+                }
+            });
+        }},
+    )?;
+    exact_body(
+        matched,
+        context_anchor(ExchangeSchema, "error"),
+        &syn::parse_quote! {{
+            let (code, message) = match reason {
+                NativeSchemaError::InvalidParameters => (2, "invalid bidder parameters"),
+                NativeSchemaError::Unavailable => (5, "bidder schema unavailable"),
+                NativeSchemaError::Resource => (5, "bidder schema resource allowance exhausted"),
+                NativeSchemaError::Deadline => (5, "bidder schema deadline expired"),
+            };
+            ErrorEntry { code, message: message.into() }
+        }},
+    )?;
+    Ok(())
 }
 
 #[rustfmt::skip]
@@ -2363,6 +2414,44 @@ fn split_gates(matched: &[Matched]) -> Result<(), Refusal> {
         let mut bidders_on_imp: BTreeSet<&str> = BTreeSet::new();
     };
     same(grouping.owner, names, &expected_membership)?;
+    let bidder_loop = only(
+        grouping_body.stmts.iter().filter_map(|statement| {
+            if let syn::Stmt::Expr(syn::Expr::ForLoop(loop_), None) = statement
+                && tokens(&loop_.expr) == quote!(bidders_on_imp)
+            {
+                Some(loop_)
+            } else {
+                None
+            }
+        }),
+        grouping.owner,
+    )?;
+    let requested_key_insert: syn::Stmt = syn::parse_quote! {
+        per_bidder_imps
+            .entry(bidder_name)
+            .or_insert_with(|| Vec::with_capacity(1))
+            .push(imp_idx);
+    };
+    same(
+        grouping.owner,
+        bidder_loop
+            .body
+            .stmts
+            .last()
+            .ok_or_else(|| shape(grouping.owner))?,
+        &requested_key_insert,
+    )?;
+    let grouping_by_bidder = context_anchor(ExchangeSplit, "group_by_bidder");
+    let (_, requested_map) = local(
+        body(matched, grouping_by_bidder)?,
+        grouping_by_bidder,
+        "per_bidder_imps",
+    )?;
+    same(
+        grouping_by_bidder.owner,
+        requested_map,
+        &syn::parse_quote!(let mut per_bidder_imps = BTreeMap::new();),
+    )?;
     let materialization = context_anchor(ExchangeSplit, "materialize_per_bidder");
     let materialization_body = body(matched, materialization)?;
     let (_, output) = local(materialization_body, materialization, "out")?;
@@ -2560,6 +2649,7 @@ fn derive_matched_caller(
         &scope_gate(),
     )?;
     let scope_guards = schema_scope_gates(matched)?;
+    schema_error_reporting_gates(matched)?;
     let (original_impressions_upper, effective_bidder_cap, scoped_nodes_upper) =
         expressions(parsed, matched)?;
     Ok(CallerContract {
@@ -2610,7 +2700,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
     use sha2::{Digest as _, Sha256};
     use std::str::from_utf8;
-    use syn::visit_mut::VisitMut as _;
+    use syn::visit_mut::{self, VisitMut};
 
     // Owned mutation DATA only; the actual join borrows source-window bytes.
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2970,6 +3060,7 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeRun, "run_make_requests"),
             existing(SourceRole::ExchangeSchema, "admit"),
             existing(SourceRole::ExchangeSchema, "retain_valid"),
+            existing(SourceRole::ExchangeSchema, "error"),
             existing(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping"),
             existing(SourceRole::ExchangeSplit, "GroupedBidders::bidder_imps"),
             existing(SourceRole::ExchangeRun, "apply_sampling"),
@@ -3757,6 +3848,81 @@ pub(super) mod tests {
         block
     }
 
+    fn retain_without_schema_error_control(file: &syn::File) -> syn::Block {
+        struct RemoveSchemaErrorPush {
+            changed: usize,
+        }
+
+        impl VisitMut for RemoveSchemaErrorPush {
+            fn visit_expr_method_call_mut(&mut self, node: &mut syn::ExprMethodCall) {
+                if node.method == "push" && node.receiver.to_token_stream().to_string() == "errors"
+                {
+                    assert_eq!(node.args.len(), 1);
+                    *node = syn::parse_quote!(errors.clear());
+                    self.changed += 1;
+                }
+                visit_mut::visit_expr_method_call_mut(self, node);
+            }
+        }
+
+        let mut block = function(file, "retain_valid");
+        let mut visitor = RemoveSchemaErrorPush { changed: 0 };
+        visitor.visit_block_mut(&mut block);
+        assert_eq!(visitor.changed, 1, "one schema-error vector append");
+        block
+    }
+
+    fn changed_schema_error_mapping_control(file: &syn::File) -> syn::Block {
+        let mut block = function(file, "error");
+        let syn::Stmt::Local(binding) = &mut block.stmts[0] else {
+            panic!("schema-error mapping local");
+        };
+        let Some(initializer) = binding.init.as_mut() else {
+            panic!("schema-error mapping initializer");
+        };
+        let syn::Expr::Match(mapping) = initializer.expr.as_mut() else {
+            panic!("schema-error mapping match");
+        };
+        let Some(arm) = mapping.arms.first_mut() else {
+            panic!("invalid-parameters mapping arm");
+        };
+        let syn::Expr::Tuple(fields) = arm.body.as_mut() else {
+            panic!("invalid-parameters mapping tuple");
+        };
+        let Some(syn::Expr::Lit(message)) = fields.elems.get_mut(1) else {
+            panic!("invalid-parameters message literal");
+        };
+        message.lit = syn::parse_quote!("fake schema error message");
+        block
+    }
+
+    fn pre_schema_error_write_control(file: &syn::File) -> syn::Block {
+        let mut block = function(file, "run_make_requests");
+        let schema_admission = syn::parse_quote! {
+            if !schema::admit(ctx, pbr, tmax, out) { return; }
+        };
+        let matches = block
+            .stmts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, statement)| {
+                (tokens(statement) == tokens(&schema_admission)).then_some(index)
+            })
+            .collect::<Vec<_>>();
+        let [index] = matches.as_slice() else {
+            panic!("one schema admission call in request construction");
+        };
+        block.stmts.insert(
+            *index,
+            syn::parse_quote! {
+                out.bidder_pre_errors.entry(pbr.bidder.clone()).or_default().push(
+                    ErrorEntry { code: 5, message: "fake earlier error".into() }
+                );
+            },
+        );
+        block
+    }
+
     fn duplicated_scope_control(file: &syn::File) -> syn::Block {
         let mut block = function(file, "run_auction");
         let loops = block
@@ -3841,7 +4007,7 @@ pub(super) mod tests {
 
     fn requested_key_controls(
         original: &super::ParsedSources,
-    ) -> [(&'static str, Owner, &'static str, syn::Block); 10] {
+    ) -> [(&'static str, Owner, &'static str, syn::Block); 13] {
         let run_owner = Owner::Context(SourceRole::ExchangeRun);
         let split_owner = Owner::Context(SourceRole::ExchangeSplit);
         let run = original.file(run_owner).unwrap();
@@ -3902,6 +4068,32 @@ pub(super) mod tests {
                 split_owner,
                 "materialize_per_bidder",
                 materialized_base_key_control(original.file(split_owner).unwrap()),
+            ),
+            (
+                "schema vector populated before admission",
+                run_owner,
+                "run_make_requests",
+                pre_schema_error_write_control(run),
+            ),
+            (
+                "schema validation omits its error append",
+                Owner::Context(SourceRole::ExchangeSchema),
+                "retain_valid",
+                retain_without_schema_error_control(
+                    original
+                        .file(Owner::Context(SourceRole::ExchangeSchema))
+                        .unwrap(),
+                ),
+            ),
+            (
+                "schema error mapping changes",
+                Owner::Context(SourceRole::ExchangeSchema),
+                "error",
+                changed_schema_error_mapping_control(
+                    original
+                        .file(Owner::Context(SourceRole::ExchangeSchema))
+                        .unwrap(),
+                ),
             ),
             (
                 "duplicated requested scope",
@@ -4030,6 +4222,18 @@ pub(super) mod tests {
                 (
                     "materialized alias replaced by base",
                     refused(SourceRole::ExchangeSplit)
+                ),
+                (
+                    "schema vector populated before admission",
+                    refused(SourceRole::ExchangeRun)
+                ),
+                (
+                    "schema validation omits its error append",
+                    refused(SourceRole::ExchangeSchema)
+                ),
+                (
+                    "schema error mapping changes",
+                    refused(SourceRole::ExchangeSchema)
                 ),
                 (
                     "duplicated requested scope",

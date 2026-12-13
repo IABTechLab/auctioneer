@@ -3371,7 +3371,7 @@ mod tests {
     }
 
     fn assert_reporting_call_inventory(caller: &CallerInspection) {
-        assert_eq!(caller.functions.len(), 32);
+        assert_eq!(caller.functions.len(), 33);
         assert!(
             caller
                 .functions
