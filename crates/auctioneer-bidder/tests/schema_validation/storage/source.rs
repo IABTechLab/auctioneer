@@ -1244,6 +1244,7 @@ fn primitive_storage_effect(
     helper: Primitive,
     callee: &str,
     receiver: Option<&Binding>,
+    _result: Option<&Binding>,
 ) -> Option<PrimitiveStorageEffect> {
     use PrimitiveStorageEffect as Effect;
 
@@ -1371,7 +1372,12 @@ fn primitive_storage_sites(
                     site: op.site.clone(),
                     helper: *lemma,
                     callee: callee.clone(),
-                    effect: primitive_storage_effect(*lemma, callee, receiver.as_ref()),
+                    effect: primitive_storage_effect(
+                        *lemma,
+                        callee,
+                        receiver.as_ref(),
+                        Some(&op.value),
+                    ),
                 });
             }
             Ok(())
@@ -1562,7 +1568,7 @@ mod tests {
             declaration: None,
         };
         assert_eq!(
-            super::primitive_storage_effect(helper, &callee, Some(&receiver)),
+            super::primitive_storage_effect(helper, &callee, Some(&receiver), None),
             Some(expected),
             "{callee}"
         );
@@ -1574,10 +1580,35 @@ mod tests {
         expected: super::PrimitiveStorageEffect,
     ) {
         assert_eq!(
-            super::primitive_storage_effect(helper, callee, None),
+            super::primitive_storage_effect(helper, callee, None, None),
             Some(expected),
             "{callee}"
         );
+    }
+
+    fn borrowed_iterator_bindings(
+        receiver_ty: Ty,
+        method: &str,
+        item_ty: Ty,
+    ) -> (String, Binding, Binding) {
+        let place = "source_iterator".to_owned();
+        let origin = Origin::Static("storage_effect_test".to_owned());
+        let callee = format!("{receiver_ty:?}::{method}");
+        let receiver = Binding {
+            ty: receiver_ty,
+            place: place.clone(),
+            borrowed: true,
+            origin: origin.clone(),
+            declaration: None,
+        };
+        let result = Binding {
+            ty: Ty::Iterator(Box::new(item_ty)),
+            place,
+            borrowed: true,
+            origin,
+            declaration: None,
+        };
+        (callee, receiver, result)
     }
 
     #[test]
@@ -1674,6 +1705,33 @@ mod tests {
             "regex_automata::Input::new",
             Effect::NoAdditionalHeap,
         );
+    }
+
+    #[test]
+    fn iterator_and_accessor_storage_effects_match_exact_types() {
+        use super::PrimitiveStorageEffect as Effect;
+
+        let iterator_constructors = [
+            (Ty::Array, "iter", Ty::Value),
+            (Ty::Map, "iter", Ty::Tuple(vec![Ty::String, Ty::Value])),
+            (Ty::Map, "values", Ty::Value),
+            (Ty::Map, "keys", Ty::String),
+        ];
+        assert_eq!(iterator_constructors.len(), 4);
+        for (receiver_ty, method, item_ty) in iterator_constructors {
+            let (callee, receiver, result) =
+                borrowed_iterator_bindings(receiver_ty, method, item_ty);
+            assert_eq!(
+                super::primitive_storage_effect(
+                    Primitive::IteratorProtocol,
+                    &callee,
+                    Some(&receiver),
+                    Some(&result),
+                ),
+                Some(Effect::NoAdditionalHeap),
+                "{callee}"
+            );
+        }
 
         let value_access = [
             (Ty::Value, "is_string"),
@@ -1709,15 +1767,24 @@ mod tests {
         for (helper, ty, method) in specialized_accessors {
             assert_typed_storage_effect(helper, ty, method, Effect::NoAdditionalHeap);
         }
+    }
 
+    #[test]
+    fn primitive_storage_effects_refuse_unmatched_callee_and_receiver_types() {
         assert_eq!(
-            super::primitive_storage_effect(Primitive::Numeric, "fake::is_integer_draft4", None,),
+            super::primitive_storage_effect(
+                Primitive::Numeric,
+                "fake::is_integer_draft4",
+                None,
+                None,
+            ),
             None
         );
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::StateMapConstruction,
                 "std::collections::HashMap::new",
+                None,
                 None,
             ),
             None
@@ -1734,6 +1801,7 @@ mod tests {
                 Primitive::CacheConstruction,
                 "Regex::create_cache",
                 Some(&wrong_receiver),
+                None,
             ),
             None
         );
@@ -1748,6 +1816,7 @@ mod tests {
                     origin: Origin::Static("storage_effect_test".to_owned()),
                     declaration: None,
                 }),
+                None,
             ),
             None
         );
@@ -1763,9 +1832,87 @@ mod tests {
                 Primitive::Readiness,
                 "unreviewed::as_ref",
                 Some(&lazy_receiver),
+                None,
             ),
             None
         );
+    }
+
+    #[test]
+    fn iterator_storage_effects_refuse_mismatched_ownership() {
+        let (callee, receiver, wrong_result) =
+            borrowed_iterator_bindings(Ty::Map, "iter", Ty::Value);
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::IteratorProtocol,
+                &callee,
+                Some(&receiver),
+                Some(&wrong_result),
+            ),
+            None
+        );
+        let (callee, mut owned_receiver, result) =
+            borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        owned_receiver.borrowed = false;
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::IteratorProtocol,
+                &callee,
+                Some(&owned_receiver),
+                Some(&result),
+            ),
+            None
+        );
+        let (callee, receiver, _) = borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::IteratorProtocol,
+                &callee,
+                Some(&receiver),
+                None,
+            ),
+            None
+        );
+        let (callee, receiver, mut unborrowed_result) =
+            borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        unborrowed_result.borrowed = false;
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::IteratorProtocol,
+                &callee,
+                Some(&receiver),
+                Some(&unborrowed_result),
+            ),
+            None
+        );
+        let (callee, receiver, mut moved_result) =
+            borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        moved_result.place = "other_place".to_owned();
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::IteratorProtocol,
+                &callee,
+                Some(&receiver),
+                Some(&moved_result),
+            ),
+            None
+        );
+        let (callee, receiver, mut detached_result) =
+            borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        detached_result.origin = Origin::Static("other_origin".to_owned());
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::IteratorProtocol,
+                &callee,
+                Some(&receiver),
+                Some(&detached_result),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn unreviewed_primitive_storage_effects_refuse() {
         let unclassified = [
             (Primitive::Equality, "serde_json::Value::eq"),
             (
@@ -1773,12 +1920,11 @@ mod tests {
                 "jsonschema::__private::unique_items::is_unique",
             ),
             (Primitive::Cleanup, "std::mem::drop"),
-            (Primitive::IteratorProtocol, "std::slice::Iter::next"),
         ];
-        assert_eq!(unclassified.len(), 4);
+        assert_eq!(unclassified.len(), 3);
         for (helper, callee) in unclassified {
             assert_eq!(
-                super::primitive_storage_effect(helper, callee, None),
+                super::primitive_storage_effect(helper, callee, None, None),
                 None,
                 "unreviewed effect must keep storage incomplete: {callee}"
             );

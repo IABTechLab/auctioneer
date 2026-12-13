@@ -4355,7 +4355,25 @@ mod tests {
         );
     }
 
+    fn assert_actual_iterator_storage_effects(inspection: &ReportInspection) {
+        let mut iterator_sites = 0;
+        for schedule in &inspection.derivations.generated_storage {
+            for (_, helper, callee, effect) in schedule.schedule.primitive_storage() {
+                if helper == operations::Primitive::IteratorProtocol {
+                    iterator_sites += 1;
+                    assert_eq!(
+                        effect,
+                        Some(storage::PrimitiveStorageEffect::NoAdditionalHeap),
+                        "I1 storage applies only to exact borrowed iterator constructors: {callee}"
+                    );
+                }
+            }
+        }
+        assert!(iterator_sites > 0, "actual source must exercise I1 storage");
+    }
+
     fn assert_storage_proof_prerequisites_refuse_independently(inspection: &ReportInspection) {
+        assert_actual_iterator_storage_effects(inspection);
         let mut expected_draft4_owners = inspection
             .derivations
             .generated_storage
