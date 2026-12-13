@@ -141,6 +141,15 @@ reader/caller of the old SDK identity. Known owners include:
 
 - Core's `codec_pins` lockfile/source controls.
 - Axum's active resource profile identity.
+- CLI resource identity at `crates/auctioneer-cli/src/bidders/resources/mod.rs`
+  (`source_identity_with_build`) and historical baseline validation at
+  `crates/auctioneer-cli/src/bidders/resources/review.rs`
+  (`check_baseline_identity`).
+- The manifest-`rev` test readers in that `review.rs` identity test,
+  `crates/auctioneer-cli/src/bidders/resources/records/mod.rs`
+  (`fixture_identity`), and
+  `crates/auctioneer-adapter-axum/tests/resource_profile.rs` (the two SDK
+  declarations checked against `edgezero_pin`).
 - CLI provider identity validation, current fixtures and SDK archive verification.
 - CI's `locate-pinned-sdk.sh` and the fresh-checkout/provider preparation guides.
 - The current resource proof ownership index and current source-linked claims
@@ -151,6 +160,41 @@ inventory; the list above is not permission to miss another active owner.
 Use the existing controls rather than adding a second pin registry or testing
 workflow YAML through Rust source snapshots. Extend an owning source-identity
 control only where a concrete failing branch is not already covered.
+
+Resource records continue to carry a resolved, lowercase 40-hex commit in
+`sdk_revision`; the tag string is never a substitute. Add one private parsing
+helper in the existing CLI resource module, reused by its current and baseline
+readers. It accepts a manifest and its matching lockfile as data, returns the
+resolved revision, and uses the existing `Error::ResourceInput` on refusal:
+
+1. Read the declared `edgezero-core` Git URL and exactly one selector. Current
+   input must select the release URL/tag in section 2. Historical input may
+   instead declare its original full 40-hex `rev`, including the historical
+   official `.git` URL spelling. Do not accept ambiguous `rev`/`tag`/`branch`
+   combinations, missing selectors, unrelated repositories or malformed values.
+2. Require a nonempty locked SDK population containing `edgezero-core`, selected
+   by SDK package name or source provenance. Reject duplicate names, missing
+   sources and mixed sources. Each source must match the manifest's repository
+   and selector exactly and end with a lowercase 40-hex resolved commit. A
+   historical full `rev` must equal that suffix; the release tag must resolve to
+   the frozen commit in section 2. Do not resolve a tag over the network here.
+3. For current identity, parse the compiled manifest and lock together, retain
+   the live/build snapshot equality check, and verify the compiled lock digest
+   agrees with the captured lock digest. For baseline identity, load **both**
+   blobs with `git.blob(base, ...)` at the exact baseline commit and retain its
+   lock digest and compiler checks. Never combine a historical manifest with
+   the live lockfile or force old baselines to use the current SDK revision.
+
+The Axum test independently parses its lockfile and checks the core/adapter
+sources and revision against the separately authored active profile expectation;
+it does not import the CLI helper. Update the two CLI test readers and their
+fixtures without making a helper its own expected-value oracle. Cover a valid
+tag pair, a valid legacy `rev` pair, absent/malformed/ambiguous selectors,
+absent/core-missing/duplicate/mixed SDK packages, a different repository,
+selector or hash, and a non-40-hex suffix. Assert a valid before-state and vary
+each input independently. Baseline controls must prove that later working-tree
+manifest/lock edits cannot repair a frozen mismatch. Keep the current resource
+record schema and all historical evidence bytes unchanged.
 
 Preserve historical captures, frozen profiles and dated execution records byte
 for byte. Their old pins are data. Create a new dated upgrade evidence record
@@ -260,7 +304,9 @@ acceptance criteria and native dependency relationships.
   hides parallel SDK identities.
 - **A3 — Coherent consumers:** all active identity controls, fixtures, CI SDK
   discovery and current documentation agree with the new source. Historical
-  records and frozen captures retain their original bytes.
+  records and frozen captures retain their original bytes; legacy `rev` and
+  release-tag baselines remain readable through their matching frozen locks,
+  with recorded SDK revisions remaining resolved 40-hex commits.
 - **A4 — Compatibility and validation:** prescribed current-head implementation
   suites and selected Fastly controls execute successfully with required
   features and observed populations; failures and unrun gates are not passes.

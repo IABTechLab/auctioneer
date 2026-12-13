@@ -29,6 +29,8 @@ default branch under PRfection's review and user merge gates.
 | SDK/dependency selection | `Cargo.toml`, `Cargo.lock`; six direct SDK selectors, coherent Fastly requirement, narrowly justified lock changes. |
 | Lock/source oracle | `crates/auctioneer-core/tests/codec_pins.rs`; canonical source, nonempty membership, duplicate/mismatch refusals and unchanged codec/parser tuple. |
 | Current native identity | `crates/auctioneer-adapter-axum/src/resource_profile.rs`; current SDK revision only, without recertifying physical limits. |
+| CLI current/baseline SDK identity | `crates/auctioneer-cli/src/bidders/resources/mod.rs` (`source_identity_with_build`) and `crates/auctioneer-cli/src/bidders/resources/review.rs` (`check_baseline_identity`); private manifest/lock parser, resolved 40-hex revision and legacy baseline support. |
+| SDK identity test readers | The identity test in `crates/auctioneer-cli/src/bidders/resources/review.rs`, `crates/auctioneer-cli/src/bidders/resources/records/mod.rs` (`fixture_identity`), and `crates/auctioneer-adapter-axum/tests/resource_profile.rs`; replace all three manifest-`rev` test lookups with independent lock-bound oracles. |
 | Provider identity and archive consumers | `crates/auctioneer-cli/src/qualification/harness/providers/mod.rs`, `providers/sdk.rs`, `qualification/harness/commands.rs`, `crates/auctioneer-cli/tests/qualification_harness.rs`; expected SDK identity, independently authored fixtures and exact-source archive execution. |
 | CI acquisition | `.github/workflows/scripts/test/locate-pinned-sdk.sh`; locked metadata selection and exact checkout verification. |
 | Compatibility, only where audit requires it | `crates/auctioneer-core/src/outbound/`, `crates/auctioneer-core/src/host_primitives/edgezero_proxy.rs`, `crates/auctioneer-core/src/lib.rs`, `crates/auctioneer-core/src/config/sdk.rs`, `crates/auctioneer-runtime/src/`, the four `crates/auctioneer-adapter-*/src/` owners and their existing inline/integration tests; preserve existing boundaries. |
@@ -86,8 +88,10 @@ diverged history's short target-side commit list.
 - [ ] Strengthen that owning source control to validate parsed package records and reject duplicate SDK package names. Use the existing `toml` dev dependency and test-local helpers. Preserve checking by both SDK package name and source provenance, so renamed dependencies cannot make the assertion vacuous. The complete intended helper is below; the existing real-lock assertion calls it and requires `Ok(())`.
 
 ```rust
+use std::collections::BTreeSet;
+
 fn edgezero_source_issue(text: &str) -> Result<(), &'static str> {
-    let lock: toml::Value = toml::from_str(text).map_err(|_| "invalid lock")?;
+    let lock: toml::Value = toml::from_str(text).map_err(|_error| "invalid lock")?;
     let packages = lock
         .get("package")
         .and_then(toml::Value::as_array)
@@ -95,7 +99,7 @@ fn edgezero_source_issue(text: &str) -> Result<(), &'static str> {
     let expected = format!(
         "git+{EDGEZERO_REPOSITORY}?tag={EDGEZERO_TAG}#{EDGEZERO_REV}"
     );
-    let mut seen = std::collections::BTreeMap::new();
+    let mut seen = BTreeSet::new();
     for package in packages {
         let name = package.get("name").and_then(toml::Value::as_str);
         let source = package.get("source").and_then(toml::Value::as_str);
@@ -104,8 +108,8 @@ fn edgezero_source_issue(text: &str) -> Result<(), &'static str> {
         if !sdk_name && !sdk_source {
             continue;
         }
-        let name = name.ok_or("missing SDK name")?;
-        if seen.insert(name, ()).is_some() {
+        let sdk_package = name.ok_or("missing SDK name")?;
+        if !seen.insert(sdk_package) {
             return Err("duplicate SDK package");
         }
         if source != Some(expected.as_str()) {
@@ -134,6 +138,7 @@ edgezero-core = { git = "https://github.com/IABTechLab/edgezero", package = "edg
 
 - [ ] Run `cargo check -p auctioneer-core --lib` to resolve the changed manifest, then `cargo fetch --locked` and the development guide's locked three-target fetch. Inspect every lockfile change against the audit. Do not run an unconstrained `cargo update`; stop on an unreviewed codec/parser/source change. If compilation needs Task 4 adaptations, retain that failed result and complete those adaptations before claiming this checkpoint green.
 - [ ] Run `cargo test --locked -p auctioneer-core --test codec_pins` and `cargo metadata --locked --offline --format-version 1 > "$RUNNER_TEMP/sdk-metadata.json"`. Inspect SDK package sources, duplicates and selected features in the metadata and actual root dependency trees. **Expected green:** real lock and all negative controls pass; every selected SDK package has the single recorded tag/commit source. Package versions need not say `1.0.0`: this is a Git release.
+- [ ] Run `cargo clippy --locked -p auctioneer-core --test codec_pins -- -D warnings`. **Expected:** the real test target, including the helper and its controls, passes the inherited workspace lint policy. The planning PR's bounded example check is separate from this future implementation command.
 - [ ] Commit the coherent source/dependency/oracle change with `prf_run ... git commit -m 'Align SDK dependencies with EdgeZero 1.0.0'`. If Task 4 is necessary to make the coherent change compile, include its required adaptations in this checkpoint rather than claiming a broken pin-only commit is verified.
 
 ## Task 4: Apply Required Compatibility Corrections At Their Owners
@@ -166,9 +171,32 @@ cargo test --locked -p auctioneer-bidder --test test_isolation
 **Files:** the active identity, provider, CI and current documentation owners
 in the ownership table; the new dated evidence record.
 
-- [ ] Advance the active `EDGEZERO_PIN`/`SDK_PIN` values and independently authored current provider fixtures to the resolved release commit. Update `commands.rs`, `qualification_harness.rs` and other active callers discovered by `rg -n 'ea2549fb|9d02d7b|edgezero.*rev' Cargo.toml Cargo.lock crates .github docs scripts`. Classify every hit as active or historical before editing; a repository-wide text replacement is forbidden.
+- [ ] Advance the active `EDGEZERO_PIN`/`SDK_PIN` values and independently authored current provider fixtures to the resolved release commit. Update `commands.rs`, `qualification_harness.rs` and other active callers discovered by `rg -n 'ea2549fb|9d02d7b|edgezero.*rev|\["rev"\]|get\("rev"\)' Cargo.toml Cargo.lock crates .github docs scripts`. Classify every hit as active or historical before editing; a repository-wide text replacement is forbidden.
+- [ ] Add failing inline controls for the private SDK identity parser specified in specification section 4. Independently authored TOML fixtures must cover valid release-tag and historical full-`rev` pairs, missing/malformed/ambiguous selectors, no SDK/core package, duplicate names, missing/mixed sources, wrong repository/selector/hash and a malformed resolved suffix. Serialize valid fixtures with `toml::to_string(&serde_json::json!(...))`; retain only justified malformed lexical controls. Assert each valid before-state and exact `Error::ResourceInput` refusal after changing one input. Run `cargo test --locked -p auctioneer-cli --bin auctioneer-cli bidders::resources::` and record actual failing dispatch before replacement.
+- [ ] In `resources/mod.rs`, implement a private manifest/lock parser returning the resolved 40-hex revision with the exact algorithm in specification section 4. Wire `source_identity_with_build` to the compiled manifest and compiled lock, preserving live/build snapshot equality and checking the embedded lock digest against the captured digest. In `resources/review.rs`, wire `check_baseline_identity` to the manifest **and lock blobs from the same baseline commit**, retaining lock/compiler checks and legacy full-`rev` support. Do not add a public API, pin registry, network resolution or tag-as-revision fallback.
+- [ ] Replace the manifest-`rev` reads in the `review.rs` identity test, `records/mod.rs::fixture_identity`, and Axum's `tests/resource_profile.rs`. Independently parse lock data or use separately authored fixture expectations; never assert a helper against itself. Update `resources/mod.rs::source_fixture` to provide a valid matching manifest/lock fixture and captured digest while preserving its independent snapshot oracle. Extend baseline tests to valid legacy and tagged commits, frozen manifest/lock mismatches and later working-tree changes that cannot repair them. Run `cargo test --locked -p auctioneer-cli --bin auctioneer-cli bidders::resources::`, `cargo test --locked -p auctioneer-adapter-axum --test resource_profile`, and `cargo clippy --locked -p auctioneer-cli --bin auctioneer-cli --tests -- -D warnings`. **Expected green:** nonempty controls, unchanged record schema and 40-hex SDK revisions for current/tagged and legacy baseline identities.
 - [ ] In `locate-pinned-sdk.sh`, retain structured metadata selection, exactly-one CLI checks, absolute/newline-checked paths and replacement-disabled Git verification. Its exact expected source becomes the tag/commit source in Task 3; keep `pin` as the immutable resolved commit. Update the development/provider setup examples to the same selector and checkout check. Do not weaken SDK verifier/helper byte comparison.
-- [ ] Run the real locator with `RUNNER_TEMP` and a private regular `GITHUB_ENV` file, then source only its validated `EDGEZERO_SDK_ROOT` assignment. Verify that root's HEAD and the offline verifier/helper bytes against the target. Deliberately supplying an invalid SDK root must still refuse through the existing SDK tests.
+- [ ] Run the real locator with `RUNNER_TEMP` and a fresh private regular `GITHUB_ENV` file. Import its one expected record **as data** with the block below, exporting the literal path. Never source/evaluate the CI environment-file format. Verify the root's HEAD and offline verifier/helper bytes against the target. Bound the import separately with whitespace and inert shell-metacharacter paths, plus missing/duplicate/unexpected records, relative paths and CR/newline rejection; no path text may execute. Deliberately supplying an invalid SDK root must still refuse through the existing SDK tests.
+
+```sh
+set -euo pipefail
+sdk_records=0
+sdk_cr=$(printf '\r')
+while IFS= read -r sdk_record || [ -n "$sdk_record" ]; do
+    sdk_records=$((sdk_records + 1))
+    [ "$sdk_records" -eq 1 ] || exit 2
+    case "$sdk_record" in EDGEZERO_SDK_ROOT=/*) ;; *) exit 2 ;; esac
+    EDGEZERO_SDK_ROOT=${sdk_record#EDGEZERO_SDK_ROOT=}
+    case "$EDGEZERO_SDK_ROOT" in *"$sdk_cr"*) exit 2 ;; esac
+done < "$GITHUB_ENV"
+[ "$sdk_records" -eq 1 ] || exit 2
+export EDGEZERO_SDK_ROOT
+```
+
+The locator writes a newline-free absolute path followed by one record
+terminator. An embedded newline creates another record and is refused. Keep
+`EDGEZERO_SDK_ROOT` unchanged because it is an SDK-owned interface.
+
 - [ ] Run these owner controls. **Expected:** source-bound provider, archive and public harness controls pass, with exact dispatch observed; their injected/offline evidence continues to report hosted acceptance pending.
 
 ```sh
@@ -343,7 +371,8 @@ record any additional applicable host override rather than silently omitting
 it. Generated lock/metadata/tree files stay private.
 
 ```sh
-test "${#auctioneer_head}" -eq 40
+set -euo pipefail
+test "${#auctioneer_head}" -eq 40 || exit 2
 case "$auctioneer_head" in *[!0-9a-f]*) exit 2 ;; esac
 graph_root=$(mktemp -d "$RUNNER_TEMP/sdk-consumer.XXXXXX")
 mkdir "$graph_root/src"
@@ -382,15 +411,24 @@ engine/host SDK and the enabled graph to include both actual packages with one
 source per SDK name; a successful metadata command without those populations
 does not establish either boundary.
 
+Before running the graph recipe, bound its exact prefix with empty, short,
+long and nonhex heads and a valid 40-hex head. Invalid values must exit before
+`mktemp` or any Cargo action; only the valid control may reach setup.
+
 - [ ] Record the actual host release build command/profile and safe effective settings from its root manifest, Cargo configuration and compiler invocation; do not dump environment/configuration values. State explicitly which linked-artifact facts remain unbuilt/uninspected under #76. Neither standalone Auctioneer profiles nor the disposable graph prove the real host's effective artifact settings or memory fit.
 - [ ] Require the consumer receipt to name the exact supplied Auctioneer head, actual Trusted Server commit, source/patch/feature graph, commands, nonempty results and executing actor. Any changed supplied head invalidates the receipt and requires rerunning affected consumer controls, validation and review. A post-merge squash SHA is a different supplied source identity and needs explicit reconciliation before adoption.
 - [ ] Immediately before final accepted handoff, reverify the official release tag against the frozen SDK commit using the fresh remote check below. Retain the response with the current-head receipt. Missing access or a changed target blocks acceptance; cached lock/metadata output does not replace this check. Store the post-freeze consumer/tag receipt in the PR handoff/private hashed ledger, without changing the source head.
 
 ```sh
+set -euo pipefail
 tag_refs=$(git ls-remote --exit-code --tags https://github.com/IABTechLab/edgezero refs/tags/v1.0.0 'refs/tags/v1.0.0^{}')
-resolved_tag=$(printf '%s\n' "$tag_refs" | awk '$2 == "refs/tags/v1.0.0" {direct=$1} $2 == "refs/tags/v1.0.0^{}" {peeled=$1} END {print peeled != "" ? peeled : direct}')
+resolved_tag=$(printf '%s\n' "$tag_refs" | awk '$2 == "refs/tags/v1.0.0" {direct=$1} $2 == "refs/tags/v1.0.0^{}" {peeled=$1} END {print (peeled != "" ? peeled : direct)}')
 test "$resolved_tag" = cfcbfd2f41934176bef8f1c48b5a91a927a42e28
 ```
+
+Bound this gate with lightweight and annotated/peeled tag rows using the
+platform's `awk`, and confirm that no rows, a different commit and a failed
+remote command all refuse. Shell syntax checking alone does not parse awk.
 
 - [ ] Before requesting implementation approval or merging, re-read the PR head, reviews, all thread pages and checks; compare the head against validation and consumer receipts. Missing consumer evidence keeps #265 open and blocks merge/readiness, including automatic issue closure. Do not mark ready until its actionable work and required checks are complete; at handoff the PR must be open, non-draft and at the intended head. REVIEWER owns finding acceptance; the user owns the merge decision.
 - [ ] After a permitted merge into the default branch, record/read back the merge SHA, verify A1–A7 and issue closure, and perform only PRfection's non-forcing owned-resource cleanup. Keep committed spec/plan/evidence and all GitHub review history. Do not close #51/#76 or claim linked-host acceptance.
