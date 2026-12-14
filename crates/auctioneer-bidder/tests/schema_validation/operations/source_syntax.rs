@@ -1,10 +1,64 @@
 //! Syntax DATA only. Parsing does not establish source identity or semantics.
 
+use proc_macro2::TokenStream;
 use quote::ToTokens;
 use serde::Serialize;
+use std::fmt::{self, Debug, Formatter};
+use std::ops::{Deref, DerefMut};
 use std::str::from_utf8;
 use syn::parse::{ParseStream, Parser as _};
 use syn::visit_mut::{self, VisitMut as _};
+
+// Retain syntax without enabling syn's optional extra-traits feature. Equality
+// follows this recognizer's existing complete-token contract, never byte/source
+// identity, resolved meaning, or qualification authority.
+#[derive(Clone)]
+pub(in crate::schema_validation) struct Ast<T>(T);
+
+impl<T> Ast<T> {
+    pub(in crate::schema_validation) fn into_syntax(self) -> T {
+        self.0
+    }
+}
+
+impl<T> From<T> for Ast<T> {
+    fn from(syntax: T) -> Self {
+        Self(syntax)
+    }
+}
+
+impl<T> Deref for Ast<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> DerefMut for Ast<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+impl<T: ToTokens> ToTokens for Ast<T> {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        self.0.to_tokens(tokens);
+    }
+}
+
+impl<T: ToTokens> Debug for Ast<T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Ast").field(&tokens(&self.0)).finish()
+    }
+}
+
+impl<T: ToTokens> PartialEq for Ast<T> {
+    fn eq(&self, other: &Self) -> bool {
+        tokens(&self.0) == tokens(&other.0)
+    }
+}
+
+impl<T: ToTokens> Eq for Ast<T> {}
 
 // Lexical DATA, not resolved calls, invocation counts or resource authority.
 // Full expression tokens retain generics, nested operands and callback bodies.

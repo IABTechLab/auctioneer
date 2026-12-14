@@ -7,14 +7,21 @@ pub(in crate::schema_validation) use source::{
     CacheCleanupDuty, CacheCleanupKind, CacheCleanupPath, CoordinatorActivePath,
     CoordinatorEarlyReturn, CoordinatorStackData, CoordinatorStackRefusal, DispatchRefusal,
     GeneratedDispatchStackData, GeneratedStackData, InputDependencyStackSlot, InputStackData,
-    Refusal as GeneratedStackRefusal, SourceDependencyStackBoundary, SourceStackActivePath,
-    SourceStackCallEdge, SourceStackDutyKind, SourceStackFrame, coordinator_stack_data,
-    generated_dispatch_stack_data, generated_stack_data, input_stack_data,
+    Refusal as GeneratedStackRefusal, SourceDependencyOperation, SourceDependencyPhase,
+    SourceDependencyStackBoundary, SourceStackActivePath, SourceStackCallEdge, SourceStackDutyKind,
+    SourceStackFrame, coordinator_stack_data, generated_dispatch_stack_data, generated_stack_data,
+    input_stack_data,
 };
 #[cfg(test)]
 pub(in crate::schema_validation) use source::{
     CoordinatorCallbackFrame, CoordinatorCallbackPath, CoordinatorCallbackSite,
     CoordinatorCallbackSlot,
+};
+pub(in crate::schema_validation) use source::{
+    FormatFrame, FormatFunction, FormatPath, FormatStackData, FormatStackRefusal, format_stack_data,
+};
+pub(in crate::schema_validation) use source::{
+    GeneratedReadinessSource, generated_cell_readiness_source,
 };
 #[cfg(test)]
 pub(in crate::schema_validation) use source::{InputSymbolicFormula, InputSymbolicRefusal};

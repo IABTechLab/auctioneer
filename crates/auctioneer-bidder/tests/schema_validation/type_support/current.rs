@@ -313,7 +313,50 @@ pub(in crate::schema_validation) fn assert_current(inspected: &Inspection) {
     assert_current_retirement(inspected);
 }
 
+fn assert_current_debug_signal_retirement(inspected: &Inspection) {
+    let id = Id {
+        module: "auctioneer_openrtb::ext::request_prebid".to_owned(),
+        name: "DebugSignal".to_owned(),
+        arguments: Vec::new(),
+    };
+    let actual = inspected
+        .retirement
+        .as_ref()
+        .map(|closure| match closure.nodes().get(&id) {
+            Some(retirement::NominalRule::FixedPayloadEnum(variants)) => Some(
+                variants
+                    .iter()
+                    .map(|variant| (variant.name().to_owned(), variant.fields().to_vec()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        });
+    assert_eq!(
+        actual,
+        Ok(Some(vec![
+            (
+                "Int".to_owned(),
+                vec![(
+                    "0".to_owned(),
+                    super::graph::Ty::External("core::primitive::i32", Vec::new()),
+                    retirement::Rule::Scalar,
+                )],
+            ),
+            (
+                "Bool".to_owned(),
+                vec![(
+                    "0".to_owned(),
+                    super::graph::Ty::External("core::primitive::bool", Vec::new()),
+                    retirement::Rule::Scalar,
+                )],
+            ),
+        ])),
+        "actual DebugSignal must retain its exact typed scalar alternatives"
+    );
+}
+
 fn assert_current_retirement(inspected: &Inspection) {
+    assert_current_debug_signal_retirement(inspected);
     assert_eq!(
         inspected.graph.as_ref().map(|graph| graph
             .roots

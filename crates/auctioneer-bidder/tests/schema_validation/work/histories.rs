@@ -87,6 +87,33 @@ pub(in crate::schema_validation) struct HistoryInspection {
     pub coordinator_source: super::CoordinatorSources,
 }
 
+// Borrow the normal retained source/census pair; no history reconstruction or
+// new capture is needed. native_entries=1 is one conditional P_i ceiling.
+pub(in crate::schema_validation) fn native_budget_profiles(
+    source: &super::CoordinatorSources,
+    calls: &SourceCallCensus,
+    native_entries: u64,
+) -> Result<super::CoordinatorProjection, super::Refusal> {
+    source.native_budget_profiles(&calls.coordinator, native_entries)
+}
+
+pub(in crate::schema_validation) fn native_budget_work(
+    source: &super::CoordinatorSources,
+    calls: &SourceCallCensus,
+    native_entries: u64,
+) -> Result<super::CoordinatorWork, super::Refusal> {
+    source.native_budget_work(&calls.coordinator, native_entries)
+}
+
+impl HistoryInspection {
+    pub(in crate::schema_validation) fn native_budget_profiles(
+        &self,
+        native_entries: u64,
+    ) -> Result<super::CoordinatorProjection, super::Refusal> {
+        super::native_budget_profiles(&self.coordinator_source, &self.calls, native_entries)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     OpeningSeed,
@@ -128,7 +155,10 @@ fn fresh_schedule(sources: &ContextSources<'_>) -> Result<FreshSchedule, Refusal
         population,
         coordinator: matched.calls,
         forwarding: matched.forwarding,
-        coordinator_source: context::CoordinatorSources::retain(matched.definitions),
+        coordinator_source: context::CoordinatorSources::retain(
+            matched.definitions,
+            matched.native_initialization,
+        ),
     })
 }
 
@@ -462,6 +492,7 @@ fn order_histories(
 
 #[cfg(test)]
 mod tests {
+    use super::super::context::CoordinatorOwnWork;
     use super::*;
     use serde_json::json;
     use std::iter::empty;
@@ -611,6 +642,8 @@ mod tests {
             ]
         );
         assert_retained_native_policy(&handoff);
+        assert_native_budget_profiles(&handoff);
+        assert_native_budget_work(&handoff);
     }
 
     fn assert_retained_native_policy(handoff: &HistoryInspection) {
@@ -707,10 +740,508 @@ mod tests {
             matches!(removed, (SourceRole::Native, syn::Item::Fn(function))
             if function.sig.ident == "validate_native_parameters")
         );
-        let missing = context::CoordinatorSources::retain(definitions);
+        let missing =
+            context::CoordinatorSources::retain(definitions, matched.native_initialization);
         assert_eq!(
             missing.native_policy().err(),
             Some(super::super::Refusal::SourceShape(SourceRole::Native))
+        );
+    }
+
+    fn assert_native_budget_profiles(handoff: &HistoryInspection) {
+        use super::super::CoordinatorStage;
+
+        for attempts in [0, 7] {
+            let projection = handoff.native_budget_profiles(attempts).unwrap();
+            assert_eq!(projection.sites.len(), 20);
+            assert_coordinator_population_groups(&projection, attempts);
+            assert_coordinator_callback_bindings(&projection);
+            assert_selected_native_roles(&projection);
+        }
+        assert!(
+            handoff
+                .native_budget_profiles(0)
+                .unwrap()
+                .sites
+                .iter()
+                .all(|site| site.stage != CoordinatorStage::Admitted)
+        );
+        assert_native_budget_call_drifts(handoff);
+        assert_native_budget_source_drifts();
+        assert_missing_readiness_type();
+    }
+
+    fn assert_coordinator_population_groups(
+        projection: &super::super::CoordinatorProjection,
+        attempts: u64,
+    ) {
+        use super::super::{CoordinatorHelper, CoordinatorStage};
+
+        let mut groups: BTreeMap<(&str, &str), u64> = BTreeMap::new();
+        let mut helpers = [0_u64; 5];
+        for site in &projection.sites {
+            let lane = match site.stage {
+                CoordinatorStage::Attempt => {
+                    assert_eq!(site.population_upper, attempts);
+                    "attempt"
+                }
+                CoordinatorStage::Admitted => panic!("unproved admitted callback profile"),
+            };
+            let group_count = groups
+                .entry((site.call.function.as_str(), lane))
+                .or_insert(0);
+            *group_count = group_count.checked_add(1).unwrap();
+            let helper: usize = match site.helper {
+                CoordinatorHelper::CheckedU64 => 0,
+                CoordinatorHelper::FixedShell => 1,
+                CoordinatorHelper::IdentityResidual => 2,
+                CoordinatorHelper::ReadinessRead => 3,
+                CoordinatorHelper::ReadinessDecision => 4,
+            };
+            helpers[helper] = helpers[helper].checked_add(1).unwrap();
+            assert_eq!(
+                site.signature.result.inline_operand,
+                format!("I_t({})", site.signature.result.rust_type)
+            );
+        }
+        assert_eq!(helpers, [5, 8, 5, 1, 1]);
+        assert_eq!(
+            groups,
+            BTreeMap::from([
+                (("Native::validate_native_parameters", "attempt"), 15),
+                (("Budget::SchemaWorkBudget::evaluate", "attempt"), 5),
+            ])
+        );
+    }
+
+    fn assert_selected_native_roles(projection: &super::super::CoordinatorProjection) {
+        use super::super::CoordinatorHelper;
+
+        assert_eq!(
+            projection
+                .sites
+                .iter()
+                .filter(|site| site.callback.is_some())
+                .count(),
+            6
+        );
+        assert_eq!(
+            projection
+                .sites
+                .iter()
+                .filter(|site| site.enclosing_callback.is_some())
+                .count(),
+            4
+        );
+        assert!(
+            projection
+                .unresolved_calls
+                .iter()
+                .any(|call| call.callee == "unwrap_or_else")
+        );
+        assert!(
+            projection
+                .unresolved_calls
+                .iter()
+                .any(|call| call.function == "Native::native_schema_available"
+                    && call.callee == "is_some")
+        );
+        let decision = projection
+            .sites
+            .iter()
+            .find(|site| site.helper == CoordinatorHelper::ReadinessDecision)
+            .unwrap();
+        assert_eq!(decision.expression, "INITIALIZED . get () != Some (& true)");
+        assert_eq!(decision.signature.receiver.rust_type, "Option<&bool>");
+        let primitive = projection
+            .sites
+            .iter()
+            .find(|site| site.helper == CoordinatorHelper::CheckedU64)
+            .unwrap();
+        assert_eq!(primitive.call.callee, "checked_mul");
+        assert_eq!(
+            primitive.call.receiver.as_deref(),
+            Some("stats . serialized_bytes")
+        );
+    }
+
+    fn assert_coordinator_callback_bindings(projection: &super::super::CoordinatorProjection) {
+        for site in &projection.sites {
+            if let Some(callback) = &site.callback {
+                assert_eq!(callback.identity.function, site.call.function);
+                assert_eq!(callback.identity.ordinal, site.call.ordinal);
+                assert_eq!(callback.identity.argument, 0);
+                assert_eq!(site.call.arguments.first(), Some(&callback.expression));
+                assert_eq!(callback.parameters.len(), 1);
+                assert!(!callback.body.is_empty());
+                assert_eq!(
+                    callback.environment_operand,
+                    format!(
+                        "I_t(callback:{}#{}:arg0)",
+                        site.call.function, site.call.ordinal
+                    )
+                );
+                assert!(!callback.input.inline_operand.is_empty());
+                assert!(!callback.output.inline_operand.is_empty());
+            }
+            if let Some(identity) = &site.enclosing_callback {
+                assert!(projection.sites.iter().any(|parent| {
+                    parent
+                        .callback
+                        .as_ref()
+                        .is_some_and(|callback| callback.identity == *identity)
+                }));
+            }
+            if let Some(residual) = &site.residual {
+                assert!(!residual.representation.inline_operand.is_empty());
+                assert!(!residual.destination.inline_operand.is_empty());
+            }
+        }
+    }
+
+    fn assert_native_budget_call_drifts(handoff: &HistoryInspection) {
+        use crate::schema_validation::operations::source_syntax::OriginalCall;
+        type Edit = fn(&mut OriginalCall);
+
+        let function = "Native::validate_native_parameters";
+        let calls = &handoff.calls.coordinator[function];
+        let index = calls
+            .iter()
+            .position(|call| {
+                call.callee == "checked_mul"
+                    && call.receiver.as_deref() == Some("stats . serialized_bytes")
+            })
+            .unwrap();
+        let edits: [Edit; 6] = [
+            |call| call.function = "Native::fake".into(),
+            |call| call.ordinal = usize::MAX,
+            |call| call.callee = "checked_add".into(),
+            |call| call.receiver = Some("stats . nodes".into()),
+            |call| call.arguments = vec!["17".into()],
+            |call| call.expression = "fake ()".into(),
+        ];
+        for edit in edits {
+            let mut changed = handoff.calls.coordinator.clone();
+            edit(&mut changed.get_mut(function).unwrap()[index]);
+            assert_eq!(
+                handoff
+                    .coordinator_source
+                    .native_budget_profiles(&changed, 0)
+                    .err(),
+                Some(super::super::Refusal::UnsupportedContext)
+            );
+        }
+        let mut missing = handoff.calls.coordinator.clone();
+        let removed = missing.get_mut(function).unwrap().remove(index);
+        assert_eq!(removed.callee, "checked_mul");
+        assert_eq!(
+            handoff
+                .coordinator_source
+                .native_budget_profiles(&missing, 0)
+                .err(),
+            Some(super::super::Refusal::UnsupportedContext)
+        );
+    }
+
+    fn coordinator_projection_fixture(
+        sources: &ContextSources<'_>,
+    ) -> Result<HistoryInspection, Refusal> {
+        let schedule = fresh_schedule(sources)?;
+        Ok(HistoryInspection {
+            coordinator_source: schedule.coordinator_source,
+            calls: SourceCallCensus {
+                coordinator: schedule.coordinator,
+                forwarding: schedule.forwarding,
+                ..SourceCallCensus::default()
+            },
+            histories: Err(Refusal::Programs),
+        })
+    }
+
+    fn assert_native_budget_source_drifts() {
+        for (from, to) in [
+            ("checked_mul(16)", "checked_add(16)"),
+            ("bytes.checked_add(nodes)", "bytes.checked_sub(nodes)"),
+            (
+                "and_then(|units| units.checked_add(1_024))",
+                "map(|units| units.checked_add(1_024))",
+            ),
+            (
+                "map_err(|_error| NativeSchemaError::InvalidParameters)",
+                "map_err(|_error| NativeSchemaError::Resource)",
+            ),
+            ("use std::sync::OnceLock;", "use std::sync::LazyLock;"),
+            (
+                "static INITIALIZED: OnceLock<bool>",
+                "static INITIALIZED: OnceLock<u64>",
+            ),
+        ] {
+            let native = changed(sources().native, from, to);
+            let supplied = ContextSources {
+                native: &native,
+                ..sources()
+            };
+            let result = coordinator_projection_fixture(&supplied).and_then(|handoff| {
+                handoff
+                    .native_budget_profiles(0)
+                    .map_err(|_error| Refusal::ContextLimits)
+            });
+            assert_eq!(result.err(), Some(Refusal::ContextLimits));
+        }
+        for (from, to) in [
+            (
+                "checked_sub(cost.work_units)",
+                "checked_sub(cost.scratch_bytes)",
+            ),
+            (
+                "|SchemaCostError::Overflow| SchemaEvaluationError::CostOverflow",
+                "|SchemaCostError::Overflow| SchemaEvaluationError::AggregateWork",
+            ),
+            (
+                "projected_cost: Result<SchemaEvaluationCost, SchemaCostError>",
+                "projected_cost: Result<u64, SchemaCostError>",
+            ),
+        ] {
+            let budget = changed(sources().budget, from, to);
+            let supplied = ContextSources {
+                budget: &budget,
+                ..sources()
+            };
+            let result = coordinator_projection_fixture(&supplied).and_then(|handoff| {
+                handoff
+                    .native_budget_profiles(0)
+                    .map_err(|_error| Refusal::ContextLimits)
+            });
+            assert_eq!(result.err(), Some(Refusal::ContextLimits));
+        }
+    }
+
+    fn assert_missing_readiness_type() {
+        use super::super::SourceRole;
+
+        let matched = context::checked_definitions(&sources()).unwrap();
+        let mut initialization = matched.native_initialization;
+        let index = initialization
+            .iter()
+            .position(|(role, item)| {
+                *role == SourceRole::Native
+                    && matches!(item, syn::Item::Static(value)
+                if value.ident == "INITIALIZED")
+            })
+            .unwrap();
+        let removed = initialization.remove(index);
+        assert!(
+            matches!(removed, (SourceRole::Native, syn::Item::Static(value))
+            if value.ident == "INITIALIZED")
+        );
+        let missing = context::CoordinatorSources::retain(matched.definitions, initialization);
+        assert_eq!(
+            missing.native_budget_profiles(&matched.calls, 0).err(),
+            Some(super::super::Refusal::SourceShape(SourceRole::Native))
+        );
+    }
+
+    fn assert_native_budget_work(handoff: &HistoryInspection) {
+        use super::super::TransferScope;
+        use crate::schema_validation::operations::premises::Premise;
+
+        for entries in [0, 1] {
+            let work = super::super::native_budget_work(
+                &handoff.coordinator_source,
+                &handoff.calls,
+                entries,
+            )
+            .unwrap();
+            assert_eq!(work.effects.len(), 20);
+            assert_eq!(
+                work.effects
+                    .iter()
+                    .filter(|term| term.premise == Premise::H)
+                    .count(),
+                7
+            );
+            assert_eq!(
+                work.effects
+                    .iter()
+                    .filter(|term| term.premise == Premise::E)
+                    .count(),
+                13
+            );
+            assert!(
+                work.effects
+                    .iter()
+                    .all(|term| term.population_upper == entries)
+            );
+            assert_eq!(work.transfers.len(), 51);
+            assert_eq!(
+                work.transfers
+                    .iter()
+                    .filter(|term| term.scope == TransferScope::CallbackEnvironmentUnresolved)
+                    .count(),
+                6
+            );
+            assert_eq!(
+                work.transfers
+                    .iter()
+                    .filter(|term| term.covered_by.len() == 2)
+                    .count(),
+                5
+            );
+            assert!(
+                work.transfers
+                    .iter()
+                    .all(|term| !term.representation.inline_operand.is_empty())
+            );
+            let own = work.own.as_ref().unwrap();
+            assert_native_budget_own_events(own, entries);
+            assert_coordinator_effect_sharing(&work);
+        }
+        super::super::source_events::tests::assert_finite_event_rules();
+        assert_coordinator_effect_refusals(handoff);
+    }
+
+    fn assert_native_budget_own_events(own: &CoordinatorOwnWork, entries: u64) {
+        use super::super::OwnPopulationBound;
+        use super::super::source_events::Refusal as SourceEventRefusal;
+        assert_eq!(own.plan.regions.len(), 10);
+        assert_eq!(
+            own.plan
+                .events
+                .iter()
+                .filter(|event| event.covered_by.is_some())
+                .count(),
+            6
+        );
+        assert_eq!(
+            own.populations
+                .iter()
+                .filter(|binding| binding.bound == OwnPopulationBound::NativeEntries)
+                .count(),
+            6
+        );
+        assert_eq!(
+            own.populations
+                .iter()
+                .filter(|binding| binding.bound == OwnPopulationBound::BudgetEntries)
+                .count(),
+            2
+        );
+        assert_eq!(
+            own.populations
+                .iter()
+                .filter(|binding| binding.bound == OwnPopulationBound::DebitEvents)
+                .count(),
+            1
+        );
+        assert_eq!(
+            own.populations
+                .iter()
+                .filter(|binding| binding.bound == OwnPopulationBound::Unresolved)
+                .count(),
+            1
+        );
+        let known = own
+            .populations
+            .iter()
+            .filter_map(|binding| {
+                (binding.bound != OwnPopulationBound::Unresolved)
+                    .then_some((binding.population.clone(), entries))
+            })
+            .collect();
+        assert_eq!(
+            own.plan.own_work(&known).err(),
+            Some(SourceEventRefusal::PopulationRoster)
+        );
+    }
+
+    fn assert_coordinator_effect_sharing(work: &super::super::CoordinatorWork) {
+        use super::super::{CoordinatorHelper, TransferPort};
+
+        let shared_results = work
+            .transfers
+            .iter()
+            .filter(|term| term.port == TransferPort::Result && term.covered_by.len() == 2)
+            .collect::<Vec<_>>();
+        assert_eq!(shared_results.len(), 4);
+        for result in shared_results {
+            assert!(
+                result
+                    .covered_by
+                    .iter()
+                    .any(|owner| owner.helper == CoordinatorHelper::FixedShell)
+            );
+            assert!(
+                result
+                    .covered_by
+                    .iter()
+                    .any(|owner| owner.helper == CoordinatorHelper::IdentityResidual)
+            );
+        }
+        let callback = work
+            .transfers
+            .iter()
+            .find(|term| term.port == TransferPort::CallbackResult && term.covered_by.len() == 2)
+            .unwrap();
+        assert_eq!(callback.representation.rust_type, "Option<u64>");
+        assert!(
+            callback
+                .covered_by
+                .iter()
+                .any(|owner| owner.helper == CoordinatorHelper::IdentityResidual)
+        );
+        assert!(
+            !work
+                .transfers
+                .iter()
+                .any(|term| term.covered_by.iter().any(|owner| matches!(
+                    owner.helper,
+                    CoordinatorHelper::ReadinessRead | CoordinatorHelper::ReadinessDecision
+                )))
+        );
+        for event in work
+            .own
+            .as_ref()
+            .unwrap()
+            .plan
+            .events
+            .iter()
+            .filter(|event| event.covered_by.is_some())
+        {
+            let owner = event.covered_by.as_ref().unwrap();
+            assert_eq!(
+                work.effects
+                    .iter()
+                    .filter(|term| format!(
+                        "{}#{}:{:?}",
+                        term.owner.function, term.owner.ordinal, term.owner.helper
+                    ) == *owner)
+                    .count(),
+                1
+            );
+        }
+    }
+
+    fn assert_coordinator_effect_refusals(handoff: &HistoryInspection) {
+        let mut duplicate = handoff.native_budget_profiles(0).unwrap();
+        duplicate.sites.push(duplicate.sites[0].clone());
+        assert_eq!(
+            context::coordinator_effects(&duplicate).err(),
+            Some(super::super::Refusal::UnsupportedContext)
+        );
+        let mut mismatch = handoff.native_budget_profiles(0).unwrap();
+        let adapter = mismatch
+            .sites
+            .iter_mut()
+            .find(|site| {
+                site.call.function == "Native::validate_native_parameters"
+                    && site.signature.result.rust_type
+                        == "Result<SchemaInputStats,NativeSchemaError>"
+            })
+            .unwrap();
+        adapter.signature.result.inline_operand = "I_t(fake_wrapper)".into();
+        assert_eq!(
+            context::coordinator_effects(&mismatch).err(),
+            Some(super::super::Refusal::UnsupportedContext)
         );
     }
 

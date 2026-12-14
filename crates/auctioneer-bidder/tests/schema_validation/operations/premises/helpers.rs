@@ -141,6 +141,22 @@ pub(super) fn shell(
     Ok(ledger(scale_units(per_call, calls)?, None, None))
 }
 
+// Only the frozen H/E base terms. Payload transfers and callback creation,
+// body, and retirement remain explicit operands at the source-owned caller.
+pub(super) fn coordinator_bases(
+    constants: &RequiredConstants,
+    h_calls: u64,
+    e_calls: u64,
+) -> Result<WorkLedger, Refusal> {
+    let h = table_units(constants, Shell::Primitive)?;
+    let e = table_units(constants, Shell::OptionResult)?;
+    Ok(ledger(
+        add_units(scale_units(h, h_calls)?, scale_units(e, e_calls)?)?,
+        None,
+        None,
+    ))
+}
+
 pub(super) fn uuid_prefix(
     constants: &RequiredConstants,
     bytes: u64,
@@ -465,6 +481,25 @@ fn multiply(left: u64, right: u64) -> Result<u64, Refusal> {
 mod tests {
     use super::*;
     use std::slice::from_ref;
+
+    #[test]
+    fn coordinator_bases_keep_transfers_and_own_callbacks_separate() {
+        let constants = RequiredConstants::reviewed();
+        for (h, e, units) in [
+            (0, 0, [0; 7]),
+            (2, 0, [128, 64, 64, 0, 0x4000, 2_048, 2_048]),
+            (0, 3, [48, 6, 6, 0, 6_144, 768, 768]),
+            (2, 3, [176, 70, 70, 0, 22_528, 2_816, 2_816]),
+        ] {
+            assert_effect(coordinator_bases(&constants, h, e), units, None, None);
+        }
+        for (h, e) in [(u64::MAX, 0), (0, u64::MAX)] {
+            assert_eq!(coordinator_bases(&constants, h, e), Err(Refusal::Overflow));
+        }
+        let mut missing = constants;
+        missing.e_coefficients[0] = None;
+        assert_eq!(coordinator_bases(&missing, 0, 0), Err(Refusal::Constants));
+    }
 
     fn assert_effect(
         result: Result<WorkLedger, Refusal>,

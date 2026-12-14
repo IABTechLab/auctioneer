@@ -23,12 +23,16 @@
 
 mod caller;
 mod context;
-pub(super) use context::CoordinatorSources;
+pub(super) use context::{
+    CoordinatorHelper, CoordinatorProjection, CoordinatorSources, CoordinatorStage,
+    CoordinatorWork, OwnPopulationBound, TransferPort, TransferScope,
+};
 mod entropy;
 mod histories;
 pub(super) use histories::SearchHistory;
 pub(super) mod partition;
 mod prefix;
+pub(super) mod source_events;
 use super::operations::{self, Primitive, model::Recipe};
 #[cfg(test)]
 use crate::schema_build::application::CapturedSeed;
@@ -51,7 +55,7 @@ pub(super) use context::{StackSelectionRefusal, stack_function, stack_profile_ma
 pub(super) use entropy::{Refusal as SeedRefusal, SeedEntryPopulation, seed_entry_population};
 pub(super) use histories::{
     DeclarationHistory, Refusal as HistoryRefusal, SourceCallCensus, SourceHistories,
-    inspect_source_histories, source_search_histories,
+    inspect_source_histories, native_budget_profiles, native_budget_work, source_search_histories,
 };
 pub(super) use prefix::{ScalarContract, ScalarRefusal, scalar_source_dispositions};
 use serde_json::Value;
@@ -90,6 +94,11 @@ context_source_data! {
 
 pub(super) fn context_source_paths() -> &'static [(SourceRole, &'static str)] {
     CONTEXT_PATHS
+}
+
+#[cfg(test)]
+pub(super) fn format_source_fixture() -> &'static [u8] {
+    FORMATS
 }
 
 // Keep the real window's checked operands; do not reconstruct ScalarData or

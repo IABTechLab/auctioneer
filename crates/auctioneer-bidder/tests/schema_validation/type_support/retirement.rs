@@ -6,7 +6,7 @@
 //! The report owner still owes dependency-tuple checks; this data discharges none.
 //! Exact types remain in the paired `Graph`; `Closure` alone is not source proof.
 
-use super::graph::{Body, Graph, Id, Ty, Variant};
+use super::graph::{Body, Field, Graph, Id, Ty, Variant};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -28,7 +28,25 @@ pub(in crate::schema_validation) enum Rule {
 pub(in crate::schema_validation) enum NominalRule {
     Struct(Vec<(String, Rule)>),
     ScalarEnum,
+    // Only one alternative is active; never sum all alternatives as owners.
+    FixedPayloadEnum(Vec<FixedPayloadVariant>),
     JsonField { payload: Rule },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct FixedPayloadVariant {
+    name: String,
+    fields: Vec<(String, Ty, Rule)>,
+}
+
+impl FixedPayloadVariant {
+    pub(in crate::schema_validation) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(in crate::schema_validation) fn fields(&self) -> &[(String, Ty, Rule)] {
+        &self.fields
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -142,6 +160,8 @@ fn derive_owner(
     let body = graph.nodes.get(id).ok_or(Refusal::MissingOwner)?;
     let rule = if id.module == "auctioneer_openrtb::types::field" && id.name == "JsonField" {
         derive_json_field(id, body, graph, nodes, visiting)?
+    } else if id.module == "auctioneer_openrtb::ext::request_prebid" && id.name == "DebugSignal" {
+        derive_debug_signal(id, body, graph, nodes, visiting)?
     } else {
         if !id.arguments.is_empty() {
             return Err(Refusal::UnsupportedType);
@@ -177,6 +197,84 @@ fn derive_owner(
     visiting.remove(id);
     nodes.insert(id.clone(), rule);
     Ok(())
+}
+
+// Only this existing canonical own type has the finite scalar-payload profile.
+// The paired graph and existing compiled no-Drop witness still own provenance.
+fn derive_debug_signal(
+    id: &Id,
+    body: &Body,
+    graph: &Graph,
+    nodes: &mut BTreeMap<Id, NominalRule>,
+    visiting: &mut BTreeSet<Id>,
+) -> Result<NominalRule, Refusal> {
+    if !id.arguments.is_empty() {
+        return Err(Refusal::UnsupportedType);
+    }
+    let Body::Enum(variants) = body else {
+        return Err(Refusal::UnsupportedType);
+    };
+    let [
+        Variant {
+            name: int,
+            fields: int_fields,
+        },
+        Variant {
+            name: boolean,
+            fields: bool_fields,
+        },
+    ] = variants.as_slice()
+    else {
+        return Err(Refusal::UnsupportedType);
+    };
+    let [
+        Field {
+            name: int_field,
+            ty: Ty::External("core::primitive::i32", int_arguments),
+        },
+    ] = int_fields.as_slice()
+    else {
+        return Err(Refusal::UnsupportedType);
+    };
+    let [
+        Field {
+            name: bool_field,
+            ty: Ty::External("core::primitive::bool", bool_arguments),
+        },
+    ] = bool_fields.as_slice()
+    else {
+        return Err(Refusal::UnsupportedType);
+    };
+    if int != "Int"
+        || boolean != "Bool"
+        || int_field != "0"
+        || bool_field != "0"
+        || !int_arguments.is_empty()
+        || !bool_arguments.is_empty()
+    {
+        return Err(Refusal::UnsupportedType);
+    }
+    let alternatives = variants
+        .iter()
+        .map(|variant| {
+            let fields = variant
+                .fields
+                .iter()
+                .map(|field| {
+                    Ok((
+                        field.name.clone(),
+                        field.ty.clone(),
+                        derive_type(&field.ty, graph, nodes, visiting)?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, Refusal>>()?;
+            Ok(FixedPayloadVariant {
+                name: variant.name.clone(),
+                fields,
+            })
+        })
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    Ok(NominalRule::FixedPayloadEnum(alternatives))
 }
 
 fn derive_json_field(
@@ -290,7 +388,7 @@ fn derive_type(
 
 #[cfg(test)]
 mod tests {
-    use super::{Closure, Refusal, derive};
+    use super::{Closure, FixedPayloadVariant, Refusal, derive};
     use crate::schema_validation::type_support::graph::{Body, Field, Graph, Id, Ty, Variant};
     use crate::schema_validation::type_support::{
         LastRelease, NominalRule, NormalRetirement, NormalRetirementRefusal, Rule,
@@ -384,6 +482,149 @@ mod tests {
             Err(NormalRetirementRefusal::Correspondence)
         ));
         assert_eq!(NormalRetirement::new(&graph, &closure).map(|_| ()), Ok(()));
+    }
+
+    fn debug_signal_graph() -> Graph {
+        let id = Id {
+            module: "auctioneer_openrtb::ext::request_prebid".into(),
+            name: "DebugSignal".into(),
+            arguments: vec![],
+        };
+        Graph {
+            roots: vec![id.clone()],
+            nodes: BTreeMap::from([(
+                id,
+                Body::Enum(vec![
+                    Variant {
+                        name: "Int".into(),
+                        fields: vec![field("0", external("core::primitive::i32", vec![]))],
+                    },
+                    Variant {
+                        name: "Bool".into(),
+                        fields: vec![field("0", external("core::primitive::bool", vec![]))],
+                    },
+                ]),
+            )]),
+        }
+    }
+
+    #[test]
+    fn retirement_exact_debug_signal_preserves_typed_alternatives() {
+        let graph = debug_signal_graph();
+        let id = Id {
+            module: "auctioneer_openrtb::ext::request_prebid".into(),
+            name: "DebugSignal".into(),
+            arguments: vec![],
+        };
+        assert_eq!(
+            derive(&graph),
+            Ok(Closure {
+                roots: vec![id.clone()],
+                nodes: BTreeMap::from([(
+                    id,
+                    NominalRule::FixedPayloadEnum(vec![
+                        FixedPayloadVariant {
+                            name: "Int".into(),
+                            fields: vec![(
+                                "0".into(),
+                                external("core::primitive::i32", vec![]),
+                                Rule::Scalar,
+                            )],
+                        },
+                        FixedPayloadVariant {
+                            name: "Bool".into(),
+                            fields: vec![(
+                                "0".into(),
+                                external("core::primitive::bool", vec![]),
+                                Rule::Scalar,
+                            )],
+                        },
+                    ]),
+                )]),
+            })
+        );
+    }
+
+    #[test]
+    fn retirement_exact_debug_signal_refuses_identity_shadow_and_shape_changes() {
+        let original = debug_signal_graph();
+        let id = original.roots[0].clone();
+        let body = original.nodes[&id].clone();
+        assert_eq!(derive(&original).map(|_| ()), Ok(()));
+        let mut wrong_module = id.clone();
+        wrong_module.module = "fake_module".into();
+        let mut wrong_name = id.clone();
+        wrong_name.name = "FakeScalar".into();
+        let mut generic = id.clone();
+        generic
+            .arguments
+            .push(external("core::primitive::u32", vec![]));
+        for changed_id in [wrong_module, wrong_name, generic] {
+            assert_eq!(
+                derive(&Graph {
+                    roots: vec![changed_id.clone()],
+                    nodes: BTreeMap::from([(changed_id, body.clone())]),
+                }),
+                Err(Refusal::UnsupportedType)
+            );
+        }
+        for ty in [
+            external("core::primitive::u32", vec![]),
+            external("std::string::String", vec![]),
+            external("fake_module::i32", vec![]),
+            Ty::Own(owner("i32")),
+            Ty::Parameter("T".into()),
+            external(
+                "core::primitive::i32",
+                vec![external("core::primitive::u32", vec![])],
+            ),
+        ] {
+            let mut changed = debug_signal_graph();
+            let Body::Enum(variants) = changed.nodes.get_mut(&id).unwrap() else {
+                panic!("DebugSignal fixture")
+            };
+            variants[0].fields[0].ty = ty;
+            assert_eq!(derive(&changed), Err(Refusal::UnsupportedType));
+        }
+        let Body::Enum(variants) = &body else {
+            panic!("DebugSignal fixture")
+        };
+        let mut shapes = vec![Body::Struct(vec![])];
+        let mut wrong_tag = variants.clone();
+        wrong_tag[0].name = "Other".into();
+        shapes.push(Body::Enum(wrong_tag));
+        let mut wrong_field = variants.clone();
+        wrong_field[0].fields[0].name = "value".into();
+        shapes.push(Body::Enum(wrong_field));
+        let mut reversed = variants.clone();
+        reversed.reverse();
+        shapes.push(Body::Enum(reversed));
+        let mut extra = variants.clone();
+        extra.push(Variant {
+            name: "Extra".into(),
+            fields: vec![],
+        });
+        shapes.push(Body::Enum(extra));
+        let mut unit = variants.clone();
+        for variant in &mut unit {
+            variant.fields.clear();
+        }
+        shapes.push(Body::Enum(unit));
+        let mut extra_field = variants.clone();
+        extra_field[0]
+            .fields
+            .push(field("1", external("core::primitive::i32", vec![])));
+        shapes.push(Body::Enum(extra_field));
+        for changed_body in shapes {
+            assert_eq!(
+                derive(&Graph {
+                    roots: vec![id.clone()],
+                    nodes: BTreeMap::from([(id.clone(), changed_body)]),
+                }),
+                Err(Refusal::UnsupportedType)
+            );
+        }
+        assert_eq!(derive(&debug_signal_graph()).map(|_| ()), Ok(()));
     }
 
     #[test]

@@ -39,6 +39,35 @@ struct ScalarInputs {
     numbers: u64,
 }
 
+// Per-attempt input ceilings are source-owned. The three scalar categories
+// deliberately overlap here: each is bounded by J, so summing them is safe
+// without assuming a particular input distribution or successful admission.
+pub(super) fn scalar_prefix_effects(
+    constants: &RequiredConstants,
+    bytes: u64,
+    nodes: u64,
+    attempts: u64,
+) -> Result<WorkLedger, EffectRefusal> {
+    super::check_constants(constants).map_err(EffectRefusal::Premise)?;
+    let one = approved_scalar_effects(
+        constants,
+        ScalarInputs {
+            raw_utf8_bytes: bytes,
+            strings: nodes,
+            null_or_bool: nodes,
+            numbers: nodes,
+        },
+    )?;
+    let events = one.source_visits.ok_or(EffectRefusal::Inputs)?;
+    let total = multiply(events, attempts)?;
+    Ok(WorkLedger {
+        source_visits: Some(total),
+        scanned_bytes: Some(total),
+        copied_bytes: Some(total),
+        ..WorkLedger::default()
+    })
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EffectRefusal {
     Premise(Refusal),
@@ -201,6 +230,16 @@ fn iterator_effect(
     Ok(helper_ledger(units, Some(advances), map_visits))
 }
 
+// The approved J1 map-event inequality only; scans and all technical/source
+// applicability remain with the existing whole J1 row.
+pub(in crate::schema_validation) fn j1_map_visits_upper(
+    nodes: u64,
+    invocations: u64,
+) -> Option<u64> {
+    let per_lookup = nodes.checked_mul(2)?.checked_add(2)?;
+    per_lookup.checked_mul(invocations)
+}
+
 pub(super) fn j1_source_effects(
     constants: &RequiredConstants,
     bytes: u64,
@@ -208,11 +247,8 @@ pub(super) fn j1_source_effects(
     inputs: &[(u64, u64)],
 ) -> Result<WorkLedger, EffectRefusal> {
     super::check_helper_constants(&constants.helpers).map_err(EffectRefusal::Premise)?;
-    let [entry_visits, final_visits, scan_coefficient] = constants.helpers.j1_lookup;
-    let per_lookup_visits = add(
-        multiply(required(entry_visits, Premise::J1)?, nodes)?,
-        required(final_visits, Premise::J1)?,
-    )?;
+    let scan_coefficient = constants.helpers.j1_lookup[2];
+    let per_lookup_visits = j1_map_visits_upper(nodes, 1).ok_or(EffectRefusal::Overflow)?;
     let scan_factor = required(scan_coefficient, Premise::J1)?;
     let mut visits = 0;
     let mut scans = 0;
@@ -575,7 +611,13 @@ fn scalar_effects(
     input: ScalarInputs,
 ) -> Result<WorkLedger, EffectRefusal> {
     validate_fixture(packet, binding).map_err(EffectRefusal::Premise)?;
-    let c = &packet.constants;
+    approved_scalar_effects(&packet.constants, input)
+}
+
+fn approved_scalar_effects(
+    c: &RequiredConstants,
+    input: ScalarInputs,
+) -> Result<WorkLedger, EffectRefusal> {
     let events = add(
         add(
             multiply(required(c.s1_raw, Premise::S1)?, input.raw_utf8_bytes)?,
@@ -1409,8 +1451,22 @@ mod tests {
         assert_accessor_source_overflow();
     }
 
+    fn assert_shared_j1_map_events() {
+        for (nodes, invocations, expected) in [
+            (0, 0, Some(0)),
+            (0, 1, Some(2)),
+            (3, 5, Some(40)),
+            (7, 2, Some(32)),
+            (u64::MAX, 0, None),
+            (0, u64::MAX, None),
+        ] {
+            assert_eq!(j1_map_visits_upper(nodes, invocations), expected);
+        }
+    }
+
     #[test]
     fn json_lookup_effects_lift_caps_before_population_and_preserve_unknown_units() {
+        assert_shared_j1_map_events();
         let packet = packet();
         for (bytes, nodes, query, calls, visits, scans) in [
             (0, 0, 5, 1, 2, 0),
@@ -1819,6 +1875,41 @@ mod tests {
         missing.constants.s1_raw = None;
         assert_eq!(
             scalar_effects(&missing, &binding, empty),
+            Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::S1)))
+        );
+    }
+
+    #[test]
+    fn scalar_prefixes_include_refused_attempts_and_independent_input_axes() {
+        let constants = RequiredConstants::reviewed();
+        for (bytes, nodes, attempts, expected) in [
+            (0, 0, 1, 0),
+            (11, 0, 1, 77),
+            (0, 3, 1, 504),
+            (11, 3, 1, 581),
+            (11, 3, 2, 1_162),
+            (0x0001_0000, 4_096, 1, 1_146_880),
+            (11, 3, 0, 0),
+        ] {
+            let work = scalar_prefix_effects(&constants, bytes, nodes, attempts).unwrap();
+            assert_eq!(work.source_visits, Some(expected));
+            assert_eq!(work.scanned_bytes, Some(expected));
+            assert_eq!(work.copied_bytes, Some(expected));
+            assert_eq!(work.components()[1..6], [None; 5]);
+            assert_eq!(work.components()[8..], [None; 6]);
+        }
+        // A zero execution population cannot erase an invalid per-attempt
+        // formula or a missing premise constant.
+        for (bytes, nodes, attempts) in [(u64::MAX, 0, 0), (0, u64::MAX, 0), (11, 3, u64::MAX)] {
+            assert_eq!(
+                scalar_prefix_effects(&constants, bytes, nodes, attempts),
+                Err(EffectRefusal::Overflow)
+            );
+        }
+        let mut missing = constants;
+        missing.s1_raw = None;
+        assert_eq!(
+            scalar_prefix_effects(&missing, 0, 0, 0),
             Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::S1)))
         );
     }

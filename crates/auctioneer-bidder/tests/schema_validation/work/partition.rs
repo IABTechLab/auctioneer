@@ -287,6 +287,197 @@ pub(in crate::schema_validation) struct BoundaryProfile {
     callback_uses: Option<Vec<(Site, Binding)>>,
 }
 
+// Metadata from the existing closed generated Recipe, not a dependency-cost
+// certificate. Private construction keeps zeros behind the complete census.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedStructuralAbsence {
+    functions: BTreeSet<usize>,
+    primitives: BTreeSet<(Site, Primitive)>,
+    equality_visits: u64,
+    uniqueness_visits: u64,
+}
+
+impl GeneratedStructuralAbsence {
+    // Equality and uniqueness only. Property examinations and every other
+    // helper/library unit remain unproved by this generated-source absence.
+    pub(in crate::schema_validation) const fn effect_input(&self) -> (u64, u64) {
+        (self.equality_visits, self.uniqueness_visits)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum PropertySourceRequirement {
+    CanonicalClosedRecipe,
+    OriginalSourceWindow,
+    BorrowedInputAndNodeCap,
+    CallerFactoryValidationPopulations,
+    ApprovedBoundaryRows,
+    OwnedCacheTransferAndRelease,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum PropertyNonJson {
+    Readiness,
+    CacheConstruction,
+    RegexInput,
+    RegexHalfSearch,
+    UuidBytes,
+    HostnameBytes,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum PropertyMemberCoverage {
+    ObjectMembers { successful_advances_upper: u64 },
+    ArrayItems,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum PropertyCoveredBy {
+    Accessor(AccessorHelper),
+    StringRoute,
+    Iterator {
+        driver: Site,
+        traversals_upper: u64,
+        successful_advances_upper: u64,
+        members: PropertyMemberCoverage,
+    },
+    // Each object-member examination belongs to this exact J1 map-event owner.
+    // These are its real retained inputs, not another copy of its effect price.
+    Lookup {
+        nodes_cap: u64,
+        query_bytes: u64,
+        invocations_upper: u64,
+    },
+    Numeric(NumericHelper),
+    OwnedFactoryTransfer,
+    NonJson(PropertyNonJson),
+    Unresolved,
+}
+
+// Every row retains the exact source receiver/argument/result lineage.
+// These are covered-by REQUIREMENTS for the existing approved-row joins;
+// unresolved and not-yet-applied helper work is never assigned a zero.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct PropertyBoundaryCoverage {
+    profile: BoundaryProfile,
+    covered_by: PropertyCoveredBy,
+}
+
+impl PropertyBoundaryCoverage {
+    pub(in crate::schema_validation) fn source_profile(&self) -> &BoundaryProfile {
+        &self.profile
+    }
+
+    pub(in crate::schema_validation) const fn covered_by(&self) -> &PropertyCoveredBy {
+        &self.covered_by
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct PropertySourceBound {
+    population: CoupledPopulation,
+    node_cap: u64,
+    source_requirements: BTreeSet<PropertySourceRequirement>,
+    boundary_roles: BTreeSet<BoundaryKey>,
+    absence: GeneratedStructuralAbsence,
+    factory: (u64, u64),
+    validation: (u64, u64),
+    own_upper: u64,
+    mapping: Vec<PropertyRuleEvent>,
+    frontier: Vec<PropertyBoundaryCoverage>,
+}
+
+impl PropertySourceBound {
+    // Conditional on the retained source requirements and each existing approved-row
+    // applicability join. No helper price or completed Work ledger is created.
+    pub(in crate::schema_validation) fn property_visits_upper(
+        &self,
+    ) -> Result<u64, CoupledRefusal> {
+        property_check_retained_scope(self)?;
+        let mut iterators = BTreeMap::new();
+        let mut lookups = Vec::new();
+        for row in &self.frontier {
+            match row.covered_by() {
+                PropertyCoveredBy::Iterator { .. } => {
+                    property_reconcile_iterator(row, &mut iterators)?;
+                }
+                PropertyCoveredBy::Lookup {
+                    nodes_cap,
+                    query_bytes,
+                    invocations_upper,
+                } => {
+                    if *nodes_cap != self.node_cap
+                        || json_lookup_query_bytes(&row.profile)? != *query_bytes
+                    {
+                        return Err(CoupledRefusal::BoundaryCoverage);
+                    }
+                    lookups.push((*nodes_cap, *invocations_upper));
+                }
+                PropertyCoveredBy::Accessor(_)
+                | PropertyCoveredBy::StringRoute
+                | PropertyCoveredBy::Numeric(_)
+                | PropertyCoveredBy::OwnedFactoryTransfer
+                | PropertyCoveredBy::NonJson(_) => property_require_non_member(row)?,
+                PropertyCoveredBy::Unresolved => return Err(CoupledRefusal::BoundaryCoverage),
+            }
+        }
+        let mut total = self.own_upper;
+        for (nodes, invocations) in lookups {
+            // Allocation absence says nothing about readonly member examinations.
+            let visits = operations::premises::j1_map_visits_upper(nodes, invocations)
+                .ok_or(CoupledRefusal::Overflow)?;
+            total = total.checked_add(visits).ok_or(CoupledRefusal::Overflow)?;
+        }
+        for (_, coverage) in iterators {
+            let visits = property_iterator_members(&coverage)?;
+            total = total.checked_add(visits).ok_or(CoupledRefusal::Overflow)?;
+        }
+        Ok(total)
+    }
+
+    // OWN source only, not the complete property_visits ledger component.
+    pub(in crate::schema_validation) const fn own_rule_upper(&self) -> u64 {
+        self.own_upper
+    }
+
+    pub(in crate::schema_validation) fn boundary_frontier(&self) -> &[PropertyBoundaryCoverage] {
+        &self.frontier
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PropertyRuleRole {
+    EntryOrRegion,
+    RuleApplication,
+    RuleOperandOrResult,
+    ScalarRule,
+    RuleSelection,
+    PatternAlternatives,
+    GuardDecision,
+    ShortCircuitDecisions,
+    MemberDriver,
+    OptionDispatch,
+    OwnerOrOutcome,
+    OptionalExit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PropertyOwnCounter {
+    Source,
+    Control,
+}
+
+// A slot may be unused; this does not redefine every Op as a property exam.
+// Source-site coverage DATA only. Static row counts do not price execution;
+// the retained OwnOccurrences polynomials supply all dynamic multiplicities.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PropertyRuleEvent {
+    site: Site,
+    role: PropertyRuleRole,
+    counter: PropertyOwnCounter,
+    events_at_one_reach: usize,
+}
+
 // Only our executable-node, decision and scalar-test contributions. These do
 // not price opaque bodies or make any other WorkLedger component zero.
 #[derive(Debug, Eq, PartialEq)]
@@ -431,6 +622,165 @@ impl CoupledSearchBounds {
         self.validation_boundary_profiles(recipe)?;
         let [(_, source), (_, control), (_, scalar)] = self.checked_own_source_populations()?;
         Ok(operations::WorkLedger::own_source(source, control, scalar))
+    }
+
+    // Check all reached generated functions, irrespective of F or V. The
+    // enclosing source handoff still owns canonical identity and window closure.
+    pub(in crate::schema_validation) fn generated_structural_absence(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<GeneratedStructuralAbsence, CoupledRefusal> {
+        self.boundary_profiles(recipe)?;
+        coupled_source_calls(recipe)?;
+        let functions = closed_generated_functions(recipe, &self.input)?;
+        let mut primitives = BTreeSet::new();
+        for id in &functions {
+            let function = recipe
+                .functions
+                .get(id)
+                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+            operations::model::walk(&function.body, &mut |op| {
+                if op.site.function != *id || op.site.lexical.is_empty() {
+                    return Err(operations::Refusal::UnsupportedSource);
+                }
+                record_structural_absence(op, &mut primitives)
+            })
+            .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+        }
+        Ok(GeneratedStructuralAbsence {
+            functions,
+            primitives,
+            equality_visits: 0,
+            uniqueness_visits: 0,
+        })
+    }
+
+    // Our rule applications enter a source node; implicit alternatives, guards
+    // and short circuits enter retained control events. Borrowed member yielding
+    // and lookup probes belong to the I1/J1 frontier, not another own event.
+    // S+C is only an upper envelope: ordinary operand/owner events may be slack.
+    // Static mapping-row counts never price execution or dependency work.
+    pub(in crate::schema_validation) fn property_source_bound(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<PropertySourceBound, CoupledRefusal> {
+        let absence = self.generated_structural_absence(recipe)?;
+        let mapping = property_rule_mapping(recipe, &absence)?;
+        let profiles = self.boundary_profiles(recipe)?;
+        let frontier = self.property_source_frontier(recipe, profiles)?;
+        // Applicability and closed source checks precede even F=V=0.
+        let factory = property_checked_sum(
+            self.factory_own_source_work(recipe)?,
+            self.input.population.factories,
+        )?;
+        let validation = property_checked_sum(
+            self.checked_own_source_populations()?,
+            self.input.population.validations,
+        )?;
+        let own_upper = property_own_upper(factory, validation)?;
+        let boundary_roles = frontier
+            .iter()
+            .map(|row| {
+                (
+                    row.profile.site.function,
+                    row.profile.site.lexical.clone(),
+                    row.profile.role.clone(),
+                )
+            })
+            .collect();
+        Ok(PropertySourceBound {
+            population: self.input.population,
+            node_cap: self.input.node_cap,
+            source_requirements: property_scope_requirements(),
+            boundary_roles,
+            absence,
+            factory,
+            validation,
+            own_upper,
+            mapping,
+            frontier,
+        })
+    }
+
+    fn property_source_frontier(
+        &self,
+        recipe: &Recipe,
+        profiles: Vec<BoundaryProfile>,
+    ) -> Result<Vec<PropertyBoundaryCoverage>, CoupledRefusal> {
+        let mut pending = BTreeMap::new();
+        for row in self
+            .accessor_site_bounds(recipe)?
+            .into_iter()
+            .chain(self.factory_accessor_site_bounds(recipe)?)
+        {
+            property_record_coverage(
+                &mut pending,
+                &row.profile,
+                PropertyCoveredBy::Accessor(row.helper),
+            )?;
+        }
+        let wrapper = profiles
+            .iter()
+            .find(|profile| {
+                profile.site == self.input.factory.wrapper_map.site
+                    && profile.role
+                        == BoundaryRole::Callback(Primitive::ValueAccess, "Option::map".to_owned())
+            })
+            .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        property_record_coverage(
+            &mut pending,
+            wrapper,
+            PropertyCoveredBy::OwnedFactoryTransfer,
+        )?;
+        self.property_direct_frontier(recipe, &profiles, &mut pending)?;
+        for row in self.iterator_site_bounds(recipe)? {
+            property_record_iterator(recipe, row, &mut pending)?;
+        }
+        property_finish_frontier(profiles, pending)
+    }
+
+    fn property_direct_frontier(
+        &self,
+        recipe: &Recipe,
+        profiles: &[BoundaryProfile],
+        pending: &mut BTreeMap<BoundaryKey, PropertyCoveredBy>,
+    ) -> Result<(), CoupledRefusal> {
+        property_record_direct(
+            profiles,
+            Primitive::StringAccess,
+            self.string_site_bounds(recipe)?
+                .into_iter()
+                .map(|row| (row.site, PropertyCoveredBy::StringRoute))
+                .collect(),
+            pending,
+        )?;
+        property_record_direct(
+            profiles,
+            Primitive::MapAccess,
+            self.json_lookup_site_bounds(recipe)?
+                .into_iter()
+                .map(|row| {
+                    (
+                        row.site,
+                        PropertyCoveredBy::Lookup {
+                            nodes_cap: self.input.node_cap,
+                            query_bytes: row.query_bytes,
+                            invocations_upper: row.population.invocations_upper,
+                        },
+                    )
+                })
+                .collect(),
+            pending,
+        )?;
+        property_record_direct(
+            profiles,
+            Primitive::Numeric,
+            self.numeric_site_bounds(recipe)?
+                .into_iter()
+                .map(|row| (row.site, PropertyCoveredBy::Numeric(row.helper)))
+                .collect(),
+            pending,
+        )
     }
 
     pub(super) fn check_boundary_coverage(&self, recipe: &Recipe) -> Result<(), CoupledRefusal> {
@@ -1805,6 +2155,749 @@ fn population_matches(
         attempts,
     )?;
     Ok(population == &expected)
+}
+
+fn property_scope_requirements() -> BTreeSet<PropertySourceRequirement> {
+    BTreeSet::from([
+        PropertySourceRequirement::CanonicalClosedRecipe,
+        PropertySourceRequirement::OriginalSourceWindow,
+        PropertySourceRequirement::BorrowedInputAndNodeCap,
+        PropertySourceRequirement::CallerFactoryValidationPopulations,
+        PropertySourceRequirement::ApprovedBoundaryRows,
+        PropertySourceRequirement::OwnedCacheTransferAndRelease,
+    ])
+}
+
+fn property_check_retained_scope(data: &PropertySourceBound) -> Result<(), CoupledRefusal> {
+    if data.source_requirements != property_scope_requirements()
+        || data.node_cap == 0
+        || data.absence.functions.is_empty()
+        || data.mapping.is_empty()
+        || data.factory.0 == 0
+        || data.validation.0 == 0
+        || data.absence.effect_input() != (0, 0)
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    for (each, population, expected) in [
+        (data.factory.0, data.population.factories, data.factory.1),
+        (
+            data.validation.0,
+            data.population.validations,
+            data.validation.1,
+        ),
+    ] {
+        if each
+            .checked_mul(population)
+            .ok_or(CoupledRefusal::Overflow)?
+            != expected
+        {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+    }
+    if property_own_upper(data.factory, data.validation)? != data.own_upper
+        || data.mapping.iter().any(|event| {
+            !data.absence.functions.contains(&event.site.function)
+                || event.site.lexical.is_empty()
+                || event.events_at_one_reach == 0
+        })
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let mut seen = BTreeSet::new();
+    for row in &data.frontier {
+        let key = (
+            row.profile.site.function,
+            row.profile.site.lexical.clone(),
+            row.profile.role.clone(),
+        );
+        if !seen.insert(key) {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+    }
+    if seen != data.boundary_roles {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn property_require_non_member(row: &PropertyBoundaryCoverage) -> Result<(), CoupledRefusal> {
+    // The request/dispatch is already an own rule event. These exact internal
+    // profiles operate on tags/lengths/borrowed bytes/scalars/cache ownership,
+    // not object members or schema rules. Their other effects are NOT zero:
+    // the existing approved whole-helper/transfer owners remain mandatory.
+    let valid = match row.covered_by() {
+        PropertyCoveredBy::Accessor(helper) => accessor_helper(&row.profile)? == *helper,
+        PropertyCoveredBy::StringRoute => {
+            string_helpers(&row.profile)?;
+            true
+        }
+        PropertyCoveredBy::Numeric(helper) => numeric_helper(&row.profile)? == *helper,
+        PropertyCoveredBy::NonJson(kind) => property_non_json_profile(&row.profile) == Some(*kind),
+        PropertyCoveredBy::OwnedFactoryTransfer => property_owned_transfer_domain(&row.profile),
+        PropertyCoveredBy::Iterator { .. }
+        | PropertyCoveredBy::Lookup { .. }
+        | PropertyCoveredBy::Unresolved => false,
+    };
+    if !valid {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn property_owned_transfer_domain(profile: &BoundaryProfile) -> bool {
+    let Some(receiver) = &profile.receiver else {
+        return false;
+    };
+    let (Ty::Option(inner), Ty::Option(outer)) = (&receiver.ty, &profile.result.ty) else {
+        return false;
+    };
+    let [parameter] = profile.parameters.as_slice() else {
+        return false;
+    };
+    profile.role == BoundaryRole::Callback(Primitive::ValueAccess, "Option::map".to_owned())
+        && matches!(inner.as_ref(), Ty::Cache(_))
+        && matches!(outer.as_ref(), Ty::Cache(_))
+        && profile.callback_uses.is_some()
+        && profile.arguments.is_empty()
+        && !receiver.borrowed
+        && !profile.result.borrowed
+        && parameter.ty == **inner
+        && !parameter.borrowed
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PropertyIteratorReconciliation {
+    owner: PropertyCoveredBy,
+    setup: bool,
+    driver: bool,
+}
+
+fn property_reconcile_iterator(
+    row: &PropertyBoundaryCoverage,
+    owners: &mut BTreeMap<Site, PropertyIteratorReconciliation>,
+) -> Result<(), CoupledRefusal> {
+    let PropertyCoveredBy::Iterator {
+        driver, members, ..
+    } = row.covered_by()
+    else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let expected_collection = match members {
+        PropertyMemberCoverage::ObjectMembers { .. } => Ty::Map,
+        PropertyMemberCoverage::ArrayItems => Ty::Array,
+    };
+    let is_driver = match &row.profile.role {
+        BoundaryRole::Iteration(Primitive::IteratorProtocol, _) => {
+            if row.profile.site != *driver
+                || row.profile.iteration_collection.as_ref() != Some(&expected_collection)
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            true
+        }
+        BoundaryRole::Direct(Primitive::IteratorProtocol, _) => {
+            let Some(receiver) = &row.profile.receiver else {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            };
+            if receiver.ty != expected_collection || !receiver.borrowed {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            false
+        }
+        BoundaryRole::Direct(_, _)
+        | BoundaryRole::Callback(_, _)
+        | BoundaryRole::Iteration(_, _) => {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+    };
+    let coverage = owners
+        .entry(driver.clone())
+        .or_insert_with(|| PropertyIteratorReconciliation {
+            owner: row.covered_by.clone(),
+            setup: false,
+            driver: false,
+        });
+    if coverage.owner != row.covered_by {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let found = if is_driver {
+        &mut coverage.driver
+    } else {
+        &mut coverage.setup
+    };
+    if *found {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    *found = true;
+    Ok(())
+}
+
+fn property_iterator_members(
+    coverage: &PropertyIteratorReconciliation,
+) -> Result<u64, CoupledRefusal> {
+    let PropertyCoveredBy::Iterator {
+        traversals_upper,
+        successful_advances_upper,
+        members,
+        ..
+    } = &coverage.owner
+    else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if !coverage.setup
+        || !coverage.driver
+        || (*traversals_upper == 0 && *successful_advances_upper != 0)
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    match members {
+        PropertyMemberCoverage::ObjectMembers {
+            successful_advances_upper: member_upper,
+        } => {
+            if member_upper != successful_advances_upper {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            Ok(*member_upper)
+        }
+        // The exact slice driver has no object-member/rule loop inside it;
+        // callback rules remain in own_upper, never a second library charge.
+        PropertyMemberCoverage::ArrayItems => Ok(0),
+    }
+}
+
+fn property_checked_sum(
+    rows: [(u64, u64); 3],
+    population: u64,
+) -> Result<(u64, u64), CoupledRefusal> {
+    let [(source, source_total), (control, control_total), _scalar] = rows;
+    let each = source
+        .checked_add(control)
+        .ok_or(CoupledRefusal::Overflow)?;
+    // Check the per-entry sum first: zero populations cannot hide overflow.
+    let total = each
+        .checked_mul(population)
+        .ok_or(CoupledRefusal::Overflow)?;
+    if source.checked_mul(population) != Some(source_total)
+        || control.checked_mul(population) != Some(control_total)
+        || source_total.checked_add(control_total) != Some(total)
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok((each, total))
+}
+
+fn property_record_coverage(
+    pending: &mut BTreeMap<BoundaryKey, PropertyCoveredBy>,
+    profile: &BoundaryProfile,
+    owner: PropertyCoveredBy,
+) -> Result<(), CoupledRefusal> {
+    let key = (
+        profile.site.function,
+        profile.site.lexical.clone(),
+        profile.role.clone(),
+    );
+    if pending.insert(key, owner).is_some() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn property_record_direct(
+    profiles: &[BoundaryProfile],
+    primitive: Primitive,
+    rows: Vec<(Site, PropertyCoveredBy)>,
+    pending: &mut BTreeMap<BoundaryKey, PropertyCoveredBy>,
+) -> Result<(), CoupledRefusal> {
+    // The existing typed projection checks every full profile in this census
+    // order. Keep role-qualified identities even when erased sites coincide.
+    let selected = profiles.iter().filter(|profile| {
+        matches!(&profile.role, BoundaryRole::Direct(actual, _) if *actual == primitive)
+    }).collect::<Vec<_>>();
+    if selected.len() != rows.len() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    for (profile, (site, owner)) in selected.into_iter().zip(rows) {
+        if profile.site != site {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        property_record_coverage(pending, profile, owner)?;
+    }
+    Ok(())
+}
+
+fn property_record_iterator(
+    recipe: &Recipe,
+    row: &IteratorSiteBound,
+    pending: &mut BTreeMap<BoundaryKey, PropertyCoveredBy>,
+) -> Result<(), CoupledRefusal> {
+    let function = recipe
+        .functions
+        .get(&row.site.function)
+        .ok_or(CoupledRefusal::BoundaryCoverage)?;
+    let mut found = false;
+    operations::model::walk(&function.body, &mut |op| {
+        if property_iterator_operation(op, row, pending)? {
+            if found {
+                return Err(operations::Refusal::UnsupportedSource);
+            }
+            found = true;
+        }
+        Ok(())
+    })
+    .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    if !found {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn property_iterator_operation(
+    op: &Op,
+    row: &IteratorSiteBound,
+    pending: &mut BTreeMap<BoundaryKey, PropertyCoveredBy>,
+) -> Result<bool, operations::Refusal> {
+    if op.site != row.site {
+        return Ok(false);
+    }
+    let Kind::Iterate {
+        protocol,
+        callee,
+        bound,
+        receiver,
+        evaluation,
+        ..
+    } = &op.kind
+    else {
+        return Ok(false);
+    };
+    if *protocol != Primitive::IteratorProtocol
+        || *callee != row.callee
+        || !iterator_matches(evaluation, bound, receiver)
+    {
+        return Err(operations::Refusal::UnsupportedSource);
+    }
+    let Kind::Primitive {
+        lemma,
+        callee: setup,
+        ..
+    } = &evaluation.kind
+    else {
+        return Err(operations::Refusal::UnsupportedSource);
+    };
+    let members = match row.collection {
+        IteratorCollection::Map => PropertyMemberCoverage::ObjectMembers {
+            successful_advances_upper: row.successful_advances.invocations_upper,
+        },
+        IteratorCollection::Array => PropertyMemberCoverage::ArrayItems,
+    };
+    let owner = PropertyCoveredBy::Iterator {
+        driver: row.site.clone(),
+        traversals_upper: row.traversals.invocations_upper,
+        successful_advances_upper: row.successful_advances.invocations_upper,
+        members,
+    };
+    // Setup and advancement share one whole-prefix owner, never two I1 charges.
+    for (site, role) in [
+        (&op.site, BoundaryRole::Iteration(*protocol, callee.clone())),
+        (
+            &evaluation.site,
+            BoundaryRole::Direct(*lemma, setup.clone()),
+        ),
+    ] {
+        let key = (site.function, site.lexical.clone(), role);
+        if pending.insert(key, owner.clone()).is_some() {
+            return Err(operations::Refusal::UnsupportedSource);
+        }
+    }
+    Ok(true)
+}
+
+fn property_finish_frontier(
+    profiles: Vec<BoundaryProfile>,
+    mut pending: BTreeMap<BoundaryKey, PropertyCoveredBy>,
+) -> Result<Vec<PropertyBoundaryCoverage>, CoupledRefusal> {
+    let mut frontier = Vec::new();
+    let mut seen = BTreeSet::new();
+    for profile in profiles {
+        let key = (
+            profile.site.function,
+            profile.site.lexical.clone(),
+            profile.role.clone(),
+        );
+        if !seen.insert(key.clone()) {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        let covered_by = pending.remove(&key).unwrap_or_else(|| {
+            property_non_json_profile(&profile)
+                .map_or(PropertyCoveredBy::Unresolved, PropertyCoveredBy::NonJson)
+        });
+        frontier.push(PropertyBoundaryCoverage {
+            profile,
+            covered_by,
+        });
+    }
+    if !pending.is_empty() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(frontier)
+}
+
+fn property_own_upper(factory: (u64, u64), validation: (u64, u64)) -> Result<u64, CoupledRefusal> {
+    factory
+        .1
+        .checked_add(validation.1)
+        .ok_or(CoupledRefusal::Overflow)
+}
+
+fn property_non_json_profile(profile: &BoundaryProfile) -> Option<PropertyNonJson> {
+    let BoundaryRole::Direct(primitive, callee) = &profile.role else {
+        return None;
+    };
+    if !profile.parameters.is_empty()
+        || profile.callback_uses.is_some()
+        || profile.iteration_collection.is_some()
+        || !profile.string_patterns.is_empty()
+        || !property_non_json_type(&profile.result.ty)
+        || profile
+            .receiver
+            .as_ref()
+            .is_some_and(|receiver| !property_non_json_type(&receiver.ty))
+        || profile
+            .arguments
+            .iter()
+            .any(|(argument, _)| !property_non_json_type(&argument.ty))
+    {
+        return None;
+    }
+    match primitive {
+        Primitive::Readiness => property_readiness_domain(profile, callee),
+        Primitive::CacheConstruction => property_cache_domain(profile, callee),
+        Primitive::RegexSearch => property_regex_domain(profile, callee),
+        Primitive::UuidFormat => property_format_domain(profile, callee, true),
+        Primitive::HostnameFormat => property_format_domain(profile, callee, false),
+        Primitive::ValueAccess
+        | Primitive::StringAccess
+        | Primitive::MapAccess
+        | Primitive::IteratorProtocol
+        | Primitive::Numeric
+        | Primitive::Equality
+        | Primitive::Uniqueness
+        | Primitive::StateMapConstruction
+        | Primitive::Cleanup => None,
+    }
+}
+
+fn property_non_json_type(ty: &Ty) -> bool {
+    match ty {
+        Ty::String
+        | Ty::Number
+        | Ty::Bool
+        | Ty::Scalar
+        | Ty::Regex
+        | Ty::Input
+        | Ty::LazyRegex(_)
+        | Ty::Unit => true,
+        Ty::Cache(owner) => owner == "regex_automata::meta::Cache",
+        Ty::Option(inner) => property_non_json_type(inner),
+        Ty::Tuple(fields) => fields.iter().all(property_non_json_type),
+        Ty::Value | Ty::Map | Ty::Array | Ty::Iterator(_) | Ty::Callback(_) | Ty::Named(_) => false,
+    }
+}
+
+fn property_readiness_domain(profile: &BoundaryProfile, callee: &str) -> Option<PropertyNonJson> {
+    let receiver = profile.receiver.as_ref()?;
+    let Ty::LazyRegex(program) = &receiver.ty else {
+        return None;
+    };
+    let [(argument, None)] = profile.arguments.as_slice() else {
+        return None;
+    };
+    let expected = Binding {
+        ty: Ty::Option(Box::new(Ty::Regex)),
+        ..receiver.clone()
+    };
+    (receiver.borrowed
+        && receiver.declaration.is_none()
+        && receiver.place == *program
+        && receiver.origin == Origin::Static(program.clone())
+        && argument == receiver
+        && profile.result == expected
+        && callee == format!("{:?}::as_ref", receiver.ty))
+    .then_some(PropertyNonJson::Readiness)
+}
+
+fn property_cache_domain(profile: &BoundaryProfile, callee: &str) -> Option<PropertyNonJson> {
+    let receiver = profile.receiver.as_ref()?;
+    let [(argument, None)] = profile.arguments.as_slice() else {
+        return None;
+    };
+    (callee == "Regex::create_cache"
+        && receiver.ty == Ty::Regex
+        && receiver.borrowed
+        && argument == receiver
+        && profile.result.ty == Ty::Cache("regex_automata::meta::Cache".to_owned())
+        && !profile.result.borrowed)
+        .then_some(PropertyNonJson::CacheConstruction)
+}
+
+fn property_regex_domain(profile: &BoundaryProfile, callee: &str) -> Option<PropertyNonJson> {
+    if callee == "regex_automata::Input::new" {
+        let [(subject, None)] = profile.arguments.as_slice() else {
+            return None;
+        };
+        return (profile.receiver.is_none()
+            && subject.ty == Ty::String
+            && subject.borrowed
+            && profile.result.ty == Ty::Input
+            && !profile.result.borrowed)
+            .then_some(PropertyNonJson::RegexInput);
+    }
+    let receiver = profile.receiver.as_ref()?;
+    if callee == "Input::earliest" {
+        let [(input, None), (flag, Some(Atom::Bool(true)))] = profile.arguments.as_slice() else {
+            return None;
+        };
+        return (receiver.ty == Ty::Input
+            && input == receiver
+            && flag.ty == Ty::Bool
+            && profile.result == *receiver)
+            .then_some(PropertyNonJson::RegexInput);
+    }
+    let [(regex, None), (cache, None), (input, None)] = profile.arguments.as_slice() else {
+        return None;
+    };
+    (callee == "Regex::search_half_with"
+        && receiver.ty == Ty::Regex
+        && receiver.borrowed
+        && regex == receiver
+        && cache.borrowed
+        && cache.ty == Ty::Cache("regex_automata::meta::Cache".to_owned())
+        && input.ty == Ty::Input
+        && input.borrowed
+        && accessor_option_program(&profile.result).is_ok_and(|program| program.is_some()))
+    .then_some(PropertyNonJson::RegexHalfSearch)
+}
+
+fn property_format_domain(
+    profile: &BoundaryProfile,
+    callee: &str,
+    uuid: bool,
+) -> Option<PropertyNonJson> {
+    let [(subject, None)] = profile.arguments.as_slice() else {
+        return None;
+    };
+    let (expected, kind) = if uuid {
+        (
+            "crate::schema::staging::formats::uuid",
+            PropertyNonJson::UuidBytes,
+        )
+    } else {
+        (
+            "crate::schema::staging::formats::hostname",
+            PropertyNonJson::HostnameBytes,
+        )
+    };
+    (callee == expected
+        && profile.receiver.is_none()
+        && subject.ty == Ty::String
+        && subject.borrowed
+        && profile.result.ty == Ty::Bool
+        && !profile.result.borrowed
+        && profile.result.origin == Origin::Temporary(profile.site.clone()))
+    .then_some(kind)
+}
+
+fn property_rule_mapping(
+    recipe: &Recipe,
+    absence: &GeneratedStructuralAbsence,
+) -> Result<Vec<PropertyRuleEvent>, CoupledRefusal> {
+    let mut mapping = Vec::new();
+    for id in &absence.functions {
+        let function = recipe
+            .functions
+            .get(id)
+            .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        operations::model::walk(&function.body, &mut |op| {
+            property_map_rule_operation(op, &mut mapping)
+        })
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    }
+    Ok(mapping)
+}
+
+fn property_map_rule_operation(
+    op: &Op,
+    mapping: &mut Vec<PropertyRuleEvent>,
+) -> Result<(), operations::Refusal> {
+    let role = match &op.kind {
+        Kind::Scope { .. } => PropertyRuleRole::EntryOrRegion,
+        Kind::Call { .. } | Kind::Primitive { .. } => PropertyRuleRole::RuleApplication,
+        Kind::Value(_) | Kind::Bind { .. } | Kind::Evaluate(..) => {
+            PropertyRuleRole::RuleOperandOrResult
+        }
+        Kind::ScalarTest(..) => PropertyRuleRole::ScalarRule,
+        Kind::Choice { .. } | Kind::ShortCircuit(..) => PropertyRuleRole::RuleSelection,
+        Kind::Iterate { .. } => PropertyRuleRole::MemberDriver,
+        Kind::Callback { .. } => PropertyRuleRole::OptionDispatch,
+        Kind::Construct { .. } | Kind::Exit(..) => PropertyRuleRole::OwnerOrOutcome,
+        Kind::Service(_) => return Err(operations::Refusal::UnsupportedSource),
+    };
+    property_push_rule(mapping, op, role, PropertyOwnCounter::Source, 1);
+    property_rule_controls(op, mapping)
+}
+
+fn property_rule_controls(
+    op: &Op,
+    mapping: &mut Vec<PropertyRuleEvent>,
+) -> Result<(), operations::Refusal> {
+    match &op.kind {
+        Kind::Choice { selector, arms } => {
+            let decisions =
+                choice_decisions(selector, arms)?.ok_or(operations::Refusal::UnsupportedSource)?;
+            property_push_rule(
+                mapping,
+                op,
+                PropertyRuleRole::PatternAlternatives,
+                PropertyOwnCounter::Control,
+                decisions.controls,
+            );
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    property_push_rule(
+                        mapping,
+                        guard,
+                        PropertyRuleRole::GuardDecision,
+                        PropertyOwnCounter::Control,
+                        1,
+                    );
+                }
+            }
+        }
+        Kind::ShortCircuit(_, operands) => {
+            property_push_rule(
+                mapping,
+                op,
+                PropertyRuleRole::ShortCircuitDecisions,
+                PropertyOwnCounter::Control,
+                operands.len(),
+            );
+        }
+        Kind::Exit(operations::model::Exit::TryNone(_), _) => {
+            property_push_rule(
+                mapping,
+                op,
+                PropertyRuleRole::OptionalExit,
+                PropertyOwnCounter::Control,
+                Decisions::OPTION_TRY.controls,
+            );
+        }
+        Kind::Value(_)
+        | Kind::Scope { .. }
+        | Kind::Bind { .. }
+        | Kind::Evaluate(..)
+        | Kind::ScalarTest(..)
+        | Kind::Call { .. }
+        | Kind::Primitive { .. }
+        | Kind::Service(_)
+        | Kind::Iterate { .. }
+        | Kind::Callback { .. }
+        | Kind::Construct { .. }
+        | Kind::Exit(operations::model::Exit::Return(_) | operations::model::Exit::Break(_), _) => {
+        }
+    }
+    Ok(())
+}
+
+fn property_push_rule(
+    mapping: &mut Vec<PropertyRuleEvent>,
+    op: &Op,
+    role: PropertyRuleRole,
+    counter: PropertyOwnCounter,
+    events_at_one_reach: usize,
+) {
+    if events_at_one_reach != 0 {
+        mapping.push(PropertyRuleEvent {
+            site: op.site.clone(),
+            role,
+            counter,
+            events_at_one_reach,
+        });
+    }
+}
+
+fn closed_generated_functions(
+    recipe: &Recipe,
+    input: &CoupledFactoryBounds,
+) -> Result<BTreeSet<usize>, CoupledRefusal> {
+    let validation = input
+        .input_partition
+        .as_ref()
+        .ok_or(CoupledRefusal::BoundaryCoverage)?;
+    // Reuse the owner inventories; this is not another reachability analysis.
+    let functions = input
+        .roots
+        .iter()
+        .copied()
+        .chain(input.factory.helpers.iter().map(|call| call.target))
+        .chain(validation.helper_calls.iter().map(|call| call.target))
+        .collect::<BTreeSet<_>>();
+    if functions.is_empty()
+        || functions != recipe.functions.keys().copied().collect::<BTreeSet<_>>()
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(functions)
+}
+
+fn record_structural_absence(
+    op: &Op,
+    primitives: &mut BTreeSet<(Site, Primitive)>,
+) -> Result<(), operations::Refusal> {
+    let primitive = match &op.kind {
+        Kind::Primitive { lemma, .. }
+        | Kind::Callback {
+            protocol: lemma, ..
+        }
+        | Kind::Iterate {
+            protocol: lemma, ..
+        }
+        | Kind::Construct {
+            cleanup: Some(lemma),
+            ..
+        } => *lemma,
+        Kind::Service(_) => return Err(operations::Refusal::UnsupportedSource),
+        Kind::Value(_)
+        | Kind::Scope { .. }
+        | Kind::Bind { .. }
+        | Kind::Evaluate(..)
+        | Kind::ScalarTest(..)
+        | Kind::Choice { .. }
+        | Kind::ShortCircuit(..)
+        | Kind::Call { .. }
+        | Kind::Construct { cleanup: None, .. }
+        | Kind::Exit(..) => return Ok(()),
+    };
+    match primitive {
+        Primitive::Equality | Primitive::Uniqueness => Err(operations::Refusal::UnsupportedSource),
+        // Only absence of generated structural machinery is established.
+        // None of these opaque bodies is priced or made zero by this match.
+        Primitive::UuidFormat
+        | Primitive::StateMapConstruction
+        | Primitive::ValueAccess
+        | Primitive::StringAccess
+        | Primitive::MapAccess
+        | Primitive::IteratorProtocol
+        | Primitive::Numeric
+        | Primitive::RegexSearch
+        | Primitive::CacheConstruction
+        | Primitive::Readiness
+        | Primitive::HostnameFormat
+        | Primitive::Cleanup => {
+            primitives.insert((op.site.clone(), primitive));
+            Ok(())
+        }
+    }
 }
 
 // Structural coverage is not dependency pricing or proof authority. Actual
@@ -6792,9 +7885,13 @@ mod coupled_tests {
                 AccessorHelper, AccessorPopulation, AccessorSiteBound, BoundaryProfile,
                 BoundaryRole, CoupledSearchBounds, IteratorCollection, JsonLookupSiteBound,
                 NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds, ProgramSearchBound,
-                Refusal, SourceBoundCoeff, StringHelper, accessor_helper, check_boundary_inventory,
-                checked_bound, coupled_partition, coupled_search_bounds, numeric_helper,
-                partition_analysis, search_projection,
+                PropertyCoveredBy, PropertyMemberCoverage, PropertyNonJson, PropertyOwnCounter,
+                PropertyRuleRole, PropertySourceRequirement, Refusal, SourceBoundCoeff,
+                StringHelper, accessor_helper, check_boundary_inventory, checked_bound,
+                coupled_partition, coupled_search_bounds, numeric_helper, partition_analysis,
+                property_checked_sum, property_finish_frontier, property_non_json_profile,
+                property_own_upper, property_record_coverage, record_structural_absence,
+                search_projection,
             };
             use super::super::{
                 FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
@@ -6806,10 +7903,10 @@ mod coupled_tests {
             };
             use crate::schema_validation::operations::{
                 Primitive,
-                model::{Atom, Exit, Kind, Op, Origin, Site, Ty},
+                model::{Atom, Exit, Kind, Op, Origin, Pattern, Site, Ty},
             };
             use serde_json::json;
-            use std::collections::BTreeSet;
+            use std::collections::{BTreeMap, BTreeSet};
             use std::iter;
 
             const FIRST: &str = "__coupled_impl::PATTERN_0_REGEX";
@@ -8137,6 +9234,1087 @@ mod coupled_tests {
                 }
             }
 
+            #[derive(Clone, Copy)]
+            enum PropertyFixtureKind {
+                Literal,
+                ArrayLoop,
+                OneAlternative,
+                TwoAlternatives,
+                Lookup,
+            }
+
+            fn property_fixture(kind: PropertyFixtureKind) -> Fixture {
+                let mut case = factory_fixture(false);
+                *function_mut(&mut case, "entry_is_valid").block = match kind {
+                    PropertyFixtureKind::Literal => syn::parse_quote!({
+                        __cache.reset();
+                        true
+                    }),
+                    PropertyFixtureKind::ArrayLoop => syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Array(items) => items.iter().all(|item| true),
+                            _ => true,
+                        }
+                    }),
+                    PropertyFixtureKind::OneAlternative => property_object_body(false),
+                    PropertyFixtureKind::TwoAlternatives => property_object_body(true),
+                    PropertyFixtureKind::Lookup => syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Object(items) => items.contains_key("a"),
+                            _ => true,
+                        }
+                    }),
+                };
+                rebuild(&mut case);
+                case
+            }
+
+            fn property_object_body(two: bool) -> syn::Block {
+                if two {
+                    syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Object(items) => {
+                                items.iter().all(|(key, value)| match key.as_str() {
+                                    "a" | "b" => value.is_boolean(),
+                                    _ => true,
+                                })
+                            }
+                            _ => true,
+                        }
+                    })
+                } else {
+                    syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Object(items) => {
+                                items.iter().all(|(key, value)| match key.as_str() {
+                                    "a" => value.is_boolean(),
+                                    _ => true,
+                                })
+                            }
+                            _ => true,
+                        }
+                    })
+                }
+            }
+
+            fn assert_property_numeric_controls() {
+                assert_property_numeric_literals();
+                assert_property_numeric_unresolved();
+                assert_property_numeric_iterator_refusals();
+                assert_property_numeric_scope_and_overflow();
+            }
+
+            fn assert_property_numeric_literals() {
+                for (kind, cap, total) in [
+                    (PropertyFixtureKind::Literal, 7, 84),
+                    (PropertyFixtureKind::ArrayLoop, 7, 112),
+                    (PropertyFixtureKind::OneAlternative, 7, 238),
+                    (PropertyFixtureKind::TwoAlternatives, 7, 252),
+                    (PropertyFixtureKind::OneAlternative, 11, 318),
+                    (PropertyFixtureKind::TwoAlternatives, 11, 340),
+                    (PropertyFixtureKind::Lookup, 7, 130),
+                    (PropertyFixtureKind::Lookup, 11, 146),
+                ] {
+                    let case = property_fixture(kind);
+                    let bounds = searches(
+                        &case,
+                        cap,
+                        CoupledPopulation {
+                            factories: 3,
+                            validations: 2,
+                        },
+                    )
+                    .unwrap();
+                    let data = bounds.property_source_bound(&case.recipe).unwrap();
+                    let retained = data.clone();
+                    assert_eq!(retained, data);
+                    assert_eq!(data.property_visits_upper(), Ok(total));
+                    assert_eq!(retained.property_visits_upper(), Ok(total));
+                    assert_eq!(data.source_requirements.len(), 6);
+                    let old = bounds
+                        .validation_own_source_work(&case.recipe)
+                        .unwrap()
+                        .components();
+                    assert_eq!([old[4], old[8], old[9]], [None, None, None]);
+                }
+            }
+
+            fn assert_property_numeric_unresolved() {
+                let case = property_fixture(PropertyFixtureKind::Literal);
+                for (factories, validations, expected) in [(0, 0, 0), (0, 2, 24), (3, 0, 60)] {
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let original = bounds.property_source_bound(&case.recipe).unwrap();
+                    assert_eq!(original.property_visits_upper(), Ok(expected));
+                    let mut changed = original.clone();
+                    assert!(!changed.frontier.is_empty());
+                    changed.frontier[0].covered_by = PropertyCoveredBy::Unresolved;
+                    assert_eq!(
+                        changed.property_visits_upper(),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let mut missing_scope = original.clone();
+                    assert!(
+                        missing_scope
+                            .source_requirements
+                            .remove(&PropertySourceRequirement::OriginalSourceWindow)
+                    );
+                    assert_eq!(
+                        missing_scope.property_visits_upper(),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+            }
+
+            fn assert_property_numeric_iterator_refusals() {
+                let case = property_fixture(PropertyFixtureKind::TwoAlternatives);
+                for validations in [0, 2] {
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories: 0,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let original = bounds.property_source_bound(&case.recipe).unwrap();
+                    assert_eq!(original.property_visits_upper().map(|_upper| ()), Ok(()));
+                    let position = original
+                        .frontier
+                        .iter()
+                        .position(|row| {
+                            matches!(row.covered_by, PropertyCoveredBy::Iterator { .. })
+                        })
+                        .unwrap();
+                    let mut duplicate = original.clone();
+                    duplicate
+                        .frontier
+                        .push(duplicate.frontier[position].clone());
+                    assert_eq!(
+                        duplicate.property_visits_upper(),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let mut missing = original.clone();
+                    missing.frontier.remove(position);
+                    assert_eq!(
+                        missing.property_visits_upper(),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let mut mismatched = original.clone();
+                    let PropertyCoveredBy::Iterator {
+                        successful_advances_upper: iterator_successes,
+                        ..
+                    } = &mut mismatched.frontier[position].covered_by
+                    else {
+                        panic!("iterator owner");
+                    };
+                    *iterator_successes = iterator_successes.checked_add(1).unwrap();
+                    assert_eq!(
+                        mismatched.property_visits_upper(),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let mut member_only = original.clone();
+                    let mut changed_rows = 0_usize;
+                    for row in &mut member_only.frontier {
+                        if let PropertyCoveredBy::Iterator {
+                            members:
+                                PropertyMemberCoverage::ObjectMembers {
+                                    successful_advances_upper: member_successes,
+                                },
+                            ..
+                        } = &mut row.covered_by
+                        {
+                            *member_successes = member_successes.checked_add(1).unwrap();
+                            changed_rows = changed_rows.checked_add(1).unwrap();
+                        }
+                    }
+                    assert_eq!(changed_rows, 2);
+                    assert_eq!(
+                        member_only.property_visits_upper(),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+            }
+
+            fn assert_property_numeric_scope_and_overflow() {
+                let case = property_fixture(PropertyFixtureKind::Lookup);
+                let bounds = searches(
+                    &case,
+                    7,
+                    CoupledPopulation {
+                        factories: 0,
+                        validations: 0,
+                    },
+                )
+                .unwrap();
+                let original = bounds.property_source_bound(&case.recipe).unwrap();
+                assert_eq!(original.property_visits_upper(), Ok(0));
+                let mut huge = original.clone();
+                huge.node_cap = u64::MAX;
+                for row in &mut huge.frontier {
+                    if let PropertyCoveredBy::Lookup {
+                        nodes_cap,
+                        invocations_upper,
+                        ..
+                    } = &mut row.covered_by
+                    {
+                        assert_eq!((*nodes_cap, *invocations_upper), (7, 0));
+                        *nodes_cap = u64::MAX;
+                    }
+                }
+                assert_eq!(huge.property_visits_upper(), Err(CoupledRefusal::Overflow));
+                let mut source_total = original.clone();
+                source_total.population = CoupledPopulation {
+                    factories: 1,
+                    validations: 0,
+                };
+                source_total.factory = (u64::MAX, u64::MAX);
+                source_total.own_upper = u64::MAX;
+                for row in &mut source_total.frontier {
+                    if let PropertyCoveredBy::Lookup {
+                        invocations_upper, ..
+                    } = &mut row.covered_by
+                    {
+                        *invocations_upper = 1;
+                    }
+                }
+                assert_eq!(
+                    source_total.property_visits_upper(),
+                    Err(CoupledRefusal::Overflow)
+                );
+                let mut cap = original.clone();
+                cap.node_cap = 11;
+                assert_eq!(
+                    cap.property_visits_upper(),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+            }
+
+            fn assert_property_correspondence_controls() {
+                assert_property_literal_rows();
+                assert_property_population_rows();
+                assert_property_member_frontier();
+                assert_property_non_json_frontier();
+                assert_property_format_domains();
+                assert_property_regex_domains();
+                assert_property_loop_and_choice_refusals();
+                assert_property_unresolved_frontier();
+                assert_property_source_refusals();
+                assert_property_counter_refusals();
+                assert_property_numeric_controls();
+            }
+
+            fn assert_property_literal_rows() {
+                for (kind, cap, each, total) in [
+                    (PropertyFixtureKind::Literal, 7, 12_u64, 84),
+                    (PropertyFixtureKind::ArrayLoop, 7, 26, 112),
+                    (PropertyFixtureKind::ArrayLoop, 11, 30, 120),
+                    (PropertyFixtureKind::OneAlternative, 7, 82, 224),
+                    (PropertyFixtureKind::TwoAlternatives, 7, 89, 238),
+                    (PropertyFixtureKind::OneAlternative, 11, 118, 296),
+                    (PropertyFixtureKind::TwoAlternatives, 11, 129, 318),
+                    (PropertyFixtureKind::Lookup, 7, 19, 98),
+                ] {
+                    let case = property_fixture(kind);
+                    let bounds = searches(
+                        &case,
+                        cap,
+                        CoupledPopulation {
+                            factories: 3,
+                            validations: 2,
+                        },
+                    )
+                    .unwrap();
+                    let data = bounds.property_source_bound(&case.recipe).unwrap();
+                    assert_eq!(data.factory, (20, 60));
+                    assert_eq!(data.validation, (each, each.checked_mul(2).unwrap()));
+                    assert_eq!(data.own_rule_upper(), total);
+                    assert!(!data.mapping.is_empty());
+                    assert!(
+                        data.mapping
+                            .iter()
+                            .any(|event| event.counter == PropertyOwnCounter::Source)
+                    );
+                    assert!(
+                        data.mapping
+                            .iter()
+                            .any(|event| event.role == PropertyRuleRole::EntryOrRegion)
+                    );
+                    for event in &data.mapping {
+                        assert!(data.absence.functions.contains(&event.site.function));
+                        assert!(!event.site.lexical.is_empty());
+                        assert!(event.events_at_one_reach > 0);
+                    }
+                    assert_eq!(data.absence.effect_input(), (0, 0));
+                    let old = bounds
+                        .validation_own_source_work(&case.recipe)
+                        .unwrap()
+                        .components();
+                    assert_eq!([old[4], old[8], old[9]], [None, None, None]);
+                    for row in data.boundary_frontier() {
+                        assert!(!row.source_profile().source_function.is_empty());
+                        assert!(!matches!(row.covered_by(), PropertyCoveredBy::Unresolved));
+                    }
+                }
+            }
+
+            fn assert_property_population_rows() {
+                let case = property_fixture(PropertyFixtureKind::Literal);
+                for (factories, validations, factory_total, validation_total, total) in [
+                    (0, 0, 0, 0, 0),
+                    (0, 2, 0, 24, 24),
+                    (3, 0, 60, 0, 60),
+                    (3, 2, 60, 24, 84),
+                    (9, 2, 180, 24, 204),
+                ] {
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let data = bounds.property_source_bound(&case.recipe).unwrap();
+                    assert_eq!(data.factory, (20, factory_total));
+                    assert_eq!(data.validation, (12, validation_total));
+                    assert_eq!(data.own_rule_upper(), total);
+                }
+            }
+
+            fn assert_property_member_frontier() {
+                for (kind, object_members) in [
+                    (PropertyFixtureKind::ArrayLoop, false),
+                    (PropertyFixtureKind::TwoAlternatives, true),
+                ] {
+                    let case = property_fixture(kind);
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories: 9,
+                            validations: 2,
+                        },
+                    )
+                    .unwrap();
+                    let data = bounds.property_source_bound(&case.recipe).unwrap();
+                    let owners = data
+                        .frontier
+                        .iter()
+                        .filter_map(|row| {
+                            if let PropertyCoveredBy::Iterator {
+                                driver,
+                                traversals_upper,
+                                successful_advances_upper,
+                                members,
+                            } = row.covered_by()
+                            {
+                                assert_eq!(
+                                    (*traversals_upper, *successful_advances_upper),
+                                    (2, 14)
+                                );
+                                assert_eq!(
+                                    members,
+                                    &if object_members {
+                                        PropertyMemberCoverage::ObjectMembers {
+                                            successful_advances_upper: 14,
+                                        }
+                                    } else {
+                                        PropertyMemberCoverage::ArrayItems
+                                    },
+                                );
+                                Some(driver)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(owners.len(), 2);
+                    assert_eq!(owners[0], owners[1]);
+                }
+                assert_property_lookup_frontier();
+            }
+
+            fn assert_property_lookup_frontier() {
+                let case = property_fixture(PropertyFixtureKind::Lookup);
+                let bounds = searches(
+                    &case,
+                    7,
+                    CoupledPopulation {
+                        factories: 9,
+                        validations: 2,
+                    },
+                )
+                .unwrap();
+                let data = bounds.property_source_bound(&case.recipe).unwrap();
+                let lookups = data
+                    .frontier
+                    .iter()
+                    .filter_map(|row| {
+                        if let PropertyCoveredBy::Lookup {
+                            nodes_cap,
+                            query_bytes,
+                            invocations_upper,
+                        } = row.covered_by()
+                        {
+                            assert_eq!(row.profile.receiver.as_ref().unwrap().ty, Ty::Map);
+                            Some((*nodes_cap, *query_bytes, *invocations_upper))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(lookups, [(7, 1, 2)]);
+            }
+
+            fn assert_property_non_json_frontier() {
+                let case = factory_fixture(true);
+                for (factories, validations) in [(0, 0), (3, 2)] {
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let data = bounds.property_source_bound(&case.recipe).unwrap();
+                    let mut readiness = 0_usize;
+                    let mut constructors = 0_usize;
+                    for row in data.boundary_frontier() {
+                        match row.covered_by() {
+                            PropertyCoveredBy::NonJson(PropertyNonJson::Readiness) => {
+                                readiness = readiness.checked_add(1).unwrap();
+                                assert!(matches!(
+                                    &row.profile.receiver.as_ref().unwrap().ty,
+                                    Ty::LazyRegex(_)
+                                ));
+                            }
+                            PropertyCoveredBy::NonJson(PropertyNonJson::CacheConstruction) => {
+                                constructors = constructors.checked_add(1).unwrap();
+                                assert_eq!(row.profile.receiver.as_ref().unwrap().ty, Ty::Regex);
+                            }
+                            PropertyCoveredBy::Accessor(_)
+                            | PropertyCoveredBy::StringRoute
+                            | PropertyCoveredBy::Iterator { .. }
+                            | PropertyCoveredBy::Lookup { .. }
+                            | PropertyCoveredBy::Numeric(_)
+                            | PropertyCoveredBy::OwnedFactoryTransfer => {}
+                            PropertyCoveredBy::NonJson(
+                                PropertyNonJson::RegexInput
+                                | PropertyNonJson::RegexHalfSearch
+                                | PropertyNonJson::UuidBytes
+                                | PropertyNonJson::HostnameBytes,
+                            )
+                            | PropertyCoveredBy::Unresolved => {
+                                panic!("unexpected factory frontier")
+                            }
+                        }
+                    }
+                    assert_eq!((readiness, constructors), (4, 2));
+                }
+            }
+
+            fn assert_property_unresolved_frontier() {
+                let case = factory_fixture(true);
+                let bounds = searches(
+                    &case,
+                    7,
+                    CoupledPopulation {
+                        factories: 0,
+                        validations: 0,
+                    },
+                )
+                .unwrap();
+                let data = bounds.property_source_bound(&case.recipe).unwrap();
+                let original = data
+                    .frontier
+                    .iter()
+                    .find(|row| {
+                        row.covered_by == PropertyCoveredBy::NonJson(PropertyNonJson::Readiness)
+                    })
+                    .unwrap();
+                let mut changed = original.profile.clone();
+                changed.receiver.as_mut().unwrap().ty = Ty::Value;
+                let retained =
+                    property_finish_frontier(vec![changed.clone()], BTreeMap::new()).unwrap();
+                assert_eq!(retained[0].profile, changed);
+                assert_eq!(retained[0].covered_by, PropertyCoveredBy::Unresolved);
+                let mut duplicate = BTreeMap::new();
+                property_record_coverage(
+                    &mut duplicate,
+                    &original.profile,
+                    PropertyCoveredBy::Unresolved,
+                )
+                .unwrap();
+                assert_eq!(
+                    property_record_coverage(
+                        &mut duplicate,
+                        &original.profile,
+                        PropertyCoveredBy::Unresolved
+                    ),
+                    Err(CoupledRefusal::BoundaryCoverage),
+                );
+                assert_eq!(
+                    property_finish_frontier(vec![], duplicate),
+                    Err(CoupledRefusal::BoundaryCoverage),
+                );
+                assert_eq!(
+                    property_finish_frontier(vec![changed.clone(), changed], BTreeMap::new()),
+                    Err(CoupledRefusal::BoundaryCoverage),
+                );
+            }
+
+            fn assert_property_source_refusals() {
+                let case = property_fixture(PropertyFixtureKind::Literal);
+                for (factories, validations) in [(0, 0), (3, 2)] {
+                    let population = CoupledPopulation {
+                        factories,
+                        validations,
+                    };
+                    let bounds = searches(&case, 7, population).unwrap();
+                    assert_eq!(
+                        bounds.property_source_bound(&case.recipe).map(|_bound| ()),
+                        Ok(())
+                    );
+                    let mut roots = case.recipe.clone();
+                    assert_eq!(roots.roots.len(), 2);
+                    roots.roots.pop().unwrap();
+                    assert_eq!(
+                        bounds.property_source_bound(&roots),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let mut missing = searches(&case, 7, population).unwrap();
+                    assert!(missing.input.input_partition.take().is_some());
+                    assert_eq!(
+                        missing.property_source_bound(&case.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+                let unique = structural_fixture(true);
+                let bounded = searches(
+                    &unique,
+                    7,
+                    CoupledPopulation {
+                        factories: 0,
+                        validations: 0,
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    bounded.property_source_bound(&unique.recipe),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
+            }
+
+            fn assert_property_counter_refusals() {
+                assert_eq!(
+                    property_checked_sum([(u64::MAX, 0), (1, 0), (0, 0)], 0),
+                    Err(CoupledRefusal::Overflow),
+                );
+                assert_eq!(
+                    property_checked_sum([(2, 0), (1, 0), (0, 0)], 0),
+                    Ok((3, 0)),
+                );
+                assert_eq!(
+                    property_checked_sum([(2, 4), (1, 2), (0, 0)], 2),
+                    Ok((3, 6)),
+                );
+                assert_eq!(
+                    property_checked_sum([(2, 4), (1, 0), (0, 0)], 2),
+                    Err(CoupledRefusal::BoundaryCoverage),
+                );
+                assert_eq!(
+                    property_own_upper((u64::MAX, u64::MAX), (1, 1)),
+                    Err(CoupledRefusal::Overflow)
+                );
+            }
+
+            fn assert_property_format_domains() {
+                let mut case = property_fixture(PropertyFixtureKind::Literal);
+                *function_mut(&mut case, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    match instance {
+                        serde_json::Value::String(subject) => {
+                            crate::schema::staging::formats::uuid(subject)
+                                && crate::schema::staging::formats::hostname(subject)
+                        }
+                        _ => true,
+                    }
+                });
+                rebuild(&mut case);
+                for validations in [0, 2] {
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories: 0,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let data = bounds.property_source_bound(&case.recipe).unwrap();
+                    let domains = data
+                        .frontier
+                        .iter()
+                        .filter_map(|row| {
+                            if let PropertyCoveredBy::NonJson(kind) = row.covered_by() {
+                                assert_eq!(row.profile.arguments[0].0.ty, Ty::String);
+                                assert!(row.profile.arguments[0].0.borrowed);
+                                Some(*kind)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        domains,
+                        [PropertyNonJson::UuidBytes, PropertyNonJson::HostnameBytes]
+                    );
+                }
+            }
+
+            fn assert_property_regex_domains() {
+                let case = protocol_fixture(false);
+                let bounds = searches(
+                    &case,
+                    7,
+                    CoupledPopulation {
+                        factories: 0,
+                        validations: 0,
+                    },
+                )
+                .unwrap();
+                let data = bounds.property_source_bound(&case.recipe).unwrap();
+                let inputs = data
+                    .frontier
+                    .iter()
+                    .filter(|row| {
+                        row.covered_by == PropertyCoveredBy::NonJson(PropertyNonJson::RegexInput)
+                    })
+                    .count();
+                let search_entries = data
+                    .frontier
+                    .iter()
+                    .filter(|row| {
+                        row.covered_by
+                            == PropertyCoveredBy::NonJson(PropertyNonJson::RegexHalfSearch)
+                    })
+                    .count();
+                assert_eq!((inputs, search_entries), (2, 1));
+                let original = data
+                    .frontier
+                    .iter()
+                    .find(|row| {
+                        row.profile
+                            .arguments
+                            .iter()
+                            .any(|(_, literal)| *literal == Some(Atom::Bool(true)))
+                            && row.covered_by
+                                == PropertyCoveredBy::NonJson(PropertyNonJson::RegexInput)
+                    })
+                    .unwrap();
+                let mut changed = original.profile.clone();
+                let flag = changed
+                    .arguments
+                    .iter_mut()
+                    .find(|(_, literal)| *literal == Some(Atom::Bool(true)))
+                    .unwrap();
+                flag.1 = Some(Atom::Bool(false));
+                assert_eq!(property_non_json_profile(&changed), None);
+                let retained = property_finish_frontier(vec![changed], BTreeMap::new()).unwrap();
+                assert_eq!(retained[0].covered_by, PropertyCoveredBy::Unresolved);
+            }
+
+            fn property_loop_body(recipe: &mut Recipe) -> &mut Op {
+                let entry = function(recipe, ENTRY);
+                let Kind::Scope { steps, .. } =
+                    &mut recipe.functions.get_mut(&entry).unwrap().body.kind
+                else {
+                    panic!("entry scope");
+                };
+                let Kind::Choice { arms, .. } = &mut steps[1].kind else {
+                    panic!("input choice");
+                };
+                &mut arms[0].body
+            }
+
+            fn assert_property_loop_and_choice_refusals() {
+                let loop_case = property_fixture(PropertyFixtureKind::ArrayLoop);
+                let alternative = property_fixture(PropertyFixtureKind::TwoAlternatives);
+                for validations in [0, 2] {
+                    let population = CoupledPopulation {
+                        factories: 0,
+                        validations,
+                    };
+                    let loop_bounds = searches(&loop_case, 7, population).unwrap();
+                    let mut loop_recipe = loop_case.recipe.clone();
+                    let Kind::Iterate { receiver, .. } =
+                        &mut property_loop_body(&mut loop_recipe).kind
+                    else {
+                        panic!("borrowed loop");
+                    };
+                    assert!(receiver.borrowed);
+                    receiver.borrowed = false;
+                    assert_eq!(
+                        loop_bounds.property_source_bound(&loop_recipe),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                    );
+                    let alternative_bounds = searches(&alternative, 7, population).unwrap();
+                    let mut choice_recipe = alternative.recipe.clone();
+                    let Kind::Iterate { body, .. } =
+                        &mut property_loop_body(&mut choice_recipe).kind
+                    else {
+                        panic!("object loop");
+                    };
+                    let Kind::Scope { steps, .. } = &mut body.kind else {
+                        panic!("property callback");
+                    };
+                    let Kind::Choice { arms, .. } = &mut steps[0].kind else {
+                        panic!("literal alternatives");
+                    };
+                    assert!(matches!(&arms[0].pattern, Pattern::Or(choices) if choices.len() == 2));
+                    arms[0].pattern = Pattern::Binding("unbound".to_owned());
+                    assert_eq!(
+                        alternative_bounds.property_source_bound(&choice_recipe),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                    );
+                }
+            }
+
+            fn assert_structural_absence_controls() {
+                assert_structural_absence_literals();
+                assert_reached_structural_rows_refuse();
+                assert_structural_absence_drift();
+                assert_structural_source_calls_refuse();
+                assert_structural_protocol_drift();
+                assert_scalar_equality_is_not_structural();
+                assert_numeric_equality_is_not_structural();
+                assert_property_correspondence_controls();
+            }
+
+            fn assert_structural_absence_literals() {
+                for (two, expected_primitives) in [(false, 8), (true, 16)] {
+                    let case = factory_fixture(two);
+                    for (factories, validations) in [(0, 0), (0, 2), (3, 0), (3, 2)] {
+                        let bounds = searches(
+                            &case,
+                            7,
+                            CoupledPopulation {
+                                factories,
+                                validations,
+                            },
+                        )
+                        .unwrap();
+                        let absence = bounds.generated_structural_absence(&case.recipe).unwrap();
+                        assert_eq!(absence.effect_input(), (0, 0));
+                        assert_eq!(absence.functions.len(), 7);
+                        assert_eq!(absence.primitives.len(), expected_primitives);
+                        assert!(
+                            absence
+                                .primitives
+                                .iter()
+                                .any(|(_, primitive)| *primitive == Primitive::ValueAccess)
+                        );
+                        let original = bounds
+                            .validation_own_source_work(&case.recipe)
+                            .unwrap()
+                            .components();
+                        assert_eq!([original[4], original[8], original[9]], [None, None, None]);
+                    }
+                }
+            }
+
+            fn structural_fixture(unique: bool) -> Fixture {
+                let mut case = factory_fixture(false);
+                *function_mut(&mut case, "entry_is_valid").block = if unique {
+                    syn::parse_quote!({
+                        __cache.reset();
+                        match instance {
+                            serde_json::Value::Array(items) => {
+                                jsonschema::__private::unique_items::is_unique(items)
+                            }
+                            _ => true,
+                        }
+                    })
+                } else {
+                    syn::parse_quote!({
+                        __cache.reset();
+                        jsonschema::__private::cmp::equal(instance, instance)
+                    })
+                };
+                rebuild(&mut case);
+                case
+            }
+
+            fn assert_reached_structural_rows_refuse() {
+                for (unique, primitive) in
+                    [(false, Primitive::Equality), (true, Primitive::Uniqueness)]
+                {
+                    let case = structural_fixture(unique);
+                    for (factories, validations) in [(0, 0), (0, 2), (3, 0), (3, 2)] {
+                        let bounds = searches(
+                            &case,
+                            7,
+                            CoupledPopulation {
+                                factories,
+                                validations,
+                            },
+                        )
+                        .unwrap();
+                        assert!(bounds.boundary_sites.iter().any(|row| {
+                            matches!(&row.role, BoundaryRole::Direct(actual, _) if *actual == primitive)
+                        }));
+                        assert_eq!(
+                            bounds.generated_structural_absence(&case.recipe),
+                            Err(CoupledRefusal::BoundaryCoverage),
+                        );
+                        let original = bounds
+                            .validation_own_source_work(&case.recipe)
+                            .unwrap()
+                            .components();
+                        assert_eq!([original[8], original[9]], [None, None]);
+                    }
+                }
+            }
+
+            fn assert_structural_absence_drift() {
+                let case = factory_fixture(false);
+                for validations in [0, 2] {
+                    let population = CoupledPopulation {
+                        factories: 0,
+                        validations,
+                    };
+                    let original = searches(&case, 7, population).unwrap();
+                    assert_eq!(
+                        original
+                            .generated_structural_absence(&case.recipe)
+                            .map(|_absence| ()),
+                        Ok(())
+                    );
+                    let mut missing = searches(&case, 7, population).unwrap();
+                    assert!(missing.input.input_partition.take().is_some());
+                    assert_eq!(
+                        missing.generated_structural_absence(&case.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                    );
+                    let mut extra = case.recipe.clone();
+                    let leaf = function(&extra, LEAF);
+                    let unreached_body = extra.functions[&leaf].clone();
+                    assert!(extra.functions.insert(usize::MAX, unreached_body).is_none());
+                    assert_eq!(
+                        original.generated_structural_absence(&extra),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                    );
+                    let mut omitted = case.recipe.clone();
+                    assert!(omitted.functions.remove(&leaf).is_some());
+                    assert_eq!(
+                        original.generated_structural_absence(&omitted),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                    );
+                    let mut root = case.recipe.clone();
+                    assert_eq!(root.roots.len(), 2);
+                    root.roots.pop().unwrap();
+                    assert_eq!(
+                        original.generated_structural_absence(&root),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                    );
+                }
+            }
+
+            fn assert_structural_source_calls_refuse() {
+                let case = factory_fixture(false);
+                for validations in [0, 2] {
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories: 0,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        bounds
+                            .generated_structural_absence(&case.recipe)
+                            .map(|_absence| ()),
+                        Ok(())
+                    );
+                    let mut changed = case.recipe.clone();
+                    let leaf = function(&changed, LEAF);
+                    let Kind::Scope { steps, .. } =
+                        &mut changed.functions.get_mut(&leaf).unwrap().body.kind
+                    else {
+                        panic!("leaf scope");
+                    };
+                    let probe = steps.last_mut().unwrap();
+                    let anchor = probe.site.clone();
+                    let Kind::Primitive {
+                        arguments,
+                        source_calls,
+                        ..
+                    } = &mut probe.kind
+                    else {
+                        panic!("leaf primitive");
+                    };
+                    assert!(source_calls.is_empty());
+                    assert_eq!(arguments.len(), 1);
+                    source_calls.push(arguments[0].clone());
+                    assert_eq!(
+                        bounds.generated_structural_absence(&changed),
+                        Err(CoupledRefusal::SourceCalls(anchor)),
+                    );
+                }
+            }
+
+            fn assert_structural_protocol_drift() {
+                let case = factory_fixture(false);
+                let mut observed = Vec::new();
+                for function in case.recipe.functions.values() {
+                    operations::model::walk(&function.body, &mut |op| {
+                        if matches!(
+                            &op.kind,
+                            Kind::Primitive { .. }
+                                | Kind::Callback { .. }
+                                | Kind::Iterate { .. }
+                                | Kind::Construct {
+                                    cleanup: Some(_),
+                                    ..
+                                }
+                        ) {
+                            observed.push(op.clone());
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+                assert_eq!(observed.len(), 8);
+                for original in observed {
+                    for primitive in [Primitive::Equality, Primitive::Uniqueness] {
+                        let mut changed = original.clone();
+                        assert!(replace_structural_tag(&mut changed, primitive));
+                        let mut evidence = BTreeSet::new();
+                        assert_eq!(
+                            record_structural_absence(&changed, &mut evidence),
+                            Err(operations::Refusal::UnsupportedSource),
+                        );
+                        assert!(evidence.is_empty());
+                    }
+                }
+            }
+
+            fn replace_structural_tag(op: &mut Op, primitive: Primitive) -> bool {
+                match &mut op.kind {
+                    Kind::Primitive { lemma, .. }
+                    | Kind::Callback {
+                        protocol: lemma, ..
+                    }
+                    | Kind::Iterate {
+                        protocol: lemma, ..
+                    }
+                    | Kind::Construct {
+                        cleanup: Some(lemma),
+                        ..
+                    } => {
+                        *lemma = primitive;
+                        true
+                    }
+                    Kind::Value(_)
+                    | Kind::Scope { .. }
+                    | Kind::Bind { .. }
+                    | Kind::Evaluate(..)
+                    | Kind::ScalarTest(..)
+                    | Kind::Choice { .. }
+                    | Kind::ShortCircuit(..)
+                    | Kind::Call { .. }
+                    | Kind::Service(_)
+                    | Kind::Construct { cleanup: None, .. }
+                    | Kind::Exit(..) => false,
+                }
+            }
+
+            fn assert_scalar_equality_is_not_structural() {
+                let mut case = factory_fixture(false);
+                *function_mut(&mut case, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    true == false
+                });
+                rebuild(&mut case);
+                let bounds = searches(
+                    &case,
+                    7,
+                    CoupledPopulation {
+                        factories: 3,
+                        validations: 2,
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    bounds
+                        .generated_structural_absence(&case.recipe)
+                        .unwrap()
+                        .effect_input(),
+                    (0, 0),
+                );
+                assert_eq!(
+                    bounds
+                        .validation_own_source_work(&case.recipe)
+                        .unwrap()
+                        .components()[5],
+                    Some(2),
+                );
+            }
+
+            fn assert_numeric_equality_is_not_structural() {
+                let mut case = factory_fixture(false);
+                *function_mut(&mut case, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    match instance {
+                        serde_json::Value::Number(number) => {
+                            jsonschema::__private::numeric::eq(number, 1_u64)
+                        }
+                        _ => true,
+                    }
+                });
+                rebuild(&mut case);
+                let bounds = searches(
+                    &case,
+                    7,
+                    CoupledPopulation {
+                        factories: 3,
+                        validations: 2,
+                    },
+                )
+                .unwrap();
+                let absence = bounds.generated_structural_absence(&case.recipe).unwrap();
+                assert_eq!(absence.effect_input(), (0, 0));
+                assert!(
+                    absence
+                        .primitives
+                        .iter()
+                        .any(|(_, primitive)| *primitive == Primitive::Numeric)
+                );
+                let original = bounds
+                    .validation_own_source_work(&case.recipe)
+                    .unwrap()
+                    .components();
+                assert_eq!([original[4], original[8], original[9]], [None, None, None]);
+            }
+
             fn assert_no_opaque_boundaries() {
                 let mut fixture = factory_fixture(false);
                 *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
@@ -8170,6 +10348,7 @@ mod coupled_tests {
                     assert_eq!(bounds.input.required, super::super::duties());
                     assert_eq!(bounds.check_boundary_coverage(&fixture.recipe), Ok(()));
                 }
+                assert_structural_absence_controls();
             }
 
             fn assert_function_boundaries(

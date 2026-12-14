@@ -156,6 +156,8 @@ pub(in crate::schema_validation) struct CallerStackRequirement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CallerStackContract {
     entry: CallerStackSite,
+    expiry_closure: CallerStackSite,
+    expiry_clock_call: CallerStackSite,
     own_frames: Vec<(CallerStackFrame, Option<u64>)>,
     paths: Vec<CallerStackPath>,
     // Completed evaluations, not simultaneous frames.
@@ -284,6 +286,12 @@ impl CallerStackContract {
     pub(in crate::schema_validation) fn entry(&self) -> &CallerStackSite {
         &self.entry
     }
+    pub(in crate::schema_validation) fn expiry_closure(&self) -> &CallerStackSite {
+        &self.expiry_closure
+    }
+    pub(in crate::schema_validation) fn expiry_clock_call(&self) -> &CallerStackSite {
+        &self.expiry_clock_call
+    }
     pub(in crate::schema_validation) fn own_frames(&self) -> &[(CallerStackFrame, Option<u64>)] {
         &self.own_frames
     }
@@ -318,6 +326,56 @@ impl CallerContract {
 pub(in crate::schema_validation) struct CallerInspection {
     pub functions: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
     pub contract: Result<CallerContract, Refusal>,
+    pub signatures: Vec<CheckedCallerSignature>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CallerTypeBindingGap {
+    NotProjected,
+    ImportBinding {
+        source: SourceRole,
+        local: &'static str,
+    },
+}
+
+/// Original validated signature plus finite import-binding evidence.
+/// Canonical imports are not graph-root, ownership or final-release joins.
+pub(in crate::schema_validation) struct CheckedCallerSignature {
+    source: SourceAnchor,
+    signature: syn::Signature,
+    nominal_imports: BTreeMap<&'static str, Result<&'static str, CallerTypeBindingGap>>,
+    type_walk: Result<(), CallerTypeBindingGap>,
+}
+
+impl CheckedCallerSignature {
+    pub(in crate::schema_validation) fn source(&self) -> SourceAnchor {
+        self.source
+    }
+
+    pub(in crate::schema_validation) fn signature(&self) -> &syn::Signature {
+        &self.signature
+    }
+
+    pub(in crate::schema_validation) fn canonical_import(
+        &self,
+        local: &str,
+    ) -> Result<&'static str, CallerTypeBindingGap> {
+        self.type_walk?;
+        self.nominal_imports
+            .get(local)
+            .copied()
+            .unwrap_or(Err(CallerTypeBindingGap::NotProjected))
+    }
+}
+
+impl CallerInspection {
+    /// Existing caller checks must succeed before this metadata is consumed.
+    pub(in crate::schema_validation) fn checked_signatures(
+        &self,
+    ) -> Result<&[CheckedCallerSignature], &Refusal> {
+        self.contract.as_ref()?;
+        Ok(&self.signatures)
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -641,6 +699,7 @@ fn method_rule(anchor: SourceAnchor, declaration: syn::ItemImpl) -> Rule {
 
 struct Matched {
     anchor: SourceAnchor,
+    signature: syn::Signature,
     body: syn::Block,
 }
 
@@ -656,7 +715,7 @@ fn match_free(
     file: &syn::File,
     rule: &Rule,
     expected: &syn::ItemFn,
-) -> Result<syn::Block, Refusal> {
+) -> Result<(syn::Signature, syn::Block), Refusal> {
     let actual = only(
         file.items.iter().filter_map(|item| {
             if let syn::Item::Fn(function) = item
@@ -679,7 +738,7 @@ fn match_free(
         &without_docs(syn::Item::Fn(header)),
         &without_docs(syn::Item::Fn(wanted)),
     )?;
-    Ok(actual.block.as_ref().clone())
+    Ok((actual.sig.clone(), actual.block.as_ref().clone()))
 }
 
 fn same_impl_kind(actual: &syn::ItemImpl, expected: &syn::ItemImpl) -> bool {
@@ -696,7 +755,7 @@ fn match_method(
     file: &syn::File,
     rule: &Rule,
     expected: &syn::ItemImpl,
-) -> Result<syn::Block, Refusal> {
+) -> Result<(syn::Signature, syn::Block), Refusal> {
     let actual = only(
         file.items.iter().filter_map(|item| {
             if let syn::Item::Impl(implementation) = item
@@ -748,7 +807,7 @@ fn match_method(
     let mut wanted_header = wanted.clone();
     normalize_signature(&mut wanted_header.sig);
     same(rule.anchor.owner, &header, &wanted_header)?;
-    Ok(method.block.clone())
+    Ok((method.sig.clone(), method.block.clone()))
 }
 
 fn match_rules(sources: &ParsedSources) -> Result<Vec<Matched>, Refusal> {
@@ -764,12 +823,13 @@ fn match_rules(sources: &ParsedSources) -> Result<Vec<Matched>, Refusal> {
             return Err(shape(rule.anchor.owner));
         }
         let file = sources.file(rule.anchor.owner)?;
-        let body = match &rule.declaration {
+        let (signature, body) = match &rule.declaration {
             Declaration::Free(expected) => match_free(file, &rule, expected)?,
             Declaration::Method(expected) => match_method(file, &rule, expected)?,
         };
         matched.push(Matched {
             anchor: rule.anchor,
+            signature,
             body,
         });
     }
@@ -2802,11 +2862,154 @@ fn inspect_caller_sources(
             return Err(shape(function.anchor.owner));
         }
     }
+    let signatures = retain_checked_signatures(&parsed, &matched);
     let contract = derive_matched_caller(&parsed, &matched);
     Ok(CallerInspection {
         functions,
         contract,
+        signatures,
     })
+}
+
+// Retain the already selected signatures; no source bytes are read or parsed.
+fn retain_checked_signatures(
+    sources: &ParsedSources,
+    matched: &[Matched],
+) -> Vec<CheckedCallerSignature> {
+    matched
+        .iter()
+        .map(|function| {
+            let mut nominal_imports = BTreeMap::new();
+            let mut type_walk = Ok(());
+            for input in &function.signature.inputs {
+                if let syn::FnArg::Typed(parameter) = input {
+                    type_walk = type_walk.and_then(|()| {
+                        retain_signature_imports(
+                            sources,
+                            function.anchor.owner,
+                            &parameter.ty,
+                            &mut nominal_imports,
+                        )
+                    });
+                }
+            }
+            if let syn::ReturnType::Type(_, ty) = &function.signature.output {
+                type_walk = type_walk.and_then(|()| {
+                    retain_signature_imports(
+                        sources,
+                        function.anchor.owner,
+                        ty,
+                        &mut nominal_imports,
+                    )
+                });
+            }
+            CheckedCallerSignature {
+                source: function.anchor,
+                signature: function.signature.clone(),
+                nominal_imports,
+                type_walk,
+            }
+        })
+        .collect()
+}
+
+fn retain_signature_imports(
+    sources: &ParsedSources,
+    owner: Owner,
+    ty: &syn::Type,
+    bindings: &mut BTreeMap<&'static str, Result<&'static str, CallerTypeBindingGap>>,
+) -> Result<(), CallerTypeBindingGap> {
+    match ty {
+        syn::Type::Reference(reference) => {
+            retain_signature_imports(sources, owner, &reference.elem, bindings)
+        }
+        syn::Type::Path(path) if path.qself.is_none() => {
+            for local in ["BidRequest", "ErrorEntry", "PerBidderRequest"] {
+                if path.path.is_ident(local) && !bindings.contains_key(local) {
+                    bindings.insert(local, checked_nominal_import(sources, owner, local));
+                }
+            }
+            for segment in &path.path.segments {
+                if let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments {
+                    for generic_argument in &arguments.args {
+                        if let syn::GenericArgument::Type(argument_type) = generic_argument {
+                            retain_signature_imports(sources, owner, argument_type, bindings)?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        syn::Type::Array(_)
+        | syn::Type::FnPtr(_)
+        | syn::Type::Group(_)
+        | syn::Type::ImplTrait(_)
+        | syn::Type::Infer(_)
+        | syn::Type::Macro(_)
+        | syn::Type::Never(_)
+        | syn::Type::Paren(_)
+        | syn::Type::Path(_)
+        | syn::Type::Ptr(_)
+        | syn::Type::Slice(_)
+        | syn::Type::TraitObject(_)
+        | syn::Type::Tuple(_)
+        | syn::Type::Verbatim(_) => Ok(()),
+        _ => Err(CallerTypeBindingGap::NotProjected),
+    }
+}
+
+// These are only the requested ownership identities in existing matched
+// signatures, not an own-type roster or a general Rust name resolver.
+fn checked_nominal_import(
+    sources: &ParsedSources,
+    owner: Owner,
+    local: &'static str,
+) -> Result<&'static str, CallerTypeBindingGap> {
+    use SourceRole::{ExchangeRun, ExchangeSchema, ExchangeSplit};
+
+    let canonical = match local {
+        "BidRequest" => "auctioneer_openrtb::types::bid_request::BidRequest",
+        "ErrorEntry" => "auctioneer_exchange::response::ErrorEntry",
+        "PerBidderRequest" => "auctioneer_exchange::split::PerBidderRequest",
+        _ => return Err(CallerTypeBindingGap::NotProjected),
+    };
+    let hops: &[(SourceRole, &str)] = match (owner, local) {
+        (Owner::Context(ExchangeSchema), "BidRequest") => &[(
+            ExchangeSchema,
+            "auctioneer_openrtb::types::bid_request::BidRequest",
+        )],
+        (Owner::Context(ExchangeRun), "BidRequest") => &[(
+            ExchangeRun,
+            "auctioneer_openrtb::types::bid_request::BidRequest",
+        )],
+        (Owner::Context(ExchangeSplit), "BidRequest") => &[(
+            ExchangeSplit,
+            "auctioneer_openrtb::types::bid_request::BidRequest",
+        )],
+        (Owner::Context(ExchangeSchema), "ErrorEntry") => &[
+            (ExchangeSchema, "super::ErrorEntry"),
+            (ExchangeRun, "crate::response::ErrorEntry"),
+        ],
+        (Owner::Context(ExchangeSchema), "PerBidderRequest") => &[
+            (ExchangeSchema, "super::PerBidderRequest"),
+            (ExchangeRun, "crate::split::PerBidderRequest"),
+        ],
+        (Owner::Context(ExchangeRun), "ErrorEntry") => {
+            &[(ExchangeRun, "crate::response::ErrorEntry")]
+        }
+        (Owner::Context(ExchangeSplit), "ErrorEntry") => {
+            &[(ExchangeSplit, "crate::response::ErrorEntry")]
+        }
+        (Owner::Context(ExchangeRun), "PerBidderRequest") => {
+            &[(ExchangeRun, "crate::split::PerBidderRequest")]
+        }
+        _ => return Err(CallerTypeBindingGap::NotProjected),
+    };
+    for &(source, target) in hops {
+        imports(sources, Owner::Context(source), &[(local, target)])
+            .map_err(|_error| CallerTypeBindingGap::ImportBinding { source, local })?;
+    }
+    Ok(canonical)
 }
 
 // These sites come from the original selected ASTs after the existing source,
@@ -2862,6 +3065,8 @@ struct SchemaAdmissionSites {
     entry: CallerStackSite,
     validation: CallerStackSite,
     native_call: CallerStackSite,
+    expiry_closure: CallerStackSite,
+    expiry_clock_call: CallerStackSite,
     unavailable_error: CallerStackSite,
     unavailable_push: CallerStackSite,
     unavailable_return: CallerStackSite,
@@ -2947,6 +3152,34 @@ fn schema_stack_admission_profile(
     .map_err(|_error| CallerStackRefusal::NotDerived)
 }
 
+fn schema_stack_expiry_sites(
+    block: &syn::Block,
+    source: SourceAnchor,
+    native: &syn::ExprCall,
+) -> Result<(CallerStackSite, CallerStackSite), CallerStackRefusal> {
+    let Some(syn::Expr::Closure(expiry)) = native.args.last() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::Block(body) = expiry.body.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let [syn::Stmt::Expr(syn::Expr::Binary(comparison), None)] = body.block.stmts.as_slice() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::MethodCall(clock) = comparison.left.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    if !expiry.inputs.is_empty()
+        || !matches!(comparison.op, syn::BinOp::Ge(_))
+        || !clock.args.is_empty()
+    {
+        return Err(CallerStackRefusal::NotDerived);
+    }
+    // The existing whole admission profile pins receiver, deadline and call.
+    let expressions = CallerStackExpressions::new(source, block);
+    Ok((expressions.site(expiry)?, expressions.site(clock)?))
+}
+
 fn schema_stack_admission(
     block: &syn::Block,
     source: SourceAnchor,
@@ -2988,11 +3221,15 @@ fn schema_stack_admission(
     let Some(unavailable_value) = &unavailable_return.expr else {
         return Err(CallerStackRefusal::NotDerived);
     };
+    let (expiry_closure, expiry_clock_call) =
+        schema_stack_expiry_sites(block, source, native_call)?;
     let expressions = CallerStackExpressions::new(source, block);
     Ok(SchemaAdmissionSites {
         entry: expressions.site(entry)?,
         validation: expressions.site(validation)?,
         native_call: expressions.site(native_call)?,
+        expiry_closure,
+        expiry_clock_call,
         unavailable_error: expressions.site(unavailable_error)?,
         unavailable_push: expressions.site(unavailable_push)?,
         unavailable_return: expressions.site(unavailable_return)?,
@@ -3417,6 +3654,8 @@ fn schema_caller_stack(matched: &[Matched]) -> Result<CallerStackContract, Calle
     paths.extend(schema_stack_cleanup_paths(&basis));
     Ok(CallerStackContract {
         entry: basis.admission.entry.clone(),
+        expiry_closure: basis.admission.expiry_closure.clone(),
+        expiry_clock_call: basis.admission.expiry_clock_call.clone(),
         own_frames: vec![
             (Own(admit), None),
             (Own(retain), None),
@@ -3517,6 +3756,175 @@ pub(super) mod tests {
     use sha2::{Digest as _, Sha256};
     use std::str::from_utf8;
     use syn::visit_mut::{self, VisitMut};
+
+    #[test]
+    fn checked_signatures_retain_original_schema_types_and_canonical_import_hops() {
+        let context = context();
+        let rows = sources();
+        let mut inspected =
+            super::inspect_caller_sources(&context, &borrowed_sources(&rows), 1).unwrap();
+        assert_eq!(inspected.contract.as_ref(), Ok(&expected()));
+        let signatures = inspected.checked_signatures().unwrap();
+        let retain = signatures
+            .iter()
+            .find(|signature| {
+                signature.source().context_source()
+                    == Some((SourceRole::ExchangeSchema, "retain_valid"))
+            })
+            .unwrap();
+        let expected_retain: syn::ItemFn = syn::parse_quote! {
+            fn retain_valid<F>(
+                request: &mut BidRequest, errors: &mut Vec<ErrorEntry>, mut validate: F
+            )
+            where F: FnMut(&Value) -> Result<(), NativeSchemaError>,
+            {}
+        };
+        assert_eq!(tokens(retain.signature()), tokens(&expected_retain.sig));
+        assert_eq!(
+            retain.canonical_import("BidRequest"),
+            Ok("auctioneer_openrtb::types::bid_request::BidRequest")
+        );
+        assert_eq!(
+            retain.canonical_import("ErrorEntry"),
+            Ok("auctioneer_exchange::response::ErrorEntry")
+        );
+        assert_eq!(
+            retain.canonical_import("Vec"),
+            Err(super::CallerTypeBindingGap::NotProjected)
+        );
+        let admission = signatures
+            .iter()
+            .find(|signature| {
+                signature.source().context_source() == Some((SourceRole::ExchangeSchema, "admit"))
+            })
+            .unwrap();
+        assert_eq!(
+            admission.canonical_import("PerBidderRequest"),
+            Ok("auctioneer_exchange::split::PerBidderRequest")
+        );
+        let error = signatures
+            .iter()
+            .find(|signature| {
+                signature.source().context_source() == Some((SourceRole::ExchangeSchema, "error"))
+            })
+            .unwrap();
+        let expected_error: syn::ItemFn = syn::parse_quote! {
+            fn error(reason: NativeSchemaError) -> ErrorEntry {}
+        };
+        assert_eq!(tokens(error.signature()), tokens(&expected_error.sig));
+        assert_eq!(
+            error.canonical_import("ErrorEntry"),
+            Ok("auctioneer_exchange::response::ErrorEntry")
+        );
+        inspected.contract = Err(Refusal::SourceShape(CallerUnit::CorePrepare));
+        assert_eq!(
+            inspected.checked_signatures().map(|_| ()),
+            Err(&Refusal::SourceShape(CallerUnit::CorePrepare))
+        );
+    }
+
+    #[test]
+    fn checked_signature_imports_refuse_same_named_redirects_and_missing_hops() {
+        let context = context();
+        let rows = sources();
+        for (changed_role, local, wanted_role, canonical) in [
+            (
+                SourceRole::ExchangeSchema,
+                "BidRequest",
+                SourceRole::ExchangeSchema,
+                "auctioneer_openrtb::types::bid_request::BidRequest",
+            ),
+            (
+                SourceRole::ExchangeRun,
+                "ErrorEntry",
+                SourceRole::ExchangeSchema,
+                "auctioneer_exchange::response::ErrorEntry",
+            ),
+            (
+                SourceRole::ExchangeSchema,
+                "PerBidderRequest",
+                SourceRole::ExchangeSchema,
+                "auctioneer_exchange::split::PerBidderRequest",
+            ),
+        ] {
+            let mut parsed = super::ParsedSources::new(&context, &borrowed_sources(&rows)).unwrap();
+            let owner = Owner::Context(wanted_role);
+            assert_eq!(
+                super::checked_nominal_import(&parsed, owner, local),
+                Ok(canonical)
+            );
+            let file = parsed
+                .files
+                .iter_mut()
+                .find(|(source_owner, _)| *source_owner == Owner::Context(changed_role))
+                .map(|(_, file)| file)
+                .unwrap();
+            let import = file
+                .items
+                .iter_mut()
+                .find_map(|item| {
+                    let syn::Item::Use(import) = item else {
+                        return None;
+                    };
+                    let mut leaves = Vec::new();
+                    super::import_leaves(&import.tree, "", &mut leaves);
+                    leaves
+                        .iter()
+                        .any(|(name, _)| name == local)
+                        .then_some(import)
+                })
+                .unwrap();
+            *import = match local {
+                "BidRequest" => syn::parse_quote!(
+                    use fake_module::BidRequest;
+                ),
+                "ErrorEntry" => syn::parse_quote!(
+                    use fake_module::ErrorEntry;
+                ),
+                "PerBidderRequest" => syn::parse_quote!(
+                    use fake_module::PerBidderRequest;
+                ),
+                _ => panic!("finite import fixture"),
+            };
+            assert_eq!(
+                super::checked_nominal_import(&parsed, owner, local),
+                Err(super::CallerTypeBindingGap::ImportBinding {
+                    source: changed_role,
+                    local
+                })
+            );
+            let restored = super::ParsedSources::new(&context, &borrowed_sources(&rows)).unwrap();
+            assert_eq!(
+                super::checked_nominal_import(&restored, owner, local),
+                Ok(canonical)
+            );
+        }
+    }
+
+    #[test]
+    fn checked_method_match_retains_the_validated_original_signature() {
+        let expected: syn::ItemImpl = syn::parse_quote! {
+            impl FakeSignatureOwner {
+                fn selected<'a>(&'a self, value: &'a str) -> &'a str {}
+            }
+        };
+        let rule = method_rule(
+            caller(CallerUnit::CoreServices, "FakeSignatureOwner::selected"),
+            expected.clone(),
+        );
+        let source: syn::File = syn::parse_quote! {
+            impl FakeSignatureOwner {
+                fn selected<'a>(&'a self, value: &'a str) -> &'a str { value }
+            }
+        };
+        let (signature, block) = match_method(&source, &rule, &expected).unwrap();
+        let expected_function: syn::ItemFn = syn::parse_quote! {
+            fn selected<'a>(&'a self, value: &'a str) -> &'a str {}
+        };
+        let expected_block: syn::Block = syn::parse_quote!({ value });
+        assert_eq!(tokens(&signature), tokens(&expected_function.sig));
+        assert_eq!(tokens(&block), tokens(&expected_block));
+    }
 
     // Owned mutation DATA only; the actual join borrows source-window bytes.
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -4928,11 +5336,22 @@ pub(super) mod tests {
             source,
             expression: expression.to_string(),
         };
+        let expiry: syn::Expr =
+            syn::parse_quote!(|| { ctx.clock.now_monotonic() >= tmax.deadline.deadline_at });
+        let clock: syn::Expr = syn::parse_quote!(ctx.clock.now_monotonic());
         let mut paths = expected_schema_validation_paths(fixture);
         paths.extend(expected_schema_reporting_paths(fixture));
         paths.extend(expected_schema_cleanup_paths(fixture));
         CallerStackContract {
             entry,
+            expiry_closure: CallerStackSite {
+                source: admit,
+                expression: tokens(&expiry),
+            },
+            expiry_clock_call: CallerStackSite {
+                source: admit,
+                expression: tokens(&clock),
+            },
             own_frames: vec![
                 (Own(admit), None),
                 (Own(retain), None),
@@ -5101,6 +5520,7 @@ pub(super) mod tests {
         assert_schema_stack_selected_bodies(context, rows);
         assert_schema_stack_receivers(context, rows);
         assert_schema_stack_callbacks(context, rows);
+        assert_schema_expiry_callbacks(context, rows);
         assert_schema_stack_unique_expressions(context, rows);
     }
 
@@ -5133,6 +5553,7 @@ pub(super) mod tests {
                 .unwrap();
             let repeated = super::Matched {
                 anchor: original.anchor,
+                signature: original.signature.clone(),
                 body: original.body.clone(),
             };
             duplicate.push(repeated);
@@ -5196,6 +5617,115 @@ pub(super) mod tests {
             super::schema_caller_stack(&matched),
             Err(CallerStackRefusal::NotDerived)
         );
+    }
+
+    fn assert_schema_expiry_source_refusal(
+        context: &ContextSources<'_>,
+        rows: &[CallerSource],
+        replacement: &syn::Block,
+        label: &str,
+    ) {
+        let mut file = syntax(context.exchange_schema);
+        replace_function_body(&mut file, "admit", replacement);
+        let bytes = file.to_token_stream().to_string().into_bytes();
+        assert_ne!(bytes, context.exchange_schema, "{label}");
+        let changed_context = ContextSources {
+            exchange_schema: &bytes,
+            ..*context
+        };
+        for attempts in [0, 1] {
+            assert_eq!(
+                derive_caller_sources(&changed_context, rows, attempts),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeSchema
+                ))),
+                "changed source, not a stale digest: {label}"
+            );
+        }
+    }
+
+    fn replace_schema_expiry_callback(
+        block: &mut syn::Block,
+        original: &syn::Expr,
+        replacement: syn::Expr,
+        label: &str,
+    ) {
+        let Some(syn::Stmt::Expr(syn::Expr::Call(entry), Some(_))) = block.stmts.get_mut(5) else {
+            panic!("original schema admission call");
+        };
+        let Some(syn::Expr::Closure(validation)) = entry.args.last_mut() else {
+            panic!("original validation callback");
+        };
+        let syn::Expr::Block(body) = validation.body.as_mut() else {
+            panic!("original validation body");
+        };
+        let [syn::Stmt::Expr(syn::Expr::Call(native), None)] = body.block.stmts.as_mut_slice()
+        else {
+            panic!("original native validation call");
+        };
+        let expiry = native.args.last_mut().unwrap();
+        assert_eq!(tokens(expiry), tokens(original), "{label}");
+        *expiry = replacement;
+    }
+
+    fn assert_schema_expiry_callbacks(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let original: syn::Expr =
+            syn::parse_quote!(|| { ctx.clock.now_monotonic() >= tmax.deadline.deadline_at });
+        let clock: syn::Expr = syn::parse_quote!(ctx.clock.now_monotonic());
+        let controls: [(&str, syn::Expr, usize); 2] = [
+            (
+                "wrong expiry comparison",
+                syn::parse_quote!(|| { ctx.clock.now_monotonic() < tmax.deadline.deadline_at }),
+                1,
+            ),
+            (
+                "repeated clock evaluation",
+                syn::parse_quote!(|| {
+                    ctx.clock.now_monotonic();
+                    ctx.clock.now_monotonic() >= tmax.deadline.deadline_at
+                }),
+                2,
+            ),
+        ];
+        for (label, replacement, clock_occurrences) in controls {
+            let mut matched = schema_stack_test_matches(context, rows);
+            let anchor = existing(SourceRole::ExchangeSchema, "admit");
+            let function = matched
+                .iter_mut()
+                .find(|function| function.anchor == anchor)
+                .unwrap();
+            assert_eq!(
+                super::CallerStackExpressions::new(anchor, &function.body).site(&clock),
+                Ok(CallerStackSite {
+                    source: anchor,
+                    expression: tokens(&clock)
+                })
+            );
+            replace_schema_expiry_callback(&mut function.body, &original, replacement, label);
+            let expressions = super::CallerStackExpressions::new(anchor, &function.body);
+            assert_eq!(
+                expressions
+                    .expressions
+                    .iter()
+                    .filter(|expression| **expression == tokens(&clock))
+                    .count(),
+                clock_occurrences,
+                "{label}"
+            );
+            if clock_occurrences == 2 {
+                assert_eq!(
+                    expressions.site(&clock),
+                    Err(CallerStackRefusal::NotDerived),
+                    "{label}"
+                );
+            }
+            assert_schema_expiry_source_refusal(context, rows, &function.body, label);
+            assert_eq!(
+                super::schema_caller_stack(&matched),
+                Err(CallerStackRefusal::NotDerived),
+                "{label}"
+            );
+        }
     }
 
     fn assert_schema_stack_unique_expressions(context: &ContextSources<'_>, rows: &[CallerSource]) {
@@ -6148,7 +6678,7 @@ pub(super) mod tests {
         let selected: syn::Block = syn::parse_quote!({ 7 });
         assert_eq!(
             match_method(&actual, &rule, &expected)
-                .map(|block| block.to_token_stream().to_string()),
+                .map(|(_, block)| block.to_token_stream().to_string()),
             Ok(selected.to_token_stream().to_string())
         );
         let mut duplicate = actual.clone();

@@ -12,8 +12,9 @@ use crate::schema_validation::operations::source_syntax::{
 };
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug};
+use std::ptr::{eq, from_ref};
 use syn::ext::IdentExt as _;
 use syn::token::Pound;
 use syn::visit_mut::{self, VisitMut};
@@ -89,12 +90,14 @@ pub(super) fn checked_definitions(
 // This retains source identity only; helper applicability and work stay open.
 pub(in crate::schema_validation) struct CoordinatorSources {
     definitions: Vec<(SourceRole, syn::Item)>,
+    native_initialization: Vec<(SourceRole, syn::Item)>,
 }
 
 impl Debug for CoordinatorSources {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoordinatorSources")
-            .field("selected_items", &self.definitions.len())
+            .field("definitions", &self.definitions.len())
+            .field("native_initialization", &self.native_initialization.len())
             .finish()
     }
 }
@@ -105,8 +108,14 @@ pub(in crate::schema_validation) struct NativePolicySource<'a> {
 }
 
 impl CoordinatorSources {
-    pub(super) fn retain(definitions: Vec<(SourceRole, syn::Item)>) -> Self {
-        Self { definitions }
+    pub(super) fn retain(
+        definitions: Vec<(SourceRole, syn::Item)>,
+        native_initialization: Vec<(SourceRole, syn::Item)>,
+    ) -> Self {
+        Self {
+            definitions,
+            native_initialization,
+        }
     }
 
     pub(in crate::schema_validation) fn definitions(&self) -> &[(SourceRole, syn::Item)] {
@@ -138,6 +147,100 @@ impl CoordinatorSources {
         Ok(NativePolicySource {
             function,
             expression,
+        })
+    }
+
+    pub(super) fn native_budget_profiles(
+        &self,
+        census: &BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+        attempts: u64,
+    ) -> Result<CoordinatorProjection, Refusal> {
+        // Do not skip source/type/call validation at a zero population.
+        checked_retained_items(&self.definitions, SourceRole::Native, native_recipe())?;
+        checked_retained_items(&self.definitions, SourceRole::Budget, budget_recipe())?;
+        checked_retained_items(&self.definitions, SourceRole::Input, input_recipe())?;
+        checked_retained_items(
+            &self.native_initialization,
+            SourceRole::Native,
+            native_initialization_recipe(),
+        )?;
+        let native = self.native_policy()?;
+        let budget = retained_budget_evaluate(&self.definitions)?;
+        let mut projection = CoordinatorProjector {
+            census,
+            function: "Native::validate_native_parameters",
+            sites: Vec::new(),
+            attempts,
+        };
+        projection.native_sites(native.function, native.expression)?;
+        projection.function = "Budget::SchemaWorkBudget::evaluate";
+        projection.budget_sites(budget)?;
+        let unresolved_calls = census
+            .iter()
+            .filter(|(identity, _)| {
+                identity.starts_with("Native::") || identity.starts_with("Budget::")
+            })
+            .flat_map(|(_, calls)| calls)
+            .filter(|call| !projection.sites.iter().any(|site| site.call == **call))
+            .cloned()
+            .collect();
+        Ok(CoordinatorProjection {
+            sites: projection.sites,
+            unresolved_calls,
+        })
+    }
+
+    pub(super) fn native_budget_work(
+        &self,
+        census: &BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+        native_entries: u64,
+    ) -> Result<CoordinatorWork, Refusal> {
+        let projection = self.native_budget_profiles(census, native_entries)?;
+        let (effects, transfers) = coordinator_effects(&projection)?;
+        let native = self.native_policy()?.function;
+        let native_block = coordinator_native_block(native)?;
+        let budget = retained_budget_evaluate(&self.definitions)?;
+        let profiles = coordinator_event_profiles(&projection, native_block, budget)?;
+        let initial = native
+            .block
+            .stmts
+            .first()
+            .ok_or(Refusal::UnsupportedContext)?;
+        let selected = native
+            .block
+            .stmts
+            .iter()
+            .enumerate()
+            .find(|(_, statement)| {
+                matches!(statement, syn::Stmt::Expr(syn::Expr::Block(scope), _)
+                if eq(from_ref(&scope.block), from_ref(native_block)))
+            })
+            .ok_or(Refusal::UnsupportedContext)?;
+        let mut native_profiles = profiles;
+        native_profiles.selected_blocks.insert(tokens(selected.1));
+        let own = (|| {
+            let mut plan = super::source_events::inspect(
+                "Native::validate_native_parameters",
+                [(0, initial), selected],
+                &native_profiles,
+            )?;
+            let budget_plan = super::source_events::inspect(
+                "Budget::SchemaWorkBudget::evaluate",
+                budget.stmts.iter().enumerate(),
+                &native_profiles,
+            )?;
+            plan.events.extend(budget_plan.events);
+            plan.regions.extend(budget_plan.regions);
+            plan.opaque_entries.extend(budget_plan.opaque_entries);
+            let populations = coordinator_own_populations(&projection, &plan, native_block)
+                .map_err(|_error| super::source_events::Refusal::PopulationRoster)?;
+            Ok(CoordinatorOwnWork { plan, populations })
+        })();
+        Ok(CoordinatorWork {
+            projection,
+            effects,
+            transfers,
+            own,
         })
     }
 }
@@ -174,11 +277,1052 @@ fn native_policy_expression(block: &syn::Block) -> Result<&syn::Expr, Refusal> {
     found.ok_or(Refusal::SourceShape(SourceRole::Native))
 }
 
+// Population basis, not lexical order: a returned-error prefix is still an
+// attempt even if a successful execution can reach the same site after debit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CoordinatorStage {
+    Attempt,
+    Admitted,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::schema_validation) enum CoordinatorHelper {
+    CheckedU64,
+    FixedShell,
+    IdentityResidual,
+    ReadinessRead,
+    ReadinessDecision,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorType {
+    pub rust_type: &'static str,
+    pub inline_operand: String,
+}
+
+impl CoordinatorType {
+    fn named(rust_type: &'static str) -> Self {
+        Self {
+            rust_type,
+            inline_operand: format!("I_t({rust_type})"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorSignature {
+    pub receiver: CoordinatorType,
+    pub arguments: Vec<CoordinatorType>,
+    pub result: CoordinatorType,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorCallbackId {
+    pub function: String,
+    pub ordinal: usize,
+    pub argument: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorCallback {
+    pub identity: CoordinatorCallbackId,
+    pub expression: String,
+    pub parameters: Vec<String>,
+    pub body: String,
+    pub environment_operand: String,
+    pub input: CoordinatorType,
+    pub output: CoordinatorType,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorResidual {
+    pub representation: CoordinatorType,
+    pub destination: CoordinatorType,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorHelperSite {
+    pub call: super::operations::source_syntax::OriginalCall,
+    pub expression: String,
+    pub helper: CoordinatorHelper,
+    pub stage: CoordinatorStage,
+    pub population_upper: u64,
+    pub signature: CoordinatorSignature,
+    pub callback: Option<CoordinatorCallback>,
+    pub enclosing_callback: Option<CoordinatorCallbackId>,
+    pub residual: Option<CoordinatorResidual>,
+}
+
+// Source/type DATA only. Selected std/check/backend/layout profiles, callback
+// work, transfers and final retirement still need the parent's independent join.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorProjection {
+    pub sites: Vec<CoordinatorHelperSite>,
+    pub unresolved_calls: Vec<super::operations::source_syntax::OriginalCall>,
+}
+
+struct CoordinatorProjector<'a> {
+    census: &'a BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+    function: &'static str,
+    sites: Vec<CoordinatorHelperSite>,
+    attempts: u64,
+}
+
+fn checked_retained_items(
+    definitions: &[(SourceRole, syn::Item)],
+    role: SourceRole,
+    supported: syn::File,
+) -> Result<(), Refusal> {
+    if definitions
+        .iter()
+        .filter(|(actual_role, _)| *actual_role == role)
+        .count()
+        != supported.items.len()
+    {
+        return Err(Refusal::SourceShape(role));
+    }
+    for expected in supported.items {
+        if definitions
+            .iter()
+            .filter(|(actual_role, actual)| {
+                *actual_role == role && recipe_item_matches(actual, &expected)
+            })
+            .count()
+            != 1
+        {
+            return Err(Refusal::SourceShape(role));
+        }
+    }
+    Ok(())
+}
+
+fn retained_budget_evaluate(
+    definitions: &[(SourceRole, syn::Item)],
+) -> Result<&syn::Block, Refusal> {
+    for (role, item) in definitions {
+        if *role != SourceRole::Budget {
+            continue;
+        }
+        if let syn::Item::Impl(implementation) = item
+            && tokens(&implementation.self_ty) == "SchemaWorkBudget"
+        {
+            for member in &implementation.items {
+                if let syn::ImplItem::Fn(function) = member
+                    && function.sig.ident == "evaluate"
+                {
+                    return Ok(&function.block);
+                }
+            }
+        }
+    }
+    Err(Refusal::SourceShape(SourceRole::Budget))
+}
+
+fn coordinator_local<'a>(block: &'a syn::Block, name: &str) -> Result<&'a syn::Expr, Refusal> {
+    let mut found = None;
+    for statement in &block.stmts {
+        if let syn::Stmt::Local(local) = statement
+            && let syn::Pat::Ident(binding) = &local.pat
+            && binding.ident == name
+        {
+            let initializer = local.init.as_ref().ok_or(Refusal::UnsupportedContext)?;
+            if initializer.diverge.is_some() || found.replace(initializer.expr.as_ref()).is_some() {
+                return Err(Refusal::UnsupportedContext);
+            }
+        }
+    }
+    found.ok_or(Refusal::UnsupportedContext)
+}
+
+fn coordinator_native_block(function: &syn::ItemFn) -> Result<&syn::Block, Refusal> {
+    let mut found = None;
+    for statement in &function.block.stmts {
+        if let syn::Stmt::Expr(syn::Expr::Block(scope), _) = statement
+            && coordinator_local(&scope.block, "work").is_ok()
+            && found.replace(&scope.block).is_some()
+        {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        }
+    }
+    found.ok_or(Refusal::SourceShape(SourceRole::Native))
+}
+
+fn coordinator_method(expression: &syn::Expr) -> Result<&syn::ExprMethodCall, Refusal> {
+    if let syn::Expr::MethodCall(method) = expression {
+        return Ok(method);
+    }
+    Err(Refusal::UnsupportedContext)
+}
+
+fn coordinator_try(expression: &syn::Expr) -> Result<&syn::Expr, Refusal> {
+    if let syn::Expr::Try(propagation) = expression {
+        return Ok(&propagation.expr);
+    }
+    Err(Refusal::UnsupportedContext)
+}
+
+fn coordinator_callback(method: &syn::ExprMethodCall) -> Result<&syn::ExprClosure, Refusal> {
+    if method.args.len() == 1
+        && let Some(syn::Expr::Closure(callback)) = method.args.first()
+    {
+        return Ok(callback);
+    }
+    Err(Refusal::UnsupportedContext)
+}
+
+impl CoordinatorProjector<'_> {
+    fn site_mut(&mut self, index: usize) -> Result<&mut CoordinatorHelperSite, Refusal> {
+        self.sites.get_mut(index).ok_or(Refusal::UnsupportedContext)
+    }
+
+    fn add(
+        &mut self,
+        expression: &syn::Expr,
+        helper: CoordinatorHelper,
+        stage: CoordinatorStage,
+        signature: (&'static str, &[&'static str], &'static str),
+    ) -> Result<usize, Refusal> {
+        let method = coordinator_method(expression)?;
+        let calls = self
+            .census
+            .get(self.function)
+            .ok_or(Refusal::UnsupportedContext)?;
+        let expected = tokens(expression);
+        let mut candidates = calls
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| call.expression == expected);
+        let (ordinal, call) = candidates.next().ok_or(Refusal::UnsupportedContext)?;
+        if candidates.next().is_some()
+            || call.function != self.function
+            || call.ordinal != ordinal
+            || method.method != call.callee.as_str()
+            || call.receiver.as_deref() != Some(tokens(&method.receiver).as_str())
+            || call.arguments != method.args.iter().map(tokens).collect::<Vec<_>>()
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        let index = self.sites.len();
+        self.sites.push(CoordinatorHelperSite {
+            call: call.clone(),
+            expression: expected,
+            helper,
+            stage,
+            population_upper: match stage {
+                CoordinatorStage::Attempt => self.attempts,
+                CoordinatorStage::Admitted => return Err(Refusal::UnsupportedContext),
+            },
+            signature: CoordinatorSignature {
+                receiver: CoordinatorType::named(signature.0),
+                arguments: signature
+                    .1
+                    .iter()
+                    .map(|name| CoordinatorType::named(name))
+                    .collect(),
+                result: CoordinatorType::named(signature.2),
+            },
+            callback: None,
+            enclosing_callback: None,
+            residual: None,
+        });
+        Ok(index)
+    }
+
+    fn callback(
+        &mut self,
+        index: usize,
+        expression: &syn::Expr,
+        input: &'static str,
+        output: &'static str,
+    ) -> Result<CoordinatorCallbackId, Refusal> {
+        let callback = coordinator_callback(coordinator_method(expression)?)?;
+        let site = self.site_mut(index)?;
+        let identity = CoordinatorCallbackId {
+            function: site.call.function.clone(),
+            ordinal: site.call.ordinal,
+            argument: 0,
+        };
+        site.callback = Some(CoordinatorCallback {
+            identity: identity.clone(),
+            expression: tokens(callback),
+            parameters: callback.inputs.iter().map(tokens).collect(),
+            body: tokens(&callback.body),
+            environment_operand: format!(
+                "I_t(callback:{}#{}:arg0)",
+                identity.function, identity.ordinal
+            ),
+            input: CoordinatorType::named(input),
+            output: CoordinatorType::named(output),
+        });
+        Ok(identity)
+    }
+
+    fn propagate(
+        &mut self,
+        expression: &syn::Expr,
+        stage: CoordinatorStage,
+        source: &'static str,
+        value: &'static str,
+        residual: &'static str,
+        destination: &'static str,
+    ) -> Result<usize, Refusal> {
+        let operand = coordinator_try(expression)?;
+        let index = self.add(
+            operand,
+            CoordinatorHelper::IdentityResidual,
+            stage,
+            (source, &[], value),
+        )?;
+        let site = self.site_mut(index)?;
+        site.expression = tokens(expression);
+        site.residual = Some(CoordinatorResidual {
+            representation: CoordinatorType::named(residual),
+            destination: CoordinatorType::named(destination),
+        });
+        Ok(index)
+    }
+
+    fn native_sites(&mut self, function: &syn::ItemFn, policy: &syn::Expr) -> Result<(), Refusal> {
+        let block = coordinator_native_block(function)?;
+        self.native_readiness(block)?;
+        self.native_measurement(block)?;
+        self.native_policy_sites(policy)?;
+        self.native_cost(block)?;
+        self.native_budget_result(block)
+    }
+
+    fn native_readiness(&mut self, block: &syn::Block) -> Result<(), Refusal> {
+        use CoordinatorHelper::{ReadinessDecision, ReadinessRead};
+        use CoordinatorStage::Attempt;
+
+        let Some(syn::Stmt::Expr(syn::Expr::If(gate), _)) = block.stmts.first() else {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        };
+        let syn::Expr::Binary(condition) = gate.cond.as_ref() else {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        };
+        let syn::Expr::Binary(decision) = condition.left.as_ref() else {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        };
+        self.add(
+            &decision.left,
+            ReadinessRead,
+            Attempt,
+            ("&std::sync::OnceLock<bool>", &[], "Option<&bool>"),
+        )?;
+        let index = self.add(
+            &decision.left,
+            ReadinessDecision,
+            Attempt,
+            ("Option<&bool>", &["Option<&bool>"], "bool"),
+        )?;
+        self.site_mut(index)?.expression = tokens(decision);
+        Ok(())
+    }
+
+    fn native_measurement(&mut self, block: &syn::Block) -> Result<(), Refusal> {
+        use CoordinatorStage::Attempt;
+
+        let stats = coordinator_local(block, "stats")?;
+        let adapter = coordinator_try(stats)?;
+        let index = self.add(
+            adapter,
+            CoordinatorHelper::FixedShell,
+            Attempt,
+            (
+                "Result<SchemaInputStats,SchemaInputError>",
+                &[],
+                "Result<SchemaInputStats,NativeSchemaError>",
+            ),
+        )?;
+        self.callback(index, adapter, "SchemaInputError", "NativeSchemaError")?;
+        self.propagate(
+            stats,
+            Attempt,
+            "Result<SchemaInputStats,NativeSchemaError>",
+            "SchemaInputStats",
+            "Result<std::convert::Infallible,NativeSchemaError>",
+            "Result<(),NativeSchemaError>",
+        )?;
+        Ok(())
+    }
+
+    fn native_policy_sites(&mut self, policy: &syn::Expr) -> Result<(), Refusal> {
+        use CoordinatorHelper::{CheckedU64, FixedShell};
+        use CoordinatorStage::Attempt;
+
+        let outer = coordinator_method(policy)?;
+        let inner_expression = outer.receiver.as_ref();
+        let inner = coordinator_method(inner_expression)?;
+        let first = inner.receiver.as_ref();
+        self.add(first, CheckedU64, Attempt, ("u64", &["u64"], "Option<u64>"))?;
+        let inner_index = self.add(
+            inner_expression,
+            FixedShell,
+            Attempt,
+            ("Option<u64>", &[], "Option<u64>"),
+        )?;
+        let inner_callback = self.callback(inner_index, inner_expression, "u64", "Option<u64>")?;
+        let outer_index = self.add(
+            policy,
+            FixedShell,
+            Attempt,
+            ("Option<u64>", &[], "Option<u64>"),
+        )?;
+        let outer_callback = self.callback(outer_index, policy, "u64", "Option<u64>")?;
+        let callback = coordinator_callback(inner)?;
+        let syn::Expr::Block(body) = callback.body.as_ref() else {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        };
+        self.native_node_arithmetic(&body.block, &inner_callback)?;
+        let units = coordinator_callback(outer)?.body.as_ref();
+        let units_index = self.add(units, CheckedU64, Attempt, ("u64", &["u64"], "Option<u64>"))?;
+        self.site_mut(units_index)?.enclosing_callback = Some(outer_callback);
+        Ok(())
+    }
+
+    fn native_node_arithmetic(
+        &mut self,
+        block: &syn::Block,
+        callback: &CoordinatorCallbackId,
+    ) -> Result<(), Refusal> {
+        use CoordinatorStage::Attempt;
+
+        let nodes = coordinator_local(block, "nodes")?;
+        let checked = coordinator_try(nodes)?;
+        let node_index = self.add(
+            checked,
+            CoordinatorHelper::CheckedU64,
+            Attempt,
+            ("u64", &["u64"], "Option<u64>"),
+        )?;
+        self.site_mut(node_index)?.enclosing_callback = Some(callback.clone());
+        let propagation = self.propagate(
+            nodes,
+            Attempt,
+            "Option<u64>",
+            "u64",
+            "Option<std::convert::Infallible>",
+            "Option<u64>",
+        )?;
+        self.site_mut(propagation)?.enclosing_callback = Some(callback.clone());
+        let Some(syn::Stmt::Expr(bytes, None)) = block.stmts.last() else {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        };
+        let bytes_index = self.add(
+            bytes,
+            CoordinatorHelper::CheckedU64,
+            Attempt,
+            ("u64", &["u64"], "Option<u64>"),
+        )?;
+        self.site_mut(bytes_index)?.enclosing_callback = Some(callback.clone());
+        Ok(())
+    }
+
+    fn native_cost(&mut self, block: &syn::Block) -> Result<(), Refusal> {
+        use CoordinatorHelper::FixedShell;
+        use CoordinatorStage::Attempt;
+
+        let cost = coordinator_local(block, "cost")?;
+        let mapped = coordinator_method(cost)?.receiver.as_ref();
+        let index = self.add(
+            mapped,
+            FixedShell,
+            Attempt,
+            ("Option<u64>", &[], "Option<SchemaEvaluationCost>"),
+        )?;
+        self.callback(index, mapped, "u64", "SchemaEvaluationCost")?;
+        self.add(
+            cost,
+            FixedShell,
+            Attempt,
+            (
+                "Option<SchemaEvaluationCost>",
+                &["SchemaCostError"],
+                "Result<SchemaEvaluationCost,SchemaCostError>",
+            ),
+        )?;
+        Ok(())
+    }
+
+    fn native_budget_result(&mut self, block: &syn::Block) -> Result<(), Refusal> {
+        use CoordinatorStage::Attempt;
+
+        let valid = coordinator_local(block, "valid")?;
+        let adapter = coordinator_try(valid)?;
+        let index = self.add(
+            adapter,
+            CoordinatorHelper::FixedShell,
+            Attempt,
+            (
+                "Result<bool,SchemaEvaluationError>",
+                &[],
+                "Result<bool,NativeSchemaError>",
+            ),
+        )?;
+        self.callback(index, adapter, "SchemaEvaluationError", "NativeSchemaError")?;
+        self.propagate(
+            valid,
+            Attempt,
+            "Result<bool,NativeSchemaError>",
+            "bool",
+            "Result<std::convert::Infallible,NativeSchemaError>",
+            "Result<(),NativeSchemaError>",
+        )?;
+        Ok(())
+    }
+
+    fn budget_sites(&mut self, block: &syn::Block) -> Result<(), Refusal> {
+        use CoordinatorHelper::{CheckedU64, FixedShell};
+        use CoordinatorStage::Attempt;
+
+        let cost = coordinator_local(block, "cost")?;
+        let mapped = coordinator_try(cost)?;
+        let index = self.add(
+            mapped,
+            FixedShell,
+            Attempt,
+            (
+                "Result<SchemaEvaluationCost,SchemaCostError>",
+                &[],
+                "Result<SchemaEvaluationCost,SchemaEvaluationError>",
+            ),
+        )?;
+        self.callback(index, mapped, "SchemaCostError", "SchemaEvaluationError")?;
+        self.propagate(
+            cost,
+            Attempt,
+            "Result<SchemaEvaluationCost,SchemaEvaluationError>",
+            "SchemaEvaluationCost",
+            "Result<std::convert::Infallible,SchemaEvaluationError>",
+            "Result<bool,SchemaEvaluationError>",
+        )?;
+        let remaining = coordinator_local(block, "remaining")?;
+        let adapter = coordinator_try(remaining)?;
+        let checked = coordinator_method(adapter)?.receiver.as_ref();
+        self.add(
+            checked,
+            CheckedU64,
+            Attempt,
+            ("u64", &["u64"], "Option<u64>"),
+        )?;
+        self.add(
+            adapter,
+            FixedShell,
+            Attempt,
+            (
+                "Option<u64>",
+                &["SchemaEvaluationError"],
+                "Result<u64,SchemaEvaluationError>",
+            ),
+        )?;
+        self.propagate(
+            remaining,
+            Attempt,
+            "Result<u64,SchemaEvaluationError>",
+            "u64",
+            "Result<std::convert::Infallible,SchemaEvaluationError>",
+            "Result<bool,SchemaEvaluationError>",
+        )?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::schema_validation) struct CoordinatorRole {
+    pub function: String,
+    pub ordinal: usize,
+    pub helper: CoordinatorHelper,
+}
+
+impl CoordinatorRole {
+    fn of(site: &CoordinatorHelperSite) -> Self {
+        Self {
+            function: site.call.function.clone(),
+            ordinal: site.call.ordinal,
+            helper: site.helper,
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("{}#{}:{:?}", self.function, self.ordinal, self.helper)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorEffect {
+    pub owner: CoordinatorRole,
+    pub premise: super::operations::premises::Premise,
+    pub population_upper: u64,
+    pub expression: String,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::schema_validation) enum TransferPort {
+    Receiver,
+    Argument(usize),
+    Result,
+    CallbackInput,
+    CallbackResult,
+    CallbackEnvironment,
+    PropagationOutput,
+    Residual,
+    ResidualDestination,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum TransferScope {
+    // The existing approved fixed protocol supplies M_t<=4, not a target I_t.
+    ApprovedFixedProtocol,
+    // Creation/environment/final release are not paid merely by an E dispatch.
+    CallbackEnvironmentUnresolved,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorTransfer {
+    pub function: String,
+    pub ordinal: usize,
+    pub port: TransferPort,
+    pub representation: CoordinatorType,
+    pub scope: TransferScope,
+    pub covered_by: Vec<CoordinatorRole>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum OwnPopulationBound {
+    NativeEntries,
+    BudgetEntries,
+    DebitEvents,
+    Unresolved,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct OwnPopulationBinding {
+    pub population: super::source_events::Population,
+    pub bound: OwnPopulationBound,
+    pub helper: Option<CoordinatorRole>,
+}
+
+// A source-backed symbolic partial P_i, never CommonSourceComplete. H/E refer
+// to the existing approved owner; each approved transfer is M_t*I_t with the
+// existing protocol bound. No layout, callback owner or missing effect is zero.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorWork {
+    pub projection: CoordinatorProjection,
+    pub effects: Vec<CoordinatorEffect>,
+    pub transfers: Vec<CoordinatorTransfer>,
+    pub own: Result<CoordinatorOwnWork, super::source_events::Refusal>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorOwnWork {
+    pub plan: super::source_events::Plan,
+    pub populations: Vec<OwnPopulationBinding>,
+}
+
+pub(super) fn coordinator_effects(
+    projection: &CoordinatorProjection,
+) -> Result<(Vec<CoordinatorEffect>, Vec<CoordinatorTransfer>), Refusal> {
+    use super::operations::premises::Premise;
+    let mut effects = Vec::new();
+    let mut transfers = Vec::new();
+    let mut seen = BTreeSet::new();
+    for site in &projection.sites {
+        let owner = CoordinatorRole::of(site);
+        if !seen.insert(owner.clone()) {
+            return Err(Refusal::UnsupportedContext);
+        }
+        let premise = match site.helper {
+            CoordinatorHelper::CheckedU64
+            | CoordinatorHelper::ReadinessRead
+            | CoordinatorHelper::ReadinessDecision => Premise::H,
+            CoordinatorHelper::FixedShell | CoordinatorHelper::IdentityResidual => Premise::E,
+        };
+        effects.push(CoordinatorEffect {
+            owner,
+            premise,
+            population_upper: site.population_upper,
+            expression: site.expression.clone(),
+        });
+        match site.helper {
+            CoordinatorHelper::FixedShell => shell_transfers(&mut transfers, site)?,
+            CoordinatorHelper::IdentityResidual => {
+                residual_transfers(&mut transfers, site, &projection.sites)?;
+            }
+            CoordinatorHelper::CheckedU64
+            | CoordinatorHelper::ReadinessRead
+            | CoordinatorHelper::ReadinessDecision => {}
+        }
+    }
+    check_coordinator_role_pairs(&effects)?;
+    Ok((effects, transfers))
+}
+
+fn check_coordinator_role_pairs(effects: &[CoordinatorEffect]) -> Result<(), Refusal> {
+    use CoordinatorHelper::{
+        CheckedU64, FixedShell, IdentityResidual, ReadinessDecision, ReadinessRead,
+    };
+    let mut groups = BTreeMap::<(&str, usize), Vec<CoordinatorHelper>>::new();
+    for effect in effects {
+        groups
+            .entry((&effect.owner.function, effect.owner.ordinal))
+            .or_default()
+            .push(effect.owner.helper);
+    }
+    for roles in groups.values_mut() {
+        roles.sort_unstable();
+        if !matches!(
+            roles.as_slice(),
+            [CheckedU64 | FixedShell]
+                | [CheckedU64 | FixedShell, IdentityResidual]
+                | [ReadinessRead, ReadinessDecision]
+        ) {
+            return Err(Refusal::UnsupportedContext);
+        }
+    }
+    Ok(())
+}
+
+fn transfer(
+    transfers: &mut Vec<CoordinatorTransfer>,
+    owner: CoordinatorRole,
+    port: TransferPort,
+    representation: CoordinatorType,
+    scope: TransferScope,
+) -> Result<(), Refusal> {
+    if let Some(prior) = transfers.iter_mut().find(|prior| {
+        prior.function == owner.function && prior.ordinal == owner.ordinal && prior.port == port
+    }) {
+        if prior.representation != representation
+            || prior.scope != scope
+            || prior.covered_by.contains(&owner)
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        prior.covered_by.push(owner);
+        return Ok(());
+    }
+    transfers.push(CoordinatorTransfer {
+        function: owner.function.clone(),
+        ordinal: owner.ordinal,
+        port,
+        representation,
+        scope,
+        covered_by: vec![owner],
+    });
+    Ok(())
+}
+
+fn shell_transfers(
+    transfers: &mut Vec<CoordinatorTransfer>,
+    site: &CoordinatorHelperSite,
+) -> Result<(), Refusal> {
+    use TransferScope::ApprovedFixedProtocol;
+    let owner = CoordinatorRole::of(site);
+    transfer(
+        transfers,
+        owner.clone(),
+        TransferPort::Receiver,
+        site.signature.receiver.clone(),
+        ApprovedFixedProtocol,
+    )?;
+    transfer(
+        transfers,
+        owner.clone(),
+        TransferPort::Result,
+        site.signature.result.clone(),
+        ApprovedFixedProtocol,
+    )?;
+    for (ordinal, argument) in site.signature.arguments.iter().enumerate() {
+        transfer(
+            transfers,
+            owner.clone(),
+            TransferPort::Argument(ordinal),
+            argument.clone(),
+            ApprovedFixedProtocol,
+        )?;
+    }
+    if let Some(callback) = &site.callback {
+        transfer(
+            transfers,
+            owner.clone(),
+            TransferPort::CallbackInput,
+            callback.input.clone(),
+            ApprovedFixedProtocol,
+        )?;
+        transfer(
+            transfers,
+            owner.clone(),
+            TransferPort::CallbackResult,
+            callback.output.clone(),
+            ApprovedFixedProtocol,
+        )?;
+        transfer(
+            transfers,
+            owner,
+            TransferPort::CallbackEnvironment,
+            CoordinatorType {
+                rust_type: "source-selected closure environment",
+                inline_operand: callback.environment_operand.clone(),
+            },
+            TransferScope::CallbackEnvironmentUnresolved,
+        )?;
+    }
+    Ok(())
+}
+
+fn residual_transfers(
+    transfers: &mut Vec<CoordinatorTransfer>,
+    site: &CoordinatorHelperSite,
+    sites: &[CoordinatorHelperSite],
+) -> Result<(), Refusal> {
+    use TransferScope::ApprovedFixedProtocol;
+    let owner = CoordinatorRole::of(site);
+    let residual = site.residual.as_ref().ok_or(Refusal::UnsupportedContext)?;
+    // The adapter result and its ? input are one interface representation.
+    transfer(
+        transfers,
+        owner.clone(),
+        TransferPort::Result,
+        site.signature.receiver.clone(),
+        ApprovedFixedProtocol,
+    )?;
+    transfer(
+        transfers,
+        owner.clone(),
+        TransferPort::PropagationOutput,
+        site.signature.result.clone(),
+        ApprovedFixedProtocol,
+    )?;
+    transfer(
+        transfers,
+        owner.clone(),
+        TransferPort::Residual,
+        residual.representation.clone(),
+        ApprovedFixedProtocol,
+    )?;
+    if let Some(parent) = &site.enclosing_callback {
+        let callback_site = sites
+            .iter()
+            .find(|candidate| {
+                candidate
+                    .callback
+                    .as_ref()
+                    .is_some_and(|callback| callback.identity == *parent)
+            })
+            .ok_or(Refusal::UnsupportedContext)?;
+        if callback_site
+            .callback
+            .as_ref()
+            .ok_or(Refusal::UnsupportedContext)?
+            .output
+            != residual.destination
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        // A None residual returns through the parent's existing callback edge.
+        let shared = transfers
+            .iter_mut()
+            .find(|entry| {
+                entry.function == parent.function
+                    && entry.ordinal == parent.ordinal
+                    && entry.port == TransferPort::CallbackResult
+            })
+            .ok_or(Refusal::UnsupportedContext)?;
+        if shared.representation != residual.destination || shared.covered_by.contains(&owner) {
+            return Err(Refusal::UnsupportedContext);
+        }
+        shared.covered_by.push(owner);
+    } else {
+        transfer(
+            transfers,
+            owner,
+            TransferPort::ResidualDestination,
+            residual.destination.clone(),
+            ApprovedFixedProtocol,
+        )?;
+    }
+    Ok(())
+}
+
+fn coordinator_event_profiles(
+    projection: &CoordinatorProjection,
+    native: &syn::Block,
+    budget: &syn::Block,
+) -> Result<super::source_events::Profiles, Refusal> {
+    use super::source_events::TestProfile;
+    let mut profiles = super::source_events::Profiles::default();
+    for site in &projection.sites {
+        if matches!(
+            site.helper,
+            CoordinatorHelper::ReadinessDecision | CoordinatorHelper::IdentityResidual
+        ) {
+            profiles.tests.insert(
+                site.expression.clone(),
+                TestProfile::Helper(CoordinatorRole::of(site).key()),
+            );
+        }
+        if let Some(callback) = &site.callback
+            && callback.input.rust_type == "SchemaCostError"
+        {
+            // The retained Budget declaration has precisely the Overflow variant.
+            profiles
+                .fixed_parameters
+                .insert(callback.expression.clone());
+        }
+    }
+    for statement in &budget.stmts {
+        if let syn::Stmt::Expr(syn::Expr::If(branch), _) = statement
+            && matches!(branch.cond.as_ref(), syn::Expr::Binary(_))
+        {
+            // Exact Budget fields and literals were checked before this walk.
+            profiles
+                .tests
+                .insert(tokens(&branch.cond), TestProfile::Scalar);
+        }
+    }
+    for statement in &native.stmts {
+        if let syn::Stmt::Expr(syn::Expr::If(branch), _) = statement {
+            coordinator_native_condition(&mut profiles, &branch.cond)?;
+        }
+    }
+    let valid = coordinator_try(coordinator_local(native, "valid")?)?;
+    let callback = coordinator_callback(coordinator_method(valid)?)?;
+    if !matches!(callback.body.as_ref(), syn::Expr::Match(_)) {
+        return Err(Refusal::UnsupportedContext);
+    }
+    profiles
+        .tests
+        .insert(tokens(&callback.body), TestProfile::FixedTag);
+    Ok(profiles)
+}
+
+fn coordinator_native_condition(
+    profiles: &mut super::source_events::Profiles,
+    expression: &syn::Expr,
+) -> Result<(), Refusal> {
+    use super::source_events::TestProfile;
+
+    match expression {
+        syn::Expr::Binary(condition) => {
+            profiles
+                .tests
+                .insert(tokens(condition), TestProfile::Boolean);
+            profiles
+                .compile_time_booleans
+                .insert(tokens(&condition.right));
+        }
+        syn::Expr::Unary(condition) => {
+            profiles
+                .tests
+                .insert(tokens(condition), TestProfile::Boolean);
+        }
+        syn::Expr::Call(_) | syn::Expr::Path(_) => {}
+        syn::Expr::Array(_)
+        | syn::Expr::Assign(_)
+        | syn::Expr::Async(_)
+        | syn::Expr::Await(_)
+        | syn::Expr::Block(_)
+        | syn::Expr::Break(_)
+        | syn::Expr::Cast(_)
+        | syn::Expr::Closure(_)
+        | syn::Expr::Const(_)
+        | syn::Expr::Continue(_)
+        | syn::Expr::Field(_)
+        | syn::Expr::ForLoop(_)
+        | syn::Expr::Group(_)
+        | syn::Expr::If(_)
+        | syn::Expr::Index(_)
+        | syn::Expr::Infer(_)
+        | syn::Expr::Let(_)
+        | syn::Expr::Lit(_)
+        | syn::Expr::Loop(_)
+        | syn::Expr::Macro(_)
+        | syn::Expr::Match(_)
+        | syn::Expr::MethodCall(_)
+        | syn::Expr::Paren(_)
+        | syn::Expr::Range(_)
+        | syn::Expr::RawAddr(_)
+        | syn::Expr::Reference(_)
+        | syn::Expr::Repeat(_)
+        | syn::Expr::Return(_)
+        | syn::Expr::Struct(_)
+        | syn::Expr::Try(_)
+        | syn::Expr::TryBlock(_)
+        | syn::Expr::Tuple(_)
+        | syn::Expr::Unsafe(_)
+        | syn::Expr::Verbatim(_)
+        | syn::Expr::While(_)
+        | syn::Expr::Yield(_)
+        | _ => return Err(Refusal::UnsupportedContext),
+    }
+    Ok(())
+}
+
+fn coordinator_own_populations(
+    projection: &CoordinatorProjection,
+    own: &super::source_events::Plan,
+    native: &syn::Block,
+) -> Result<Vec<OwnPopulationBinding>, Refusal> {
+    use super::source_events::Population;
+    let valid = coordinator_method(coordinator_try(coordinator_local(native, "valid")?)?)?;
+    let evaluation = coordinator_method(&valid.receiver)?;
+    let validation = evaluation.args.get(2).ok_or(Refusal::UnsupportedContext)?;
+    let validation_expression = tokens(validation);
+    let mut bindings = Vec::new();
+    for region in &own.regions {
+        let (function, is_callback) = match &region.population {
+            Population::Function(function) => (function.as_str(), false),
+            Population::Callback(site) => (site.function.as_str(), true),
+            Population::LoopBody(_) | Population::LoopTest(_) => {
+                bindings.push(OwnPopulationBinding {
+                    population: region.population.clone(),
+                    bound: OwnPopulationBound::Unresolved,
+                    helper: None,
+                });
+                continue;
+            }
+        };
+        let helper = projection
+            .sites
+            .iter()
+            .find(|site| {
+                site.call.function == function
+                    && site
+                        .callback
+                        .as_ref()
+                        .is_some_and(|callback| callback.expression == region.expression)
+            })
+            .map(CoordinatorRole::of);
+        let bound = if !is_callback || helper.is_some() {
+            match function {
+                "Native::validate_native_parameters" => OwnPopulationBound::NativeEntries,
+                "Budget::SchemaWorkBudget::evaluate" => OwnPopulationBound::BudgetEntries,
+                _ => return Err(Refusal::UnsupportedContext),
+            }
+        } else if function == "Native::validate_native_parameters"
+            && region.expression == validation_expression
+        {
+            OwnPopulationBound::DebitEvents
+        } else {
+            // In particular the untyped staging unwrap_or_else callback.
+            OwnPopulationBound::Unresolved
+        };
+        bindings.push(OwnPopulationBinding {
+            population: region.population.clone(),
+            bound,
+            helper,
+        });
+    }
+    Ok(bindings)
+}
+
 // Conditional semantic DATA only. Actual callers still need check_sources'
 // complete identity join; this kernel cannot construct an AttemptContext.
 pub(super) struct MatchedDefinitions {
     pub limits: SchemaInputLimits,
     pub definitions: Vec<(SourceRole, syn::Item)>,
+    pub native_initialization: Vec<(SourceRole, syn::Item)>,
     pub calls: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
     pub forwarding: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
 }
@@ -191,6 +1335,7 @@ pub(super) fn matched_definitions(
     // Literal recipes stay independent of the include_bytes! identities.
     let mut definitions = Vec::new();
     let mut forwarding = BTreeMap::new();
+    let mut native_initialization = Vec::new();
     for (role, bytes, supported) in [
         (SourceRole::Native, sources.native, native_recipe()),
         (SourceRole::Budget, sources.budget, budget_recipe()),
@@ -214,6 +1359,7 @@ pub(super) fn matched_definitions(
                 .map(|item| (role, item))
                 .collect::<Vec<_>>();
             forwarding = original_definition_calls(&selected)?;
+            native_initialization = selected;
         }
         if matches!(role, SourceRole::Input | SourceRole::JsonSize) {
             require_input_ownership(&parsed, &supported, role)?;
@@ -247,6 +1393,7 @@ pub(super) fn matched_definitions(
     Ok(MatchedDefinitions {
         limits,
         definitions,
+        native_initialization,
         calls,
         forwarding,
     })

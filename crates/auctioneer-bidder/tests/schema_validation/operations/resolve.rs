@@ -346,6 +346,9 @@ impl<'a> Index<'a> {
                 .ok_or(Refusal::UnclassifiedCall)?;
             let function = self.functions.get(id).ok_or(Refusal::UnclassifiedCall)?;
             let target = join(&module, private);
+            if public == "initialize_regexes" && !initializer_forwarder(function.body, &target) {
+                return Err(Refusal::UnclassifiedCall);
+            }
             let mut found = false;
             // Only wrapper nesting (block/Option::map) is accepted here; the
             // ordinary lowerer checks all calls, arguments and closure bodies.
@@ -656,6 +659,36 @@ pub(super) fn check_match_attributes(
     attributes.finish()
 }
 
+// This public initializer is not a lowered runtime root. Require the exact
+// returned private call here, before retaining its canonical private Recipe.
+fn initializer_forwarder(block: &syn::Block, target: &str) -> bool {
+    let [syn::Stmt::Expr(expression, None)] = block.stmts.as_slice() else {
+        return false;
+    };
+    if let syn::Expr::Block(value) = expression {
+        return value.attrs.is_empty()
+            && value.label.is_none()
+            && initializer_forwarder(&value.block, target);
+    }
+    let syn::Expr::Call(call) = expression else {
+        return false;
+    };
+    let syn::Expr::Path(callee) = call.func.as_ref() else {
+        return false;
+    };
+    call.attrs.is_empty()
+        && call.args.is_empty()
+        && callee.attrs.is_empty()
+        && callee.qself.is_none()
+        && callee.path.leading_colon.is_none()
+        && callee
+            .path
+            .segments
+            .iter()
+            .all(|segment| matches!(segment.arguments, syn::PathArguments::None))
+        && path(&callee.path) == target
+}
+
 fn wrapper_target(block: &syn::Block, target: &str, found: &mut bool) {
     fn expr(value: &syn::Expr, target: &str, found: &mut bool) {
         if let syn::Expr::Block(block) = value {
@@ -678,6 +711,40 @@ fn wrapper_target(block: &syn::Block, target: &str, found: &mut bool) {
     for statement in &block.stmts {
         if let syn::Stmt::Expr(value, _) = statement {
             expr(value, target, found);
+        }
+    }
+}
+
+#[cfg(test)]
+mod initializer_tests {
+    use super::initializer_forwarder;
+    #[test]
+    fn initializer_forwarding_rejects_early_returns_unreached_calls_and_extra_effects() {
+        let target = "__fake_impl::initialize_regexes";
+        for body in [
+            syn::parse_quote!({ __fake_impl::initialize_regexes() }),
+            syn::parse_quote!({ { __fake_impl::initialize_regexes() } }),
+        ] {
+            assert!(initializer_forwarder(&body, target));
+        }
+        let controls: [syn::Block; 8] = [
+            syn::parse_quote!({
+                return true;
+                __fake_impl::initialize_regexes()
+            }),
+            syn::parse_quote!({ true || __fake_impl::initialize_regexes() }),
+            syn::parse_quote!({
+                __fake_impl::initialize_regexes();
+                true
+            }),
+            syn::parse_quote!({ __fake_impl::initialize_regexes(false) }),
+            syn::parse_quote!({ fake_other::initialize_regexes() }),
+            syn::parse_quote!({ __fake_impl::initialize_regexes::<bool>() }),
+            syn::parse_quote!({ ::__fake_impl::initialize_regexes() }),
+            syn::parse_quote!({ true }),
+        ];
+        for body in controls {
+            assert!(!initializer_forwarder(&body, target));
         }
     }
 }

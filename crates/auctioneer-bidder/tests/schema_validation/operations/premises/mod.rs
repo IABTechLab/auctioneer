@@ -35,6 +35,8 @@ mod effects;
 mod helpers;
 pub(in crate::schema_validation) mod programs;
 
+pub(in crate::schema_validation) use effects::j1_map_visits_upper;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Qualification {
     Unqualified,
@@ -428,6 +430,18 @@ pub(in crate::schema_validation) struct ProgramEngineWork {
     pub ledger: WorkLedger,
 }
 
+// Conditional all-prefix DATA for one or more attempted input measurements.
+// The caller still supplies the attempt population and composes its own
+// Counter, helper, callback and cleanup events. This is not a work debit.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct ScalarPrefixWork {
+    pub input_caps: [u64; 2],
+    pub attempts: u64,
+    pub per_attempt: WorkLedger,
+    pub total: WorkLedger,
+    pub counter_prefix_upper: u64,
+}
+
 // Owned correspondence DATA, not cost, layout or qualification authority.
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CurrentPremiseObservation {
@@ -460,6 +474,62 @@ impl CurrentPremiseObservation {
 
     pub(in crate::schema_validation) fn scalar_sites(&self) -> &[ScalarSourceDisposition] {
         &self.scalar_sites
+    }
+
+    pub(in crate::schema_validation) fn scalar_prefix_work(
+        &self,
+        attempts: u64,
+    ) -> Result<ScalarPrefixWork, Refusal> {
+        check_constants(&self.constants)?;
+        check_approved_caps(&self.caps)?;
+        let profile = self.scalar_profile;
+        if profile.required_sources != [true; 3]
+            || profile.writes_per_nonempty_request_upper != 1
+            || profile.writes_per_empty_request_upper != 0
+            || profile.interrupted_retries_upper != 0
+            || self
+                .scalar_sites
+                .iter()
+                .filter(|site| matches!(site, ScalarSourceDisposition::PrecheckedStringOrKey(_)))
+                .count()
+                != 1
+            || self
+                .scalar_sites
+                .iter()
+                .filter(|site| matches!(site, ScalarSourceDisposition::NullBoolNumber(_)))
+                .count()
+                != 1
+        {
+            return Err(Refusal::ScalarProfile);
+        }
+        let counter_prefix_upper = self
+            .scalar_counter_prefix_upper
+            .ok_or(Refusal::ScalarProfile)?;
+        let expected_prefix = [32, 64].into_iter().try_fold(0, |upper, bits| {
+            effects::counter_prefix_upper(&self.constants, self.caps.bytes, bits)
+                .map(|next| upper.max(next))
+                .map_err(|_error| Refusal::ScalarProfile)
+        })?;
+        if counter_prefix_upper != expected_prefix {
+            return Err(Refusal::ScalarProfile);
+        }
+        let per_attempt =
+            effects::scalar_prefix_effects(&self.constants, self.caps.bytes, self.caps.nodes, 1)
+                .map_err(|_error| Refusal::HelperWork)?;
+        let total = effects::scalar_prefix_effects(
+            &self.constants,
+            self.caps.bytes,
+            self.caps.nodes,
+            attempts,
+        )
+        .map_err(|_error| Refusal::HelperWork)?;
+        Ok(ScalarPrefixWork {
+            input_caps: [self.caps.bytes, self.caps.nodes],
+            attempts,
+            per_attempt,
+            total,
+            counter_prefix_upper,
+        })
     }
 
     pub(in crate::schema_validation) fn programs(
@@ -593,6 +663,15 @@ impl CurrentPremiseObservation {
         sites: &[(AccessorHelper, u64)],
     ) -> Result<WorkLedger, Refusal> {
         effects::a1_source_effects(&self.constants, sites).map_err(|_error| Refusal::HelperWork)
+    }
+
+    pub(in crate::schema_validation) fn coordinator_base_effects(
+        &self,
+        h_calls: u64,
+        e_calls: u64,
+    ) -> Result<WorkLedger, Refusal> {
+        helpers::coordinator_bases(&self.constants, h_calls, e_calls)
+            .map_err(|_error| Refusal::HelperWork)
     }
 
     pub(in crate::schema_validation) fn i1_source_effects(
@@ -1354,6 +1433,111 @@ pub(in crate::schema_validation) mod tests {
     use std::path::PathBuf;
 
     // Owned outcomes cross the outer closing checks before the report asserts.
+    pub(in crate::schema_validation) fn collect_current_scalar_prefix_controls(
+        context: Binding<'_, '_>,
+    ) -> Vec<CurrentPremiseControl> {
+        type Edit = (&'static str, fn(&mut CurrentPremiseObservation), Refusal);
+        let edits: [Edit; 12] = [
+            (
+                "native source",
+                |row| row.scalar_profile.required_sources[0] = false,
+                Refusal::ScalarProfile,
+            ),
+            (
+                "input source",
+                |row| row.scalar_profile.required_sources[1] = false,
+                Refusal::ScalarProfile,
+            ),
+            (
+                "Counter source",
+                |row| row.scalar_profile.required_sources[2] = false,
+                Refusal::ScalarProfile,
+            ),
+            (
+                "partial writer",
+                |row| row.scalar_profile.writes_per_nonempty_request_upper = 2,
+                Refusal::ScalarProfile,
+            ),
+            (
+                "empty writer",
+                |row| row.scalar_profile.writes_per_empty_request_upper = 1,
+                Refusal::ScalarProfile,
+            ),
+            (
+                "interrupted writer",
+                |row| row.scalar_profile.interrupted_retries_upper = 1,
+                Refusal::ScalarProfile,
+            ),
+            (
+                "missing operand class",
+                |row| {
+                    row.scalar_sites.pop();
+                },
+                Refusal::ScalarProfile,
+            ),
+            (
+                "repeated operand class",
+                |row| {
+                    if let [first, second] = row.scalar_sites.as_mut_slice() {
+                        *second = first.clone();
+                    }
+                },
+                Refusal::ScalarProfile,
+            ),
+            (
+                "missing Counter prefix",
+                |row| row.scalar_counter_prefix_upper = None,
+                Refusal::ScalarProfile,
+            ),
+            (
+                "changed Counter prefix",
+                |row| row.scalar_counter_prefix_upper = Some(1),
+                Refusal::ScalarProfile,
+            ),
+            ("changed input cap", |row| row.caps.bytes = 1, Refusal::Cap),
+            (
+                "missing S1",
+                |row| row.constants.s1_raw = None,
+                Refusal::MissingNumeric(Premise::S1),
+            ),
+        ];
+        let mut controls = edits
+            .into_iter()
+            .map(|(name, edit, expected)| CurrentPremiseControl {
+                name: format!("scalar prefix refuses {name} even at zero attempts"),
+                actual: PremiseData::from_current(context).and_then(|mut row| {
+                    edit(&mut row);
+                    row.scalar_prefix_work(0).map(|_| ())
+                }),
+                expected: Err(expected),
+            })
+            .collect::<Vec<_>>();
+        controls.push(CurrentPremiseControl {
+            name: "actual scalar input prefix retains literal per-attempt and repeated bounds"
+                .into(),
+            actual: PremiseData::from_current(context).and_then(|row| {
+                let bound = row.scalar_prefix_work(3)?;
+                if bound.input_caps == [0x0001_0000, 4_096]
+                    && bound.counter_prefix_upper == 458_741
+                    && bound.per_attempt.components()[0] == Some(1_146_880)
+                    && bound.total.components()[0] == Some(3_440_640)
+                {
+                    Ok(())
+                } else {
+                    Err(Refusal::HelperWork)
+                }
+            }),
+            expected: Ok(()),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "actual scalar input attempt multiplication refuses overflow".into(),
+            actual: PremiseData::from_current(context)
+                .and_then(|row| row.scalar_prefix_work(u64::MAX).map(|_| ())),
+            expected: Err(Refusal::HelperWork),
+        });
+        controls
+    }
+
     pub(in crate::schema_validation) fn collect_current_observation_controls(
         observation: &CurrentPremiseObservation,
         view: ValidationView<'_>,

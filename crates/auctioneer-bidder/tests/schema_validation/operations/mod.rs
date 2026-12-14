@@ -472,6 +472,281 @@ pub(in crate::schema_validation) struct HostnameCacheLifecycle {
     constructor: source_syntax::OriginalCall,
     search: source_syntax::OriginalCall,
     release_scope: HostnameCacheReleaseScope,
+    source_function: source_syntax::Ast<syn::ItemFn>,
+    source_bindings: Result<FormatSourceBindings, FormatSourceBindingRefusal>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum FormatSourceBindingRefusal {
+    Imports,
+    Declarations,
+    Initializers,
+    UuidBody,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FormatSourceBindings {
+    root_imports: Vec<source_syntax::Ast<syn::ItemUse>>,
+    imports: Vec<source_syntax::Ast<syn::ItemUse>>,
+    uuid: source_syntax::Ast<syn::ItemFn>,
+    initializers: [source_syntax::Ast<syn::ItemFn>; 2],
+    hostname_pattern: source_syntax::Ast<syn::ItemStatic>,
+    hostname_source: source_syntax::Ast<syn::ItemConst>,
+}
+
+pub(in crate::schema_validation) struct FormatSourceFunctions<'a> {
+    uuid: &'a syn::ItemFn,
+    hostname: &'a syn::ItemFn,
+    bindings: &'a FormatSourceBindings,
+}
+
+impl FormatSourceFunctions<'_> {
+    pub(in crate::schema_validation) fn uuid(&self) -> &syn::ItemFn {
+        self.uuid
+    }
+
+    pub(in crate::schema_validation) fn hostname(&self) -> &syn::ItemFn {
+        self.hostname
+    }
+
+    pub(in crate::schema_validation) fn imports(&self) -> &[source_syntax::Ast<syn::ItemUse>] {
+        &self.bindings.imports
+    }
+
+    pub(in crate::schema_validation) fn root_imports(&self) -> &[source_syntax::Ast<syn::ItemUse>] {
+        &self.bindings.root_imports
+    }
+
+    pub(in crate::schema_validation) fn initializers(
+        &self,
+    ) -> &[source_syntax::Ast<syn::ItemFn>; 2] {
+        &self.bindings.initializers
+    }
+
+    pub(in crate::schema_validation) fn hostname_pattern(&self) -> &syn::ItemStatic {
+        &self.bindings.hostname_pattern
+    }
+
+    pub(in crate::schema_validation) fn hostname_source(&self) -> &syn::ItemConst {
+        &self.bindings.hostname_source
+    }
+}
+
+// Borrow the functions selected by the existing two owners. The original
+// module imports and initializer/static bindings come from the hostname parse.
+pub(in crate::schema_validation) fn current_format_source_functions<'a>(
+    uuid: &'a PrimitiveSource,
+    hostname: &'a HostnameCacheLifecycle,
+) -> Result<FormatSourceFunctions<'a>, FormatSourceBindingRefusal> {
+    lower::check_primitives(slice::from_ref(uuid))
+        .map_err(|_error| FormatSourceBindingRefusal::UuidBody)?;
+    if uuid.primitive != Primitive::UuidFormat {
+        return Err(FormatSourceBindingRefusal::UuidBody);
+    }
+    let bindings = hostname.source_bindings.as_ref().map_err(|error| *error)?;
+    let mut normalized = bindings.uuid.clone();
+    normalized.vis = syn::Visibility::Inherited;
+    if source_syntax::tokens(&normalized) != source_syntax::tokens(&uuid.body) {
+        return Err(FormatSourceBindingRefusal::UuidBody);
+    }
+    Ok(FormatSourceFunctions {
+        uuid: &bindings.uuid,
+        hostname: &hostname.source_function,
+        bindings,
+    })
+}
+
+fn format_source_bindings(
+    root: &[syn::Item],
+    formats: &[syn::Item],
+) -> Result<FormatSourceBindings, FormatSourceBindingRefusal> {
+    let (root_imports, imports) = format_source_imports(root, formats)?;
+    check_format_declarations(root, formats)?;
+    initialization_profile(root, formats)
+        .map_err(|_error| FormatSourceBindingRefusal::Initializers)?;
+    uuid_primitive(formats).map_err(|_error| FormatSourceBindingRefusal::UuidBody)?;
+    let hostname_pattern = retained_hostname_pattern(formats)?;
+    let hostname_source = retained_hostname_source(formats)?;
+    Ok(FormatSourceBindings {
+        root_imports: root_imports.into_iter().map(Into::into).collect(),
+        imports: imports.into_iter().map(Into::into).collect(),
+        uuid: retained_format_function(formats, "uuid")?.into(),
+        initializers: [
+            retained_format_function(root, "initialize_native")?.into(),
+            retained_format_function(formats, "initialize")?.into(),
+        ],
+        hostname_pattern: hostname_pattern.into(),
+        hostname_source: hostname_source.into(),
+    })
+}
+
+fn format_source_imports(
+    root: &[syn::Item],
+    formats: &[syn::Item],
+) -> Result<(Vec<syn::ItemUse>, Vec<syn::ItemUse>), FormatSourceBindingRefusal> {
+    let root_import: syn::ItemUse = syn::parse_quote! {
+        #[cfg(not(target_arch = "wasm32"))]
+        use serde_json::Value;
+    };
+    let expected_imports: [syn::ItemUse; 3] = [
+        syn::parse_quote!(
+            use regex_automata::{Input, MatchKind, meta::Regex, util::syntax};
+        ),
+        syn::parse_quote!(
+            use std::sync::LazyLock;
+        ),
+        syn::parse_quote!(
+            use uuid_simd::AsOut as _;
+        ),
+    ];
+    let imports = |items: &[syn::Item]| {
+        items
+            .iter()
+            .filter_map(|item| {
+                if let syn::Item::Use(import) = item {
+                    Some(import.clone())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let root_imports = imports(root);
+    let module_imports = imports(formats);
+    if root_imports
+        .iter()
+        .map(source_syntax::tokens)
+        .collect::<Vec<_>>()
+        != [source_syntax::tokens(&root_import)]
+        || module_imports
+            .iter()
+            .map(source_syntax::tokens)
+            .collect::<Vec<_>>()
+            != expected_imports
+                .iter()
+                .map(source_syntax::tokens)
+                .collect::<Vec<_>>()
+    {
+        return Err(FormatSourceBindingRefusal::Imports);
+    }
+    Ok((root_imports, module_imports))
+}
+
+// Close the lexical type/trait/module environment, not dependency internals.
+// The generated child and cfg(test) child cannot introduce parent bindings.
+fn check_format_declarations(
+    root: &[syn::Item],
+    formats: &[syn::Item],
+) -> Result<(), FormatSourceBindingRefusal> {
+    for item in root {
+        let allowed = if matches!(item, syn::Item::Use(_)) {
+            true
+        } else if let syn::Item::Fn(function) = item {
+            !["std", "regex_automata", "uuid_simd"].contains(&function.sig.ident.to_string().as_str())
+        } else if let syn::Item::Mod(module) = item {
+            module.ident == "formats" || module.ident == "generated"
+        } else {
+            false
+        };
+        if !allowed {
+            return Err(FormatSourceBindingRefusal::Declarations);
+        }
+    }
+    for item in formats {
+        let allowed = if matches!(item, syn::Item::Use(_)) {
+            true
+        } else if let syn::Item::Fn(function) = item {
+            ["uuid", "hostname", "initialize"].contains(&function.sig.ident.to_string().as_str())
+        } else if let syn::Item::Const(constant) = item {
+            constant.ident == "HOSTNAME_SOURCE"
+        } else if let syn::Item::Static(pattern) = item {
+            pattern.ident == "HOSTNAME_PATTERN"
+        } else if let syn::Item::Mod(module) = item {
+            let expected: syn::Attribute = syn::parse_quote!(#[cfg(test)]);
+            module.ident == "tests" && module.attrs.iter().map(source_syntax::tokens)
+                .collect::<Vec<_>>() == [source_syntax::tokens(&expected)]
+        } else {
+            false
+        };
+        if !allowed {
+            return Err(FormatSourceBindingRefusal::Declarations);
+        }
+    }
+    Ok(())
+}
+
+fn retained_format_function(
+    items: &[syn::Item],
+    name: &str,
+) -> Result<syn::ItemFn, FormatSourceBindingRefusal> {
+    let mut found = items.iter().filter_map(|item| {
+        if let syn::Item::Fn(function) = item
+            && function.sig.ident == name
+        {
+            Some(function)
+        } else {
+            None
+        }
+    });
+    let selected = found
+        .next()
+        .ok_or(FormatSourceBindingRefusal::Declarations)?;
+    if found.next().is_some() {
+        return Err(FormatSourceBindingRefusal::Declarations);
+    }
+    Ok(selected.clone())
+}
+
+fn retained_hostname_pattern(
+    items: &[syn::Item],
+) -> Result<syn::ItemStatic, FormatSourceBindingRefusal> {
+    let mut found = items.iter().filter_map(|item| {
+        if let syn::Item::Static(pattern) = item
+            && pattern.ident == "HOSTNAME_PATTERN"
+        {
+            Some(pattern)
+        } else {
+            None
+        }
+    });
+    let selected = found
+        .next()
+        .ok_or(FormatSourceBindingRefusal::Declarations)?;
+    let initializer = &selected.expr;
+    let expected: syn::ItemStatic = syn::parse_quote! {
+        static HOSTNAME_PATTERN: LazyLock<Option<Regex>> = #initializer;
+    };
+    if found.next().is_some() || source_syntax::tokens(selected) != source_syntax::tokens(&expected)
+    {
+        return Err(FormatSourceBindingRefusal::Declarations);
+    }
+    Ok(selected.clone())
+}
+
+fn retained_hostname_source(
+    items: &[syn::Item],
+) -> Result<syn::ItemConst, FormatSourceBindingRefusal> {
+    let mut found = items.iter().filter_map(|item| {
+        if let syn::Item::Const(source) = item
+            && source.ident == "HOSTNAME_SOURCE"
+        {
+            Some(source)
+        } else {
+            None
+        }
+    });
+    let selected = found
+        .next()
+        .ok_or(FormatSourceBindingRefusal::Declarations)?;
+    let expression = &selected.expr;
+    let expected: syn::ItemConst = syn::parse_quote! {
+        const HOSTNAME_SOURCE: &str = #expression;
+    };
+    if found.next().is_some() || source_syntax::tokens(selected) != source_syntax::tokens(&expected)
+    {
+        return Err(FormatSourceBindingRefusal::Declarations);
+    }
+    Ok(selected.clone())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -554,6 +829,8 @@ pub(in crate::schema_validation) fn current_hostname_cache_lifecycle(
         constructor: (*constructor).clone(),
         search: (*search).clone(),
         release_scope: HostnameCacheReleaseScope::IsSomeAndThenClosureExit,
+        source_function: function.clone().into(),
+        source_bindings: format_source_bindings(&file.items, items),
     })
 }
 

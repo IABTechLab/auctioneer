@@ -19,11 +19,1522 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
+pub(in crate::schema_validation) use format_bodies::{
+    FormatFrame, FormatFunction, FormatPath, FormatStackData, FormatStackRefusal, format_stack_data,
+};
+
+// Original format AST/census joins only. These paths add no work charges:
+// engine P1/P2 stay globally owned, and target frames remain named unknowns.
+mod format_bodies {
+    use super::{OriginalCall, Primitive, operations};
+    use crate::schema_validation::operations::source_syntax::{Ast, tokens};
+    use quote::ToTokens;
+    use std::collections::{BTreeMap, BTreeSet};
+    use syn::{Expr, ExprCall, ExprClosure, ExprMethodCall, ExprRepeat, Stmt};
+
+    #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+    pub(in crate::schema_validation) enum FormatFunction {
+        Uuid,
+        Hostname,
+    }
+
+    impl FormatFunction {
+        pub(in crate::schema_validation) fn source_function(self) -> &'static str {
+            match self {
+                Self::Uuid => "formats::uuid",
+                Self::Hostname => "formats::hostname",
+            }
+        }
+        pub(in crate::schema_validation) fn callee(self) -> &'static str {
+            match self {
+                Self::Uuid => "crate::schema::staging::formats::uuid",
+                Self::Hostname => "crate::schema::staging::formats::hostname",
+            }
+        }
+        pub(in crate::schema_validation) fn primitive(self) -> Primitive {
+            match self {
+                Self::Uuid => Primitive::UuidFormat,
+                Self::Hostname => Primitive::HostnameFormat,
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) enum FormatStackRefusal {
+        Source(operations::FormatSourceBindingRefusal),
+        Body,
+        Census,
+        Lifecycle,
+    }
+
+    // The whole dependency operation is selected by the bound original call,
+    // not by an unqualified method spelling or an invented private body price.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) enum FormatDependencyProfile {
+        FixedH,
+        UuidPrefix,
+        UuidAsciiE,
+        UuidViewHPlusT,
+        UuidParserU1,
+        ResultEPlusT,
+        BorrowedScalarCleanup,
+        CompletedReadH,
+        OptionAccessorA1,
+        OptionShellA1,
+        InputHPlusT,
+        EngineP1,
+        EngineP2,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) enum FormatSlotKind {
+        UuidBytes,
+        UuidPrefix,
+        UuidAscii,
+        UuidAsBytes,
+        UuidAsOut,
+        UuidParser,
+        UuidResult,
+        BorrowedCleanup,
+        HostnameLength,
+        HostnameReadiness,
+        HostnameBorrow,
+        HostnameOption,
+        HostnameResult,
+        HostnameInput,
+        EngineCacheCreate,
+        EngineSearch,
+        EngineCacheDrop,
+    }
+
+    impl FormatSlotKind {
+        fn profile(self) -> FormatDependencyProfile {
+            use FormatDependencyProfile as Profile;
+            match self {
+                Self::UuidBytes | Self::HostnameLength => Profile::FixedH,
+                Self::UuidPrefix => Profile::UuidPrefix,
+                Self::UuidAscii => Profile::UuidAsciiE,
+                Self::UuidAsBytes | Self::UuidAsOut => Profile::UuidViewHPlusT,
+                Self::UuidParser => Profile::UuidParserU1,
+                Self::UuidResult => Profile::ResultEPlusT,
+                Self::BorrowedCleanup => Profile::BorrowedScalarCleanup,
+                Self::HostnameReadiness => Profile::CompletedReadH,
+                Self::HostnameBorrow | Self::HostnameResult => Profile::OptionAccessorA1,
+                Self::HostnameOption => Profile::OptionShellA1,
+                Self::HostnameInput => Profile::InputHPlusT,
+                Self::EngineCacheCreate | Self::EngineCacheDrop => Profile::EngineP2,
+                Self::EngineSearch => Profile::EngineP1,
+            }
+        }
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) struct FormatSlot {
+        pub function: FormatFunction,
+        pub kind: FormatSlotKind,
+        pub profile: FormatDependencyProfile,
+        pub expression: String,
+        pub calls: Vec<OriginalCall>,
+        pub target_bytes: Option<u64>,
+        pub target_binding: Option<String>,
+        pub exits: [&'static str; 3],
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) enum FormatFrame {
+        Function(FormatFunction),
+        Callback {
+            function: FormatFunction,
+            expression: String,
+            anchor: OriginalCall,
+        },
+        Operation(FormatSlot),
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) struct FormatPath {
+        pub function: FormatFunction,
+        pub phase: &'static str,
+        pub active: Vec<FormatFrame>,
+        pub decoded_buffer_live: bool,
+        pub hostname_cache_live: bool,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) struct FormatBuffer {
+        pub name: &'static str,
+        pub element: &'static str,
+        pub elements: u64,
+        pub initializer: String,
+        pub parser: OriginalCall,
+        pub escapes: bool,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) struct FormatBodyBinding {
+        pub function: FormatFunction,
+        pub original_function: Ast<syn::ItemFn>,
+        pub calls: Vec<OriginalCall>,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(in crate::schema_validation) struct FormatStackData {
+        pub bindings: Vec<FormatBodyBinding>,
+        pub imports: Vec<Ast<syn::ItemUse>>,
+        pub root_imports: Vec<Ast<syn::ItemUse>>,
+        pub initializers: [Ast<syn::ItemFn>; 2],
+        pub hostname_pattern: Ast<syn::ItemStatic>,
+        pub hostname_source: Ast<syn::ItemConst>,
+        pub paths: Vec<FormatPath>,
+        // These are evaluated-before edges, not preorder census ordinals.
+        pub before: Vec<(OriginalCall, OriginalCall)>,
+        // This source-local object is distinct from every unknown frame slot.
+        pub decoded: FormatBuffer,
+        pub cache_constructor: OriginalCall,
+        pub cache_search: OriginalCall,
+        pub cache_release_scope: operations::HostnameCacheReleaseScope,
+        // The report must join successful publication/completion to the exact
+        // original initializer and cell before using CompletedReadH.
+        pub completed_hostname_cell_required: bool,
+        pub target_frames_unavailable: bool,
+    }
+
+    enum Call<'a> {
+        Method(&'a ExprMethodCall),
+        Function(&'a ExprCall),
+    }
+
+    struct Sites<'a> {
+        function: FormatFunction,
+        rows: &'a [OriginalCall],
+        remaining: BTreeSet<usize>,
+    }
+
+    impl<'a> Sites<'a> {
+        fn new(
+            function: FormatFunction,
+            census: &'a BTreeMap<String, Vec<OriginalCall>>,
+        ) -> Result<Self, FormatStackRefusal> {
+            let rows = census
+                .get(function.source_function())
+                .ok_or(FormatStackRefusal::Census)?;
+            if rows.iter().enumerate().any(|(ordinal, row)| {
+                row.function != function.source_function() || row.ordinal != ordinal
+            }) {
+                return Err(FormatStackRefusal::Census);
+            }
+            Ok(Self {
+                function,
+                rows,
+                remaining: (0..rows.len()).collect(),
+            })
+        }
+        fn call(&mut self, syntax: &Call<'_>) -> Result<OriginalCall, FormatStackRefusal> {
+            let (expression, callee, receiver, arguments) = match syntax {
+                Call::Method(call) => (
+                    tokens(call),
+                    call.method.to_string(),
+                    Some(tokens(call.receiver.as_ref())),
+                    call.args.iter().map(tokens).collect::<Vec<_>>(),
+                ),
+                Call::Function(call) => (
+                    tokens(call),
+                    tokens(call.func.as_ref()),
+                    None,
+                    call.args.iter().map(tokens).collect::<Vec<_>>(),
+                ),
+            };
+            let mut found = self.rows.iter().filter(|row| row.expression == expression);
+            let row = found.next().ok_or(FormatStackRefusal::Census)?;
+            if found.next().is_some()
+                || row.function != self.function.source_function()
+                || row.callee != callee
+                || row.receiver != receiver
+                || row.arguments != arguments
+                || !self.remaining.remove(&row.ordinal)
+            {
+                return Err(FormatStackRefusal::Census);
+            }
+            Ok(row.clone())
+        }
+        fn finish(self, original: &syn::ItemFn) -> Result<FormatBodyBinding, FormatStackRefusal> {
+            if !self.remaining.is_empty() {
+                return Err(FormatStackRefusal::Census);
+            }
+            Ok(FormatBodyBinding {
+                function: self.function,
+                original_function: original.clone().into(),
+                calls: self.rows.to_vec(),
+            })
+        }
+    }
+
+    fn method(expression: &Expr) -> Result<&ExprMethodCall, FormatStackRefusal> {
+        if let Expr::MethodCall(call) = expression {
+            Ok(call)
+        } else {
+            Err(FormatStackRefusal::Body)
+        }
+    }
+
+    fn function_call(expression: &Expr) -> Result<&ExprCall, FormatStackRefusal> {
+        if let Expr::Call(call) = expression {
+            Ok(call)
+        } else {
+            Err(FormatStackRefusal::Body)
+        }
+    }
+
+    fn slot(
+        function: FormatFunction,
+        kind: FormatSlotKind,
+        expression: String,
+        calls: Vec<OriginalCall>,
+    ) -> FormatFrame {
+        FormatFrame::Operation(FormatSlot {
+            function,
+            kind,
+            profile: kind.profile(),
+            expression,
+            calls,
+            target_bytes: None,
+            target_binding: None,
+            exits: ["normal", "returned_error", "unwind"],
+        })
+    }
+
+    #[derive(Clone)]
+    struct Prefix {
+        function: FormatFunction,
+        active: Vec<FormatFrame>,
+        decoded: bool,
+        cache: bool,
+    }
+
+    impl Prefix {
+        fn root(function: FormatFunction) -> Self {
+            Self {
+                function,
+                active: vec![FormatFrame::Function(function)],
+                decoded: false,
+                cache: false,
+            }
+        }
+        fn enter(&self, frame: FormatFrame) -> Self {
+            let mut result = self.clone();
+            result.active.push(frame);
+            result
+        }
+        fn path(&self, phase: &'static str) -> FormatPath {
+            FormatPath {
+                function: self.function,
+                phase,
+                active: self.active.clone(),
+                decoded_buffer_live: self.decoded,
+                hostname_cache_live: self.cache,
+            }
+        }
+        fn with(&self, phase: &'static str, frame: FormatFrame) -> FormatPath {
+            self.enter(frame).path(phase)
+        }
+        fn call(
+            &self,
+            phase: &'static str,
+            kind: FormatSlotKind,
+            call: &OriginalCall,
+        ) -> FormatPath {
+            self.with(
+                phase,
+                slot(
+                    self.function,
+                    kind,
+                    call.expression.clone(),
+                    vec![call.clone()],
+                ),
+            )
+        }
+        fn cleanup(&self, phase: &'static str, syntax: impl ToTokens) -> FormatPath {
+            self.with(
+                phase,
+                slot(
+                    self.function,
+                    FormatSlotKind::BorrowedCleanup,
+                    tokens(&syntax),
+                    Vec::new(),
+                ),
+            )
+        }
+    }
+
+    struct UuidSyntax<'a> {
+        any: &'a ExprMethodCall,
+        bytes: &'a ExprMethodCall,
+        callback: &'a ExprClosure,
+        ascii: &'a ExprMethodCall,
+        result: &'a ExprMethodCall,
+        parser: &'a ExprCall,
+        as_bytes: &'a ExprMethodCall,
+        as_out: &'a ExprMethodCall,
+        buffer: &'a ExprRepeat,
+        elements: u64,
+    }
+
+    fn uuid_syntax(function: &syn::ItemFn) -> Result<UuidSyntax<'_>, FormatStackRefusal> {
+        let [
+            Stmt::Expr(Expr::If(prefix), None),
+            Stmt::Local(decoded),
+            Stmt::Expr(result_expression, None),
+        ] = function.block.stmts.as_slice()
+        else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let any = method(prefix.cond.as_ref())?;
+        let bytes = method(any.receiver.as_ref())?;
+        let mut arguments = any.args.iter();
+        let Some(Expr::Closure(callback)) = arguments.next() else {
+            return Err(FormatStackRefusal::Body);
+        };
+        if arguments.next().is_some() {
+            return Err(FormatStackRefusal::Body);
+        }
+        let ascii = method(callback.body.as_ref())?;
+        let result = method(result_expression)?;
+        let parser = function_call(result.receiver.as_ref())?;
+        if parser.args.len() != 2 {
+            return Err(FormatStackRefusal::Body);
+        }
+        let as_bytes = method(parser.args.first().ok_or(FormatStackRefusal::Body)?)?;
+        let as_out = method(parser.args.iter().nth(1).ok_or(FormatStackRefusal::Body)?)?;
+        let initialized = decoded.init.as_ref().ok_or(FormatStackRefusal::Body)?;
+        let Expr::Repeat(buffer) = initialized.expr.as_ref() else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let Expr::Lit(length_literal) = buffer.len.as_ref() else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let syn::Lit::Int(length) = &length_literal.lit else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let elements = length
+            .base10_parse::<u64>()
+            .map_err(|_error| FormatStackRefusal::Body)?;
+        if elements != 16 {
+            return Err(FormatStackRefusal::Body);
+        }
+        Ok(UuidSyntax {
+            any,
+            bytes,
+            callback,
+            ascii,
+            result,
+            parser,
+            as_bytes,
+            as_out,
+            buffer,
+            elements,
+        })
+    }
+
+    struct UuidCalls {
+        any: OriginalCall,
+        bytes: OriginalCall,
+        ascii: OriginalCall,
+        result: OriginalCall,
+        parser: OriginalCall,
+        as_bytes: OriginalCall,
+        as_out: OriginalCall,
+        binding: FormatBodyBinding,
+    }
+
+    fn uuid_calls(
+        function: &syn::ItemFn,
+        syntax: &UuidSyntax<'_>,
+        census: &BTreeMap<String, Vec<OriginalCall>>,
+    ) -> Result<UuidCalls, FormatStackRefusal> {
+        let mut sites = Sites::new(FormatFunction::Uuid, census)?;
+        Ok(UuidCalls {
+            any: sites.call(&Call::Method(syntax.any))?,
+            bytes: sites.call(&Call::Method(syntax.bytes))?,
+            ascii: sites.call(&Call::Method(syntax.ascii))?,
+            result: sites.call(&Call::Method(syntax.result))?,
+            parser: sites.call(&Call::Function(syntax.parser))?,
+            as_bytes: sites.call(&Call::Method(syntax.as_bytes))?,
+            as_out: sites.call(&Call::Method(syntax.as_out))?,
+            binding: sites.finish(function)?,
+        })
+    }
+
+    fn uuid_prefix_paths(
+        function: &syn::ItemFn,
+        syntax: &UuidSyntax<'_>,
+        calls: &UuidCalls,
+    ) -> Vec<FormatPath> {
+        let root = Prefix::root(FormatFunction::Uuid);
+        let driver = root.enter(slot(
+            FormatFunction::Uuid,
+            FormatSlotKind::UuidPrefix,
+            calls.any.expression.clone(),
+            vec![calls.any.clone()],
+        ));
+        let callback = driver.enter(FormatFrame::Callback {
+            function: FormatFunction::Uuid,
+            expression: tokens(syntax.callback),
+            anchor: calls.any.clone(),
+        });
+        vec![
+            root.call("bytes setup", FormatSlotKind::UuidBytes, &calls.bytes),
+            callback.call(
+                "uppercase callback",
+                FormatSlotKind::UuidAscii,
+                &calls.ascii,
+            ),
+            callback.cleanup("uppercase callback cleanup", syntax.callback),
+            driver.cleanup("prefix cleanup", function.block.as_ref()),
+            root.path("uppercase refusal"),
+        ]
+    }
+
+    fn uuid_parser_paths(function: &syn::ItemFn, calls: &UuidCalls) -> Vec<FormatPath> {
+        let mut root = Prefix::root(FormatFunction::Uuid);
+        root.decoded = true;
+        vec![
+            root.path("decoded initialization"),
+            root.call(
+                "parser bytes argument",
+                FormatSlotKind::UuidAsBytes,
+                &calls.as_bytes,
+            ),
+            root.call(
+                "parser output argument",
+                FormatSlotKind::UuidAsOut,
+                &calls.as_out,
+            ),
+            root.call("UUID parser", FormatSlotKind::UuidParser, &calls.parser),
+            root.call("UUID result", FormatSlotKind::UuidResult, &calls.result),
+            root.cleanup("UUID local cleanup", function.block.as_ref()),
+        ]
+    }
+
+    struct UuidPaths {
+        binding: FormatBodyBinding,
+        paths: Vec<FormatPath>,
+        before: Vec<(OriginalCall, OriginalCall)>,
+        decoded: FormatBuffer,
+    }
+
+    fn uuid_paths(
+        function: &syn::ItemFn,
+        census: &BTreeMap<String, Vec<OriginalCall>>,
+    ) -> Result<UuidPaths, FormatStackRefusal> {
+        let syntax = uuid_syntax(function)?;
+        let calls = uuid_calls(function, &syntax, census)?;
+        let paths = uuid_prefix_paths(function, &syntax, &calls)
+            .into_iter()
+            .chain(uuid_parser_paths(function, &calls))
+            .collect();
+        let before = vec![
+            (calls.bytes, calls.any),
+            (calls.as_bytes, calls.as_out.clone()),
+            (calls.as_out, calls.parser.clone()),
+            (calls.parser.clone(), calls.result),
+        ];
+        Ok(UuidPaths {
+            binding: calls.binding,
+            paths,
+            before,
+            decoded: FormatBuffer {
+                name: "decoded",
+                element: "u8",
+                elements: syntax.elements,
+                initializer: tokens(syntax.buffer),
+                parser: calls.parser,
+                escapes: false,
+            },
+        })
+    }
+
+    struct HostnameSyntax<'a> {
+        length: &'a ExprMethodCall,
+        option: &'a ExprMethodCall,
+        readiness: &'a ExprMethodCall,
+        callback: &'a ExprClosure,
+        constructor: &'a ExprMethodCall,
+        result: &'a ExprMethodCall,
+        search: &'a ExprMethodCall,
+        earliest: &'a ExprMethodCall,
+        setup: &'a ExprCall,
+    }
+
+    fn hostname_syntax(function: &syn::ItemFn) -> Result<HostnameSyntax<'_>, FormatStackRefusal> {
+        let [Stmt::Expr(Expr::Binary(guard), None)] = function.block.stmts.as_slice() else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let Expr::Binary(length_guard) = guard.left.as_ref() else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let length = method(length_guard.left.as_ref())?;
+        let option = method(guard.right.as_ref())?;
+        let readiness = method(option.receiver.as_ref())?;
+        let mut arguments = option.args.iter();
+        let Some(Expr::Closure(callback)) = arguments.next() else {
+            return Err(FormatStackRefusal::Body);
+        };
+        if arguments.next().is_some() {
+            return Err(FormatStackRefusal::Body);
+        }
+        let Expr::Block(body) = callback.body.as_ref() else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let [Stmt::Local(cache), Stmt::Expr(result_expression, None)] = body.block.stmts.as_slice()
+        else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let constructor = method(
+            cache
+                .init
+                .as_ref()
+                .ok_or(FormatStackRefusal::Body)?
+                .expr
+                .as_ref(),
+        )?;
+        let result = method(result_expression)?;
+        let search = method(result.receiver.as_ref())?;
+        if search.args.len() != 2 {
+            return Err(FormatStackRefusal::Body);
+        }
+        let Some(Expr::Reference(input)) = search.args.iter().nth(1) else {
+            return Err(FormatStackRefusal::Body);
+        };
+        let earliest = method(input.expr.as_ref())?;
+        let setup = function_call(earliest.receiver.as_ref())?;
+        Ok(HostnameSyntax {
+            length,
+            option,
+            readiness,
+            callback,
+            constructor,
+            result,
+            search,
+            earliest,
+            setup,
+        })
+    }
+
+    struct HostnameCalls {
+        length: OriginalCall,
+        option: OriginalCall,
+        readiness: OriginalCall,
+        constructor: OriginalCall,
+        result: OriginalCall,
+        search: OriginalCall,
+        earliest: OriginalCall,
+        setup: OriginalCall,
+        binding: FormatBodyBinding,
+    }
+
+    fn hostname_calls(
+        function: &syn::ItemFn,
+        syntax: &HostnameSyntax<'_>,
+        lifecycle: &operations::HostnameCacheLifecycle,
+        census: &BTreeMap<String, Vec<OriginalCall>>,
+    ) -> Result<HostnameCalls, FormatStackRefusal> {
+        let mut sites = Sites::new(FormatFunction::Hostname, census)?;
+        let result = HostnameCalls {
+            length: sites.call(&Call::Method(syntax.length))?,
+            option: sites.call(&Call::Method(syntax.option))?,
+            readiness: sites.call(&Call::Method(syntax.readiness))?,
+            constructor: sites.call(&Call::Method(syntax.constructor))?,
+            result: sites.call(&Call::Method(syntax.result))?,
+            search: sites.call(&Call::Method(syntax.search))?,
+            earliest: sites.call(&Call::Method(syntax.earliest))?,
+            setup: sites.call(&Call::Function(syntax.setup))?,
+            binding: sites.finish(function)?,
+        };
+        if result.constructor != *lifecycle.constructor_call()
+            || result.search != *lifecycle.search_call()
+            || lifecycle.release_scope()
+                != operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
+        {
+            return Err(FormatStackRefusal::Lifecycle);
+        }
+        Ok(result)
+    }
+
+    fn hostname_prefix_paths(calls: &HostnameCalls) -> Vec<FormatPath> {
+        let root = Prefix::root(FormatFunction::Hostname);
+        vec![
+            root.call(
+                "length guard",
+                FormatSlotKind::HostnameLength,
+                &calls.length,
+            ),
+            root.path("length refusal"),
+            root.call(
+                "completed readiness",
+                FormatSlotKind::HostnameReadiness,
+                &calls.readiness,
+            ),
+            root.call(
+                "pattern option borrow",
+                FormatSlotKind::HostnameBorrow,
+                &calls.readiness,
+            ),
+            root.call(
+                "absent pattern refusal",
+                FormatSlotKind::HostnameOption,
+                &calls.option,
+            ),
+        ]
+    }
+
+    fn hostname_callback_prefix(syntax: &HostnameSyntax<'_>, calls: &HostnameCalls) -> Prefix {
+        Prefix::root(FormatFunction::Hostname)
+            .enter(slot(
+                FormatFunction::Hostname,
+                FormatSlotKind::HostnameOption,
+                calls.option.expression.clone(),
+                vec![calls.option.clone()],
+            ))
+            .enter(FormatFrame::Callback {
+                function: FormatFunction::Hostname,
+                expression: tokens(syntax.callback),
+                anchor: calls.option.clone(),
+            })
+    }
+
+    fn hostname_callback_paths(
+        syntax: &HostnameSyntax<'_>,
+        calls: &HostnameCalls,
+    ) -> Vec<FormatPath> {
+        let callback = hostname_callback_prefix(syntax, calls);
+        let construction = callback.call(
+            "cache construction",
+            FormatSlotKind::EngineCacheCreate,
+            &calls.constructor,
+        );
+        let mut cached = callback;
+        cached.cache = true;
+        let input = slot(
+            FormatFunction::Hostname,
+            FormatSlotKind::HostnameInput,
+            calls.earliest.expression.clone(),
+            vec![calls.setup.clone(), calls.earliest.clone()],
+        );
+        let mut retired = cached.clone();
+        retired.cache = false;
+        vec![
+            construction,
+            cached.with("input argument", input),
+            cached.call(
+                "hostname search",
+                FormatSlotKind::EngineSearch,
+                &calls.search,
+            ),
+            cached.call(
+                "hostname result",
+                FormatSlotKind::HostnameResult,
+                &calls.result,
+            ),
+            cached.with(
+                "cache default cleanup",
+                slot(
+                    FormatFunction::Hostname,
+                    FormatSlotKind::EngineCacheDrop,
+                    tokens(syntax.callback.body.as_ref()),
+                    Vec::new(),
+                ),
+            ),
+            retired.cleanup("borrowed callback local cleanup", syntax.callback),
+            hostname_environment_cleanup(syntax, calls),
+        ]
+    }
+
+    fn hostname_environment_cleanup(
+        syntax: &HostnameSyntax<'_>,
+        calls: &HostnameCalls,
+    ) -> FormatPath {
+        let driver = Prefix::root(FormatFunction::Hostname).enter(slot(
+            FormatFunction::Hostname,
+            FormatSlotKind::HostnameOption,
+            calls.option.expression.clone(),
+            vec![calls.option.clone()],
+        ));
+        driver.cleanup("borrowed callback environment cleanup", syntax.callback)
+    }
+
+    struct HostnamePaths {
+        binding: FormatBodyBinding,
+        paths: Vec<FormatPath>,
+        before: Vec<(OriginalCall, OriginalCall)>,
+    }
+
+    fn hostname_paths(
+        function: &syn::ItemFn,
+        lifecycle: &operations::HostnameCacheLifecycle,
+        census: &BTreeMap<String, Vec<OriginalCall>>,
+    ) -> Result<HostnamePaths, FormatStackRefusal> {
+        let syntax = hostname_syntax(function)?;
+        let calls = hostname_calls(function, &syntax, lifecycle, census)?;
+        let paths = hostname_prefix_paths(&calls)
+            .into_iter()
+            .chain(hostname_callback_paths(&syntax, &calls))
+            .collect();
+        Ok(HostnamePaths {
+            binding: calls.binding,
+            paths,
+            before: vec![
+                (calls.length, calls.readiness.clone()),
+                (calls.readiness, calls.option),
+                (calls.constructor, calls.setup.clone()),
+                (calls.setup, calls.earliest.clone()),
+                (calls.earliest, calls.search.clone()),
+                (calls.search, calls.result),
+            ],
+        })
+    }
+
+    pub(in crate::schema_validation) fn format_stack_data(
+        uuid: &operations::PrimitiveSource,
+        hostname: &operations::HostnameCacheLifecycle,
+        census: &BTreeMap<String, Vec<OriginalCall>>,
+    ) -> Result<FormatStackData, FormatStackRefusal> {
+        let source = operations::current_format_source_functions(uuid, hostname)
+            .map_err(FormatStackRefusal::Source)?;
+        let uuid_data = uuid_paths(source.uuid(), census)?;
+        let hostname_paths = hostname_paths(source.hostname(), hostname, census)?;
+        Ok(FormatStackData {
+            bindings: vec![uuid_data.binding, hostname_paths.binding],
+            imports: source.imports().to_vec(),
+            root_imports: source.root_imports().to_vec(),
+            initializers: source.initializers().clone(),
+            hostname_pattern: source.hostname_pattern().clone().into(),
+            hostname_source: source.hostname_source().clone().into(),
+            paths: uuid_data
+                .paths
+                .into_iter()
+                .chain(hostname_paths.paths)
+                .collect(),
+            before: uuid_data
+                .before
+                .into_iter()
+                .chain(hostname_paths.before)
+                .collect(),
+            decoded: uuid_data.decoded,
+            cache_constructor: hostname.constructor_call().clone(),
+            cache_search: hostname.search_call().clone(),
+            cache_release_scope: hostname.release_scope(),
+            completed_hostname_cell_required: true,
+            target_frames_unavailable: true,
+        })
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::schema_validation::operations::source_syntax;
+        use crate::schema_validation::work::format_source_fixture;
+
+        fn fixture() -> (
+            operations::PrimitiveSource,
+            operations::HostnameCacheLifecycle,
+            BTreeMap<String, Vec<OriginalCall>>,
+        ) {
+            let source = format_source_fixture();
+            let inspected = operations::inspect_current_formats(source).unwrap();
+            (
+                inspected.uuid.unwrap(),
+                operations::current_hostname_cache_lifecycle(source).unwrap(),
+                inspected.functions,
+            )
+        }
+
+        fn shape(path: &FormatPath) -> Vec<&'static str> {
+            path.active
+                .iter()
+                .map(|frame| match frame {
+                    FormatFrame::Function(_) => "function",
+                    FormatFrame::Callback { .. } => "callback",
+                    FormatFrame::Operation(_) => "operation",
+                })
+                .collect()
+        }
+
+        #[test]
+        fn format_paths_pin_callback_overlap_argument_order_and_default_cleanup() {
+            let (uuid, hostname, census) = fixture();
+            let data = format_stack_data(&uuid, &hostname, &census).unwrap();
+            assert_eq!(
+                data.bindings
+                    .iter()
+                    .map(|row| (row.function, row.calls.len()))
+                    .collect::<Vec<_>>(),
+                [(FormatFunction::Uuid, 7), (FormatFunction::Hostname, 8)]
+            );
+            assert_format_path_roster(&data);
+            assert_format_callback_and_argument_paths(&data);
+            assert_format_cleanup_and_target_slots(&data, &hostname);
+            assert_format_evaluation_order(&data);
+            assert_format_dependency_profiles(&data);
+        }
+
+        fn assert_format_path_roster(data: &FormatStackData) {
+            assert_eq!(
+                data.paths.iter().map(|path| path.phase).collect::<Vec<_>>(),
+                [
+                    "bytes setup",
+                    "uppercase callback",
+                    "uppercase callback cleanup",
+                    "prefix cleanup",
+                    "uppercase refusal",
+                    "decoded initialization",
+                    "parser bytes argument",
+                    "parser output argument",
+                    "UUID parser",
+                    "UUID result",
+                    "UUID local cleanup",
+                    "length guard",
+                    "length refusal",
+                    "completed readiness",
+                    "pattern option borrow",
+                    "absent pattern refusal",
+                    "cache construction",
+                    "input argument",
+                    "hostname search",
+                    "hostname result",
+                    "cache default cleanup",
+                    "borrowed callback local cleanup",
+                    "borrowed callback environment cleanup",
+                ]
+            );
+        }
+
+        fn assert_format_callback_and_argument_paths(data: &FormatStackData) {
+            for phase in [
+                "uppercase callback",
+                "uppercase callback cleanup",
+                "input argument",
+                "hostname search",
+                "cache default cleanup",
+            ] {
+                let path = data.paths.iter().find(|path| path.phase == phase).unwrap();
+                assert_eq!(
+                    shape(path),
+                    ["function", "operation", "callback", "operation"],
+                    "{phase}"
+                );
+            }
+            for phase in [
+                "parser bytes argument",
+                "parser output argument",
+                "UUID parser",
+                "UUID result",
+            ] {
+                let path = data.paths.iter().find(|path| path.phase == phase).unwrap();
+                assert_eq!(shape(path), ["function", "operation"], "{phase}");
+                assert!(path.decoded_buffer_live);
+            }
+            let input = data
+                .paths
+                .iter()
+                .find(|path| path.phase == "input argument")
+                .unwrap();
+            assert!(input.hostname_cache_live);
+            assert!(!input.active.iter().any(|frame| matches!(
+                frame,
+                FormatFrame::Operation(FormatSlot {
+                    kind: FormatSlotKind::EngineSearch,
+                    ..
+                })
+            )));
+            assert_eq!(
+                (
+                    data.decoded.name,
+                    data.decoded.element,
+                    data.decoded.elements,
+                    data.decoded.escapes
+                ),
+                ("decoded", "u8", 16, false)
+            );
+            assert_eq!(data.decoded.parser.callee, "uuid_simd :: parse_hyphenated");
+            for phase in ["bytes setup", "uppercase callback", "uppercase refusal"] {
+                assert!(
+                    !data
+                        .paths
+                        .iter()
+                        .find(|path| path.phase == phase)
+                        .unwrap()
+                        .decoded_buffer_live
+                );
+            }
+        }
+
+        fn assert_format_cleanup_and_target_slots(
+            data: &FormatStackData,
+            hostname: &operations::HostnameCacheLifecycle,
+        ) {
+            let drop = data
+                .paths
+                .iter()
+                .find(|path| path.phase == "cache default cleanup")
+                .unwrap();
+            assert!(!drop.active.iter().any(|frame| matches!(
+                frame,
+                FormatFrame::Operation(FormatSlot {
+                    kind: FormatSlotKind::EngineSearch | FormatSlotKind::HostnameInput,
+                    ..
+                })
+            )));
+            assert!(data.target_frames_unavailable);
+            assert!(data.completed_hostname_cell_required);
+            for path in &data.paths {
+                for frame in &path.active {
+                    if let FormatFrame::Operation(slot) = frame {
+                        assert_eq!(slot.target_bytes, None);
+                        assert_eq!(slot.target_binding, None);
+                        assert_eq!(slot.exits, ["normal", "returned_error", "unwind"]);
+                    }
+                }
+            }
+            assert_eq!(data.cache_constructor, *hostname.constructor_call());
+            assert_eq!(data.cache_search, *hostname.search_call());
+            assert_eq!(
+                data.cache_release_scope,
+                operations::HostnameCacheReleaseScope::IsSomeAndThenClosureExit
+            );
+        }
+
+        fn assert_format_dependency_profiles(data: &FormatStackData) {
+            use FormatDependencyProfile as Profile;
+            let last = data
+                .paths
+                .iter()
+                .map(|path| {
+                    let profile = match path.active.last().unwrap() {
+                        FormatFrame::Operation(slot) => Some(slot.profile),
+                        FormatFrame::Function(_) => None,
+                        FormatFrame::Callback { .. } => panic!("no terminal opaque callback path"),
+                    };
+                    (path.phase, profile)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                last,
+                [
+                    ("bytes setup", Some(Profile::FixedH)),
+                    ("uppercase callback", Some(Profile::UuidAsciiE)),
+                    (
+                        "uppercase callback cleanup",
+                        Some(Profile::BorrowedScalarCleanup)
+                    ),
+                    ("prefix cleanup", Some(Profile::BorrowedScalarCleanup)),
+                    ("uppercase refusal", None),
+                    ("decoded initialization", None),
+                    ("parser bytes argument", Some(Profile::UuidViewHPlusT)),
+                    ("parser output argument", Some(Profile::UuidViewHPlusT)),
+                    ("UUID parser", Some(Profile::UuidParserU1)),
+                    ("UUID result", Some(Profile::ResultEPlusT)),
+                    ("UUID local cleanup", Some(Profile::BorrowedScalarCleanup)),
+                    ("length guard", Some(Profile::FixedH)),
+                    ("length refusal", None),
+                    ("completed readiness", Some(Profile::CompletedReadH)),
+                    ("pattern option borrow", Some(Profile::OptionAccessorA1)),
+                    ("absent pattern refusal", Some(Profile::OptionShellA1)),
+                    ("cache construction", Some(Profile::EngineP2)),
+                    ("input argument", Some(Profile::InputHPlusT)),
+                    ("hostname search", Some(Profile::EngineP1)),
+                    ("hostname result", Some(Profile::OptionAccessorA1)),
+                    ("cache default cleanup", Some(Profile::EngineP2)),
+                    (
+                        "borrowed callback local cleanup",
+                        Some(Profile::BorrowedScalarCleanup)
+                    ),
+                    (
+                        "borrowed callback environment cleanup",
+                        Some(Profile::BorrowedScalarCleanup)
+                    ),
+                ]
+            );
+        }
+
+        fn assert_format_evaluation_order(data: &FormatStackData) {
+            let order = data
+                .before
+                .iter()
+                .map(|(first, second)| {
+                    (
+                        first.function.as_str(),
+                        first.callee.as_str(),
+                        second.callee.as_str(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                order,
+                [
+                    ("formats::uuid", "bytes", "any"),
+                    ("formats::uuid", "as_bytes", "as_out"),
+                    ("formats::uuid", "as_out", "uuid_simd :: parse_hyphenated"),
+                    ("formats::uuid", "uuid_simd :: parse_hyphenated", "is_ok"),
+                    ("formats::hostname", "len", "as_ref"),
+                    ("formats::hostname", "as_ref", "is_some_and"),
+                    ("formats::hostname", "create_cache", "Input :: new"),
+                    ("formats::hostname", "Input :: new", "earliest"),
+                    ("formats::hostname", "earliest", "search_half_with"),
+                    ("formats::hostname", "search_half_with", "is_some"),
+                ]
+            );
+        }
+
+        #[test]
+        fn actual_format_census_refuses_missing_duplicate_relabelled_or_changed_rows() {
+            let (uuid, hostname, original) = fixture();
+            assert_eq!(
+                format_stack_data(&uuid, &hostname, &original).map(|_| ()),
+                Ok(())
+            );
+            let mut cases = Vec::new();
+            let mut missing = original.clone();
+            missing.get_mut("formats::uuid").unwrap().pop().unwrap();
+            cases.push(missing);
+            let mut duplicate = original.clone();
+            let rows = duplicate.get_mut("formats::uuid").unwrap();
+            let mut extra = rows[0].clone();
+            extra.ordinal = rows.len();
+            rows.push(extra);
+            cases.push(duplicate);
+            let mut relabelled = original.clone();
+            relabelled.get_mut("formats::uuid").unwrap()[0].function =
+                "formats::fake_uuid".to_owned();
+            cases.push(relabelled);
+            let mut receiver = original.clone();
+            receiver.get_mut("formats::uuid").unwrap()[1].receiver = Some("fake_value".to_owned());
+            cases.push(receiver);
+            let mut argument = original.clone();
+            let search = argument
+                .get_mut("formats::hostname")
+                .unwrap()
+                .iter_mut()
+                .find(|row| row.callee == "search_half_with")
+                .unwrap();
+            search.arguments[1] = "fake_input".to_owned();
+            cases.push(argument);
+            let mut ordinal = original.clone();
+            ordinal.get_mut("formats::hostname").unwrap()[0].ordinal = 8;
+            cases.push(ordinal);
+            assert_eq!(cases.len(), 6);
+            for changed in cases {
+                assert_ne!(changed, original);
+                assert_eq!(
+                    format_stack_data(&uuid, &hostname, &changed),
+                    Err(FormatStackRefusal::Census)
+                );
+            }
+        }
+
+        #[test]
+        fn original_format_import_and_initializer_bindings_refuse_drift() {
+            let syntax = source_syntax::parse_file(format_source_fixture()).unwrap();
+            assert_eq!(derive_source(&syntax).map(|_| ()), Ok(()));
+            let mut checked = 0_usize;
+            for mutation in [
+                "uuid_import",
+                "regex_import",
+                "extra_root_import",
+                "initializer",
+                "pattern_type",
+                "extra_trait",
+            ] {
+                let mut changed = syntax.clone();
+                edit_bindings(&mut changed, mutation);
+                assert_ne!(
+                    source_syntax::tokens(&changed),
+                    source_syntax::tokens(&syntax)
+                );
+                let expected = match mutation {
+                    "uuid_import" | "regex_import" | "extra_root_import" => {
+                        operations::FormatSourceBindingRefusal::Imports
+                    }
+                    "initializer" => operations::FormatSourceBindingRefusal::Initializers,
+                    "pattern_type" | "extra_trait" => {
+                        operations::FormatSourceBindingRefusal::Declarations
+                    }
+                    _ => panic!("closed fixture edit roster"),
+                };
+                assert_eq!(
+                    derive_source(&changed),
+                    Err(FormatStackRefusal::Source(expected)),
+                    "{mutation}"
+                );
+                checked = checked
+                    .checked_add(1_usize)
+                    .expect("six literal format controls");
+            }
+            assert_eq!(checked, 6_usize);
+        }
+
+        fn derive_source(syntax: &syn::File) -> Result<FormatStackData, FormatStackRefusal> {
+            let bytes = source_syntax::tokens(syntax);
+            let inspected = operations::inspect_current_formats(bytes.as_bytes())
+                .map_err(|_error| FormatStackRefusal::Body)?;
+            let uuid = inspected.uuid.map_err(|_error| {
+                FormatStackRefusal::Source(operations::FormatSourceBindingRefusal::UuidBody)
+            })?;
+            let hostname = operations::current_hostname_cache_lifecycle(bytes.as_bytes())
+                .map_err(|_error| FormatStackRefusal::Body)?;
+            format_stack_data(&uuid, &hostname, &inspected.functions)
+        }
+
+        fn edit_bindings(syntax: &mut syn::File, mutation: &str) {
+            if mutation == "extra_root_import" {
+                syntax.items.push(syn::parse_quote!(
+                    use fake_uuid::uuid_simd;
+                ));
+                return;
+            }
+            let module = syntax
+                .items
+                .iter_mut()
+                .find_map(|item| {
+                    if let syn::Item::Mod(module) = item
+                        && module.ident == "formats"
+                    {
+                        Some(module)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            let (_, items) = module.content.as_mut().unwrap();
+            match mutation {
+                "uuid_import" => {
+                    let selected = items.iter_mut().find(|item| matches!(item,
+                        syn::Item::Use(import) if source_syntax::tokens(import).contains("uuid_simd"))).unwrap();
+                    *selected = syn::parse_quote!(
+                        use uuid_simd::AsOut as fake_AsOut;
+                    );
+                }
+                "regex_import" => {
+                    let selected = items.iter_mut().find(|item| matches!(item,
+                        syn::Item::Use(import) if source_syntax::tokens(import).contains("regex_automata"))).unwrap();
+                    *selected = syn::parse_quote!(
+                        use fake_regex::{Input, MatchKind, meta::Regex, util::syntax};
+                    );
+                }
+                "initializer" => {
+                    let selected = items
+                        .iter_mut()
+                        .find_map(|item| {
+                            if let syn::Item::Fn(function) = item
+                                && function.sig.ident == "initialize"
+                            {
+                                Some(function)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap();
+                    selected.block = syn::parse_quote!({ true });
+                }
+                "pattern_type" => {
+                    let selected = items
+                        .iter_mut()
+                        .find_map(|item| {
+                            if let syn::Item::Static(pattern) = item
+                                && pattern.ident == "HOSTNAME_PATTERN"
+                            {
+                                Some(pattern)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap();
+                    selected.ty = syn::parse_quote!(Option<Regex>);
+                }
+                "extra_trait" => items.push(syn::parse_quote!(
+                    trait FakeAsOut {
+                        fn as_out(&mut self);
+                    }
+                )),
+                _ => panic!("closed fixture edit roster"),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(in crate::schema_validation) use native_budget::{
     CallbackFrame as CoordinatorCallbackFrame, CallbackPath as CoordinatorCallbackPath,
     CallbackSite as CoordinatorCallbackSite, CallbackSlot as CoordinatorCallbackSlot,
 };
+
+// Semantic source DATA from the canonical Recipe. The existing resolver must
+// check the public initializer's exact forwarding body; it is not a lowered
+// root and cannot be reconstructed from this private-body projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum GeneratedReadinessRefusal {
+    Owner,
+    Body,
+    Accumulator,
+    Cell,
+    Coverage,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedCellForce {
+    pub program: String,
+    pub update: Site,
+    pub predicate: Site,
+    pub read: Site,
+    pub original_cell: model::Binding,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedReadinessSource {
+    pub marker: String,
+    pub function: usize,
+    pub identity: String,
+    pub declared_programs: Vec<String>,
+    pub original_body: Op,
+    pub accumulator: model::Binding,
+    pub initialized_true: Site,
+    pub returned: Site,
+    // Source order is retained. Every update is eager &=, so all these cells
+    // are forced even when an earlier pattern initialization returned None.
+    pub forced: Vec<GeneratedCellForce>,
+}
+
+fn readiness_owner<'a>(
+    recipe: &'a Recipe,
+    marker: &str,
+) -> Result<(usize, &'a model::Function, &'a [String]), GeneratedReadinessRefusal> {
+    let identity = format!("__{}_impl::initialize_regexes", marker.to_lowercase());
+    let mut initializers = recipe.initialization.iter();
+    let (initializer, programs) = initializers
+        .next()
+        .ok_or(GeneratedReadinessRefusal::Owner)?;
+    if initializers.next().is_some() || marker.is_empty() || initializer.as_str() != identity {
+        return Err(GeneratedReadinessRefusal::Owner);
+    }
+    let mut found = recipe
+        .functions
+        .iter()
+        .filter(|(_, function)| function.identity == identity);
+    let (id, function) = found.next().ok_or(GeneratedReadinessRefusal::Owner)?;
+    if found.next().is_some()
+        || function.result != model::Ty::Bool
+        || !function.parameters.is_empty()
+    {
+        return Err(GeneratedReadinessRefusal::Owner);
+    }
+    let scope = identity
+        .rsplit_once("::")
+        .ok_or(GeneratedReadinessRefusal::Owner)?
+        .0;
+    let mut names = BTreeSet::new();
+    for program in programs {
+        let Some((owner, symbol)) = program.rsplit_once("::") else {
+            return Err(GeneratedReadinessRefusal::Owner);
+        };
+        if owner != scope || symbol.is_empty() || !names.insert(program.as_str()) {
+            return Err(GeneratedReadinessRefusal::Owner);
+        }
+    }
+    Ok((*id, function, programs.as_slice()))
+}
+
+fn readiness_accumulator<'a>(
+    first: &'a Op,
+    locals: &[model::Binding],
+) -> Result<(&'a model::Binding, &'a Op), GeneratedReadinessRefusal> {
+    let Kind::Bind {
+        pattern: model::Pattern::Binding(name),
+        bindings,
+        value,
+    } = &first.kind
+    else {
+        return Err(GeneratedReadinessRefusal::Accumulator);
+    };
+    let [binding] = bindings.as_slice() else {
+        return Err(GeneratedReadinessRefusal::Accumulator);
+    };
+    if first.value.ty != model::Ty::Unit
+        || locals != bindings.as_slice()
+        || binding.ty != model::Ty::Bool
+        || binding.borrowed
+        || binding.place != *name
+        || binding.declaration.as_ref() != Some(&first.site)
+        || binding.origin != value.value.origin
+        || value.value.ty != model::Ty::Bool
+        || value.value.borrowed
+        || value.value.declaration.is_some()
+        || value.value.origin != model::Origin::Temporary(value.site.clone())
+        || !matches!(value.kind, Kind::Value(model::Atom::Bool(true)))
+    {
+        return Err(GeneratedReadinessRefusal::Accumulator);
+    }
+    Ok((binding, value))
+}
+
+fn readiness_probe(
+    update: &Op,
+    accumulator: &model::Binding,
+) -> Result<GeneratedCellForce, GeneratedReadinessRefusal> {
+    let Kind::Evaluate(model::Action::AndAssign(target), operands) = &update.kind else {
+        return Err(GeneratedReadinessRefusal::Accumulator);
+    };
+    let [left, predicate] = operands.as_slice() else {
+        return Err(GeneratedReadinessRefusal::Accumulator);
+    };
+    if update.value.ty != model::Ty::Unit
+        || target != accumulator
+        || left.value != *accumulator
+        || !matches!(left.kind, Kind::Value(model::Atom::Place))
+    {
+        return Err(GeneratedReadinessRefusal::Accumulator);
+    }
+    let Kind::Primitive {
+        lemma: Primitive::ValueAccess,
+        callee,
+        receiver: Some(option),
+        arguments,
+        source_calls,
+    } = &predicate.kind
+    else {
+        return Err(GeneratedReadinessRefusal::Cell);
+    };
+    let [read] = arguments.as_slice() else {
+        return Err(GeneratedReadinessRefusal::Cell);
+    };
+    let option_type = model::Ty::Option(Box::new(model::Ty::Regex));
+    if callee != "Option(Regex)::is_some"
+        || !source_calls.is_empty()
+        || option.ty != option_type
+        || !option.borrowed
+        || *option != read.value
+        || predicate.value.ty != model::Ty::Bool
+        || predicate.value.borrowed
+        || predicate.value.origin != option.origin
+        || predicate.value.place != option.place
+        || predicate.value.declaration.is_some()
+    {
+        return Err(GeneratedReadinessRefusal::Cell);
+    }
+    let cell = readiness_cell(read)?;
+    let model::Origin::Static(program) = &cell.origin else {
+        return Err(GeneratedReadinessRefusal::Cell);
+    };
+    Ok(GeneratedCellForce {
+        program: program.clone(),
+        update: update.site.clone(),
+        predicate: predicate.site.clone(),
+        read: read.site.clone(),
+        original_cell: cell.clone(),
+    })
+}
+
+fn readiness_cell(read: &Op) -> Result<&model::Binding, GeneratedReadinessRefusal> {
+    let Kind::Primitive {
+        lemma: Primitive::Readiness,
+        callee,
+        receiver: Some(cell),
+        arguments,
+        source_calls,
+    } = &read.kind
+    else {
+        return Err(GeneratedReadinessRefusal::Cell);
+    };
+    let [source] = arguments.as_slice() else {
+        return Err(GeneratedReadinessRefusal::Cell);
+    };
+    let model::Origin::Static(program) = &cell.origin else {
+        return Err(GeneratedReadinessRefusal::Cell);
+    };
+    let ty = model::Ty::LazyRegex(program.clone());
+    if !source_calls.is_empty()
+        || cell.ty != ty
+        || !cell.borrowed
+        || cell.declaration.is_some()
+        || cell.place.is_empty()
+        || source.value != *cell
+        || !matches!(source.kind, Kind::Value(model::Atom::Place))
+        || callee != &format!("{ty:?}::as_ref")
+        || read.value.ty != model::Ty::Option(Box::new(model::Ty::Regex))
+        || !read.value.borrowed
+        || read.value.origin != cell.origin
+        || read.value.place != cell.place
+        || read.value.declaration.is_some()
+    {
+        return Err(GeneratedReadinessRefusal::Cell);
+    }
+    Ok(cell)
+}
+
+fn check_readiness_sites(body: &Op, id: usize) -> Result<(), GeneratedReadinessRefusal> {
+    let mut sites = BTreeSet::new();
+    model::walk(body, &mut |op| {
+        if op.site.function != id || !sites.insert(op.site.clone()) {
+            return Err(operations::Refusal::UnsupportedSource);
+        }
+        Ok(())
+    })
+    .map_err(|_error| GeneratedReadinessRefusal::Body)
+}
+
+fn forced_readiness_cells(
+    updates: &[Op],
+    accumulator: &model::Binding,
+    programs: &[String],
+) -> Result<Vec<GeneratedCellForce>, GeneratedReadinessRefusal> {
+    let mut seen = BTreeSet::new();
+    let mut forced = Vec::new();
+    for update in updates {
+        let probe = readiness_probe(update, accumulator)?;
+        if !seen.insert(probe.program.clone()) {
+            return Err(GeneratedReadinessRefusal::Coverage);
+        }
+        forced.push(probe);
+    }
+    if seen != programs.iter().cloned().collect::<BTreeSet<_>>() {
+        return Err(GeneratedReadinessRefusal::Coverage);
+    }
+    Ok(forced)
+}
+
+pub(in crate::schema_validation) fn generated_cell_readiness_source(
+    recipe: &Recipe,
+    marker: &str,
+) -> Result<GeneratedReadinessSource, GeneratedReadinessRefusal> {
+    let (id, function, programs) = readiness_owner(recipe, marker)?;
+    let Kind::Scope {
+        label: None,
+        steps,
+        locals,
+    } = &function.body.kind
+    else {
+        return Err(GeneratedReadinessRefusal::Body);
+    };
+    let (first, rest) = steps.split_first().ok_or(GeneratedReadinessRefusal::Body)?;
+    let (returned, updates) = rest.split_last().ok_or(GeneratedReadinessRefusal::Body)?;
+    let (accumulator, initialized) = readiness_accumulator(first, locals)?;
+    if function.body.value.ty != model::Ty::Bool
+        || returned.value != *accumulator
+        || !matches!(returned.kind, Kind::Value(model::Atom::Place))
+    {
+        return Err(GeneratedReadinessRefusal::Accumulator);
+    }
+    check_readiness_sites(&function.body, id)?;
+    let forced = forced_readiness_cells(updates, accumulator, programs)?;
+    Ok(GeneratedReadinessSource {
+        marker: marker.to_owned(),
+        function: id,
+        identity: function.identity.clone(),
+        declared_programs: programs.to_vec(),
+        original_body: function.body.clone(),
+        accumulator: accumulator.clone(),
+        initialized_true: initialized.site.clone(),
+        returned: returned.site.clone(),
+        forced,
+    })
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum FrameKey {
@@ -5259,6 +6770,7 @@ mod tests {
         StackShape, UnwindCleanupPath, check_sources, derive_input_stack, derive_shape,
         generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
     };
+    use super::{GeneratedReadinessRefusal, generated_cell_readiness_source};
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{descriptor::ValidationView, with_current_descriptor};
     use crate::schema_validation::{
@@ -6865,6 +8377,333 @@ mod tests {
             assert_eq!(
                 derive_input_stack(&changed),
                 Err(InputStackRefusal::SourceDrift(refusal)),
+            );
+        }
+    }
+
+    fn readiness_test_op(lexical: &[usize], ty: model::Ty, kind: Kind) -> Op {
+        let site = Site {
+            function: 3,
+            lexical: lexical.to_vec(),
+        };
+        Op {
+            value: model::Binding {
+                ty,
+                place: String::new(),
+                borrowed: false,
+                origin: model::Origin::Temporary(site.clone()),
+                declaration: None,
+            },
+            site,
+            kind,
+        }
+    }
+
+    fn readiness_test_cell(ordinal: usize, symbol: &str) -> Op {
+        let program = format!("__fakemarker_impl::{symbol}");
+        let cell = model::Binding {
+            ty: model::Ty::LazyRegex(program.clone()),
+            place: symbol.to_owned(),
+            borrowed: true,
+            origin: model::Origin::Static(program),
+            declaration: None,
+        };
+        let mut source = readiness_test_op(
+            &[0, ordinal, 1, 0, 0],
+            cell.ty.clone(),
+            Kind::Value(model::Atom::Place),
+        );
+        source.value = cell.clone();
+        let mut read = readiness_test_op(
+            &[0, ordinal, 1, 0],
+            model::Ty::Option(Box::new(model::Ty::Regex)),
+            Kind::Primitive {
+                lemma: Primitive::Readiness,
+                callee: format!("{:?}::as_ref", cell.ty),
+                receiver: Some(cell.clone()),
+                arguments: vec![source],
+                source_calls: Vec::new(),
+            },
+        );
+        read.value.borrowed = true;
+        read.value.place = cell.place.clone();
+        read.value.origin = cell.origin.clone();
+        read
+    }
+
+    fn readiness_test_probe(ordinal: usize, symbol: &str, accumulator: &model::Binding) -> Op {
+        let read = readiness_test_cell(ordinal, symbol);
+        let place = read.value.place.clone();
+        let origin = read.value.origin.clone();
+        let mut predicate = readiness_test_op(
+            &[0, ordinal, 1],
+            model::Ty::Bool,
+            Kind::Primitive {
+                lemma: Primitive::ValueAccess,
+                callee: "Option(Regex)::is_some".to_owned(),
+                receiver: Some(read.value.clone()),
+                arguments: vec![read],
+                source_calls: Vec::new(),
+            },
+        );
+        predicate.value.place = place;
+        predicate.value.origin = origin;
+        let mut left = readiness_test_op(
+            &[0, ordinal, 0],
+            model::Ty::Bool,
+            Kind::Value(model::Atom::Place),
+        );
+        left.value = accumulator.clone();
+        readiness_test_op(
+            &[0, ordinal],
+            model::Ty::Unit,
+            Kind::Evaluate(
+                model::Action::AndAssign(accumulator.clone()),
+                vec![left, predicate],
+            ),
+        )
+    }
+
+    fn readiness_test_accumulator() -> (Op, model::Binding) {
+        let initialized = readiness_test_op(
+            &[0, 0, 0],
+            model::Ty::Bool,
+            Kind::Value(model::Atom::Bool(true)),
+        );
+        let accumulator = model::Binding {
+            ty: model::Ty::Bool,
+            place: "ready".to_owned(),
+            borrowed: false,
+            origin: initialized.value.origin.clone(),
+            declaration: Some(Site {
+                function: 3,
+                lexical: vec![0, 0],
+            }),
+        };
+        let first = readiness_test_op(
+            &[0, 0],
+            model::Ty::Unit,
+            Kind::Bind {
+                pattern: model::Pattern::Binding("ready".to_owned()),
+                bindings: vec![accumulator.clone()],
+                value: Box::new(initialized),
+            },
+        );
+        (first, accumulator)
+    }
+
+    fn readiness_test_recipe(two: bool) -> Recipe {
+        let (first, accumulator) = readiness_test_accumulator();
+        let mut steps = vec![first];
+        let mut programs = Vec::new();
+        if two {
+            for (ordinal, symbol) in [(1, "FIRST_REGEX"), (2, "SECOND_REGEX")] {
+                steps.push(readiness_test_probe(ordinal, symbol, &accumulator));
+                programs.push(format!("__fakemarker_impl::{symbol}"));
+            }
+        }
+        let mut returned =
+            readiness_test_op(&[0, 3], model::Ty::Bool, Kind::Value(model::Atom::Place));
+        returned.value = accumulator.clone();
+        steps.push(returned);
+        let body = readiness_test_op(
+            &[0],
+            model::Ty::Bool,
+            Kind::Scope {
+                label: None,
+                steps,
+                locals: vec![accumulator],
+            },
+        );
+        let identity = "__fakemarker_impl::initialize_regexes".to_owned();
+        Recipe {
+            roots: vec![3],
+            functions: BTreeMap::from([(
+                3,
+                model::Function {
+                    identity: identity.clone(),
+                    parameters: Vec::new(),
+                    result: model::Ty::Bool,
+                    body,
+                },
+            )]),
+            initialization: BTreeMap::from([(identity, programs)]),
+        }
+    }
+
+    #[test]
+    fn generated_readiness_keeps_exact_eager_cell_sites_and_empty_owner_success() {
+        let recipe = readiness_test_recipe(true);
+        let source = generated_cell_readiness_source(&recipe, "FakeMarker").unwrap();
+        assert_eq!(source.identity, "__fakemarker_impl::initialize_regexes");
+        assert_eq!(source.function, 3);
+        assert_eq!(
+            source.declared_programs,
+            [
+                "__fakemarker_impl::FIRST_REGEX",
+                "__fakemarker_impl::SECOND_REGEX",
+            ]
+        );
+        assert_eq!(
+            source
+                .forced
+                .iter()
+                .map(|row| (
+                    row.program.as_str(),
+                    row.update.lexical.as_slice(),
+                    row.predicate.lexical.as_slice(),
+                    row.read.lexical.as_slice(),
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "__fakemarker_impl::FIRST_REGEX",
+                    [0, 1].as_slice(),
+                    [0, 1, 1].as_slice(),
+                    [0, 1, 1, 0].as_slice()
+                ),
+                (
+                    "__fakemarker_impl::SECOND_REGEX",
+                    [0, 2].as_slice(),
+                    [0, 2, 1].as_slice(),
+                    [0, 2, 1, 0].as_slice()
+                ),
+            ]
+        );
+        assert_eq!(source.initialized_true.lexical, [0, 0, 0]);
+        assert_eq!(source.returned.lexical, [0, 3]);
+        assert_eq!(source.original_body, recipe.functions[&3].body);
+        let empty =
+            generated_cell_readiness_source(&readiness_test_recipe(false), "FakeMarker").unwrap();
+        assert!(empty.declared_programs.is_empty());
+        assert!(empty.forced.is_empty());
+        assert_eq!(empty.accumulator.ty, model::Ty::Bool);
+    }
+
+    fn readiness_test_steps(recipe: &mut Recipe) -> &mut Vec<Op> {
+        let Kind::Scope { steps, .. } = &mut recipe.functions.get_mut(&3).unwrap().body.kind else {
+            panic!("literal readiness scope");
+        };
+        steps
+    }
+
+    fn readiness_test_predicate(recipe: &mut Recipe) -> &mut Op {
+        let Kind::Evaluate(_, operands) = &mut readiness_test_steps(recipe)[1].kind else {
+            panic!("literal eager update");
+        };
+        &mut operands[1]
+    }
+
+    fn readiness_test_mutation(recipe: &mut Recipe, mutation: &str) {
+        match mutation {
+            "constant_true" => {
+                recipe.functions.get_mut(&3).unwrap().body.kind =
+                    Kind::Value(model::Atom::Bool(true));
+            }
+            "duplicate_inventory" => {
+                let programs = recipe.initialization.values_mut().next().unwrap();
+                programs.push(programs[0].clone());
+            }
+            "missing_cell" => {
+                readiness_test_steps(recipe).remove(1);
+            }
+            "duplicate_cell" => {
+                let accumulator = {
+                    let Kind::Scope { locals, .. } = &recipe.functions[&3].body.kind else {
+                        panic!("literal readiness locals");
+                    };
+                    locals[0].clone()
+                };
+                readiness_test_steps(recipe)[2] =
+                    readiness_test_probe(2, "FIRST_REGEX", &accumulator);
+            }
+            _ => readiness_test_protocol_mutation(recipe, mutation),
+        }
+    }
+
+    fn readiness_test_protocol_mutation(recipe: &mut Recipe, mutation: &str) {
+        match mutation {
+            "or_hidden_cell" => {
+                let predicate = readiness_test_predicate(recipe).clone();
+                let yes = readiness_test_op(
+                    &[0, 1, 90],
+                    model::Ty::Bool,
+                    Kind::Value(model::Atom::Bool(true)),
+                );
+                *readiness_test_predicate(recipe) = readiness_test_op(
+                    &[0, 1, 91],
+                    model::Ty::Bool,
+                    Kind::ShortCircuit(model::Junction::Or, vec![yes, predicate]),
+                );
+            }
+            "short_circuit_accumulator" => {
+                let Kind::Evaluate(action, _) = &mut readiness_test_steps(recipe)[1].kind else {
+                    panic!("literal eager assignment");
+                };
+                let model::Action::AndAssign(target) = action else {
+                    panic!("eager &=");
+                };
+                *action = model::Action::Assign(target.clone());
+            }
+            "wrong_predicate" => {
+                let Kind::Primitive { callee, .. } = &mut readiness_test_predicate(recipe).kind
+                else {
+                    panic!("literal Option predicate");
+                };
+                *callee = "Option(Regex)::is_none".to_owned();
+            }
+            "wrong_cell_type" => {
+                let Kind::Primitive { arguments, .. } = &mut readiness_test_predicate(recipe).kind
+                else {
+                    panic!("literal Option predicate");
+                };
+                let Kind::Primitive {
+                    receiver: Some(cell),
+                    ..
+                } = &mut arguments[0].kind
+                else {
+                    panic!("literal cell read");
+                };
+                cell.ty = model::Ty::Regex;
+            }
+            "wrong_return" => {
+                readiness_test_steps(recipe).last_mut().unwrap().kind =
+                    Kind::Value(model::Atom::Bool(true));
+            }
+            _ => panic!("closed literal readiness-control roster"),
+        }
+    }
+
+    #[test]
+    fn generated_readiness_refuses_unforced_or_unbound_cells_before_claiming_success() {
+        let original = readiness_test_recipe(true);
+        assert_eq!(
+            generated_cell_readiness_source(&original, "FakeMarker").map(|_| ()),
+            Ok(())
+        );
+        let controls = [
+            ("constant_true", GeneratedReadinessRefusal::Body),
+            ("duplicate_inventory", GeneratedReadinessRefusal::Owner),
+            ("missing_cell", GeneratedReadinessRefusal::Coverage),
+            ("duplicate_cell", GeneratedReadinessRefusal::Coverage),
+            ("or_hidden_cell", GeneratedReadinessRefusal::Cell),
+            (
+                "short_circuit_accumulator",
+                GeneratedReadinessRefusal::Accumulator,
+            ),
+            ("wrong_predicate", GeneratedReadinessRefusal::Cell),
+            ("wrong_cell_type", GeneratedReadinessRefusal::Cell),
+            ("wrong_return", GeneratedReadinessRefusal::Accumulator),
+        ];
+        assert_eq!(controls.len(), 9);
+        for (mutation, expected) in controls {
+            let mut changed = original.clone();
+            readiness_test_mutation(&mut changed, mutation);
+            assert_ne!(changed, original, "{mutation}");
+            assert_eq!(
+                generated_cell_readiness_source(&changed, "FakeMarker"),
+                Err(expected),
+                "{mutation}"
             );
         }
     }
