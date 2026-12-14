@@ -1505,8 +1505,21 @@ mod tests {
             include_bytes!(concat!(env!("OUT_DIR"), "/resource-identity.json")),
         )
         .unwrap();
-        let manifest: toml::Value =
-            toml::from_str(include_str!("../../../../../../Cargo.toml")).unwrap();
+        let lock: toml::Value =
+            toml::from_str(include_str!("../../../../../../Cargo.lock")).unwrap();
+        let core_sources: Vec<_> = lock["package"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|package| package["name"].as_str() == Some("edgezero-core"))
+            .map(|package| package["source"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            core_sources,
+            [
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            ]
+        );
         let mut features = vec!["application".to_owned()];
         features.extend(
             auctioneer_adapter_axum::build_features()
@@ -1517,18 +1530,7 @@ mod tests {
             code_base_commit: built.code_base_commit,
             dirty: false,
             source_tree_matches_commit: true,
-            sdk_revision: manifest
-                .get("workspace")
-                .unwrap()
-                .get("dependencies")
-                .unwrap()
-                .get("edgezero-core")
-                .unwrap()
-                .get("rev")
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .to_owned(),
+            sdk_revision: core_sources[0].rsplit_once('#').unwrap().1.to_owned(),
             lock_sha256: built.snapshot.files["Cargo.lock"].as_ref().unwrap().clone(),
             declared_toolchain: include_str!("../../../../../../.tool-versions").to_owned(),
             features,

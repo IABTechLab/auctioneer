@@ -542,10 +542,35 @@ mod tests {
             sha256(&serde_json::to_vec(&(host, account)).unwrap())
         );
         let manifest: toml::Value = toml::from_str(include_str!("../../../Cargo.toml")).unwrap();
+        let lock: toml::Value = toml::from_str(include_str!("../../../Cargo.lock")).unwrap();
+        assert_eq!(
+            profile["edgezero_pin"],
+            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+        );
         for sdk in ["edgezero-core", "edgezero-adapter-axum"] {
+            let declaration = &manifest["workspace"]["dependencies"][sdk];
+            assert_eq!(
+                declaration["git"].as_str(),
+                Some("https://github.com/IABTechLab/edgezero")
+            );
+            assert_eq!(declaration["tag"].as_str(), Some("v1.0.0"));
+            assert!(declaration.get("rev").is_none());
+            assert!(declaration.get("branch").is_none());
+            let packages: Vec<_> = lock["package"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|package| package["name"].as_str() == Some(sdk))
+                .collect();
+            assert_eq!(packages.len(), 1);
+            let source = packages[0]["source"].as_str().unwrap();
+            assert_eq!(
+                source,
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            );
             assert_eq!(
                 profile["edgezero_pin"].as_str(),
-                manifest["workspace"]["dependencies"][sdk]["rev"].as_str()
+                Some(source.rsplit_once('#').unwrap().1)
             );
         }
         let endpoint = "http://127.0.0.1:8999";

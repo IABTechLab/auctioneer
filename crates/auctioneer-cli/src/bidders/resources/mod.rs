@@ -852,22 +852,83 @@ fn source_identity_at(root: &Path) -> Result<Identity, Error> {
     )
 }
 
+fn resolved_sdk_revision(manifest_text: &str, lock_text: &str) -> Result<String, Error> {
+    let manifest: toml::Value =
+        toml::from_str(manifest_text).map_err(|_error| Error::ResourceInput)?;
+    let dependency = manifest
+        .get("workspace")
+        .and_then(|value| value.get("dependencies"))
+        .and_then(|value| value.get("edgezero-core"))
+        .and_then(toml::Value::as_table)
+        .ok_or(Error::ResourceInput)?;
+    let repository = dependency
+        .get("git")
+        .and_then(toml::Value::as_str)
+        .ok_or(Error::ResourceInput)?;
+    if ["rev", "tag", "branch"]
+        .into_iter()
+        .filter(|key| dependency.contains_key(*key))
+        .count()
+        != 1
+    {
+        return Err(Error::ResourceInput);
+    }
+    let (selector, selector_value, revision) = if let Some(revision_value) = dependency.get("rev") {
+        let declared_revision = revision_value.as_str().ok_or(Error::ResourceInput)?;
+        if !matches!(
+            repository,
+            "https://github.com/IABTechLab/edgezero" | "https://github.com/IABTechLab/edgezero.git"
+        ) || declared_revision.len() != 40
+            || !declared_revision
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(Error::ResourceInput);
+        }
+        ("rev", declared_revision, declared_revision)
+    } else if dependency.get("tag").and_then(toml::Value::as_str) == Some("v1.0.0")
+        && repository == "https://github.com/IABTechLab/edgezero"
+    {
+        ("tag", "v1.0.0", "cfcbfd2f41934176bef8f1c48b5a91a927a42e28")
+    } else {
+        return Err(Error::ResourceInput);
+    };
+    let lock: toml::Value = toml::from_str(lock_text).map_err(|_error| Error::ResourceInput)?;
+    let packages = lock
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .ok_or(Error::ResourceInput)?;
+    let expected = format!("git+{repository}?{selector}={selector_value}#{revision}");
+    let mut seen = BTreeSet::new();
+    for package in packages {
+        let name = package.get("name").and_then(toml::Value::as_str);
+        let source = package.get("source").and_then(toml::Value::as_str);
+        if !name.is_some_and(|value| value.starts_with("edgezero-"))
+            && !source.is_some_and(|value| value.contains("/edgezero"))
+        {
+            continue;
+        }
+        let package_name = name
+            .filter(|value| !value.is_empty())
+            .ok_or(Error::ResourceInput)?;
+        if !seen.insert(package_name) || source != Some(expected.as_str()) {
+            return Err(Error::ResourceInput);
+        }
+    }
+    if !seen.contains("edgezero-core") {
+        return Err(Error::ResourceInput);
+    }
+    Ok(revision.to_owned())
+}
+
 fn source_identity_with_build(root: &Path, build_identity: &[u8]) -> Result<Identity, Error> {
     let built: BuildIdentity =
         serde_json::from_slice(build_identity).map_err(|_error| Error::ResourceInput)?;
     if snapshot(root).map_err(|_error| Error::ResourceInput)? != built.snapshot {
         return Err(Error::ResourceInput);
     }
-    let manifest: toml::Value = toml::from_str(include_str!("../../../../../Cargo.toml"))
-        .map_err(|_error| Error::ResourceInput)?;
-    let sdk_revision = manifest
-        .get("workspace")
-        .and_then(|value| value.get("dependencies"))
-        .and_then(|value| value.get("edgezero-core"))
-        .and_then(|value| value.get("rev"))
-        .and_then(toml::Value::as_str)
-        .ok_or(Error::ResourceInput)?
-        .to_owned();
+    let lock = include_str!("../../../../../Cargo.lock");
+    let sdk_revision = resolved_sdk_revision(include_str!("../../../../../Cargo.toml"), lock)?;
     let lock_sha256 = built
         .snapshot
         .files
@@ -875,6 +936,9 @@ fn source_identity_with_build(root: &Path, build_identity: &[u8]) -> Result<Iden
         .and_then(Option::as_ref)
         .ok_or(Error::ResourceInput)?
         .clone();
+    if lock_sha256 != hex::encode(Sha256::digest(lock.as_bytes())) {
+        return Err(Error::ResourceInput);
+    }
     let mut features = vec!["application"];
     features.extend(build_features());
     Ok(Identity {
@@ -1074,8 +1138,8 @@ mod tests {
     }
 
     use super::{
-        AdapterId, ROOT, build_report, check_named_terms, serialize, source_identity_at,
-        source_identity_with_build,
+        AdapterId, ROOT, build_report, check_named_terms, resolved_sdk_revision, serialize,
+        source_identity_at, source_identity_with_build,
     };
     use auctioneer_cli::{BuildIdentity, Snapshot};
     use sha2::{Digest as _, Sha256};
@@ -1085,6 +1149,192 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
     use tempfile::TempDir;
+
+    fn sdk_pair() -> (serde_json::Value, serde_json::Value) {
+        (
+            serde_json::json!({"workspace": {"dependencies": {"edgezero-core": {
+                "git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0"
+            }}}}),
+            serde_json::json!({"version": 4, "package": [
+                {"name": "edgezero-core", "version": "0.1.0",
+                 "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"},
+                {"name": "edgezero-adapter-axum", "version": "0.1.0",
+                 "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"},
+                {"name": "unrelated", "version": "1.0.0"}
+            ]}),
+        )
+    }
+
+    fn resolve_pair(
+        manifest: &serde_json::Value,
+        lock: &serde_json::Value,
+    ) -> Result<String, super::Error> {
+        let manifest_text =
+            toml::to_string(manifest).map_err(|_error| super::Error::ResourceInput)?;
+        let lock_text = toml::to_string(lock).map_err(|_error| super::Error::ResourceInput)?;
+        resolved_sdk_revision(&manifest_text, &lock_text)
+    }
+
+    #[test]
+    fn sdk_identity_resolves_release_and_original_full_revision_pairs() {
+        let (mut manifest, mut lock) = sdk_pair();
+        assert_eq!(
+            resolve_pair(&manifest, &lock).unwrap(),
+            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+        );
+        manifest["workspace"]["dependencies"]["edgezero-core"] = serde_json::json!({
+            "git": "https://github.com/IABTechLab/edgezero.git",
+            "rev": "ea2549fb13728debf5afc34da2e70593061aa05f"
+        });
+        for package in lock["package"].as_array_mut().unwrap().iter_mut().take(2) {
+            package["source"] = serde_json::json!(
+                "git+https://github.com/IABTechLab/edgezero.git?rev=ea2549fb13728debf5afc34da2e70593061aa05f#ea2549fb13728debf5afc34da2e70593061aa05f"
+            );
+        }
+        assert_eq!(
+            resolve_pair(&manifest, &lock).unwrap(),
+            "ea2549fb13728debf5afc34da2e70593061aa05f"
+        );
+        let legacy = lock.clone();
+        for source in [
+            "git+https://github.com/IABTechLab/edgezero.git?rev=ea2549fb13728debf5afc34da2e70593061aa05f#0123456789abcdef0123456789abcdef01234567",
+            "git+https://github.com/IABTechLab/edgezero.git?rev=ea2549fb13728debf5afc34da2e70593061aa05f#ea2549f",
+        ] {
+            assert_eq!(
+                resolve_pair(&manifest, &legacy).unwrap(),
+                "ea2549fb13728debf5afc34da2e70593061aa05f"
+            );
+            let mut changed = legacy.clone();
+            changed["package"][0]["source"] = serde_json::json!(source);
+            assert_eq!(
+                resolve_pair(&manifest, &changed),
+                Err(super::Error::ResourceInput)
+            );
+        }
+    }
+
+    #[test]
+    fn sdk_identity_rejects_absent_malformed_and_ambiguous_manifest_selectors() {
+        let (manifest, lock) = sdk_pair();
+        for dependency in [
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero"}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": 1_u32}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0", "rev": 1_u32}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0", "branch": false}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "rev": "ea2549fb13728debf5afc34da2e70593061aa05f", "branch": "main"}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "branch": "main"}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "rev": "ea2549f"}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "rev": 1_u32}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.1"}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero.git", "tag": "v1.0.0"}),
+            serde_json::json!({"git": "https://github.com/unrelated/edgezero", "tag": "v1.0.0"}),
+            serde_json::json!({"tag": "v1.0.0"}),
+            serde_json::json!({"git": false, "tag": "v1.0.0"}),
+            serde_json::json!("v1.0.0"),
+        ] {
+            assert_eq!(
+                resolve_pair(&manifest, &lock).unwrap(),
+                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            );
+            let mut changed = manifest.clone();
+            changed["workspace"]["dependencies"]["edgezero-core"] = dependency;
+            assert_eq!(
+                resolve_pair(&changed, &lock),
+                Err(super::Error::ResourceInput)
+            );
+        }
+        let mut changed = manifest.clone();
+        assert!(
+            changed["workspace"]["dependencies"]
+                .as_object_mut()
+                .unwrap()
+                .remove("edgezero-core")
+                .is_some()
+        );
+        assert_eq!(
+            resolve_pair(&changed, &lock),
+            Err(super::Error::ResourceInput)
+        );
+        // Deliberately invalid TOML is a lexical refusal control.
+        assert_eq!(
+            resolved_sdk_revision("[workspace", &toml::to_string(&lock).unwrap()),
+            Err(super::Error::ResourceInput)
+        );
+    }
+
+    #[test]
+    fn sdk_identity_rejects_missing_duplicate_and_mixed_locked_populations() {
+        let (manifest, lock) = sdk_pair();
+        assert_eq!(
+            resolve_pair(&manifest, &lock).unwrap(),
+            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+        );
+        let mut renamed = lock.clone();
+        renamed["package"][1]["name"] = serde_json::json!("renamed-sdk");
+        assert_eq!(
+            resolve_pair(&manifest, &renamed).unwrap(),
+            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+        );
+        for replacement in [
+            serde_json::json!({}),
+            serde_json::json!({"package": {"name": "edgezero-core"}}),
+            serde_json::json!({"package": []}),
+            serde_json::json!({"package": [{"name": "unrelated", "version": "1.0.0"}]}),
+            serde_json::json!({"package": [lock["package"][1].clone()]}),
+            serde_json::json!({"package": [lock["package"][0].clone(), lock["package"][0].clone()]}),
+        ] {
+            assert_eq!(
+                resolve_pair(&manifest, &lock).unwrap(),
+                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            );
+            assert_eq!(
+                resolve_pair(&manifest, &replacement),
+                Err(super::Error::ResourceInput)
+            );
+        }
+        for key in ["name", "source"] {
+            assert_eq!(
+                resolve_pair(&manifest, &lock).unwrap(),
+                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            );
+            let mut changed = lock.clone();
+            assert!(
+                changed["package"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(key)
+                    .is_some()
+            );
+            assert_eq!(
+                resolve_pair(&manifest, &changed),
+                Err(super::Error::ResourceInput)
+            );
+        }
+        for source in [
+            "git+https://github.com/unrelated/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+            "git+https://github.com/IABTechLab/edgezero?rev=cfcbfd2f41934176bef8f1c48b5a91a927a42e28#cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#ea2549fb13728debf5afc34da2e70593061aa05f",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#CFCBFD2F41934176BEF8F1C48B5A91A927A42E28",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#gfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+        ] {
+            assert_eq!(
+                resolve_pair(&manifest, &lock).unwrap(),
+                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            );
+            let mut changed = renamed.clone();
+            changed["package"][1]["source"] = serde_json::json!(source);
+            assert_eq!(
+                resolve_pair(&manifest, &changed),
+                Err(super::Error::ResourceInput)
+            );
+        }
+        // Deliberately invalid TOML is a lexical refusal control.
+        assert_eq!(
+            resolved_sdk_revision(&toml::to_string(&manifest).unwrap(), "[[package"),
+            Err(super::Error::ResourceInput)
+        );
+    }
 
     struct ReportFixture {
         identity: super::Identity,
@@ -1129,7 +1379,14 @@ mod tests {
         let mut files = BTreeMap::new();
         // Construct the oracle from known members, not the inventory under test.
         for (relative, bytes) in [
-            ("Cargo.lock", b"version = 4\n".to_vec()),
+            (
+                "Cargo.toml",
+                include_bytes!("../../../../../Cargo.toml").to_vec(),
+            ),
+            (
+                "Cargo.lock",
+                include_bytes!("../../../../../Cargo.lock").to_vec(),
+            ),
             (
                 "crates/auctioneer-config-data/data/product-defaults.toml",
                 b"[host]\n[account]\n".to_vec(),
@@ -1208,6 +1465,41 @@ mod tests {
         assert_eq!(identity.source_file_count, built.snapshot.files.len());
         assert_eq!(identity.compiler_verbose, built.compiler_verbose);
         assert_eq!(identity.compiled_target, built.compiled_target);
+    }
+
+    #[test]
+    fn compiled_source_identity_rejects_a_different_lock_even_when_live_and_build_snapshots_match()
+    {
+        let (root, built) = source_fixture();
+        source_identity_with_build(root.path(), &built).unwrap();
+        let mut changed: BuildIdentity = serde_json::from_slice(&built).unwrap();
+        let lock = root.path().join("Cargo.lock");
+        let mut bytes = fs::read(&lock).unwrap();
+        bytes.push(b'\n');
+        fs::write(&lock, &bytes).unwrap();
+        assert!(
+            changed
+                .snapshot
+                .files
+                .insert(
+                    "Cargo.lock".to_owned(),
+                    Some(hex::encode(Sha256::digest(&bytes)))
+                )
+                .flatten()
+                .is_some()
+        );
+        changed.snapshot.sha256 = hex::encode(Sha256::digest(
+            serde_json::to_vec(&changed.snapshot.files).unwrap(),
+        ));
+        assert_eq!(
+            auctioneer_cli::snapshot(root.path()).unwrap(),
+            changed.snapshot
+        );
+        assert_eq!(
+            source_identity_with_build(root.path(), &serde_json::to_vec(&changed).unwrap())
+                .unwrap_err(),
+            super::Error::ResourceInput
+        );
     }
 
     #[test]

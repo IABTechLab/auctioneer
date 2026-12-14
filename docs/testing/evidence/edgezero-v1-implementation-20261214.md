@@ -1,0 +1,250 @@
+# EdgeZero 1.0.0 Implementation Checkpoint
+
+Date: 2026-12-14, America/Los_Angeles; execution timestamps below are retained
+in UTC on 2026-12-14. Issue: [#265](https://github.com/IABTechLab/auctioneer/issues/265).
+The [approved specification](../../superpowers/specs/2026-12-12-edgezero-v1-alignment-design.md)
+and [implementation plan](../../superpowers/plans/2026-12-12-edgezero-v1-alignment.md)
+remain the contracts. This record describes executed source-bound checkpoints,
+including failures. It is not complete qualification or a provider certificate.
+
+## Source And Execution Identity
+
+| Input | Identity |
+| --- | --- |
+| Implementation PR planning base | `7459a5266efcaabaf60c07466ec16df4b69597d9` (`Plan EdgeZero 1.0.0 alignment`) |
+| Earlier planning input frozen in specification section 2 | `37d3c28fafac4fff7c31a4bf267313a0f5b49671` |
+| Selected SDK | Official `v1.0.0`, commit `cfcbfd2f41934176bef8f1c48b5a91a927a42e28`, tree `4e41975ec17a61c77c466490a25e59fe30a46b46` |
+| Exact current lock source | `git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28` |
+| Current `Cargo.lock` SHA-256 | `a3ac271a22af3c076890db0d22f00d5e76522c937136f085b63043ed15462077` |
+| Tool declarations | [`.tool-versions`](../../../.tool-versions) |
+| Observed compiler / host | `rustc 1.98.1 (48a229cea 2026-09-01)`, `aarch64-apple-darwin`; compiler LLVM `22.1.8` |
+
+The root coordinator executed commands through one serialized native `prf_run`
+session. Implementers edited source and inspected receipts; they did not run
+parallel Cargo jobs. The private `implementation-steps.tsv` records each
+command, UTC time, pre-command HEAD, tracked working-diff SHA-256, exit code and
+log digest. Its prefix through step 129 has SHA-256
+`41cba84ad26dffd34611dfcd60dc6223da75d432676e1472f495562ada8586b0`.
+Per-step logs remain private under `implementation/step-N.log`; no raw operator
+configuration, path-bearing Cargo output or private diagnostics are copied here.
+
+The completed source checkpoints are:
+
+| Checkpoint | Commit containing the change | Executed context |
+| --- | --- | --- |
+| Complete SDK endpoint audit | `e4b572163e454e8c0b88b869d3bbd9f5e74ea922` | [Immutable audit](edgezero-v1-alignment-20261213.md); its old-SDK baseline results remain historical. |
+| Approved strict HTTP client-IP amendment | `632a97f21d7612125e114010688312ae9210c808` | Specification amendment supersedes the audit's earlier pending proposal. |
+| SDK dependency and typed-error compatibility | `6872147acb7958041f332c5a63dc0b5042542b11` | Green steps 16–20 ran before this commit, at HEAD `632a97f21d7612125e114010688312ae9210c808` plus tracked diff `9fdc2211c1aca1269f23a4d7c644c46ab7306136f7cbe211e299bfd02b655342`. |
+| Strict HTTP trust and Cloudflare compatibility | `d993b2f9bdcc1d9013c3d02e3ead4da523dc2e52` | Green steps 45–55 ran at HEAD `6872147acb7958041f332c5a63dc0b5042542b11` plus tracked diff `733640e11cd2373e3839667e64059db599568323bb8e601da4eec740a82db4b8`. |
+| Supervised privacy-wire worker cleanup | `caea28eb70596a3063d80175c48562d9e0a032e6` | Green steps 65–68 ran at HEAD `d993b2f9bdcc1d9013c3d02e3ead4da523dc2e52` plus tracked diff `314564533d3abce228defef691db61e409e164606c6820fc8aaf95836b12818a`. |
+
+Task 5's precommit commands use HEAD
+`caea28eb70596a3063d80175c48562d9e0a032e6` with the working diff recorded for
+each command. Steps 94–112 use diff
+`850dd336bbe96ae4c8182437e893797ec81e58fb1819f5cb50d2725b17763d82`.
+The measured-layout assertion refresh and initial document were authored
+afterward. Focused steps 115–129 tested that source and draft at tracked diff
+`3dfcc2653068fbc46972c230bd4bb7bab8ba53f4d6f9ee95448b1395739bc52e`.
+This prose was then refreshed with those actual results. Neither the precommit
+receipts nor this record claim that a future commit containing this record has
+been tested. Post-freeze results belong to the
+implementation PR and private execution ledger without rewriting historical
+evidence to name a later head.
+
+The root metadata audit (step 12) found ten unique SDK packages using one release
+source. The unfiltered workspace metadata includes the existing Spin `geo-kv`
+closure; the AWS/celld store packages have no selected features or service
+activation. Its private metadata and normal/build tree SHA-256 values are,
+respectively, `fb029d4d063939742a9e9868493fc11ce78f4816b729fa5f50dd6c4383969e1b`
+and `d66cd677139a4413de0c03d2ba8b6d6b53480a55d94af7e21d705b54ffc776c9`.
+That workspace union is distinct from the actual default CLI artifacts below:
+their Auctioneer core and SDK core feature lists are both empty, and the CLI
+resource report declares `application`. No new SDK service is enabled here.
+
+The frozen source-audit file still has SHA-256
+`9b1a0a330d2cc061e80f45e2d598572ce9f8228f9cdf73dde3428f0e345c67a7`.
+Frozen resource profiles, dated evidence, external captures and old-pin negative
+controls were not rewritten. The reviewed root compiler/regex patches remain
+in [the manifest](../../../Cargo.toml) with [their provenance](../../../vendor/README.md).
+
+## Executed Compatibility Checkpoints
+
+All commands below exited zero. Earlier failing controls, compile/lint retries
+and their exact contexts remain in the ledger; they are not counted as passes.
+
+| Steps | Command | Observed dispatched results |
+| --- | --- | --- |
+| 16 | `cargo test --locked -p auctioneer-core --lib config::runtime::tests` | 26 passed; 658 filtered. |
+| 18 | `cargo test --locked -p auctioneer-core --test codec_pins` | 15 passed; none filtered. |
+| 46 | `cargo test --locked -p auctioneer-core --lib handlers::auction::` | 26 passed; 662 filtered. |
+| 47 | `cargo test --locked -p auctioneer-adapter-cloudflare --lib tests::` | 21 passed; none filtered. |
+| 49 | `cargo test --locked -p auctioneer-core --test codec_pins --test edgezero_fanout` | 15 and 2 passed; none filtered. |
+| 50 | `cargo test --locked -p auctioneer-core --lib outbound::` | 65 passed; 623 filtered. |
+| 51 | `cargo test --locked -p auctioneer-core --test ingress_admission --test probe_pending_reads --test aux_routes_wrapped` | 29, 4 and 3 passed; none filtered. |
+| 52 | `cargo test --locked -p auctioneer-core --features conformance-suite --test fanout_conformance --test bidder_handler_conformance --test native_bidder_onboarding` | Bidder handler: 10 passed; fanout: 35 passed; native onboarding: 8 passed, including 300 observed native privacy dispatch cases. |
+| 53 | `cargo test --locked -p auctioneer-runtime --lib` | 273 passed; none filtered. |
+| 54 | `cargo test --locked -p auctioneer-adapter-axum --test cancellation --test wave_transport` | 3 and 14 passed; none filtered. |
+| 65 | `cargo test --locked -p auctioneer-adapter-axum --features insecure-bidders --test privacy_wire` | 1 passed; all 80 normal wire cases plus forced worker-cleanup control retained. |
+| 67 | `cargo test --locked -p auctioneer-bidder --test test_isolation` | 16 passed; none filtered. |
+
+Strict Clippy passed the core library/tests (41), Cloudflare library/tests (42)
+and Axum insecure library/tests (66). Formatting checks passed at steps 20 and
+68. These are checkpoint results, not the later complete feature/target matrix.
+
+## Active Identity And Acquisition Controls
+
+The private resource resolver now validates the manifest and its matching lock
+as one pair. Current release selection and historical full-revision selection
+both return a lowercase 40-hex commit. Key-presence ambiguity, missing core/SDK
+populations, duplicate/missing names or sources, renamed SDK provenance, mixed
+sources, unrelated repositories, selector/hash mismatches and malformed suffixes
+refuse through `ResourceInput`. Current identity binds both compiled inputs and
+the captured lock digest; baseline review loads both frozen Git blobs at the
+same commit. Later mutable files cannot repair a frozen mismatch. The resource
+record schema is unchanged.
+
+| Step | Command / control | Actual result |
+| --- | --- | --- |
+| 79 | Real old `locate-pinned-sdk.sh` against the new locked graph | Exit 5; exactly-one pinned CLI/source assertion refused; fresh environment file stayed empty. |
+| 82 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli bidders::resources::` before resolver replacement | Exit 101; 118 passed, 26 failed, 665 filtered; valid-pair and tagged current/baseline assertions failed after successful compilation. |
+| 88 | `cargo test --locked -p auctioneer-adapter-axum --test resource_profile` | Exit 0; 15 passed, none filtered; independent manifest/lock/profile source oracle. |
+| 94 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli bidders::resources::` | Exit 0; 144 passed, 0 failed, 0 ignored, 665 filtered. |
+| 95 | `cargo clippy --locked -p auctioneer-cli --bin auctioneer-cli --tests -- -D warnings` | Exit 0 after correcting the strict binding-name/integer-suffix failures at step 89. Actual test source was compiled. |
+| 96 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli qualification::harness::providers::` | Exit 0; 97 passed, 0 failed, 0 ignored, 712 filtered; actual complete archive and invalid explicit SDK-root controls executed. |
+| 97 | `cargo test --locked -p auctioneer-cli --test qualification_harness` | Exit 0; 8 passed, none filtered. Offline/injected evidence retains hosted acceptance pending. |
+| 100 | `cargo test --locked -p auctioneer-cli --test qualification_evidence` | Exit 0; 5 passed, none filtered. |
+| 101 | `cargo test --locked -p auctioneer-cli --test resource_boot_parity` | Exit 0; 8 passed, none filtered; 180.19 seconds. |
+
+Steps 83/84 passed ten bounded literal-data environment-import fixtures:
+whitespace and inert shell-metacharacter paths, EOF-terminated single record,
+missing/duplicate/unexpected records, relative paths, CR, embedded newline and
+trailing blank record. The sentinel stayed absent; no record text was sourced
+or evaluated. The private control script SHA-256 is
+`9a5cd3c1b06d075c8a1bfd4140aa50411194ee312aa17032f4cdbf792a16ed85`.
+
+The updated real locator passed at step 90. Steps 91/92 verified a fresh regular
+single-record environment file, imported it with the exact approved literal
+loop, checked the selected checkout's HEAD and compared both
+`prepare-release.sh` and its `common.sh` against Git with replacement objects
+disabled. The SDK-owned `EDGEZERO_SDK_ROOT` interface and verifier/helper byte
+checks remain unchanged. This is offline acquisition/verification, not provider
+execution or release signing. Final remote tag correspondence still needs its
+handoff receipt.
+
+The current provider preparation guide and example now match the typed build
+plan: `auctioneer-config-data/test-harness-override`, the config-data build
+owner/artifact and `AUCTIONEER__BIDDERS__DIR=WORK/bidders`. The example retains
+its null safety gates and is not runnable authorization.
+
+## Independent Native Layout Correspondence
+
+The public resource test at steps 98/112 dispatched 13 cases: 12 passed and one
+failed because the current fixed charge was 20,576 while the old independent
+expectation was 20,088. Step 99's exact core owner test dispatched one case and
+failed with 19,744 versus 19,256. Step 98 stopped before its other two test
+binaries; steps 100/101 executed those separately. Step 110 encountered a build
+prerequisite failure because a shared-cache build-script binary retained an
+absolute path to the removed baseline worktree. Step 111 changed only the
+current build script's mtime, preserving its bytes and incremental caches;
+step 112 then reached the intended assertion failure.
+
+The coordinator independently inspected compiler-emitted DWARF in archives
+selected by Cargo `compiler-artifact` messages, rather than deriving an expected
+value from `construction_costs()` or `execution_frame_bytes()`. Steps 108/109
+created, verified and removed owned detached reproduction worktrees; they did
+not mutate another reviewer's tree. The exact baseline also passed its core
+owner test (1 case) and public resource binary (13 cases).
+
+| Owner, bytes | Planning base `7459a526` | Dependency checkpoint `6872147a` | Current precommit source |
+| --- | ---: | ---: | ---: |
+| HTTP execution future | 13,920 | 14,368 | 14,408 |
+| Prepared state | 4,008 | 4,008 | 4,008 |
+| Funded failure | 1,040 | 1,040 | 1,040 |
+| Shared budget allocation | 32 | 32 | 32 |
+| Preserved source refusal-body bound | 256 | 256 | 256 |
+| Owned-layout sum | 19,256 | 19,704 | 19,744 |
+| Fixed construction sum, including existing 832 bytes | 20,088 | 20,536 | 20,576 |
+| SDK request context, observed separately | 552 | 776 | 776 |
+
+The native future grows by 448 bytes at the dependency/compatibility checkpoint
+and by 40 bytes after the approved HTTP-handler amendment. Other listed owners
+are unchanged. These are whole-future observations, not a claim that the
+temporary IP string alone accounts for either delta. All three use the same
+compiler and native target, with empty Auctioneer-core and SDK-core feature
+lists. Cargo recompiled the baseline and dependency-checkpoint core archives;
+the current invocation selected an up-to-date archive (`fresh = true`).
+
+The private DWARF reader binds unique sizes/alignment from multiple emitted
+witnesses, Cargo receipt, archive digest, source/lock identity, compiler and
+reader version. Its JSON receipt SHA-256 values are:
+
+- Baseline: `2a759bd26c91697dbe24c8f5be258e52593480af95d5779fb3b65469a5a6a49b`.
+- Dependency checkpoint: `1161872ec140bafb3929023ae47a985a7c866fb96f02caf9b2016fbcc08698fd`.
+- Current: `4b1c7995d1aa34030dc9ce33c902cf06b417b37ab7fcb1154e43d12913279b6b`.
+
+The two active native-layout assertions retain their `19_160 + 96` provenance
+and add the independently witnessed `448 + 40`. The production formula already
+charges the actual target layout and is unchanged. No reserve, workload,
+headroom, ceiling, frozen threshold or historical capture is adjusted. Native
+compiler layout is not allocator, machine-stack, guest ABI, provider or combined
+host/engine memory qualification.
+
+## Final Focused Precommit Validation
+
+All of these commands exited zero at the step 115–129 context above. Test
+results below retain actual filtered counts; none were ignored. They validate
+the scoped source change before the final evidence prose refresh and commit.
+
+| Step | Command / control | Observed result |
+| --- | --- | --- |
+| 115 | `cargo fmt --all -- --check` | Passed. |
+| 116 | `cargo test --locked -p auctioneer-core --lib auction::audit::tests` | 20 passed; 0 failed; 0 ignored; 668 filtered. |
+| 117 | `cargo test --locked -p auctioneer-cli --test bidders_resources` | 13 passed; 0 failed; 0 ignored; none filtered; 17.12 seconds. |
+| 118 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli bidders::resources::` | 144 passed; 0 failed; 0 ignored; 665 filtered; 13.49 seconds. |
+| 119 | `cargo test --locked -p auctioneer-adapter-axum --test resource_profile` | 15 passed; none filtered; 3.49 seconds. |
+| 120 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli qualification::harness::providers::` | 97 passed; 712 filtered; 6.35 seconds. |
+| 121 | `cargo test --locked -p auctioneer-cli --test qualification_harness` | 8 passed; none filtered; 3.34 seconds. |
+| 122 | `cargo test --locked -p auctioneer-cli --test qualification_evidence --test resource_boot_parity` | Evidence: 5 passed in 0.22 seconds; boot parity: 8 passed in 182.07 seconds; none filtered. |
+| 123 | `cargo clippy --locked -p auctioneer-core --lib --tests -- -D warnings` | Passed; 24.27 seconds. |
+| 124 | `cargo clippy --locked -p auctioneer-cli --bin auctioneer-cli --tests -- -D warnings` | Passed; 9.01 seconds. |
+| 125 | `./scripts/check-raw-json-fixtures.sh` | `203 raw JSON fixture(s) across 56 file(s), all budgeted`. |
+| 126 | `bash -n .github/workflows/scripts/test/locate-pinned-sdk.sh` | Passed syntax check. |
+| 127 | Private current-document checker | 82 relative links/anchors resolved in six current documents; 35 non-executed example fences passed syntax checks; frozen audit hash preserved. |
+| 128 | `python3 -m json.tool docs/testing/fixtures/provider-handlers/preparation.example.json` | Passed JSON syntax check. |
+| 129 | `git diff --check` | Passed. |
+
+## Resource And Handoff Limits
+
+Step 102 ran `cargo run --locked -p auctioneer-cli -- bidders resources --check --all-adapters --capture-audit`
+with private TOML output and exited 2: the precommit source was dirty, so the
+existing clean-source guard refused it. Step 103's `--audit` run on that empty
+capture also exited 2. These are refusals, not successful captures or validation.
+Fresh clean postcommit capture and validation must be recorded in the PR/private
+ledger; do not weaken the guard or claim those future commands ran here.
+
+Step 104 ran `bash .github/workflows/scripts/test/reconcile-resource-fit.sh`
+and exited 0. The report still has `required_fit = false` for all four adapters.
+It records the release revision, current lock digest and `application` feature
+with native layout substitution for guest adapters. Its precommit JSON SHA-256
+is `7c3aa012f1a02480ba4fa19bacc3d28ef708ea08f05604858656f395e9df7118`.
+Successful reconciliation proves exit/report correspondence, not provider fit.
+Missing ingress/population/ceiling facts and Fastly's separate-stack proof stay
+explicit blockers. Offline/injected provider reports retain
+`deployed_handler_acceptance: pending`, `resource_qualification: not_evaluated`
+and `publisher_pilot_ready: false`.
+
+The [current proof index](../resource-proof-ownership.md) records policy
+Arc/allowlist and client/request/dispatch fields; body/context/client/geo/JA4
+state; default watches/channels/gates/queues with zero tasks; native sessions and
+lingering close; Fastly turn/waker/backend/callback overlap; and Cloudflare pump
+and Spin scheduler/geo ownership. Their physical correspondence stays with
+[#50](https://github.com/IABTechLab/auctioneer/issues/50) and
+[#72](https://github.com/IABTechLab/auctioneer/issues/72)–[#75](https://github.com/IABTechLab/auctioneer/issues/75).
+Bounded temporary address formatting supplies no allocator certificate.
+
+The full post-freeze feature/compiler/application-artifact matrix, guest
+execution, actual Fastly/Viceroy packaging/runtime checks, hosted provider
+operation and Trusted Server raw-model/engine consumer receipts are not run by
+this record. The actual linked host's root patches/profile and combined fit
+remain [#51](https://github.com/IABTechLab/auctioneer/issues/51)/[#76](https://github.com/IABTechLab/auctioneer/issues/76)
+acceptance. No overall-ready, deployment or publisher-rollout claim is made.
