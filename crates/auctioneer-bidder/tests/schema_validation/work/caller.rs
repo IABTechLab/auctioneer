@@ -111,6 +111,65 @@ enum BorrowDuty {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct CallerStackSite {
+    source: SourceAnchor,
+    expression: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum CallerStackFrame {
+    Own(SourceAnchor),
+    Callback(CallerStackSite),
+    WholeOperation {
+        site: CallerStackSite,
+        phase: &'static str,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CallerStackExit {
+    Normal,
+    ReturnedError,
+    Unwind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CallerStackPath {
+    phase: &'static str,
+    at: CallerStackSite,
+    active: Vec<CallerStackFrame>,
+}
+
+// Each dependency/cleanup requirement is a whole-operation #72-#75 target
+// obligation. These records neither price internals nor establish last release.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CallerStackRequirement {
+    site: CallerStackSite,
+    phase: &'static str,
+    operation: &'static str,
+    exits: Vec<CallerStackExit>,
+    target_bytes: Option<u64>,
+    // Artifact/compiler/target/profile/features/ABI/panic correspondence.
+    target_binding: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerStackContract {
+    entry: CallerStackSite,
+    own_frames: Vec<(CallerStackFrame, Option<u64>)>,
+    paths: Vec<CallerStackPath>,
+    // Completed evaluations, not simultaneous frames.
+    before: Vec<(CallerStackSite, CallerStackSite)>,
+    returns: Vec<(CallerStackSite, String)>,
+    requirements: Vec<CallerStackRequirement>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CallerStackRefusal {
+    NotDerived,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CallerContract {
     original_impressions_upper: CapExpression,
     effective_bidder_cap: CapExpression,
@@ -118,6 +177,7 @@ pub(in crate::schema_validation) struct CallerContract {
     required_borrow: BorrowDuty,
     parameter_borrow_preserved: Option<bool>,
     source_chain: Vec<SourceAnchor>,
+    schema_stack: Result<CallerStackContract, CallerStackRefusal>,
     scope_guards: Vec<GuardSource>,
     cleanup_duties: Vec<CleanupDuty>,
     unresolved_helpers: Vec<&'static str>,
@@ -125,6 +185,14 @@ pub(in crate::schema_validation) struct CallerContract {
     cleanup_work: Option<u64>,
     tree_navigation_work: Option<u64>,
     compiled_artifact_binding: Option<String>,
+}
+
+impl CallerContract {
+    pub(in crate::schema_validation) fn schema_stack_data(
+        &self,
+    ) -> &Result<CallerStackContract, CallerStackRefusal> {
+        &self.schema_stack
+    }
 }
 
 pub(in crate::schema_validation) struct CallerInspection {
@@ -2621,6 +2689,12 @@ fn inspect_caller_sources(
     })
 }
 
+// Tests-first checkpoint: derive only from these original matched bodies after
+// hosted assertion RED. Names, hashes and accepted scope gates are not topology.
+fn schema_caller_stack(_matched: &[Matched]) -> Result<CallerStackContract, CallerStackRefusal> {
+    Err(CallerStackRefusal::NotDerived)
+}
+
 fn derive_matched_caller(
     parsed: &ParsedSources,
     matched: &[Matched],
@@ -2661,6 +2735,7 @@ fn derive_matched_caller(
         required_borrow: BorrowDuty::UnchangedBidderParametersFromScopedEnsure,
         parameter_borrow_preserved: None,
         source_chain: matched.iter().map(|function| function.anchor).collect(),
+        schema_stack: schema_caller_stack(matched),
         scope_guards,
         cleanup_duties: vec![
             CleanupDuty::RejectedImpression,
@@ -2686,9 +2761,11 @@ fn derive_matched_caller(
 pub(super) mod tests {
     use super::super::context::check_sources;
     use super::{
-        BorrowDuty, BorrowedCallerSource, CALLER_PATHS, CallerContract, CallerUnit, CapExpression,
-        CapField, CleanupDuty, GuardSource, Owner, Refusal, ScopeGuard, SourceAnchor,
-        check_context_receipt, match_method, method_rule, tokens,
+        BorrowDuty, BorrowedCallerSource, CALLER_PATHS, CallerContract, CallerStackContract,
+        CallerStackExit, CallerStackFrame, CallerStackPath, CallerStackRefusal,
+        CallerStackRequirement, CallerStackSite, CallerUnit, CapExpression, CapField, CleanupDuty,
+        GuardSource, Owner, Refusal, ScopeGuard, SourceAnchor, check_context_receipt, match_method,
+        method_rule, tokens,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::descriptor::ValidationView;
@@ -3140,6 +3217,7 @@ pub(super) mod tests {
             required_borrow: BorrowDuty::UnchangedBidderParametersFromScopedEnsure,
             parameter_borrow_preserved: None,
             source_chain: expected_source_chain(),
+            schema_stack: Err(CallerStackRefusal::NotDerived),
             scope_guards: expected_scope_guards(),
             cleanup_duties: vec![
                 CleanupDuty::RejectedImpression,
@@ -3682,6 +3760,605 @@ pub(super) mod tests {
         }
     }
 
+    struct SchemaCallerStackFixture {
+        admit: SourceAnchor,
+        retain: SourceAnchor,
+        error: SourceAnchor,
+        native: SourceAnchor,
+        entry: CallerStackSite,
+        predicate: CallerStackSite,
+        validation: CallerStackSite,
+        retain_call: CallerStackSite,
+        result_call: CallerStackSite,
+        native_call: CallerStackSite,
+        invalid_error: CallerStackSite,
+        invalid_push: CallerStackSite,
+        unavailable_error: CallerStackSite,
+        unavailable_push: CallerStackSite,
+        message: CallerStackSite,
+    }
+
+    fn schema_caller_stack_fixture() -> SchemaCallerStackFixture {
+        let admit = existing(SourceRole::ExchangeSchema, "admit");
+        let retain = existing(SourceRole::ExchangeSchema, "retain_valid");
+        let error = existing(SourceRole::ExchangeSchema, "error");
+        let native = existing(SourceRole::Native, "validate_native_parameters");
+        let make_site = |source, expression: proc_macro2::TokenStream| CallerStackSite {
+            source,
+            expression: expression.to_string(),
+        };
+        let predicate = make_site(
+            retain,
+            quote!(|imp| {
+                let result = imp
+                    .ext
+                    .as_ref()
+                    .and_then(|ext| ext.bidder.as_ref())
+                    .ok_or(NativeSchemaError::InvalidParameters)
+                    .and_then(&mut validate);
+                match result {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        errors.push(error(reason));
+                        false
+                    }
+                }
+            }),
+        );
+        let validation = make_site(
+            admit,
+            quote!(|value| {
+                validate_native_parameters(pbr.base.as_str(), value, &mut out.schema_work, || {
+                    ctx.clock.now_monotonic() >= tmax.deadline.deadline_at
+                })
+            }),
+        );
+        let validation_expression = syn::parse_str::<syn::Expr>(&validation.expression).unwrap();
+        let entry = make_site(
+            admit,
+            quote!(retain_valid(
+                &mut pbr.request, errors, #validation_expression
+            )),
+        );
+        let predicate_expression = syn::parse_str::<syn::Expr>(&predicate.expression).unwrap();
+        let retain_call = make_site(retain, quote!(request.imp.retain(#predicate_expression)));
+        let result_call = make_site(
+            retain,
+            quote!(
+                imp.ext
+                    .as_ref()
+                    .and_then(|ext| ext.bidder.as_ref())
+                    .ok_or(NativeSchemaError::InvalidParameters)
+                    .and_then(&mut validate)
+            ),
+        );
+        let native_call = make_site(
+            admit,
+            quote!(validate_native_parameters(
+                pbr.base.as_str(),
+                value,
+                &mut out.schema_work,
+                || { ctx.clock.now_monotonic() >= tmax.deadline.deadline_at }
+            )),
+        );
+        let invalid_error = make_site(retain, quote!(error(reason)));
+        let invalid_push = make_site(retain, quote!(errors.push(error(reason))));
+        let unavailable_error = make_site(admit, quote!(error(NativeSchemaError::Unavailable)));
+        let unavailable_push = make_site(
+            admit,
+            quote!(errors.push(error(NativeSchemaError::Unavailable))),
+        );
+        let message = make_site(error, quote!(message.into()));
+        SchemaCallerStackFixture {
+            admit,
+            retain,
+            error,
+            native,
+            entry,
+            predicate,
+            validation,
+            retain_call,
+            result_call,
+            native_call,
+            invalid_error,
+            invalid_push,
+            unavailable_error,
+            unavailable_push,
+            message,
+        }
+    }
+
+    fn expected_schema_validation_paths(
+        fixture: &SchemaCallerStackFixture,
+    ) -> Vec<CallerStackPath> {
+        use CallerStackFrame::{Callback, Own, WholeOperation};
+
+        let admit = fixture.admit;
+        let retain = fixture.retain;
+        let native = fixture.native;
+        let predicate = &fixture.predicate;
+        let validation = &fixture.validation;
+        let retain_call = &fixture.retain_call;
+        let result_call = &fixture.result_call;
+        let native_call = &fixture.native_call;
+        vec![
+            CallerStackPath {
+                phase: "native validation",
+                at: native_call.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain",
+                    },
+                    Callback(predicate.clone()),
+                    WholeOperation {
+                        site: result_call.clone(),
+                        phase: "validation adapter",
+                    },
+                    Callback(validation.clone()),
+                    Own(native),
+                ],
+            },
+            CallerStackPath {
+                phase: "missing parameters",
+                at: result_call.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain",
+                    },
+                    Callback(predicate.clone()),
+                    WholeOperation {
+                        site: result_call.clone(),
+                        phase: "validation adapter",
+                    },
+                ],
+            },
+        ]
+    }
+
+    fn expected_schema_reporting_paths(fixture: &SchemaCallerStackFixture) -> Vec<CallerStackPath> {
+        use CallerStackFrame::{Callback, Own, WholeOperation};
+
+        let admit = fixture.admit;
+        let retain = fixture.retain;
+        let error = fixture.error;
+        let predicate = &fixture.predicate;
+        let retain_call = &fixture.retain_call;
+        let invalid_error = &fixture.invalid_error;
+        let invalid_push = &fixture.invalid_push;
+        let unavailable_error = &fixture.unavailable_error;
+        let unavailable_push = &fixture.unavailable_push;
+        let message = &fixture.message;
+        let make_site = |source, expression: proc_macro2::TokenStream| CallerStackSite {
+            source,
+            expression: expression.to_string(),
+        };
+        vec![
+            CallerStackPath {
+                phase: "schema error evaluation",
+                at: invalid_error.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain",
+                    },
+                    Callback(predicate.clone()),
+                    Own(error),
+                    WholeOperation {
+                        site: message.clone(),
+                        phase: "report message",
+                    },
+                ],
+            },
+            CallerStackPath {
+                phase: "schema error push",
+                at: invalid_push.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain",
+                    },
+                    Callback(predicate.clone()),
+                    WholeOperation {
+                        site: invalid_push.clone(),
+                        phase: "report transfer",
+                    },
+                ],
+            },
+            CallerStackPath {
+                phase: "unavailable error evaluation",
+                at: unavailable_error.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(error),
+                    WholeOperation {
+                        site: message.clone(),
+                        phase: "report message",
+                    },
+                ],
+            },
+            CallerStackPath {
+                phase: "unavailable error push",
+                at: unavailable_push.clone(),
+                active: vec![
+                    Own(admit),
+                    WholeOperation {
+                        site: unavailable_push.clone(),
+                        phase: "unavailable transfer",
+                    },
+                ],
+            },
+            CallerStackPath {
+                phase: "unavailable return",
+                at: make_site(admit, quote!(return false)),
+                active: vec![Own(admit)],
+            },
+        ]
+    }
+
+    fn expected_schema_cleanup_paths(fixture: &SchemaCallerStackFixture) -> Vec<CallerStackPath> {
+        use CallerStackFrame::{Callback, Own, WholeOperation};
+
+        let admit = fixture.admit;
+        let retain = fixture.retain;
+        let predicate = &fixture.predicate;
+        let retain_call = &fixture.retain_call;
+        let invalid_push = &fixture.invalid_push;
+        let unavailable_push = &fixture.unavailable_push;
+        vec![
+            // These phase-specific paths require the named dependency
+            // cleanup protocol; no dependency internals are source-proved.
+            CallerStackPath {
+                phase: "predicate cleanup",
+                at: predicate.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain",
+                    },
+                    Callback(predicate.clone()),
+                    WholeOperation {
+                        site: predicate.clone(),
+                        phase: "predicate cleanup",
+                    },
+                ],
+            },
+            CallerStackPath {
+                phase: "report cleanup",
+                at: invalid_push.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain",
+                    },
+                    Callback(predicate.clone()),
+                    WholeOperation {
+                        site: invalid_push.clone(),
+                        phase: "report cleanup",
+                    },
+                ],
+            },
+            CallerStackPath {
+                phase: "unavailable report cleanup",
+                at: unavailable_push.clone(),
+                active: vec![
+                    Own(admit),
+                    WholeOperation {
+                        site: unavailable_push.clone(),
+                        phase: "unavailable report cleanup",
+                    },
+                ],
+            },
+            CallerStackPath {
+                phase: "rejected impression cleanup",
+                at: retain_call.clone(),
+                active: vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain",
+                    },
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "rejected impression cleanup",
+                    },
+                ],
+            },
+        ]
+    }
+
+    fn expected_schema_caller_requirements(
+        fixture: &SchemaCallerStackFixture,
+    ) -> Vec<CallerStackRequirement> {
+        use CallerStackExit::{Normal, ReturnedError, Unwind};
+
+        let retain_call = &fixture.retain_call;
+        let result_call = &fixture.result_call;
+        let message = fixture.message.clone();
+        let invalid_push = &fixture.invalid_push;
+        let unavailable_push = &fixture.unavailable_push;
+        let predicate = &fixture.predicate;
+        vec![
+            CallerStackRequirement {
+                site: retain_call.clone(),
+                phase: "retain",
+                operation: "Vec::retain whole operation including predicate protocol",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: result_call.clone(),
+                phase: "validation adapter",
+                operation: "Result::and_then whole operation including validation callback protocol",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: message,
+                phase: "report message",
+                operation: "message Into<String> whole operation including partial/error/unwind cleanup",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: invalid_push.clone(),
+                phase: "report transfer",
+                operation: "Vec::push whole operation including schema-created ErrorEntry transfer/cleanup",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: unavailable_push.clone(),
+                phase: "unavailable transfer",
+                operation: "Vec::push whole operation including unavailable ErrorEntry transfer/cleanup",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: predicate.clone(),
+                phase: "predicate cleanup",
+                operation: "retain predicate local/error ordinary/unwind cleanup whole operation",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: invalid_push.clone(),
+                phase: "report cleanup",
+                operation: "schema-created report temporary/partial/error/unwind cleanup whole operation",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: unavailable_push.clone(),
+                phase: "unavailable report cleanup",
+                operation: "unavailable report temporary/partial/error/unwind cleanup whole operation",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+            CallerStackRequirement {
+                site: retain_call.clone(),
+                phase: "rejected impression cleanup",
+                operation: "Vec::retain rejected Imp ordinary/error/unwind cleanup whole operation",
+                exits: vec![Normal, ReturnedError, Unwind],
+                target_bytes: None,
+                target_binding: None,
+            },
+        ]
+    }
+
+    fn expected_schema_caller_stack(fixture: &SchemaCallerStackFixture) -> CallerStackContract {
+        use CallerStackFrame::{Callback, Own};
+
+        let admit = fixture.admit;
+        let retain = fixture.retain;
+        let error = fixture.error;
+        let native = fixture.native;
+        let entry = fixture.entry.clone();
+        let predicate = &fixture.predicate;
+        let validation = &fixture.validation;
+        let result_call = &fixture.result_call;
+        let invalid_error = &fixture.invalid_error;
+        let invalid_push = &fixture.invalid_push;
+        let unavailable_error = &fixture.unavailable_error;
+        let unavailable_push = &fixture.unavailable_push;
+        let make_site = |source, expression: proc_macro2::TokenStream| CallerStackSite {
+            source,
+            expression: expression.to_string(),
+        };
+        let mut paths = expected_schema_validation_paths(fixture);
+        paths.extend(expected_schema_reporting_paths(fixture));
+        paths.extend(expected_schema_cleanup_paths(fixture));
+        CallerStackContract {
+            entry,
+            own_frames: vec![
+                (Own(admit), None),
+                (Own(retain), None),
+                (Own(error), None),
+                (Own(native), None),
+                (Callback(predicate.clone()), None),
+                (Callback(validation.clone()), None),
+            ],
+            paths,
+            before: vec![
+                (result_call.clone(), invalid_error.clone()),
+                (invalid_error.clone(), invalid_push.clone()),
+                (unavailable_error.clone(), unavailable_push.clone()),
+                (invalid_push.clone(), make_site(retain, quote!(false))),
+                (
+                    unavailable_push.clone(),
+                    make_site(admit, quote!(return false)),
+                ),
+            ],
+            returns: vec![
+                (
+                    result_call.clone(),
+                    quote!(Err(NativeSchemaError::InvalidParameters)).to_string(),
+                ),
+                (
+                    make_site(retain, quote!(Ok(()) => true)),
+                    quote!(true).to_string(),
+                ),
+                (make_site(retain, quote!(false)), quote!(false).to_string()),
+                (
+                    make_site(admit, quote!(return false)),
+                    quote!(false).to_string(),
+                ),
+                (
+                    make_site(admit, quote!(!pbr.request.imp.is_empty())),
+                    quote!(!pbr.request.imp.is_empty()).to_string(),
+                ),
+            ],
+            requirements: expected_schema_caller_requirements(fixture),
+        }
+    }
+
+    fn assert_schema_caller_path_exclusions(
+        path: &CallerStackPath,
+        fixture: &SchemaCallerStackFixture,
+    ) {
+        use CallerStackFrame::{Callback, Own, WholeOperation};
+
+        let admit = fixture.admit;
+        let retain = fixture.retain;
+        let error = fixture.error;
+        let native = fixture.native;
+        let predicate = &fixture.predicate;
+        let validation = &fixture.validation;
+        let retain_call = &fixture.retain_call;
+        let result_call = fixture.result_call.clone();
+        let invalid_push = fixture.invalid_push.clone();
+        let unavailable_push = fixture.unavailable_push.clone();
+        if path.phase != "native validation" {
+            assert!(!path.active.contains(&Own(native)));
+            assert!(!path.active.contains(&Callback(validation.clone())));
+        }
+        if path.phase.contains("error evaluation") {
+            assert!(!path.active.iter().any(|frame| matches!(frame,
+                WholeOperation { site, .. }
+                    if site == &invalid_push || site == &unavailable_push)));
+        }
+        if path.phase.contains("error push") {
+            assert!(!path.active.contains(&Own(error)));
+            assert!(!path.active.iter().any(|frame| matches!(frame,
+                WholeOperation { site, .. } if site == &result_call)));
+        }
+        if path.phase == "rejected impression cleanup" {
+            assert_eq!(
+                path.active,
+                vec![
+                    Own(admit),
+                    Own(retain),
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "retain"
+                    },
+                    WholeOperation {
+                        site: retain_call.clone(),
+                        phase: "rejected impression cleanup"
+                    },
+                ]
+            );
+            assert!(!path.active.contains(&Callback(predicate.clone())));
+        }
+    }
+
+    fn assert_schema_caller_path_sources(
+        path: &CallerStackPath,
+        stack: &CallerStackContract,
+        fixture: &SchemaCallerStackFixture,
+    ) {
+        use CallerStackFrame::{Callback, Own, WholeOperation};
+
+        let admit = fixture.admit;
+        let retain = fixture.retain;
+        let error = fixture.error;
+        let native = fixture.native;
+        for frame in &path.active {
+            if let WholeOperation { site, phase } = frame {
+                assert_eq!(
+                    stack
+                        .requirements
+                        .iter()
+                        .filter(
+                            |requirement| &requirement.site == site && &requirement.phase == phase
+                        )
+                        .count(),
+                    1
+                );
+            }
+            let source = match frame {
+                Own(source) => source,
+                Callback(site) | WholeOperation { site, .. } => &site.source,
+            };
+            assert!(
+                [admit, retain, error, native].contains(source),
+                "no broader auction, fanout or request-building frame: {source:?}"
+            );
+        }
+    }
+
+    fn assert_schema_caller_requirements(stack: &CallerStackContract) {
+        use CallerStackExit::{Normal, ReturnedError, Unwind};
+        use CallerStackFrame::WholeOperation;
+
+        for requirement in &stack.requirements {
+            assert_eq!(requirement.exits, [Normal, ReturnedError, Unwind]);
+            assert_eq!(requirement.target_bytes, None);
+            assert_eq!(requirement.target_binding, None);
+            assert!(
+                stack
+                    .paths
+                    .iter()
+                    .any(|path| path.active.iter().any(|frame| {
+                        matches!(frame, WholeOperation { site, phase }
+                    if site == &requirement.site && phase == &requirement.phase)
+                    }))
+            );
+        }
+    }
+
+    fn assert_schema_caller_stack(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let fixture = schema_caller_stack_fixture();
+        let expected_stack = expected_schema_caller_stack(&fixture);
+        let actual = derive_caller_sources(context, rows, 0).expect("existing source contract");
+        pending(&actual);
+        assert_eq!(actual.schema_stack_data(), &Ok(expected_stack));
+        let stack = actual
+            .schema_stack_data()
+            .as_ref()
+            .expect("source-derived admission topology");
+        assert_eq!(stack.paths.len(), 11);
+        assert_eq!(stack.requirements.len(), 9);
+        for path in &stack.paths {
+            assert_schema_caller_path_exclusions(path, &fixture);
+            assert_schema_caller_path_sources(path, stack, &fixture);
+        }
+        assert_schema_caller_requirements(stack);
+        assert!(stack.own_frames.iter().all(|(_, bytes)| bytes.is_none()));
+    }
+
     #[test]
     fn scope_gates_do_not_discharge_retention_or_cleanup() {
         let context = context();
@@ -3707,6 +4384,7 @@ pub(super) mod tests {
         assert_eq!(derive_caller_sources(&context, &rows, 3), Ok(contract));
         assert_fold_reporting_transfers(&context, &rows);
         assert_requested_key_reporting(&context, &rows);
+        assert_schema_caller_stack(&context, &rows);
     }
 
     fn replace_function_body(file: &mut syn::File, name: &str, replacement: &syn::Block) {

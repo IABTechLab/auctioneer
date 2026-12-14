@@ -604,11 +604,13 @@ struct GeneratedStackPathContext<'a> {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-// Partial source handoff only: target frame bytes and required dependency
-// stack slots remain unavailable, so this cannot complete StructuralStack.
+// Partial source handoff: outer caller/helper cleanup paths are still open.
+// Unknown target bytes do not prevent eventual symbolic common completion.
 struct StructuralStackSourceComposition {
     owners: Vec<StructuralStackOwnerSource>,
     input_stack: stack::InputStackData,
+    input_formula: stack::InputSymbolicFormula,
+    input_coordinator_frames: Vec<&'static str>,
     input_function_frames: Vec<&'static str>,
     // Source identities map one-to-one to required #72-#75 target slots.
     input_dependency_stack_slots: Vec<stack::InputDependencyStackSlot>,
@@ -675,6 +677,8 @@ fn derive_partial_structural_stack_source(
     let input_stack_data = input_stack_result
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?;
+    let (input_formula, input_coordinator_frames) =
+        compose_input_stack_formula(input_stack_data, coordinator_stack_data)?;
     let input_dependency_stack_slots = input_stack_data
         .source_dependency_stack_slots()
         .ok_or(Refusal::IncompleteSource)?;
@@ -698,6 +702,8 @@ fn derive_partial_structural_stack_source(
     let composition = StructuralStackSourceComposition {
         owners,
         input_stack: input_stack_data.clone(),
+        input_formula,
+        input_coordinator_frames,
         input_function_frames: input_stack_data
             .function_frames()
             .ok_or(Refusal::IncompleteSource)?,
@@ -721,6 +727,28 @@ fn derive_partial_structural_stack_source(
     check_exchange_caller_source(&composition, caller_data)?;
     check_source_generated_stack_rosters(&composition, schedules)?;
     Ok(composition)
+}
+
+fn compose_input_stack_formula(
+    input: &stack::InputStackData,
+    coordinator: &stack::CoordinatorStackData,
+) -> Result<(stack::InputSymbolicFormula, Vec<&'static str>), Refusal> {
+    let formula = input
+        .symbolic_formula()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let mut input_paths = coordinator
+        .active_paths
+        .iter()
+        .filter(|path| path.site == "measure_input");
+    let input_path = input_paths.next().ok_or(Refusal::IncompleteSource)?;
+    let (root, prefix) = input_path
+        .frames
+        .split_last()
+        .ok_or(Refusal::IncompleteSource)?;
+    if input_paths.next().is_some() || Some(*root) != formula.root_function() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok((formula, prefix.to_vec()))
 }
 
 fn derive_structural_stack_owner_source(
@@ -1280,8 +1308,13 @@ fn input_stack_source_is_composed(composition: &StructuralStackSourceComposition
             .is_some_and(|count| count > 0)
         && composition.input_stack.target_frames_unavailable() == Some(true)
         && composition.input_function_frames.as_slice() == expected_frames.as_slice()
-        && measure_input.and_then(|path| path.frames.last().copied())
-            == Some("measure_schema_input")
+        && composition.input_formula.root_function() == Some("measure_schema_input")
+        && measure_input.is_some_and(|path| {
+            path.frames.split_last().is_some_and(|(root, prefix)| {
+                Some(*root) == composition.input_formula.root_function()
+                    && prefix == composition.input_coordinator_frames.as_slice()
+            })
+        })
 }
 
 fn expected_coordinator_early_returns() -> [stack::CoordinatorEarlyReturn; 11] {
@@ -2545,6 +2578,7 @@ fn derive_current_derivations(
 
 #[derive(Default)]
 struct GeneratedHelperInputs {
+    validation_source: Vec<Result<operations::WorkLedger, work::partition::CoupledRefusal>>,
     iterators: Vec<(work::partition::IteratorCollection, u64, u64)>,
     lookups: Vec<(u64, u64)>,
     numeric: Vec<(work::partition::NumericHelper, u64)>,
@@ -2557,6 +2591,8 @@ impl GeneratedHelperInputs {
         bounds: &work::partition::CoupledSearchBounds,
         recipe: &operations::model::Recipe,
     ) -> Result<(), Refusal> {
+        self.validation_source
+            .push(bounds.validation_own_source_work(recipe));
         let iterators = bounds
             .iterator_site_bounds(recipe)
             .map_err(|_error| Refusal::HelperWork)?;
@@ -2654,11 +2690,17 @@ fn derive_generated_helper_work(
         .numeric
         .r1_source_effects(&string_sites)
         .map_err(|_error| Refusal::HelperWork)?;
-    iterator_work
+    let mut combined = iterator_work
         .with_disjoint_lookup_work(&lookup_work)
         .and_then(|work| work.with_disjoint_helper_work(&numeric_work))
         .and_then(|work| work.with_disjoint_helper_work(&string_work))
-        .ok_or(Refusal::HelperWork)
+        .ok_or(Refusal::HelperWork)?;
+    for source in &inputs.validation_source {
+        combined = combined
+            .with_validation_own_source_work(source.as_ref().map_err(|_error| Refusal::HelperWork)?)
+            .ok_or(Refusal::HelperWork)?;
+    }
+    Ok(combined)
 }
 
 fn derive_partial_source_work(
@@ -3207,18 +3249,14 @@ fn check_storage_entropy_initializer_lifetime(
         .map(|(field, program, site, _)| (field.to_owned(), program.to_owned(), site.clone()))
         .collect::<Vec<_>>();
     source_initializers.sort();
-    let source_programs = source_initializers
-        .iter()
-        .map(|(_, program, _)| program.as_str())
-        .collect::<BTreeSet<_>>();
-    let work_programs = work_owner
-        .programs
-        .iter()
-        .map(String::as_str)
-        .collect::<BTreeSet<_>>();
-    if source_programs.len() != source_initializers.len() || source_programs != work_programs {
-        return Err(Refusal::MissingEntropyLifetimeComposition);
-    }
+    join_entropy_program_names(
+        &schedule.owner,
+        &schedule.marker,
+        source_initializers
+            .iter()
+            .map(|(_, program, _)| program.as_str()),
+        &work_owner.programs,
+    )?;
 
     let mut component_initializers = components
         .initializers
@@ -3241,6 +3279,34 @@ fn check_storage_entropy_initializer_lifetime(
         if !cache_construction_peak_is_covered(completed, constructing, peak, bundle_peak) {
             return Err(Refusal::MissingEntropyLifetimeComposition);
         }
+    }
+    Ok(())
+}
+
+fn join_entropy_program_names<'a>(
+    owner: &str,
+    marker: &str,
+    local: impl Iterator<Item = &'a str>,
+    qualified: &[String],
+) -> Result<(), Refusal> {
+    let mut source_symbols = BTreeSet::new();
+    for program in local {
+        let symbol = storage_initializer_symbol(program, marker)
+            .map_err(|_error| Refusal::MissingEntropyLifetimeComposition)?;
+        if !source_symbols.insert(symbol) {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+    }
+    let mut work_symbols = BTreeSet::new();
+    for identity in qualified {
+        let symbol = work_program_symbol(identity, owner, marker)
+            .map_err(|_error| Refusal::MissingEntropyLifetimeComposition)?;
+        if !work_symbols.insert(symbol) {
+            return Err(Refusal::MissingEntropyLifetimeComposition);
+        }
+    }
+    if source_symbols != work_symbols {
+        return Err(Refusal::MissingEntropyLifetimeComposition);
     }
     Ok(())
 }
@@ -4113,9 +4179,9 @@ mod tests {
     };
     use crate::schema_validation::operations::premises::programs::CurrentPrograms;
     use crate::schema_validation::operations::premises::tests::{
-        CurrentPremiseControl, collect_current_helper_runtime_controls,
-        collect_current_observation_controls, collect_current_premise_controls,
-        collect_current_scalar_site_controls,
+        CurrentPremiseControl, collect_current_engine_controls,
+        collect_current_helper_runtime_controls, collect_current_observation_controls,
+        collect_current_premise_controls, collect_current_scalar_site_controls,
     };
     use crate::schema_validation::operations::premises::{Binding, CurrentBuildData};
     use crate::schema_validation::{
@@ -5059,6 +5125,7 @@ mod tests {
         original: Vec<CurrentPremiseControl>,
         scalar_sites: Vec<CurrentPremiseControl>,
         helper_runtime: Vec<CurrentPremiseControl>,
+        engine: Vec<CurrentPremiseControl>,
     }
 
     type CapturedNumericControls<'source> = (
@@ -5111,6 +5178,7 @@ mod tests {
             original: collect_current_premise_controls(context),
             scalar_sites: collect_current_scalar_site_controls(context),
             helper_runtime: collect_current_helper_runtime_controls(context),
+            engine: collect_current_engine_controls(context),
         };
         Ok((programs, build, controls))
     }
@@ -5165,6 +5233,8 @@ mod tests {
         assert_scalar_site_controls(controls.scalar_sites);
         assert_eq!(controls.helper_runtime.len(), 9);
         assert_current_control_outcomes(controls.helper_runtime);
+        assert_eq!(controls.engine.len(), 29);
+        assert_current_control_outcomes(controls.engine);
     }
 
     fn retain_scalar_site_control(inspection: &ReportInspection) -> CurrentPremiseControl {
@@ -6086,6 +6156,15 @@ mod tests {
             Err(super::Refusal::IncompleteSource),
             "the coordinator measure call remains bound to the input stack root"
         );
+        for prefix in [vec![], vec!["SchemaWorkBudget::evaluate"]] {
+            let mut changed_prefix = composition.clone();
+            changed_prefix.input_coordinator_frames = prefix;
+            assert_eq!(
+                super::check_structural_stack_source_composition(&changed_prefix),
+                Err(super::Refusal::IncompleteSource),
+                "the input formula retains its actual active coordinator prefix"
+            );
+        }
     }
 
     fn assert_caller_source_refusals(
@@ -6146,7 +6225,25 @@ mod tests {
         generated_storage: &[super::GeneratedStorageSchedule],
     ) {
         assert_eq!(composition.owners.len(), generated_storage.len());
+        assert_input_structural_stack_facts(composition);
+        assert_eq!(composition.coordinator_stack.frames.len(), 4);
+        assert!(composition.coordinator_stack.target_frames_unavailable);
+        assert_eq!(composition.coordinator_stack.active_paths.len(), 6);
+        assert_eq!(composition.coordinator_stack.returned_before_enter.len(), 4);
+        assert_eq!(composition.coordinator_stack.early_returns.len(), 11);
+        assert_generated_structural_stack_facts(composition);
+    }
+
+    fn assert_input_structural_stack_facts(composition: &super::StructuralStackSourceComposition) {
         assert_eq!(composition.input_function_frames.len(), 10);
+        assert_eq!(
+            composition.input_formula.root_function(),
+            Some("measure_schema_input")
+        );
+        assert_eq!(
+            composition.input_coordinator_frames,
+            ["validate_native_parameters"]
+        );
         assert!(!composition.input_dependency_stack_slots.is_empty());
         assert!(
             composition
@@ -6155,11 +6252,11 @@ mod tests {
                 .is_some_and(|count| count > 0)
         );
         assert!(composition.input_target_bytes_unavailable);
-        assert_eq!(composition.coordinator_stack.frames.len(), 4);
-        assert!(composition.coordinator_stack.target_frames_unavailable);
-        assert_eq!(composition.coordinator_stack.active_paths.len(), 6);
-        assert_eq!(composition.coordinator_stack.returned_before_enter.len(), 4);
-        assert_eq!(composition.coordinator_stack.early_returns.len(), 11);
+    }
+
+    fn assert_generated_structural_stack_facts(
+        composition: &super::StructuralStackSourceComposition,
+    ) {
         assert!(
             composition
                 .owners
@@ -6218,6 +6315,49 @@ mod tests {
         assert_generated_root_refusals(composition);
         assert_input_dependency_stack_refusals(composition);
         assert_caller_source_refusals(composition, caller_data);
+    }
+
+    #[test]
+    fn entropy_program_names_join_only_within_the_same_source_owner() {
+        let local = "__fakemarker_impl::PATTERN_0_REGEX";
+        let qualified = "fake_owner::FakeMarker::PATTERN_0_REGEX";
+        let join = |source: &[&str], work: &[&str]| {
+            super::join_entropy_program_names(
+                "fake_owner",
+                "FakeMarker",
+                source.iter().copied(),
+                &work
+                    .iter()
+                    .map(|identity| (*identity).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(join(&[local], &[qualified]), Ok(()));
+        assert_eq!(join(&[], &[]), Ok(()));
+        for (source, work) in [
+            (vec![], vec![qualified]),
+            (vec![local], vec![]),
+            (vec![local, local], vec![qualified]),
+            (vec![local], vec![qualified, qualified]),
+            (vec!["__fakeother_impl::PATTERN_0_REGEX"], vec![qualified]),
+            (
+                vec![local],
+                vec!["fake_other_owner::FakeMarker::PATTERN_0_REGEX"],
+            ),
+            (
+                vec![local],
+                vec!["fake_owner::FakeOtherMarker::PATTERN_0_REGEX"],
+            ),
+            (vec![local], vec!["fake_owner::FakeMarker::PATTERN_1_REGEX"]),
+            (vec![qualified], vec![qualified]),
+            (vec![local], vec![local]),
+        ] {
+            assert_eq!(
+                join(&source, &work),
+                Err(super::Refusal::MissingEntropyLifetimeComposition),
+                "program symbols cannot erase owner, marker or multiplicity correspondence"
+            );
+        }
     }
 
     #[test]

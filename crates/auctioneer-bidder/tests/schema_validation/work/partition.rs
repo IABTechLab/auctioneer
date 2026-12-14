@@ -240,6 +240,36 @@ impl StringSiteBound {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::schema_validation) enum AccessorHelper {
+    Fixed,
+    OptionShell,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum AccessorPopulation {
+    Validation(SitePopulationBound),
+    Factory(u64),
+}
+
+// Keep the complete role-qualified source row; a spelling alone is not A1.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct AccessorSiteBound {
+    profile: BoundaryProfile,
+    helper: AccessorHelper,
+    population: AccessorPopulation,
+}
+
+impl AccessorSiteBound {
+    pub(in crate::schema_validation) fn effect_input(&self) -> (AccessorHelper, u64) {
+        let calls = match &self.population {
+            AccessorPopulation::Validation(population) => population.invocations_upper,
+            AccessorPopulation::Factory(calls) => *calls,
+        };
+        (self.helper, calls)
+    }
+}
+
 // Original Recipe metadata only, not a dependency cost or source authority.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct BoundaryProfile {
@@ -334,12 +364,16 @@ impl CoupledSearchBounds {
     pub(in crate::schema_validation) fn check_own_source_populations(
         &self,
     ) -> Result<(), CoupledRefusal> {
+        self.checked_own_source_populations().map(|_| ())
+    }
+
+    fn checked_own_source_populations(&self) -> Result<[(u64, u64); 3], CoupledRefusal> {
         let own_source = match &self.own_source {
             Ok(value) => value,
             Err(Refusal::Overflow) => return Err(CoupledRefusal::Overflow),
             Err(_) => return Err(CoupledRefusal::OwnSourceCoverage),
         };
-        own_source.checked(
+        let totals = own_source.checked(
             NodeCapData {
                 nodes: self.input.node_cap,
             },
@@ -348,7 +382,7 @@ impl CoupledSearchBounds {
         if own_source.source_visits.constant == 0 && own_source.source_visits.nodes == 0 {
             return Err(CoupledRefusal::OwnSourceCoverage);
         }
-        Ok(())
+        Ok(totals)
     }
 
     // Project only retained validation events, never factory or helper work.
@@ -357,7 +391,10 @@ impl CoupledSearchBounds {
         recipe: &Recipe,
     ) -> Result<operations::WorkLedger, CoupledRefusal> {
         self.validation_boundary_profiles(recipe)?;
-        Err(CoupledRefusal::OwnSourceCoverage)
+        let [(_, source), (_, control), (_, scalar)] = self.checked_own_source_populations()?;
+        Ok(operations::WorkLedger::validation_own_source(
+            source, control, scalar,
+        ))
     }
 
     pub(super) fn check_boundary_coverage(&self, recipe: &Recipe) -> Result<(), CoupledRefusal> {
@@ -447,6 +484,24 @@ impl CoupledSearchBounds {
             });
         }
         Ok(strings)
+    }
+
+    pub(in crate::schema_validation) fn accessor_site_bounds(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<AccessorSiteBound>, CoupledRefusal> {
+        self.validation_boundary_profiles(recipe)?;
+        // Tests-first checkpoint: source applicability is not established yet.
+        Err(CoupledRefusal::BoundaryCoverage)
+    }
+
+    pub(in crate::schema_validation) fn factory_accessor_site_bounds(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<AccessorSiteBound>, CoupledRefusal> {
+        self.factory_boundary_profiles(recipe)?;
+        // The source-checked owned wrapper map remains a separate transfer.
+        Err(CoupledRefusal::BoundaryCoverage)
     }
 
     fn matched_population(
@@ -586,6 +641,10 @@ impl CoupledSearchBounds {
             .ok_or(CoupledRefusal::Overflow)?;
         Ok((per_validation, total))
     }
+}
+
+fn accessor_helper(_profile: &BoundaryProfile) -> Result<AccessorHelper, CoupledRefusal> {
+    Err(CoupledRefusal::BoundaryCoverage)
 }
 
 fn string_helpers(profile: &BoundaryProfile) -> Result<Vec<StringHelper>, CoupledRefusal> {
@@ -3271,7 +3330,8 @@ fn boolean_result(op: &Op, bindings: &ProvenanceBindings) -> bool {
 }
 
 // Primitive method results retain the evaluated receiver's place/origin in
-// the canonical lowerer. Its synthetic string-pattern selector is a temporary.
+// the canonical lowerer. Binary comparisons and pattern selectors are fresh
+// temporaries; admitting their shape supplies no opaque comparison cost.
 // This correspondence does not discharge the primitive's source/work lemma.
 fn boolean_primitive(op: &Op) -> bool {
     let Kind::Primitive {
@@ -3295,6 +3355,21 @@ fn boolean_primitive(op: &Op) -> bool {
     }
     if *lemma == Primitive::StringAccess && callee == "str::pattern_decision" {
         return expression_site(&argument.site, &op.site) && temporary(op, &Ty::Bool);
+    }
+    if *lemma == Primitive::StringAccess
+        && matches!(
+            callee.as_str(),
+            "str::Eq" | "str::Ne" | "str::Lt" | "str::Le" | "str::Gt" | "str::Ge"
+        )
+    {
+        let [left, right] = arguments.as_slice() else {
+            return false;
+        };
+        return left.value.ty == Ty::String
+            && right.value.ty == Ty::String
+            && expression_site(&left.site, &coupled_child(&op.site, 0))
+            && expression_site(&right.site, &coupled_child(&op.site, 1))
+            && temporary(op, &Ty::Bool);
     }
     expression_site(&argument.site, &coupled_child(&op.site, 0))
         && op.value
@@ -5920,11 +5995,12 @@ mod coupled_tests {
 
         mod search_tests {
             use super::super::super::{
-                BoundaryProfile, BoundaryRole, CoupledSearchBounds, IteratorCollection,
-                JsonLookupSiteBound, NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds,
-                ProgramSearchBound, Refusal, SourceBoundCoeff, StringHelper,
-                check_boundary_inventory, checked_bound, coupled_partition, coupled_search_bounds,
-                numeric_helper, partition_analysis, search_projection,
+                AccessorHelper, AccessorPopulation, AccessorSiteBound, BoundaryProfile,
+                BoundaryRole, CoupledSearchBounds, IteratorCollection, JsonLookupSiteBound,
+                NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds, ProgramSearchBound,
+                Refusal, SourceBoundCoeff, StringHelper, accessor_helper, check_boundary_inventory,
+                checked_bound, coupled_partition, coupled_search_bounds, numeric_helper,
+                partition_analysis, search_projection,
             };
             use super::super::{
                 FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
@@ -6176,6 +6252,203 @@ mod coupled_tests {
                 );
                 assert_constant_searches();
                 assert_next_populations();
+                assert_accessor_populations();
+            }
+
+            fn assert_accessor_populations() {
+                for (cap, factories, validations, calls) in [
+                    (7, 3, 2, 14),
+                    (11, 3, 2, 22),
+                    (7, 9, 2, 14),
+                    (7, 0, 2, 14),
+                    (7, 3, 0, 0),
+                ] {
+                    let mut fixture = protocol_fixture(false);
+                    *function_mut(&mut fixture, "string_leaf").block = syn::parse_quote!({
+                        PATTERN_0_REGEX.as_ref().is_some_and(|regex| {
+                            sentinel(subject, __cache)
+                                && regex
+                                    .search_half_with(
+                                        &mut __cache.pattern_0_cache,
+                                        &__ra::Input::new(subject).earliest(true),
+                                    )
+                                    .is_some()
+                                && regex
+                                    .search_half_with(
+                                        &mut __cache.pattern_0_cache,
+                                        &__ra::Input::new(subject).earliest(true),
+                                    )
+                                    .as_ref()
+                                    .is_some()
+                        })
+                    });
+                    rebuild(&mut fixture);
+                    let bounds = searches(
+                        &fixture,
+                        cap,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_validation_accessor_populations(
+                        &bounds,
+                        &fixture,
+                        cap,
+                        validations,
+                        calls,
+                    );
+                    assert_factory_accessor_populations(&bounds, &fixture, factories);
+                }
+            }
+
+            fn assert_validation_accessor_populations(
+                bounds: &CoupledSearchBounds,
+                fixture: &Fixture,
+                cap: u64,
+                validations: u64,
+                calls: u64,
+            ) {
+                let rows = bounds.accessor_site_bounds(&fixture.recipe).unwrap();
+                let profiles = bounds
+                    .validation_boundary_profiles(&fixture.recipe)
+                    .unwrap();
+                assert_eq!(rows.len(), 5);
+                let mut effects = rows
+                    .iter()
+                    .map(|row| validation_accessor_effect(row, &profiles, cap))
+                    .collect::<Vec<_>>();
+                effects.sort_unstable();
+                assert_eq!(
+                    effects,
+                    vec![
+                        ("Map::len", AccessorHelper::Fixed, validations),
+                        ("Option(Scalar)::as_ref", AccessorHelper::Fixed, calls),
+                        ("Option(Scalar)::is_some", AccessorHelper::Fixed, calls),
+                        ("Option(Scalar)::is_some", AccessorHelper::Fixed, calls),
+                        ("Option::is_some_and", AccessorHelper::OptionShell, calls),
+                    ]
+                );
+                assert_eq!(
+                    rows.iter()
+                        .map(|row| (&row.profile.site, &row.profile.role))
+                        .collect::<BTreeSet<_>>()
+                        .len(),
+                    5
+                );
+            }
+
+            fn validation_accessor_effect<'a>(
+                row: &'a AccessorSiteBound,
+                profiles: &[BoundaryProfile],
+                cap: u64,
+            ) -> (&'a str, AccessorHelper, u64) {
+                assert!(profiles.contains(&row.profile));
+                assert_eq!(accessor_helper(&row.profile), Ok(row.helper));
+                let AccessorPopulation::Validation(population) = &row.population else {
+                    panic!("validation accessor must retain its source polynomial");
+                };
+                assert_eq!(population.site, row.profile.site);
+                let (callee, coefficient, upper) = match &row.profile.role {
+                    BoundaryRole::Direct(Primitive::ValueAccess, callee)
+                        if callee == "Map::len" =>
+                    {
+                        (callee.as_str(), (1, 0), 1)
+                    }
+                    BoundaryRole::Direct(Primitive::ValueAccess, callee)
+                        if matches!(
+                            callee.as_str(),
+                            "Option(Scalar)::is_some" | "Option(Scalar)::as_ref"
+                        ) =>
+                    {
+                        (callee.as_str(), (0, 1), cap)
+                    }
+                    BoundaryRole::Callback(Primitive::ValueAccess, callee)
+                        if callee == "Option::is_some_and" =>
+                    {
+                        assert!(row.profile.callback_uses.is_some());
+                        assert_eq!(row.profile.parameters.len(), 1);
+                        assert!(row.profile.parameters[0].borrowed);
+                        (callee.as_str(), (0, 1), cap)
+                    }
+                    BoundaryRole::Direct(_, _)
+                    | BoundaryRole::Callback(_, _)
+                    | BoundaryRole::Iteration(_, _) => {
+                        panic!("unexpected accessor role: {:?}", row.profile.role);
+                    }
+                };
+                assert_eq!(
+                    (
+                        population.per_validation.constant,
+                        population.per_validation.nodes,
+                    ),
+                    coefficient
+                );
+                assert_eq!(population.per_validation_upper, upper);
+                let (helper, total) = row.effect_input();
+                assert_eq!(
+                    row.population,
+                    AccessorPopulation::Validation(super::super::super::SitePopulationBound {
+                        site: row.profile.site.clone(),
+                        per_validation: SourceBoundCoeff {
+                            constant: coefficient.0,
+                            nodes: coefficient.1,
+                        },
+                        per_validation_upper: upper,
+                        invocations_upper: total,
+                    })
+                );
+                (callee, helper, total)
+            }
+
+            fn assert_factory_accessor_populations(
+                bounds: &CoupledSearchBounds,
+                fixture: &Fixture,
+                factories: u64,
+            ) {
+                let factory = bounds.factory_boundary_profiles(&fixture.recipe).unwrap();
+                let rows = bounds
+                    .factory_accessor_site_bounds(&fixture.recipe)
+                    .unwrap();
+                assert_eq!(rows.len(), 2);
+                assert_eq!(
+                    rows.iter()
+                        .map(AccessorSiteBound::effect_input)
+                        .collect::<Vec<_>>(),
+                    vec![
+                        (AccessorHelper::Fixed, factories),
+                        (AccessorHelper::Fixed, factories),
+                    ]
+                );
+                assert_ne!(rows[0].profile.site, rows[1].profile.site);
+                for row in &rows {
+                    assert!(factory.contains(&row.profile));
+                    assert_eq!(
+                        row.profile.role,
+                        BoundaryRole::Direct(
+                            Primitive::ValueAccess,
+                            "Option(Regex)::is_some".to_owned()
+                        )
+                    );
+                    assert_eq!(row.population, AccessorPopulation::Factory(factories));
+                    assert_ne!(row.profile.site, *bounds.factory_wrapper_map_site());
+                }
+                let owned = factory
+                    .iter()
+                    .find(|profile| {
+                        profile.role
+                            == BoundaryRole::Callback(
+                                Primitive::ValueAccess,
+                                "Option::map".to_owned(),
+                            )
+                    })
+                    .unwrap();
+                assert!(!owned.receiver.as_ref().unwrap().borrowed);
+                assert_eq!(
+                    accessor_helper(owned),
+                    Err(CoupledRefusal::BoundaryCoverage)
+                );
             }
 
             fn assert_own_source_events() {
@@ -7728,6 +8001,158 @@ mod coupled_tests {
                     wrong_population.iterator_site_bounds(&fixture.recipe),
                     Err(CoupledRefusal::BoundaryCoverage)
                 );
+                assert_fixed_accessor_populations();
+            }
+
+            fn assert_fixed_accessor_populations() {
+                let mut fixture = super::super::fixture(false);
+                *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    match instance {
+                        serde_json::Value::Array(arr) => {
+                            arr.iter().all(|instance| leaf(instance, __cache))
+                        }
+                        _ => true,
+                    }
+                });
+                *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({
+                    instance.is_string()
+                        && instance.is_number()
+                        && instance.is_boolean()
+                        && instance.is_null()
+                        && instance.is_array()
+                        && instance.is_object()
+                        && match instance {
+                            serde_json::Value::String(subject) => {
+                                subject.len() > 0
+                                    && !subject.is_empty()
+                                    && !subject.as_str().is_empty()
+                            }
+                            serde_json::Value::Array(arr) => arr.len() > 0 && !arr.is_empty(),
+                            serde_json::Value::Object(obj) => obj.len() > 0 && !obj.is_empty(),
+                            _ => true,
+                        }
+                });
+                rebuild(&mut fixture);
+                for (cap, factories, validations, calls) in
+                    [(7, 3, 2, 14), (11, 3, 2, 22), (7, 9, 2, 14), (7, 3, 0, 0)]
+                {
+                    let bounds = searches(
+                        &fixture,
+                        cap,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_fixed_accessor_rows(&bounds, &fixture, cap, calls);
+                }
+                assert_empty_accessor_families(fixture);
+            }
+
+            fn assert_fixed_accessor_rows(
+                bounds: &CoupledSearchBounds,
+                fixture: &Fixture,
+                cap: u64,
+                calls: u64,
+            ) {
+                let rows = bounds.accessor_site_bounds(&fixture.recipe).unwrap();
+                assert_eq!(rows.len(), 13);
+                let profiles = bounds
+                    .validation_boundary_profiles(&fixture.recipe)
+                    .unwrap();
+                let mut names = rows
+                    .iter()
+                    .map(|row| fixed_accessor_name(row, &profiles, cap, calls))
+                    .collect::<Vec<_>>();
+                names.sort_unstable();
+                assert_eq!(
+                    names,
+                    vec![
+                        "Array::is_empty",
+                        "Array::len",
+                        "Map::is_empty",
+                        "Map::len",
+                        "String::is_empty",
+                        "String::is_empty",
+                        "String::len",
+                        "Value::is_array",
+                        "Value::is_boolean",
+                        "Value::is_null",
+                        "Value::is_number",
+                        "Value::is_object",
+                        "Value::is_string",
+                    ]
+                );
+                assert_eq!(
+                    rows.iter()
+                        .map(|row| (&row.profile.site, &row.profile.role))
+                        .collect::<BTreeSet<_>>()
+                        .len(),
+                    13
+                );
+                // The as_str operation stays in R1, not a second A1 row.
+                assert_eq!(bounds.string_site_bounds(&fixture.recipe).unwrap().len(), 1);
+                assert_eq!(
+                    bounds.factory_accessor_site_bounds(&fixture.recipe),
+                    Ok(Vec::new())
+                );
+            }
+
+            fn fixed_accessor_name<'a>(
+                row: &'a AccessorSiteBound,
+                profiles: &[BoundaryProfile],
+                cap: u64,
+                calls: u64,
+            ) -> &'a str {
+                assert!(profiles.contains(&row.profile));
+                assert_eq!(row.effect_input(), (AccessorHelper::Fixed, calls));
+                assert_eq!(accessor_helper(&row.profile), Ok(AccessorHelper::Fixed));
+                let AccessorPopulation::Validation(population) = &row.population else {
+                    panic!("borrowed accessor lost its validation population");
+                };
+                assert_eq!(population.site, row.profile.site);
+                assert_eq!(
+                    population.per_validation,
+                    SourceBoundCoeff {
+                        constant: 0,
+                        nodes: 1,
+                    }
+                );
+                assert_eq!(population.per_validation_upper, cap);
+                let BoundaryRole::Direct(Primitive::ValueAccess, callee) = &row.profile.role else {
+                    panic!("fixed accessor role");
+                };
+                let receiver = row.profile.receiver.as_ref().unwrap();
+                assert!(receiver.borrowed);
+                assert_eq!(row.profile.arguments, vec![(receiver.clone(), None)]);
+                assert!(row.profile.parameters.is_empty());
+                assert_eq!(row.profile.callback_uses, None);
+                assert!(row.profile.iteration_collection.is_none());
+                assert!(row.profile.string_patterns.is_empty());
+                callee.as_str()
+            }
+
+            fn assert_empty_accessor_families(mut fixture: Fixture) {
+                *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({ true });
+                rebuild(&mut fixture);
+                for validations in [0, 2] {
+                    let bounds = searches(
+                        &fixture,
+                        11,
+                        CoupledPopulation {
+                            factories: 9,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(bounds.accessor_site_bounds(&fixture.recipe), Ok(Vec::new()));
+                    assert_eq!(
+                        bounds.factory_accessor_site_bounds(&fixture.recipe),
+                        Ok(Vec::new())
+                    );
+                }
             }
 
             #[test]
@@ -8866,6 +9291,216 @@ mod coupled_tests {
                 assert_cross_program_overflow();
                 assert_hostname_refusals_and_overflow();
                 assert_factory_boundary_refusals();
+                assert_accessor_refusals();
+            }
+
+            fn assert_accessor_refusals() {
+                for validations in [0, 2] {
+                    let population = CoupledPopulation {
+                        factories: 3,
+                        validations,
+                    };
+                    assert_fixed_accessor_refusals(population);
+                    assert_callback_accessor_refusals(population);
+                }
+            }
+
+            fn assert_fixed_accessor_refusals(population: CoupledPopulation) {
+                type Edit = fn(&mut BoundaryProfile);
+
+                let fixture = super::super::fixture(false);
+                let bounds = searches(&fixture, 7, population).unwrap();
+                let profiles = bounds
+                    .validation_boundary_profiles(&fixture.recipe)
+                    .unwrap();
+                let original = profiles
+                    .iter()
+                    .find(|profile| profile.source_function == LEAF)
+                    .unwrap();
+                assert_eq!(accessor_helper(original), Ok(AccessorHelper::Fixed));
+                let edits: [Edit; 15] = [
+                    |row| row.receiver = None,
+                    |row| row.receiver.as_mut().unwrap().borrowed = false,
+                    |row| row.receiver.as_mut().unwrap().ty = Ty::Array,
+                    |row| row.arguments.clear(),
+                    |row| row.arguments.push(row.arguments[0].clone()),
+                    |row| row.arguments[0].1 = Some(Atom::Bool(true)),
+                    |row| row.arguments[0].0.place.push_str("_changed"),
+                    |row| row.result.ty = Ty::Scalar,
+                    |row| row.result.borrowed = true,
+                    |row| row.result.origin = Origin::Temporary(row.site.clone()),
+                    |row| row.result.declaration = Some(row.site.clone()),
+                    |row| row.parameters.push(row.result.clone()),
+                    |row| row.callback_uses = Some(vec![]),
+                    |row| row.iteration_collection = Some(Ty::Array),
+                    |row| {
+                        row.role = BoundaryRole::Direct(
+                            Primitive::ValueAccess,
+                            "Value::fake_unreviewed".to_owned(),
+                        );
+                    },
+                ];
+                for edit in edits {
+                    let mut changed = original.clone();
+                    edit(&mut changed);
+                    assert_ne!(&changed, original);
+                    assert_eq!(
+                        accessor_helper(&changed),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                        "changed accessor metadata refuses even at V=0"
+                    );
+                }
+                assert_fixed_accessor_source(&bounds, &fixture);
+            }
+
+            fn assert_fixed_accessor_source(bounds: &CoupledSearchBounds, fixture: &Fixture) {
+                enum AccessorSourceEdit {
+                    OwnedReceiver,
+                    WrongReceiverType,
+                    MissingArguments,
+                    LiteralReceiver,
+                    BorrowedResult,
+                    WrongResultType,
+                    UnreviewedCallee,
+                    ChangedArgumentPlace,
+                }
+
+                for mutation in [
+                    AccessorSourceEdit::OwnedReceiver,
+                    AccessorSourceEdit::WrongReceiverType,
+                    AccessorSourceEdit::MissingArguments,
+                    AccessorSourceEdit::LiteralReceiver,
+                    AccessorSourceEdit::BorrowedResult,
+                    AccessorSourceEdit::WrongResultType,
+                    AccessorSourceEdit::UnreviewedCallee,
+                    AccessorSourceEdit::ChangedArgumentPlace,
+                ] {
+                    let mut recipe = fixture.recipe.clone();
+                    let leaf = function(&recipe, LEAF);
+                    let Kind::Scope { steps, .. } =
+                        &mut recipe.functions.get_mut(&leaf).unwrap().body.kind
+                    else {
+                        panic!("leaf scope");
+                    };
+                    let op = &mut steps[0];
+                    let before = op.clone();
+                    let Kind::Primitive {
+                        receiver,
+                        arguments,
+                        callee,
+                        ..
+                    } = &mut op.kind
+                    else {
+                        panic!("Value predicate");
+                    };
+                    match mutation {
+                        AccessorSourceEdit::OwnedReceiver => {
+                            receiver.as_mut().unwrap().borrowed = false;
+                        }
+                        AccessorSourceEdit::WrongReceiverType => {
+                            receiver.as_mut().unwrap().ty = Ty::Map;
+                        }
+                        AccessorSourceEdit::MissingArguments => arguments.clear(),
+                        AccessorSourceEdit::LiteralReceiver => {
+                            arguments[0].kind = Kind::Value(Atom::Bool(true));
+                        }
+                        AccessorSourceEdit::BorrowedResult => op.value.borrowed = true,
+                        AccessorSourceEdit::WrongResultType => op.value.ty = Ty::Scalar,
+                        AccessorSourceEdit::UnreviewedCallee => callee.push_str("_unreviewed"),
+                        AccessorSourceEdit::ChangedArgumentPlace => {
+                            arguments[0].value.place.push_str("_changed");
+                        }
+                    }
+                    assert_ne!(*op, before);
+                    assert_eq!(
+                        bounds.accessor_site_bounds(&recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+            }
+
+            fn assert_callback_accessor_refusals(population: CoupledPopulation) {
+                type Edit = fn(&mut BoundaryProfile);
+
+                let fixture = protocol_fixture(false);
+                let bounds = searches(&fixture, 7, population).unwrap();
+                let profiles = bounds
+                    .validation_boundary_profiles(&fixture.recipe)
+                    .unwrap();
+                let callback = profiles
+                    .iter()
+                    .find(|row| {
+                        row.role
+                            == BoundaryRole::Callback(
+                                Primitive::ValueAccess,
+                                "Option::is_some_and".to_owned(),
+                            )
+                    })
+                    .unwrap();
+                assert_eq!(accessor_helper(callback), Ok(AccessorHelper::OptionShell));
+                let edits: [Edit; 8] = [
+                    |row| row.receiver.as_mut().unwrap().borrowed = false,
+                    |row| row.parameters[0].borrowed = false,
+                    |row| row.parameters[0].ty = Ty::Named("fake_owned".to_owned()),
+                    |row| row.parameters[0].origin = Origin::Temporary(row.site.clone()),
+                    |row| row.parameters[0].declaration = None,
+                    |row| row.result.ty = Ty::Option(Box::new(Ty::Cache("fake".to_owned()))),
+                    |row| row.callback_uses = None,
+                    |row| {
+                        row.role = BoundaryRole::Callback(
+                            Primitive::ValueAccess,
+                            "Option::map".to_owned(),
+                        );
+                    },
+                ];
+                for edit in edits {
+                    let mut changed = callback.clone();
+                    edit(&mut changed);
+                    assert_ne!(&changed, callback);
+                    assert_eq!(
+                        accessor_helper(&changed),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+                assert_callback_accessor_source(&bounds, &fixture);
+            }
+
+            fn assert_callback_accessor_source(bounds: &CoupledSearchBounds, fixture: &Fixture) {
+                enum CallbackSourceEdit {
+                    Receiver,
+                    Parameter,
+                    Result,
+                }
+
+                for mutation in [
+                    CallbackSourceEdit::Receiver,
+                    CallbackSourceEdit::Parameter,
+                    CallbackSourceEdit::Result,
+                ] {
+                    let mut recipe = fixture.recipe.clone();
+                    let op = super::protocol_callback(&mut recipe);
+                    let before = op.clone();
+                    let Kind::Callback {
+                        receiver,
+                        parameters,
+                        ..
+                    } = &mut op.kind
+                    else {
+                        panic!("regex Option callback");
+                    };
+                    match mutation {
+                        CallbackSourceEdit::Receiver => receiver.borrowed = false,
+                        CallbackSourceEdit::Parameter => parameters[0].borrowed = false,
+                        CallbackSourceEdit::Result => {
+                            op.value.ty = Ty::Option(Box::new(Ty::Cache("fake".to_owned())));
+                        }
+                    }
+                    assert_ne!(*op, before);
+                    assert_eq!(
+                        bounds.accessor_site_bounds(&recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
             }
 
             fn assert_factory_boundary_refusals() {

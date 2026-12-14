@@ -58,6 +58,18 @@ pub(in crate::schema_validation) struct CurrentPrograms<'a> {
     pub configurations: Vec<(&'a str, &'a Config)>,
 }
 
+// Borrow the original source rows and their independently retained F/V bounds.
+// The implementation must join exact owner/marker/program populations and sum
+// callback invocations, never callback sites. No new source or certificate owner.
+pub(super) fn cache_populations(
+    _view: ValidationView<'_>,
+    _searches: &[work::SearchHistory],
+    _declarations: &[work::DeclarationHistory],
+    _source: &work::SourceHistories,
+) -> Result<BTreeMap<String, u64>, ContextRefusal> {
+    Err(ContextRefusal::ProgramProfile)
+}
+
 // Consume the actual declared configuration and source-proved dimensions,
 // not defaults reconstructed by the certificate builder or fixture bindings.
 pub(in crate::schema_validation) fn check_program_context(

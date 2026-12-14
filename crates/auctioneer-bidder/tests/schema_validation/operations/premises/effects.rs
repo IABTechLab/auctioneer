@@ -5,28 +5,28 @@
 //! No engine/private-standard-library body is interpreted here.
 
 use super::{
-    FixtureBinding, FixturePremiseData, Premise, Refusal, RequiredConstants, programs,
+    Caps, FixtureBinding, FixturePremiseData, Premise, Refusal, RequiredConstants, programs,
     validate_fixture,
 };
 use crate::schema_validation::operations::WorkLedger;
 use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper, StringHelper};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ProgramInputs {
-    search_calls: u64,
-    searched_bytes: u64,
-    nfa_states: u64,
-    branch_frames: u64,
-    fresh_bytes: u64,
-    peak_bytes: u64,
-    map_buckets: u64,
-    cache_histories: u64,
+pub(super) struct ProgramInputs {
+    pub search_calls: u64,
+    pub searched_bytes: u64,
+    pub nfa_states: u64,
+    pub branch_frames: u64,
+    pub fresh_bytes: u64,
+    pub peak_bytes: u64,
+    pub map_buckets: u64,
+    pub cache_histories: u64,
 }
 
 #[derive(Debug, Eq, PartialEq)]
-struct ProgramEffects {
-    ledger: WorkLedger,
-    seed_entries: u64,
+pub(super) struct ProgramEffects {
+    pub ledger: WorkLedger,
+    pub seed_entries: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -389,6 +389,26 @@ pub(super) fn current_p1_search_upper(
     multiply(steps, per_step)
 }
 
+// The existing component owner supplies the inline Cache layout. This pure
+// conversion must check heap-plus-inline addition before population scaling;
+// it creates neither a new layout owner nor a target fact.
+pub(super) fn complete_cache_envelope(
+    _heap_peak_bytes: usize,
+    _cache_inline_bytes: Option<usize>,
+) -> Result<u64, EffectRefusal> {
+    Err(EffectRefusal::Inputs)
+}
+
+// Tests-first boundary for the arithmetic shared by fixture and actual owners.
+// Keep refusing until the independent controls have executed at this boundary.
+pub(super) fn approved_program_effects(
+    _constants: &RequiredConstants,
+    _caps: &Caps,
+    _input: ProgramInputs,
+) -> Result<ProgramEffects, EffectRefusal> {
+    Err(EffectRefusal::Inputs)
+}
+
 fn program_effects(
     packet: &FixturePremiseData<'_>,
     binding: &FixtureBinding<'_>,
@@ -587,6 +607,322 @@ mod tests {
             peak_bytes: 11,
             map_buckets: 7,
             cache_histories: 1,
+        }
+    }
+
+    fn literal_program_effects(units: [u64; 6], seed_entries: u64) -> ProgramEffects {
+        ProgramEffects {
+            ledger: WorkLedger {
+                map_visits: Some(units[0]),
+                scanned_bytes: Some(units[1]),
+                construction_visits: Some(units[2]),
+                relocated_bytes: Some(units[3]),
+                cleanup_visits: Some(units[4]),
+                search_transitions: Some(units[5]),
+                ..WorkLedger::default()
+            },
+            seed_entries,
+        }
+    }
+
+    type ProgramEffectCase = (&'static str, ProgramInputs, [u64; 6], u64);
+    type ProgramConstantSlot = fn(&mut RequiredConstants) -> &mut Option<u64>;
+
+    fn population_program_effect_cases() -> [ProgramEffectCase; 6] {
+        [
+            ("base", input(), [609, 5_964_392, 29, 121, 33, 2_590], 2),
+            (
+                "F only",
+                ProgramInputs {
+                    cache_histories: 3,
+                    ..input()
+                },
+                [1_687, 7_407_416, 87, 363, 99, 2_590],
+                6,
+            ),
+            (
+                "V only",
+                ProgramInputs {
+                    search_calls: 2,
+                    searched_bytes: 6,
+                    ..input()
+                },
+                [679, 11_207_272, 29, 121, 33, 5_180],
+                2,
+            ),
+            (
+                "F and V",
+                ProgramInputs {
+                    cache_histories: 3,
+                    search_calls: 2,
+                    searched_bytes: 6,
+                    ..input()
+                },
+                [1_757, 12_650_296, 87, 363, 99, 5_180],
+                6,
+            ),
+            (
+                "constructed but never searched",
+                ProgramInputs {
+                    search_calls: 0,
+                    searched_bytes: 0,
+                    cache_histories: 3,
+                    ..input()
+                },
+                [1_617, 2_164_536, 87, 363, 99, 0],
+                6,
+            ),
+            (
+                "hostname calls and bytes before pricing",
+                ProgramInputs {
+                    search_calls: 3,
+                    searched_bytes: 9,
+                    cache_histories: 3,
+                    ..input()
+                },
+                [1_827, 17_893_176, 87, 363, 99, 7_770],
+                6,
+            ),
+        ]
+    }
+
+    fn dimension_program_effect_cases() -> [ProgramEffectCase; 6] {
+        [
+            (
+                "full fresh envelope only",
+                ProgramInputs {
+                    fresh_bytes: 10,
+                    ..input()
+                },
+                [609, 5_964_392, 31, 121, 33, 2_590],
+                2,
+            ),
+            (
+                "whole-history peak only",
+                ProgramInputs {
+                    peak_bytes: 13,
+                    ..input()
+                },
+                [707, 6_095_576, 31, 169, 39, 2_590],
+                2,
+            ),
+            (
+                "full-fresh byte-envelope lift",
+                ProgramInputs {
+                    fresh_bytes: 11,
+                    ..input()
+                },
+                [609, 5_964_392, 33, 121, 33, 2_590],
+                2,
+            ),
+            (
+                "bucket envelope",
+                ProgramInputs {
+                    map_buckets: 8,
+                    ..input()
+                },
+                [784, 6_619_840, 29, 121, 33, 2_590],
+                2,
+            ),
+            (
+                "NFA states",
+                ProgramInputs {
+                    nfa_states: 3,
+                    ..input()
+                },
+                [609, 5_964_392, 29, 121, 33, 3_880],
+                2,
+            ),
+            (
+                "NFA branches",
+                ProgramInputs {
+                    branch_frames: 4,
+                    ..input()
+                },
+                [609, 5_964_392, 29, 121, 33, 2_605],
+                2,
+            ),
+        ]
+    }
+
+    fn assert_approved_program_axes() {
+        let captured = packet();
+        // Factory histories and validation calls are independent populations.
+        for (name, changed, units, seeds) in population_program_effect_cases()
+            .into_iter()
+            .chain(dimension_program_effect_cases())
+        {
+            assert_eq!(
+                approved_program_effects(&captured.constants, &captured.binding.caps, changed),
+                Ok(literal_program_effects(units, seeds)),
+                "{name}",
+            );
+        }
+    }
+
+    fn program_constant_slots() -> [(Premise, ProgramConstantSlot); 13] {
+        [
+            (Premise::P1, |c| &mut c.p1_entry_eoi),
+            (Premise::P1, |c| &mut c.p1_lookup),
+            (Premise::P1, |c| &mut c.p1_state),
+            (Premise::P1, |c| &mut c.p1_byte_edges),
+            (Premise::P1, |c| &mut c.p1_branch_edges),
+            (Premise::P2, |c| &mut c.p2_construct),
+            (Premise::P2, |c| &mut c.p2_drop),
+            (Premise::SeedMultiplicity, |c| &mut c.seed_entries),
+            (Premise::ProbeFactor, |c| &mut c.probe_factor),
+            (Premise::G, |c| &mut c.g_capacity_increment),
+            (Premise::G, |c| &mut c.g_key_hash),
+            (Premise::G, |c| &mut c.g_key_comparison),
+            (Premise::G, |c| &mut c.g_length_prefix),
+        ]
+    }
+
+    fn assert_program_constant_controls(
+        captured: &FixturePremiseData<'_>,
+        workload: ProgramInputs,
+    ) {
+        for (premise, slot) in program_constant_slots() {
+            let mut constants = captured.constants.clone();
+            let original = slot(&mut constants).take().unwrap();
+            assert_eq!(
+                approved_program_effects(&constants, &captured.binding.caps, workload),
+                Err(EffectRefusal::Premise(Refusal::MissingNumeric(premise))),
+            );
+            *slot(&mut constants) = Some(original.checked_add(1).unwrap());
+            assert_eq!(
+                approved_program_effects(&constants, &captured.binding.caps, workload),
+                Err(EffectRefusal::Premise(Refusal::NumericChanged(premise))),
+            );
+        }
+    }
+
+    fn assert_program_cap_controls(captured: &FixturePremiseData<'_>, workload: ProgramInputs) {
+        let edits: [fn(&mut Caps); 7] = [
+            |c| c.bytes ^= 1,
+            |c| c.nodes ^= 1,
+            |c| c.depth ^= 1,
+            |c| c.hostname_bytes ^= 1,
+            |c| c.nfa_bytes ^= 1,
+            |c| c.hybrid_bytes ^= 1,
+            |c| c.pool ^= 1,
+        ];
+        for edit in edits {
+            let mut caps = captured.binding.caps.clone();
+            edit(&mut caps);
+            assert_ne!(caps, captured.binding.caps);
+            assert_eq!(
+                approved_program_effects(&captured.constants, &caps, workload),
+                Err(EffectRefusal::Premise(Refusal::Cap)),
+            );
+        }
+    }
+
+    fn assert_approved_program_zero_and_identity() {
+        let captured = packet();
+        let zero = ProgramInputs {
+            search_calls: 0,
+            searched_bytes: 0,
+            cache_histories: 0,
+            ..input()
+        };
+        assert_eq!(
+            approved_program_effects(&captured.constants, &captured.binding.caps, zero),
+            Ok(literal_program_effects([0; 6], 0)),
+        );
+        for workload in [zero, input()] {
+            assert_program_constant_controls(&captured, workload);
+            assert_program_cap_controls(&captured, workload);
+        }
+        for dimensions in [
+            ProgramInputs {
+                peak_bytes: u64::MAX,
+                ..zero
+            },
+            ProgramInputs {
+                map_buckets: u64::MAX,
+                ..zero
+            },
+            ProgramInputs {
+                nfa_states: u64::MAX,
+                ..zero
+            },
+            ProgramInputs {
+                branch_frames: u64::MAX,
+                ..zero
+            },
+        ] {
+            assert_eq!(
+                approved_program_effects(&captured.constants, &captured.binding.caps, dimensions),
+                Err(EffectRefusal::Overflow),
+                "per-history and per-step bounds precede a zero population",
+            );
+        }
+    }
+
+    fn assert_inline_program_effects() {
+        let captured = packet();
+        for (heap, inline, complete, units) in [
+            (11, 2, 13, [707, 6_095_576, 39, 169, 39, 2_590]),
+            (11, 5, 16, [854, 6_292_352, 48, 256, 48, 2_590]),
+            (13, 2, 15, [805, 6_226_760, 45, 225, 45, 2_590]),
+        ] {
+            let envelope = complete_cache_envelope(heap, Some(inline));
+            assert_eq!(envelope, Ok(complete));
+            let full = envelope.unwrap();
+            let inputs = ProgramInputs {
+                fresh_bytes: full,
+                peak_bytes: full,
+                ..input()
+            };
+            assert_eq!(
+                approved_program_effects(&captured.constants, &captured.binding.caps, inputs),
+                Ok(literal_program_effects(units, 2)),
+            );
+        }
+    }
+
+    fn assert_inline_program_refusals() {
+        let captured = packet();
+        let zero = ProgramInputs {
+            search_calls: 0,
+            searched_bytes: 0,
+            cache_histories: 0,
+            ..input()
+        };
+        assert_eq!(
+            complete_cache_envelope(11, None),
+            Err(EffectRefusal::Inputs)
+        );
+        let missing_inline = complete_cache_envelope(11, None).and_then(|full| {
+            approved_program_effects(
+                &captured.constants,
+                &captured.binding.caps,
+                ProgramInputs {
+                    fresh_bytes: full,
+                    peak_bytes: full,
+                    ..zero
+                },
+            )
+        });
+        assert_eq!(missing_inline, Err(EffectRefusal::Inputs));
+        for (heap, inline) in [(usize::MAX, 1), (usize::MAX - 1, 2), (1, usize::MAX)] {
+            assert_eq!(
+                complete_cache_envelope(heap, Some(inline)),
+                Err(EffectRefusal::Overflow),
+            );
+            let result = complete_cache_envelope(heap, Some(inline)).and_then(|full| {
+                approved_program_effects(
+                    &captured.constants,
+                    &captured.binding.caps,
+                    ProgramInputs {
+                        fresh_bytes: full,
+                        peak_bytes: full,
+                        ..zero
+                    },
+                )
+            });
+            assert_eq!(result, Err(EffectRefusal::Overflow));
         }
     }
 
@@ -1078,6 +1414,14 @@ mod tests {
                 Some(2_590),
             ]
         );
+        assert_inline_program_effects();
+        assert_eq!(
+            approved_program_effects(&packet.constants, &packet.binding.caps, input()),
+            Ok(literal_program_effects(
+                [609, 5_964_392, 29, 121, 33, 2_590],
+                2
+            )),
+        );
     }
 
     #[test]
@@ -1116,6 +1460,7 @@ mod tests {
         changed_branches.branch_frames = 4;
         let branches = program_effects(&packet, &binding, changed_branches).unwrap();
         assert_eq!(branches.ledger.search_transitions, Some(2_605));
+        assert_approved_program_axes();
     }
 
     #[test]
@@ -1141,6 +1486,8 @@ mod tests {
             program_effects(&complete_packet, &binding, zero),
             Err(EffectRefusal::Overflow)
         );
+        assert_inline_program_refusals();
+        assert_approved_program_zero_and_identity();
     }
 
     #[test]
@@ -1183,6 +1530,10 @@ mod tests {
                 program_effects(&packet, &binding, invalid),
                 Err(EffectRefusal::Inputs)
             );
+            assert_eq!(
+                approved_program_effects(&packet.constants, &packet.binding.caps, invalid),
+                Err(EffectRefusal::Inputs),
+            );
         }
         for overflow in [
             ProgramInputs {
@@ -1213,6 +1564,10 @@ mod tests {
             assert_eq!(
                 program_effects(&packet, &binding, overflow),
                 Err(EffectRefusal::Overflow)
+            );
+            assert_eq!(
+                approved_program_effects(&packet.constants, &packet.binding.caps, overflow),
+                Err(EffectRefusal::Overflow),
             );
         }
     }

@@ -1,8 +1,8 @@
 //! Actual own-type DATA, retained only through the existing source window.
 
 use super::graph::{self, Graph, Id, Root, SourceModule, TypedBoxField};
-use super::metadata;
 use super::witness;
+use super::{metadata, retirement};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_validation::operations::source_syntax::parse_file;
@@ -85,10 +85,12 @@ const MODULES: [(&str, &str); 19] = [
 
 #[derive(Debug)]
 pub(in crate::schema_validation) struct Inspection {
+    // Keep exact source types/tags and their symbolic rules in the same capture.
     graph: Result<Graph, String>,
     witnesses: Result<Vec<(String, String)>, String>,
     metadata: Result<(), String>,
     typed_boxes: Result<Vec<TypedBoxField>, String>,
+    retirement: Result<retirement::Closure, String>,
     manifest: super::manifest::Inspection,
 }
 
@@ -99,18 +101,31 @@ pub(in crate::schema_validation) fn inspect(
     let inspected = inspect_sources(inputs);
     let manifest = super::manifest::inspect(inputs, seed);
     match inspected {
-        Ok((graph, witnesses, metadata, typed_boxes)) => Inspection {
-            graph: Ok(graph),
-            witnesses,
-            metadata,
-            typed_boxes,
-            manifest,
-        },
+        Ok((graph, witnesses, metadata, typed_boxes)) => {
+            let retirement = if witnesses.as_ref().is_ok_and(Vec::is_empty)
+                && metadata.is_ok()
+                && typed_boxes.is_ok()
+                && super::manifest::corresponds(&manifest)
+            {
+                retirement::derive(&graph).map_err(|error| format!("{error:?}"))
+            } else {
+                Err("own-type correspondence incomplete".to_owned())
+            };
+            Inspection {
+                graph: Ok(graph),
+                witnesses,
+                metadata,
+                typed_boxes,
+                retirement,
+                manifest,
+            }
+        }
         Err(error) => Inspection {
             graph: Err(error.clone()),
             witnesses: Err(error.clone()),
             metadata: Err(error.clone()),
-            typed_boxes: Err(error),
+            typed_boxes: Err(error.clone()),
+            retirement: Err(error),
             manifest,
         },
     }
@@ -277,5 +292,51 @@ pub(in crate::schema_validation) fn assert_current(inspected: &Inspection) {
         (Ok(expected), &Ok(Vec::new()), &Ok(()), true),
         "actual own graph, compiler witnesses, compiled metadata and manifest must all correspond: {:?}",
         inspected.manifest
+    );
+    assert_current_retirement(inspected);
+}
+
+fn assert_current_retirement(inspected: &Inspection) {
+    assert_eq!(
+        inspected.graph.as_ref().map(|graph| graph
+            .roots
+            .iter()
+            .map(|id| (
+                id.module.as_str(),
+                id.name.as_str(),
+                id.arguments.is_empty()
+            ))
+            .collect::<Vec<_>>()),
+        Ok(vec![
+            ("auctioneer_openrtb::types::bid_request", "Imp", true),
+            ("auctioneer_openrtb::types::bid_request", "BidRequest", true),
+            ("auctioneer_exchange::response", "ErrorEntry", true),
+            (
+                "auctioneer_openrtb::normalized",
+                "NormalizedBidRequest",
+                true
+            ),
+            ("auctioneer_exchange::split", "PerBidderRequest", true),
+        ]),
+        "the independent five-root retirement roster must remain exact"
+    );
+    assert_eq!(
+        inspected
+            .retirement
+            .as_ref()
+            .map(retirement::Closure::roots),
+        inspected.graph.as_ref().map(|graph| graph.roots.as_slice()),
+        "symbolic retirement must retain every root in source order"
+    );
+    assert_eq!(
+        inspected
+            .retirement
+            .as_ref()
+            .map(|closure| closure.nodes().keys().collect::<Vec<_>>()),
+        inspected
+            .graph
+            .as_ref()
+            .map(|graph| graph.nodes.keys().collect::<Vec<_>>()),
+        "symbolic retirement must retain every reachable own instantiation"
     );
 }

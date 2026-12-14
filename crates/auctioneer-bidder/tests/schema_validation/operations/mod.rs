@@ -171,6 +171,36 @@ impl WorkLedger {
         self.cleanup_visits = Some(self.cleanup_visits?.checked_add(cleaned)?);
         Some(self)
     }
+
+    // Source syntax and opaque helper bodies are disjoint event owners.
+    pub(in crate::schema_validation) fn with_validation_own_source_work(
+        mut self,
+        own: &Self,
+    ) -> Option<Self> {
+        let [
+            Some(source),
+            Some(control),
+            None,
+            None,
+            None,
+            Some(scalar),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ] = own.components()
+        else {
+            return None;
+        };
+        self.source_visits = Some(self.source_visits?.checked_add(source)?);
+        self.control_visits = Some(self.control_visits?.checked_add(control)?);
+        self.scalar_comparisons = Some(self.scalar_comparisons?.checked_add(scalar)?);
+        Some(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -845,6 +875,75 @@ mod tests {
             let mut overflowing = numeric();
             *select(&mut overflowing) = Some(u64::MAX);
             assert!(baseline().with_disjoint_helper_work(&overflowing).is_none());
+        }
+    }
+
+    #[test]
+    fn validation_own_events_preserve_other_units_and_refuse_incomplete_or_overflowing_inputs() {
+        type UnitSlot = fn(&mut WorkLedger) -> &mut Option<u64>;
+        let baseline = || WorkLedger {
+            source_visits: Some(7),
+            control_visits: Some(11),
+            scalar_comparisons: Some(13),
+            iterator_visits: Some(17),
+            map_visits: Some(19),
+            ..WorkLedger::default()
+        };
+        let own = || WorkLedger::validation_own_source(2, 3, 5);
+        assert_eq!(
+            baseline()
+                .with_validation_own_source_work(&own())
+                .unwrap()
+                .components(),
+            [
+                Some(9),
+                Some(14),
+                Some(17),
+                Some(19),
+                None,
+                Some(18),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
+        );
+        assert!(
+            WorkLedger::default()
+                .with_validation_own_source_work(&own())
+                .is_none()
+        );
+        let mut foreign = own();
+        foreign.copied_bytes = Some(0);
+        assert!(
+            baseline()
+                .with_validation_own_source_work(&foreign)
+                .is_none()
+        );
+        let slots: [UnitSlot; 3] = [
+            |row| &mut row.source_visits,
+            |row| &mut row.control_visits,
+            |row| &mut row.scalar_comparisons,
+        ];
+        for select in slots {
+            let mut missing = own();
+            *select(&mut missing) = None;
+            assert!(
+                baseline()
+                    .with_validation_own_source_work(&missing)
+                    .is_none()
+            );
+            let mut overflowing = own();
+            *select(&mut overflowing) = Some(u64::MAX);
+            assert!(
+                baseline()
+                    .with_validation_own_source_work(&overflowing)
+                    .is_none()
+            );
         }
     }
 

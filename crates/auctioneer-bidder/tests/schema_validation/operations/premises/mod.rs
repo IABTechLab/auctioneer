@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::slice;
 
 mod effects;
+mod helpers;
 pub(in crate::schema_validation) mod programs;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -390,6 +391,24 @@ pub(in crate::schema_validation) struct PremiseData<'a> {
     scalar_sites: Vec<ScalarSourceDisposition>,
 }
 
+// Conditional layout-profile DATA from the same certificate/source owner.
+// Heap bytes remain distinct from complete heap-plus-inline F_p/L_p envelopes.
+// The inline operand belongs to the existing report component owner.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct ProgramEngineWork {
+    pub eager_bytes: usize,
+    pub heap_peak_bytes: usize,
+    pub cache_inline_bytes: usize,
+    pub fresh_bytes: u64,
+    pub peak_bytes: u64,
+    pub map_buckets: usize,
+    pub search_calls: u64,
+    pub searched_bytes: u64,
+    pub cache_histories: u64,
+    pub seed_entries: u64,
+    pub ledger: WorkLedger,
+}
+
 // Owned correspondence DATA, not cost, layout or qualification authority.
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CurrentPremiseObservation {
@@ -433,6 +452,21 @@ impl CurrentPremiseObservation {
         &self,
     ) -> &BTreeMap<String, u64> {
         &self.program_search_transition_upper
+    }
+
+    /// Conditional whole-engine DATA, weighted by original source populations.
+    /// The optional per-Cache inline operand comes only from the existing report
+    /// component owner; None refuses, never substitutes zero or heap-only bytes.
+    /// Complete `F_p=L_p` is checked certificate heap peak plus that inline operand.
+    /// P1 is included once; do not add `program_search_transition_upper` again.
+    /// Refuses until the tests-first engine-owner join is implemented.
+    pub(in crate::schema_validation) fn program_engine_work(
+        &self,
+        cache_inline_bytes: Option<usize>,
+    ) -> Result<BTreeMap<String, ProgramEngineWork>, Refusal> {
+        check_constants(&self.constants)?;
+        cache_inline_bytes.ok_or(Refusal::ProgramWork)?;
+        Err(Refusal::ProgramWork)
     }
 
     pub(in crate::schema_validation) fn i1_source_effects(
@@ -1166,7 +1200,7 @@ pub(in crate::schema_validation) mod tests {
         Binding, Caps, CurrentPremiseObservation, CurrentScalarProfile, Dependencies, Dependency,
         FixtureBinding, FixturePremiseData, HelperConstants, MatchKind, Premise, PremiseData,
         Qualification, Refusal, RequiredConstants, SearchApi, SearchProfile, TargetFact,
-        TargetRequirement, validate, validate_fixture,
+        TargetRequirement, WorkLedger, validate, validate_fixture,
     };
     use crate::schema_build::{RegistryPackage, RegistryProjection, schema_regex_vendor};
     use crate::schema_cache_bounds::NfaDimensions;
@@ -1176,9 +1210,11 @@ pub(in crate::schema_validation) mod tests {
     use crate::schema_validation::work::ScalarSourceDisposition::{
         NullBoolNumber, PrecheckedStringOrKey,
     };
-    use crate::schema_validation::work::{ScalarContract, SourceHistories};
+    use crate::schema_validation::work::{
+        DeclarationHistory, ScalarContract, SearchHistory, SourceHistories,
+    };
     use crate::schema_validation::work::{ScalarSourceDisposition, scalar_source_dispositions};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::PathBuf;
 
     // Owned outcomes cross the outer closing checks before the report asserts.
@@ -1664,6 +1700,538 @@ pub(in crate::schema_validation) mod tests {
         collect_current_program_controls(context, &mut controls);
         collect_current_scalar_controls(context, &mut controls);
         controls
+    }
+
+    fn expected_current_engine_populations(
+        context: Binding<'_, '_>,
+    ) -> Result<BTreeMap<String, u64>, Refusal> {
+        let mut populations = BTreeMap::new();
+        let mut owners = BTreeSet::new();
+        let mut callbacks = 0_u64;
+        for declaration in &context.programs.histories.declarations {
+            if !owners.insert((&declaration.owner, &declaration.marker)) {
+                return Err(Refusal::ProgramProfile);
+            }
+            callbacks = callbacks
+                .checked_add(declaration.hostname_callbacks_upper)
+                .ok_or(Refusal::ProgramWork)?;
+            for program in &declaration.programs {
+                // Work declarations, searches and certs already share this exact
+                // descriptor-qualified ID; storage-local symbols are not inputs.
+                if populations
+                    .insert(
+                        program.history.identity.clone(),
+                        program.cache_constructions_upper,
+                    )
+                    .is_some()
+                {
+                    return Err(Refusal::ProgramProfile);
+                }
+            }
+        }
+        let (hostname, _) = context.view.runtime_hostname();
+        if populations.insert(hostname.to_owned(), callbacks).is_some() {
+            return Err(Refusal::ProgramProfile);
+        }
+        let expected = context
+            .view
+            .programs()
+            .map(|(identity, _, _)| identity)
+            .collect::<BTreeSet<_>>();
+        if populations
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+            != expected
+        {
+            return Err(Refusal::ProgramProfile);
+        }
+        Ok(populations)
+    }
+
+    type EnginePopulationEdit =
+        fn(&mut Vec<SearchHistory>, &mut Vec<DeclarationHistory>) -> Result<(), Refusal>;
+    type EnginePopulationCase = (&'static str, EnginePopulationEdit);
+
+    // Called by the existing report case once its component owner supplies the
+    // per-Cache inline operand. Missing layout never becomes a zero-sized Cache.
+    pub(in crate::schema_validation) fn check_current_engine_retention(
+        context: Binding<'_, '_>,
+        observation: &CurrentPremiseObservation,
+        cache_inline_bytes: Option<usize>,
+    ) -> Result<(), Refusal> {
+        let inline = cache_inline_bytes.ok_or(Refusal::ProgramWork)?;
+        let populations = expected_current_engine_populations(context)?;
+        let actual = observation.program_engine_work(Some(inline))?;
+        if actual.len() != context.programs.certificates.len()
+            || actual.keys().ne(populations.keys())
+        {
+            return Err(Refusal::ProgramProfile);
+        }
+        let (hostname, _) = context.view.runtime_hostname();
+        for original in &context.programs.certificates {
+            let histories = *populations
+                .get(original.identity)
+                .ok_or(Refusal::ProgramProfile)?;
+            let multiplier = if original.identity == hostname {
+                histories
+            } else {
+                1
+            };
+            let expected =
+                expected_current_engine_row(&original.certificate, inline, histories, multiplier)?;
+            let retained = actual
+                .get(original.identity)
+                .ok_or(Refusal::ProgramProfile)?;
+            if retained != &expected
+                || observation
+                    .program_search_transition_upper()
+                    .get(original.identity)
+                    .and_then(|upper| upper.checked_mul(multiplier))
+                    != retained.ledger.search_transitions
+            {
+                return Err(Refusal::ProgramWork);
+            }
+        }
+        Ok(())
+    }
+
+    fn expected_current_engine_row(
+        certificate: &super::HalfSearchCertificate,
+        cache_inline_bytes: usize,
+        histories: u64,
+        multiplier: u64,
+    ) -> Result<super::ProgramEngineWork, Refusal> {
+        let raw_calls =
+            u64::try_from(certificate.counters.calls).map_err(|_error| Refusal::ProgramWork)?;
+        let raw_bytes = u64::try_from(certificate.counters.searched_bytes)
+            .map_err(|_error| Refusal::ProgramWork)?;
+        let buckets = u64::try_from(certificate.work_dimensions.map_buckets)
+            .map_err(|_error| Refusal::ProgramWork)?;
+        let calls = raw_calls
+            .checked_mul(multiplier)
+            .ok_or(Refusal::ProgramWork)?;
+        let bytes = raw_bytes
+            .checked_mul(multiplier)
+            .ok_or(Refusal::ProgramWork)?;
+        // Independent of the envelope helper: the certificate supplies HEAP
+        // only; this operand comes from the existing component layout owner.
+        let complete = certificate
+            .peak
+            .checked_add(cache_inline_bytes)
+            .and_then(|total| u64::try_from(total).ok())
+            .ok_or(Refusal::ProgramWork)?;
+        let ledger = literal_current_engine_ledger(
+            calls,
+            bytes,
+            certificate.work_dimensions.nfa,
+            complete,
+            buckets,
+            histories,
+        )
+        .ok_or(Refusal::ProgramWork)?;
+        Ok(super::ProgramEngineWork {
+            eager_bytes: certificate.eager_bytes,
+            heap_peak_bytes: certificate.peak,
+            cache_inline_bytes,
+            fresh_bytes: complete,
+            peak_bytes: complete,
+            map_buckets: certificate.work_dimensions.map_buckets,
+            search_calls: calls,
+            searched_bytes: bytes,
+            cache_histories: histories,
+            seed_entries: 2_u64.checked_mul(histories).ok_or(Refusal::ProgramWork)?,
+            ledger,
+        })
+    }
+
+    fn literal_current_engine_ledger(
+        calls: u64,
+        bytes: u64,
+        nfa: NfaDimensions,
+        complete: u64,
+        buckets: u64,
+        histories: u64,
+    ) -> Option<WorkLedger> {
+        let states = u64::try_from(nfa.states).ok()?;
+        let branches = u64::try_from(nfa.branch_frames).ok()?;
+        let steps = bytes.checked_add(2_u64.checked_mul(calls)?)?;
+        let per_step = 1_u64
+            .checked_add(258_u64.checked_mul(states)?)?
+            .checked_add(branches)?;
+        let probes = 2_u64.checked_mul(steps)?.checked_mul(buckets)?;
+        let rehash = complete.checked_mul(buckets.checked_mul(buckets)?)?;
+        let key_scans = 2_u64
+            .checked_mul(steps)?
+            .checked_add(2_u64.checked_mul(steps)?.checked_mul(buckets)?)?
+            .checked_mul(0x0001_0000)?;
+        let resize_scans =
+            complete.checked_mul(0x0001_0000_u64.checked_add(8_u64.checked_mul(buckets)?)?)?;
+        // F_p=L_p is the complete heap-plus-inline envelope, not heap alone.
+        let constructed = 2_u64.checked_mul(complete)?.checked_add(complete)?;
+        let cleanup = 2_u64.checked_mul(complete)?.checked_add(complete)?;
+        let relocated = complete.checked_mul(complete)?;
+        Some(WorkLedger {
+            map_visits: Some(probes.checked_add(rehash.checked_mul(histories)?)?),
+            scanned_bytes: Some(key_scans.checked_add(resize_scans.checked_mul(histories)?)?),
+            construction_visits: Some(constructed.checked_mul(histories)?),
+            relocated_bytes: Some(relocated.checked_mul(histories)?),
+            cleanup_visits: Some(cleanup.checked_mul(histories)?),
+            search_transitions: Some(steps.checked_mul(per_step)?),
+            ..WorkLedger::default()
+        })
+    }
+
+    // Return every expected/actual pair through the existing capture. The report
+    // owner checks the exact 29-outcome roster after Storage/Stack assertions.
+    pub(in crate::schema_validation) fn collect_current_engine_controls(
+        context: Binding<'_, '_>,
+    ) -> Vec<CurrentPremiseControl> {
+        let mut controls = current_engine_population_controls(context);
+        collect_engine_population_edits(context, &mut controls);
+        controls
+    }
+
+    fn current_engine_population_controls(context: Binding<'_, '_>) -> Vec<CurrentPremiseControl> {
+        let histories = &context.programs.histories;
+        let missing_profiles = SourceHistories {
+            input_limits: histories.input_limits,
+            searches: histories.searches.clone(),
+            declarations: histories.declarations.clone(),
+            profiles: Vec::new(),
+        };
+        vec![
+            CurrentPremiseControl {
+                name: "actual engine exact source constructor population".into(),
+                actual: super::programs::cache_populations(
+                    context.view,
+                    &histories.searches,
+                    &histories.declarations,
+                    histories,
+                )
+                .and_then(|actual| {
+                    (actual == expected_current_engine_populations(context)?)
+                        .then_some(())
+                        .ok_or(Refusal::ProgramProfile)
+                }),
+                expected: Ok(()),
+            },
+            CurrentPremiseControl {
+                name: "actual engine refuses absent component inline ownership".into(),
+                actual: PremiseData::from_current(context)
+                    .and_then(|observation| observation.program_engine_work(None).map(|_| ())),
+                expected: Err(Refusal::ProgramWork),
+            },
+            CurrentPremiseControl {
+                name: "actual engine oracle refuses absent inline ownership".into(),
+                actual: PremiseData::from_current(context).and_then(|observation| {
+                    check_current_engine_retention(context, &observation, None)
+                }),
+                expected: Err(Refusal::ProgramWork),
+            },
+            CurrentPremiseControl {
+                name: "actual hostname invocation ceiling differs from site count".into(),
+                actual: histories
+                    .declarations
+                    .iter()
+                    .any(|row| {
+                        u64::try_from(row.hostname_validation_callback_sites.len())
+                            .is_ok_and(|sites| row.hostname_callbacks_upper > sites)
+                    })
+                    .then_some(())
+                    .ok_or(Refusal::CurrentContext),
+                expected: Ok(()),
+            },
+            CurrentPremiseControl {
+                name: "actual engine refuses missing original source profiles".into(),
+                actual: super::programs::cache_populations(
+                    context.view,
+                    &histories.searches,
+                    &histories.declarations,
+                    &missing_profiles,
+                )
+                .map(|_| ()),
+                expected: Err(Refusal::ProgramProfile),
+            },
+        ]
+    }
+
+    fn collect_engine_population_edits(
+        context: Binding<'_, '_>,
+        controls: &mut Vec<CurrentPremiseControl>,
+    ) {
+        let histories = &context.programs.histories;
+        for (name, edit) in engine_declaration_edits()
+            .into_iter()
+            .chain(engine_program_membership_edits())
+            .chain(engine_program_axis_edits())
+            .chain(engine_search_membership_edits())
+            .chain(engine_search_field_edits())
+            .chain(engine_callback_edits())
+            .chain(engine_zero_population_edits())
+        {
+            // Clone conditional DATA only, never certificates, bounds or
+            // descriptor/premise authority.
+            let mut searches = histories.searches.clone();
+            let mut declarations = histories.declarations.clone();
+            let actual = edit(&mut searches, &mut declarations).and_then(|()| {
+                if searches == histories.searches && declarations == histories.declarations {
+                    return Err(Refusal::CurrentContext);
+                }
+                super::programs::cache_populations(
+                    context.view,
+                    &searches,
+                    &declarations,
+                    histories,
+                )
+                .map(|_| ())
+            });
+            controls.push(CurrentPremiseControl {
+                name: format!("actual engine {name}"),
+                actual,
+                expected: Err(Refusal::ProgramProfile),
+            });
+        }
+    }
+
+    fn engine_declaration_edits() -> [EnginePopulationCase; 5] {
+        [
+            ("missing declaration", |_, rows| {
+                rows.pop().ok_or(Refusal::CurrentContext)?;
+                Ok(())
+            }),
+            ("duplicate declaration", |_, rows| {
+                rows.push(rows.first().ok_or(Refusal::CurrentContext)?.clone());
+                Ok(())
+            }),
+            ("extra declaration", |_, rows| {
+                let mut extra = rows.first().ok_or(Refusal::CurrentContext)?.clone();
+                extra.owner.push_str("::engine_extra");
+                extra.marker.push_str("_engine_extra");
+                rows.push(extra);
+                Ok(())
+            }),
+            ("source owner", |_, rows| {
+                rows.first_mut()
+                    .ok_or(Refusal::CurrentContext)?
+                    .owner
+                    .push_str("::engine_drift");
+                Ok(())
+            }),
+            ("source marker", |_, rows| {
+                rows.first_mut()
+                    .ok_or(Refusal::CurrentContext)?
+                    .marker
+                    .push_str("_engine_drift");
+                Ok(())
+            }),
+        ]
+    }
+
+    fn engine_program_membership_edits() -> [EnginePopulationCase; 3] {
+        [
+            ("missing generated program", |_, rows| {
+                rows.iter_mut()
+                    .find(|row| !row.programs.is_empty())
+                    .ok_or(Refusal::CurrentContext)?
+                    .programs
+                    .pop()
+                    .ok_or(Refusal::CurrentContext)?;
+                Ok(())
+            }),
+            ("duplicate generated program", |_, rows| {
+                let programs = &mut rows
+                    .iter_mut()
+                    .find(|row| !row.programs.is_empty())
+                    .ok_or(Refusal::CurrentContext)?
+                    .programs;
+                programs.push(programs[0].clone());
+                Ok(())
+            }),
+            ("extra qualified generated identity", |_, rows| {
+                let programs = &mut rows
+                    .iter_mut()
+                    .find(|row| !row.programs.is_empty())
+                    .ok_or(Refusal::CurrentContext)?
+                    .programs;
+                let mut extra = programs[0].clone();
+                extra.history.identity.push_str("::ENGINE_EXTRA");
+                programs.push(extra);
+                Ok(())
+            }),
+        ]
+    }
+
+    fn engine_program_axis_edits() -> [EnginePopulationCase; 4] {
+        [
+            ("independent F drift", |_, rows| {
+                let program = rows
+                    .iter_mut()
+                    .flat_map(|row| &mut row.programs)
+                    .next()
+                    .ok_or(Refusal::CurrentContext)?;
+                program.cache_constructions_upper = program
+                    .cache_constructions_upper
+                    .checked_add(1)
+                    .ok_or(Refusal::CurrentContext)?;
+                Ok(())
+            }),
+            (
+                "independent V drift even with matching flattened history",
+                |searches, rows| {
+                    let program = rows
+                        .iter_mut()
+                        .flat_map(|row| &mut row.programs)
+                        .next()
+                        .ok_or(Refusal::CurrentContext)?;
+                    program.history.calls = program
+                        .history
+                        .calls
+                        .checked_add(1)
+                        .ok_or(Refusal::CurrentContext)?;
+                    searches
+                        .iter_mut()
+                        .find(|row| row.identity == program.history.identity)
+                        .ok_or(Refusal::CurrentContext)?
+                        .calls = program.history.calls;
+                    Ok(())
+                },
+            ),
+            ("source pattern", |_, rows| {
+                rows.iter_mut()
+                    .flat_map(|row| &mut row.programs)
+                    .next()
+                    .ok_or(Refusal::CurrentContext)?
+                    .history
+                    .pattern
+                    .push('x');
+                Ok(())
+            }),
+            ("source input bytes", |_, rows| {
+                rows.iter_mut()
+                    .flat_map(|row| &mut row.programs)
+                    .next()
+                    .ok_or(Refusal::CurrentContext)?
+                    .history
+                    .input_bytes ^= 1;
+                Ok(())
+            }),
+        ]
+    }
+
+    fn engine_search_membership_edits() -> [EnginePopulationCase; 4] {
+        [
+            ("missing search history", |searches, _| {
+                searches.pop().ok_or(Refusal::CurrentContext)?;
+                Ok(())
+            }),
+            ("duplicate search history", |searches, _| {
+                searches.push(searches.first().ok_or(Refusal::CurrentContext)?.clone());
+                Ok(())
+            }),
+            ("equal-count duplicate search history", |searches, _| {
+                if searches.len() < 2 {
+                    return Err(Refusal::CurrentContext);
+                }
+                searches[1] = searches[0].clone();
+                Ok(())
+            }),
+            ("extra search history", |searches, _| {
+                let mut extra = searches.first().ok_or(Refusal::CurrentContext)?.clone();
+                extra.identity.push_str("::ENGINE_EXTRA");
+                searches.push(extra);
+                Ok(())
+            }),
+        ]
+    }
+
+    fn engine_search_field_edits() -> [EnginePopulationCase; 3] {
+        [
+            ("flattened pattern", |searches, _| {
+                searches
+                    .first_mut()
+                    .ok_or(Refusal::CurrentContext)?
+                    .pattern
+                    .push('x');
+                Ok(())
+            }),
+            ("flattened calls", |searches, _| {
+                searches.first_mut().ok_or(Refusal::CurrentContext)?.calls ^= 1;
+                Ok(())
+            }),
+            ("flattened input bytes", |searches, _| {
+                searches
+                    .first_mut()
+                    .ok_or(Refusal::CurrentContext)?
+                    .input_bytes ^= 1;
+                Ok(())
+            }),
+        ]
+    }
+
+    fn engine_callback_edits() -> [EnginePopulationCase; 3] {
+        [
+            ("hostname invocation population", |_, rows| {
+                let callback = rows
+                    .iter_mut()
+                    .find(|row| row.hostname_callbacks_upper > 0)
+                    .ok_or(Refusal::CurrentContext)?;
+                callback.hostname_callbacks_upper = callback
+                    .hostname_callbacks_upper
+                    .checked_add(1)
+                    .ok_or(Refusal::CurrentContext)?;
+                Ok(())
+            }),
+            ("hostname callback identity", |_, rows| {
+                rows.iter_mut()
+                    .find(|row| !row.hostname_validation_callback_sites.is_empty())
+                    .ok_or(Refusal::CurrentContext)?
+                    .hostname_validation_callback_sites
+                    .pop()
+                    .ok_or(Refusal::CurrentContext)?;
+                Ok(())
+            }),
+            ("duplicate hostname callback identity", |_, rows| {
+                let sites = &mut rows
+                    .iter_mut()
+                    .find(|row| !row.hostname_validation_callback_sites.is_empty())
+                    .ok_or(Refusal::CurrentContext)?
+                    .hostname_validation_callback_sites;
+                sites.push(sites[0].clone());
+                Ok(())
+            }),
+        ]
+    }
+
+    fn engine_zero_population_edits() -> [EnginePopulationCase; 2] {
+        [
+            ("zero F cannot hide duplicate history", |searches, rows| {
+                for program in rows.iter_mut().flat_map(|row| &mut row.programs) {
+                    program.cache_constructions_upper = 0;
+                }
+                searches.push(searches.first().ok_or(Refusal::CurrentContext)?.clone());
+                Ok(())
+            }),
+            (
+                "zero V cannot hide changed source identity",
+                |searches, rows| {
+                    for search in searches {
+                        search.calls = 0;
+                    }
+                    for row in rows.iter_mut() {
+                        row.hostname_callbacks_upper = 0;
+                        for program in &mut row.programs {
+                            program.history.calls = 0;
+                        }
+                    }
+                    rows.first_mut()
+                        .ok_or(Refusal::CurrentContext)?
+                        .owner
+                        .push_str("::engine_drift");
+                    Ok(())
+                },
+            ),
+        ]
     }
 
     fn collect_current_constant_controls(

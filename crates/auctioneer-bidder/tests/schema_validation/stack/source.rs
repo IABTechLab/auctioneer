@@ -1580,6 +1580,26 @@ pub(in crate::schema_validation) struct InputSymbolicFormula {
 }
 
 #[cfg(test)]
+impl InputSymbolicFormula {
+    pub(in crate::schema_validation) fn root_function(&self) -> Option<&'static str> {
+        let first = self.paths.first()?.terms.first()?;
+        let InputStackSymbol::OwnFunction(root) = &first.symbol else {
+            return None;
+        };
+        (first.coefficient
+            == InputDepthCoefficient {
+                constant: 1,
+                containers: 0,
+            }
+            && self
+                .paths
+                .iter()
+                .all(|path| path.terms.first() == Some(first)))
+        .then_some(*root)
+    }
+}
+
+#[cfg(test)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct InputSymbolicPath {
     terms: Vec<InputSymbolicTerm>,
@@ -1672,6 +1692,8 @@ pub(in crate::schema_validation) struct CoordinatorStackData {
     pub active_paths: Vec<CoordinatorActivePath>,
     pub returned_before_enter: Vec<(&'static str, &'static str)>,
     pub early_returns: Vec<CoordinatorEarlyReturn>,
+    #[cfg(test)]
+    pub callback_stack: CoordinatorCallbackStackData,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1692,15 +1714,37 @@ pub(in crate::schema_validation) enum CoordinatorStackRefusal {
     SourceProfile,
 }
 
+#[cfg(test)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorCallbackStackData {
+    result: Result<native_budget::CallbackStackContract, native_budget::CallbackStackRefusal>,
+}
+
+#[cfg(test)]
+impl CoordinatorStackData {
+    pub(in crate::schema_validation) fn callback_stack_data(
+        &self,
+    ) -> &CoordinatorCallbackStackData {
+        &self.callback_stack
+    }
+}
+
 impl InputStackData {
     #[cfg(test)]
     pub(in crate::schema_validation) fn symbolic_formula(
         &self,
     ) -> Result<InputSymbolicFormula, InputSymbolicRefusal> {
-        match self.result.as_ref() {
-            Err(_) => Err(InputSymbolicRefusal::SourceContract),
-            Ok(_contract) => Err(InputSymbolicRefusal::NotDerived),
+        let contract = self
+            .result
+            .as_ref()
+            .map_err(|_error| InputSymbolicRefusal::SourceContract)?;
+        if self.target_frames_unavailable() != Some(true) {
+            return Err(InputSymbolicRefusal::NotDerived);
         }
+        let slots = self
+            .source_dependency_stack_slots()
+            .ok_or(InputSymbolicRefusal::NotDerived)?;
+        input_symbolic::derive(contract, &slots)
     }
 
     pub(in crate::schema_validation) fn own_frame_count(&self) -> Option<usize> {
@@ -1870,6 +1914,429 @@ pub(in crate::schema_validation) fn coordinator_stack_data(
 
 #[cfg(test)]
 use input_derivation::derive_input_stack;
+
+#[cfg(test)]
+mod input_symbolic {
+    use super::{
+        InputDependencyStackSlot, InputDepthCoefficient, InputFrame, InputFunction, InputSite,
+        InputStackContract, InputStackSymbol, InputSymbolicFormula, InputSymbolicPath,
+        InputSymbolicRefusal as Refusal, InputSymbolicTerm, InputTargetValue, InputVisitBound,
+        input_derivation,
+    };
+
+    struct Projection<'a> {
+        contract: &'a InputStackContract,
+        slots: &'a [InputDependencyStackSlot],
+        visit: InputFunction,
+    }
+
+    pub(super) fn derive(
+        contract: &InputStackContract,
+        slots: &[InputDependencyStackSlot],
+    ) -> Result<InputSymbolicFormula, Refusal> {
+        let mut entries = contract
+            .calls
+            .iter()
+            .filter(|call| call.site == contract.recurrence.entry);
+        let entry = entries.next().ok_or(Refusal::NotDerived)?;
+        if entries.next().is_some() || entry.site.function != contract.root {
+            return Err(Refusal::NotDerived);
+        }
+        let projection = Projection {
+            contract,
+            slots,
+            visit: entry.target,
+        };
+        let paths = projection.function_paths()?;
+        projection.check_recurrence(&paths)?;
+        projection.check_serialization(&paths)?;
+        let mut formula = InputSymbolicFormula { paths: Vec::new() };
+        for path in &paths {
+            projection.observe(&mut formula, path)?;
+            projection.function_requirements(&mut formula, path)?;
+        }
+        projection.callbacks(&mut formula, &paths)?;
+        projection.cleanup(&mut formula, &paths)?;
+        if slots.iter().any(|slot| {
+            !formula.paths.iter().any(|path| {
+                path.terms.iter().any(|term| {
+                    matches!(&term.symbol,
+                InputStackSymbol::WholeOperation { slot: used, .. } if used == slot)
+                })
+            })
+        }) {
+            return Err(Refusal::NotDerived);
+        }
+        Ok(formula)
+    }
+
+    impl Projection<'_> {
+        fn function_paths(&self) -> Result<Vec<Vec<InputFrame>>, Refusal> {
+            let mut pending = vec![vec![InputFrame::Own(self.contract.root)]];
+            let mut paths = Vec::new();
+            while let Some(path) = pending.pop() {
+                if paths.contains(&path) {
+                    continue;
+                }
+                let Some(InputFrame::Own(owner)) = path.last() else {
+                    return Err(Refusal::NotDerived);
+                };
+                paths.push(path.clone());
+                for call in self
+                    .contract
+                    .calls
+                    .iter()
+                    .filter(|call| call.site.function == *owner)
+                {
+                    if path.contains(&InputFrame::Own(call.target)) {
+                        if call.target != self.visit
+                            || *owner != self.visit
+                            || !self
+                                .contract
+                                .recurrence
+                                .descents
+                                .iter()
+                                .any(|descent| descent.call == call.site)
+                        {
+                            return Err(Refusal::NotDerived);
+                        }
+                        continue;
+                    }
+                    let mut callee = path.clone();
+                    callee.push(InputFrame::Own(call.target));
+                    pending.push(callee);
+                }
+                if *owner == self.contract.serialization.slot.site.function {
+                    // Flush remains a protocol alternative, not a claimed to_writer call.
+                    for (_, suffix) in &self.contract.serialization.callbacks {
+                        if suffix.is_empty()
+                            || suffix.iter().any(|frame| {
+                                matches!(frame, InputFrame::Own(_)) && path.contains(frame)
+                            })
+                        {
+                            return Err(Refusal::NotDerived);
+                        }
+                        let mut callback = path.clone();
+                        callback.extend(suffix.iter().cloned());
+                        pending.push(callback);
+                    }
+                }
+            }
+            Ok(paths)
+        }
+
+        fn check_recurrence(&self, paths: &[Vec<InputFrame>]) -> Result<(), Refusal> {
+            let recurrence = &self.contract.recurrence;
+            match recurrence.bound {
+                InputVisitBound::ContainerLimitPlusRoot => {}
+            }
+            if recurrence.descents.is_empty() {
+                return Err(Refusal::NotDerived);
+            }
+            for descent in &recurrence.descents {
+                let recursive = self.contract.calls.iter().any(|call| {
+                    call.site == descent.call
+                        && call.site.function == self.visit
+                        && call.target == self.visit
+                });
+                let container = self
+                    .contract
+                    .calls
+                    .iter()
+                    .find(|call| {
+                        call.site == descent.container_entry && call.site.function == self.visit
+                    })
+                    .ok_or(Refusal::NotDerived)?;
+                if !recursive
+                    || recurrence.increment.function != container.target
+                    || recurrence.rejection.function != container.target
+                    || recurrence.returned_depth.function != container.target
+                {
+                    return Err(Refusal::NotDerived);
+                }
+            }
+            for source_path in [
+                &recurrence.depth_zero_scalar,
+                &recurrence.depth_zero_rejected_container,
+            ] {
+                let frames = source_path
+                    .iter()
+                    .copied()
+                    .map(InputFrame::Own)
+                    .collect::<Vec<_>>();
+                if !paths.contains(&frames)
+                    || source_path
+                        .iter()
+                        .filter(|function| **function == self.visit)
+                        .count()
+                        != 1
+                {
+                    return Err(Refusal::NotDerived);
+                }
+            }
+            Ok(())
+        }
+
+        fn check_serialization(&self, paths: &[Vec<InputFrame>]) -> Result<(), Refusal> {
+            let serialization = &self.contract.serialization;
+            let callers = serialization
+                .callers
+                .iter()
+                .map(|caller| {
+                    caller
+                        .iter()
+                        .copied()
+                        .map(InputFrame::Own)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            let owner = InputFrame::Own(serialization.slot.site.function);
+            if callers.is_empty()
+                || callers.iter().any(|caller| !paths.contains(caller))
+                || paths
+                    .iter()
+                    .filter(|path| path.last() == Some(&owner))
+                    .any(|path| !callers.contains(path))
+            {
+                return Err(Refusal::NotDerived);
+            }
+            for (_, suffix) in &serialization.callbacks {
+                if suffix.first()
+                    != Some(&InputFrame::WholeOperation(serialization.slot.site.clone()))
+                    || !matches!(suffix.last(), Some(InputFrame::Own(_)))
+                {
+                    return Err(Refusal::NotDerived);
+                }
+            }
+            Ok(())
+        }
+
+        fn required_term(
+            &self,
+            site: &InputSite,
+            phase: &str,
+        ) -> Result<InputSymbolicTerm, Refusal> {
+            let mut matching = self.slots.iter().filter(|slot| {
+                slot.function == input_derivation::function_name(site.function)
+                    && slot.expression == site.expression
+                    && slot.occurrence == site.occurrence
+                    && slot.phase == phase
+            });
+            let slot = matching.next().ok_or(Refusal::NotDerived)?;
+            if matching.next().is_some() {
+                return Err(Refusal::NotDerived);
+            }
+            Ok(InputSymbolicTerm {
+                symbol: InputStackSymbol::WholeOperation {
+                    slot: slot.clone(),
+                    target: InputTargetValue::Unknown,
+                },
+                coefficient: InputDepthCoefficient {
+                    constant: 1,
+                    containers: 0,
+                },
+            })
+        }
+
+        fn frame_term(&self, frame: &InputFrame) -> Result<InputSymbolicTerm, Refusal> {
+            let symbol = match frame {
+                InputFrame::Own(function) => {
+                    if self
+                        .contract
+                        .frames
+                        .iter()
+                        .filter(|(owner, bytes)| owner == function && bytes.is_none())
+                        .count()
+                        != 1
+                    {
+                        return Err(Refusal::NotDerived);
+                    }
+                    InputStackSymbol::OwnFunction(input_derivation::function_name(*function))
+                }
+                InputFrame::OwnCallback(site) => {
+                    if !self
+                        .contract
+                        .own_callbacks
+                        .iter()
+                        .any(|callback| callback.site == *site)
+                    {
+                        return Err(Refusal::NotDerived);
+                    }
+                    InputStackSymbol::OwnCallback {
+                        function: input_derivation::function_name(site.function),
+                        expression: site.expression.clone(),
+                        occurrence: site.occurrence,
+                    }
+                }
+                InputFrame::WholeOperation(site) => {
+                    let phase = if *site == self.contract.serialization.slot.site {
+                        "serialization"
+                    } else {
+                        "callback_adapter"
+                    };
+                    return self.required_term(site, phase);
+                }
+            };
+            Ok(InputSymbolicTerm {
+                symbol,
+                coefficient: InputDepthCoefficient {
+                    constant: 1,
+                    containers: u64::from(*frame == InputFrame::Own(self.visit)),
+                },
+            })
+        }
+
+        fn terms(&self, frames: &[InputFrame]) -> Result<Vec<InputSymbolicTerm>, Refusal> {
+            frames.iter().map(|frame| self.frame_term(frame)).collect()
+        }
+
+        fn observe(
+            &self,
+            formula: &mut InputSymbolicFormula,
+            frames: &[InputFrame],
+        ) -> Result<(), Refusal> {
+            let path = InputSymbolicPath {
+                terms: self.terms(frames)?,
+            };
+            if !formula.paths.contains(&path) {
+                formula.paths.push(path);
+            }
+            Ok(())
+        }
+
+        fn observe_requirement(
+            &self,
+            formula: &mut InputSymbolicFormula,
+            frames: &[InputFrame],
+            site: &InputSite,
+            phase: &str,
+        ) -> Result<(), Refusal> {
+            let mut terms = self.terms(frames)?;
+            terms.push(self.required_term(site, phase)?);
+            let path = InputSymbolicPath { terms };
+            if !formula.paths.contains(&path) {
+                formula.paths.push(path);
+            }
+            Ok(())
+        }
+
+        fn function_requirements(
+            &self,
+            formula: &mut InputSymbolicFormula,
+            path: &[InputFrame],
+        ) -> Result<(), Refusal> {
+            let Some(InputFrame::Own(owner)) = path.last() else {
+                return Err(Refusal::NotDerived);
+            };
+            for call in self
+                .contract
+                .calls
+                .iter()
+                .filter(|call| call.site.function == *owner)
+            {
+                // Arguments stay on the caller path, never on the callee path.
+                for argument in &call.arguments {
+                    self.observe_requirement(formula, path, &argument.site, "call_argument")?;
+                }
+            }
+            for dependency in self
+                .contract
+                .dependencies
+                .iter()
+                .filter(|dependency| dependency.site.function == *owner)
+            {
+                self.observe_requirement(formula, path, &dependency.site, "direct_dependency")?;
+            }
+            for iteration in self
+                .contract
+                .iterations
+                .iter()
+                .filter(|iteration| iteration.site.function == *owner)
+            {
+                for (phase, dependency) in [
+                    ("iterator_construction", &iteration.construction),
+                    ("iterator_next", &iteration.next),
+                    ("iterator_retirement", &iteration.retirement),
+                ] {
+                    self.observe_requirement(formula, path, &dependency.site, phase)?;
+                }
+            }
+            if self.contract.serialization.slot.site.function == *owner {
+                self.observe_requirement(
+                    formula,
+                    path,
+                    &self.contract.serialization.slot.site,
+                    "serialization",
+                )?;
+            }
+            Ok(())
+        }
+
+        fn callbacks(
+            &self,
+            formula: &mut InputSymbolicFormula,
+            paths: &[Vec<InputFrame>],
+        ) -> Result<(), Refusal> {
+            for callback in &self.contract.own_callbacks {
+                let owner = InputFrame::Own(callback.site.function);
+                if callback.active_suffix.first() != Some(&owner)
+                    || callback.active_suffix.last()
+                        != Some(&InputFrame::OwnCallback(callback.site.clone()))
+                    || callback.body.function != callback.site.function
+                {
+                    return Err(Refusal::NotDerived);
+                }
+                for caller in paths.iter().filter(|path| path.last() == Some(&owner)) {
+                    self.observe_requirement(
+                        formula,
+                        caller,
+                        &callback.adapter.site,
+                        "callback_adapter",
+                    )?;
+                    let mut active = caller.clone();
+                    active.extend(callback.active_suffix.iter().skip(1).cloned());
+                    self.observe(formula, &active)?;
+                    for nested in &callback.nested_slots {
+                        self.observe_requirement(
+                            formula,
+                            &active,
+                            &nested.site,
+                            "callback_nested",
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn cleanup(
+            &self,
+            formula: &mut InputSymbolicFormula,
+            paths: &[Vec<InputFrame>],
+        ) -> Result<(), Refusal> {
+            for cleanup in &self.contract.cleanup {
+                let Some(InputFrame::Own(owner)) = cleanup.retained.first() else {
+                    return Err(Refusal::NotDerived);
+                };
+                if cleanup.exits.is_empty() {
+                    return Err(Refusal::NotDerived);
+                }
+                for caller in paths
+                    .iter()
+                    .filter(|path| path.last() == Some(&InputFrame::Own(*owner)))
+                {
+                    let mut retained = caller.clone();
+                    retained.extend(cleanup.retained.iter().skip(1).cloned());
+                    // Each exit/drop is serial after its callee returns or unwinds.
+                    for _exit in &cleanup.exits {
+                        self.observe_requirement(formula, &retained, &cleanup.site, "cleanup")?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
 
 // This is a projection of the two existing exact profiles, not a Rust body
 // classifier. No unsupported syntax acquires a meaning or a dependency price.
@@ -2619,6 +3086,7 @@ mod native_budget {
         operations::source_syntax::{OriginalCall, original_calls, tokens},
         work,
     };
+    use syn::visit_mut::{self, VisitMut};
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Function {
@@ -2739,6 +3207,7 @@ mod native_budget {
         let contract =
             derive(definitions).map_err(|_error| super::CoordinatorStackRefusal::SourceProfile)?;
         Ok(super::CoordinatorStackData {
+            callback_stack: callback_stack_data(definitions),
             frames: contract
                 .frames
                 .iter()
@@ -3236,14 +3705,752 @@ mod native_budget {
             .collect()
     }
 
-    pub(super) fn assert_current(seed: &CapturedSeed, view: ValidationView<'_>) {
-        let (definitions, normal) = handoff::with_current_sources(seed, view, |inputs| {
-            work::matched_context_definitions(inputs, seed, view).map(|definitions| {
-                let normal = derive(&definitions);
-                (definitions, normal)
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct CallbackSite {
+        function: Function,
+        expression: String,
+        occurrence: usize,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum CallbackExit {
+        Normal,
+        ReturnedError,
+        Unwind,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct CallbackSlot {
+        site: CallbackSite,
+        phase: &'static str,
+        operation: &'static str,
+        exits: [CallbackExit; 3],
+        bytes: Option<FrameBytes>,
+        target_binding: Option<String>,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum CallbackFrame {
+        Main(Frame),
+        Own {
+            site: CallbackSite,
+            // Validation aliases the existing fourth main frame.
+            alias: Option<Frame>,
+            bytes: Option<FrameBytes>,
+        },
+        WholeOperation(CallbackSlot),
+        RequiredCallerExpiry {
+            invocation: CallbackSite,
+            body: Option<CallbackSite>,
+            bytes: Option<FrameBytes>,
+        },
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct CallbackPath {
+        site: CallbackSite,
+        active: Vec<CallbackFrame>,
+        nested: Vec<CallbackSlot>,
+        cleanup: Option<CallbackSlot>,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub(super) struct CallbackStackContract {
+        paths: Vec<CallbackPath>,
+        // Evaluations finish before the named callee/adapter is entered.
+        before: Vec<(CallbackSite, CallbackSite)>,
+        bindings: Vec<(CallbackSite, CallbackSite)>,
+        own_calls: Vec<(CallbackSite, Vec<CallbackFrame>)>,
+        failure_skips: Vec<(CallbackSite, Vec<CallbackSite>)>,
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(super) enum CallbackStackRefusal {
+        NotDerived,
+        SourceProfile,
+    }
+
+    // Tests-first projection: exact existing profiles reject drift, but do not
+    // themselves establish callback topology. Await hosted assertion RED.
+    fn derive_callback_stack(
+        definitions: &[(SourceRole, syn::Item)],
+    ) -> Result<CallbackStackContract, CallbackStackRefusal> {
+        derive(definitions).map_err(|_error| CallbackStackRefusal::SourceProfile)?;
+        Err(CallbackStackRefusal::NotDerived)
+    }
+
+    fn callback_stack_data(
+        definitions: &[(SourceRole, syn::Item)],
+    ) -> super::CoordinatorCallbackStackData {
+        super::CoordinatorCallbackStackData {
+            result: derive_callback_stack(definitions),
+        }
+    }
+
+    fn callback_site(function: Function, expression: impl quote::ToTokens) -> CallbackSite {
+        CallbackSite {
+            function,
+            expression: tokens(&expression),
+            occurrence: 0,
+        }
+    }
+
+    fn callback_slot(
+        site: CallbackSite,
+        phase: &'static str,
+        operation: &'static str,
+    ) -> CallbackSlot {
+        CallbackSlot {
+            site,
+            phase,
+            operation,
+            exits: [
+                CallbackExit::Normal,
+                CallbackExit::ReturnedError,
+                CallbackExit::Unwind,
+            ],
+            bytes: None,
+            target_binding: None,
+        }
+    }
+
+    fn expected_callback_path(
+        site: CallbackSite,
+        mut active: Vec<CallbackFrame>,
+        adapter: Option<CallbackSlot>,
+        nested: Vec<CallbackSlot>,
+        alias: Option<Frame>,
+    ) -> CallbackPath {
+        if let Some(slot) = adapter {
+            active.push(CallbackFrame::WholeOperation(slot));
+        }
+        active.push(CallbackFrame::Own {
+            site: site.clone(),
+            alias,
+            bytes: None,
+        });
+        let cleanup = Some(callback_slot(
+            site.clone(),
+            "callback_cleanup",
+            "coordinator callback local/error cleanup whole operation",
+        ));
+        CallbackPath {
+            site,
+            active,
+            nested,
+            cleanup,
+        }
+    }
+
+    fn callback_main(frames: &[Frame]) -> Vec<CallbackFrame> {
+        frames.iter().copied().map(CallbackFrame::Main).collect()
+    }
+
+    fn expected_measure_call() -> CallbackSite {
+        callback_site(
+            Function::Native,
+            quote::quote!(measure_schema_input(
+                value,
+                SchemaInputLimits {
+                    serialized_bytes: 0x0001_0000,
+                    nodes: 4_096,
+                    depth: 32,
+                },
+            )),
+        )
+    }
+
+    fn expected_budget_call() -> CallbackSite {
+        callback_site(
+            Function::Native,
+            quote::quote!(budget.evaluate(cost, &mut expired, || {
+                super::staging::validate_native(owner, value).unwrap_or_else(|| {
+                    available = false;
+                    false
+                })
+            })),
+        )
+    }
+
+    fn expected_dispatch_call() -> CallbackSite {
+        callback_site(
+            Function::Native,
+            quote::quote!(super::staging::validate_native(owner, value)),
+        )
+    }
+
+    fn native_input_error_path() -> CallbackPath {
+        let body = quote::quote!(|_error| NativeSchemaError::InvalidParameters);
+        expected_callback_path(
+            callback_site(Function::Native, &body),
+            callback_main(&[Frame::Native]),
+            Some(callback_slot(
+                callback_site(
+                    Function::Native,
+                    quote::quote!(measure_schema_input(value, SchemaInputLimits { serialized_bytes: 0x0001_0000, nodes: 4_096, depth: 32, },).map_err(#body)),
+                ),
+                "callback_adapter",
+                "Result::map_err",
+            )),
+            vec![],
+            None,
+        )
+    }
+
+    fn native_cost_bytes_path() -> CallbackPath {
+        let body = quote::quote!(|bytes| {
+            let nodes = stats.nodes.checked_mul(128)?;
+            bytes.checked_add(nodes)
+        });
+        expected_callback_path(
+            callback_site(Function::Native, &body),
+            callback_main(&[Frame::Native]),
+            Some(callback_slot(
+                callback_site(
+                    Function::Native,
+                    quote::quote!(stats.serialized_bytes.checked_mul(16).and_then(#body)),
+                ),
+                "callback_adapter",
+                "Option::and_then",
+            )),
+            vec![
+                callback_slot(
+                    callback_site(
+                        Function::Native,
+                        quote::quote!(stats.nodes.checked_mul(128)),
+                    ),
+                    "callback_nested",
+                    "u64::checked_mul",
+                ),
+                callback_slot(
+                    callback_site(Function::Native, quote::quote!(bytes.checked_add(nodes))),
+                    "callback_nested",
+                    "u64::checked_add",
+                ),
+            ],
+            None,
+        )
+    }
+
+    fn native_cost_units_path() -> CallbackPath {
+        let body = quote::quote!(|units| units.checked_add(1_024));
+        expected_callback_path(
+            callback_site(Function::Native, &body),
+            callback_main(&[Frame::Native]),
+            Some(callback_slot(
+                callback_site(
+                    Function::Native,
+                    quote::quote!(stats.serialized_bytes.checked_mul(16).and_then(|bytes| { let nodes = stats.nodes.checked_mul(128)?; bytes.checked_add(nodes) }).and_then(#body)),
+                ),
+                "callback_adapter",
+                "Option::and_then",
+            )),
+            vec![callback_slot(
+                callback_site(Function::Native, quote::quote!(units.checked_add(1_024))),
+                "callback_nested",
+                "u64::checked_add",
+            )],
+            None,
+        )
+    }
+
+    fn native_projected_cost_path() -> CallbackPath {
+        let body = quote::quote!(|work_units| SchemaEvaluationCost {
+            work_units,
+            scratch_bytes: NATIVE_SCHEMA_SCRATCH_BYTES,
+        });
+        expected_callback_path(
+            callback_site(Function::Native, &body),
+            callback_main(&[Frame::Native]),
+            Some(callback_slot(
+                callback_site(Function::Native, quote::quote!(work.map(#body))),
+                "callback_adapter",
+                "Option::map",
+            )),
+            vec![],
+            None,
+        )
+    }
+
+    fn native_validation_path() -> CallbackPath {
+        let body = quote::quote!(|| {
+            super::staging::validate_native(owner, value).unwrap_or_else(|| {
+                available = false;
+                false
             })
+        });
+        expected_callback_path(
+            callback_site(Function::Native, &body),
+            callback_main(&[Frame::Native, Frame::Budget]),
+            None,
+            vec![],
+            Some(Frame::ValidationCallback),
+        )
+    }
+
+    fn native_unavailable_path() -> CallbackPath {
+        let body = quote::quote!(|| {
+            available = false;
+            false
+        });
+        expected_callback_path(
+            callback_site(Function::Native, &body),
+            native_validation_path().active,
+            Some(callback_slot(
+                callback_site(
+                    Function::Native,
+                    quote::quote!(super::staging::validate_native(owner, value).unwrap_or_else(#body)),
+                ),
+                "callback_adapter",
+                "Option::unwrap_or_else",
+            )),
+            vec![],
+            None,
+        )
+    }
+
+    fn native_budget_error_path() -> CallbackPath {
+        let body = quote::quote!(|error| match error {
+            SchemaEvaluationError::Deadline => NativeSchemaError::Deadline,
+            SchemaEvaluationError::CostOverflow
+            | SchemaEvaluationError::ZeroWork
+            | SchemaEvaluationError::SingleWork
+            | SchemaEvaluationError::Scratch
+            | SchemaEvaluationError::AggregateWork => NativeSchemaError::Resource,
+        });
+        expected_callback_path(
+            callback_site(Function::Native, &body),
+            callback_main(&[Frame::Native]),
+            Some(callback_slot(
+                callback_site(
+                    Function::Native,
+                    quote::quote!(budget.evaluate(cost, &mut expired, || { super::staging::validate_native(owner, value).unwrap_or_else(|| { available = false; false }) }).map_err(#body)),
+                ),
+                "callback_adapter",
+                "Result::map_err",
+            )),
+            vec![],
+            None,
+        )
+    }
+
+    fn budget_cost_error_path() -> CallbackPath {
+        let body = quote::quote!(|SchemaCostError::Overflow| SchemaEvaluationError::CostOverflow);
+        expected_callback_path(
+            callback_site(Function::Budget, &body),
+            callback_main(&[Frame::Native, Frame::Budget]),
+            Some(callback_slot(
+                callback_site(
+                    Function::Budget,
+                    quote::quote!(projected_cost.map_err(#body)),
+                ),
+                "callback_adapter",
+                "Result::map_err",
+            )),
+            vec![],
+            None,
+        )
+    }
+
+    fn expected_expiry_paths() -> Vec<CallbackPath> {
+        let before = callback_site(Function::Native, quote::quote!(expired()));
+        let budget = callback_site(Function::Budget, quote::quote!(is_expired()));
+        let mut after = before.clone();
+        after.occurrence = 1;
+        [
+            (before, callback_main(&[Frame::Native])),
+            (budget, callback_main(&[Frame::Native, Frame::Budget])),
+            (after, callback_main(&[Frame::Native])),
+        ]
+        .into_iter()
+        .map(|(site, mut active)| {
+            active.push(CallbackFrame::RequiredCallerExpiry {
+                invocation: site.clone(),
+                body: None,
+                bytes: None,
+            });
+            active.push(CallbackFrame::WholeOperation(callback_slot(
+                site.clone(),
+                "expiry_clock",
+                "H_i caller-bound expiry/clock whole operation",
+            )));
+            CallbackPath {
+                site,
+                active,
+                nested: Vec::new(),
+                cleanup: None,
+            }
         })
-        .unwrap();
+        .collect()
+    }
+
+    fn expected_argument_path() -> CallbackPath {
+        let site = callback_site(
+            Function::Native,
+            quote::quote!(stats.serialized_bytes.checked_mul(16)),
+        );
+        let mut active = callback_main(&[Frame::Native]);
+        active.push(CallbackFrame::WholeOperation(callback_slot(
+            site.clone(),
+            "call_argument",
+            "u64::checked_mul",
+        )));
+        CallbackPath {
+            site,
+            active,
+            nested: Vec::new(),
+            cleanup: None,
+        }
+    }
+
+    fn callback_adapter(path: &CallbackPath) -> CallbackSite {
+        path.active
+            .iter()
+            .find_map(|frame| {
+                if let CallbackFrame::WholeOperation(slot) = frame
+                    && slot.phase == "callback_adapter"
+                {
+                    Some(slot.site.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    }
+
+    fn expected_callback_before(paths: &[CallbackPath]) -> Vec<(CallbackSite, CallbackSite)> {
+        assert_eq!(paths.len(), 12);
+        assert_eq!(paths[1].nested.len(), 2);
+        vec![
+            (expected_measure_call(), callback_adapter(&paths[0])),
+            (paths[11].site.clone(), callback_adapter(&paths[1])),
+            (callback_adapter(&paths[1]), callback_adapter(&paths[2])),
+            (callback_adapter(&paths[2]), callback_adapter(&paths[3])),
+            (callback_adapter(&paths[3]), expected_budget_call()),
+            (expected_budget_call(), callback_adapter(&paths[6])),
+            (expected_dispatch_call(), callback_adapter(&paths[5])),
+            (
+                paths[9].site.clone(),
+                callback_site(Function::Budget, quote::quote!(validate())),
+            ),
+            (paths[8].site.clone(), expected_measure_call()),
+            (expected_budget_call(), paths[10].site.clone()),
+            (
+                paths[1].nested[0].site.clone(),
+                paths[1].nested[1].site.clone(),
+            ),
+        ]
+    }
+
+    fn expected_callback_stack() -> CallbackStackContract {
+        let mut paths = vec![
+            native_input_error_path(),
+            native_cost_bytes_path(),
+            native_cost_units_path(),
+            native_projected_cost_path(),
+            native_validation_path(),
+            native_unavailable_path(),
+            native_budget_error_path(),
+            budget_cost_error_path(),
+        ];
+        paths.extend(expected_expiry_paths());
+        paths.push(expected_argument_path());
+        let before = expected_callback_before(&paths);
+        let bindings = vec![
+            (
+                paths[4].site.clone(),
+                callback_site(Function::Budget, quote::quote!(validate())),
+            ),
+            (
+                callback_site(Function::Native, quote::quote!(&mut expired)),
+                paths[9].site.clone(),
+            ),
+        ];
+        let own_calls = vec![(expected_dispatch_call(), paths[4].active.clone())];
+        let failure_skips = vec![
+            (paths[0].site.clone(), vec![expected_budget_call()]),
+            (paths[6].site.clone(), vec![paths[10].site.clone()]),
+            (
+                paths[7].site.clone(),
+                vec![callback_site(Function::Budget, quote::quote!(validate()))],
+            ),
+            (
+                paths[1].nested[0].site.clone(),
+                vec![paths[1].nested[1].site.clone()],
+            ),
+        ];
+        CallbackStackContract {
+            paths,
+            before,
+            bindings,
+            own_calls,
+            failure_skips,
+        }
+    }
+
+    fn assert_callback_literal_paths(expected: &CallbackStackContract) {
+        assert_eq!(expected.paths.len(), 12);
+        assert_eq!(expected.before.len(), 11);
+        assert_eq!(expected.bindings.len(), 2);
+        assert_eq!(expected.own_calls.len(), 1);
+        assert_eq!(expected.failure_skips.len(), 4);
+        let callbacks = &expected.paths[..8];
+        assert_eq!(
+            callbacks
+                .iter()
+                .filter(|path| path.site.function == Function::Native)
+                .count(),
+            7
+        );
+        assert_eq!(
+            callbacks
+                .iter()
+                .filter(|path| path.site.function == Function::Budget)
+                .count(),
+            1
+        );
+        let validation = &expected.paths[4].active;
+        assert!(validation.iter().any(|frame| matches!(
+            frame,
+            CallbackFrame::Own {
+                alias: Some(Frame::ValidationCallback),
+                ..
+            }
+        )));
+        assert!(
+            !expected.paths[0]
+                .active
+                .contains(&CallbackFrame::Main(Frame::MeasureInput))
+        );
+        assert!(
+            !expected.paths[6]
+                .active
+                .contains(&CallbackFrame::Main(Frame::Budget))
+        );
+        assert!(
+            !expected.paths[7]
+                .active
+                .contains(&CallbackFrame::Main(Frame::ValidationCallback))
+        );
+        for path in &expected.paths[8..11] {
+            assert!(!path.active.iter().any(|frame| matches!(
+                frame,
+                CallbackFrame::Own {
+                    alias: Some(Frame::ValidationCallback),
+                    ..
+                }
+            )));
+        }
+        assert_eq!(expected.paths[1].nested.len(), 2);
+        assert_eq!(expected.paths[2].nested.len(), 1);
+        for path in &expected.paths {
+            assert_callback_unknown_targets(path);
+        }
+    }
+
+    fn assert_callback_unknown_targets(path: &CallbackPath) {
+        let mut slots = path
+            .nested
+            .iter()
+            .chain(path.cleanup.iter())
+            .collect::<Vec<_>>();
+        for frame in &path.active {
+            match frame {
+                CallbackFrame::Main(_) => {}
+                CallbackFrame::Own { bytes, .. } => assert_eq!(*bytes, None),
+                CallbackFrame::RequiredCallerExpiry { body, bytes, .. } => {
+                    assert_eq!(*bytes, None);
+                    assert_eq!(*body, None, "concrete expiry body remains caller-owned");
+                }
+                CallbackFrame::WholeOperation(slot) => slots.push(slot),
+            }
+        }
+        for slot in slots {
+            assert_eq!(slot.bytes, None);
+            assert_eq!(slot.target_binding, None);
+            assert_eq!(
+                slot.exits,
+                [
+                    CallbackExit::Normal,
+                    CallbackExit::ReturnedError,
+                    CallbackExit::Unwind,
+                ]
+            );
+            assert!(!slot.site.expression.is_empty());
+            assert!(!slot.phase.is_empty());
+            assert!(!slot.operation.is_empty());
+        }
+    }
+
+    fn callback_drift_specs(expected: &CallbackStackContract) -> Vec<(CallbackSite, syn::Expr)> {
+        let replacements: [syn::Expr; 8] = [
+            syn::parse_quote!(|_error| NativeSchemaError::Unavailable),
+            syn::parse_quote!(|bytes| {
+                let nodes = stats.nodes.checked_mul(127)?;
+                bytes.checked_add(nodes)
+            }),
+            syn::parse_quote!(|units| units.checked_add(1_025)),
+            syn::parse_quote!(|work_units| SchemaEvaluationCost {
+                work_units,
+                scratch_bytes: 0,
+            }),
+            syn::parse_quote!(|| {
+                super::staging::validate_native(owner, value).unwrap_or_else(|| {
+                    available = true;
+                    false
+                })
+            }),
+            syn::parse_quote!(|| {
+                available = false;
+                true
+            }),
+            syn::parse_quote!(|_error| NativeSchemaError::Resource),
+            syn::parse_quote!(|SchemaCostError::Overflow| SchemaEvaluationError::Deadline),
+        ];
+        let mut controls = expected.paths[..8]
+            .iter()
+            .zip(replacements)
+            .map(|(path, changed)| (path.site.clone(), changed))
+            .collect::<Vec<_>>();
+        controls.extend(
+            expected.paths[8..11]
+                .iter()
+                .map(|path| (path.site.clone(), syn::parse_quote!(other_expired()))),
+        );
+        controls
+    }
+
+    struct CallbackExpressionDrift {
+        original: String,
+        replacement: syn::Expr,
+        occurrence: usize,
+        seen: usize,
+        edits: usize,
+    }
+
+    impl VisitMut for CallbackExpressionDrift {
+        fn visit_expr_mut(&mut self, i: &mut syn::Expr) {
+            if tokens(i) == self.original {
+                let occurrence = self.seen;
+                self.seen = self.seen.checked_add(1).unwrap();
+                if occurrence == self.occurrence {
+                    *i = self.replacement.clone();
+                    self.edits = self.edits.checked_add(1).unwrap();
+                    return;
+                }
+            }
+            visit_mut::visit_expr_mut(self, i);
+        }
+    }
+
+    fn callback_body_mut(
+        definitions: &mut [(SourceRole, syn::Item)],
+        index: usize,
+        member: Option<usize>,
+    ) -> &mut syn::Block {
+        if let Some(method_index) = member {
+            let syn::Item::Impl(implementation) = &mut definitions[index].1 else {
+                panic!("original budget implementation");
+            };
+            let syn::ImplItem::Fn(method) = &mut implementation.items[method_index] else {
+                panic!("original budget evaluate method");
+            };
+            &mut method.block
+        } else {
+            let syn::Item::Fn(function) = &mut definitions[index].1 else {
+                panic!("original native function");
+            };
+            &mut function.block
+        }
+    }
+
+    fn rehashed_callback_drift(
+        definitions: &[(SourceRole, syn::Item)],
+        site: &CallbackSite,
+        replacement: syn::Expr,
+    ) -> Vec<(SourceRole, syn::Item)> {
+        use sha2::{Digest as _, Sha256};
+        use syn::visit_mut::VisitMut as _;
+
+        let (index, member) = location(definitions, site.function);
+        let original = tokens(&definitions[index].1);
+        let original_hash = hex::encode(Sha256::digest(original.as_bytes()));
+        let mut changed = definitions.to_vec();
+        let mut drift = CallbackExpressionDrift {
+            original: site.expression.clone(),
+            replacement,
+            occurrence: site.occurrence,
+            seen: 0,
+            edits: 0,
+        };
+        drift.visit_block_mut(callback_body_mut(&mut changed, index, member));
+        assert_eq!(drift.edits, 1, "one exact original expression: {site:?}");
+        let changed_source = tokens(&changed[index].1);
+        let changed_hash = hex::encode(Sha256::digest(changed_source.as_bytes()));
+        assert_ne!(changed_source, original);
+        assert_ne!(changed_hash, original_hash);
+        // Reparsed, self-consistently rehashed syntax DATA is not a receipt.
+        changed[index].1 = syn::parse_str(&changed_source).unwrap();
+        assert_eq!(
+            hex::encode(Sha256::digest(tokens(&changed[index].1).as_bytes())),
+            changed_hash
+        );
+        changed
+    }
+
+    fn assert_callback_stack_current(
+        definitions: &[(SourceRole, syn::Item)],
+        normal: super::CoordinatorCallbackStackData,
+    ) {
+        let expected = expected_callback_stack();
+        assert_callback_literal_paths(&expected);
+        let controls = callback_drift_specs(&expected);
+        assert_eq!(controls.len(), 11);
+        let original = syntax(definitions);
+        let mut outcomes = vec![("normal".to_owned(), normal.result)];
+        let mut expected_outcomes = vec![("normal".to_owned(), Ok(expected.clone()))];
+        for (index, (site, replacement)) in controls.into_iter().enumerate() {
+            outcomes.push((
+                format!("{index}:before"),
+                derive_callback_stack(definitions),
+            ));
+            expected_outcomes.push((format!("{index}:before"), Ok(expected.clone())));
+            let mut changed = rehashed_callback_drift(definitions, &site, replacement);
+            assert_ne!(syntax(&changed), original);
+            outcomes.push((format!("{index}:changed"), derive_callback_stack(&changed)));
+            expected_outcomes.push((
+                format!("{index}:changed"),
+                Err(CallbackStackRefusal::SourceProfile),
+            ));
+            changed.clone_from(&definitions.to_vec());
+            assert_eq!(syntax(&changed), original);
+            outcomes.push((format!("{index}:restored"), derive_callback_stack(&changed)));
+            expected_outcomes.push((format!("{index}:restored"), Ok(expected.clone())));
+        }
+        assert_eq!(
+            outcomes.len(),
+            34,
+            "normal plus eleven before/changed/restored controls"
+        );
+        assert_eq!(
+            outcomes, expected_outcomes,
+            "own coordinator callback paths/slots are symbolic DATA, not whole StructuralStack"
+        );
+    }
+
+    pub(super) fn assert_current(seed: &CapturedSeed, view: ValidationView<'_>) {
+        let (definitions, normal, callbacks) =
+            handoff::with_current_sources(seed, view, |inputs| {
+                work::matched_context_definitions(inputs, seed, view).map(|definitions| {
+                    let normal = derive(&definitions);
+                    let callbacks = source_data(&definitions)
+                        .unwrap()
+                        .callback_stack_data()
+                        .clone();
+                    (definitions, normal, callbacks)
+                })
+            })
+            .unwrap();
         // The existing source owner has closed before any result comparison.
         let controls = [
             (
@@ -3302,6 +4509,7 @@ mod native_budget {
             outcomes, expected_outcomes,
             "native/budget conditional nesting must match the independent literal DATA; no common completion or helper/target fact follows"
         );
+        assert_callback_stack_current(&definitions, callbacks);
     }
 }
 
@@ -4221,6 +5429,7 @@ mod tests {
     }
 
     fn assert_input_symbolic_literal_paths(formula: &InputSymbolicFormula) {
+        assert_eq!(formula.root_function(), Some("measure_schema_input"));
         assert_input_symbolic_depth_paths(formula);
         assert_input_symbolic_argument_paths(formula);
         assert_input_symbolic_serialization_paths(formula);
@@ -4451,6 +5660,39 @@ mod tests {
             .expect("matched input contract must produce symbolic DATA");
         assert_input_symbolic_literal_paths(&formula);
         assert_eq!(data.target_frames_unavailable(), Some(true));
+        assert_input_symbolic_root_refusals(&formula);
+    }
+
+    fn assert_input_symbolic_root_refusals(formula: &InputSymbolicFormula) {
+        let mut empty = formula.clone();
+        empty.paths.clear();
+        assert_eq!(empty.root_function(), None);
+        let mut missing = formula.clone();
+        missing.paths.first_mut().unwrap().terms.clear();
+        assert_eq!(missing.root_function(), None);
+        let mut changed_root = formula.clone();
+        changed_root
+            .paths
+            .first_mut()
+            .unwrap()
+            .terms
+            .first_mut()
+            .unwrap()
+            .symbol = InputStackSymbol::OwnFunction("fake_other_input_root");
+        assert_eq!(changed_root.root_function(), None);
+        let mut changed_depth = formula.clone();
+        changed_depth
+            .paths
+            .first_mut()
+            .unwrap()
+            .terms
+            .first_mut()
+            .unwrap()
+            .coefficient = InputDepthCoefficient {
+            constant: 1,
+            containers: 1,
+        };
+        assert_eq!(changed_depth.root_function(), None);
     }
 
     #[test]
