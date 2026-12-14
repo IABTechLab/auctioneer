@@ -210,10 +210,14 @@ Only after a zero build exit, run:
 auctioneer-cli qualify providers capture-build --input "$PRIVATE/capture-build.json"
 ```
 
-It requires a successful Cargo completion,
-actual `auctioneer_config_data` feature observation, a release-profile adapter artifact,
-and the emitted WASM filename inside the isolated target/profile. It computes the
-artifact digest, checks freshness and rejects repository-target fallback.
+It requires a successful Cargo completion, an `auctioneer_config_data` guest
+library with exactly `test-harness-override`, a release-profile adapter artifact,
+and the emitted WASM filename inside the isolated target/profile. Config-library
+source identity and every emitted library/metadata filename must match the frozen
+preparation. A separate host build-dependency library may have no features or
+exactly `test-harness-override`; it cannot supply the required guest proof. Unknown,
+mixed, or noncanonical library paths and extra host features are rejected. It
+computes the artifact digest, checks freshness and rejects repository-target fallback.
 The receipt also binds `fixture_metadata_sha256`; a receipt for another isolated
 fixture cannot be reused merely because its source revision/features match.
 Synthetic eight-byte WASMs in unit tests are control inputs, not compiled Apps.

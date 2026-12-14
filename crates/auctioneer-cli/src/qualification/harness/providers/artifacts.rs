@@ -67,6 +67,12 @@ struct CargoMessage {
 #[derive(Debug, Deserialize)]
 struct CargoTarget {
     name: String,
+    #[serde(default)]
+    kind: Vec<String>,
+    #[serde(default)]
+    crate_types: Vec<String>,
+    #[serde(default)]
+    src_path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,7 +129,87 @@ fn cargo_messages(lines: &str) -> Result<Vec<CargoMessage>> {
     Ok(messages)
 }
 
-fn select_artifact(provider: &str, lines: &str) -> Result<PathBuf> {
+enum ConfigLibrary {
+    Guest,
+    Host,
+}
+
+fn config_library(preparation: &Preparation, message: &CargoMessage) -> Result<ConfigLibrary> {
+    let target = message
+        .target
+        .as_ref()
+        .ok_or(HarnessError::new("artifact_identity"))?;
+    let source = preparation
+        .repo_root
+        .join("crates/auctioneer-config-data/src/lib.rs");
+    if target.kind != ["lib"]
+        || target.crate_types != ["lib"]
+        || target.src_path.as_os_str() != source.as_os_str()
+    {
+        return Err(HarnessError::new("artifact_identity"));
+    }
+    let mut library_file = None;
+    let mut metadata_file = None;
+    for file in &message.filenames {
+        match file.extension().and_then(OsStr::to_str) {
+            Some("rlib") if library_file.is_none() => library_file = Some(file),
+            Some("rmeta") if metadata_file.is_none() => metadata_file = Some(file),
+            _ => return Err(HarnessError::new("artifact_identity")),
+        }
+    }
+    let library = library_file.ok_or(HarnessError::new("artifact_identity"))?;
+    let metadata = metadata_file.ok_or(HarnessError::new("artifact_identity"))?;
+    let metadata_name = metadata
+        .file_name()
+        .ok_or(HarnessError::new("artifact_identity"))?;
+    let metadata_stem = metadata
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .ok_or(HarnessError::new("artifact_identity"))?;
+    if !metadata_stem
+        .strip_prefix("libauctioneer_config_data-")
+        .is_some_and(|hash| preparation::hex(hash, 16))
+    {
+        return Err(HarnessError::new("artifact_identity"));
+    }
+    let guest = preparation
+        .target_dir
+        .join(&preparation.target)
+        .join(&preparation.profile);
+    let host = preparation
+        .target_dir
+        .join(&preparation.profile)
+        .join("deps");
+    let guest_library = guest.join("libauctioneer_config_data.rlib");
+    let guest_metadata = guest.join("deps").join(metadata_name);
+    let host_metadata = host.join(metadata_name);
+    let host_library = host.join(format!("{metadata_stem}.rlib"));
+    let identity = if library.as_os_str() == guest_library.as_os_str()
+        && metadata.as_os_str() == guest_metadata.as_os_str()
+    {
+        ConfigLibrary::Guest
+    } else if library.as_os_str() == host_library.as_os_str()
+        && metadata.as_os_str() == host_metadata.as_os_str()
+    {
+        ConfigLibrary::Host
+    } else {
+        return Err(HarnessError::new("artifact_identity"));
+    };
+    let is_guest = matches!(identity, ConfigLibrary::Guest);
+    let opt_level = if is_guest { "3" } else { "0" };
+    if !message.profile.as_ref().is_some_and(|profile| {
+        profile.opt_level == opt_level && !profile.debug_assertions && !profile.test
+    }) {
+        return Err(HarnessError::new("artifact_identity"));
+    }
+    if message.features != ["test-harness-override"] && (is_guest || !message.features.is_empty()) {
+        return Err(HarnessError::new("build_feature_missing"));
+    }
+    Ok(identity)
+}
+
+fn select_artifact(preparation: &Preparation, lines: &str) -> Result<PathBuf> {
+    let provider = preparation.provider.as_str();
     let messages = cargo_messages(lines)?;
     let compiled: Vec<_> = messages
         .iter()
@@ -138,11 +224,11 @@ fn select_artifact(provider: &str, lines: &str) -> Result<PathBuf> {
                 .is_some_and(|target| target.name == "auctioneer_config_data")
         })
         .collect();
-    if config.is_empty()
-        || !config
-            .iter()
-            .all(|message| message.features == ["test-harness-override"])
-    {
+    let mut guest_config = false;
+    for message in config {
+        guest_config |= matches!(config_library(preparation, message)?, ConfigLibrary::Guest);
+    }
+    if !guest_config {
         return Err(HarnessError::new("build_feature_missing"));
     }
     let underscore_name = format!("auctioneer_adapter_{provider}");
@@ -197,7 +283,7 @@ pub(super) async fn capture(
     supervisor: &process::Supervisor,
 ) -> Result<BuildReceipt> {
     preparation::verify_frozen_inputs(preparation, supervisor).await?;
-    let artifact = select_artifact(&preparation.provider, lines)?;
+    let artifact = select_artifact(preparation, lines)?;
     let artifact_sha256 = io::file_digest(&artifact, FILE_CAP)
         .map_err(|_error| HarnessError::new("artifact_identity"))?;
     let result = BuildReceipt {
@@ -1011,9 +1097,17 @@ pub(super) mod tests {
         }
     }
 
-    fn messages(provider: &str, artifact: &Path) -> Vec<Value> {
+    fn messages(plan: &Preparation, artifact: &Path) -> Vec<Value> {
+        let guest = plan.target_dir.join(&plan.target).join("release");
+        let provider = plan.provider.as_str();
         vec![
-            json!({"reason":"compiler-artifact","target":{"name":"auctioneer_config_data"},"features":["test-harness-override"],"filenames":[]}),
+            json!({"reason":"compiler-artifact",
+                "target":{"name":"auctioneer_config_data","kind":["lib"],"crate_types":["lib"],
+                    "src_path":plan.repo_root.join("crates/auctioneer-config-data/src/lib.rs")},
+                "features":["test-harness-override"],
+                "filenames":[guest.join("libauctioneer_config_data.rlib"),
+                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta")],
+                "profile":{"opt_level":"3","debug_assertions":false,"test":false},"fresh":false}),
             json!({"reason":"compiler-artifact","target":{"name":format!("auctioneer_adapter_{provider}")},
                 "features":[provider],"filenames":[artifact],"profile":{"opt_level":"3","debug_assertions":false,"test":false},"fresh":false}),
             json!({"reason":"build-finished","success":true}),
@@ -1074,13 +1168,16 @@ pub(super) mod tests {
         );
     }
 
-    #[test]
-    fn compiler_artifact_selection_requires_exact_features_target_profile_and_emitted_file() {
-        let artifact =
-            Path::new("/fixture/target/wasm32-wasip2/release/auctioneer_adapter_spin.wasm");
-        let valid = messages("spin", artifact);
+    #[tokio::test]
+    async fn compiler_artifact_selection_requires_exact_features_target_profile_and_emitted_file() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("spin", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip2/release/auctioneer_adapter_spin.wasm");
+        let valid = messages(&plan, &artifact);
         assert_eq!(
-            select_artifact("spin", &json_lines(&valid)).unwrap(),
+            select_artifact(&plan, &json_lines(&valid)).unwrap(),
             artifact
         );
         let mut checked = 0_usize;
@@ -1138,7 +1235,7 @@ pub(super) mod tests {
             assert_ne!(changed[row][field], bad, "{row}:{field}");
             changed[row][field] = bad;
             assert_eq!(
-                select_artifact("spin", &json_lines(&changed)).unwrap_err(),
+                select_artifact(&plan, &json_lines(&changed)).unwrap_err(),
                 HarnessError::new(code),
                 "{row}:{field}"
             );
@@ -1147,10 +1244,276 @@ pub(super) mod tests {
         let mut duplicated = valid.clone();
         duplicated.insert(1, valid[1].clone());
         assert_eq!(
-            select_artifact("spin", &json_lines(&duplicated)).unwrap_err(),
+            select_artifact(&plan, &json_lines(&duplicated)).unwrap_err(),
             HarnessError::new("artifact_identity")
         );
         assert_eq!(checked, 13);
+        supervisor.cleanup().await.unwrap();
+    }
+
+    fn mixed_config_messages(plan: &Preparation, artifact: &Path) -> Vec<Value> {
+        let mut rows = messages(plan, artifact);
+        rows.insert(1, json!({
+            "reason":"compiler-artifact",
+            "target":{"name":"auctioneer_config_data","kind":["lib"],"crate_types":["lib"],
+                "src_path":plan.repo_root.join("crates/auctioneer-config-data/src/lib.rs")},
+            "features":[],
+            "filenames":[
+                plan.target_dir.join("release/deps/libauctioneer_config_data-2222222222222222.rlib"),
+                plan.target_dir.join("release/deps/libauctioneer_config_data-2222222222222222.rmeta")
+            ],
+            "profile":{"opt_level":"0","debug_assertions":false,"test":false},"fresh":false
+        }));
+        rows[2]["target"] = json!({"name":format!("auctioneer-adapter-{}", plan.provider),"kind":["bin"],"crate_types":["bin"]});
+        rows
+    }
+
+    #[tokio::test]
+    async fn mixed_config_library_units_keep_the_guest_override_proof() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip1/release/auctioneer-adapter-fastly.wasm");
+        let rows = mixed_config_messages(&plan, &artifact);
+        assert_eq!(rows[0]["features"], json!(["test-harness-override"]));
+        assert_eq!(rows[1]["features"], json!([]));
+        assert_eq!(
+            select_artifact(&plan, &json_lines(&rows)).unwrap(),
+            artifact
+        );
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn host_config_library_cannot_replace_the_guest_unit() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip1/release/auctioneer-adapter-fastly.wasm");
+        for host_features in [json!([]), json!(["test-harness-override"])] {
+            let mut rows = mixed_config_messages(&plan, &artifact);
+            assert_eq!(rows[0]["target"]["name"], "auctioneer_config_data");
+            assert_eq!(rows[0]["features"], json!(["test-harness-override"]));
+            let removed = rows.remove(0);
+            assert_eq!(removed["features"], json!(["test-harness-override"]));
+            assert_eq!(removed["target"]["name"], "auctioneer_config_data");
+            rows[0]["features"] = host_features;
+            assert_eq!(
+                select_artifact(&plan, &json_lines(&rows)).unwrap_err(),
+                HarnessError::new("build_feature_missing")
+            );
+        }
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn host_config_library_cannot_hide_invalid_guest_features() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip1/release/auctioneer-adapter-fastly.wasm");
+        for guest_features in [
+            json!([]),
+            json!(["test-harness-override", "insecure-bidders"]),
+        ] {
+            for host_features in [json!([]), json!(["test-harness-override"])] {
+                let mut rows = mixed_config_messages(&plan, &artifact);
+                assert_eq!(rows[0]["features"], json!(["test-harness-override"]));
+                assert_ne!(rows[0]["features"], guest_features);
+                rows[0]["features"] = guest_features.clone();
+                rows[1]["features"] = host_features;
+                assert_eq!(
+                    select_artifact(&plan, &json_lines(&rows)).unwrap_err(),
+                    HarnessError::new("build_feature_missing")
+                );
+            }
+        }
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn host_config_library_features_are_closed_without_becoming_guest_proof() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip1/release/auctioneer-adapter-fastly.wasm");
+        for features in [json!([]), json!(["test-harness-override"])] {
+            let mut rows = mixed_config_messages(&plan, &artifact);
+            assert_eq!(rows[0]["features"], json!(["test-harness-override"]));
+            rows[1]["features"] = features;
+            assert_eq!(
+                select_artifact(&plan, &json_lines(&rows)).unwrap(),
+                artifact
+            );
+        }
+        for features in [
+            json!(["insecure-bidders"]),
+            json!(["test-harness-override", "insecure-bidders"]),
+            json!(["unexpected-feature"]),
+        ] {
+            let mut rows = mixed_config_messages(&plan, &artifact);
+            assert_eq!(rows[1]["features"], json!([]));
+            rows[1]["features"] = features;
+            assert_eq!(
+                select_artifact(&plan, &json_lines(&rows)).unwrap_err(),
+                HarnessError::new("build_feature_missing")
+            );
+        }
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn config_library_outputs_reject_missing_extra_duplicate_and_mixed_files() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let guest = plan.target_dir.join("wasm32-wasip1/release");
+        let host = plan.target_dir.join("release/deps");
+        let artifact = guest.join("auctioneer-adapter-fastly.wasm");
+        let valid = mixed_config_messages(&plan, &artifact);
+        assert_eq!(
+            select_artifact(&plan, &json_lines(&valid)).unwrap(),
+            artifact
+        );
+        for (row, filenames) in [
+            (0_usize, json!([])),
+            (0, json!([guest.join("libauctioneer_config_data.rlib")])),
+            (
+                0,
+                json!([
+                    guest.join("libauctioneer_config_data.rlib"),
+                    guest.join("deps/libauctioneer_config_data-not-a-hash.rmeta")
+                ]),
+            ),
+            (
+                0,
+                json!([
+                    guest.join("libauctioneer_config_data.rlib"),
+                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta"),
+                    guest.join("unrecognized.txt")
+                ]),
+            ),
+            (
+                0,
+                json!([
+                    guest.join("libauctioneer_config_data.rlib"),
+                    guest.join("libauctioneer_config_data.rlib"),
+                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta")
+                ]),
+            ),
+            (
+                0,
+                json!([
+                    guest.join("libauctioneer_config_data.rlib"),
+                    host.join("libauctioneer_config_data-2222222222222222.rmeta")
+                ]),
+            ),
+            (
+                1,
+                json!([
+                    host.join("libauctioneer_config_data-2222222222222222.rlib"),
+                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta")
+                ]),
+            ),
+            (
+                1,
+                json!([
+                    host.join("libauctioneer_config_data-2222222222222222.rlib"),
+                    host.join("libauctioneer_config_data-3333333333333333.rmeta")
+                ]),
+            ),
+        ] {
+            let mut changed = valid.clone();
+            assert_ne!(changed[row]["filenames"], filenames);
+            changed[row]["filenames"] = filenames;
+            assert_eq!(
+                select_artifact(&plan, &json_lines(&changed)).unwrap_err(),
+                HarnessError::new("artifact_identity")
+            );
+        }
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn config_library_paths_reject_other_targets_profiles_and_lexical_aliases() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip1/release/auctioneer-adapter-fastly.wasm");
+        let valid = mixed_config_messages(&plan, &artifact);
+        for parent in [
+            plan.target_dir.join("wasm32-wasip2/release"),
+            plan.target_dir.join("wasm32-wasip1/debug"),
+            plan.target_dir.join("wasm32-wasip1/release/../release"),
+            plan.target_dir.join("wasm32-wasip1/release/./"),
+            PathBuf::from("wasm32-wasip1/release"),
+            PathBuf::from("/unowned/wasm32-wasip1/release"),
+        ] {
+            let mut changed = valid.clone();
+            let filenames = json!([
+                parent.join("libauctioneer_config_data.rlib"),
+                parent.join("deps/libauctioneer_config_data-1111111111111111.rmeta")
+            ]);
+            assert_ne!(changed[0]["filenames"], filenames);
+            changed[0]["filenames"] = filenames;
+            assert_eq!(
+                select_artifact(&plan, &json_lines(&changed)).unwrap_err(),
+                HarnessError::new("artifact_identity")
+            );
+        }
+        let mut wrong_host = valid;
+        wrong_host[1]["filenames"][0] = json!(
+            plan.target_dir
+                .join("release/libauctioneer_config_data-2222222222222222.rlib")
+        );
+        assert_eq!(
+            select_artifact(&plan, &json_lines(&wrong_host)).unwrap_err(),
+            HarnessError::new("artifact_identity")
+        );
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn config_library_identity_and_compile_profiles_are_bound_to_preparation() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip1/release/auctioneer-adapter-fastly.wasm");
+        let valid = mixed_config_messages(&plan, &artifact);
+        for (row, section, field, bad) in [
+            (0_usize, "target", "kind", json!(["custom-build"])),
+            (0, "target", "crate_types", json!(["cdylib"])),
+            (
+                0,
+                "target",
+                "src_path",
+                json!("/other/crates/auctioneer-config-data/src/lib.rs"),
+            ),
+            (
+                1,
+                "target",
+                "src_path",
+                json!(plan.repo_root.join("crates/other/src/lib.rs")),
+            ),
+            (0, "profile", "opt_level", json!("0")),
+            (1, "profile", "opt_level", json!("3")),
+            (0, "profile", "debug_assertions", json!(true)),
+            (1, "profile", "test", json!(true)),
+        ] {
+            let mut changed = valid.clone();
+            assert_ne!(changed[row][section][field], bad);
+            changed[row][section][field] = bad;
+            assert_eq!(
+                select_artifact(&plan, &json_lines(&changed)).unwrap_err(),
+                HarnessError::new("artifact_identity")
+            );
+        }
+        supervisor.cleanup().await.unwrap();
     }
 
     #[tokio::test]
@@ -1158,7 +1521,7 @@ pub(super) mod tests {
         let supervisor = process::Supervisor::new();
         let (_source, _work, plan) = preparation::tests::prepared("spin", &supervisor).await;
         let build = artifact(&plan);
-        let valid = messages(&plan.provider, &build.artifact);
+        let valid = mixed_config_messages(&plan, &build.artifact);
         let capture_input = plan.workspace.join("capture-input.json");
         io::write_json(
             &capture_input,
@@ -1175,6 +1538,25 @@ pub(super) mod tests {
         changed[0]["features"] = json!([]);
         assert_eq!(
             capture(&plan, &json_lines(&changed), 1, &supervisor)
+                .await
+                .unwrap_err(),
+            HarnessError::new("build_feature_missing")
+        );
+        let mut host_only = valid.clone();
+        assert_eq!(host_only[0]["features"], json!(["test-harness-override"]));
+        host_only.remove(0);
+        host_only[0]["features"] = json!(["test-harness-override"]);
+        assert_eq!(
+            capture(&plan, &json_lines(&host_only), 1, &supervisor)
+                .await
+                .unwrap_err(),
+            HarnessError::new("build_feature_missing")
+        );
+        let mut unsafe_host = valid;
+        assert_eq!(unsafe_host[1]["features"], json!([]));
+        unsafe_host[1]["features"] = json!(["test-harness-override", "insecure-bidders"]);
+        assert_eq!(
+            capture(&plan, &json_lines(&unsafe_host), 1, &supervisor)
                 .await
                 .unwrap_err(),
             HarnessError::new("build_feature_missing")
@@ -1542,7 +1924,7 @@ pub(super) mod tests {
                 let result = if boundary == "capture" {
                     capture(
                         &plan,
-                        &json_lines(&messages(&plan.provider, &build.artifact)),
+                        &json_lines(&messages(&plan, &build.artifact)),
                         1,
                         &supervisor,
                     )
@@ -1603,7 +1985,7 @@ pub(super) mod tests {
                 let result = if boundary == "capture" {
                     capture(
                         &plan,
-                        &json_lines(&messages(&plan.provider, &build.artifact)),
+                        &json_lines(&messages(&plan, &build.artifact)),
                         1,
                         &supervisor,
                     )

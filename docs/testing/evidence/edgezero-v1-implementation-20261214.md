@@ -724,3 +724,85 @@ December 13 audit, historical captures and unresolved cold-state allocation
 limitation above remain unchanged. A new committed tool/evidence candidate
 requires fresh complete final-head validation. These local guest checks supply
 no hosted acceptance, resource-fit certificate or readiness claim.
+
+## Provider Capture Target-Identity Follow-up
+
+The following focused green receipts ran at HEAD
+`dc6bc9518502c6d466b2e20cf4a75a5647730a70` plus the uncommitted two-file
+correction with tracked diff SHA-256
+`2de2567b779ffce7fa6d56bb9a30eb101193b5b18cfbdf563d3a0b5952c49623`.
+The evidence append follows those receipts and was not part of their input.
+
+On clean `dc6bc951`, managed attempt 672 built the real CLI through the exact
+selected SDK script (container stage 39, exit 0; Cargo reported 9m48s), prepared
+the isolated fixture (42, exit 0), and completed the prescribed Fastly build
+(43, exit 0; Cargo reported 3m24s). With the preparation's private target/fixture
+settings, the build command was:
+
+```sh
+cargo build --offline --locked --no-default-features --message-format=json \
+  --target wasm32-wasip1 --profile release \
+  -p auctioneer-adapter-fastly -p auctioneer-config-data \
+  --features auctioneer-config-data/test-harness-override \
+  --features auctioneer-adapter-fastly/fastly
+```
+
+The real CLI's `qualify providers capture-build` then exited 2 at stage 44 with
+`build_feature_missing`; managed attempt 672 exited 1 with cleanup passed.
+Step 673 independently reproduced exit 2 using the same retained Linux CLI,
+capture request and Cargo JSON mounted read-only in a fresh selected image.
+The stage-44 error and step-673 log share SHA-256
+`cc2804ee6ec385dd00d4aeee563329fe4e2eeeb4877d677ae9e8df07844b902b`.
+The actual build JSON has SHA-256
+`12dbfc56e4425b7215baf3c0e5af446cdb409f5fd25b6e80129d441527c453d0`.
+
+Cargo emitted two `auctioneer_config_data` library units: the guest release unit
+under `wasm32-wasip1/release` had exactly `test-harness-override`; the native
+build-dependency unit under `release/deps` had no features. The selector wrongly
+required the guest feature on both. Earlier private harness failures 654, 656,
+658 and 670 remain separate failed receipts. Authentic image Cargo-home/cache
+preflight 671 passed; no SDK script or source profile was changed for that fix.
+
+Red step 679 ran `cargo test --locked -p auctioneer-cli --bin auctioneer-cli config_library_`
+and exited 101: `FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 809 filtered out`.
+Its log SHA-256 is
+`e75b2fb322243c21ce0b15d59f1ba1d2bf6ddadeddaad693711ea7408a655627`.
+The positive mixed-unit input was refused, while host-override-only input was
+accepted without guest proof. Step 678's earlier `--lib` selection executed
+zero tests with 37 filtered and supplies no regression coverage.
+
+The correction borrows the frozen preparation, binds typed library/source
+identity and every emitted library/metadata path to its guest or host roots,
+and requires an actual guest unit with exactly the override feature. A proven
+host unit permits only no features or exactly the override and never supplies
+guest proof. Unknown, mixed, relative, traversal, wrong-target/profile paths
+and extra host features refuse. The original 13 negative controls, Cargo input
+caps, adapter feature/profile/freshness checks, duplicate-WASM refusal and final
+path/digest checks remain intact. The existing temporary-preparation capture owner
+now covers mixed units and host-only/unsafe-host refusals.
+
+| Step | Actual command | Result |
+| --- | --- | --- |
+| 681 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli config_library_` | Exit 0; `ok. 7 passed; 0 failed; 0 ignored; 0 measured; 809 filtered out; finished in 0.45s`. |
+| 682 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli qualification::harness::providers::` | Exit 0; `ok. 104 passed; 0 failed; 0 ignored; 0 measured; 712 filtered out; finished in 6.05s`. |
+| 683 | `cargo clippy --locked -p auctioneer-cli --all-targets -- -D warnings` | Exit 0; completed the `dev` profile in 1m15s. |
+| 684, 685 | `cargo fmt --all -- --check`; `git diff --check` | Each exited 0 with an empty log. |
+
+Log SHA-256 values are 681:
+`a99a54030bd5b4e4c895ef3895d91c3a2fe650ae59bd037fd382ffa76e73fa57`;
+682: `f604ce27f4401dd7f28aec92c01d1033c552f7b66a1fd7dd63caece73b4a3ed8`;
+683: `922b85626cbbb05a46aa6a1c676d3f9654559b831535f7b2494c13dca42cab31`.
+The empty logs for 684 and 685 each hash to
+`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+
+The earlier 75 Task 6 commands, local guest/vendor and dependency-graph controls,
+and 25 hosted CI jobs belong only to clean `dc6bc951`; they do not validate this
+correction. A new code commit requires the
+complete applicable final-head matrix, vendor/managed and dependency-graph
+receipts, hosted CI inspection and the actual A7 consumer receipt; those have
+not run for a new candidate. The old consumer candidate is
+[held](https://github.com/IABTechLab/trusted-server/pull/1651#issuecomment-7712921792).
+No actual A7 or completed managed-release qualification is claimed. All four
+adapters retain `required_fit = false`, with [#51](https://github.com/IABTechLab/auctioneer/issues/51)
+and [#76](https://github.com/IABTechLab/auctioneer/issues/76) unresolved. The December 13
+audit and earlier evidence remain unchanged.
