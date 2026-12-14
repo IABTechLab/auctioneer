@@ -576,6 +576,7 @@ struct StructuralStackSourceComposition {
     owners: Vec<StructuralStackOwnerSource>,
     input_frame_count: usize,
     input_target_bytes_unavailable: bool,
+    coordinator_calls: Vec<(String, Vec<operations::source_syntax::OriginalCall>)>,
     caller_functions: Vec<String>,
     caller_contract_present: bool,
 }
@@ -584,6 +585,7 @@ fn derive_partial_structural_stack_source(
     schedules: &[GeneratedStorageSchedule],
     input_stack: &Result<stack::InputStackData, work::CallerRefusal>,
     caller: &Result<work::CallerInspection, work::CallerRefusal>,
+    coordinator_calls: &BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 ) -> Result<StructuralStackSourceComposition, Refusal> {
     let mut owners = Vec::with_capacity(schedules.len());
     for row in schedules {
@@ -660,6 +662,10 @@ fn derive_partial_structural_stack_source(
         input_target_bytes_unavailable: input_stack
             .target_frames_unavailable()
             .ok_or(Refusal::IncompleteSource)?,
+        coordinator_calls: coordinator_calls
+            .iter()
+            .map(|(function, calls)| (function.clone(), calls.clone()))
+            .collect(),
         caller_functions,
         caller_contract_present: caller.contract.is_ok(),
     };
@@ -673,6 +679,7 @@ fn check_structural_stack_source_composition(
     if composition.owners.is_empty()
         || composition.input_frame_count == 0
         || !composition.input_target_bytes_unavailable
+        || composition.coordinator_calls.len() != 22
         || composition.caller_functions.is_empty()
         || !composition.caller_contract_present
     {
@@ -684,6 +691,31 @@ fn check_structural_stack_source_composition(
         .map(|owner| (owner.owner.clone(), owner.marker.clone()))
         .collect::<BTreeSet<_>>();
     if expected_roster.len() != composition.owners.len() {
+        return Err(Refusal::IncompleteSource);
+    }
+    let mut coordinator_names = BTreeSet::new();
+    for (function, calls) in &composition.coordinator_calls {
+        if function.is_empty() || !coordinator_names.insert(function.clone()) {
+            return Err(Refusal::IncompleteSource);
+        }
+        if calls
+            .iter()
+            .any(|call| call.function.as_str() != function.as_str())
+            || calls
+                .windows(2)
+                .any(|pair| pair[0].ordinal >= pair[1].ordinal)
+        {
+            return Err(Refusal::IncompleteSource);
+        }
+    }
+    if ![
+        "validate_native_parameters",
+        "measure_schema_input",
+        "serialized_json_bytes",
+    ]
+    .into_iter()
+    .all(|required| coordinator_names.contains(required))
+    {
         return Err(Refusal::IncompleteSource);
     }
     for owner in &composition.owners {
@@ -1826,6 +1858,7 @@ fn derive_current_derivations(
                 &generated_storage,
                 facts.input_stack,
                 facts.caller,
+                facts.coordinator_calls,
             )
         });
     Ok(DerivationResults {
@@ -2647,6 +2680,7 @@ struct StorageWorkFacts<'a> {
     numeric: &'a operations::premises::CurrentPremiseObservation,
     input_stack: &'a Result<stack::InputStackData, work::CallerRefusal>,
     caller: &'a Result<work::CallerInspection, work::CallerRefusal>,
+    coordinator_calls: &'a BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -2875,6 +2909,7 @@ fn inspect_current_report(
                         numeric: &source.numeric,
                         input_stack: &source.input_stack,
                         caller: &source.caller,
+                        coordinator_calls: &source.calls.coordinator,
                     }),
                 },
                 census,
@@ -4797,6 +4832,7 @@ mod tests {
         );
         assert!(composition.input_frame_count > 0);
         assert!(composition.input_target_bytes_unavailable);
+        assert_eq!(composition.coordinator_calls.len(), 22);
         assert!(composition.caller_contract_present);
         assert!(!composition.caller_functions.is_empty());
 
@@ -4806,6 +4842,29 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "a missing generated owner cannot borrow the complete dispatch roster"
+        );
+
+        let mut changed = composition.clone();
+        changed.coordinator_calls.pop();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "a missing coordinator function refuses the source handoff"
+        );
+
+        let mut changed = composition.clone();
+        let Some((_, calls)) = changed
+            .coordinator_calls
+            .iter_mut()
+            .find(|(_, calls)| !calls.is_empty())
+        else {
+            panic!("the source coordinator includes call sites");
+        };
+        calls[0].function.push_str("_drift");
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "coordinator call identity remains bound to its owning function"
         );
 
         let mut changed = composition.clone();
