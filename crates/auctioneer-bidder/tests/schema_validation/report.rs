@@ -541,6 +541,7 @@ struct DerivationResults {
     work: DerivationResult,
     partial_source_work: Result<operations::WorkLedger, Refusal>,
     structural_stack: DerivationResult,
+    partial_structural_stack_source: Result<StructuralStackSourceComposition, Refusal>,
     shape_correspondence: DerivationResult,
     attempted_work: DerivationResult,
     generated_storage: Vec<GeneratedStorageSchedule>,
@@ -549,6 +550,173 @@ struct DerivationResults {
     callback_storage_peak_bytes: Result<usize, Refusal>,
     storage_entropy_population: Result<StorageEntropyPopulation, Refusal>,
     storage_proof_inputs: StorageProofInputs,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StructuralStackOwnerSource {
+    owner: String,
+    marker: String,
+    roots: [usize; 2],
+    generated_roots: Vec<usize>,
+    function_frames: Vec<usize>,
+    target_frames_unavailable: bool,
+    cache_initializers: usize,
+    partial_cleanup_paths: usize,
+    unwind_cleanup_paths: usize,
+    dispatch_owner: String,
+    dispatch_marker: String,
+    dispatch_roots: [usize; 2],
+    dispatch_release_roster: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+// Partial source handoff only: coordinator frames and required dependency stack
+// slots are intentionally absent, so this cannot complete StructuralStack.
+struct StructuralStackSourceComposition {
+    owners: Vec<StructuralStackOwnerSource>,
+    input_frame_count: usize,
+    input_target_bytes_unavailable: bool,
+    caller_functions: Vec<String>,
+    caller_contract_present: bool,
+}
+
+fn derive_partial_structural_stack_source(
+    schedules: &[GeneratedStorageSchedule],
+    input_stack: &Result<stack::InputStackData, work::CallerRefusal>,
+    caller: &Result<work::CallerInspection, work::CallerRefusal>,
+) -> Result<StructuralStackSourceComposition, Refusal> {
+    let mut owners = Vec::with_capacity(schedules.len());
+    for row in schedules {
+        let stack_data = row
+            .stack
+            .as_ref()
+            .map_err(|_error| Refusal::IncompleteSource)?;
+        let dispatch = row
+            .dispatch
+            .as_ref()
+            .map_err(|_error| Refusal::IncompleteSource)?;
+        let roots = row.schedule.roots();
+        let paths = stack_data
+            .cache_cleanup_paths()
+            .map_err(|_error| Refusal::IncompleteSource)?;
+        let partial_cleanup_paths = paths
+            .iter()
+            .filter(|path| path.kind == stack::CacheCleanupKind::ReturnedNone)
+            .count();
+        let unwind_cleanup_paths = paths
+            .iter()
+            .filter(|path| path.kind == stack::CacheCleanupKind::Unwind)
+            .count();
+        let initializer_count = row.schedule.initializers().count();
+        let expected_unwind_count = initializer_count
+            .checked_add(1)
+            .ok_or(Refusal::IncompleteSource)?;
+        if partial_cleanup_paths != row.cleanup.partial_return_paths
+            || unwind_cleanup_paths != row.cleanup.unwind_paths
+            || partial_cleanup_paths != initializer_count
+            || unwind_cleanup_paths != expected_unwind_count
+        {
+            return Err(Refusal::IncompleteSource);
+        }
+        let association = dispatch.association();
+        let mut generated_roots = stack_data.roots().to_vec();
+        generated_roots.sort_unstable();
+        let mut dispatch_release_roster = dispatch
+            .release_roster()
+            .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
+            .collect::<Vec<_>>();
+        dispatch_release_roster.sort();
+        owners.push(StructuralStackOwnerSource {
+            owner: row.owner.clone(),
+            marker: row.marker.clone(),
+            roots: [roots.0, roots.1],
+            generated_roots,
+            function_frames: stack_data.function_frames().collect(),
+            target_frames_unavailable: stack_data.target_frames_unavailable(),
+            cache_initializers: initializer_count,
+            partial_cleanup_paths,
+            unwind_cleanup_paths,
+            dispatch_owner: association.0.to_owned(),
+            dispatch_marker: association.1.to_owned(),
+            dispatch_roots: association.2,
+            dispatch_release_roster,
+        });
+    }
+    owners.sort_by(|left, right| (&left.owner, &left.marker).cmp(&(&right.owner, &right.marker)));
+
+    let input_stack = input_stack
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let caller = caller
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let mut caller_functions = caller.functions.keys().cloned().collect::<Vec<_>>();
+    caller_functions.sort();
+    let composition = StructuralStackSourceComposition {
+        owners,
+        input_frame_count: input_stack
+            .own_frame_count()
+            .ok_or(Refusal::IncompleteSource)?,
+        input_target_bytes_unavailable: input_stack
+            .target_frames_unavailable()
+            .ok_or(Refusal::IncompleteSource)?,
+        caller_functions,
+        caller_contract_present: caller.contract.is_ok(),
+    };
+    check_structural_stack_source_composition(&composition)?;
+    Ok(composition)
+}
+
+fn check_structural_stack_source_composition(
+    composition: &StructuralStackSourceComposition,
+) -> Result<(), Refusal> {
+    if composition.owners.is_empty()
+        || composition.input_frame_count == 0
+        || !composition.input_target_bytes_unavailable
+        || composition.caller_functions.is_empty()
+        || !composition.caller_contract_present
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let expected_roster = composition
+        .owners
+        .iter()
+        .map(|owner| (owner.owner.clone(), owner.marker.clone()))
+        .collect::<BTreeSet<_>>();
+    if expected_roster.len() != composition.owners.len() {
+        return Err(Refusal::IncompleteSource);
+    }
+    for owner in &composition.owners {
+        let frames = owner
+            .function_frames
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let dispatch_roster = owner
+            .dispatch_release_roster
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let mut expected_roots = owner.roots.to_vec();
+        expected_roots.sort_unstable();
+        if owner.owner != owner.dispatch_owner
+            || owner.marker != owner.dispatch_marker
+            || owner.roots[0] == owner.roots[1]
+            || owner.generated_roots != expected_roots
+            || owner.dispatch_roots != owner.roots
+            || !owner.target_frames_unavailable
+            || !frames.contains(&owner.roots[0])
+            || !frames.contains(&owner.roots[1])
+            || frames.len() != owner.function_frames.len()
+            || owner.partial_cleanup_paths != owner.cache_initializers
+            || owner.cache_initializers.checked_add(1) != Some(owner.unwind_cleanup_paths)
+            || dispatch_roster != expected_roster
+            || dispatch_roster.len() != owner.dispatch_release_roster.len()
+        {
+            return Err(Refusal::IncompleteSource);
+        }
+    }
+    Ok(())
 }
 
 impl DerivationResults {
@@ -1652,11 +1820,20 @@ fn derive_current_derivations(
     let partial_source_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
         derive_partial_source_work(bodies, facts, &storage_work_join)
     });
+    let partial_structural_stack_source =
+        storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
+            derive_partial_structural_stack_source(
+                &generated_storage,
+                facts.input_stack,
+                facts.caller,
+            )
+        });
     Ok(DerivationResults {
         storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
         partial_source_work,
         structural_stack: DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
+        partial_structural_stack_source,
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
@@ -2468,6 +2645,8 @@ struct StorageWorkFacts<'a> {
     seed_entries: &'a Result<work::SeedEntryPopulation, work::SeedRefusal>,
     histories: &'a work::SourceHistories,
     numeric: &'a operations::premises::CurrentPremiseObservation,
+    input_stack: &'a Result<stack::InputStackData, work::CallerRefusal>,
+    caller: &'a Result<work::CallerInspection, work::CallerRefusal>,
 }
 
 impl<'a> ValidationSourceFacts<'a> {
@@ -2694,6 +2873,8 @@ fn inspect_current_report(
                         seed_entries: &source.seed_entries,
                         histories: &source.histories,
                         numeric: &source.numeric,
+                        input_stack: &source.input_stack,
+                        caller: &source.caller,
                     }),
                 },
                 census,
@@ -4579,6 +4760,7 @@ mod tests {
             Err(error) => panic!("actual Work-owned entropy population: {error:?}"),
         };
         assert_storage_entropy_population(inspection, work_counts);
+        assert_structural_stack_source(inspection);
         assert_storage_completion_refusals(inspection);
         assert_storage_completion_status(inspection);
         assert_storage_entropy_count_mutations(storage_join, work_counts);
@@ -4597,6 +4779,81 @@ mod tests {
                 .as_ref()
                 .map(|population| population.counts()),
             Ok(work_counts)
+        );
+    }
+
+    fn assert_structural_stack_source(inspection: &ReportInspection) {
+        let composition = match &inspection.derivations.partial_structural_stack_source {
+            Ok(composition) => composition,
+            Err(error) => panic!("actual structural-stack source join: {error:?}"),
+        };
+        assert_eq!(
+            super::check_structural_stack_source_composition(composition),
+            Ok(())
+        );
+        assert_eq!(
+            composition.owners.len(),
+            inspection.derivations.generated_storage.len()
+        );
+        assert!(composition.input_frame_count > 0);
+        assert!(composition.input_target_bytes_unavailable);
+        assert!(composition.caller_contract_present);
+        assert!(!composition.caller_functions.is_empty());
+
+        let mut changed = composition.clone();
+        changed.owners.remove(0);
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "a missing generated owner cannot borrow the complete dispatch roster"
+        );
+
+        let mut changed = composition.clone();
+        changed.owners[0].marker.push_str("_drift");
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "a mismatched owner/marker cannot reuse another dispatch's roots"
+        );
+
+        let mut changed = composition.clone();
+        changed.owners[0].generated_roots.pop();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "generated function roots remain bound to the owner schedule"
+        );
+
+        let mut changed = composition.clone();
+        changed.owners[0].dispatch_roots.swap(0, 1);
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "dispatch roots remain bound to the generated owner roots"
+        );
+
+        let mut changed = composition.clone();
+        changed.owners[0].target_frames_unavailable = false;
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "source frames cannot be misreported as target-byte evidence"
+        );
+
+        let mut changed = composition.clone();
+        changed.input_frame_count = 0;
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "missing input-stack frames refuse the source composition"
+        );
+
+        let mut changed = composition.clone();
+        changed.caller_contract_present = false;
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "missing exchange-caller source cannot be represented as an empty stack"
         );
     }
 
