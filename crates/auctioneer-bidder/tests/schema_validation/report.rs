@@ -589,6 +589,7 @@ struct StructuralStackSourceComposition {
     caller_admission_calls: Vec<(String, operations::source_syntax::OriginalCall)>,
     validation_callback_roots: Vec<(String, String, usize)>,
     caller_functions: Vec<String>,
+    caller_contract: work::CallerContract,
     caller_contract_present: bool,
 }
 
@@ -674,6 +675,11 @@ fn derive_partial_structural_stack_source(
     let caller = caller
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?;
+    let caller_contract = caller
+        .contract
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?
+        .clone();
     let coordinator_stack = coordinator_stack
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?;
@@ -718,11 +724,45 @@ fn derive_partial_structural_stack_source(
         caller_admission_calls,
         validation_callback_roots,
         caller_functions,
+        caller_contract,
         caller_contract_present: caller.contract.is_ok(),
     };
     check_structural_stack_source_composition(&composition)?;
+    check_exchange_caller_source(&composition, caller)?;
     check_source_generated_stack_rosters(&composition, schedules)?;
     Ok(composition)
+}
+
+fn check_exchange_caller_source(
+    composition: &StructuralStackSourceComposition,
+    caller: &work::CallerInspection,
+) -> Result<(), Refusal> {
+    let expected = caller
+        .contract
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let mut expected_functions = caller.functions.keys().cloned().collect::<Vec<_>>();
+    expected_functions.sort();
+    let mut expected_admission_calls = caller
+        .functions
+        .iter()
+        .flat_map(|(function, calls)| {
+            calls
+                .iter()
+                .filter(|call| call.callee == "validate_native_parameters")
+                .map(|call| (function.clone(), call.clone()))
+        })
+        .collect::<Vec<_>>();
+    expected_admission_calls
+        .sort_by(|left, right| (&left.0, left.1.ordinal).cmp(&(&right.0, right.1.ordinal)));
+    if !composition.caller_contract_present
+        || composition.caller_contract != *expected
+        || composition.caller_functions != expected_functions
+        || composition.caller_admission_calls != expected_admission_calls
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(())
 }
 
 fn check_source_generated_stack_rosters(
@@ -5126,6 +5166,14 @@ mod tests {
             super::check_structural_stack_source_composition(composition),
             Ok(())
         );
+        let caller = match &inspection.caller {
+            Ok(caller) => caller,
+            Err(error) => panic!("actual exchange caller inspection: {error:?}"),
+        };
+        assert_eq!(
+            super::check_exchange_caller_source(composition, caller),
+            Ok(())
+        );
         assert_eq!(
             super::check_source_generated_stack_rosters(
                 composition,
@@ -5365,6 +5413,18 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "missing exchange-caller source cannot be represented as an empty stack"
+        );
+
+        let caller = match &inspection.caller {
+            Ok(caller) => caller,
+            Err(error) => panic!("actual exchange caller inspection: {error:?}"),
+        };
+        let mut changed = composition.clone();
+        changed.caller_functions.pop();
+        assert_eq!(
+            super::check_exchange_caller_source(&changed, caller),
+            Err(super::Refusal::IncompleteSource),
+            "a missing exchange-caller function cannot be omitted from the stack census"
         );
     }
 

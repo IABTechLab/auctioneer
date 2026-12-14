@@ -41,7 +41,7 @@ pub(super) use caller::source_paths as caller_source_paths;
 #[cfg(test)]
 pub(super) use caller::tests::{assert_consumed_projection, consumed_source_setup};
 pub(super) use caller::{
-    CallerInspection, CallerUnit as CallerSourceUnit, Refusal as CallerRefusal,
+    CallerContract, CallerInspection, CallerUnit as CallerSourceUnit, Refusal as CallerRefusal,
     join_consumed_sources as join_caller_sources,
 };
 #[cfg(test)]
