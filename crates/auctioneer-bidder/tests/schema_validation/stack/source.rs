@@ -142,6 +142,45 @@ pub(in crate::schema_validation) struct SourceDependencyStackBoundary {
     pub operation: SourceDependencyOperation,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SourceStackFrame {
+    Function(usize),
+    Callback(Site),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SourceStackDutyKind {
+    Primitive {
+        primitive: Primitive,
+        callee: String,
+    },
+    Service(ServiceBinding),
+    Cleanup,
+    CacheDrop {
+        field: String,
+        program: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct SourceStackDuty {
+    pub site: Site,
+    pub kind: SourceStackDutyKind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct SourceStackActivePath {
+    pub frames: Vec<SourceStackFrame>,
+    pub calls: Vec<Site>,
+    pub duties: Vec<SourceStackDuty>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct SourceStackCallEdge {
+    pub site: Site,
+    pub target: usize,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     MissingCallee(usize),
@@ -173,6 +212,36 @@ impl GeneratedStackData {
                 FrameKey::Function(id) => Some(*id),
                 FrameKey::Callback(_) => None,
             })
+    }
+
+    pub(in crate::schema_validation) fn source_call_edges(&self) -> Vec<SourceStackCallEdge> {
+        self.shape
+            .calls
+            .iter()
+            .map(|edge| SourceStackCallEdge {
+                site: edge.site.clone(),
+                target: edge.target,
+            })
+            .collect()
+    }
+
+    pub(in crate::schema_validation) fn source_active_paths(&self) -> Vec<SourceStackActivePath> {
+        self.shape
+            .paths
+            .iter()
+            .map(|path| SourceStackActivePath {
+                frames: path
+                    .frames
+                    .iter()
+                    .map(|frame| match frame {
+                        FrameKey::Function(id) => SourceStackFrame::Function(*id),
+                        FrameKey::Callback(site) => SourceStackFrame::Callback(site.clone()),
+                    })
+                    .collect(),
+                calls: path.calls.clone(),
+                duties: path.duties.iter().map(source_stack_duty).collect(),
+            })
+            .collect()
     }
 
     pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> bool {
@@ -261,6 +330,25 @@ impl GeneratedStackData {
             });
         }
         Ok(paths)
+    }
+}
+
+fn source_stack_duty(duty: &StackDuty) -> SourceStackDuty {
+    let kind = match &duty.kind {
+        DutyKind::Primitive(primitive, callee) => SourceStackDutyKind::Primitive {
+            primitive: *primitive,
+            callee: callee.clone(),
+        },
+        DutyKind::Service(binding) => SourceStackDutyKind::Service(binding.clone()),
+        DutyKind::Cleanup => SourceStackDutyKind::Cleanup,
+        DutyKind::CacheDrop { field, program } => SourceStackDutyKind::CacheDrop {
+            field: field.clone(),
+            program: program.clone(),
+        },
+    };
+    SourceStackDuty {
+        site: duty.site.clone(),
+        kind,
     }
 }
 

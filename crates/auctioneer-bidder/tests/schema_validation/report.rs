@@ -559,6 +559,8 @@ struct StructuralStackOwnerSource {
     roots: [usize; 2],
     generated_roots: Vec<usize>,
     function_frames: Vec<usize>,
+    generated_call_edges: Vec<stack::SourceStackCallEdge>,
+    generated_active_paths: Vec<stack::SourceStackActivePath>,
     target_frames_unavailable: bool,
     cache_initializers: usize,
     partial_cleanup_paths: usize,
@@ -647,6 +649,8 @@ fn derive_partial_structural_stack_source(
             roots: [roots.0, roots.1],
             generated_roots,
             function_frames: stack_data.function_frames().collect(),
+            generated_call_edges: stack_data.source_call_edges(),
+            generated_active_paths: stack_data.source_active_paths(),
             target_frames_unavailable: stack_data.target_frames_unavailable(),
             cache_initializers: initializer_count,
             partial_cleanup_paths,
@@ -717,11 +721,11 @@ fn derive_partial_structural_stack_source(
         caller_contract_present: caller.contract.is_ok(),
     };
     check_structural_stack_source_composition(&composition)?;
-    check_source_dependency_stack_rosters(&composition, schedules)?;
+    check_source_generated_stack_rosters(&composition, schedules)?;
     Ok(composition)
 }
 
-fn check_source_dependency_stack_rosters(
+fn check_source_generated_stack_rosters(
     composition: &StructuralStackSourceComposition,
     schedules: &[GeneratedStorageSchedule],
 ) -> Result<(), Refusal> {
@@ -755,6 +759,8 @@ fn check_source_dependency_stack_rosters(
         let expected = stack_data
             .source_dependency_stack_boundaries()
             .map_err(|_error| Refusal::IncompleteSource)?;
+        let expected_call_edges = stack_data.source_call_edges();
+        let expected_active_paths = stack_data.source_active_paths();
         let dispatch = schedule
             .dispatch
             .as_ref()
@@ -767,6 +773,9 @@ fn check_source_dependency_stack_rosters(
         expected_release_roster.sort();
         if expected.is_empty()
             || owner.source_dependency_boundaries != expected
+            || expected_active_paths.is_empty()
+            || owner.generated_call_edges != expected_call_edges
+            || owner.generated_active_paths != expected_active_paths
             || owner.dispatch_owner != dispatch_owner
             || owner.dispatch_marker != dispatch_marker
             || owner.dispatch_function != dispatch.dispatcher_identity()
@@ -5118,7 +5127,7 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            super::check_source_dependency_stack_rosters(
+            super::check_source_generated_stack_rosters(
                 composition,
                 &inspection.derivations.generated_storage,
             ),
@@ -5151,6 +5160,12 @@ mod tests {
             composition
                 .owners
                 .iter()
+                .all(|owner| !owner.generated_active_paths.is_empty())
+        );
+        assert!(
+            composition
+                .owners
+                .iter()
                 .all(|owner| owner.dispatch_frame_unavailable)
         );
         assert_eq!(composition.coordinator_calls.len(), 22);
@@ -5169,7 +5184,7 @@ mod tests {
         let mut changed = composition.clone();
         changed.owners[0].source_dependency_boundaries.pop();
         assert_eq!(
-            super::check_source_dependency_stack_rosters(
+            super::check_source_generated_stack_rosters(
                 &changed,
                 &inspection.derivations.generated_storage,
             ),
@@ -5178,11 +5193,40 @@ mod tests {
         );
 
         let mut changed = composition.clone();
+        changed.owners[0].generated_active_paths.pop();
+        assert_eq!(
+            super::check_source_generated_stack_rosters(
+                &changed,
+                &inspection.derivations.generated_storage,
+            ),
+            Err(super::Refusal::IncompleteSource),
+            "a missing generated active path cannot disappear from source composition"
+        );
+
+        let Some(owner_index) = composition
+            .owners
+            .iter()
+            .position(|owner| !owner.generated_call_edges.is_empty())
+        else {
+            panic!("generated validation functions retain internal call edges");
+        };
+        let mut changed = composition.clone();
+        changed.owners[owner_index].generated_call_edges.pop();
+        assert_eq!(
+            super::check_source_generated_stack_rosters(
+                &changed,
+                &inspection.derivations.generated_storage,
+            ),
+            Err(super::Refusal::IncompleteSource),
+            "a missing generated call edge cannot disappear from source composition"
+        );
+
+        let mut changed = composition.clone();
         changed.owners[0].dispatch_root_calls[1]
             .callee
             .push_str("_drift");
         assert_eq!(
-            super::check_source_dependency_stack_rosters(
+            super::check_source_generated_stack_rosters(
                 &changed,
                 &inspection.derivations.generated_storage,
             ),
