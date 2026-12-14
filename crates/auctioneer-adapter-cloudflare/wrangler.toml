@@ -1,7 +1,7 @@
 name = "auctioneer-adapter-cloudflare"
 main = "build/worker/shim.mjs"
 compatibility_date = "2023-05-01"
-compatibility_flags = ["enable_weak_ref"]
+compatibility_flags = ["enable_weak_ref", "enable_request_signal", "cache_option_enabled"]
 
 # Worker Env bindings are not process environment variables. Keep every
 # non-secret key queried by auctioneer and the pinned EdgeZero reader explicit.

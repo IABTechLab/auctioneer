@@ -44,6 +44,7 @@ use auctioneer_runtime::{
 };
 use edgezero_core::action;
 use edgezero_core::body::Body;
+use edgezero_core::client_info::{ClientInfo, ClientIpSource};
 use edgezero_core::context::RequestContext;
 use edgezero_core::error::{EdgeError, RequestBodyOverflowOrigin};
 use edgezero_core::http::{
@@ -57,6 +58,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::iter::once;
+use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use time::OffsetDateTime;
 
@@ -384,16 +386,18 @@ async fn auction_inner(
     };
     drop(host);
     let credential_loader = CredentialLoader::capture(&ctx);
+    let verified_client_ip = trusted_client_ip(ctx.client_info());
     let (body_bytes, raw_headers) = match read_auction_body(ctx, resources).await {
         Ok(input) => input,
         Err(error) => return refuse_preparation(preparation, error, clock.as_ref()),
     };
+    let formatted_client_ip = verified_client_ip.map(|address| address.to_string());
     let (policy, prepaid) = preparation;
     let preparation_result = prepare_auction(
         &policy,
         AuctionInput::Json {
             bytes: body_bytes.as_ref(),
-            headers: headers_from_http(&raw_headers),
+            headers: headers_from_http(&raw_headers, formatted_client_ip.as_deref()),
         },
         AuctionServices {
             resources,
@@ -419,6 +423,7 @@ async fn auction_inner(
     drop(policy);
     drop(body_bytes);
     drop(raw_headers);
+    drop(formatted_client_ip);
     let prepared = match preparation_result {
         Ok(operation) => operation,
         Err(failure) => return refuse_shared(failure, debug_requested, clock.as_ref()),
@@ -1065,15 +1070,27 @@ pub(crate) fn effective_host_aliases(
         .collect()
 }
 
-fn headers_from_http(headers: &HeaderMap) -> RequestHeaders<'_> {
+fn trusted_client_ip(info: Option<&ClientInfo>) -> Option<IpAddr> {
+    let address = info?.effective_client().captured()?;
+    matches!(
+        address.source(),
+        ClientIpSource::TrustedForwarded | ClientIpSource::TrustedXForwardedFor
+    )
+    .then_some(address.ip())
+}
+
+fn headers_from_http<'a>(
+    headers: &'a HeaderMap,
+    verified_client_ip: Option<&'a str>,
+) -> RequestHeaders<'a> {
     RequestHeaders {
         referer: headers.get("referer").and_then(|v| v.to_str().ok()),
         user_agent: headers.get("user-agent").and_then(|v| v.to_str().ok()),
         dnt: headers.get("dnt").and_then(|v| v.to_str().ok()),
         sec_gpc: headers.get("sec-gpc").and_then(|v| v.to_str().ok()),
-        true_client_ip: headers.get("true-client-ip").and_then(|v| v.to_str().ok()),
-        x_forwarded_for: headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
-        x_real_ip: headers.get("x-real-ip").and_then(|v| v.to_str().ok()),
+        true_client_ip: None,
+        x_forwarded_for: verified_client_ip,
+        x_real_ip: None,
         remote_addr: None,
         content_encoding: headers
             .get("content-encoding")
@@ -1085,6 +1102,146 @@ fn headers_from_http(headers: &HeaderMap) -> RequestHeaders<'_> {
 mod tests {
     use super::BidderInfoIndex;
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    mod http_client_ip {
+        use super::super::{headers_from_http, trusted_client_ip};
+        use edgezero_core::client_info::{
+            Capture, ClientAddress, ClientInfo, ClientIpSource, PeerAddress, UnavailableReason,
+        };
+        use edgezero_core::http::{HeaderMap, HeaderValue};
+        use std::net::IpAddr;
+
+        const ADDRESSES: [&str; 2] = ["8.8.4.123", "2001:4860:4860::8844"];
+
+        fn info(effective: Capture<ClientAddress>) -> ClientInfo {
+            ClientInfo::new(
+                Capture::Captured(PeerAddress::new("1.1.1.1:443".parse().unwrap())),
+                effective,
+                Capture::Unavailable(UnavailableReason::NotExposed),
+                Capture::Unavailable(UnavailableReason::NotExposed),
+            )
+        }
+
+        fn raw_headers(spoofed: Option<&str>) -> HeaderMap {
+            let mut headers = HeaderMap::new();
+            for (name, value) in [
+                ("referer", "https://publisher.example/page"),
+                ("user-agent", "privacy-wire-agent"),
+                ("dnt", "1"),
+                ("sec-gpc", "1"),
+                ("content-encoding", "identity"),
+            ] {
+                headers.insert(name, HeaderValue::from_static(value));
+            }
+            if let Some(address) = spoofed {
+                for name in ["true-client-ip", "x-forwarded-for", "x-real-ip"] {
+                    headers.insert(name, HeaderValue::from_str(address).unwrap());
+                }
+            }
+            headers
+        }
+
+        fn assert_http_headers(headers: &HeaderMap, verified: Option<IpAddr>) {
+            let formatted = verified.map(|address| address.to_string());
+            let mapped = headers_from_http(headers, formatted.as_deref());
+            assert_eq!(mapped.x_forwarded_for, formatted.as_deref());
+            assert_eq!(mapped.true_client_ip, None);
+            assert_eq!(mapped.x_real_ip, None);
+            assert_eq!(mapped.remote_addr, None);
+            assert_eq!(mapped.referer, Some("https://publisher.example/page"));
+            assert_eq!(mapped.user_agent, Some("privacy-wire-agent"));
+            assert_eq!(mapped.dnt, Some("1"));
+            assert_eq!(mapped.sec_gpc, Some("1"));
+            assert_eq!(mapped.content_encoding, Some("identity"));
+        }
+
+        #[test]
+        fn trusted_chain_sources_accept_both_address_families() {
+            for source in [
+                ClientIpSource::TrustedForwarded,
+                ClientIpSource::TrustedXForwardedFor,
+            ] {
+                for address in ADDRESSES {
+                    let parsed_address = address.parse().unwrap();
+                    let snapshot = info(Capture::Captured(ClientAddress::new(
+                        parsed_address,
+                        source,
+                    )));
+                    assert_eq!(
+                        snapshot.effective_client().captured().unwrap().ip(),
+                        parsed_address
+                    );
+                    assert_eq!(
+                        snapshot.effective_client().captured().unwrap().source(),
+                        source
+                    );
+                    assert_eq!(
+                        trusted_client_ip(Some(&snapshot)),
+                        Some(parsed_address),
+                        "{source:?}"
+                    );
+                    assert_http_headers(&raw_headers(None), Some(parsed_address));
+                }
+            }
+        }
+
+        #[test]
+        fn raw_ip_headers_cannot_override_verified_addresses() {
+            for accepted in ADDRESSES {
+                for spoofed in ["9.9.9.9", "2606:4700:4700::1111"] {
+                    let mut headers = raw_headers(Some(spoofed));
+                    // Each conflicting authority varies independently of the verified fact.
+                    for name in ["true-client-ip", "x-forwarded-for", "x-real-ip"] {
+                        headers.insert(name, HeaderValue::from_static("4.2.2.2"));
+                        assert_http_headers(&headers, Some(accepted.parse().unwrap()));
+                        headers.insert(name, HeaderValue::from_str(spoofed).unwrap());
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn non_chain_sources_never_supply_an_implicit_address() {
+            for source in [
+                ClientIpSource::AuthenticatedHeader,
+                ClientIpSource::Cloudflare,
+                ClientIpSource::DirectPeer,
+                ClientIpSource::Fastly,
+                ClientIpSource::PeerFallback(UnavailableReason::Missing),
+                ClientIpSource::PeerFallback(UnavailableReason::NotExposed),
+                ClientIpSource::PeerFallback(UnavailableReason::Rejected),
+            ] {
+                for address in ADDRESSES {
+                    let snapshot = info(Capture::Captured(ClientAddress::new(
+                        address.parse().unwrap(),
+                        source,
+                    )));
+                    assert!(snapshot.effective_client().captured().is_some());
+                    assert_eq!(trusted_client_ip(Some(&snapshot)), None, "{source:?}");
+                    for spoofed in [None, Some("9.9.9.9"), Some("2606:4700:4700::1111")] {
+                        assert_http_headers(&raw_headers(spoofed), None);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn absent_and_unavailable_metadata_never_use_raw_headers_or_the_peer() {
+            for reason in [
+                UnavailableReason::Missing,
+                UnavailableReason::NotExposed,
+                UnavailableReason::Rejected,
+            ] {
+                let snapshot = info(Capture::Unavailable(reason));
+                assert!(snapshot.direct_peer().captured().is_some());
+                assert_eq!(trusted_client_ip(Some(&snapshot)), None);
+                for spoofed in [None, Some("9.9.9.9"), Some("2606:4700:4700::1111")] {
+                    assert_http_headers(&raw_headers(spoofed), None);
+                    assert_eq!(trusted_client_ip(None), None);
+                }
+            }
+        }
+    }
+
     mod original_extension {
         use super::super::{
             BidderFanout, BidderInfo, BidderRegistry, Body, StatusCode, TestFanoutHandle,
