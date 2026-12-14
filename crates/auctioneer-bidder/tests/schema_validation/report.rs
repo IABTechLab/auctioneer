@@ -1225,24 +1225,30 @@ fn check_caller_admission_roster(
 fn check_structural_stack_callback_roots(
     composition: &StructuralStackSourceComposition,
 ) -> Result<(), Refusal> {
-    let mut expected_callback_roots = composition
+    let expected_callback_roots = composition
         .owners
         .iter()
         .map(|owner| (owner.owner.clone(), owner.marker.clone(), owner.roots[1]))
         .collect::<Vec<_>>();
-    expected_callback_roots.sort();
-    let mut actual_callback_roots = composition.validation_callback_roots.clone();
-    actual_callback_roots.sort();
-    let callback_root_ids = actual_callback_roots
-        .iter()
-        .map(|(_, _, root)| *root)
-        .collect::<BTreeSet<_>>();
-    if actual_callback_roots != expected_callback_roots
-        || callback_root_ids.len() != actual_callback_roots.len()
-    {
+    if !callback_root_roster_matches(
+        &expected_callback_roots,
+        &composition.validation_callback_roots,
+    ) {
         return Err(Refusal::IncompleteSource);
     }
     Ok(())
+}
+
+fn callback_root_roster_matches(
+    expected: &[(String, String, usize)],
+    actual: &[(String, String, usize)],
+) -> bool {
+    // Recipe function IDs are local to an owner, not a global namespace.
+    let expected_ids = expected.iter().collect::<BTreeSet<_>>();
+    let actual_ids = actual.iter().collect::<BTreeSet<_>>();
+    expected_ids.len() == expected.len()
+        && actual_ids.len() == actual.len()
+        && expected_ids == actual_ids
 }
 
 fn input_stack_source_is_composed(composition: &StructuralStackSourceComposition) -> bool {
@@ -3527,9 +3533,13 @@ fn inspect_current_sources(
                 Err(stack::CoordinatorStackRefusal::SourceProfile),
             ),
         };
+    let helper_runtime = dependencies
+        .helper_runtime_registry(manifest)
+        .map_err(|_error| Refusal::RegistryBinding)?;
     let numeric = operations::premises::PremiseData::from_current(operations::premises::Binding {
         build: &build,
         registry,
+        helper_runtime: &helper_runtime,
         programs: &programs,
         scalar: scalar.as_ref().map_err(|_error| {
             Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
@@ -4037,8 +4047,9 @@ mod tests {
     };
     use crate::schema_validation::operations::premises::programs::CurrentPrograms;
     use crate::schema_validation::operations::premises::tests::{
-        CurrentPremiseControl, collect_current_observation_controls,
-        collect_current_premise_controls, collect_current_scalar_site_controls,
+        CurrentPremiseControl, collect_current_helper_runtime_controls,
+        collect_current_observation_controls, collect_current_premise_controls,
+        collect_current_scalar_site_controls,
     };
     use crate::schema_validation::operations::premises::{Binding, CurrentBuildData};
     use crate::schema_validation::{
@@ -4057,6 +4068,49 @@ mod tests {
     };
     use syn::ext::IdentExt as _;
     use syn::visit_mut::{self, VisitMut};
+
+    #[test]
+    fn callback_roots_use_the_complete_owner_local_identity() {
+        let expected = vec![
+            ("fake_owner_a".to_owned(), "FakeA".to_owned(), 3),
+            ("fake_owner_b".to_owned(), "FakeB".to_owned(), 3),
+        ];
+        assert!(super::callback_root_roster_matches(&expected, &expected));
+        let mut reordered = expected.clone();
+        reordered.reverse();
+        assert!(super::callback_root_roster_matches(&expected, &reordered));
+        assert!(!super::callback_root_roster_matches(
+            &expected,
+            &expected[..1]
+        ));
+
+        let mut duplicated = expected.clone();
+        duplicated[1] = duplicated[0].clone();
+        assert!(!super::callback_root_roster_matches(&expected, &duplicated));
+        assert!(!super::callback_root_roster_matches(
+            &duplicated,
+            &duplicated
+        ));
+
+        let mut wrong_function = expected.clone();
+        wrong_function[1].2 = 4;
+        assert!(!super::callback_root_roster_matches(
+            &expected,
+            &wrong_function
+        ));
+        let mut wrong_owner = expected.clone();
+        wrong_owner[1].0 = "fake_other_owner".to_owned();
+        assert!(!super::callback_root_roster_matches(
+            &expected,
+            &wrong_owner
+        ));
+        let mut wrong_marker = expected.clone();
+        wrong_marker[1].1 = "FakeOther".to_owned();
+        assert!(!super::callback_root_roster_matches(
+            &expected,
+            &wrong_marker
+        ));
+    }
 
     #[test]
     fn single_dispatch_storage_uses_maximum_owner_peak() {
@@ -4938,6 +4992,7 @@ mod tests {
     struct NumericControlGroups {
         original: Vec<CurrentPremiseControl>,
         scalar_sites: Vec<CurrentPremiseControl>,
+        helper_runtime: Vec<CurrentPremiseControl>,
     }
 
     type CapturedNumericControls<'source> = (
@@ -4971,9 +5026,13 @@ mod tests {
                 .map_err(|_error| {
                     Refusal::DependencyProfile(operations::premises::Refusal::ScalarProfile)
                 })?;
+        let helper_runtime = dependencies
+            .helper_runtime_registry(manifest)
+            .map_err(|_error| Refusal::RegistryBinding)?;
         let context = Binding {
             build: &build,
             registry,
+            helper_runtime: &helper_runtime,
             programs: &programs,
             scalar: &scalar,
             scalar_calls: &inspected.calls.coordinator,
@@ -4985,6 +5044,7 @@ mod tests {
         let controls = NumericControlGroups {
             original: collect_current_premise_controls(context),
             scalar_sites: collect_current_scalar_site_controls(context),
+            helper_runtime: collect_current_helper_runtime_controls(context),
         };
         Ok((programs, build, controls))
     }
@@ -5037,6 +5097,8 @@ mod tests {
         assert_current_numeric_controls(controls.original);
         assert_normal_numeric_controls(observations);
         assert_scalar_site_controls(controls.scalar_sites);
+        assert_eq!(controls.helper_runtime.len(), 9);
+        assert_current_control_outcomes(controls.helper_runtime);
     }
 
     fn retain_scalar_site_control(inspection: &ReportInspection) -> CurrentPremiseControl {
@@ -5102,6 +5164,27 @@ mod tests {
                 &changed,
                 manifest,
                 &retained,
+                view.compiler(),
+            )
+            .map(|_qualification| ())
+            .map_err(Refusal::DependencyProfile),
+            Err(Refusal::DependencyProfile(
+                operations::premises::Refusal::Identity,
+            )),
+        ));
+        let mut recaptured = build.clone();
+        assert!(recaptured.rustc_verbose.contains("release: 1.98.1\n"));
+        recaptured.rustc_verbose = recaptured.rustc_verbose.replace("1.98.1", "1.99.0");
+        let mut recaptured_manifest = manifest.clone();
+        recaptured_manifest["build"]["compiler_verbose"] = json!(recaptured.rustc_verbose);
+        let mut recaptured_binding = view.binding().clone();
+        recaptured_binding["rust_release"] = json!("1.99.0");
+        binding_controls.push((
+            "consistent recapture cannot replace the reviewed Rust release".into(),
+            operations::premises::check_current_build(
+                &recaptured,
+                &recaptured_manifest,
+                &recaptured_binding,
                 view.compiler(),
             )
             .map(|_qualification| ())

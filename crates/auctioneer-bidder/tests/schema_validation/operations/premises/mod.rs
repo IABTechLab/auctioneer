@@ -345,6 +345,7 @@ pub(in crate::schema_validation) enum Refusal {
 pub(in crate::schema_validation) struct Binding<'a, 'source: 'a> {
     pub build: &'a CurrentBuildData,
     pub registry: &'a RegistryProjection,
+    pub helper_runtime: &'a RegistryProjection,
     pub programs: &'a programs::CurrentPrograms<'source>,
     pub scalar: &'a ScalarContract,
     pub scalar_calls: &'a BTreeMap<String, Vec<OriginalCall>>,
@@ -611,6 +612,7 @@ pub(in crate::schema_validation) fn validate(
         binding.dependencies.engine_source(),
         binding.dependencies.engine_features(),
     )?;
+    validate_helper_runtime_dependencies(binding.helper_runtime, binding.registry)?;
     super::lower::check_primitives(slice::from_ref(binding.uuid))
         .map_err(|_error| Refusal::Identity)?;
     programs::check_program_context(binding.view, binding.programs)?;
@@ -834,10 +836,79 @@ pub(in crate::schema_validation) fn validate_dependencies(
 }
 
 pub(in crate::schema_validation) fn validate_helper_runtime_dependencies(
-    _runtime: &RegistryProjection,
-    _scalar_and_uuid: &RegistryProjection,
+    runtime: &RegistryProjection,
+    scalar_and_uuid: &RegistryProjection,
 ) -> Result<Qualification, Refusal> {
-    Err(Refusal::RegistryCoverage)
+    if runtime.packages.len() != 7 {
+        return Err(Refusal::RegistryCoverage);
+    }
+    if runtime.lock_sha256 != scalar_and_uuid.lock_sha256 {
+        return Err(Refusal::Identity);
+    }
+    for name in ["serde_json", "uuid-simd"] {
+        let actual = runtime
+            .packages
+            .get(name)
+            .ok_or(Refusal::RegistryCoverage)?;
+        let matched = scalar_and_uuid
+            .packages
+            .get(name)
+            .ok_or(Refusal::RegistryCoverage)?;
+        if actual != matched {
+            return Err(Refusal::Identity);
+        }
+    }
+    for (name, version, checksum, features) in [
+        (
+            "jsonschema",
+            "0.62.0",
+            "4c5400a8dc340fa3ed743068cf8f3c1719f4f71e1260115dffc64da6bf339135",
+            &["macros"][..],
+        ),
+        (
+            "jsonschema-value",
+            "0.62.0",
+            "fcb55c1402635417a02ce0a53e890ce191cf5b276fc1ec92284fc544d257d127",
+            &["default", "macros", "serde_json"][..],
+        ),
+        (
+            "num-cmp",
+            "0.1.0",
+            "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa",
+            &[][..],
+        ),
+        (
+            "num-traits",
+            "0.2.19",
+            "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841",
+            &["default", "i128", "std"][..],
+        ),
+        (
+            "outref",
+            "0.5.2",
+            "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e",
+            &[][..],
+        ),
+    ] {
+        let actual = runtime
+            .packages
+            .get(name)
+            .ok_or(Refusal::RegistryCoverage)?;
+        if actual.version != version
+            || actual.checksum != checksum
+            || actual.source != "registry+https://github.com/rust-lang/crates.io-index"
+        {
+            return Err(Refusal::Identity);
+        }
+        let expected = features
+            .iter()
+            .map(|feature| (*feature).to_owned())
+            .collect::<BTreeSet<_>>();
+        if actual.features != expected {
+            return Err(Refusal::Features);
+        }
+    }
+    Ok(Qualification::Unqualified)
 }
 
 fn validate_engine(engine: &VerifiedSource, features: &[String]) -> Result<(), Refusal> {
@@ -1332,6 +1403,69 @@ pub(in crate::schema_validation) mod tests {
         let mut candidate = PremiseData::observe(context)?;
         edit(&mut candidate)?;
         validate(&candidate, &context).map(|_qualification| ())
+    }
+
+    pub(in crate::schema_validation) fn collect_current_helper_runtime_controls(
+        context: Binding<'_, '_>,
+    ) -> Vec<CurrentPremiseControl> {
+        let mut controls = Vec::new();
+        for name in [
+            "jsonschema",
+            "jsonschema-value",
+            "num-cmp",
+            "num-traits",
+            "outref",
+            "serde_json",
+            "uuid-simd",
+        ] {
+            let actual = context
+                .dependencies
+                .helper_runtime_registry(context.manifest)
+                .map_err(|_error| Refusal::CurrentContext)
+                .and_then(|mut missing| {
+                    missing
+                        .packages
+                        .remove(name)
+                        .ok_or(Refusal::CurrentContext)?;
+                    current_probe(
+                        Binding {
+                            helper_runtime: &missing,
+                            ..context
+                        },
+                        |_packet| Ok(()),
+                    )
+                });
+            controls.push(CurrentPremiseControl {
+                name: format!("actual typed binding refuses missing helper runtime: {name}"),
+                actual,
+                expected: Err(Refusal::RegistryCoverage),
+            });
+        }
+        let changed_lock = context
+            .dependencies
+            .helper_runtime_registry(context.manifest)
+            .map_err(|_error| Refusal::CurrentContext)
+            .and_then(|mut changed| {
+                changed.lock_sha256.push_str("_fake_changed");
+                current_probe(
+                    Binding {
+                        helper_runtime: &changed,
+                        ..context
+                    },
+                    |_packet| Ok(()),
+                )
+            });
+        controls.push(CurrentPremiseControl {
+            name: "actual typed binding refuses helper runtime from another lock".into(),
+            actual: changed_lock,
+            expected: Err(Refusal::Identity),
+        });
+        controls.push(CurrentPremiseControl {
+            name: "original helper runtime binding remains accepted".into(),
+            actual: current_probe(context, |_packet| Ok(())),
+            expected: Ok(()),
+        });
+        controls
     }
 
     // Association controls edit projected DATA only; report asserts after closing.
@@ -1872,6 +2006,7 @@ pub(in crate::schema_validation) mod tests {
             super::validate_helper_runtime_dependencies(&runtime, &scalar),
             Ok(Qualification::Unqualified)
         );
+        let mut feature_removals = 0_usize;
         for name in [
             "jsonschema",
             "jsonschema-value",
@@ -1902,6 +2037,13 @@ pub(in crate::schema_validation) mod tests {
                 super::validate_helper_runtime_dependencies(&checksum, &scalar),
                 Err(Refusal::Identity)
             );
+            let mut source = helper_runtime_fixture();
+            source.packages.get_mut(name).unwrap().source =
+                "registry+https://example.invalid/index".to_owned();
+            assert_eq!(
+                super::validate_helper_runtime_dependencies(&source, &scalar),
+                Err(Refusal::Identity)
+            );
             let mut features = helper_runtime_fixture();
             assert!(
                 features
@@ -1915,7 +2057,24 @@ pub(in crate::schema_validation) mod tests {
                 super::validate_helper_runtime_dependencies(&features, &scalar),
                 Err(Refusal::Features)
             );
+            for feature in &runtime.packages[name].features {
+                let mut omitted = helper_runtime_fixture();
+                assert!(
+                    omitted
+                        .packages
+                        .get_mut(name)
+                        .unwrap()
+                        .features
+                        .remove(feature)
+                );
+                assert_eq!(
+                    super::validate_helper_runtime_dependencies(&omitted, &scalar),
+                    Err(Refusal::Features)
+                );
+                feature_removals = feature_removals.checked_add(1).unwrap();
+            }
         }
+        assert_eq!(feature_removals, 7);
     }
 
     #[test]

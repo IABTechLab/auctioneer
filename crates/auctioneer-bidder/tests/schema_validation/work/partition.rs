@@ -201,6 +201,25 @@ impl JsonLookupSiteBound {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum NumericHelper {
+    Compare,
+    Draft4Integer,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct NumericSiteBound {
+    site: Site,
+    helper: NumericHelper,
+    population: SitePopulationBound,
+}
+
+impl NumericSiteBound {
+    pub(in crate::schema_validation) fn effect_input(&self) -> (NumericHelper, u64) {
+        (self.helper, self.population.invocations_upper)
+    }
+}
+
 // Original Recipe metadata only, not a dependency cost or source authority.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct BoundaryProfile {
@@ -365,6 +384,14 @@ impl CoupledSearchBounds {
             });
         }
         Ok(lookups)
+    }
+
+    pub(in crate::schema_validation) fn numeric_site_bounds(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<NumericSiteBound>, CoupledRefusal> {
+        self.validation_boundary_profiles(recipe)?;
+        Err(CoupledRefusal::BoundaryCoverage)
     }
 
     pub(in crate::schema_validation) fn validation_boundary_profiles(
@@ -5629,9 +5656,10 @@ mod coupled_tests {
         mod search_tests {
             use super::super::super::{
                 BoundaryProfile, BoundaryRole, CoupledSearchBounds, IteratorCollection,
-                JsonLookupSiteBound, NodeCapData, OwnSourceBounds, ProgramSearchBound, Refusal,
-                SourceBoundCoeff, check_boundary_inventory, checked_bound, coupled_partition,
-                coupled_search_bounds, partition_analysis, search_projection,
+                JsonLookupSiteBound, NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds,
+                ProgramSearchBound, Refusal, SourceBoundCoeff, check_boundary_inventory,
+                checked_bound, coupled_partition, coupled_search_bounds, partition_analysis,
+                search_projection,
             };
             use super::super::{
                 FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
@@ -7238,6 +7266,114 @@ mod coupled_tests {
                     wrong_population.iterator_site_bounds(&fixture.recipe),
                     Err(CoupledRefusal::BoundaryCoverage)
                 );
+            }
+
+            #[test]
+            fn numeric_sites_bind_all_approved_calls_and_independent_populations() {
+                for (cap, factories, validations, calls) in
+                    [(7, 3, 2, 14), (11, 3, 2, 22), (7, 9, 2, 14), (7, 3, 0, 0)]
+                {
+                    let mut fixture = super::super::fixture(false);
+                    *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({
+                        match instance {
+                            serde_json::Value::Number(n) => {
+                                jsonschema::__private::numeric::ge(n, 0u64)
+                                    && jsonschema::__private::numeric::gt(n, 1u64)
+                                    && jsonschema::__private::numeric::le(n, 0u64)
+                                    && jsonschema::__private::numeric::lt(n, 1u64)
+                                    && jsonschema::__private::numeric::eq(n, 1u64)
+                                    && jsonschema::__private::types::is_integer_draft4(n)
+                            }
+                            _ => false,
+                        }
+                    });
+                    rebuild(&mut fixture);
+                    let bounds = searches(
+                        &fixture,
+                        cap,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let rows = bounds.numeric_site_bounds(&fixture.recipe).unwrap();
+                    assert_eq!(rows.len(), 6);
+                    assert_eq!(
+                        rows.iter()
+                            .map(|row| &row.site)
+                            .collect::<BTreeSet<_>>()
+                            .len(),
+                        6
+                    );
+                    assert_eq!(
+                        rows.iter()
+                            .map(NumericSiteBound::effect_input)
+                            .collect::<Vec<_>>(),
+                        vec![
+                            (NumericHelper::Compare, calls),
+                            (NumericHelper::Compare, calls),
+                            (NumericHelper::Compare, calls),
+                            (NumericHelper::Compare, calls),
+                            (NumericHelper::Compare, calls),
+                            (NumericHelper::Draft4Integer, calls),
+                        ]
+                    );
+                    assert!(rows.iter().all(|row| row.population.per_validation
+                        == SourceBoundCoeff {
+                            constant: 0,
+                            nodes: 1
+                        }));
+                    assert!(
+                        rows.iter()
+                            .all(|row| row.population.per_validation_upper == cap)
+                    );
+                }
+            }
+
+            #[test]
+            fn numeric_sites_refuse_unreviewed_literals_and_accept_an_empty_family() {
+                for validations in [0, 2] {
+                    for literal in [syn::parse_quote!(2u64), syn::parse_quote!(1i64)] {
+                        let mut fixture = super::super::fixture(false);
+                        let value: syn::Expr = literal;
+                        *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({
+                            match instance {
+                                serde_json::Value::Number(n) => {
+                                    jsonschema::__private::numeric::ge(n, #value)
+                                }
+                                _ => false,
+                            }
+                        });
+                        rebuild(&mut fixture);
+                        let bounds = searches(
+                            &fixture,
+                            7,
+                            CoupledPopulation {
+                                factories: 3,
+                                validations,
+                            },
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            bounds.numeric_site_bounds(&fixture.recipe),
+                            Err(CoupledRefusal::BoundaryCoverage)
+                        );
+                    }
+                    let mut fixture = super::super::fixture(false);
+                    *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({ true });
+                    rebuild(&mut fixture);
+                    let bounds = searches(
+                        &fixture,
+                        11,
+                        CoupledPopulation {
+                            factories: 9,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(bounds.numeric_site_bounds(&fixture.recipe), Ok(Vec::new()));
+                }
             }
 
             #[test]

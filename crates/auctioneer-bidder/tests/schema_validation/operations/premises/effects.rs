@@ -9,7 +9,7 @@ use super::{
     validate_fixture,
 };
 use crate::schema_validation::operations::WorkLedger;
-use crate::schema_validation::work::partition::IteratorCollection;
+use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ProgramInputs {
@@ -227,6 +227,13 @@ pub(super) fn j1_source_effects(
         scanned_bytes: Some(scans),
         ..WorkLedger::default()
     })
+}
+
+pub(super) fn n1_source_effects(
+    _constants: &RequiredConstants,
+    _inputs: &[(NumericHelper, u64)],
+) -> Result<WorkLedger, EffectRefusal> {
+    Err(EffectRefusal::Inputs)
 }
 
 pub(super) fn i1_source_effects(
@@ -561,6 +568,66 @@ mod tests {
     }
 
     type HelperCase = (HelperOperation, Result<WorkLedger, EffectRefusal>);
+
+    #[test]
+    fn numeric_source_effects_scale_each_approved_family_and_keep_other_units_unknown() {
+        let captured = packet();
+        for (rows, expected) in [
+            (
+                vec![(NumericHelper::Compare, 3)],
+                [192, 96, 96, 0, 24_576, 3_072, 3_072],
+            ),
+            (
+                vec![(NumericHelper::Draft4Integer, 2)],
+                [2_960, 808, 584, 896, 379_248, 47_616, 47_616],
+            ),
+            (
+                vec![
+                    (NumericHelper::Compare, 3),
+                    (NumericHelper::Draft4Integer, 2),
+                ],
+                [3_152, 904, 680, 896, 403_824, 50_688, 50_688],
+            ),
+            (
+                vec![
+                    (NumericHelper::Compare, 0),
+                    (NumericHelper::Draft4Integer, 0),
+                ],
+                [0; 7],
+            ),
+            (vec![], [0; 7]),
+        ] {
+            assert_eq!(
+                n1_source_effects(&captured.constants, &rows),
+                Ok(helper_ledger(expected, None, None))
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_source_effects_refuse_missing_changed_and_overflowing_inputs() {
+        let captured = packet();
+        for calls in [0, 2] {
+            let mut missing = packet();
+            missing.constants.helpers.n1_integer_classification[3] = None;
+            assert_eq!(
+                n1_source_effects(&missing.constants, &[(NumericHelper::Draft4Integer, calls)]),
+                Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::N1)))
+            );
+            let mut changed = packet();
+            changed.constants.helpers.n1_number_compare[0] = Some(65);
+            assert_eq!(
+                n1_source_effects(&changed.constants, &[(NumericHelper::Compare, calls)]),
+                Err(EffectRefusal::Premise(Refusal::NumericChanged(Premise::N1)))
+            );
+        }
+        for helper in [NumericHelper::Compare, NumericHelper::Draft4Integer] {
+            assert_eq!(
+                n1_source_effects(&captured.constants, &[(helper, u64::MAX)]),
+                Err(EffectRefusal::Overflow)
+            );
+        }
+    }
 
     fn helper_row(operation: HelperOperation, units: [u64; 7]) -> HelperCase {
         (operation, Ok(helper_ledger(units, None, None)))
