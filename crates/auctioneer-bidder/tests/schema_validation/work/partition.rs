@@ -337,9 +337,34 @@ impl CoupledSearchBounds {
 
     pub(in crate::schema_validation) fn json_lookup_site_bounds(
         &self,
-        _recipe: &Recipe,
+        recipe: &Recipe,
     ) -> Result<Vec<JsonLookupSiteBound>, CoupledRefusal> {
-        Err(CoupledRefusal::BoundaryCoverage)
+        let profiles = self.validation_boundary_profiles(recipe)?;
+        let mut lookups = Vec::new();
+        for profile in profiles {
+            if !matches!(&profile.role, BoundaryRole::Direct(Primitive::MapAccess, _)) {
+                continue;
+            }
+            let query_bytes = json_lookup_query_bytes(&profile)?;
+            let mut populations = self
+                .boundary_sites
+                .iter()
+                .filter(|row| row.role == profile.role && row.population.site == profile.site);
+            let population = populations
+                .next()
+                .ok_or(CoupledRefusal::BoundaryCoverage)?
+                .population
+                .clone();
+            if populations.next().is_some() {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            lookups.push(JsonLookupSiteBound {
+                site: profile.site,
+                query_bytes,
+                population,
+            });
+        }
+        Ok(lookups)
     }
 
     pub(in crate::schema_validation) fn validation_boundary_profiles(
@@ -455,6 +480,34 @@ impl CoupledSearchBounds {
             .ok_or(CoupledRefusal::Overflow)?;
         Ok((per_validation, total))
     }
+}
+
+fn json_lookup_query_bytes(profile: &BoundaryProfile) -> Result<u64, CoupledRefusal> {
+    let Some(receiver) = &profile.receiver else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let [
+        (argument_receiver, None),
+        (query, Some(Atom::String(literal))),
+    ] = profile.arguments.as_slice()
+    else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if profile.role != BoundaryRole::Direct(Primitive::MapAccess, "Map::contains_key".to_owned())
+        || receiver.ty != Ty::Map
+        || !receiver.borrowed
+        || argument_receiver != receiver
+        || query.ty != Ty::String
+        || !query.borrowed
+        || query.declaration.is_some()
+        || !query.place.is_empty()
+        || !matches!(&query.origin, Origin::Temporary(_))
+        || profile.result.ty != Ty::Bool
+        || profile.result.borrowed
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    u64::try_from(literal.len()).map_err(|_error| CoupledRefusal::Overflow)
 }
 
 pub(in crate::schema_validation) fn hostname_profile_sites(
@@ -5577,7 +5630,7 @@ mod coupled_tests {
             use super::super::super::{
                 BoundaryProfile, BoundaryRole, CoupledSearchBounds, IteratorCollection,
                 JsonLookupSiteBound, NodeCapData, OwnSourceBounds, ProgramSearchBound, Refusal,
-                SourceBoundCoeff, check_boundary_inventory, coupled_partition,
+                SourceBoundCoeff, check_boundary_inventory, checked_bound, coupled_partition,
                 coupled_search_bounds, partition_analysis, search_projection,
             };
             use super::super::{
@@ -7230,35 +7283,122 @@ mod coupled_tests {
                             }
                         );
                     }
-                    let mut changed = fixture.recipe.clone();
-                    let leaf = function(&changed, "__coupled_impl::leaf");
-                    let Kind::Primitive { receiver, .. } = &mut first_json_lookup_mut(
-                        &mut changed.functions.get_mut(&leaf).unwrap().body,
-                    )
-                    .kind
-                    else {
-                        panic!("fixture lookup");
-                    };
-                    receiver.as_mut().unwrap().borrowed = false;
-                    assert_eq!(
-                        bounds.json_lookup_site_bounds(&changed),
-                        Err(CoupledRefusal::BoundaryCoverage)
-                    );
+                    assert_json_lookup_source_refusals(&bounds, &fixture);
                     assert_eq!(bounds.json_lookup_site_bounds(&fixture.recipe), Ok(rows));
                 }
             }
 
+            fn assert_json_lookup_source_refusals(bounds: &CoupledSearchBounds, fixture: &Fixture) {
+                #[derive(Debug)]
+                enum LookupEdit {
+                    OwnedReceiver,
+                    UnknownCallee,
+                    DynamicQuery,
+                    OwnedQuery,
+                    WrongReceiverType,
+                }
+                for mutation in [
+                    LookupEdit::OwnedReceiver,
+                    LookupEdit::UnknownCallee,
+                    LookupEdit::DynamicQuery,
+                    LookupEdit::OwnedQuery,
+                    LookupEdit::WrongReceiverType,
+                ] {
+                    let mut changed = fixture.recipe.clone();
+                    let leaf = function(&changed, "__coupled_impl::leaf");
+                    let op =
+                        first_json_lookup_mut(&mut changed.functions.get_mut(&leaf).unwrap().body);
+                    let before = op.clone();
+                    let Kind::Primitive {
+                        callee,
+                        receiver,
+                        arguments,
+                        ..
+                    } = &mut op.kind
+                    else {
+                        panic!("fixture lookup");
+                    };
+                    match mutation {
+                        LookupEdit::OwnedReceiver => receiver.as_mut().unwrap().borrowed = false,
+                        LookupEdit::UnknownCallee => callee.push_str("_unreviewed"),
+                        LookupEdit::DynamicQuery => arguments[1].kind = Kind::Value(Atom::Place),
+                        LookupEdit::OwnedQuery => arguments[1].value.borrowed = false,
+                        LookupEdit::WrongReceiverType => receiver.as_mut().unwrap().ty = Ty::Array,
+                    }
+                    assert_ne!(*op, before);
+                    assert_eq!(
+                        bounds.json_lookup_site_bounds(&changed),
+                        Err(CoupledRefusal::BoundaryCoverage),
+                        "unmatched lookup source profile {mutation:?} refuses even at V=0"
+                    );
+                }
+            }
+
+            #[test]
+            fn json_lookup_population_retains_constant_and_node_axes() {
+                let mut fixture = super::super::fixture(false);
+                *function_mut(&mut fixture, "entry_is_valid").block = syn::parse_quote!({
+                    __cache.reset();
+                    leaf(instance, __cache)
+                        && match instance {
+                            serde_json::Value::Array(arr) => arr
+                                .iter()
+                                .all(|instance| leaf(instance, __cache) && leaf(instance, __cache)),
+                            _ => true,
+                        }
+                });
+                *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({
+                    match instance {
+                        serde_json::Value::Object(obj) => obj.contains_key("tag"),
+                        _ => true,
+                    }
+                });
+                rebuild(&mut fixture);
+                for (cap, validations, calls) in [(7, 2, 30), (11, 2, 46), (7, 0, 0)] {
+                    let bounds = searches(
+                        &fixture,
+                        cap,
+                        CoupledPopulation {
+                            factories: 3,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let rows = bounds.json_lookup_site_bounds(&fixture.recipe).unwrap();
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(
+                        rows[0].population.per_validation,
+                        SourceBoundCoeff {
+                            constant: 1,
+                            nodes: 2,
+                        }
+                    );
+                    assert_eq!(rows[0].effect_input(), (3, calls));
+                    assert_eq!(
+                        checked_bound(rows[0].population.per_validation, NodeCapData { nodes: 2 }),
+                        Ok(5)
+                    );
+                }
+            }
+
             fn first_json_lookup_mut(body: &mut Op) -> &mut Op {
-                let Kind::Scope { steps, .. } = &mut body.kind else {
+                let Kind::Scope {
+                    steps: function_steps,
+                    ..
+                } = &mut body.kind
+                else {
                     panic!("fixture function scope");
                 };
-                let Kind::Choice { arms, .. } = &mut steps[0].kind else {
+                let Kind::Choice { arms, .. } = &mut function_steps[0].kind else {
                     panic!("fixture match");
                 };
-                let Kind::Scope { steps, .. } = &mut arms[0].body.kind else {
+                let Kind::Scope {
+                    steps: arm_steps, ..
+                } = &mut arms[0].body.kind
+                else {
                     panic!("fixture object arm scope");
                 };
-                let Kind::ShortCircuit(_, operands) = &mut steps[0].kind else {
+                let Kind::ShortCircuit(_, operands) = &mut arm_steps[0].kind else {
                     panic!("fixture paired lookup expression");
                 };
                 &mut operands[0]

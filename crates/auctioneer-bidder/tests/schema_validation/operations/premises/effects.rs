@@ -200,12 +200,33 @@ fn iterator_effect(
 }
 
 pub(super) fn j1_source_effects(
-    _constants: &RequiredConstants,
-    _bytes: u64,
-    _nodes: u64,
-    _inputs: &[(u64, u64)],
+    constants: &RequiredConstants,
+    bytes: u64,
+    nodes: u64,
+    inputs: &[(u64, u64)],
 ) -> Result<WorkLedger, EffectRefusal> {
-    Err(EffectRefusal::Inputs)
+    super::check_helper_constants(&constants.helpers).map_err(EffectRefusal::Premise)?;
+    let [entry_visits, final_visits, scan_coefficient] = constants.helpers.j1_lookup;
+    let per_lookup_visits = add(
+        multiply(required(entry_visits, Premise::J1)?, nodes)?,
+        required(final_visits, Premise::J1)?,
+    )?;
+    let scan_factor = required(scan_coefficient, Premise::J1)?;
+    let mut visits = 0;
+    let mut scans = 0;
+    for (literal_bytes, invocations) in inputs {
+        // Lift the byte/node caps before the source occurrence polynomial.
+        // Even an invocation ceiling of zero cannot hide per-lookup overflow.
+        let operand_bytes = add(bytes, multiply(nodes, *literal_bytes)?)?;
+        let per_lookup_scans = multiply(scan_factor, operand_bytes)?;
+        visits = add(visits, multiply(per_lookup_visits, *invocations)?)?;
+        scans = add(scans, multiply(per_lookup_scans, *invocations)?)?;
+    }
+    Ok(WorkLedger {
+        map_visits: Some(visits),
+        scanned_bytes: Some(scans),
+        ..WorkLedger::default()
+    })
 }
 
 pub(super) fn i1_source_effects(
@@ -667,6 +688,12 @@ mod tests {
         let packet = packet();
         for (bytes, nodes, query, calls, visits, scans) in [
             (0, 0, 5, 1, 2, 0),
+            (0, 0, 7, 1, 2, 0),
+            (3, 1, 2, 1, 4, 10),
+            (7, 2, 5, 1, 6, 34),
+            (7, 1, 5, 1, 4, 24),
+            (8, 2, 5, 1, 6, 36),
+            (7, 2, 6, 1, 6, 38),
             (7, 3, 5, 2, 16, 88),
             (11, 3, 5, 2, 16, 104),
             (7, 4, 5, 2, 20, 108),
@@ -705,6 +732,38 @@ mod tests {
             );
             assert_eq!(
                 j1_source_effects(&packet.constants, 7, u64::MAX, &[(0, calls)]),
+                Err(EffectRefusal::Overflow)
+            );
+        }
+    }
+
+    #[test]
+    fn json_lookup_constants_refuse_before_zero_population() {
+        let original = packet();
+        for calls in [0, 1] {
+            for index in 0..3 {
+                let mut missing = original.clone();
+                assert_eq!(missing.constants.helpers.j1_lookup[index], Some(2));
+                missing.constants.helpers.j1_lookup[index] = None;
+                assert_eq!(
+                    j1_source_effects(&missing.constants, 7, 3, &[(5, calls)]),
+                    Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::J1)))
+                );
+                let mut changed = original.clone();
+                changed.constants.helpers.j1_lookup[index] = Some(3);
+                assert_eq!(
+                    j1_source_effects(&changed.constants, 7, 3, &[(5, calls)]),
+                    Err(EffectRefusal::Premise(Refusal::NumericChanged(Premise::J1)))
+                );
+            }
+        }
+        let empty = j1_source_effects(&original.constants, 7, 3, &[]).unwrap();
+        assert_eq!(empty.map_visits, Some(0));
+        assert_eq!(empty.scanned_bytes, Some(0));
+        assert_eq!(empty.equality_visits, None);
+        for inputs in [vec![(0, u64::MAX)], vec![(0, 1), (0, u64::MAX)]] {
+            assert_eq!(
+                j1_source_effects(&original.constants, 0, 0, &inputs),
                 Err(EffectRefusal::Overflow)
             );
         }

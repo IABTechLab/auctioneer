@@ -2527,7 +2527,7 @@ fn derive_current_derivations(
     })
 }
 
-fn derive_i1_source_work(
+fn derive_generated_helper_work(
     bodies: &Bodies<'_>,
     facts: StorageWorkFacts<'_>,
 ) -> Result<operations::WorkLedger, Refusal> {
@@ -2545,6 +2545,7 @@ fn derive_i1_source_work(
         }
     }
     let mut inputs = Vec::new();
+    let mut lookup_inputs = Vec::new();
     let mut seen = BTreeSet::new();
     for profile in &facts.histories.profiles {
         let identity = (profile.owner.clone(), profile.marker.clone());
@@ -2556,6 +2557,9 @@ fn derive_i1_source_work(
             .bounds
             .as_ref()
             .map_err(|_error| Refusal::HelperWork)?;
+        if bounds.node_cap() != facts.histories.input_limits.nodes {
+            return Err(Refusal::HelperWork);
+        }
         let sites = bounds
             .iterator_site_bounds(recipe)
             .map_err(|_error| Refusal::HelperWork)?;
@@ -2564,14 +2568,29 @@ fn derive_i1_source_work(
                 .iter()
                 .map(super::work::partition::IteratorSiteBound::effect_input),
         );
+        let lookups = bounds
+            .json_lookup_site_bounds(recipe)
+            .map_err(|_error| Refusal::HelperWork)?;
+        lookup_inputs.extend(
+            lookups
+                .iter()
+                .map(work::partition::JsonLookupSiteBound::effect_input),
+        );
     }
     if seen.len() != recipes.len() {
         return Err(Refusal::HelperWork);
     }
-    facts
+    let iterator_work = facts
         .numeric
         .i1_source_effects(&inputs)
-        .map_err(|_error| Refusal::HelperWork)
+        .map_err(|_error| Refusal::HelperWork)?;
+    let lookup_work = facts
+        .numeric
+        .j1_source_effects(facts.histories.input_limits.nodes, &lookup_inputs)
+        .map_err(|_error| Refusal::HelperWork)?;
+    iterator_work
+        .with_disjoint_lookup_work(&lookup_work)
+        .ok_or(Refusal::HelperWork)
 }
 
 fn derive_partial_source_work(
@@ -2579,7 +2598,7 @@ fn derive_partial_source_work(
     facts: StorageWorkFacts<'_>,
     storage_work_join_result: &Result<StorageWorkJoin, Refusal>,
 ) -> Result<operations::WorkLedger, Refusal> {
-    let iterator_work = derive_i1_source_work(bodies, facts)?;
+    let helper_work = derive_generated_helper_work(bodies, facts)?;
     let joined_storage_work = storage_work_join_result
         .as_ref()
         .map_err(|_error| Refusal::HelperWork)?;
@@ -2590,7 +2609,7 @@ fn derive_partial_source_work(
         facts.declarations,
         joined_storage_work,
     )?;
-    iterator_work
+    helper_work
         .with_disjoint_search_transitions(search_transitions)
         .ok_or(Refusal::HelperWork)
 }
@@ -6169,7 +6188,16 @@ mod tests {
         assert_eq!(
             inspection.document["derivations"]["storage"],
             json!({"status":"Incomplete","reason":"storage_lifecycle_not_closed"}),
-            "the serialized source report stays incomplete until primitive and entropy lifetime proofs close"
+            "the serialized source report stays incomplete until primitive and entropy lifetime proofs close; primitive coverage={:?}, unresolved={:?}, entropy={:?}",
+            inspection
+                .derivations
+                .storage_proof_inputs
+                .primitive_storage_coverage,
+            unclassified_storage_primitives(inspection),
+            inspection
+                .derivations
+                .storage_proof_inputs
+                .entropy_lifetime_composition,
         );
         assert_storage_proof_prerequisites_refuse_independently(inspection);
         assert!(inspection.derivations.storage.matches_document(&json!({
@@ -6373,15 +6401,7 @@ mod tests {
         assert_eq!(composition.storage.owner_peaks, expected_owner_peaks);
         assert_eq!(composition.storage.peak_bytes, expected_peak);
 
-        let unclassified_primitive_rows = inspection
-            .derivations
-            .generated_storage
-            .iter()
-            .flat_map(|schedule| schedule.schedule.primitive_storage())
-            .filter_map(|(_, helper, callee, effect)| {
-                effect.is_none().then_some((helper, callee.to_owned()))
-            });
-        let unclassified_primitive_set = unclassified_primitive_rows.collect::<BTreeSet<_>>();
+        let unclassified_primitive_set = unclassified_storage_primitives(inspection);
         assert_eq!(
             unclassified_primitive_set,
             BTreeSet::from([
@@ -6404,6 +6424,20 @@ mod tests {
             Err(super::Refusal::MissingComponentStoragePremise),
             "unclassified Equality/Uniqueness calls keep source-storage coverage incomplete"
         );
+    }
+
+    fn unclassified_storage_primitives(
+        inspection: &ReportInspection,
+    ) -> BTreeSet<(operations::Primitive, String)> {
+        inspection
+            .derivations
+            .generated_storage
+            .iter()
+            .flat_map(|schedule| schedule.schedule.primitive_storage())
+            .filter_map(|(_, helper, callee, effect)| {
+                effect.is_none().then_some((helper, callee.to_owned()))
+            })
+            .collect()
     }
 
     fn assert_storage_entropy_lifetime_refusals(inspection: &ReportInspection) {

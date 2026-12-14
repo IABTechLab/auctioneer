@@ -103,6 +103,25 @@ impl WorkLedger {
         self.search_transitions = Some(transitions);
         Some(self)
     }
+
+    // I1 tree-navigation events and J1 contains_key events have distinct
+    // source boundaries. J1 owns only map visits and logical byte scans.
+    pub(in crate::schema_validation) fn with_disjoint_lookup_work(
+        mut self,
+        lookup: &Self,
+    ) -> Option<Self> {
+        if lookup
+            .components()
+            .iter()
+            .enumerate()
+            .any(|(index, value)| !matches!(index, 3 | 6) && value.is_some())
+        {
+            return None;
+        }
+        self.map_visits = Some(self.map_visits?.checked_add(lookup.map_visits?)?);
+        self.scanned_bytes = Some(self.scanned_bytes?.checked_add(lookup.scanned_bytes?)?);
+        Some(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -639,6 +658,52 @@ mod tests {
                 .with_disjoint_search_transitions(17)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn disjoint_lookup_work_adds_only_owned_units_and_checks_overflow() {
+        let baseline = || WorkLedger {
+            iterator_visits: Some(3),
+            map_visits: Some(5),
+            scanned_bytes: Some(7),
+            ..WorkLedger::default()
+        };
+        let lookup = WorkLedger {
+            map_visits: Some(11),
+            scanned_bytes: Some(13),
+            ..WorkLedger::default()
+        };
+        let combined = baseline().with_disjoint_lookup_work(&lookup).unwrap();
+        assert_eq!(combined.map_visits, Some(16));
+        assert_eq!(combined.scanned_bytes, Some(20));
+        assert_eq!(combined.iterator_visits, Some(3));
+        assert_eq!(combined.source_visits, None);
+        assert!(
+            WorkLedger::default()
+                .with_disjoint_lookup_work(&lookup)
+                .is_none()
+        );
+        for overflow in [
+            WorkLedger {
+                map_visits: Some(u64::MAX),
+                scanned_bytes: Some(0),
+                ..WorkLedger::default()
+            },
+            WorkLedger {
+                map_visits: Some(0),
+                scanned_bytes: Some(u64::MAX),
+                ..WorkLedger::default()
+            },
+        ] {
+            assert!(baseline().with_disjoint_lookup_work(&overflow).is_none());
+        }
+        let foreign = WorkLedger {
+            source_visits: Some(0),
+            map_visits: Some(11),
+            scanned_bytes: Some(13),
+            ..WorkLedger::default()
+        };
+        assert!(baseline().with_disjoint_lookup_work(&foreign).is_none());
     }
 
     fn root(syntax: &mut syn::File) -> &mut syn::ItemFn {

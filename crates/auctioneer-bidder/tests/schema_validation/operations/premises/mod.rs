@@ -49,6 +49,7 @@ pub(in crate::schema_validation) enum Premise {
     U1,
     H,
     E,
+    J1,
     A1,
     R1,
     I1,
@@ -57,6 +58,7 @@ pub(in crate::schema_validation) enum Premise {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HelperConstants {
+    j1_lookup: [Option<u64>; 3],
     a1_accessor: [Option<u64>; 7],
     a1_option_map: [Option<u64>; 7],
     r1_str_view: [Option<u64>; 7],
@@ -72,6 +74,7 @@ struct HelperConstants {
 impl HelperConstants {
     fn reviewed() -> Self {
         Self {
+            j1_lookup: [Some(2), Some(2), Some(2)],
             a1_accessor: [
                 Some(16),
                 Some(2),
@@ -437,6 +440,18 @@ impl CurrentPremiseObservation {
     ) -> Result<WorkLedger, Refusal> {
         effects::i1_source_effects(&self.constants, inputs).map_err(|_error| Refusal::HelperWork)
     }
+
+    pub(in crate::schema_validation) fn j1_source_effects(
+        &self,
+        nodes: u64,
+        inputs: &[(u64, u64)],
+    ) -> Result<WorkLedger, Refusal> {
+        if nodes != self.caps.nodes {
+            return Err(Refusal::Cap);
+        }
+        effects::j1_source_effects(&self.constants, self.caps.bytes, nodes, inputs)
+            .map_err(|_error| Refusal::HelperWork)
+    }
 }
 
 impl<'a> PremiseData<'a> {
@@ -714,6 +729,7 @@ pub(in crate::schema_validation) fn check_current_build(
         .find_map(|line| line.strip_prefix("release: "))
         .filter(|value| !value.is_empty())
         .ok_or(Refusal::Identity)?;
+    check_reviewed_rust_release(release)?;
     let root = actual
         .schema_compiler_root
         .to_str()
@@ -742,6 +758,14 @@ pub(in crate::schema_validation) fn check_current_build(
         return Err(Refusal::Identity);
     }
     Ok(Qualification::Unqualified)
+}
+
+fn check_reviewed_rust_release(release: &str) -> Result<(), Refusal> {
+    if release == "1.98.1" {
+        Ok(())
+    } else {
+        Err(Refusal::Identity)
+    }
 }
 
 // Registry extraction owns lock/metadata/edge correspondence. These reviewed
@@ -970,6 +994,15 @@ fn check_constants(constants: &RequiredConstants) -> Result<(), Refusal> {
 }
 
 fn check_helper_constants(helpers: &HelperConstants) -> Result<(), Refusal> {
+    for (value, expected) in helpers.j1_lookup.iter().zip([2, 2, 2]) {
+        match value {
+            None => return Err(Refusal::MissingNumeric(Premise::J1)),
+            Some(number) if *number != expected => {
+                return Err(Refusal::NumericChanged(Premise::J1));
+            }
+            Some(_) => {}
+        }
+    }
     for (premise, values, expected_values) in [
         (
             Premise::A1,
@@ -2125,6 +2158,17 @@ pub(in crate::schema_validation) mod tests {
             |profile| &mut profile.uuid_simd,
             |profile| &mut profile.vsimd,
         ]
+    }
+
+    #[test]
+    fn reviewed_std_premises_reject_a_different_compiler_release() {
+        assert_eq!(super::check_reviewed_rust_release("1.98.1"), Ok(()));
+        for release in ["", "1.98.0", "1.98.2", "1.99.0", "1.98.1-nightly"] {
+            assert_eq!(
+                super::check_reviewed_rust_release(release),
+                Err(Refusal::Identity)
+            );
+        }
     }
 
     // Literal fixture oracles, not values copied from a checker constant table.
