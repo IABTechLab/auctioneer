@@ -579,7 +579,11 @@ struct StructuralStackOwnerSource {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneratedStackSourcePath {
+    caller_function: String,
+    caller_admission_call: operations::source_syntax::OriginalCall,
     coordinator_frames: Vec<&'static str>,
+    coordinator_budget_call: operations::source_syntax::OriginalCall,
+    budget_validation_call: operations::source_syntax::OriginalCall,
     coordinator_dispatch_call: operations::source_syntax::OriginalCall,
     dispatcher: String,
     dispatch_call: operations::source_syntax::OriginalCall,
@@ -588,8 +592,8 @@ struct GeneratedStackSourcePath {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-// Partial source handoff only: coordinator frames and required dependency stack
-// slots are intentionally absent, so this cannot complete StructuralStack.
+// Partial source handoff only: target frame bytes and required dependency
+// stack slots remain unavailable, so this cannot complete StructuralStack.
 struct StructuralStackSourceComposition {
     owners: Vec<StructuralStackOwnerSource>,
     input_stack: stack::InputStackData,
@@ -626,6 +630,21 @@ fn derive_partial_structural_stack_source(
     let coordinator_budget_call = find_coordinator_budget_call(&coordinator_call_rows)?;
     let budget_validation_call = find_budget_validation_call(&coordinator_call_rows)?;
     let coordinator_dispatch_call = find_coordinator_dispatch_call(&coordinator_call_rows)?;
+    let caller_data = caller
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let mut caller_admission_calls = caller_data
+        .functions
+        .iter()
+        .flat_map(|(function, calls)| {
+            calls
+                .iter()
+                .filter(|call| call.callee == "validate_native_parameters")
+                .map(|call| (function.clone(), call.clone()))
+        })
+        .collect::<Vec<_>>();
+    caller_admission_calls
+        .sort_by(|left, right| (&left.0, left.1.ordinal).cmp(&(&right.0, right.1.ordinal)));
     let mut owners = Vec::with_capacity(schedules.len());
     for row in schedules {
         let stack_data = row
@@ -674,6 +693,9 @@ fn derive_partial_structural_stack_source(
         let generated_active_paths = stack_data.source_active_paths();
         let composed_paths = compose_generated_stack_paths(
             coordinator_stack_data,
+            &caller_admission_calls,
+            &coordinator_budget_call,
+            &budget_validation_call,
             &coordinator_dispatch_call,
             dispatch.dispatcher_identity(),
             association.2,
@@ -709,9 +731,7 @@ fn derive_partial_structural_stack_source(
     let input_stack = input_stack
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?;
-    let caller = caller
-        .as_ref()
-        .map_err(|_error| Refusal::IncompleteSource)?;
+    let caller = caller_data;
     let caller_contract = caller
         .contract
         .as_ref()
@@ -719,18 +739,6 @@ fn derive_partial_structural_stack_source(
         .clone();
     let mut caller_functions = caller.functions.keys().cloned().collect::<Vec<_>>();
     caller_functions.sort();
-    let mut caller_admission_calls = caller
-        .functions
-        .iter()
-        .flat_map(|(function, calls)| {
-            calls
-                .iter()
-                .filter(|call| call.callee == "validate_native_parameters")
-                .map(|call| (function.clone(), call.clone()))
-        })
-        .collect::<Vec<_>>();
-    caller_admission_calls
-        .sort_by(|left, right| (&left.0, left.1.ordinal).cmp(&(&right.0, right.1.ordinal)));
     let validation_callback_roots = owners
         .iter()
         .map(|owner| {
@@ -770,6 +778,9 @@ fn derive_partial_structural_stack_source(
 
 fn compose_generated_stack_paths(
     coordinator: &stack::CoordinatorStackData,
+    caller_admission_calls: &[(String, operations::source_syntax::OriginalCall)],
+    coordinator_budget_call: &operations::source_syntax::OriginalCall,
+    budget_validation_call: &operations::source_syntax::OriginalCall,
     coordinator_dispatch_call: &operations::source_syntax::OriginalCall,
     dispatcher: &str,
     roots: [usize; 2],
@@ -781,13 +792,19 @@ fn compose_generated_stack_paths(
         .iter()
         .filter(|path| path.site == "validation_callback");
     let callback = callbacks.next().ok_or(Refusal::IncompleteSource)?;
-    if callbacks.next().is_some() || generated_paths.is_empty() {
+    if callbacks.next().is_some() || generated_paths.is_empty() || caller_admission_calls.is_empty()
+    {
         return Err(Refusal::IncompleteSource);
     }
 
-    generated_paths
+    caller_admission_calls
         .iter()
-        .map(|path| {
+        .flat_map(|(caller_function, caller_call)| {
+            generated_paths
+                .iter()
+                .map(move |path| (caller_function, caller_call, path))
+        })
+        .map(|(caller_function, caller_call, path)| {
             let Some(stack::SourceStackFrame::Function(root)) = path.frames.first() else {
                 return Err(Refusal::IncompleteSource);
             };
@@ -795,7 +812,11 @@ fn compose_generated_stack_paths(
                 return Err(Refusal::IncompleteSource);
             };
             Ok(GeneratedStackSourcePath {
+                caller_function: caller_function.clone(),
+                caller_admission_call: caller_call.clone(),
                 coordinator_frames: callback.frames.clone(),
+                coordinator_budget_call: coordinator_budget_call.clone(),
+                budget_validation_call: budget_validation_call.clone(),
                 coordinator_dispatch_call: coordinator_dispatch_call.clone(),
                 dispatcher: dispatcher.to_owned(),
                 dispatch_call: dispatch_calls[call_index].clone(),
@@ -968,6 +989,9 @@ fn check_source_generated_stack_rosters(
         let dispatch_root_calls = dispatch.root_calls();
         let expected_composed_paths = compose_generated_stack_paths(
             &composition.coordinator_stack,
+            &composition.caller_admission_calls,
+            &composition.coordinator_budget_call,
+            &composition.budget_validation_call,
             &composition.coordinator_dispatch_call,
             dispatch.dispatcher_identity(),
             dispatch_roots,
@@ -5390,12 +5414,13 @@ mod tests {
                 .iter()
                 .all(|owner| !owner.generated_active_paths.is_empty())
         );
-        assert!(
-            composition
-                .owners
-                .iter()
-                .all(|owner| owner.composed_paths.len() == owner.generated_active_paths.len())
-        );
+        assert!(composition.owners.iter().all(|owner| {
+            owner
+                .generated_active_paths
+                .len()
+                .checked_mul(composition.caller_admission_calls.len())
+                == Some(owner.composed_paths.len())
+        }));
         assert!(
             composition
                 .owners
@@ -5460,6 +5485,42 @@ mod tests {
             ),
             Err(super::Refusal::IncompleteSource),
             "a generated path must retain its coordinator and dispatcher prefix"
+        );
+
+        let mut changed = composition.clone();
+        let Some(path) = changed
+            .owners
+            .iter_mut()
+            .find_map(|owner| owner.composed_paths.first_mut())
+        else {
+            panic!("generated paths retain the full validation callback chain");
+        };
+        path.budget_validation_call.callee.push_str("_drift");
+        assert_eq!(
+            super::check_source_generated_stack_rosters(
+                &changed,
+                &inspection.derivations.generated_storage,
+            ),
+            Err(super::Refusal::IncompleteSource),
+            "a generated path must retain the exact budget-to-callback edge"
+        );
+
+        let mut changed = composition.clone();
+        let Some(path) = changed
+            .owners
+            .iter_mut()
+            .find_map(|owner| owner.composed_paths.first_mut())
+        else {
+            panic!("generated paths retain their exchange caller entry");
+        };
+        path.caller_admission_call.callee.push_str("_drift");
+        assert_eq!(
+            super::check_source_generated_stack_rosters(
+                &changed,
+                &inspection.derivations.generated_storage,
+            ),
+            Err(super::Refusal::IncompleteSource),
+            "a generated path must retain its exact exchange caller entry"
         );
 
         let Some(owner_index) = composition
