@@ -541,6 +541,28 @@ mod tests {
             profile["baked_config_sha256"],
             sha256(&serde_json::to_vec(&(host, account)).unwrap())
         );
+        assert_sdk_identity(&profile);
+        let endpoint = "http://127.0.0.1:8999";
+        let info = BidderInfo {
+            endpoint: Some(endpoint.into()),
+            ..Default::default()
+        };
+        let mut features: Vec<_> =
+            if auctioneer_exchange::validate_endpoint(endpoint, &info).is_ok() {
+                vec!["insecure_bidders"]
+            } else {
+                Vec::new()
+            };
+        if auctioneer_core::CONFORMANCE_SUITE_ENABLED {
+            features.push("conformance_suite");
+        }
+        if auctioneer_config_data::TEST_HARNESS_OVERRIDE_ENABLED {
+            features.push("test_harness_override");
+        }
+        assert_eq!(profile["build_features"], json!(features));
+    }
+
+    fn assert_sdk_identity(profile: &Value) {
         let manifest: toml::Value = toml::from_str(include_str!("../../../Cargo.toml")).unwrap();
         let lock: toml::Value = toml::from_str(include_str!("../../../Cargo.lock")).unwrap();
         assert_eq!(
@@ -573,24 +595,6 @@ mod tests {
                 Some(source.rsplit_once('#').unwrap().1)
             );
         }
-        let endpoint = "http://127.0.0.1:8999";
-        let info = BidderInfo {
-            endpoint: Some(endpoint.into()),
-            ..Default::default()
-        };
-        let mut features: Vec<_> =
-            if auctioneer_exchange::validate_endpoint(endpoint, &info).is_ok() {
-                vec!["insecure_bidders"]
-            } else {
-                Vec::new()
-            };
-        if auctioneer_core::CONFORMANCE_SUITE_ENABLED {
-            features.push("conformance_suite");
-        }
-        if auctioneer_config_data::TEST_HARNESS_OVERRIDE_ENABLED {
-            features.push("test_harness_override");
-        }
-        assert_eq!(profile["build_features"], json!(features));
     }
 
     #[test]

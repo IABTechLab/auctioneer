@@ -531,3 +531,106 @@ prescribed matrix, test a future commit containing this append, establish an
 allocation bound or supply guest, provider or linked-host consumer qualification.
 A new frozen candidate still requires the prescribed acceptance matrix; no
 target is newly declared ready.
+
+## Active Native Envelope Correspondence Follow-up
+
+On clean candidate `e509af826345ab547040e16a63a2e425a890c1e4`, step 386
+completed the required workspace-default command with exit 101: 6,715 passed,
+four failed, 19 ignored and the two prescribed producer cases filtered across
+245 result summaries; four summaries had no cases. Axum's library reported
+`20 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out`. Its only failures
+were the four existing envelope controls reproduced below.
+
+The broad command was:
+
+```sh
+cargo test --workspace --all-targets --no-fail-fast -- \
+  --skip tests::selected_schema_source_producer_records_exact_real_dispatch_without_qualification \
+  --skip tests::controlled_native_acceptance_requires_all_producers_but_never_completes_the_full_catalog
+```
+
+Step 387 independently read compiler-emitted DWARF from the core archive
+already linked into that Axum test binary. It invoked no Cargo build. The
+fingerprint chain selected Axum features `[]`, core features
+`["insecure-bidders", "test-support"]`, and SDK-core features `["geo-kv"]`.
+All ten inspected file hashes, HEAD and tracked-diff identity were stable
+before/after reading. The helper SHA-256 was
+`4ecaa1a2b237079aacfa3907c0293c0f4f83dd2257c7f48495b0c75742e98860`;
+its JSON receipt SHA-256 was
+`b3665d636f62950fe165b20d17ce52ac796fb71a46ecb75f6b548cfadfa4cc35`.
+
+The workspace archive independently corroborated the 14,408-byte HTTP future,
+4,008-byte prepared state, 1,040-byte funded failure and 32-byte shared budget
+allocation, all aligned to eight bytes. With the preserved 256-byte source
+refusal-body contract these sum to 19,744 owned bytes; the existing additional
+832 bytes produce a 20,576-byte fixed construction charge. The SDK context
+was observed separately at 776 bytes and is not another summand. The core
+archive SHA-256 was
+`47eacefd583b046dc5f4085706dbba693b4ec04a17497260553cd3cd31113aa4`;
+the linked SDK-core archive SHA-256 was
+`fcc03f5b35122fecedb1e6b0cefbc19e017e79c20e80d2e1b3b74a4afe4b0150`.
+This workspace receipt is distinct from the earlier CLI/core feature-empty
+receipts; their recorded source and feature identities remain unchanged.
+
+The four tests' ten active expected-cost expressions still contained the prior
+`19_160 + 96` owner term. The correction appends the independently witnessed
+`448 + 40` SDK/HTTP growth inside that term, preserving every prior base
+literal. Production already charges actual target layouts once to privacy
+per auction, then multiplies by two admitted auctions: the total increases
+by 976 bytes and the remaining margin decreases by 976 bytes. The sixteen
+outbound calls do not multiply this fixed owner. The 512-node comparison
+still uses current construction costs on both sides; its node cap and node
+deltas remain independent. The 4 GiB row, 256 MiB headroom condition,
+workloads, frozen thresholds and historical captures are unchanged.
+
+Step 388 read the actual test binary's help, which documents multiple filters
+and exact matching. Step 390 then reproduced all four failures in that same
+workspace binary before applying the correction, exit 101:
+
+```sh
+target/debug/deps/auctioneer_adapter_axum-d5775fd519f79087 --exact \
+  envelope::tests::selected_native_candidate_funds_the_full_baked_aux_floor \
+  envelope::tests::node_growth_keeps_the_512_node_accounting_reference \
+  envelope::tests::shipped_baked_budget_leaves_256_mib_headroom \
+  envelope::tests::the_selected_row_names_every_funded_term
+```
+
+Its actual summary was
+`FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 20 filtered out`.
+
+Step 395's strict Axum Clippy check also failed and remains a failed receipt:
+the existing SDK identity test had 104 lines against the unchanged 100-line
+limit. Step 396 moves its 32-line SDK identity block verbatim into the private
+`assert_sdk_identity(&Value)` test helper, called with the same profile
+snapshot. All eight identity assertion sites, all 107 assertion sites in the
+resource-profile file and all 15 test names remain unchanged. The envelope
+file likewise retains all 148 assertion sites and 24 test names. No lint
+allowance or production API was added.
+
+The controller's pre-command source contexts all retain HEAD
+`e509af826345ab547040e16a63a2e425a890c1e4`:
+
+| Steps | Tracked diff SHA-256 |
+| --- | --- |
+| 386–391 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (clean candidate; 391 applies the oracle patch) |
+| 392 | `ff082ffc3327abdc0f51410c45d280afe9fb55be2a5c43b419769d8b702859fb` (before formatting) |
+| 393–396 | `d519ef3bd3137a4135f3df3945e1423cdeb7233e9b8ba7d6bc8de1c2b85459f4` (formatted oracle correction; 396 applies the identity-test extraction) |
+| 397–401 | `176c3c57c8b5ec34dde059a20677cfd9000047d2580cc51d976c2f7523621392` (both test-file changes) |
+
+The focused receipts precede this evidence append:
+
+| Steps | Command | Actual result |
+| --- | --- | --- |
+| 393, 398 | `cargo fmt --all -- --check` | Each exited 0. |
+| 394 | `cargo test --workspace --all-targets --no-fail-fast -- envelope::tests` | Exit 0; 69 passed, none failed or ignored, 6,671 filtered across 245 summaries. Axum: 24 passed/0 filtered; Cloudflare: 15/6; Fastly: 14/1; Spin: 16/5. The other 241 harnesses executed no selected cases and supply no additional test coverage. |
+| 395, 400 | `cargo clippy --locked -p auctioneer-adapter-axum --lib --tests -- -D warnings` | Before extraction: exit 101, `too_many_lines (104/100)`. After extraction: exit 0, completed the `dev` profile. |
+| 399 | `cargo test --locked -p auctioneer-adapter-axum --test resource_profile` | Exit 0; `test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`. |
+| 401 | `cargo clippy --workspace --all-targets -- -D warnings` | Exit 0, completed the `dev` profile. |
+
+Step 394 preserves the workspace Cargo roots and therefore their feature
+unification; it precedes the identity-test extraction. Steps 399–401 cover
+the combined two-file follow-up. These precommit receipts preserve the
+December 13 audit and the unresolved cold-state allocation limitation above.
+They do not replace the prescribed complete matrix on a newly frozen
+committed candidate or establish allocator, machine-stack, guest, provider
+or linked-host consumer qualification. No target is newly declared ready.
