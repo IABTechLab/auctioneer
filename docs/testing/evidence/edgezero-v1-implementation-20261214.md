@@ -634,3 +634,93 @@ December 13 audit and the unresolved cold-state allocation limitation above.
 They do not replace the prescribed complete matrix on a newly frozen
 committed candidate or establish allocator, machine-stack, guest, provider
 or linked-host consumer qualification. No target is newly declared ready.
+
+## Fastly Guest Runtime Compatibility Follow-up
+
+The prescribed Cargo guest controls passed at HEAD
+`e581e04f84c4dd0a109a23f4ea72bc7f0722915c` plus tracked diff SHA-256
+`f7e0287cb22b15d0658f31710b43ba5564cc4af6e0e53f09b9fd673d6fcb8f5c`.
+That diff changes two lines: the root Viceroy declaration and its Linux CI
+installer checksum. These are prior checkpoints; they do not test a future
+commit containing the tool correction and this append.
+
+The selected SDK's [immutable tool declaration](https://github.com/IABTechLab/edgezero/blob/cfcbfd2f41934176bef8f1c48b5a91a927a42e28/.tool-versions)
+declares Viceroy `0.22.0`. The official release's
+[changelog](https://github.com/fastly/Viceroy/blob/cbc9c97813769f44a7e12fff7745fbb33287adcf/CHANGELOG.md#L1-L5),
+[hostcall implementation](https://github.com/fastly/Viceroy/blob/cbc9c97813769f44a7e12fff7745fbb33287adcf/src/wiggle_abi/compute_runtime.rs#L19-L29)
+and [linker registration](https://github.com/fastly/Viceroy/blob/cbc9c97813769f44a7e12fff7745fbb33287adcf/src/linking.rs#L350)
+provide the missing `fastly_compute_runtime::has_domain_inspector` import.
+The [official release API](https://api.github.com/repos/fastly/Viceroy/releases/tags/v0.22.0)
+reports Linux asset `viceroy_v0.22.0_linux-amd64.tar.gz`, 14,548,443 bytes,
+SHA-256 `03f66f27275e8adc0c1857c4f571bd6f5ae997e38cc43760b19c6840a92b298d`.
+Step 492 independently downloaded that archive and matched its size/digest to
+both release metadata and the installer literal; no Linux binary was executed
+or installed, and this is not a Linux CI result. Other tool declarations,
+installer structure, guest fixtures, assertions, workloads and caps are unchanged.
+
+Step 471 ran `bash .github/workflows/scripts/ci-fastly/build-test-guest.sh`
+on the clean candidate and exited zero. It built the actual `wasm32-wasip1`
+Fastly library-test artifact with `default` features and the unoptimized test
+profile, selecting exactly one artifact through the script's Cargo receipt.
+Steps 472, 476 and 496 recorded the same guest SHA-256:
+`4c631bad875ef320c3777ef53486c8a31f9a78fd0f39f23e8d21225fa8fa23b4`.
+Both successful controls below used that same guest. The native macOS arm64
+release archive passed its official SHA-256 check at step 478, and step 487
+verified the selected runtime as `viceroy 0.22.0` alongside the same declared
+Cargo/compiler toolchain. Provider credentials and shell startup overrides were
+removed for both Cargo commands. Local toolchain homes and paths stay in the
+private ledger.
+
+| Step | Prescribed command | Actual host result |
+| --- | --- | --- |
+| 488 | `cargo test -p auctioneer-adapter-fastly --test boot_logging -- --ignored` | Exit 0; 2 passed, 0 failed, 0 ignored, 1 filtered; 41.58 seconds. |
+| 489 | `cargo test -p auctioneer-adapter-fastly --test manifest_health_stores -- --ignored` | Exit 0; 1 passed, 0 failed, 0 ignored, 3 filtered; 35.81 seconds. |
+
+The unchanged [logging driver](../../../crates/auctioneer-adapter-fastly/tests/boot_logging.rs) selects 14 distinct `logging_tests::` cases:
+the two explicit baked/legacy cases and
+`{endpoint_boot,endpoint_dispatch,stderr_dispatch,rejected_endpoint_dispatch}_{error,off,debug}`.
+The [health driver](../../../crates/auctioneer-adapter-fastly/tests/manifest_health_stores.rs) selects five distinct `health_setup_tests::` cases
+across 11 fixtures: token, wrong/absent bearer, renamed entry, anonymous, omitted/malformed
+policy, missing config/secret store and empty/oversized secret. Listing-only step 495
+reported 34 tests/0 benchmarks and retained the exact compiled names; it executed no cases.
+Thus controls 488–489 exercised 19 of 34 distinct compiled cases in 25 fresh VMs
+(14 logging, 11 health). Each invocation asserts successful child exit and `1 passed`.
+The other 15 compiled cases and filtered ordinary host controls get no credit from these commands.
+
+Failures remain recorded: step 473 dispatched 0 passed/2 failed/1 filtered;
+step 475 dispatched 0 passed/1 failed/3 filtered; step 481 repeated
+0 passed/2 failed/1 filtered. All exited 101 with the undefined import above,
+with none ignored. Malformed step 474 exited 1 before executing tests and
+receives no execution credit. Direct-binary diagnostic 483 passed two host cases
+with one filtered; it does not replace the prescribed Cargo commands.
+
+Step 485 showed that `asdf env cargo` placed the Rust installation's binary
+directory ahead of the private runtime and selected `viceroy 0.21.0`, explaining
+why step 481 still failed after the new archive was acquired. Steps 486–487
+selected the actual same toolchain binaries directly, preserved the recorded
+Cargo/Rustup homes and kept the private runtime first. No test workaround or
+additional runtime upgrade was needed. The passing log SHA-256 values are:
+
+- Step 488: `0fed8b8ed330c22e7c9642c748dce005dfa7577f89c321f499041d7d297b4493`.
+- Step 489: `c2be09808e0dc2404e420211fd0145bc145c3b0685e82a92f326c343940f4c4b`.
+
+Before the tool change, clean `e581e04f` completed 17 focused/source/resource
+commands (414–430), all 23 secure entrypoints (432–454), and seven workspace
+commands (455, 456, 463–467), each with exit zero and verified private log hashes.
+The secure three-package run (447) reported 3,990 passed/11 ignored across
+154 summaries. Workspace-default (455) reported 6,719 passed/19 ignored across
+245 summaries; workspace-insecure (463) reported 6,510 passed/19 ignored across
+232 summaries. None failed. Each workspace run retained the two prescribed
+producer-case filters; its separate schema-selection control (456/464) executed
+34 passing cases with 812 filtered. Step 457 was cancelled for disk pressure
+(exit 130) and is incomplete; step 459 was compilation-only, not test execution.
+
+As of step 492, the remaining [Task 6 matrix](../../superpowers/plans/2026-12-12-edgezero-v1-alignment.md#task-6-execute-the-full-prescribed-implementation-matrix)
+CLI, evidence-producer, compiler/application-artifact/schema-probe, conformance,
+format/lint and cross-target selections had not run at this candidate. Remaining
+vendor packaging, managed-release and consumer receipts were also unexecuted.
+The resource report still has `required_fit = false` for every adapter. The
+December 13 audit, historical captures and unresolved cold-state allocation
+limitation above remain unchanged. A new committed tool/evidence candidate
+requires fresh complete final-head validation. These local guest checks supply
+no hosted acceptance, resource-fit certificate or readiness claim.
