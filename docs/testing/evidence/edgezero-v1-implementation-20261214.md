@@ -248,3 +248,114 @@ operation and Trusted Server raw-model/engine consumer receipts are not run by
 this record. The actual linked host's root patches/profile and combined fit
 remain [#51](https://github.com/IABTechLab/auctioneer/issues/51)/[#76](https://github.com/IABTechLab/auctioneer/issues/76)
 acceptance. No overall-ready, deployment or publisher-rollout claim is made.
+
+## Allocation Failure And Compatibility Follow-up
+
+The initial Task 6 candidate was clean commit
+`3bd6c2ccd0a36689e1929cba19fd2dfce84688c6`. Step 158 ran
+`cargo test --locked -p auctioneer-bidder -p auctioneer-exchange -p auctioneer-core --all-targets`
+and exited 101 at `usersync_handler_alloc`'s empty real-App fixture: 7 passed,
+1 failed, none ignored or filtered. Step 163 reproduced that failure with
+`cargo test --locked -p auctioneer-core --test usersync_handler_alloc`: peak
+34,964 bytes, 269 allocation calls and 54,710 cumulative bytes, against the
+unchanged 34,396-byte input-aware budget. The fixed fixture allowance remains
+20 KiB; the independent keyring term for this fixture is 13,916 bytes.
+Step 166 ran the same focused command and environment at the exact planning
+base in an owned detached worktree: 8 passed, none failed, ignored or filtered.
+The required candidate failure was therefore not classified as pre-existing.
+
+Temporary diagnostics kept the original workload, allocator delegation,
+reallocation peak semantics, measurement window and assertions. An
+allocation-free fixed TLS event buffer was warmed before the baseline;
+disposable typed-future probes and private-file output ran only after the
+original peak and cumulative snapshots. Step 182 reproduced all three original
+failure counters exactly, again with 7 passed and 1 failed, none ignored or
+filtered. It used the initial candidate plus temporary test-only diff
+`bb0fa1072b128d7c48c3fa1af75fe974035f3e13a099c971925eb2bfd4fd79b7`;
+step 184 applied the same diagnostic patch to the exact base. The typed probes
+independently observed:
+
+| Actual boxed future, bytes | Planning base | Initial candidate |
+| --- | ---: | ---: |
+| Generated `/getuids` handler | 12,856 | 15,992 |
+| SDK `AppConfig::from_request` | 464 | 624 |
+
+The candidate's handler box remained live at the failing peak. Its 3,136-byte
+growth is an observed heap allocation, rather than an attribution from the
+separate `RequestContext` layout measurement. The SDK extraction change also
+removes an old 18-byte default-key clone. Step 184 passed all eight cases, none
+ignored or filtered, with a warmer shared-cache population: peak 28,898,
+247 calls and 48,524 cumulative bytes.
+Its aggregate difference from step 182 is not assigned to SDK heap growth.
+Filtered tests, `--nocapture`, probes constructed before the window, and
+different lazy registry/`OnceLock` populations produced distinct measurements;
+they were retained as diagnostics, not interchangeable reproductions.
+
+The filtered `--exact --nocapture` trials at steps 169 and 171 both exited 101
+with 0 passed, 1 failed and 7 filtered. Candidate/base peaks were 47,465/43,515,
+with 417 calls each and 67,211/63,205 cumulative bytes. Whole-population trials
+176 and 179 passed eight cases but constructed probes before the window and
+measured 32,848/247/52,530; they did not reproduce the original failure. These
+receipts remain diagnostic limitations rather than qualification passes.
+
+The accepted head/base numeric traces remain private, with SHA-256 values
+`aacfddd043a3bb63ea4d55e5f8b459f451a72c34b0b4f0be42e464c7351ec3c8`
+and `396b6f23bcb555983b2d020945da970d1fca49c46684941dfea142cab147daa4`.
+No pointer addresses, local paths or request/configuration contents are copied
+here. Steps 185–187 reversed only the temporary diagnostic patch and verified
+`usersync_handler_alloc.rs` byte-identical to the frozen candidate. No
+diagnostic environment interface or test instrumentation remains in source.
+
+The compatibility correction is confined to
+[`handlers/aux_egress.rs`](../../../crates/auctioneer-core/src/handlers/aux_egress.rs).
+Both public helpers return the existing inner future directly, removing their
+redundant async forwarding frames. Their names, generic bounds and future
+result stay the same. The inner async body still owns all deferred body,
+grant, handler, error and deadline work; SDK metadata and shared initialization
+remain in the real dispatch. No allocation gate, workload, reserve, threshold
+or measurement boundary changed. One inline control covers both helpers with
+borrowed, non-`Send` handlers: construction and unpolled drop perform no source
+poll, handler call or handler-future poll, and release the request source and
+captured owner exactly once.
+
+These focused receipts precede this prose append. Steps 190–195 used the
+initial candidate plus tracked source diff
+`d86ed4d9f859024189da938a9bcb7c7984e6f40bc89df00cefc78089b8a77f25`;
+steps 197–203 used the same HEAD plus
+`4b81f7659e8c8dafaa6c531dc3a0aedad66d606d4e254c6293d0a3236efcd62a`.
+The latter includes the test-import correction after step 193's strict Clippy
+failure. The private ledger prefix through step 203 has SHA-256
+`2b01cb5fd418e7d2dbe9f6c5b3435b67bfc85a51022c9cacf7c2d195af1e3442`.
+
+| Steps | Command / control | Actual result |
+| --- | --- | --- |
+| 190, 198 | `cargo test --locked -p auctioneer-core --lib handlers::aux_egress::tests` | Exit 0; 14 passed, 675 filtered, none ignored, including the new lifecycle control. |
+| 191 | `cargo test --locked -p auctioneer-core --test usersync_handler_alloc` | Exit 0; unchanged canonical target: 8 passed, none failed, ignored or filtered. |
+| 192 | `cargo test --locked -p auctioneer-core --test aux_routes_wrapped --test aux_route_write_deadline --test ingress_admission --test probe_pending_reads --test usersync_config_lifecycle --test usersync_integrity` | Exit 0; 3, 9, 29, 4, 5 and 9 passed respectively; none ignored or filtered. |
+| 193 | `cargo clippy --locked -p auctioneer-core --lib --tests -- -D warnings` | Exit 101; the new test's fully qualified `poll_fn` call violated the existing path lint. Corrected with an ordinary import. |
+| 197 | `cargo fmt --all -- --check` | Exit 0. |
+| 199 | `cargo clippy --locked -p auctioneer-core --lib --tests -- -D warnings` | Exit 0; 12.78 seconds. |
+| 203 | `cargo test --locked -p auctioneer-core --test usersync_handler_alloc -- --show-output` | Exit 0; default parallel population and capture retained: 8 passed, none ignored or filtered. Observed empty fixture: peak 31,280, 247 calls, 50,962 cumulative bytes, within 34,396. This is a warmer population, not an executed 33,396-byte result. |
+
+The additional serialized diagnostic used the exact command
+`cargo test --locked -p auctioneer-core --test usersync_handler_alloc -- --test-threads=1 --show-output`
+in both source contexts. It retained capture and all eight cases but exercised
+a colder shared population:
+
+| Step / source | Exit and dispatched results | Empty fixture: peak / calls / cumulative bytes |
+| --- | --- | --- |
+| 195 / correction before test-import cleanup | 101; 7 passed, 1 failed, none ignored or filtered | 45,897 / 417 / 65,643 |
+| 201 / exact planning base, same command and environment | 101; 7 passed, 1 failed, none ignored or filtered | 43,515 / 417 / 63,205 |
+
+Only this secondary serialized failure is demonstrated pre-existing. It does
+not reclassify step 158's required canonical failure, and neither failed receipt
+is a pass or waiver. The cold-state resource premise remains unresolved with
+the existing [resource proof owners](../resource-proof-ownership.md); no limit
+was relaxed to accommodate it. All owned baseline worktrees were checked and
+removed; diagnostic patches were reversed before removal where installed.
+No other reviewer's worktree was modified.
+
+The source correction still requires two advisory reviews and a new frozen
+candidate for the full prescribed matrix. These prior checkpoints do not test
+a future commit containing this append or establish complete resource, provider
+or linked-host qualification.
