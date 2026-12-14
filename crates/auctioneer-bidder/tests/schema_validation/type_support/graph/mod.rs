@@ -17,14 +17,14 @@ pub(super) struct Root<'a> {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct Id {
+pub(in crate::schema_validation) struct Id {
     pub module: String,
     pub name: String,
     pub arguments: Vec<Ty>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Ty {
+pub(in crate::schema_validation) enum Ty {
     Own(Id),
     External(&'static str, Vec<Self>),
     Parameter(String),

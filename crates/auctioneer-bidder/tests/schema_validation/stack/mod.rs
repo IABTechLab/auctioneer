@@ -8,14 +8,19 @@ pub(in crate::schema_validation) use source::{
     CoordinatorEarlyReturn, CoordinatorStackData, CoordinatorStackRefusal, DispatchRefusal,
     GeneratedDispatchStackData, GeneratedStackData, InputDependencyStackSlot, InputStackData,
     Refusal as GeneratedStackRefusal, SourceDependencyStackBoundary, SourceStackActivePath,
-    SourceStackCallEdge, SourceStackFrame, coordinator_stack_data, generated_dispatch_stack_data,
-    generated_stack_data, input_stack_data,
+    SourceStackCallEdge, SourceStackDutyKind, SourceStackFrame, coordinator_stack_data,
+    generated_dispatch_stack_data, generated_stack_data, input_stack_data,
+};
+#[cfg(test)]
+pub(in crate::schema_validation) use source::{
+    CoordinatorCallbackFrame, CoordinatorCallbackPath, CoordinatorCallbackSite,
+    CoordinatorCallbackSlot,
 };
 #[cfg(test)]
 pub(in crate::schema_validation) use source::{InputSymbolicFormula, InputSymbolicRefusal};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct FrameBytes(u64);
+pub(in crate::schema_validation) struct FrameBytes(u64);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct RequestedBytes(u64);

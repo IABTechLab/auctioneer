@@ -18,6 +18,7 @@ use crate::schema_validation::{
 };
 use regex_automata::meta::Config;
 use regex_automata::{MatchKind, nfa::thompson::WhichCaptures};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,16 +59,317 @@ pub(in crate::schema_validation) struct CurrentPrograms<'a> {
     pub configurations: Vec<(&'a str, &'a Config)>,
 }
 
-// Borrow the original source rows and their independently retained F/V bounds.
-// The implementation must join exact owner/marker/program populations and sum
-// callback invocations, never callback sites. No new source or certificate owner.
+type DeclarationRows<'a> = BTreeMap<(&'a str, &'a str), &'a Value>;
+type ProfileIndices<'a> = BTreeMap<(&'a str, &'a str), usize>;
+
+struct DeclaredProgram<'a> {
+    identity: &'a str,
+    pattern: &'a str,
+}
+
+fn graph_text<'a>(row: &'a Value, field: &str) -> Result<&'a str, ContextRefusal> {
+    row.get(field)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or(ContextRefusal::ProgramProfile)
+}
+
+fn declaration_rows(graph: &Value) -> Result<DeclarationRows<'_>, ContextRefusal> {
+    let rows = graph
+        .get("declarations")
+        .and_then(Value::as_array)
+        .ok_or(ContextRefusal::ProgramProfile)?;
+    let mut declarations = BTreeMap::new();
+    for row in rows {
+        let key = (graph_text(row, "owner")?, graph_text(row, "marker")?);
+        if declarations.insert(key, row).is_some() {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+    }
+    Ok(declarations)
+}
+
+fn source_profile_indices<'a>(
+    source: &'a work::SourceHistories,
+    declarations: &DeclarationRows<'_>,
+    declaration_count: usize,
+) -> Result<ProfileIndices<'a>, ContextRefusal> {
+    if declaration_count != declarations.len() || source.profiles.len() != declarations.len() {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    let mut profiles = BTreeMap::new();
+    for (index, profile) in source.profiles.iter().enumerate() {
+        let key = (profile.owner.as_str(), profile.marker.as_str());
+        if !declarations.contains_key(&key) || profiles.insert(key, index).is_some() {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+    }
+    Ok(profiles)
+}
+
+fn declared_programs(graph: &Value) -> Result<BTreeMap<&str, DeclaredProgram<'_>>, ContextRefusal> {
+    let rows = graph
+        .get("programs")
+        .and_then(Value::as_array)
+        .ok_or(ContextRefusal::ProgramProfile)?;
+    let mut programs = BTreeMap::new();
+    let mut identities = BTreeSet::new();
+    for row in rows {
+        let symbol = graph_text(row, "symbol")?;
+        let identity = graph_text(row, "identity")?;
+        let program = DeclaredProgram {
+            identity,
+            pattern: graph_text(row, "pattern")?,
+        };
+        if !identities.insert(identity) || programs.insert(symbol, program).is_some() {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+    }
+    Ok(programs)
+}
+
+fn generated_cache_populations(
+    source: &work::SourceHistories,
+    searches: &[work::SearchHistory],
+    declaration: &work::DeclarationHistory,
+    graph: &Value,
+    bounds: &work::partition::CoupledSearchBounds,
+) -> Result<Vec<(String, u64)>, ContextRefusal> {
+    let declared = declared_programs(graph)?;
+    let originals = bounds
+        .program_populations()
+        .map_err(|_error| ContextRefusal::ProgramProfile)?;
+    if originals.len() != declared.len() || declaration.programs.len() != declared.len() {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    let mut seen = BTreeSet::new();
+    let mut populations = Vec::new();
+    for (qualified, constructions, calls) in originals {
+        // Only factory-bound local symbols need this adapter. Histories and
+        // certificates retain the exact descriptor-qualified graph identity.
+        let (_, symbol) = qualified
+            .rsplit_once("::")
+            .filter(|(module, symbol)| !module.is_empty() && !symbol.is_empty())
+            .ok_or(ContextRefusal::ProgramProfile)?;
+        let expected = declared.get(symbol).ok_or(ContextRefusal::ProgramProfile)?;
+        if !seen.insert(expected.identity) {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+        let mut candidates = declaration
+            .programs
+            .iter()
+            .filter(|row| row.history.identity == expected.identity);
+        let population = candidates.next().ok_or(ContextRefusal::ProgramProfile)?;
+        let flattened = searches
+            .iter()
+            .find(|row| row.identity == expected.identity)
+            .ok_or(ContextRefusal::ProgramProfile)?;
+        if candidates.next().is_some()
+            || population.history != *flattened
+            || population.history.pattern != expected.pattern
+            || population.history.input_bytes != source.input_limits.serialized_bytes
+            || population.history.calls != calls
+            || population.cache_constructions_upper != constructions
+        {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+        populations.push((expected.identity.to_owned(), constructions));
+    }
+    Ok(populations)
+}
+
+fn checked_source_declaration(
+    source: &work::SourceHistories,
+    searches: &[work::SearchHistory],
+    declaration: &work::DeclarationHistory,
+    profile_index: usize,
+    graph: &Value,
+) -> Result<Vec<(String, u64)>, ContextRefusal> {
+    let profile = source
+        .profiles
+        .get(profile_index)
+        .ok_or(ContextRefusal::ProgramProfile)?;
+    let bounds = profile
+        .bounds
+        .as_ref()
+        .map_err(|_error| ContextRefusal::ProgramProfile)?;
+    bounds
+        .check_own_source_populations()
+        .map_err(|_error| ContextRefusal::ProgramProfile)?;
+    let (callbacks_per_validation, callbacks) = bounds
+        .hostname_populations(&profile.recipe)
+        .map_err(|error| {
+            if matches!(error, work::partition::CoupledRefusal::Overflow) {
+                ContextRefusal::ProgramWork
+            } else {
+                ContextRefusal::ProgramProfile
+            }
+        })?;
+    if bounds.node_cap() != source.input_limits.nodes
+        || profile.owner != declaration.owner
+        || profile.marker != declaration.marker
+        || declaration.factory_wrapper_map_site.as_ref() != Some(bounds.factory_wrapper_map_site())
+        || declaration.hostname_callbacks_per_validation != callbacks_per_validation
+        || declaration.hostname_callbacks_upper != callbacks
+        || !declaration.hostname_factory_callback_sites.is_empty()
+        || declaration.hostname_factory_callback_sites
+            != work::partition::hostname_profile_sites(&profile.factory_sites)
+        || declaration.hostname_validation_callback_sites
+            != work::partition::hostname_profile_sites(&profile.sites)
+        || declaration.hostname_validation_callback_sites.is_empty()
+            != (declaration.hostname_callbacks_per_validation == 0)
+    {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    generated_cache_populations(source, searches, declaration, graph, bounds)
+}
+
+fn check_population_searches(
+    view: ValidationView<'_>,
+    searches: &[work::SearchHistory],
+    populations: &BTreeMap<String, u64>,
+) -> Result<(), ContextRefusal> {
+    let expected = view
+        .programs()
+        .map(|(identity, pattern, _)| (identity, pattern))
+        .collect::<BTreeMap<_, _>>();
+    if expected.is_empty()
+        || expected.len() != view.programs().count()
+        || searches.len() != expected.len()
+        || populations.len() != expected.len()
+    {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    let mut seen = BTreeSet::new();
+    for search in searches {
+        let pattern = expected
+            .get(search.identity.as_str())
+            .ok_or(ContextRefusal::ProgramProfile)?;
+        if !seen.insert(search.identity.as_str())
+            || !populations.contains_key(&search.identity)
+            || search.pattern != *pattern
+        {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+    }
+    Ok(())
+}
+
+// Borrow the original source rows and independent F/V bounds. Conditional
+// candidate DATA cannot replace their original captured source association.
 pub(super) fn cache_populations(
-    _view: ValidationView<'_>,
-    _searches: &[work::SearchHistory],
-    _declarations: &[work::DeclarationHistory],
-    _source: &work::SourceHistories,
+    view: ValidationView<'_>,
+    searches: &[work::SearchHistory],
+    declarations: &[work::DeclarationHistory],
+    source: &work::SourceHistories,
 ) -> Result<BTreeMap<String, u64>, ContextRefusal> {
-    Err(ContextRefusal::ProgramProfile)
+    if searches != source.searches.as_slice() || declarations != source.declarations.as_slice() {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    cache_populations_for_rows(view, searches, declarations, source)
+}
+
+// The actual inner checker shares the original typed profiles/Recipes while
+// consuming these DATA rows. Tests edit only the rows, not source authority.
+pub(super) fn cache_populations_for_rows(
+    view: ValidationView<'_>,
+    searches: &[work::SearchHistory],
+    declarations: &[work::DeclarationHistory],
+    source: &work::SourceHistories,
+) -> Result<BTreeMap<String, u64>, ContextRefusal> {
+    let limits = source.input_limits;
+    if (limits.serialized_bytes, limits.nodes, limits.depth) != (0x0001_0000, 4_096, 32) {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    let roster = declaration_rows(view.graph())?;
+    let profiles = source_profile_indices(source, &roster, declarations.len())?;
+    let mut seen = BTreeSet::new();
+    let mut populations = BTreeMap::new();
+    let mut callbacks = 0_u64;
+    for declaration in declarations {
+        let key = (declaration.owner.as_str(), declaration.marker.as_str());
+        if !seen.insert(key) {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+        let graph = roster.get(&key).ok_or(ContextRefusal::ProgramProfile)?;
+        let index = *profiles.get(&key).ok_or(ContextRefusal::ProgramProfile)?;
+        for (identity, count) in
+            checked_source_declaration(source, searches, declaration, index, graph)?
+        {
+            if populations.insert(identity, count).is_some() {
+                return Err(ContextRefusal::ProgramProfile);
+            }
+        }
+        callbacks = callbacks
+            .checked_add(declaration.hostname_callbacks_upper)
+            .ok_or(ContextRefusal::ProgramWork)?;
+    }
+    let (hostname, _) = view.runtime_hostname();
+    if populations.insert(hostname.to_owned(), callbacks).is_some() {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    check_population_searches(view, searches, &populations)?;
+    populations
+        .values()
+        .try_fold(0_u64, |total, count| total.checked_add(*count))
+        .ok_or(ContextRefusal::ProgramWork)?;
+    Ok(populations)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct ProgramEngineInputs {
+    pub eager_bytes: usize,
+    pub heap_peak_bytes: usize,
+    pub map_buckets: usize,
+    pub cache_histories: u64,
+    pub search_multiplier: u64,
+}
+
+// Retain only original certificate dimensions and source populations. These
+// numeric observations do not clone a certificate or supply a target layout.
+pub(super) fn retain_engine_inputs(
+    view: ValidationView<'_>,
+    current: &CurrentPrograms<'_>,
+) -> Result<BTreeMap<String, ProgramEngineInputs>, ContextRefusal> {
+    let source = &current.histories;
+    let populations = cache_populations(view, &source.searches, &source.declarations, source)?;
+    if populations.len() != current.certificates.len() {
+        return Err(ContextRefusal::ProgramProfile);
+    }
+    let (hostname, _) = view.runtime_hostname();
+    let mut retained = BTreeMap::new();
+    for original in &current.certificates {
+        let certificate = &original.certificate;
+        let histories = *populations
+            .get(original.identity)
+            .ok_or(ContextRefusal::ProgramProfile)?;
+        let peak = certificate
+            .eager_bytes
+            .checked_add(certificate.active_peak)
+            .and_then(|total| total.checked_add(certificate.inactive_fresh_peak))
+            .ok_or(ContextRefusal::ProgramWork)?;
+        if peak != certificate.peak || peak == 0 || certificate.work_dimensions.map_buckets == 0 {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+        let inputs = ProgramEngineInputs {
+            eager_bytes: certificate.eager_bytes,
+            heap_peak_bytes: certificate.peak,
+            map_buckets: certificate.work_dimensions.map_buckets,
+            cache_histories: histories,
+            search_multiplier: if original.identity == hostname {
+                histories
+            } else {
+                1
+            },
+        };
+        if retained
+            .insert(original.identity.to_owned(), inputs)
+            .is_some()
+        {
+            return Err(ContextRefusal::ProgramProfile);
+        }
+    }
+    Ok(retained)
 }
 
 // Consume the actual declared configuration and source-proved dimensions,
@@ -221,6 +523,7 @@ pub(in crate::schema_validation) fn check_configuration_binding(
 }
 
 pub(in crate::schema_validation) struct CurrentProgramInspection<'a> {
+    pub coordinator_source: work::CoordinatorSources,
     pub calls: work::SourceCallCensus,
     pub programs: Result<CurrentPrograms<'a>, Refusal>,
 }
@@ -250,6 +553,7 @@ pub(in crate::schema_validation) fn inspect_current_programs<'a>(
     let inspection =
         work::inspect_source_histories(inputs, seed, view).map_err(Refusal::SourceHistory)?;
     Ok(CurrentProgramInspection {
+        coordinator_source: inspection.coordinator_source,
         calls: inspection.calls,
         programs: bind_inspected_programs(seed, view, inspection.histories),
     })

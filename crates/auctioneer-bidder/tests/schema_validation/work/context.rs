@@ -13,6 +13,7 @@ use crate::schema_validation::operations::source_syntax::{
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fmt::{self, Debug};
 use syn::ext::IdentExt as _;
 use syn::token::Pound;
 use syn::visit_mut::{self, VisitMut};
@@ -82,6 +83,95 @@ pub(super) fn checked_definitions(
         }
     }
     Ok(matched)
+}
+
+// The existing checked AST, moved through the source handoff without reparsing.
+// This retains source identity only; helper applicability and work stay open.
+pub(in crate::schema_validation) struct CoordinatorSources {
+    definitions: Vec<(SourceRole, syn::Item)>,
+}
+
+impl Debug for CoordinatorSources {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CoordinatorSources")
+            .field("selected_items", &self.definitions.len())
+            .finish()
+    }
+}
+
+pub(in crate::schema_validation) struct NativePolicySource<'a> {
+    pub function: &'a syn::ItemFn,
+    pub expression: &'a syn::Expr,
+}
+
+impl CoordinatorSources {
+    pub(super) fn retain(definitions: Vec<(SourceRole, syn::Item)>) -> Self {
+        Self { definitions }
+    }
+
+    pub(in crate::schema_validation) fn definitions(&self) -> &[(SourceRole, syn::Item)] {
+        &self.definitions
+    }
+
+    // The parent reuses its existing policy matcher on this actual definition
+    // or expression. No tuple, coefficient or adequacy is inferred here.
+    pub(in crate::schema_validation) fn native_policy(
+        &self,
+    ) -> Result<NativePolicySource<'_>, Refusal> {
+        let mut candidates = self.definitions.iter().filter_map(|(role, item)| {
+            if *role == SourceRole::Native
+                && let syn::Item::Fn(function) = item
+                && function.sig.ident == "validate_native_parameters"
+            {
+                Some(function)
+            } else {
+                None
+            }
+        });
+        let function = candidates
+            .next()
+            .ok_or(Refusal::SourceShape(SourceRole::Native))?;
+        if candidates.next().is_some() {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        }
+        let expression = native_policy_expression(&function.block)?;
+        Ok(NativePolicySource {
+            function,
+            expression,
+        })
+    }
+}
+
+fn native_policy_expression(block: &syn::Block) -> Result<&syn::Expr, Refusal> {
+    let mut found = None;
+    for statement in &block.stmts {
+        let syn::Stmt::Expr(syn::Expr::Block(scope), _) = statement else {
+            continue;
+        };
+        for nested in &scope.block.stmts {
+            let syn::Stmt::Local(local) = nested else {
+                continue;
+            };
+            let syn::Pat::Ident(binding) = &local.pat else {
+                continue;
+            };
+            if binding.ident != "work" {
+                continue;
+            }
+            let initializer = local
+                .init
+                .as_ref()
+                .ok_or(Refusal::SourceShape(SourceRole::Native))?;
+            if binding.by_ref.is_some()
+                || binding.subpat.is_some()
+                || initializer.diverge.is_some()
+                || found.replace(initializer.expr.as_ref()).is_some()
+            {
+                return Err(Refusal::SourceShape(SourceRole::Native));
+            }
+        }
+    }
+    found.ok_or(Refusal::SourceShape(SourceRole::Native))
 }
 
 // Conditional semantic DATA only. Actual callers still need check_sources'

@@ -94,6 +94,23 @@ pub(in crate::schema_validation) struct Inspection {
     manifest: super::manifest::Inspection,
 }
 
+impl Inspection {
+    /// Borrow the retained pair; final-owner and caller cleanup joins stay open.
+    pub(in crate::schema_validation) fn retirement(
+        &self,
+    ) -> Result<super::NormalRetirement<'_>, super::NormalRetirementRefusal> {
+        let graph = self
+            .graph
+            .as_ref()
+            .map_err(|_error| retirement::NormalRetirementRefusal::Correspondence)?;
+        let closure = self
+            .retirement
+            .as_ref()
+            .map_err(|_error| retirement::NormalRetirementRefusal::Correspondence)?;
+        retirement::NormalRetirement::new(graph, closure)
+    }
+}
+
 pub(in crate::schema_validation) fn inspect(
     inputs: &SourceInputs<'_>,
     seed: &CapturedSeed,

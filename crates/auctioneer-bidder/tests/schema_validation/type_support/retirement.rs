@@ -6,11 +6,11 @@
 //! The report owner still owes dependency-tuple checks; this data discharges none.
 //! Exact types remain in the paired `Graph`; `Closure` alone is not source proof.
 
-use super::graph::{Graph, Id};
-use std::collections::BTreeMap;
+use super::graph::{Body, Graph, Id, Ty, Variant};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum Rule {
+pub(in crate::schema_validation) enum Rule {
     Scalar,
     String,
     RawString,
@@ -25,7 +25,7 @@ pub(super) enum Rule {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum NominalRule {
+pub(in crate::schema_validation) enum NominalRule {
     Struct(Vec<(String, Rule)>),
     ScalarEnum,
     JsonField { payload: Rule },
@@ -49,21 +49,252 @@ impl Closure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum LastRelease {
+    Unresolved,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum NormalRetirementRefusal {
+    Correspondence,
+}
+
+/// Borrowed normal-cleanup type data from the existing source/rule pair.
+/// This supplies no release-site join, population, cost or target fact.
+#[derive(Debug)]
+pub(in crate::schema_validation) struct NormalRetirement<'a> {
+    graph: &'a Graph,
+    closure: &'a Closure,
+    last_release: LastRelease,
+}
+
+impl<'a> NormalRetirement<'a> {
+    pub(super) fn new(
+        graph: &'a Graph,
+        closure: &'a Closure,
+    ) -> Result<Self, NormalRetirementRefusal> {
+        if graph.roots.is_empty()
+            || graph.roots != closure.roots
+            || graph.roots.iter().any(|id| !graph.nodes.contains_key(id))
+            || !graph.nodes.keys().eq(closure.nodes.keys())
+        {
+            return Err(NormalRetirementRefusal::Correspondence);
+        }
+        Ok(Self {
+            graph,
+            closure,
+            last_release: LastRelease::Unresolved,
+        })
+    }
+
+    pub(in crate::schema_validation) fn roots(&self) -> &[Id] {
+        &self.graph.roots
+    }
+
+    pub(in crate::schema_validation) fn nodes(&self) -> &BTreeMap<Id, NominalRule> {
+        self.closure.nodes()
+    }
+
+    pub(in crate::schema_validation) const fn last_release(&self) -> LastRelease {
+        self.last_release
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
-    NotDerived,
     MissingOwner,
     UnsupportedType,
     RecursiveOwner,
 }
 
-pub(super) fn derive(_graph: &Graph) -> Result<Closure, Refusal> {
-    Err(Refusal::NotDerived)
+pub(super) fn derive(graph: &Graph) -> Result<Closure, Refusal> {
+    if graph.roots.is_empty()
+        || graph.roots.iter().collect::<BTreeSet<_>>().len() != graph.roots.len()
+        || graph
+            .roots
+            .iter()
+            .any(|root| !graph.nodes.contains_key(root))
+    {
+        return Err(Refusal::MissingOwner);
+    }
+    let mut nodes = BTreeMap::new();
+    let mut visiting = BTreeSet::new();
+    for root in &graph.roots {
+        derive_owner(root, graph, &mut nodes, &mut visiting)?;
+    }
+    Ok(Closure {
+        roots: graph.roots.clone(),
+        nodes,
+    })
+}
+
+fn derive_owner(
+    id: &Id,
+    graph: &Graph,
+    nodes: &mut BTreeMap<Id, NominalRule>,
+    visiting: &mut BTreeSet<Id>,
+) -> Result<(), Refusal> {
+    if nodes.contains_key(id) {
+        return Ok(());
+    }
+    if !visiting.insert(id.clone()) {
+        return Err(Refusal::RecursiveOwner);
+    }
+    let body = graph.nodes.get(id).ok_or(Refusal::MissingOwner)?;
+    let rule = if id.module == "auctioneer_openrtb::types::field" && id.name == "JsonField" {
+        derive_json_field(id, body, graph, nodes, visiting)?
+    } else {
+        if !id.arguments.is_empty() {
+            return Err(Refusal::UnsupportedType);
+        }
+        match body {
+            Body::Struct(fields) => {
+                let mut names = BTreeSet::new();
+                let mut rules = Vec::new();
+                for field in fields {
+                    if !names.insert(field.name.as_str()) {
+                        return Err(Refusal::UnsupportedType);
+                    }
+                    rules.push((
+                        field.name.clone(),
+                        derive_type(&field.ty, graph, nodes, visiting)?,
+                    ));
+                }
+                NominalRule::Struct(rules)
+            }
+            Body::Enum(variants) => {
+                let mut names = BTreeSet::new();
+                if variants.is_empty()
+                    || variants.iter().any(|variant| {
+                        !variant.fields.is_empty() || !names.insert(variant.name.as_str())
+                    })
+                {
+                    return Err(Refusal::UnsupportedType);
+                }
+                NominalRule::ScalarEnum
+            }
+        }
+    };
+    visiting.remove(id);
+    nodes.insert(id.clone(), rule);
+    Ok(())
+}
+
+fn derive_json_field(
+    id: &Id,
+    body: &Body,
+    graph: &Graph,
+    nodes: &mut BTreeMap<Id, NominalRule>,
+    visiting: &mut BTreeSet<Id>,
+) -> Result<NominalRule, Refusal> {
+    let [payload] = id.arguments.as_slice() else {
+        return Err(Refusal::UnsupportedType);
+    };
+    let Body::Enum(variants) = body else {
+        return Err(Refusal::UnsupportedType);
+    };
+    if !matches!(
+        variants.as_slice(),
+        [
+            Variant { name: missing, fields: missing_fields },
+            Variant { name: null, fields: null_fields },
+            Variant { name: value, fields: value_fields },
+        ] if missing == "Missing"
+            && missing_fields.is_empty()
+            && null == "Null"
+            && null_fields.is_empty()
+            && value == "Value"
+            && matches!(value_fields.as_slice(), [field]
+                if field.name == "0" && field.ty == *payload)
+    ) {
+        return Err(Refusal::UnsupportedType);
+    }
+    Ok(NominalRule::JsonField {
+        payload: derive_type(payload, graph, nodes, visiting)?,
+    })
+}
+
+fn derive_type(
+    ty: &Ty,
+    graph: &Graph,
+    nodes: &mut BTreeMap<Id, NominalRule>,
+    visiting: &mut BTreeSet<Id>,
+) -> Result<Rule, Refusal> {
+    match ty {
+        Ty::Own(id) => {
+            derive_owner(id, graph, nodes, visiting)?;
+            Ok(Rule::Own(id.clone()))
+        }
+        Ty::Parameter(_) => Err(Refusal::UnsupportedType),
+        Ty::External(name, arguments) => match (*name, arguments.as_slice()) {
+            (
+                "()"
+                | "core::primitive::bool"
+                | "core::primitive::char"
+                | "core::primitive::u8"
+                | "core::primitive::u16"
+                | "core::primitive::u32"
+                | "core::primitive::u64"
+                | "core::primitive::u128"
+                | "core::primitive::usize"
+                | "core::primitive::i8"
+                | "core::primitive::i16"
+                | "core::primitive::i32"
+                | "core::primitive::i64"
+                | "core::primitive::i128"
+                | "core::primitive::isize"
+                | "core::primitive::f32"
+                | "core::primitive::f64",
+                [],
+            ) => Ok(Rule::Scalar),
+            ("std::string::String", []) => Ok(Rule::String),
+            ("serde_json::Value", []) => Ok(Rule::Value),
+            ("serde_json::Number", []) => Ok(Rule::Number),
+            ("core::option::Option", [payload]) => Ok(Rule::Option(Box::new(derive_type(
+                payload, graph, nodes, visiting,
+            )?))),
+            ("std::vec::Vec", [element]) => Ok(Rule::Vector(Box::new(derive_type(
+                element, graph, nodes, visiting,
+            )?))),
+            (
+                "std::boxed::Box",
+                [
+                    Ty::External(
+                        "core::primitive::str" | "serde_json::value::RawValue",
+                        pointee_arguments,
+                    ),
+                ],
+            ) if pointee_arguments.is_empty() => Ok(Rule::RawString),
+            // Every other accepted rule describes a known sized owner. Bare str,
+            // RawValue, unknown types and custom-allocator arities never reach it.
+            ("std::boxed::Box", [pointee]) => Ok(Rule::SizedBox(Box::new(derive_type(
+                pointee, graph, nodes, visiting,
+            )?))),
+            ("std::collections::BTreeMap", [key, value]) => Ok(Rule::TreeMap {
+                key: Box::new(derive_type(key, graph, nodes, visiting)?),
+                value: Box::new(derive_type(value, graph, nodes, visiting)?),
+            }),
+            (
+                "serde_json::Map",
+                [
+                    Ty::External("std::string::String", key_arguments),
+                    Ty::External("serde_json::Value", value_arguments),
+                ],
+            ) if key_arguments.is_empty() && value_arguments.is_empty() => Ok(Rule::TreeMap {
+                key: Box::new(Rule::String),
+                value: Box::new(Rule::Value),
+            }),
+            _ => Err(Refusal::UnsupportedType),
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Closure, NominalRule, Refusal, Rule, derive};
+    use super::{Closure, Refusal, derive};
     use crate::schema_validation::type_support::graph::{Body, Field, Graph, Id, Ty, Variant};
+    use crate::schema_validation::type_support::{
+        LastRelease, NominalRule, NormalRetirement, NormalRetirementRefusal, Rule,
+    };
     use std::collections::BTreeMap;
 
     fn owner(name: &str) -> Id {
@@ -116,6 +347,43 @@ mod tests {
                 ),
             ]),
         }
+    }
+
+    #[test]
+    fn normal_retirement_borrows_existing_roots_and_rules_with_last_release_open() {
+        let graph = fixture();
+        let closure = derive(&graph).unwrap();
+        let normal = NormalRetirement::new(&graph, &closure).unwrap();
+        assert_eq!(normal.roots(), &[owner("FakeParent")]);
+        let root: &Id = &normal.roots()[0];
+        let arguments: &[Ty] = &root.arguments;
+        assert!(arguments.is_empty());
+        assert_eq!(normal.nodes(), closure.nodes());
+        assert_eq!(
+            normal.nodes().get(&owner("FakeChild")),
+            Some(&NominalRule::Struct(vec![("code".into(), Rule::Scalar)]))
+        );
+        assert_eq!(normal.last_release(), LastRelease::Unresolved);
+    }
+
+    #[test]
+    fn normal_retirement_refuses_an_unpaired_source_or_root() {
+        let graph = fixture();
+        let closure = derive(&graph).unwrap();
+        assert_eq!(NormalRetirement::new(&graph, &closure).map(|_| ()), Ok(()));
+        let mut missing_source = graph.clone();
+        assert!(missing_source.nodes.remove(&owner("FakeChild")).is_some());
+        assert!(matches!(
+            NormalRetirement::new(&missing_source, &closure),
+            Err(NormalRetirementRefusal::Correspondence)
+        ));
+        let mut missing_root = closure.clone();
+        missing_root.roots.clear();
+        assert!(matches!(
+            NormalRetirement::new(&graph, &missing_root),
+            Err(NormalRetirementRefusal::Correspondence)
+        ));
+        assert_eq!(NormalRetirement::new(&graph, &closure).map(|_| ()), Ok(()));
     }
 
     #[test]

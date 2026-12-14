@@ -308,14 +308,14 @@ impl OwnSourceBounds {
     fn checked(
         &self,
         cap: NodeCapData,
-        validations: u64,
+        invocations: u64,
     ) -> Result<[(u64, u64); 3], CoupledRefusal> {
         let mut result = [(0, 0); 3];
         for (row, coefficient) in result.iter_mut().zip(self.coefficients()) {
             let each =
                 checked_bound(coefficient, cap).map_err(|_error| CoupledRefusal::Overflow)?;
             let total = each
-                .checked_mul(validations)
+                .checked_mul(invocations)
                 .ok_or(CoupledRefusal::Overflow)?;
             *row = (each, total);
         }
@@ -385,6 +385,44 @@ impl CoupledSearchBounds {
         Ok(totals)
     }
 
+    // S, C, P pairs: (per-factory bound, all-F total). This is own executable
+    // source only. External helper bodies, payload movement and retirement remain with
+    // their existing owners; other WorkLedger units are not assigned zero.
+    pub(in crate::schema_validation) fn factory_own_source_work(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<[(u64, u64); 3], CoupledRefusal> {
+        self.factory_boundary_profiles(recipe)?;
+        let own = factory_own_source_bounds(recipe, &self.input).map_err(|refusal| {
+            if matches!(
+                refusal,
+                Refusal::Overflow
+                    | Refusal::AtSource {
+                        cause: operations::Refusal::Overflow,
+                        ..
+                    }
+            ) {
+                CoupledRefusal::Overflow
+            } else {
+                CoupledRefusal::OwnSourceCoverage
+            }
+        })?;
+        if own
+            .coefficients()
+            .iter()
+            .any(|coefficient| coefficient.nodes != 0)
+            || own.source_visits.constant == 0
+        {
+            return Err(CoupledRefusal::OwnSourceCoverage);
+        }
+        own.checked(
+            NodeCapData {
+                nodes: self.input.node_cap,
+            },
+            self.input.population.factories,
+        )
+    }
+
     // Project only retained validation events, never factory or helper work.
     pub(in crate::schema_validation) fn validation_own_source_work(
         &self,
@@ -392,9 +430,7 @@ impl CoupledSearchBounds {
     ) -> Result<operations::WorkLedger, CoupledRefusal> {
         self.validation_boundary_profiles(recipe)?;
         let [(_, source), (_, control), (_, scalar)] = self.checked_own_source_populations()?;
-        Ok(operations::WorkLedger::validation_own_source(
-            source, control, scalar,
-        ))
+        Ok(operations::WorkLedger::own_source(source, control, scalar))
     }
 
     pub(super) fn check_boundary_coverage(&self, recipe: &Recipe) -> Result<(), CoupledRefusal> {
@@ -490,18 +526,101 @@ impl CoupledSearchBounds {
         &self,
         recipe: &Recipe,
     ) -> Result<Vec<AccessorSiteBound>, CoupledRefusal> {
-        self.validation_boundary_profiles(recipe)?;
-        // Tests-first checkpoint: source applicability is not established yet.
-        Err(CoupledRefusal::BoundaryCoverage)
+        let profiles = self.validation_boundary_profiles(recipe)?;
+        check_accessor_operations(recipe, &profiles, &self.programs)?;
+        let mut accessors = Vec::new();
+        for profile in profiles {
+            if !is_accessor_role(&profile.role) {
+                continue;
+            }
+            let helper = accessor_helper(&profile)?;
+            let receiver = profile
+                .receiver
+                .as_ref()
+                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+            if let Some(program) = accessor_option_program(receiver)?
+                && !self
+                    .input
+                    .factory
+                    .programs
+                    .iter()
+                    .any(|row| row.program == program)
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            let population = self.matched_population(&profile)?;
+            accessors.push(AccessorSiteBound {
+                profile,
+                helper,
+                population: AccessorPopulation::Validation(population),
+            });
+        }
+        Ok(accessors)
     }
 
     pub(in crate::schema_validation) fn factory_accessor_site_bounds(
         &self,
         recipe: &Recipe,
     ) -> Result<Vec<AccessorSiteBound>, CoupledRefusal> {
-        self.factory_boundary_profiles(recipe)?;
-        // The source-checked owned wrapper map remains a separate transfer.
-        Err(CoupledRefusal::BoundaryCoverage)
+        let profiles = self.factory_boundary_profiles(recipe)?;
+        let mut accessors = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut transfer_seen = false;
+        for profile in profiles {
+            if !is_accessor_role(&profile.role) {
+                continue;
+            }
+            if profile.site == self.input.factory.wrapper_map.site
+                && profile.role
+                    == BoundaryRole::Callback(Primitive::ValueAccess, "Option::map".to_owned())
+            {
+                // The factory inventory rechecks this owned transfer. It is not A1.
+                if transfer_seen {
+                    return Err(CoupledRefusal::BoundaryCoverage);
+                }
+                transfer_seen = true;
+                continue;
+            }
+            let helper = accessor_helper(&profile)?;
+            if helper != AccessorHelper::Fixed
+                || profile.role
+                    != BoundaryRole::Direct(
+                        Primitive::ValueAccess,
+                        "Option(Regex)::is_some".to_owned(),
+                    )
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            let receiver = profile
+                .receiver
+                .as_ref()
+                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+            let Some(program) = accessor_option_program(receiver)? else {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            };
+            let matched = self
+                .input
+                .factory
+                .programs
+                .iter()
+                .find(|row| {
+                    row.program == program
+                        && row.initializer_probe == coupled_child(&profile.site, 0)
+                })
+                .ok_or(CoupledRefusal::BoundaryCoverage)?;
+            if !seen.insert(matched.program.clone()) {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            accessors.push(AccessorSiteBound {
+                profile,
+                helper,
+                population: AccessorPopulation::Factory(matched.initializer_checks_upper),
+            });
+        }
+        if !transfer_seen || seen.len() != self.input.factory.programs.len() {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        Ok(accessors)
     }
 
     fn matched_population(
@@ -643,8 +762,434 @@ impl CoupledSearchBounds {
     }
 }
 
-fn accessor_helper(_profile: &BoundaryProfile) -> Result<AccessorHelper, CoupledRefusal> {
-    Err(CoupledRefusal::BoundaryCoverage)
+fn is_accessor_role(role: &BoundaryRole) -> bool {
+    matches!(
+        role,
+        BoundaryRole::Direct(Primitive::ValueAccess, _)
+            | BoundaryRole::Callback(Primitive::ValueAccess, _)
+            | BoundaryRole::Iteration(Primitive::ValueAccess, _)
+    )
+}
+
+// Join the existing inventory to its original operations, without re-deriving
+// reachability or populations. Erased wrappers remain distinguished by role.
+fn check_accessor_operations(
+    recipe: &Recipe,
+    profiles: &[BoundaryProfile],
+    searches: &[ProgramSearchBound],
+) -> Result<(), CoupledRefusal> {
+    let mut pending = BTreeMap::new();
+    for profile in profiles.iter().filter(|row| is_accessor_role(&row.role)) {
+        let key = (
+            profile.site.function,
+            profile.site.lexical.clone(),
+            profile.role.clone(),
+        );
+        if pending.insert(key, profile).is_some() {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+    }
+    let functions = pending
+        .keys()
+        .map(|(function, _, _)| *function)
+        .collect::<BTreeSet<_>>();
+    for id in functions {
+        let function = recipe
+            .functions
+            .get(&id)
+            .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        operations::model::walk(&function.body, &mut |op| {
+            let role = match &op.kind {
+                Kind::Primitive {
+                    lemma: Primitive::ValueAccess,
+                    callee,
+                    ..
+                } => BoundaryRole::Direct(Primitive::ValueAccess, callee.clone()),
+                Kind::Callback {
+                    protocol: Primitive::ValueAccess,
+                    callee,
+                    ..
+                } => BoundaryRole::Callback(Primitive::ValueAccess, callee.clone()),
+                Kind::Iterate {
+                    protocol: Primitive::ValueAccess,
+                    callee,
+                    ..
+                } => BoundaryRole::Iteration(Primitive::ValueAccess, callee.clone()),
+                Kind::Value(_)
+                | Kind::Scope { .. }
+                | Kind::Bind { .. }
+                | Kind::Evaluate(..)
+                | Kind::ScalarTest(..)
+                | Kind::Choice { .. }
+                | Kind::ShortCircuit(..)
+                | Kind::Call { .. }
+                | Kind::Service(_)
+                | Kind::Construct { .. }
+                | Kind::Exit(..)
+                | Kind::Primitive { .. }
+                | Kind::Callback { .. }
+                | Kind::Iterate { .. } => return Ok(()),
+            };
+            let key = (op.site.function, op.site.lexical.clone(), role);
+            let profile = pending
+                .remove(&key)
+                .ok_or(operations::Refusal::UnsupportedSource)?;
+            if profile.source_function != function.identity || profile.result != op.value {
+                return Err(operations::Refusal::UnsupportedSource);
+            }
+            accessor_operation_bindings(op, searches)
+                .map_err(|_error| operations::Refusal::UnsupportedSource)
+        })
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    }
+    if !pending.is_empty() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn accessor_operation_bindings(
+    op: &Op,
+    searches: &[ProgramSearchBound],
+) -> Result<(), CoupledRefusal> {
+    match &op.kind {
+        Kind::Primitive {
+            receiver: Some(receiver),
+            arguments,
+            source_calls,
+            ..
+        } => {
+            let [argument] = arguments.as_slice() else {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            };
+            if !source_calls.is_empty()
+                || argument.value != *receiver
+                || !expression_site(&argument.site, &coupled_child(&op.site, 0))
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            if matches!(&receiver.ty, Ty::Option(_)) {
+                accessor_option_source(argument, searches)?;
+            }
+            Ok(())
+        }
+        Kind::Callback {
+            receiver,
+            evaluation,
+            body,
+            ..
+        } => {
+            if *receiver != evaluation.value
+                || body.value.ty != Ty::Bool
+                || body.value.borrowed
+                || !expression_site(&evaluation.site, &coupled_child(&op.site, 0))
+                || !expression_site(&body.site, &coupled_child(&op.site, 1))
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            accessor_readiness_view(evaluation)
+        }
+        Kind::Value(_)
+        | Kind::Scope { .. }
+        | Kind::Bind { .. }
+        | Kind::Evaluate(..)
+        | Kind::ScalarTest(..)
+        | Kind::Choice { .. }
+        | Kind::ShortCircuit(..)
+        | Kind::Call { .. }
+        | Kind::Service(_)
+        | Kind::Construct { .. }
+        | Kind::Exit(..)
+        | Kind::Primitive { .. }
+        | Kind::Iterate { .. } => Err(CoupledRefusal::BoundaryCoverage),
+    }
+}
+
+// Check only the readiness result's borrowed interface; H remains separate.
+fn accessor_readiness_view(op: &Op) -> Result<(), CoupledRefusal> {
+    let Kind::Primitive {
+        lemma: Primitive::Readiness,
+        callee,
+        receiver: Some(storage),
+        arguments,
+        source_calls,
+    } = &op.kind
+    else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let (Ty::LazyRegex(program), [argument]) = (&storage.ty, arguments.as_slice()) else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let expected_storage = Binding {
+        ty: Ty::LazyRegex(program.clone()),
+        place: program.clone(),
+        borrowed: true,
+        origin: Origin::Static(program.clone()),
+        declaration: None,
+    };
+    let expected_view = Binding {
+        ty: Ty::Option(Box::new(Ty::Regex)),
+        ..expected_storage.clone()
+    };
+    if !source_calls.is_empty()
+        || callee != &format!("{:?}::as_ref", storage.ty)
+        || *storage != expected_storage
+        || argument.value != expected_storage
+        || !matches!(&argument.kind, Kind::Value(Atom::Place))
+        || !expression_site(&argument.site, &coupled_child(&op.site, 0))
+        || op.value != expected_view
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn accessor_option_source(op: &Op, searches: &[ProgramSearchBound]) -> Result<(), CoupledRefusal> {
+    let Kind::Primitive {
+        lemma,
+        callee,
+        receiver,
+        source_calls,
+        ..
+    } = &op.kind
+    else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if !source_calls.is_empty() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    if *lemma == Primitive::Readiness {
+        return accessor_readiness_view(op);
+    }
+    if *lemma == Primitive::ValueAccess
+        && matches!(
+            callee.as_str(),
+            "Option(Scalar)::as_ref" | "Option(Regex)::as_ref"
+        )
+        && op.value.borrowed
+    {
+        // The same inventory independently checks this inner A1 operation.
+        return Ok(());
+    }
+    let Some(option_receiver) = receiver else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let Some(program) = accessor_option_program(&op.value)? else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let expected = Binding {
+        ty: Ty::Option(Box::new(Ty::Scalar)),
+        place: option_receiver.place.clone(),
+        borrowed: false,
+        origin: option_receiver.origin.clone(),
+        declaration: None,
+    };
+    if *lemma != Primitive::RegexSearch
+        || callee != "Regex::search_half_with"
+        || option_receiver.ty != Ty::Regex
+        || !option_receiver.borrowed
+        || op.value != expected
+        || !searches
+            .iter()
+            .any(|row| row.program == program && row.sites.iter().any(|site| site.site == op.site))
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn accessor_helper(profile: &BoundaryProfile) -> Result<AccessorHelper, CoupledRefusal> {
+    let Some(receiver) = &profile.receiver else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if profile.source_function.is_empty()
+        || profile.site.lexical.is_empty()
+        || profile.iteration_collection.is_some()
+        || !profile.string_patterns.is_empty()
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    match &profile.role {
+        BoundaryRole::Direct(Primitive::ValueAccess, callee) => {
+            accessor_fixed_profile(profile, receiver, callee)?;
+            Ok(AccessorHelper::Fixed)
+        }
+        BoundaryRole::Callback(Primitive::ValueAccess, callee)
+            if callee == "Option::is_some_and" =>
+        {
+            accessor_callback_profile(profile, receiver)?;
+            Ok(AccessorHelper::OptionShell)
+        }
+        BoundaryRole::Direct(_, _)
+        | BoundaryRole::Callback(_, _)
+        | BoundaryRole::Iteration(_, _) => Err(CoupledRefusal::BoundaryCoverage),
+    }
+}
+
+fn accessor_fixed_profile(
+    profile: &BoundaryProfile,
+    receiver: &Binding,
+    callee: &str,
+) -> Result<(), CoupledRefusal> {
+    let [(argument, None)] = profile.arguments.as_slice() else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if argument != receiver || !profile.parameters.is_empty() || profile.callback_uses.is_some() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    if matches!(&receiver.ty, Ty::Option(_)) && accessor_option_program(receiver)?.is_none() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let (ty, borrowed) = accessor_fixed_result(receiver, callee)?;
+    let expected = Binding {
+        ty,
+        place: receiver.place.clone(),
+        borrowed,
+        origin: receiver.origin.clone(),
+        declaration: None,
+    };
+    if profile.result != expected {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
+}
+
+fn accessor_fixed_result(receiver: &Binding, callee: &str) -> Result<(Ty, bool), CoupledRefusal> {
+    match (&receiver.ty, callee) {
+        (
+            Ty::Value,
+            "Value::is_string" | "Value::is_number" | "Value::is_boolean" | "Value::is_null"
+            | "Value::is_array" | "Value::is_object",
+        )
+        | (Ty::String, "String::is_empty")
+        | (Ty::Array, "Array::is_empty")
+        | (Ty::Map, "Map::is_empty")
+            if receiver.borrowed =>
+        {
+            Ok((Ty::Bool, false))
+        }
+        (Ty::String, "String::len") | (Ty::Array, "Array::len") | (Ty::Map, "Map::len")
+            if receiver.borrowed =>
+        {
+            Ok((Ty::Scalar, false))
+        }
+        (Ty::Option(inner), "Option(Scalar)::is_some") if inner.as_ref() == &Ty::Scalar => {
+            Ok((Ty::Bool, false))
+        }
+        (Ty::Option(inner), "Option(Regex)::is_some") if inner.as_ref() == &Ty::Regex => {
+            Ok((Ty::Bool, false))
+        }
+        (Ty::Option(inner), "Option(Scalar)::as_ref") if inner.as_ref() == &Ty::Scalar => {
+            Ok((receiver.ty.clone(), true))
+        }
+        (Ty::Option(inner), "Option(Regex)::as_ref") if inner.as_ref() == &Ty::Regex => {
+            Ok((receiver.ty.clone(), true))
+        }
+        (
+            Ty::Value
+            | Ty::String
+            | Ty::Number
+            | Ty::Bool
+            | Ty::Scalar
+            | Ty::Map
+            | Ty::Array
+            | Ty::Regex
+            | Ty::Input
+            | Ty::Cache(_)
+            | Ty::LazyRegex(_)
+            | Ty::Option(_)
+            | Ty::Iterator(_)
+            | Ty::Tuple(_)
+            | Ty::Callback(_)
+            | Ty::Named(_)
+            | Ty::Unit,
+            _,
+        ) => Err(CoupledRefusal::BoundaryCoverage),
+    }
+}
+
+// Only the current borrowed Regex and search-result Option representations.
+// This is provenance/type DATA, not a readiness or payload-transfer effect.
+fn accessor_option_program(receiver: &Binding) -> Result<Option<&str>, CoupledRefusal> {
+    let Ty::Option(inner) = &receiver.ty else {
+        return Ok(None);
+    };
+    if receiver.place.is_empty() || receiver.declaration.is_some() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    match inner.as_ref() {
+        Ty::Regex => {
+            let Origin::Static(program) = &receiver.origin else {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            };
+            if !receiver.borrowed || receiver.place != *program {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            Ok(Some(program))
+        }
+        Ty::Scalar => {
+            let Origin::Projection { base, member } = &receiver.origin else {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            };
+            let Origin::Static(program) = base.as_ref() else {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            };
+            if member != "Some" {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            Ok(Some(program))
+        }
+        Ty::Value
+        | Ty::String
+        | Ty::Number
+        | Ty::Bool
+        | Ty::Map
+        | Ty::Array
+        | Ty::Input
+        | Ty::Cache(_)
+        | Ty::LazyRegex(_)
+        | Ty::Option(_)
+        | Ty::Iterator(_)
+        | Ty::Tuple(_)
+        | Ty::Callback(_)
+        | Ty::Named(_)
+        | Ty::Unit => Err(CoupledRefusal::BoundaryCoverage),
+    }
+}
+
+fn accessor_callback_profile(
+    profile: &BoundaryProfile,
+    receiver: &Binding,
+) -> Result<(), CoupledRefusal> {
+    let [parameter] = profile.parameters.as_slice() else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if receiver.ty != Ty::Option(Box::new(Ty::Regex))
+        || !profile.arguments.is_empty()
+        || profile.callback_uses.is_none()
+        || parameter.place.is_empty()
+        || accessor_option_program(receiver)?.is_none()
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let scope = coupled_child(&profile.site, 1);
+    let origin = Origin::Projection {
+        base: Box::new(receiver.origin.clone()),
+        member: "Some".to_owned(),
+    };
+    let expected_result = Binding {
+        ty: Ty::Bool,
+        place: String::new(),
+        borrowed: false,
+        origin: Origin::Temporary(profile.site.clone()),
+        declaration: None,
+    };
+    // The callback environment/body remain separate from this borrowed shell.
+    if !member_matches(parameter, &Ty::Regex, &origin, &scope) || profile.result != expected_result
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(())
 }
 
 fn string_helpers(profile: &BoundaryProfile) -> Result<Vec<StringHelper>, CoupledRefusal> {
@@ -1324,6 +1869,99 @@ fn boundary_inventory(
         return Err(CoupledRefusal::BoundaryCoverage);
     }
     census.finish()
+}
+
+fn factory_constant_event(
+    own: &mut OwnOccurrences,
+    event: OwnEvent,
+    repeats: usize,
+) -> Result<(), Refusal> {
+    own.record(
+        event,
+        Occurrences {
+            constant: u64::try_from(repeats).map_err(|_error| Refusal::Overflow)?,
+            ..Occurrences::default()
+        },
+    )
+}
+
+// Event counting only. The existing factory owner validates the complete
+// canonical bodies and their finite call/callback protocol before this fold.
+// No callee spelling selects a price or supplies an unknown body as zero.
+fn factory_node_events(op: &Op, own: &mut OwnOccurrences) -> Result<(), Refusal> {
+    factory_constant_event(own, OwnEvent::SourceVisit, 1)?;
+    match &op.kind {
+        Kind::ScalarTest(_, _) => factory_constant_event(own, OwnEvent::ScalarComparison, 1),
+        Kind::ShortCircuit(_, values) => {
+            factory_constant_event(own, OwnEvent::ControlVisit, values.len())
+        }
+        Kind::Choice { selector, arms } => {
+            if arms.iter().any(|arm| arm.guard.is_some()) {
+                return Err(unsupported(op));
+            }
+            let decisions = choice_decisions(selector, arms)?.ok_or_else(|| unsupported(op))?;
+            factory_constant_event(own, OwnEvent::ControlVisit, decisions.controls)?;
+            factory_constant_event(own, OwnEvent::ScalarComparison, decisions.scalar_tests)
+        }
+        Kind::Exit(operations::model::Exit::TryNone(_), _) => {
+            factory_constant_event(own, OwnEvent::ControlVisit, Decisions::OPTION_TRY.controls)?;
+            factory_constant_event(
+                own,
+                OwnEvent::ScalarComparison,
+                Decisions::OPTION_TRY.scalar_tests,
+            )
+        }
+        Kind::Primitive { source_calls, .. } if !source_calls.is_empty() => Err(unsupported(op)),
+        Kind::Iterate { .. } | Kind::Service(_) => Err(unsupported(op)),
+        Kind::Value(_)
+        | Kind::Scope { .. }
+        | Kind::Bind { .. }
+        | Kind::Evaluate(..)
+        | Kind::Call { .. }
+        | Kind::Primitive { .. }
+        | Kind::Callback { .. }
+        | Kind::Construct { .. }
+        | Kind::Exit(operations::model::Exit::Return(_) | operations::model::Exit::Break(_), _) => {
+            Ok(())
+        }
+    }
+}
+
+fn factory_own_source_bounds(
+    recipe: &Recipe,
+    input: &CoupledFactoryBounds,
+) -> Result<OwnSourceBounds, Refusal> {
+    let mut own = OwnOccurrences::default();
+    // Root once and one callee-body entry per original factory helper call.
+    // Do not deduplicate symbols or use the combined F+V root-entry ceiling.
+    let entries =
+        once(input.factory.root).chain(input.factory.helpers.iter().map(|row| row.target));
+    for id in entries {
+        let function = recipe.functions.get(&id).ok_or_else(|| Refusal::AtSource {
+            site: Site {
+                function: id,
+                lexical: vec![0],
+            },
+            cause: operations::Refusal::UnclassifiedCall,
+        })?;
+        operations::model::walk(&function.body, &mut |op| {
+            if op.site.function != id {
+                return Err(operations::Refusal::UnsupportedSource);
+            }
+            factory_node_events(op, &mut own).map_err(|refusal| match refusal {
+                Refusal::Overflow => operations::Refusal::Overflow,
+                Refusal::Source(cause) | Refusal::AtSource { cause, .. } => cause,
+                Refusal::CallBinding(_)
+                | Refusal::IterationBinding(_)
+                | Refusal::LocalBinding(_) => operations::Refusal::UnsupportedSource,
+            })
+        })
+        .map_err(|cause| Refusal::AtSource {
+            site: function.body.site.clone(),
+            cause,
+        })?;
+    }
+    own.coefficients()
 }
 
 fn factory_boundary_inventory(
@@ -2117,6 +2755,15 @@ struct OwnOccurrences {
 }
 
 impl OwnOccurrences {
+    fn record(&mut self, event: OwnEvent, occurrences: Occurrences) -> Result<(), Refusal> {
+        let slot = match event {
+            OwnEvent::SourceVisit => &mut self.source_visits,
+            OwnEvent::ControlVisit => &mut self.control_visits,
+            OwnEvent::ScalarComparison => &mut self.scalar_comparisons,
+        };
+        slot.combine(occurrences)
+    }
+
     fn coefficients(self) -> Result<OwnSourceBounds, Refusal> {
         Ok(OwnSourceBounds {
             source_visits: self.source_visits.coefficient()?,
@@ -2517,12 +3164,7 @@ impl Deriver<'_> {
         let Ok(own) = &mut self.own_source else {
             return;
         };
-        let slot = match event {
-            OwnEvent::SourceVisit => &mut own.source_visits,
-            OwnEvent::ControlVisit => &mut own.control_visits,
-            OwnEvent::ScalarComparison => &mut own.scalar_comparisons,
-        };
-        if let Err(error) = next.and_then(|occurrences| slot.combine(occurrences)) {
+        if let Err(error) = next.and_then(|occurrences| own.record(event, occurrences)) {
             self.own_source = Err(error);
         }
     }
@@ -4837,9 +5479,9 @@ mod tests {
 mod coupled_tests {
     use super::{
         ConstantFactoryBounds, ConstantHelperBound, CoupledDuty, CoupledFactoryBounds,
-        CoupledPopulation, CoupledRefusal, Kind, NodeCapData, Op, OptionalCallbackBound, Origin,
-        Primitive, ProgramFactoryBound, Recipe, Refusal, Site, coupled_factory_bounds,
-        derive_source_bounds,
+        CoupledPopulation, CoupledRefusal, CoupledSearchBounds, Kind, NodeCapData, Occurrences, Op,
+        OptionalCallbackBound, Origin, OwnEvent, OwnOccurrences, Primitive, ProgramFactoryBound,
+        Recipe, Refusal, Site, coupled_factory_bounds, coupled_search_bounds, derive_source_bounds,
     };
     use crate::schema_validation::{operations, storage};
     use auctioneer_bidder::schema::{SchemaInputLimits, measure_schema_input};
@@ -5123,6 +5765,156 @@ mod coupled_tests {
         ])
     }
 
+    fn factory_source_bounds(
+        case: &Fixture,
+        cap: u64,
+        population: CoupledPopulation,
+    ) -> CoupledSearchBounds {
+        coupled_search_bounds(&case.recipe, &case.graph, OWNER, MARKER, cap, population).unwrap()
+    }
+
+    fn assert_shared_factory_source_work() {
+        for (two, each, three) in [
+            (false, [19, 1, 0], [57, 3, 0]),
+            (true, [37, 3, 2], [111, 9, 6]),
+        ] {
+            let case = fixture(two);
+            for cap in [7, 11] {
+                for (factories, validations, totals) in
+                    [(0, 0, [0; 3]), (3, 0, three), (3, 2, three), (0, 7, [0; 3])]
+                {
+                    let population = CoupledPopulation {
+                        factories,
+                        validations,
+                    };
+                    let bounds = factory_source_bounds(&case, cap, population);
+                    assert_eq!(
+                        bounds.factory_own_source_work(&case.recipe),
+                        Ok([
+                            (each[0], totals[0]),
+                            (each[1], totals[1]),
+                            (each[2], totals[2]),
+                        ]),
+                    );
+                    assert_eq!(bounds.input.population, population);
+                    assert_eq!(
+                        bounds.input.factory.completed_prefixes.len(),
+                        if two { 3 } else { 1 }
+                    );
+                }
+            }
+        }
+    }
+
+    fn assert_shared_factory_source_refusals() {
+        let case = fixture(true);
+        for factories in [0, 3] {
+            let population = CoupledPopulation {
+                factories,
+                validations: 2,
+            };
+            let original = factory_source_bounds(&case, 7, population);
+            assert_eq!(
+                original.factory_own_source_work(&case.recipe).map(|_| ()),
+                Ok(())
+            );
+            let mut changed = case.recipe.clone();
+            assert!(!changed.roots.is_empty());
+            changed.roots.clear();
+            assert_eq!(
+                original.factory_own_source_work(&changed),
+                Err(CoupledRefusal::BoundaryCoverage)
+            );
+            let mut initialization = case.recipe.clone();
+            assert!(!initialization.initialization.is_empty());
+            initialization.initialization.clear();
+            assert_eq!(
+                original.factory_own_source_work(&initialization),
+                Err(CoupledRefusal::BoundaryCoverage),
+            );
+            let mut stale = factory_source_bounds(&case, 7, population);
+            assert_eq!(stale.input.factory.entries_upper, factories);
+            stale.input.factory.entries_upper ^= 1;
+            assert_eq!(
+                stale.factory_own_source_work(&case.recipe),
+                Err(CoupledRefusal::BoundaryCoverage),
+            );
+            let mut prefix = factory_source_bounds(&case, 7, population);
+            let first = prefix.input.factory.programs.first_mut().unwrap();
+            assert!(first.completed_siblings.is_empty());
+            first
+                .completed_siblings
+                .push("not_a_completed_field".into());
+            assert_eq!(
+                prefix.factory_own_source_work(&case.recipe),
+                Err(CoupledRefusal::BoundaryCoverage),
+            );
+            assert_eq!(
+                original.factory_own_source_work(&short_circuit_initializer(&case)),
+                Err(CoupledRefusal::BoundaryCoverage),
+            );
+        }
+        assert_shared_factory_source_overflow();
+    }
+
+    fn assert_shared_factory_source_overflow() {
+        let case = fixture(false);
+        let at = 970_881_267_037_344_821;
+        let accepted = factory_source_bounds(
+            &case,
+            7,
+            CoupledPopulation {
+                factories: at,
+                validations: 0,
+            },
+        );
+        assert_eq!(
+            accepted.factory_own_source_work(&case.recipe),
+            Ok([
+                (19, 18_446_744_073_709_551_599),
+                (1, 970_881_267_037_344_821),
+                (0, 0)
+            ]),
+        );
+        let refused = factory_source_bounds(
+            &case,
+            7,
+            CoupledPopulation {
+                factories: at + 1,
+                validations: 0,
+            },
+        );
+        assert_eq!(
+            refused.factory_own_source_work(&case.recipe),
+            Err(CoupledRefusal::Overflow),
+        );
+        for event in [
+            OwnEvent::SourceVisit,
+            OwnEvent::ControlVisit,
+            OwnEvent::ScalarComparison,
+        ] {
+            let mut own = OwnOccurrences::default();
+            own.record(
+                event,
+                Occurrences {
+                    constant: u64::MAX,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                own.record(
+                    event,
+                    Occurrences {
+                        constant: 1,
+                        ..Default::default()
+                    }
+                ),
+                Err(Refusal::Overflow),
+            );
+        }
+    }
+
     fn expected(
         fixture: &Fixture,
         two: bool,
@@ -5249,6 +6041,7 @@ mod coupled_tests {
                 Err(Refusal::Source(operations::Refusal::UnsupportedSource))
             );
         }
+        assert_shared_factory_source_work();
     }
 
     #[test]
@@ -5474,6 +6267,7 @@ mod coupled_tests {
             derive(&fixture, 7, no_validation),
             Ok(expected(&fixture, true, 7, no_validation, 3, 6))
         );
+        assert_shared_factory_source_refusals();
     }
 
     mod input_tests {

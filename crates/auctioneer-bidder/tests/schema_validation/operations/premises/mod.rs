@@ -18,7 +18,9 @@ use crate::schema_build::{
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate};
 use crate::schema_validation::handoff::SourceInputs;
-use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper, StringHelper};
+use crate::schema_validation::work::partition::{
+    AccessorHelper, IteratorCollection, NumericHelper, StringHelper,
+};
 use crate::schema_validation::work::{
     ScalarContract, ScalarSourceDisposition, scalar_source_dispositions,
 };
@@ -391,6 +393,23 @@ pub(in crate::schema_validation) struct PremiseData<'a> {
     scalar_sites: Vec<ScalarSourceDisposition>,
 }
 
+// Raw inputs for failure diagnostics only, not a certificate or a work bound.
+// Keep optional inline layout and unweighted counters intact even when their
+// complete envelope or source-weighted products cannot be represented.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct ProgramEngineDiagnostic {
+    pub heap_peak_bytes: usize,
+    pub cache_inline_bytes: Option<usize>,
+    pub map_buckets: usize,
+    pub cache_histories: u64,
+    pub search_multiplier: u64,
+    pub certificate_calls: usize,
+    pub certificate_searched_bytes: usize,
+    pub nfa_states: usize,
+    pub branch_frames: usize,
+    pub hybrid_bytes: u64,
+}
+
 // Conditional layout-profile DATA from the same certificate/source owner.
 // Heap bytes remain distinct from complete heap-plus-inline F_p/L_p envelopes.
 // The inline operand belongs to the existing report component owner.
@@ -422,6 +441,7 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
     binding: Value,
     programs: BTreeMap<String, programs::ProgramCorrespondence>,
     program_search_transition_upper: BTreeMap<String, u64>,
+    program_engine_inputs: BTreeMap<String, programs::ProgramEngineInputs>,
 }
 
 impl CurrentPremiseObservation {
@@ -454,19 +474,125 @@ impl CurrentPremiseObservation {
         &self.program_search_transition_upper
     }
 
+    fn check_engine_membership(&self) -> Result<(), Refusal> {
+        if self.programs.is_empty()
+            || self.program_engine_inputs.len() != self.programs.len()
+            || self.program_engine_inputs.keys().ne(self.programs.keys())
+        {
+            return Err(Refusal::ProgramProfile);
+        }
+        Ok(())
+    }
+
+    /// Original operands for failure diagnostics only; no arithmetic is priced,
+    /// no missing inline layout is defaulted, and no target fact is supplied.
+    pub(in crate::schema_validation) fn program_engine_diagnostics(
+        &self,
+        cache_inline_bytes: Option<usize>,
+    ) -> Result<BTreeMap<String, ProgramEngineDiagnostic>, Refusal> {
+        self.check_engine_membership()?;
+        self.programs
+            .iter()
+            .map(|(identity, program)| {
+                let source = self
+                    .program_engine_inputs
+                    .get(identity)
+                    .ok_or(Refusal::ProgramProfile)?;
+                let diagnostic = ProgramEngineDiagnostic {
+                    heap_peak_bytes: source.heap_peak_bytes,
+                    cache_inline_bytes,
+                    map_buckets: source.map_buckets,
+                    cache_histories: source.cache_histories,
+                    search_multiplier: source.search_multiplier,
+                    certificate_calls: program.counters.calls,
+                    certificate_searched_bytes: program.counters.searched_bytes,
+                    nfa_states: program.nfa.states,
+                    branch_frames: program.nfa.branch_frames,
+                    hybrid_bytes: self.caps.hybrid_bytes,
+                };
+                Ok((identity.clone(), diagnostic))
+            })
+            .collect()
+    }
+
     /// Conditional whole-engine DATA, weighted by original source populations.
-    /// The optional per-Cache inline operand comes only from the existing report
-    /// component owner; None refuses, never substitutes zero or heap-only bytes.
-    /// Complete `F_p=L_p` is checked certificate heap peak plus that inline operand.
+    /// The inline operand must come from the existing report component owner.
+    /// Complete `F_p=L_p` includes certified heap and that explicit operand.
     /// P1 is included once; do not add `program_search_transition_upper` again.
-    /// Refuses until the tests-first engine-owner join is implemented.
     pub(in crate::schema_validation) fn program_engine_work(
         &self,
         cache_inline_bytes: Option<usize>,
     ) -> Result<BTreeMap<String, ProgramEngineWork>, Refusal> {
         check_constants(&self.constants)?;
-        cache_inline_bytes.ok_or(Refusal::ProgramWork)?;
-        Err(Refusal::ProgramWork)
+        check_approved_caps(&self.caps)?;
+        let inline = cache_inline_bytes.ok_or(Refusal::ProgramWork)?;
+        self.check_engine_membership()?;
+        self.programs
+            .iter()
+            .map(|(identity, program)| {
+                let source = self
+                    .program_engine_inputs
+                    .get(identity)
+                    .ok_or(Refusal::ProgramProfile)?;
+                self.program_engine_row(program, source, inline)
+                    .map(|row| (identity.clone(), row))
+            })
+            .collect()
+    }
+
+    fn program_engine_row(
+        &self,
+        program: &programs::ProgramCorrespondence,
+        source: &programs::ProgramEngineInputs,
+        cache_inline_bytes: usize,
+    ) -> Result<ProgramEngineWork, Refusal> {
+        let complete =
+            effects::complete_cache_envelope(source.heap_peak_bytes, Some(cache_inline_bytes))
+                .map_err(|_error| Refusal::ProgramWork)?;
+        let raw_calls =
+            u64::try_from(program.counters.calls).map_err(|_error| Refusal::ProgramWork)?;
+        let raw_bytes = u64::try_from(program.counters.searched_bytes)
+            .map_err(|_error| Refusal::ProgramWork)?;
+        let calls = raw_calls
+            .checked_mul(source.search_multiplier)
+            .ok_or(Refusal::ProgramWork)?;
+        let bytes = raw_bytes
+            .checked_mul(source.search_multiplier)
+            .ok_or(Refusal::ProgramWork)?;
+        let inputs = effects::ProgramInputs {
+            search_calls: calls,
+            searched_bytes: bytes,
+            nfa_states: u64::try_from(program.nfa.states).map_err(|_error| Refusal::ProgramWork)?,
+            branch_frames: u64::try_from(program.nfa.branch_frames)
+                .map_err(|_error| Refusal::ProgramWork)?,
+            fresh_bytes: complete,
+            peak_bytes: complete,
+            map_buckets: u64::try_from(source.map_buckets)
+                .map_err(|_error| Refusal::ProgramWork)?,
+            cache_histories: source.cache_histories,
+        };
+        let effect = effects::approved_program_effects(&self.constants, &self.caps, inputs)
+            .map_err(|_error| Refusal::ProgramWork)?;
+        Ok(ProgramEngineWork {
+            eager_bytes: source.eager_bytes,
+            heap_peak_bytes: source.heap_peak_bytes,
+            cache_inline_bytes,
+            fresh_bytes: complete,
+            peak_bytes: complete,
+            map_buckets: source.map_buckets,
+            search_calls: calls,
+            searched_bytes: bytes,
+            cache_histories: source.cache_histories,
+            seed_entries: effect.seed_entries,
+            ledger: effect.ledger,
+        })
+    }
+
+    pub(in crate::schema_validation) fn a1_source_effects(
+        &self,
+        sites: &[(AccessorHelper, u64)],
+    ) -> Result<WorkLedger, Refusal> {
+        effects::a1_source_effects(&self.constants, sites).map_err(|_error| Refusal::HelperWork)
     }
 
     pub(in crate::schema_validation) fn i1_source_effects(
@@ -552,6 +678,7 @@ impl<'a> PremiseData<'a> {
                 return Err(Refusal::ProgramProfile);
             }
         }
+        let program_engine_inputs = programs::retain_engine_inputs(context.view, context.programs)?;
         Ok(CurrentPremiseObservation {
             qualification: self.qualification,
             constants: self.constants,
@@ -563,6 +690,7 @@ impl<'a> PremiseData<'a> {
             binding: context.view.binding().clone(),
             programs,
             program_search_transition_upper,
+            program_engine_inputs,
         })
     }
 
@@ -613,16 +741,8 @@ impl<'a> PremiseData<'a> {
     }
 
     fn check_caps(&self, context: &Binding<'_, '_>) -> Result<(), Refusal> {
-        let reviewed = Caps {
-            bytes: 0x0001_0000,
-            nodes: 4_096,
-            depth: 32,
-            hostname_bytes: 255,
-            nfa_bytes: 0x0001_0000,
-            hybrid_bytes: 0x0001_0000,
-            pool: 1,
-        };
-        if self.caps != reviewed || self.caps != current_caps(*context)? {
+        check_approved_caps(&self.caps)?;
+        if self.caps != current_caps(*context)? {
             return Err(Refusal::Cap);
         }
         Ok(())
@@ -669,6 +789,22 @@ pub(in crate::schema_validation) fn validate(
     packet.check_scalar(binding)?;
     check_constants(&packet.constants)?;
     Ok(packet.qualification)
+}
+
+fn check_approved_caps(caps: &Caps) -> Result<(), Refusal> {
+    let actual = (
+        caps.bytes,
+        caps.nodes,
+        caps.depth,
+        caps.hostname_bytes,
+        caps.nfa_bytes,
+        caps.hybrid_bytes,
+        caps.pool,
+    );
+    if actual != (0x0001_0000, 4_096, 32, 255, 0x0001_0000, 0x0001_0000, 1) {
+        return Err(Refusal::Cap);
+    }
+    Ok(())
 }
 
 fn current_caps(context: Binding<'_, '_>) -> Result<Caps, Refusal> {
@@ -1761,6 +1897,7 @@ pub(in crate::schema_validation) mod tests {
         cache_inline_bytes: Option<usize>,
     ) -> Result<(), Refusal> {
         let inline = cache_inline_bytes.ok_or(Refusal::ProgramWork)?;
+        check_current_engine_diagnostics(context, observation, inline)?;
         let populations = expected_current_engine_populations(context)?;
         let actual = observation.program_engine_work(Some(inline))?;
         if actual.len() != context.programs.certificates.len()
@@ -1790,6 +1927,47 @@ pub(in crate::schema_validation) mod tests {
                     .and_then(|upper| upper.checked_mul(multiplier))
                     != retained.ledger.search_transitions
             {
+                return Err(Refusal::ProgramWork);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_current_engine_diagnostics(
+        context: Binding<'_, '_>,
+        observation: &CurrentPremiseObservation,
+        cache_inline_bytes: usize,
+    ) -> Result<(), Refusal> {
+        let populations = expected_current_engine_populations(context)?;
+        let diagnostics = observation.program_engine_diagnostics(Some(cache_inline_bytes))?;
+        if diagnostics.len() != context.programs.certificates.len()
+            || diagnostics.keys().ne(populations.keys())
+        {
+            return Err(Refusal::ProgramProfile);
+        }
+        let (hostname, _) = context.view.runtime_hostname();
+        for original in &context.programs.certificates {
+            let certificate = &original.certificate;
+            let histories = *populations
+                .get(original.identity)
+                .ok_or(Refusal::ProgramProfile)?;
+            let expected = super::ProgramEngineDiagnostic {
+                heap_peak_bytes: certificate.peak,
+                cache_inline_bytes: Some(cache_inline_bytes),
+                map_buckets: certificate.work_dimensions.map_buckets,
+                cache_histories: histories,
+                search_multiplier: if original.identity == hostname {
+                    histories
+                } else {
+                    1
+                },
+                certificate_calls: certificate.counters.calls,
+                certificate_searched_bytes: certificate.counters.searched_bytes,
+                nfa_states: certificate.work_dimensions.nfa.states,
+                branch_frames: certificate.work_dimensions.nfa.branch_frames,
+                hybrid_bytes: 0x0001_0000,
+            };
+            if diagnostics.get(original.identity) != Some(&expected) {
                 return Err(Refusal::ProgramWork);
             }
         }
@@ -1890,6 +2068,211 @@ pub(in crate::schema_validation) mod tests {
         let mut controls = current_engine_population_controls(context);
         collect_engine_population_edits(context, &mut controls);
         controls
+    }
+
+    // Return outcomes through the existing closing window. The report owner
+    // asserts this separate 30-row group after closure; the old 29 stay intact.
+    pub(in crate::schema_validation) fn collect_current_engine_binding_controls(
+        context: Binding<'_, '_>,
+        inline: usize,
+    ) -> Vec<CurrentPremiseControl> {
+        let mut controls = deeper_engine_population_controls(context);
+        controls.extend(actual_engine_overflow_controls(context, inline));
+        controls
+    }
+
+    fn deeper_engine_population_controls(context: Binding<'_, '_>) -> Vec<CurrentPremiseControl> {
+        let histories = &context.programs.histories;
+        let mut controls = Vec::new();
+        for (name, edit) in engine_declaration_edits()
+            .into_iter()
+            .chain(engine_program_membership_edits())
+            .chain(engine_program_axis_edits())
+            .chain(engine_search_membership_edits())
+            .chain(engine_search_field_edits())
+            .chain(engine_callback_edits())
+        {
+            let mut searches = histories.searches.clone();
+            let mut declarations = histories.declarations.clone();
+            let actual = edit(&mut searches, &mut declarations).and_then(|()| {
+                if searches == histories.searches && declarations == histories.declarations {
+                    return Err(Refusal::CurrentContext);
+                }
+                // Both candidate row lists describe the edited history; only
+                // its original typed source profiles/Recipes stay unchanged.
+                super::programs::cache_populations_for_rows(
+                    context.view,
+                    &searches,
+                    &declarations,
+                    histories,
+                )
+                .map(|_| ())
+            });
+            controls.push(CurrentPremiseControl {
+                name: format!("source-bound engine {name}"),
+                actual,
+                expected: Err(Refusal::ProgramProfile),
+            });
+        }
+        for reduce in [false, true] {
+            let mut declarations = histories.declarations.clone();
+            let actual =
+                change_hostname_pair(histories, &mut declarations, reduce).and_then(|()| {
+                    super::programs::cache_populations_for_rows(
+                        context.view,
+                        &histories.searches,
+                        &declarations,
+                        histories,
+                    )
+                    .map(|_| ())
+                });
+            controls.push(CurrentPremiseControl {
+                name: format!("source-bound engine coordinated hostname reduction={reduce}"),
+                actual,
+                expected: Err(Refusal::ProgramProfile),
+            });
+        }
+        controls
+    }
+
+    fn change_hostname_pair(
+        histories: &SourceHistories,
+        declarations: &mut [DeclarationHistory],
+        reduce: bool,
+    ) -> Result<(), Refusal> {
+        let row = declarations
+            .iter_mut()
+            .find(|row| row.hostname_callbacks_per_validation > 0)
+            .ok_or(Refusal::CurrentContext)?;
+        let profile = histories
+            .profiles
+            .iter()
+            .find(|profile| profile.owner == row.owner && profile.marker == row.marker)
+            .ok_or(Refusal::CurrentContext)?;
+        let validations = profile
+            .bounds
+            .as_ref()
+            .map_err(|_error| Refusal::CurrentContext)?
+            .population()
+            .validations;
+        let original = (
+            row.hostname_callbacks_per_validation,
+            row.hostname_callbacks_upper,
+        );
+        let changed = if reduce {
+            original.0.checked_sub(1)
+        } else {
+            original.0.checked_add(2)
+        }
+        .ok_or(Refusal::CurrentContext)?;
+        row.hostname_callbacks_per_validation = changed;
+        row.hostname_callbacks_upper = changed
+            .checked_mul(validations)
+            .ok_or(Refusal::CurrentContext)?;
+        if original
+            == (
+                row.hostname_callbacks_per_validation,
+                row.hostname_callbacks_upper,
+            )
+        {
+            return Err(Refusal::CurrentContext);
+        }
+        Ok(())
+    }
+
+    type ActualEngineEdit = fn(&mut super::programs::ProgramEngineInputs);
+
+    fn actual_engine_overflow_controls(
+        context: Binding<'_, '_>,
+        inline: usize,
+    ) -> Vec<CurrentPremiseControl> {
+        let mut observation = match PremiseData::from_current(context) {
+            Ok(observation) => observation,
+            Err(error) => return engine_overflow_setup_refusal(error),
+        };
+        let (hostname, _) = context.view.runtime_hostname();
+        let Some(generated) = observation
+            .programs
+            .keys()
+            .find(|identity| identity.as_str() != hostname)
+            .cloned()
+        else {
+            return engine_overflow_setup_refusal(Refusal::CurrentContext);
+        };
+        let mut controls = vec![CurrentPremiseControl {
+            name: "actual engine heap-plus-inline overflow".into(),
+            actual: observation
+                .program_engine_work(Some(usize::MAX))
+                .map(|_| ()),
+            expected: Err(Refusal::ProgramWork),
+        }];
+        let cases: [(&str, bool, ActualEngineEdit); 5] = [
+            ("hostname searched-byte multiplication", true, |row| {
+                row.search_multiplier = u64::MAX;
+            }),
+            ("hostname lifetime scaling", true, |row| {
+                row.cache_histories = u64::MAX;
+            }),
+            ("generated lifetime scaling", false, |row| {
+                row.cache_histories = u64::MAX;
+            }),
+            ("generated complete map history", false, |row| {
+                row.map_buckets = usize::MAX;
+            }),
+            (
+                "zero populations cannot hide dimension overflow",
+                false,
+                |row| {
+                    row.search_multiplier = 0;
+                    row.cache_histories = 0;
+                    row.map_buckets = usize::MAX;
+                },
+            ),
+        ];
+        for (name, is_hostname, edit) in cases {
+            let identity = if is_hostname { hostname } else { &generated };
+            controls.push(CurrentPremiseControl {
+                name: format!("actual engine overflow: {name}"),
+                actual: engine_row_overflow_edit(&mut observation, identity, inline, edit),
+                expected: Err(Refusal::ProgramWork),
+            });
+        }
+        controls
+    }
+
+    fn engine_overflow_setup_refusal(error: Refusal) -> Vec<CurrentPremiseControl> {
+        vec![CurrentPremiseControl {
+            name: "actual engine overflow setup".into(),
+            actual: Err(error),
+            expected: Ok(()),
+        }]
+    }
+
+    fn engine_row_overflow_edit(
+        observation: &mut CurrentPremiseObservation,
+        identity: &str,
+        inline: usize,
+        edit: ActualEngineEdit,
+    ) -> Result<(), Refusal> {
+        let original = *observation
+            .program_engine_inputs
+            .get(identity)
+            .ok_or(Refusal::CurrentContext)?;
+        let mut changed = original;
+        edit(&mut changed);
+        if changed == original {
+            return Err(Refusal::CurrentContext);
+        }
+        *observation
+            .program_engine_inputs
+            .get_mut(identity)
+            .ok_or(Refusal::CurrentContext)? = changed;
+        let actual = observation.program_engine_work(Some(inline)).map(|_| ());
+        *observation
+            .program_engine_inputs
+            .get_mut(identity)
+            .ok_or(Refusal::CurrentContext)? = original;
+        actual
     }
 
     fn current_engine_population_controls(context: Binding<'_, '_>) -> Vec<CurrentPremiseControl> {

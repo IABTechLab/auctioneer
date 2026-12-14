@@ -19,6 +19,12 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
+#[cfg(test)]
+pub(in crate::schema_validation) use native_budget::{
+    CallbackFrame as CoordinatorCallbackFrame, CallbackPath as CoordinatorCallbackPath,
+    CallbackSite as CoordinatorCallbackSite, CallbackSlot as CoordinatorCallbackSlot,
+};
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum FrameKey {
     Function(usize),
@@ -1721,6 +1727,15 @@ pub(in crate::schema_validation) struct CoordinatorCallbackStackData {
 }
 
 #[cfg(test)]
+impl CoordinatorCallbackStackData {
+    pub(in crate::schema_validation) fn source_projection(
+        &self,
+    ) -> Result<&native_budget::CallbackStackContract, native_budget::CallbackStackRefusal> {
+        self.result.as_ref().map_err(|error| *error)
+    }
+}
+
+#[cfg(test)]
 impl CoordinatorStackData {
     pub(in crate::schema_validation) fn callback_stack_data(
         &self,
@@ -3083,9 +3098,13 @@ mod input_derivation {
 mod native_budget {
     use super::{CapturedSeed, FrameBytes, SourceRole, ValidationView, handoff};
     use crate::schema_validation::{
-        operations::source_syntax::{OriginalCall, original_calls, tokens},
+        operations::{
+            premises::{TargetFact, TargetRequirement},
+            source_syntax::{OriginalCall, original_calls, tokens},
+        },
         work,
     };
+    use quote::ToTokens;
     use syn::visit_mut::{self, VisitMut};
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3095,7 +3114,7 @@ mod native_budget {
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum Frame {
+    pub(in crate::schema_validation) enum Frame {
         Native,
         MeasureInput,
         Budget,
@@ -3706,21 +3725,21 @@ mod native_budget {
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
-    struct CallbackSite {
+    pub(in crate::schema_validation) struct CallbackSite {
         function: Function,
         expression: String,
         occurrence: usize,
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum CallbackExit {
+    pub(in crate::schema_validation) enum CallbackExit {
         Normal,
         ReturnedError,
         Unwind,
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
-    struct CallbackSlot {
+    pub(in crate::schema_validation) struct CallbackSlot {
         site: CallbackSite,
         phase: &'static str,
         operation: &'static str,
@@ -3730,7 +3749,7 @@ mod native_budget {
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
-    enum CallbackFrame {
+    pub(in crate::schema_validation) enum CallbackFrame {
         Main(Frame),
         Own {
             site: CallbackSite,
@@ -3747,7 +3766,7 @@ mod native_budget {
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
-    struct CallbackPath {
+    pub(in crate::schema_validation) struct CallbackPath {
         site: CallbackSite,
         active: Vec<CallbackFrame>,
         nested: Vec<CallbackSlot>,
@@ -3755,7 +3774,7 @@ mod native_budget {
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
-    pub(super) struct CallbackStackContract {
+    pub(in crate::schema_validation) struct CallbackStackContract {
         paths: Vec<CallbackPath>,
         // Evaluations finish before the named callee/adapter is entered.
         before: Vec<(CallbackSite, CallbackSite)>,
@@ -3765,18 +3784,730 @@ mod native_budget {
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub(super) enum CallbackStackRefusal {
+    pub(in crate::schema_validation) enum CallbackStackRefusal {
         NotDerived,
         SourceProfile,
     }
 
-    // Tests-first projection: exact existing profiles reject drift, but do not
-    // themselves establish callback topology. Await hosted assertion RED.
+    struct CallbackSource<'a> {
+        function: Function,
+        body: &'a syn::Block,
+        expressions: Vec<String>,
+    }
+
+    struct CallbackExpressions {
+        expressions: Vec<String>,
+    }
+
+    impl VisitMut for CallbackExpressions {
+        fn visit_expr_mut(&mut self, i: &mut syn::Expr) {
+            self.expressions.push(tokens(i));
+            visit_mut::visit_expr_mut(self, i);
+        }
+    }
+
+    impl<'a> CallbackSource<'a> {
+        fn new(function: Function, body: &'a syn::Block) -> Self {
+            let mut syntax = body.clone();
+            let mut census = CallbackExpressions {
+                expressions: Vec::new(),
+            };
+            census.visit_block_mut(&mut syntax);
+            Self {
+                function,
+                body,
+                expressions: census.expressions,
+            }
+        }
+
+        fn site(&self, syntax: &impl ToTokens) -> Result<CallbackSite, CallbackStackRefusal> {
+            self.occurrence(syntax, 0, 1)
+        }
+
+        fn occurrence(
+            &self,
+            syntax: &impl ToTokens,
+            occurrence: usize,
+            population: usize,
+        ) -> Result<CallbackSite, CallbackStackRefusal> {
+            let expression = tokens(syntax);
+            if occurrence >= population
+                || self
+                    .expressions
+                    .iter()
+                    .filter(|actual| *actual == &expression)
+                    .count()
+                    != population
+            {
+                return Err(CallbackStackRefusal::SourceProfile);
+            }
+            Ok(CallbackSite {
+                function: self.function,
+                expression,
+                occurrence,
+            })
+        }
+    }
+
+    fn callback_native_branch(block: &syn::Block) -> Result<&syn::Block, CallbackStackRefusal> {
+        let mut branches = block.stmts.iter().filter_map(|statement| {
+            let syn::Stmt::Expr(syn::Expr::Block(branch), _) = statement else {
+                return None;
+            };
+            branch
+                .block
+                .stmts
+                .iter()
+                .any(|inner| {
+                    matches!(inner, syn::Stmt::Local(local)
+                    if matches!(&local.pat, syn::Pat::Ident(name) if name.ident == "stats"))
+                })
+                .then_some(&branch.block)
+        });
+        let branch = branches.next().ok_or(CallbackStackRefusal::SourceProfile)?;
+        if branches.next().is_some() {
+            return Err(CallbackStackRefusal::SourceProfile);
+        }
+        Ok(branch)
+    }
+
+    fn callback_local<'a>(
+        block: &'a syn::Block,
+        name: &str,
+    ) -> Result<&'a syn::Expr, CallbackStackRefusal> {
+        let mut locals = block.stmts.iter().filter_map(|statement| {
+            let syn::Stmt::Local(local) = statement else {
+                return None;
+            };
+            matches!(&local.pat, syn::Pat::Ident(binding) if binding.ident == name).then_some(local)
+        });
+        let binding = locals.next().ok_or(CallbackStackRefusal::SourceProfile)?;
+        if locals.next().is_some() {
+            return Err(CallbackStackRefusal::SourceProfile);
+        }
+        binding
+            .init
+            .as_ref()
+            .map(|initializer| initializer.expr.as_ref())
+            .ok_or(CallbackStackRefusal::SourceProfile)
+    }
+
+    fn callback_method(
+        expression: &syn::Expr,
+    ) -> Result<&syn::ExprMethodCall, CallbackStackRefusal> {
+        let value = if let syn::Expr::Try(propagation) = expression {
+            propagation.expr.as_ref()
+        } else {
+            expression
+        };
+        let syn::Expr::MethodCall(method) = value else {
+            return Err(CallbackStackRefusal::SourceProfile);
+        };
+        Ok(method)
+    }
+
+    fn callback_closure(
+        call: &syn::ExprMethodCall,
+        argument: usize,
+    ) -> Result<&syn::ExprClosure, CallbackStackRefusal> {
+        let Some(syn::Expr::Closure(body)) = call.args.iter().nth(argument) else {
+            return Err(CallbackStackRefusal::SourceProfile);
+        };
+        Ok(body)
+    }
+
+    fn callback_block(expression: &syn::Expr) -> Result<&syn::Block, CallbackStackRefusal> {
+        let syn::Expr::Block(block) = expression else {
+            return Err(CallbackStackRefusal::SourceProfile);
+        };
+        Ok(&block.block)
+    }
+
+    fn callback_tail(block: &syn::Block) -> Result<&syn::Expr, CallbackStackRefusal> {
+        let Some(syn::Stmt::Expr(expression, None)) = block.stmts.last() else {
+            return Err(CallbackStackRefusal::SourceProfile);
+        };
+        Ok(expression)
+    }
+
+    fn project_callback(
+        source: &CallbackSource<'_>,
+        body: &syn::ExprClosure,
+        active: &[CallbackFrame],
+        adapter: Option<(&syn::ExprMethodCall, &'static str)>,
+        nested: Vec<CallbackSlot>,
+        alias: Option<Frame>,
+    ) -> Result<CallbackPath, CallbackStackRefusal> {
+        let site = source.site(body)?;
+        let mut frames = active.to_vec();
+        if let Some((operation, name)) = adapter {
+            frames.push(CallbackFrame::WholeOperation(callback_slot(
+                source.site(operation)?,
+                "callback_adapter",
+                name,
+            )));
+        }
+        frames.push(CallbackFrame::Own {
+            site: site.clone(),
+            alias,
+            bytes: None,
+        });
+        Ok(CallbackPath {
+            site: site.clone(),
+            active: frames,
+            nested,
+            cleanup: Some(callback_slot(
+                site,
+                "callback_cleanup",
+                "coordinator callback local/error cleanup whole operation",
+            )),
+        })
+    }
+
+    fn project_input_error_callback(
+        source: &CallbackSource<'_>,
+        branch: &syn::Block,
+    ) -> Result<(CallbackPath, CallbackSite), CallbackStackRefusal> {
+        let mapping = callback_method(callback_local(branch, "stats")?)?;
+        let body = callback_closure(mapping, 0)?;
+        let path = project_callback(
+            source,
+            body,
+            &[CallbackFrame::Main(Frame::Native)],
+            Some((mapping, "Result::map_err")),
+            Vec::new(),
+            None,
+        )?;
+        Ok((path, source.site(mapping.receiver.as_ref())?))
+    }
+
+    fn project_cost_callbacks(
+        source: &CallbackSource<'_>,
+        branch: &syn::Block,
+    ) -> Result<(Vec<CallbackPath>, CallbackPath), CallbackStackRefusal> {
+        let units_adapter = callback_method(callback_local(branch, "work")?)?;
+        let bytes_adapter = callback_method(units_adapter.receiver.as_ref())?;
+        let initial = callback_method(bytes_adapter.receiver.as_ref())?;
+        let bytes = callback_closure(bytes_adapter, 0)?;
+        let bytes_block = callback_block(bytes.body.as_ref())?;
+        let nodes = callback_method(callback_local(bytes_block, "nodes")?)?;
+        let sum = callback_method(callback_tail(bytes_block)?)?;
+        let units = callback_closure(units_adapter, 0)?;
+        let units_sum = callback_method(units.body.as_ref())?;
+        let overflow = callback_method(callback_local(branch, "cost")?)?;
+        let projected_adapter = callback_method(overflow.receiver.as_ref())?;
+        let projected = callback_closure(projected_adapter, 0)?;
+        let native = [CallbackFrame::Main(Frame::Native)];
+        let paths = vec![
+            project_callback(
+                source,
+                bytes,
+                &native,
+                Some((bytes_adapter, "Option::and_then")),
+                vec![
+                    callback_slot(source.site(nodes)?, "callback_nested", "u64::checked_mul"),
+                    callback_slot(source.site(sum)?, "callback_nested", "u64::checked_add"),
+                ],
+                None,
+            )?,
+            project_callback(
+                source,
+                units,
+                &native,
+                Some((units_adapter, "Option::and_then")),
+                vec![callback_slot(
+                    source.site(units_sum)?,
+                    "callback_nested",
+                    "u64::checked_add",
+                )],
+                None,
+            )?,
+            project_callback(
+                source,
+                projected,
+                &native,
+                Some((projected_adapter, "Option::map")),
+                Vec::new(),
+                None,
+            )?,
+        ];
+        let site = source.site(initial)?;
+        let argument = CallbackPath {
+            site: site.clone(),
+            active: vec![
+                CallbackFrame::Main(Frame::Native),
+                CallbackFrame::WholeOperation(callback_slot(
+                    site,
+                    "call_argument",
+                    "u64::checked_mul",
+                )),
+            ],
+            nested: Vec::new(),
+            cleanup: None,
+        };
+        Ok((paths, argument))
+    }
+
+    struct ValidationCallbackPaths {
+        paths: Vec<CallbackPath>,
+        evaluation: CallbackSite,
+        dispatch: CallbackSite,
+        forwarded: CallbackSite,
+    }
+
+    fn project_validation_callbacks(
+        source: &CallbackSource<'_>,
+        branch: &syn::Block,
+    ) -> Result<ValidationCallbackPaths, CallbackStackRefusal> {
+        let mapping = callback_method(callback_local(branch, "valid")?)?;
+        let evaluation = callback_method(mapping.receiver.as_ref())?;
+        let validation_body = callback_closure(evaluation, 2)?;
+        let unavailability = callback_method(callback_tail(callback_block(
+            validation_body.body.as_ref(),
+        )?)?)?;
+        let fallback = callback_closure(unavailability, 0)?;
+        let error = callback_closure(mapping, 0)?;
+        let validation = project_callback(
+            source,
+            validation_body,
+            &[
+                CallbackFrame::Main(Frame::Native),
+                CallbackFrame::Main(Frame::Budget),
+            ],
+            None,
+            Vec::new(),
+            Some(Frame::ValidationCallback),
+        )?;
+        let unavailable = project_callback(
+            source,
+            fallback,
+            &validation.active,
+            Some((unavailability, "Option::unwrap_or_else")),
+            Vec::new(),
+            None,
+        )?;
+        let mapped_error = project_callback(
+            source,
+            error,
+            &[CallbackFrame::Main(Frame::Native)],
+            Some((mapping, "Result::map_err")),
+            Vec::new(),
+            None,
+        )?;
+        let forwarded = evaluation
+            .args
+            .iter()
+            .nth(1)
+            .ok_or(CallbackStackRefusal::SourceProfile)?;
+        Ok(ValidationCallbackPaths {
+            paths: vec![validation, unavailable, mapped_error],
+            evaluation: source.site(evaluation)?,
+            dispatch: source.site(unavailability.receiver.as_ref())?,
+            forwarded: source.site(forwarded)?,
+        })
+    }
+
+    fn project_budget_error_callback(
+        source: &CallbackSource<'_>,
+    ) -> Result<(CallbackPath, CallbackSite), CallbackStackRefusal> {
+        let mapping = callback_method(callback_local(source.body, "cost")?)?;
+        let body = callback_closure(mapping, 0)?;
+        let path = project_callback(
+            source,
+            body,
+            &[
+                CallbackFrame::Main(Frame::Native),
+                CallbackFrame::Main(Frame::Budget),
+            ],
+            Some((mapping, "Result::map_err")),
+            Vec::new(),
+            None,
+        )?;
+        let syn::Expr::Call(returned) = callback_tail(source.body)? else {
+            return Err(CallbackStackRefusal::SourceProfile);
+        };
+        let invocation = returned
+            .args
+            .first()
+            .ok_or(CallbackStackRefusal::SourceProfile)?;
+        Ok((path, source.site(invocation)?))
+    }
+
+    fn callback_expiry_call<'a>(
+        block: &'a syn::Block,
+        parameter: &str,
+    ) -> Result<&'a syn::Expr, CallbackStackRefusal> {
+        let mut calls = block.stmts.iter().filter_map(|statement| {
+            let syn::Stmt::Expr(syn::Expr::If(branch), _) = statement else {
+                return None;
+            };
+            let syn::Expr::Call(call) = branch.cond.as_ref() else {
+                return None;
+            };
+            let syn::Expr::Path(callee) = call.func.as_ref() else {
+                return None;
+            };
+            (callee.qself.is_none() && callee.path.is_ident(parameter))
+                .then_some(branch.cond.as_ref())
+        });
+        let call = calls.next().ok_or(CallbackStackRefusal::SourceProfile)?;
+        if calls.next().is_some() {
+            return Err(CallbackStackRefusal::SourceProfile);
+        }
+        Ok(call)
+    }
+
+    fn project_expiry_paths(
+        native: &CallbackSource<'_>,
+        budget: &CallbackSource<'_>,
+        branch: &syn::Block,
+    ) -> Result<Vec<CallbackPath>, CallbackStackRefusal> {
+        let before = native.occurrence(callback_expiry_call(native.body, "expired")?, 0, 2)?;
+        let after = native.occurrence(callback_expiry_call(branch, "expired")?, 1, 2)?;
+        let budget_call = budget.site(callback_expiry_call(budget.body, "is_expired")?)?;
+        let prefixes = [
+            (before, vec![CallbackFrame::Main(Frame::Native)]),
+            (
+                budget_call,
+                vec![
+                    CallbackFrame::Main(Frame::Native),
+                    CallbackFrame::Main(Frame::Budget),
+                ],
+            ),
+            (after, vec![CallbackFrame::Main(Frame::Native)]),
+        ];
+        Ok(prefixes
+            .into_iter()
+            .map(|(site, mut active)| {
+                // The source proves invocations/forwarding, not the caller's body.
+                active.push(CallbackFrame::RequiredCallerExpiry {
+                    invocation: site.clone(),
+                    body: None,
+                    bytes: None,
+                });
+                active.push(CallbackFrame::WholeOperation(callback_slot(
+                    site.clone(),
+                    "expiry_clock",
+                    "H_i caller-bound expiry/clock whole operation",
+                )));
+                CallbackPath {
+                    site,
+                    active,
+                    nested: Vec::new(),
+                    cleanup: None,
+                }
+            })
+            .collect())
+    }
+
+    fn projected_callback_adapter(
+        path: &CallbackPath,
+    ) -> Result<CallbackSite, CallbackStackRefusal> {
+        let mut slots = path.active.iter().filter_map(|frame| {
+            if let CallbackFrame::WholeOperation(slot) = frame
+                && slot.phase == "callback_adapter"
+            {
+                Some(&slot.site)
+            } else {
+                None
+            }
+        });
+        let site = slots.next().ok_or(CallbackStackRefusal::NotDerived)?;
+        if slots.next().is_some() {
+            return Err(CallbackStackRefusal::NotDerived);
+        }
+        Ok(site.clone())
+    }
+
+    fn project_callback_order(
+        paths: &[CallbackPath],
+        measure: &CallbackSite,
+        evaluation: &CallbackSite,
+        dispatch: &CallbackSite,
+        invocation: &CallbackSite,
+    ) -> Result<Vec<(CallbackSite, CallbackSite)>, CallbackStackRefusal> {
+        let [
+            input,
+            bytes,
+            units,
+            projected,
+            _,
+            unavailable,
+            error,
+            _,
+            before,
+            budget_expiry,
+            after,
+            argument,
+        ] = paths
+        else {
+            return Err(CallbackStackRefusal::NotDerived);
+        };
+        let [nodes, sum] = bytes.nested.as_slice() else {
+            return Err(CallbackStackRefusal::NotDerived);
+        };
+        Ok(vec![
+            (measure.clone(), projected_callback_adapter(input)?),
+            (argument.site.clone(), projected_callback_adapter(bytes)?),
+            (
+                projected_callback_adapter(bytes)?,
+                projected_callback_adapter(units)?,
+            ),
+            (
+                projected_callback_adapter(units)?,
+                projected_callback_adapter(projected)?,
+            ),
+            (projected_callback_adapter(projected)?, evaluation.clone()),
+            (evaluation.clone(), projected_callback_adapter(error)?),
+            (dispatch.clone(), projected_callback_adapter(unavailable)?),
+            (budget_expiry.site.clone(), invocation.clone()),
+            (before.site.clone(), measure.clone()),
+            (evaluation.clone(), after.site.clone()),
+            (nodes.site.clone(), sum.site.clone()),
+        ])
+    }
+
+    fn project_callback_failures(
+        paths: &[CallbackPath],
+        evaluation: &CallbackSite,
+        invocation: &CallbackSite,
+    ) -> Result<Vec<(CallbackSite, Vec<CallbackSite>)>, CallbackStackRefusal> {
+        let [
+            input,
+            bytes,
+            _,
+            _,
+            _,
+            _,
+            error,
+            budget_error,
+            _,
+            _,
+            after,
+            _,
+        ] = paths
+        else {
+            return Err(CallbackStackRefusal::NotDerived);
+        };
+        let [nodes, sum] = bytes.nested.as_slice() else {
+            return Err(CallbackStackRefusal::NotDerived);
+        };
+        Ok(vec![
+            (input.site.clone(), vec![evaluation.clone()]),
+            (error.site.clone(), vec![after.site.clone()]),
+            (budget_error.site.clone(), vec![invocation.clone()]),
+            (nodes.site.clone(), vec![sum.site.clone()]),
+        ])
+    }
+
     fn derive_callback_stack(
         definitions: &[(SourceRole, syn::Item)],
     ) -> Result<CallbackStackContract, CallbackStackRefusal> {
+        // The existing closed profiles own source/type/call applicability.
+        // No literal oracle, whole-context function count or hash supplies it.
         derive(definitions).map_err(|_error| CallbackStackRefusal::SourceProfile)?;
-        Err(CallbackStackRefusal::NotDerived)
+        let native = work::stack_function(
+            definitions,
+            SourceRole::Native,
+            None,
+            "validate_native_parameters",
+        )
+        .map_err(|_error| CallbackStackRefusal::SourceProfile)?;
+        let budget = work::stack_function(
+            definitions,
+            SourceRole::Budget,
+            Some("SchemaWorkBudget"),
+            "evaluate",
+        )
+        .map_err(|_error| CallbackStackRefusal::SourceProfile)?;
+        let native_source = CallbackSource::new(Function::Native, native.body());
+        let budget_source = CallbackSource::new(Function::Budget, budget.body());
+        let branch = callback_native_branch(native_source.body)?;
+        let (input, measure) = project_input_error_callback(&native_source, branch)?;
+        let (cost, argument) = project_cost_callbacks(&native_source, branch)?;
+        let ValidationCallbackPaths {
+            paths: validation,
+            evaluation,
+            dispatch,
+            forwarded,
+        } = project_validation_callbacks(&native_source, branch)?;
+        let (budget_error, invocation) = project_budget_error_callback(&budget_source)?;
+        let mut paths = vec![input];
+        paths.extend(cost);
+        paths.extend(validation);
+        paths.push(budget_error);
+        paths.extend(project_expiry_paths(
+            &native_source,
+            &budget_source,
+            branch,
+        )?);
+        paths.push(argument);
+        let before = project_callback_order(&paths, &measure, &evaluation, &dispatch, &invocation)?;
+        let failure_skips = project_callback_failures(&paths, &evaluation, &invocation)?;
+        let [_, _, _, _, validation_body, _, _, _, _, budget_expiry, _, _] = paths.as_slice()
+        else {
+            return Err(CallbackStackRefusal::NotDerived);
+        };
+        let bindings = vec![
+            (validation_body.site.clone(), invocation),
+            (forwarded, budget_expiry.site.clone()),
+        ];
+        let own_calls = vec![(dispatch, validation_body.active.clone())];
+        Ok(CallbackStackContract {
+            paths,
+            before,
+            bindings,
+            own_calls,
+            failure_skips,
+        })
+    }
+
+    impl CallbackSite {
+        pub(in crate::schema_validation) fn source_function(&self) -> (SourceRole, &'static str) {
+            match self.function {
+                Function::Native => (SourceRole::Native, "validate_native_parameters"),
+                Function::Budget => (SourceRole::Budget, "SchemaWorkBudget::evaluate"),
+            }
+        }
+        pub(in crate::schema_validation) fn expression(&self) -> &str {
+            &self.expression
+        }
+        pub(in crate::schema_validation) fn occurrence(&self) -> usize {
+            self.occurrence
+        }
+    }
+
+    impl CallbackExit {
+        pub(in crate::schema_validation) fn as_str(self) -> &'static str {
+            match self {
+                Self::Normal => "normal",
+                Self::ReturnedError => "returned_error",
+                Self::Unwind => "unwind",
+            }
+        }
+    }
+
+    impl CallbackSlot {
+        pub(in crate::schema_validation) fn site(&self) -> &CallbackSite {
+            &self.site
+        }
+        pub(in crate::schema_validation) fn phase(&self) -> &'static str {
+            self.phase
+        }
+        pub(in crate::schema_validation) fn operation(&self) -> &'static str {
+            self.operation
+        }
+        pub(in crate::schema_validation) fn exits(&self) -> &[CallbackExit; 3] {
+            &self.exits
+        }
+        pub(in crate::schema_validation) fn target_bytes(&self) -> Option<u64> {
+            self.bytes.map(|frame_bytes| frame_bytes.0)
+        }
+        pub(in crate::schema_validation) fn target_binding(&self) -> Option<&str> {
+            self.target_binding.as_deref()
+        }
+        // A required existing service fact, never a concrete caller-body join.
+        pub(in crate::schema_validation) fn clock_requirement(&self) -> Option<TargetRequirement> {
+            (self.phase == "expiry_clock")
+                .then_some(TargetRequirement::Unavailable(TargetFact::ClockService))
+        }
+    }
+
+    impl CallbackFrame {
+        pub(in crate::schema_validation) fn kind(&self) -> &'static str {
+            match self {
+                Self::Main(_) => "main",
+                Self::Own { .. } => "own_callback",
+                Self::WholeOperation(_) => "whole_operation",
+                Self::RequiredCallerExpiry { .. } => "required_caller_expiry",
+            }
+        }
+        pub(in crate::schema_validation) fn site(&self) -> Option<&CallbackSite> {
+            match self {
+                Self::Main(_) => None,
+                Self::Own { site, .. } => Some(site),
+                Self::WholeOperation(slot) => Some(&slot.site),
+                Self::RequiredCallerExpiry { invocation, .. } => Some(invocation),
+            }
+        }
+        pub(in crate::schema_validation) fn source_function(&self) -> (SourceRole, &'static str) {
+            match self {
+                Self::Main(Frame::Native | Frame::ValidationCallback) => {
+                    (SourceRole::Native, "validate_native_parameters")
+                }
+                Self::Main(Frame::Budget) => (SourceRole::Budget, "SchemaWorkBudget::evaluate"),
+                Self::Main(Frame::MeasureInput) => (SourceRole::Input, "measure_schema_input"),
+                Self::Own { site, .. }
+                | Self::RequiredCallerExpiry {
+                    invocation: site, ..
+                } => site.source_function(),
+                Self::WholeOperation(slot) => slot.site.source_function(),
+            }
+        }
+        pub(in crate::schema_validation) fn alias(&self) -> Option<&'static str> {
+            match self {
+                Self::Own { alias, .. } => alias.map(frame_name),
+                Self::Main(_) | Self::WholeOperation(_) | Self::RequiredCallerExpiry { .. } => None,
+            }
+        }
+        pub(in crate::schema_validation) fn dependency(&self) -> Option<&CallbackSlot> {
+            match self {
+                Self::WholeOperation(slot) => Some(slot),
+                Self::Main(_) | Self::Own { .. } | Self::RequiredCallerExpiry { .. } => None,
+            }
+        }
+        pub(in crate::schema_validation) fn required_caller_body(&self) -> Option<&CallbackSite> {
+            match self {
+                Self::RequiredCallerExpiry { body, .. } => body.as_ref(),
+                Self::Main(_) | Self::Own { .. } | Self::WholeOperation(_) => None,
+            }
+        }
+        pub(in crate::schema_validation) fn target_bytes(&self) -> Option<u64> {
+            match self {
+                Self::Main(_) => None,
+                Self::Own { bytes, .. } | Self::RequiredCallerExpiry { bytes, .. } => {
+                    bytes.map(|frame_bytes| frame_bytes.0)
+                }
+                Self::WholeOperation(slot) => slot.target_bytes(),
+            }
+        }
+    }
+
+    impl CallbackPath {
+        pub(in crate::schema_validation) fn site(&self) -> &CallbackSite {
+            &self.site
+        }
+        pub(in crate::schema_validation) fn active(&self) -> &[CallbackFrame] {
+            &self.active
+        }
+        pub(in crate::schema_validation) fn nested(&self) -> &[CallbackSlot] {
+            &self.nested
+        }
+        pub(in crate::schema_validation) fn cleanup(&self) -> Option<&CallbackSlot> {
+            self.cleanup.as_ref()
+        }
+    }
+
+    impl CallbackStackContract {
+        pub(in crate::schema_validation) fn paths(&self) -> &[CallbackPath] {
+            &self.paths
+        }
+        pub(in crate::schema_validation) fn before(&self) -> &[(CallbackSite, CallbackSite)] {
+            &self.before
+        }
+        pub(in crate::schema_validation) fn bindings(&self) -> &[(CallbackSite, CallbackSite)] {
+            &self.bindings
+        }
+        pub(in crate::schema_validation) fn own_calls(
+            &self,
+        ) -> &[(CallbackSite, Vec<CallbackFrame>)] {
+            &self.own_calls
+        }
+        pub(in crate::schema_validation) fn failure_skips(
+            &self,
+        ) -> &[(CallbackSite, Vec<CallbackSite>)] {
+            &self.failure_skips
+        }
     }
 
     fn callback_stack_data(
@@ -3788,9 +4519,11 @@ mod native_budget {
     }
 
     fn callback_site(function: Function, expression: impl quote::ToTokens) -> CallbackSite {
+        let syntax = syn::parse2::<syn::Expr>(expression.to_token_stream())
+            .expect("literal callback fixture is an expression");
         CallbackSite {
             function,
-            expression: tokens(&expression),
+            expression: tokens(&syntax),
             occurrence: 0,
         }
     }

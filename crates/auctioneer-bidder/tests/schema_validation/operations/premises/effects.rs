@@ -9,7 +9,9 @@ use super::{
     validate_fixture,
 };
 use crate::schema_validation::operations::WorkLedger;
-use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper, StringHelper};
+use crate::schema_validation::work::partition::{
+    AccessorHelper, IteratorCollection, NumericHelper, StringHelper,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct ProgramInputs {
@@ -259,6 +261,37 @@ pub(super) fn r1_source_effects(
     Ok(helper_ledger(total, None, None))
 }
 
+// Inputs come from the existing role-qualified A1 source classifier. In
+// particular, an owning factory Option::map is not an A1 OptionShell input.
+pub(super) fn a1_source_effects(
+    constants: &RequiredConstants,
+    sites: &[(AccessorHelper, u64)],
+) -> Result<WorkLedger, EffectRefusal> {
+    super::check_helper_constants(&constants.helpers).map_err(EffectRefusal::Premise)?;
+    let mut total = [0_u64; 7];
+    for (helper, invocations) in sites {
+        let operation = match helper {
+            AccessorHelper::Fixed => HelperOperation::A1Accessor,
+            AccessorHelper::OptionShell => HelperOperation::A1OptionMap,
+        };
+        let whole = whole_helper_effect(constants, operation)?;
+        let units = [
+            whole.source_visits,
+            whole.control_visits,
+            whole.scalar_comparisons,
+            whole.scanned_bytes,
+            whole.copied_bytes,
+            whole.construction_visits,
+            whole.cleanup_visits,
+        ];
+        for (accumulated, unit) in total.iter_mut().zip(units) {
+            let bound = unit.ok_or(EffectRefusal::Inputs)?;
+            *accumulated = add(*accumulated, multiply(bound, *invocations)?)?;
+        }
+    }
+    Ok(helper_ledger(total, None, None))
+}
+
 pub(super) fn n1_source_effects(
     constants: &RequiredConstants,
     inputs: &[(NumericHelper, u64)],
@@ -393,29 +426,96 @@ pub(super) fn current_p1_search_upper(
 // conversion must check heap-plus-inline addition before population scaling;
 // it creates neither a new layout owner nor a target fact.
 pub(super) fn complete_cache_envelope(
-    _heap_peak_bytes: usize,
-    _cache_inline_bytes: Option<usize>,
+    heap_peak_bytes: usize,
+    cache_inline_bytes: Option<usize>,
 ) -> Result<u64, EffectRefusal> {
-    Err(EffectRefusal::Inputs)
+    let inline = cache_inline_bytes.ok_or(EffectRefusal::Inputs)?;
+    let complete = heap_peak_bytes
+        .checked_add(inline)
+        .ok_or(EffectRefusal::Overflow)?;
+    u64::try_from(complete).map_err(|_error| EffectRefusal::Overflow)
 }
 
-// Tests-first boundary for the arithmetic shared by fixture and actual owners.
-// Keep refusing until the independent controls have executed at this boundary.
+struct HistoryEffects {
+    relocated_bytes: u64,
+    rehash_probes: u64,
+    hashed_bytes: u64,
+    construction_visits: u64,
+    cleanup_visits: u64,
+}
+
+fn history_effects(
+    constants: &RequiredConstants,
+    caps: &Caps,
+    input: ProgramInputs,
+) -> Result<HistoryEffects, EffectRefusal> {
+    // Prove each complete history before applying a possibly zero population.
+    let passes = input
+        .peak_bytes
+        .checked_div(required(constants.g_capacity_increment, Premise::G)?)
+        .ok_or(EffectRefusal::Overflow)?;
+    Ok(HistoryEffects {
+        relocated_bytes: multiply(passes, input.peak_bytes)?,
+        rehash_probes: multiply(passes, multiply(input.map_buckets, input.map_buckets)?)?,
+        hashed_bytes: multiply(
+            passes,
+            add(
+                caps.hybrid_bytes,
+                multiply(
+                    required(constants.g_length_prefix, Premise::G)?,
+                    input.map_buckets,
+                )?,
+            )?,
+        )?,
+        construction_visits: add(
+            multiply(
+                required(constants.p2_construct, Premise::P2)?,
+                input.fresh_bytes,
+            )?,
+            passes,
+        )?,
+        cleanup_visits: add(
+            multiply(required(constants.p2_drop, Premise::P2)?, input.peak_bytes)?,
+            passes,
+        )?,
+    })
+}
+
+fn search_map_effects(
+    constants: &RequiredConstants,
+    caps: &Caps,
+    steps: u64,
+    buckets: u64,
+) -> Result<(u64, u64), EffectRefusal> {
+    let probes = multiply(
+        multiply(
+            required(constants.probe_factor, Premise::ProbeFactor)?,
+            steps,
+        )?,
+        buckets,
+    )?;
+    let hashes = multiply(
+        add(
+            multiply(required(constants.g_key_hash, Premise::G)?, steps)?,
+            multiply(
+                multiply(required(constants.g_key_comparison, Premise::G)?, steps)?,
+                buckets,
+            )?,
+        )?,
+        caps.hybrid_bytes,
+    )?;
+    Ok((probes, hashes))
+}
+
+// Shared arithmetic over approved constants/caps and caller-proved DATA.
 pub(super) fn approved_program_effects(
-    _constants: &RequiredConstants,
-    _caps: &Caps,
-    _input: ProgramInputs,
-) -> Result<ProgramEffects, EffectRefusal> {
-    Err(EffectRefusal::Inputs)
-}
-
-fn program_effects(
-    packet: &FixturePremiseData<'_>,
-    binding: &FixtureBinding<'_>,
+    constants: &RequiredConstants,
+    caps: &Caps,
     input: ProgramInputs,
 ) -> Result<ProgramEffects, EffectRefusal> {
-    validate_fixture(packet, binding).map_err(EffectRefusal::Premise)?;
-    let byte_limit = multiply(input.search_calls, packet.binding.caps.bytes)?;
+    super::check_constants(constants).map_err(EffectRefusal::Premise)?;
+    super::check_approved_caps(caps).map_err(EffectRefusal::Premise)?;
+    let byte_limit = multiply(input.search_calls, caps.bytes)?;
     if input.nfa_states == 0
         || input.map_buckets == 0
         || input.fresh_bytes == 0
@@ -425,75 +525,48 @@ fn program_effects(
     {
         return Err(EffectRefusal::Inputs);
     }
-    let c = &packet.constants;
     let (steps, per_step) = p1_search_terms(
-        c,
+        constants,
         input.searched_bytes,
         input.search_calls,
         input.nfa_states,
         input.branch_frames,
     )?;
-
-    // Validate each history's bounds before multiplying by its population.
-    let resize_passes = input
-        .peak_bytes
-        .checked_div(required(c.g_capacity_increment, Premise::G)?)
-        .ok_or(EffectRefusal::Overflow)?;
-    let relocated_per_history = multiply(resize_passes, input.peak_bytes)?;
-    let rehash_per_history = multiply(
-        resize_passes,
-        multiply(input.map_buckets, input.map_buckets)?,
-    )?;
-    let hashed_per_history = multiply(
-        resize_passes,
-        add(
-            packet.binding.caps.hybrid_bytes,
-            multiply(required(c.g_length_prefix, Premise::G)?, input.map_buckets)?,
-        )?,
-    )?;
-    let constructed_per_history = add(
-        multiply(required(c.p2_construct, Premise::P2)?, input.fresh_bytes)?,
-        resize_passes,
-    )?;
-    let cleanup_per_history = add(
-        multiply(required(c.p2_drop, Premise::P2)?, input.peak_bytes)?,
-        resize_passes,
-    )?;
-    let probes = multiply(
-        multiply(required(c.probe_factor, Premise::ProbeFactor)?, steps)?,
-        input.map_buckets,
-    )?;
-    let hashed = multiply(
-        add(
-            multiply(required(c.g_key_hash, Premise::G)?, steps)?,
-            multiply(
-                multiply(required(c.g_key_comparison, Premise::G)?, steps)?,
-                input.map_buckets,
-            )?,
-        )?,
-        packet.binding.caps.hybrid_bytes,
-    )?;
+    let history = history_effects(constants, caps, input)?;
+    let (probes, hashes) = search_map_effects(constants, caps, steps, input.map_buckets)?;
     Ok(ProgramEffects {
         ledger: WorkLedger {
             map_visits: Some(add(
                 probes,
-                multiply(rehash_per_history, input.cache_histories)?,
+                multiply(history.rehash_probes, input.cache_histories)?,
             )?),
             scanned_bytes: Some(add(
-                hashed,
-                multiply(hashed_per_history, input.cache_histories)?,
+                hashes,
+                multiply(history.hashed_bytes, input.cache_histories)?,
             )?),
-            construction_visits: Some(multiply(constructed_per_history, input.cache_histories)?),
-            relocated_bytes: Some(multiply(relocated_per_history, input.cache_histories)?),
-            cleanup_visits: Some(multiply(cleanup_per_history, input.cache_histories)?),
+            construction_visits: Some(multiply(
+                history.construction_visits,
+                input.cache_histories,
+            )?),
+            relocated_bytes: Some(multiply(history.relocated_bytes, input.cache_histories)?),
+            cleanup_visits: Some(multiply(history.cleanup_visits, input.cache_histories)?),
             search_transitions: Some(multiply(steps, per_step)?),
             ..WorkLedger::default()
         },
         seed_entries: multiply(
-            required(c.seed_entries, Premise::SeedMultiplicity)?,
+            required(constants.seed_entries, Premise::SeedMultiplicity)?,
             input.cache_histories,
         )?,
     })
+}
+
+fn program_effects(
+    packet: &FixturePremiseData<'_>,
+    binding: &FixtureBinding<'_>,
+    input: ProgramInputs,
+) -> Result<ProgramEffects, EffectRefusal> {
+    validate_fixture(packet, binding).map_err(EffectRefusal::Premise)?;
+    approved_program_effects(&packet.constants, &packet.binding.caps, input)
 }
 
 fn scalar_effects(
@@ -1119,6 +1192,99 @@ mod tests {
         );
     }
 
+    type AccessorConstantsSlot = fn(&mut RequiredConstants) -> &mut [Option<u64>; 7];
+
+    fn assert_accessor_source_literals() {
+        let captured = packet();
+        for (sites, expected) in [
+            (
+                vec![(AccessorHelper::Fixed, 3)],
+                [48, 6, 6, 0, 6_144, 768, 768],
+            ),
+            (
+                vec![(AccessorHelper::OptionShell, 3)],
+                [48, 6, 6, 0, 6_144, 768, 768],
+            ),
+            (
+                vec![(AccessorHelper::Fixed, 1), (AccessorHelper::OptionShell, 2)],
+                [48, 6, 6, 0, 6_144, 768, 768],
+            ),
+            (
+                vec![(AccessorHelper::Fixed, 3), (AccessorHelper::OptionShell, 3)],
+                [96, 12, 12, 0, 12_288, 1_536, 1_536],
+            ),
+            (
+                vec![(AccessorHelper::Fixed, 0), (AccessorHelper::OptionShell, 0)],
+                [0; 7],
+            ),
+            (vec![], [0; 7]),
+        ] {
+            assert_eq!(
+                a1_source_effects(&captured.constants, &sites),
+                Ok(helper_ledger(expected, None, None)),
+            );
+        }
+    }
+
+    fn assert_accessor_source_constants() {
+        let captured = packet();
+        let families: [(AccessorHelper, AccessorConstantsSlot); 2] = [
+            (AccessorHelper::Fixed, |c| &mut c.helpers.a1_accessor),
+            (AccessorHelper::OptionShell, |c| {
+                &mut c.helpers.a1_option_map
+            }),
+        ];
+        for (helper, slot) in families {
+            for index in 0..7 {
+                for invocations in [0, 3] {
+                    let mut constants = captured.constants.clone();
+                    let original = slot(&mut constants)[index].take().unwrap();
+                    assert_eq!(
+                        a1_source_effects(&constants, &[(helper, invocations)]),
+                        Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::A1))),
+                    );
+                    assert_eq!(
+                        a1_source_effects(&constants, &[]),
+                        Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::A1))),
+                    );
+                    slot(&mut constants)[index] = Some(original.checked_add(1).unwrap());
+                    assert_eq!(
+                        a1_source_effects(&constants, &[(helper, invocations)]),
+                        Err(EffectRefusal::Premise(Refusal::NumericChanged(Premise::A1))),
+                    );
+                    assert_eq!(
+                        a1_source_effects(&constants, &[]),
+                        Err(EffectRefusal::Premise(Refusal::NumericChanged(Premise::A1))),
+                    );
+                }
+            }
+        }
+    }
+
+    fn assert_accessor_source_overflow() {
+        let captured = packet();
+        for helper in [AccessorHelper::Fixed, AccessorHelper::OptionShell] {
+            assert_eq!(
+                a1_source_effects(&captured.constants, &[(helper, u64::MAX)]),
+                Err(EffectRefusal::Overflow),
+            );
+            let alone =
+                a1_source_effects(&captured.constants, &[(helper, 5_000_000_000_000_000)]).unwrap();
+            assert_eq!(alone.copied_bytes, Some(10_240_000_000_000_000_000));
+        }
+        assert_eq!(
+            a1_source_effects(
+                &captured.constants,
+                &[
+                    (AccessorHelper::Fixed, 5_000_000_000_000_000),
+                    (AccessorHelper::OptionShell, 5_000_000_000_000_000),
+                ],
+            ),
+            Err(EffectRefusal::Overflow),
+            "each whole row fits independently; only the aggregate copied bytes overflow",
+        );
+    }
+
     fn helper_row(operation: HelperOperation, units: [u64; 7]) -> HelperCase {
         (operation, Ok(helper_ledger(units, None, None)))
     }
@@ -1238,6 +1404,9 @@ mod tests {
             .map(|(_, result)| result)
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
+        assert_accessor_source_literals();
+        assert_accessor_source_constants();
+        assert_accessor_source_overflow();
     }
 
     #[test]

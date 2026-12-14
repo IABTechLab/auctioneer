@@ -23,6 +23,7 @@
 
 mod caller;
 mod context;
+pub(super) use context::CoordinatorSources;
 mod entropy;
 mod histories;
 pub(super) use histories::SearchHistory;
@@ -160,7 +161,7 @@ pub(super) struct AttemptContext<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum SourceRole {
+pub(in crate::schema_validation) enum SourceRole {
     Native,
     Budget,
     Input,

@@ -57,7 +57,7 @@ enum Owner {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct SourceAnchor {
+pub(in crate::schema_validation) struct SourceAnchor {
     owner: Owner,
     item: &'static str,
 }
@@ -111,13 +111,13 @@ enum BorrowDuty {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct CallerStackSite {
+pub(in crate::schema_validation) struct CallerStackSite {
     source: SourceAnchor,
     expression: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum CallerStackFrame {
+pub(in crate::schema_validation) enum CallerStackFrame {
     Own(SourceAnchor),
     Callback(CallerStackSite),
     WholeOperation {
@@ -127,14 +127,14 @@ enum CallerStackFrame {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CallerStackExit {
+pub(in crate::schema_validation) enum CallerStackExit {
     Normal,
     ReturnedError,
     Unwind,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct CallerStackPath {
+pub(in crate::schema_validation) struct CallerStackPath {
     phase: &'static str,
     at: CallerStackSite,
     active: Vec<CallerStackFrame>,
@@ -143,7 +143,7 @@ struct CallerStackPath {
 // Each dependency/cleanup requirement is a whole-operation #72-#75 target
 // obligation. These records neither price internals nor establish last release.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct CallerStackRequirement {
+pub(in crate::schema_validation) struct CallerStackRequirement {
     site: CallerStackSite,
     phase: &'static str,
     operation: &'static str,
@@ -187,7 +187,127 @@ pub(in crate::schema_validation) struct CallerContract {
     compiled_artifact_binding: Option<String>,
 }
 
+impl SourceAnchor {
+    pub(in crate::schema_validation) fn context_source(self) -> Option<(SourceRole, &'static str)> {
+        match self.owner {
+            Owner::Context(role) => Some((role, self.item)),
+            Owner::Caller(_) => None,
+        }
+    }
+}
+
+impl CallerStackSite {
+    pub(in crate::schema_validation) fn source(&self) -> SourceAnchor {
+        self.source
+    }
+    pub(in crate::schema_validation) fn expression(&self) -> &str {
+        &self.expression
+    }
+}
+
+impl CallerStackFrame {
+    pub(in crate::schema_validation) fn kind(&self) -> &'static str {
+        match self {
+            Self::Own(_) => "own_function",
+            Self::Callback(_) => "own_callback",
+            Self::WholeOperation { .. } => "whole_operation",
+        }
+    }
+
+    pub(in crate::schema_validation) fn source(&self) -> SourceAnchor {
+        match self {
+            Self::Own(source) => *source,
+            Self::Callback(site) | Self::WholeOperation { site, .. } => site.source,
+        }
+    }
+
+    pub(in crate::schema_validation) fn expression(&self) -> Option<&str> {
+        match self {
+            Self::Own(_) => None,
+            Self::Callback(site) | Self::WholeOperation { site, .. } => Some(&site.expression),
+        }
+    }
+
+    pub(in crate::schema_validation) fn phase(&self) -> Option<&'static str> {
+        match self {
+            Self::WholeOperation { phase, .. } => Some(*phase),
+            Self::Own(_) | Self::Callback(_) => None,
+        }
+    }
+}
+
+impl CallerStackExit {
+    pub(in crate::schema_validation) fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::ReturnedError => "returned_error",
+            Self::Unwind => "unwind",
+        }
+    }
+}
+
+impl CallerStackPath {
+    pub(in crate::schema_validation) fn phase(&self) -> &'static str {
+        self.phase
+    }
+    pub(in crate::schema_validation) fn at(&self) -> &CallerStackSite {
+        &self.at
+    }
+    pub(in crate::schema_validation) fn active(&self) -> &[CallerStackFrame] {
+        &self.active
+    }
+}
+
+impl CallerStackRequirement {
+    pub(in crate::schema_validation) fn site(&self) -> &CallerStackSite {
+        &self.site
+    }
+    pub(in crate::schema_validation) fn phase(&self) -> &'static str {
+        self.phase
+    }
+    pub(in crate::schema_validation) fn operation(&self) -> &'static str {
+        self.operation
+    }
+    pub(in crate::schema_validation) fn exits(&self) -> &[CallerStackExit] {
+        &self.exits
+    }
+    pub(in crate::schema_validation) fn target_bytes(&self) -> Option<u64> {
+        self.target_bytes
+    }
+    pub(in crate::schema_validation) fn target_binding(&self) -> Option<&str> {
+        self.target_binding.as_deref()
+    }
+}
+
+// Borrow the original checked DATA; do not reopen or reconstruct its sources.
+impl CallerStackContract {
+    pub(in crate::schema_validation) fn entry(&self) -> &CallerStackSite {
+        &self.entry
+    }
+    pub(in crate::schema_validation) fn own_frames(&self) -> &[(CallerStackFrame, Option<u64>)] {
+        &self.own_frames
+    }
+    pub(in crate::schema_validation) fn paths(&self) -> &[CallerStackPath] {
+        &self.paths
+    }
+    pub(in crate::schema_validation) fn before(&self) -> &[(CallerStackSite, CallerStackSite)] {
+        &self.before
+    }
+    pub(in crate::schema_validation) fn returns(&self) -> &[(CallerStackSite, String)] {
+        &self.returns
+    }
+    pub(in crate::schema_validation) fn requirements(&self) -> &[CallerStackRequirement] {
+        &self.requirements
+    }
+}
+
 impl CallerContract {
+    pub(in crate::schema_validation) fn source_stack_projection(
+        &self,
+    ) -> Result<&CallerStackContract, CallerStackRefusal> {
+        self.schema_stack.as_ref().map_err(|error| *error)
+    }
+
     pub(in crate::schema_validation) fn schema_stack_data(
         &self,
     ) -> &Result<CallerStackContract, CallerStackRefusal> {
@@ -2689,10 +2809,627 @@ fn inspect_caller_sources(
     })
 }
 
-// Tests-first checkpoint: derive only from these original matched bodies after
-// hosted assertion RED. Names, hashes and accepted scope gates are not topology.
-fn schema_caller_stack(_matched: &[Matched]) -> Result<CallerStackContract, CallerStackRefusal> {
-    Err(CallerStackRefusal::NotDerived)
+// These sites come from the original selected ASTs after the existing source,
+// type and import gates. The expression census is local to those bodies only.
+struct CallerStackExpressions {
+    source: SourceAnchor,
+    expressions: Vec<String>,
+}
+
+impl CallerStackExpressions {
+    fn new(source: SourceAnchor, block: &syn::Block) -> Self {
+        let mut syntax = block.clone();
+        let mut selected = Self {
+            source,
+            expressions: Vec::new(),
+        };
+        selected.visit_block_mut(&mut syntax);
+        selected
+    }
+
+    fn site(&self, syntax: &impl ToTokens) -> Result<CallerStackSite, CallerStackRefusal> {
+        let expression = tokens(syntax);
+        only(
+            self.expressions
+                .iter()
+                .filter(|actual| *actual == &expression),
+            self.source.owner,
+        )
+        .map_err(|_error| CallerStackRefusal::NotDerived)?;
+        Ok(CallerStackSite {
+            source: self.source,
+            expression,
+        })
+    }
+}
+
+impl visit_mut::VisitMut for CallerStackExpressions {
+    fn visit_expr_mut(&mut self, i: &mut syn::Expr) {
+        self.expressions.push(tokens(i));
+        visit_mut::visit_expr_mut(self, i);
+    }
+
+    fn visit_arm_mut(&mut self, i: &mut syn::Arm) {
+        // A return-site arm excludes its separator, not its pattern/body.
+        let mut returned = i.clone();
+        returned.comma = None;
+        self.expressions.push(tokens(&returned));
+        visit_mut::visit_arm_mut(self, i);
+    }
+}
+
+struct SchemaAdmissionSites {
+    entry: CallerStackSite,
+    validation: CallerStackSite,
+    native_call: CallerStackSite,
+    unavailable_error: CallerStackSite,
+    unavailable_push: CallerStackSite,
+    unavailable_return: CallerStackSite,
+    unavailable_value: String,
+    final_result: CallerStackSite,
+}
+
+struct SchemaPredicateSites {
+    retain_call: CallerStackSite,
+    predicate: CallerStackSite,
+    result_call: CallerStackSite,
+    invalid_error: CallerStackSite,
+    invalid_push: CallerStackSite,
+    success: CallerStackSite,
+    accepted_value: String,
+    rejected: CallerStackSite,
+    missing_error: String,
+}
+
+#[derive(Clone, Copy)]
+struct SchemaPredicateNodes<'a> {
+    retain_call: &'a syn::ExprMethodCall,
+    predicate: &'a syn::ExprClosure,
+    result_call: &'a syn::ExprMethodCall,
+    missing_reason: &'a syn::Expr,
+    success: &'a syn::Arm,
+    rejection: &'a syn::Arm,
+}
+
+struct SchemaCallerStackBasis {
+    admit: SourceAnchor,
+    retain: SourceAnchor,
+    error: SourceAnchor,
+    native: SourceAnchor,
+    admission: SchemaAdmissionSites,
+    predicate: SchemaPredicateSites,
+    message: CallerStackSite,
+}
+
+fn schema_stack_body(
+    matched: &[Matched],
+    anchor: SourceAnchor,
+) -> Result<&syn::Block, CallerStackRefusal> {
+    only(
+        matched.iter().filter(|function| function.anchor == anchor),
+        anchor.owner,
+    )
+    .map(|function| &function.body)
+    .map_err(|_error| CallerStackRefusal::NotDerived)
+}
+
+fn schema_stack_admission_profile(
+    block: &syn::Block,
+    anchor: SourceAnchor,
+) -> Result<(), CallerStackRefusal> {
+    for (ordinal, expected) in [
+        syn::parse_quote! {
+            let mandatory = native_schema_required(pbr.base.as_str());
+        },
+        syn::parse_quote! {
+            let funded_legacy = ctx.schema_scratch_bytes >= NATIVE_SCHEMA_SCRATCH_BYTES
+                && native_schema_available(pbr.base.as_str());
+        },
+    ]
+    .iter()
+    .enumerate()
+    {
+        statement(block, anchor, ordinal, expected)
+            .map_err(|_error| CallerStackRefusal::NotDerived)?;
+    }
+    statement(
+        block,
+        anchor,
+        5,
+        &syn::parse_quote! {
+            retain_valid(&mut pbr.request, errors, |value| {
+                validate_native_parameters(pbr.base.as_str(), value, &mut out.schema_work, || {
+                    ctx.clock.now_monotonic() >= tmax.deadline.deadline_at
+                })
+            });
+        },
+    )
+    .map_err(|_error| CallerStackRefusal::NotDerived)
+}
+
+fn schema_stack_admission(
+    block: &syn::Block,
+    source: SourceAnchor,
+) -> Result<SchemaAdmissionSites, CallerStackRefusal> {
+    schema_stack_admission_profile(block, source)?;
+    let [
+        _,
+        _,
+        _,
+        _,
+        syn::Stmt::Expr(syn::Expr::If(unavailable), None),
+        syn::Stmt::Expr(syn::Expr::Call(entry), Some(_)),
+        syn::Stmt::Expr(final_result, None),
+    ] = block.stmts.as_slice()
+    else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(syn::Expr::Closure(validation)) = entry.args.last() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::Block(validation_body) = validation.body.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let [syn::Stmt::Expr(syn::Expr::Call(native_call), None)] =
+        validation_body.block.stmts.as_slice()
+    else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let [
+        syn::Stmt::Expr(syn::Expr::MethodCall(unavailable_push), Some(_)),
+        syn::Stmt::Expr(syn::Expr::Return(unavailable_return), Some(_)),
+    ] = unavailable.then_branch.stmts.as_slice()
+    else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(syn::Expr::Call(unavailable_error)) = unavailable_push.args.first() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(unavailable_value) = &unavailable_return.expr else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let expressions = CallerStackExpressions::new(source, block);
+    Ok(SchemaAdmissionSites {
+        entry: expressions.site(entry)?,
+        validation: expressions.site(validation)?,
+        native_call: expressions.site(native_call)?,
+        unavailable_error: expressions.site(unavailable_error)?,
+        unavailable_push: expressions.site(unavailable_push)?,
+        unavailable_return: expressions.site(unavailable_return)?,
+        unavailable_value: expressions.site(unavailable_value.as_ref())?.expression,
+        final_result: expressions.site(final_result)?,
+    })
+}
+
+fn schema_stack_predicate(
+    block: &syn::Block,
+    source: SourceAnchor,
+) -> Result<SchemaPredicateSites, CallerStackRefusal> {
+    let [syn::Stmt::Expr(syn::Expr::MethodCall(retain_call), Some(_))] = block.stmts.as_slice()
+    else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(syn::Expr::Closure(predicate)) = retain_call.args.first() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::Block(predicate_body) = predicate.body.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let [
+        syn::Stmt::Local(result),
+        syn::Stmt::Expr(syn::Expr::Match(branches), None),
+    ] = predicate_body.block.stmts.as_slice()
+    else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(initializer) = &result.init else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::MethodCall(result_call) = initializer.expr.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::MethodCall(missing) = result_call.receiver.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(missing_reason) = missing.args.first() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let [success, rejection] = branches.arms.as_slice() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    schema_stack_predicate_result(
+        source,
+        block,
+        SchemaPredicateNodes {
+            retain_call,
+            predicate,
+            result_call,
+            missing_reason,
+            success,
+            rejection,
+        },
+    )
+}
+
+fn schema_stack_predicate_result(
+    source: SourceAnchor,
+    block: &syn::Block,
+    nodes: SchemaPredicateNodes<'_>,
+) -> Result<SchemaPredicateSites, CallerStackRefusal> {
+    let SchemaPredicateNodes {
+        retain_call,
+        predicate,
+        result_call,
+        missing_reason,
+        success,
+        rejection,
+    } = nodes;
+    let syn::Expr::Block(rejected_body) = rejection.body.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let [
+        syn::Stmt::Expr(syn::Expr::MethodCall(invalid_push), Some(_)),
+        syn::Stmt::Expr(rejected, None),
+    ] = rejected_body.block.stmts.as_slice()
+    else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(syn::Expr::Call(invalid_error)) = invalid_push.args.first() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let mut returned = success.clone();
+    returned.comma = None;
+    let expressions = CallerStackExpressions::new(source, block);
+    expressions.site(missing_reason)?;
+    Ok(SchemaPredicateSites {
+        retain_call: expressions.site(retain_call)?,
+        predicate: expressions.site(predicate)?,
+        result_call: expressions.site(result_call)?,
+        invalid_error: expressions.site(invalid_error)?,
+        invalid_push: expressions.site(invalid_push)?,
+        success: expressions.site(&returned)?,
+        accepted_value: expressions.site(success.body.as_ref())?.expression,
+        rejected: expressions.site(rejected)?,
+        missing_error: tokens(&quote!(Err(#missing_reason))),
+    })
+}
+
+fn schema_stack_message(
+    block: &syn::Block,
+    source: SourceAnchor,
+) -> Result<CallerStackSite, CallerStackRefusal> {
+    let [_, syn::Stmt::Expr(syn::Expr::Struct(entry), None)] = block.stmts.as_slice() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let message = only(
+        entry
+            .fields
+            .iter()
+            .filter(|field| matches!(&field.member, syn::Member::Named(name) if name == "message")),
+        source.owner,
+    )
+    .map_err(|_error| CallerStackRefusal::NotDerived)?;
+    CallerStackExpressions::new(source, block).site(&message.expr)
+}
+
+fn caller_stack_whole(site: &CallerStackSite, phase: &'static str) -> CallerStackFrame {
+    CallerStackFrame::WholeOperation {
+        site: site.clone(),
+        phase,
+    }
+}
+
+fn caller_stack_path(
+    phase: &'static str,
+    at: &CallerStackSite,
+    retained: &[CallerStackFrame],
+    suffix: Vec<CallerStackFrame>,
+) -> CallerStackPath {
+    CallerStackPath {
+        phase,
+        at: at.clone(),
+        active: retained.iter().cloned().chain(suffix).collect(),
+    }
+}
+
+impl SchemaCallerStackBasis {
+    fn retained_frames(&self) -> Vec<CallerStackFrame> {
+        vec![
+            CallerStackFrame::Own(self.admit),
+            CallerStackFrame::Own(self.retain),
+            caller_stack_whole(&self.predicate.retain_call, "retain"),
+        ]
+    }
+
+    fn predicate_frames(&self) -> Vec<CallerStackFrame> {
+        let mut active = self.retained_frames();
+        active.push(CallerStackFrame::Callback(self.predicate.predicate.clone()));
+        active
+    }
+}
+
+fn schema_stack_validation_paths(basis: &SchemaCallerStackBasis) -> Vec<CallerStackPath> {
+    use CallerStackFrame::{Callback, Own};
+
+    let mut adapter = basis.predicate_frames();
+    adapter.push(caller_stack_whole(
+        &basis.predicate.result_call,
+        "validation adapter",
+    ));
+    vec![
+        caller_stack_path(
+            "native validation",
+            &basis.admission.native_call,
+            &adapter,
+            vec![
+                Callback(basis.admission.validation.clone()),
+                Own(basis.native),
+            ],
+        ),
+        caller_stack_path(
+            "missing parameters",
+            &basis.predicate.result_call,
+            &adapter,
+            Vec::new(),
+        ),
+    ]
+}
+
+fn schema_stack_reporting_paths(basis: &SchemaCallerStackBasis) -> Vec<CallerStackPath> {
+    use CallerStackFrame::Own;
+
+    let predicate = basis.predicate_frames();
+    let admission = [Own(basis.admit)];
+    let evaluation = vec![
+        Own(basis.error),
+        caller_stack_whole(&basis.message, "report message"),
+    ];
+    vec![
+        caller_stack_path(
+            "schema error evaluation",
+            &basis.predicate.invalid_error,
+            &predicate,
+            evaluation.clone(),
+        ),
+        caller_stack_path(
+            "schema error push",
+            &basis.predicate.invalid_push,
+            &predicate,
+            vec![caller_stack_whole(
+                &basis.predicate.invalid_push,
+                "report transfer",
+            )],
+        ),
+        caller_stack_path(
+            "unavailable error evaluation",
+            &basis.admission.unavailable_error,
+            &admission,
+            evaluation,
+        ),
+        caller_stack_path(
+            "unavailable error push",
+            &basis.admission.unavailable_push,
+            &admission,
+            vec![caller_stack_whole(
+                &basis.admission.unavailable_push,
+                "unavailable transfer",
+            )],
+        ),
+        caller_stack_path(
+            "unavailable return",
+            &basis.admission.unavailable_return,
+            &admission,
+            Vec::new(),
+        ),
+    ]
+}
+
+fn schema_stack_cleanup_paths(basis: &SchemaCallerStackBasis) -> Vec<CallerStackPath> {
+    let predicate = basis.predicate_frames();
+    let retained = basis.retained_frames();
+    let admission = [CallerStackFrame::Own(basis.admit)];
+    // Protocol/cleanup slots are requirements, not dependency-internal proofs.
+    // Rejected Imp retirement retains Vec::retain, not its returned predicate.
+    vec![
+        caller_stack_path(
+            "predicate cleanup",
+            &basis.predicate.predicate,
+            &predicate,
+            vec![caller_stack_whole(
+                &basis.predicate.predicate,
+                "predicate cleanup",
+            )],
+        ),
+        caller_stack_path(
+            "report cleanup",
+            &basis.predicate.invalid_push,
+            &predicate,
+            vec![caller_stack_whole(
+                &basis.predicate.invalid_push,
+                "report cleanup",
+            )],
+        ),
+        caller_stack_path(
+            "unavailable report cleanup",
+            &basis.admission.unavailable_push,
+            &admission,
+            vec![caller_stack_whole(
+                &basis.admission.unavailable_push,
+                "unavailable report cleanup",
+            )],
+        ),
+        caller_stack_path(
+            "rejected impression cleanup",
+            &basis.predicate.retain_call,
+            &retained,
+            vec![caller_stack_whole(
+                &basis.predicate.retain_call,
+                "rejected impression cleanup",
+            )],
+        ),
+    ]
+}
+
+fn schema_stack_requirement(
+    site: &CallerStackSite,
+    phase: &'static str,
+    operation: &'static str,
+) -> CallerStackRequirement {
+    CallerStackRequirement {
+        site: site.clone(),
+        phase,
+        operation,
+        exits: vec![
+            CallerStackExit::Normal,
+            CallerStackExit::ReturnedError,
+            CallerStackExit::Unwind,
+        ],
+        target_bytes: None,
+        target_binding: None,
+    }
+}
+
+fn schema_stack_requirements(basis: &SchemaCallerStackBasis) -> Vec<CallerStackRequirement> {
+    vec![
+        schema_stack_requirement(
+            &basis.predicate.retain_call,
+            "retain",
+            "Vec::retain whole operation including predicate protocol",
+        ),
+        schema_stack_requirement(
+            &basis.predicate.result_call,
+            "validation adapter",
+            "Result::and_then whole operation including validation callback protocol",
+        ),
+        schema_stack_requirement(
+            &basis.message,
+            "report message",
+            "message Into<String> whole operation including partial/error/unwind cleanup",
+        ),
+        schema_stack_requirement(
+            &basis.predicate.invalid_push,
+            "report transfer",
+            "Vec::push whole operation including schema-created ErrorEntry transfer/cleanup",
+        ),
+        schema_stack_requirement(
+            &basis.admission.unavailable_push,
+            "unavailable transfer",
+            "Vec::push whole operation including unavailable ErrorEntry transfer/cleanup",
+        ),
+        schema_stack_requirement(
+            &basis.predicate.predicate,
+            "predicate cleanup",
+            "retain predicate local/error ordinary/unwind cleanup whole operation",
+        ),
+        schema_stack_requirement(
+            &basis.predicate.invalid_push,
+            "report cleanup",
+            "schema-created report temporary/partial/error/unwind cleanup whole operation",
+        ),
+        schema_stack_requirement(
+            &basis.admission.unavailable_push,
+            "unavailable report cleanup",
+            "unavailable report temporary/partial/error/unwind cleanup whole operation",
+        ),
+        schema_stack_requirement(
+            &basis.predicate.retain_call,
+            "rejected impression cleanup",
+            "Vec::retain rejected Imp ordinary/error/unwind cleanup whole operation",
+        ),
+    ]
+}
+
+fn schema_stack_before(basis: &SchemaCallerStackBasis) -> Vec<(CallerStackSite, CallerStackSite)> {
+    vec![
+        (
+            basis.predicate.result_call.clone(),
+            basis.predicate.invalid_error.clone(),
+        ),
+        (
+            basis.predicate.invalid_error.clone(),
+            basis.predicate.invalid_push.clone(),
+        ),
+        (
+            basis.admission.unavailable_error.clone(),
+            basis.admission.unavailable_push.clone(),
+        ),
+        (
+            basis.predicate.invalid_push.clone(),
+            basis.predicate.rejected.clone(),
+        ),
+        (
+            basis.admission.unavailable_push.clone(),
+            basis.admission.unavailable_return.clone(),
+        ),
+    ]
+}
+
+fn schema_stack_returns(basis: &SchemaCallerStackBasis) -> Vec<(CallerStackSite, String)> {
+    vec![
+        (
+            basis.predicate.result_call.clone(),
+            basis.predicate.missing_error.clone(),
+        ),
+        (
+            basis.predicate.success.clone(),
+            basis.predicate.accepted_value.clone(),
+        ),
+        (
+            basis.predicate.rejected.clone(),
+            basis.predicate.rejected.expression.clone(),
+        ),
+        (
+            basis.admission.unavailable_return.clone(),
+            basis.admission.unavailable_value.clone(),
+        ),
+        (
+            basis.admission.final_result.clone(),
+            basis.admission.final_result.expression.clone(),
+        ),
+    ]
+}
+
+// Only the selected admission/retention/reporting nesting is projected. The
+// existing source window and type/call selectors still own provenance; neither
+// whole-auction work nor native-callee internals are derived here.
+fn schema_caller_stack(matched: &[Matched]) -> Result<CallerStackContract, CallerStackRefusal> {
+    use CallerStackFrame::{Callback, Own};
+
+    let admit = context_anchor(SourceRole::ExchangeSchema, "admit");
+    let retain = context_anchor(SourceRole::ExchangeSchema, "retain_valid");
+    let error = context_anchor(SourceRole::ExchangeSchema, "error");
+    let admission_body = schema_stack_body(matched, admit)?;
+    let predicate_body = schema_stack_body(matched, retain)?;
+    let error_body = schema_stack_body(matched, error)?;
+    schema_scope_gates(matched).map_err(|_error| CallerStackRefusal::NotDerived)?;
+    schema_error_reporting_gates(matched).map_err(|_error| CallerStackRefusal::NotDerived)?;
+    let basis = SchemaCallerStackBasis {
+        admit,
+        retain,
+        error,
+        native: context_anchor(SourceRole::Native, "validate_native_parameters"),
+        admission: schema_stack_admission(admission_body, admit)?,
+        predicate: schema_stack_predicate(predicate_body, retain)?,
+        message: schema_stack_message(error_body, error)?,
+    };
+    let mut paths = schema_stack_validation_paths(&basis);
+    paths.extend(schema_stack_reporting_paths(&basis));
+    paths.extend(schema_stack_cleanup_paths(&basis));
+    Ok(CallerStackContract {
+        entry: basis.admission.entry.clone(),
+        own_frames: vec![
+            (Own(admit), None),
+            (Own(retain), None),
+            (Own(error), None),
+            (Own(basis.native), None),
+            (Callback(basis.predicate.predicate.clone()), None),
+            (Callback(basis.admission.validation.clone()), None),
+        ],
+        paths,
+        before: schema_stack_before(&basis),
+        returns: schema_stack_returns(&basis),
+        requirements: schema_stack_requirements(&basis),
+    })
 }
 
 fn derive_matched_caller(
@@ -3217,7 +3954,7 @@ pub(super) mod tests {
             required_borrow: BorrowDuty::UnchangedBidderParametersFromScopedEnsure,
             parameter_borrow_preserved: None,
             source_chain: expected_source_chain(),
-            schema_stack: Err(CallerStackRefusal::NotDerived),
+            schema_stack: Ok(expected_schema_caller_stack(&schema_caller_stack_fixture())),
             scope_guards: expected_scope_guards(),
             cleanup_duties: vec![
                 CleanupDuty::RejectedImpression,
@@ -3783,9 +4520,13 @@ pub(super) mod tests {
         let retain = existing(SourceRole::ExchangeSchema, "retain_valid");
         let error = existing(SourceRole::ExchangeSchema, "error");
         let native = existing(SourceRole::Native, "validate_native_parameters");
-        let make_site = |source, expression: proc_macro2::TokenStream| CallerStackSite {
-            source,
-            expression: expression.to_string(),
+        let make_site = |source, expression: proc_macro2::TokenStream| {
+            let syntax = syn::parse2::<syn::Expr>(expression)
+                .expect("literal caller stack fixture is an expression");
+            CallerStackSite {
+                source,
+                expression: tokens(&syntax),
+            }
         };
         let predicate = make_site(
             retain,
@@ -4357,6 +5098,132 @@ pub(super) mod tests {
         }
         assert_schema_caller_requirements(stack);
         assert!(stack.own_frames.iter().all(|(_, bytes)| bytes.is_none()));
+        assert_schema_stack_selected_bodies(context, rows);
+        assert_schema_stack_receivers(context, rows);
+        assert_schema_stack_callbacks(context, rows);
+        assert_schema_stack_unique_expressions(context, rows);
+    }
+
+    fn schema_stack_test_matches(
+        context: &ContextSources<'_>,
+        rows: &[CallerSource],
+    ) -> Vec<super::Matched> {
+        let parsed = super::ParsedSources::new(context, &borrowed_sources(rows)).unwrap();
+        super::match_rules(&parsed).unwrap()
+    }
+
+    fn assert_schema_stack_selected_bodies(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let matched = schema_stack_test_matches(context, rows);
+        assert_eq!(
+            super::schema_caller_stack(&matched),
+            Ok(expected_schema_caller_stack(&schema_caller_stack_fixture()))
+        );
+        for item in ["admit", "retain_valid", "error"] {
+            let anchor = existing(SourceRole::ExchangeSchema, item);
+            let mut missing = schema_stack_test_matches(context, rows);
+            missing.retain(|function| function.anchor != anchor);
+            assert_eq!(
+                super::schema_caller_stack(&missing),
+                Err(CallerStackRefusal::NotDerived)
+            );
+            let mut duplicate = schema_stack_test_matches(context, rows);
+            let original = duplicate
+                .iter()
+                .find(|function| function.anchor == anchor)
+                .unwrap();
+            let repeated = super::Matched {
+                anchor: original.anchor,
+                body: original.body.clone(),
+            };
+            duplicate.push(repeated);
+            assert_eq!(
+                super::schema_caller_stack(&duplicate),
+                Err(CallerStackRefusal::NotDerived)
+            );
+            let mut changed = schema_stack_test_matches(context, rows);
+            changed
+                .iter_mut()
+                .find(|function| function.anchor == anchor)
+                .unwrap()
+                .body
+                .stmts
+                .clear();
+            assert_eq!(
+                super::schema_caller_stack(&changed),
+                Err(CallerStackRefusal::NotDerived)
+            );
+        }
+    }
+
+    fn assert_schema_stack_receivers(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let mut matched = schema_stack_test_matches(context, rows);
+        let anchor = existing(SourceRole::ExchangeSchema, "retain_valid");
+        let function = matched
+            .iter_mut()
+            .find(|function| function.anchor == anchor)
+            .unwrap();
+        let syn::Stmt::Expr(syn::Expr::MethodCall(call), Some(_)) = &mut function.body.stmts[0]
+        else {
+            panic!("original retain operation");
+        };
+        assert_eq!(tokens(&call.receiver), quote!(request.imp).to_string());
+        *call.receiver = syn::parse_quote!(request.other_imp);
+        assert_eq!(
+            super::schema_caller_stack(&matched),
+            Err(CallerStackRefusal::NotDerived)
+        );
+    }
+
+    fn assert_schema_stack_callbacks(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let mut matched = schema_stack_test_matches(context, rows);
+        let anchor = existing(SourceRole::ExchangeSchema, "admit");
+        let function = matched
+            .iter_mut()
+            .find(|function| function.anchor == anchor)
+            .unwrap();
+        let syn::Stmt::Expr(syn::Expr::Call(entry), Some(_)) = &mut function.body.stmts[5] else {
+            panic!("original schema admission call");
+        };
+        let Some(syn::Expr::Closure(callback)) = entry.args.last_mut() else {
+            panic!("original validation callback");
+        };
+        assert_eq!(
+            tokens(callback),
+            schema_caller_stack_fixture().validation.expression
+        );
+        *callback.body = syn::parse_quote!({ validate_other_parameters(value) });
+        assert_eq!(
+            super::schema_caller_stack(&matched),
+            Err(CallerStackRefusal::NotDerived)
+        );
+    }
+
+    fn assert_schema_stack_unique_expressions(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let mut matched = schema_stack_test_matches(context, rows);
+        let anchor = existing(SourceRole::ExchangeSchema, "admit");
+        let function = matched
+            .iter_mut()
+            .find(|function| function.anchor == anchor)
+            .unwrap();
+        let statement = function.body.stmts[5].clone();
+        let syn::Stmt::Expr(entry, Some(_)) = &statement else {
+            panic!("original admission expression");
+        };
+        let expected = schema_caller_stack_fixture().entry;
+        assert_eq!(tokens(entry), expected.expression);
+        assert_eq!(
+            super::CallerStackExpressions::new(anchor, &function.body).site(entry),
+            Ok(expected)
+        );
+        function.body.stmts.insert(5, statement.clone());
+        assert_eq!(
+            super::CallerStackExpressions::new(anchor, &function.body).site(entry),
+            Err(CallerStackRefusal::NotDerived)
+        );
+        assert_eq!(
+            super::schema_caller_stack(&matched),
+            Err(CallerStackRefusal::NotDerived)
+        );
     }
 
     #[test]

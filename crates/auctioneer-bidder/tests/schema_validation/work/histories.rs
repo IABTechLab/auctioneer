@@ -55,6 +55,7 @@ pub(in crate::schema_validation) struct SourceHistories {
 pub(in crate::schema_validation) struct DeclarationProfiles {
     pub owner: String,
     pub marker: String,
+    pub recipe: operations::model::Recipe,
     pub sites: Vec<partition::BoundaryProfile>,
     pub factory_sites: Vec<partition::BoundaryProfile>,
     pub bounds: Result<partition::CoupledSearchBounds, partition::CoupledRefusal>,
@@ -83,6 +84,7 @@ pub(in crate::schema_validation) struct SourceCallCensus {
 pub(in crate::schema_validation) struct HistoryInspection {
     pub calls: SourceCallCensus,
     pub histories: Result<SourceHistories, Refusal>,
+    pub coordinator_source: super::CoordinatorSources,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,6 +116,7 @@ struct FreshSchedule {
     population: CoupledPopulation,
     coordinator: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
     forwarding: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+    coordinator_source: super::CoordinatorSources,
 }
 
 fn fresh_schedule(sources: &ContextSources<'_>) -> Result<FreshSchedule, Refusal> {
@@ -125,6 +128,7 @@ fn fresh_schedule(sources: &ContextSources<'_>) -> Result<FreshSchedule, Refusal
         population,
         coordinator: matched.calls,
         forwarding: matched.forwarding,
+        coordinator_source: context::CoordinatorSources::retain(matched.definitions),
     })
 }
 
@@ -339,6 +343,7 @@ fn inspect_bound_histories(
             forwarding: schedule.forwarding,
         },
         histories,
+        coordinator_source: schedule.coordinator_source,
     })
 }
 
@@ -423,6 +428,7 @@ fn declaration_history(
     let profiles = DeclarationProfiles {
         owner: body.owner.to_owned(),
         marker: body.marker.to_owned(),
+        recipe: classified.recipe().clone(),
         sites,
         factory_sites,
         bounds: Ok(bounds),
@@ -544,6 +550,168 @@ mod tests {
                 Some(Refusal::ContextLimits)
             );
         }
+        assert_retained_coordinator_sources(schedule);
+        assert_retained_policy_drifts();
+    }
+
+    fn assert_retained_coordinator_sources(schedule: FreshSchedule) {
+        use super::super::SourceRole;
+        use crate::schema_validation::operations::source_syntax::tokens;
+
+        let handoff = HistoryInspection {
+            coordinator_source: schedule.coordinator_source,
+            calls: SourceCallCensus {
+                coordinator: schedule.coordinator,
+                forwarding: schedule.forwarding,
+                ..SourceCallCensus::default()
+            },
+            histories: Err(Refusal::Programs),
+        };
+        assert_eq!(handoff.histories.as_ref().err(), Some(&Refusal::Programs));
+        let mut names = Vec::new();
+        for (role, item) in handoff.coordinator_source.definitions() {
+            if !matches!(
+                role,
+                SourceRole::Native | SourceRole::Input | SourceRole::Budget
+            ) {
+                continue;
+            }
+            if let syn::Item::Fn(function) = item {
+                names.push(format!("{role:?}::{}", function.sig.ident));
+            }
+            if let syn::Item::Impl(implementation) = item {
+                for member in &implementation.items {
+                    if let syn::ImplItem::Fn(function) = member {
+                        names.push(format!(
+                            "{role:?}::{}::{}",
+                            tokens(&implementation.self_ty),
+                            function.sig.ident
+                        ));
+                    }
+                }
+            }
+        }
+        names.sort_unstable();
+        assert_eq!(
+            names.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "Budget::SchemaWorkBudget::evaluate",
+                "Budget::SchemaWorkBudget::new",
+                "Budget::SchemaWorkBudget::remaining",
+                "Input::InputMeasurement::charge_bytes",
+                "Input::InputMeasurement::charge_node",
+                "Input::InputMeasurement::charge_string",
+                "Input::InputMeasurement::check_string_len",
+                "Input::InputMeasurement::enter_container",
+                "Input::InputMeasurement::visit",
+                "Input::measure_schema_input",
+                "Native::native_schema_available",
+                "Native::native_schema_required",
+                "Native::validate_native_parameters",
+            ]
+        );
+        assert_retained_native_policy(&handoff);
+    }
+
+    fn assert_retained_native_policy(handoff: &HistoryInspection) {
+        use crate::schema_validation::operations::source_syntax::tokens;
+
+        let policy = handoff.coordinator_source.native_policy().unwrap();
+        assert_eq!(policy.function.sig.ident, "validate_native_parameters");
+        let expected: syn::Expr = syn::parse_quote!(
+            stats
+                .serialized_bytes
+                .checked_mul(16)
+                .and_then(|bytes| {
+                    let nodes = stats.nodes.checked_mul(128)?;
+                    bytes.checked_add(nodes)
+                })
+                .and_then(|units| units.checked_add(1_024))
+        );
+        assert_eq!(tokens(policy.expression), tokens(&expected));
+        let calls = &handoff.calls.coordinator["Native::validate_native_parameters"];
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.expression == tokens(policy.expression))
+                .count(),
+            1
+        );
+    }
+
+    fn assert_retained_policy_drifts() {
+        for (from, to) in [
+            ("checked_mul(16)", "checked_mul(17)"),
+            ("checked_mul(128)", "checked_mul(129)"),
+            ("checked_add(1_024)", "checked_add(1_025)"),
+            ("let work = stats", "let other_work = stats"),
+            (
+                "pub fn validate_native_parameters<",
+                "pub fn fake_validate_native_parameters<",
+            ),
+        ] {
+            let native = changed(sources().native, from, to);
+            let supplied = ContextSources {
+                native: &native,
+                ..sources()
+            };
+            assert_eq!(
+                fresh_schedule(&supplied).err(),
+                Some(Refusal::ContextLimits)
+            );
+        }
+        let input = changed(
+            sources().input,
+            "pub fn measure_schema_input(",
+            "pub fn fake_measure_schema_input(",
+        );
+        assert_eq!(
+            fresh_schedule(&ContextSources {
+                input: &input,
+                ..sources()
+            })
+            .err(),
+            Some(Refusal::ContextLimits)
+        );
+        let budget = changed(
+            sources().budget,
+            "pub fn evaluate<",
+            "pub fn fake_evaluate<",
+        );
+        assert_eq!(
+            fresh_schedule(&ContextSources {
+                budget: &budget,
+                ..sources()
+            })
+            .err(),
+            Some(Refusal::ContextLimits)
+        );
+        assert_missing_retained_policy();
+    }
+
+    fn assert_missing_retained_policy() {
+        use super::super::SourceRole;
+
+        let matched = context::checked_definitions(&sources()).unwrap();
+        let mut definitions = matched.definitions;
+        let index = definitions
+            .iter()
+            .position(|(role, item)| {
+                *role == SourceRole::Native
+                    && matches!(item, syn::Item::Fn(function)
+                        if function.sig.ident == "validate_native_parameters")
+            })
+            .unwrap();
+        let removed = definitions.remove(index);
+        assert!(
+            matches!(removed, (SourceRole::Native, syn::Item::Fn(function))
+            if function.sig.ident == "validate_native_parameters")
+        );
+        let missing = context::CoordinatorSources::retain(definitions);
+        assert_eq!(
+            missing.native_policy().err(),
+            Some(super::super::Refusal::SourceShape(SourceRole::Native))
+        );
     }
 
     #[test]

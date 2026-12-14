@@ -5,11 +5,10 @@
 //! separate. T applies once to disjoint complete representations, not their fields.
 
 use super::{RequiredConstants, WorkLedger};
-use crate::schema_heap_layout::NativeField;
+use crate::schema_heap_layout::{LayoutError, NativeField, private_struct_slot_bound};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
-    NotDerived,
     Constants,
     MissingLayout,
     Inputs,
@@ -118,119 +117,348 @@ pub(super) enum RetirementShell {
     Map { entries: u64, nodes: u64 },
 }
 
-// Tests-first checkpoint. Bodies refuse until the batched hosted assertion RED.
 pub(super) fn shell(
-    _constants: &RequiredConstants,
-    _kind: Shell,
-    _calls: u64,
+    constants: &RequiredConstants,
+    kind: Shell,
+    calls: u64,
     transfers: &[Transfer],
 ) -> Result<WorkLedger, Refusal> {
-    for transfer in transfers {
-        let _: (Option<u64>, u64) = (transfer.stride, transfer.handoffs);
-    }
-    Err(Refusal::NotDerived)
+    let base = table_units(constants, kind)?;
+    let per_call = match kind {
+        Shell::Primitive | Shell::Readiness => {
+            if !transfers.is_empty() {
+                return Err(Refusal::Inputs);
+            }
+            base
+        }
+        Shell::OptionResult | Shell::Input | Shell::UuidView => {
+            if transfers.is_empty() {
+                return Err(Refusal::MissingLayout);
+            }
+            add_units(base, transfer_units(transfers)?)?
+        }
+    };
+    Ok(ledger(scale_units(per_call, calls)?, None, None))
 }
 
 pub(super) fn uuid_prefix(
-    _constants: &RequiredConstants,
-    _bytes: u64,
-    _successful: u64,
-    _terminal: u64,
-    _calls: u64,
+    constants: &RequiredConstants,
+    bytes: u64,
+    successful: u64,
+    terminal: u64,
+    calls: u64,
 ) -> Result<WorkLedger, Refusal> {
-    Err(Refusal::NotDerived)
+    let frame = table_units(constants, Shell::Primitive)?;
+    let ascii = table_units(constants, Shell::OptionResult)?;
+    if successful > bytes || terminal > 1 || (terminal == 1 && successful != bytes) {
+        return Err(Refusal::Inputs);
+    }
+    let advances = add(successful, terminal)?;
+    let prefix = add_units(
+        scale_units(frame, add(2, advances)?)?,
+        scale_units(ascii, successful)?,
+    )?;
+    let scanned = add_units(prefix, [0, 0, 0, successful, 0, 0, 0])?;
+    Ok(ledger(
+        scale_units(scanned, calls)?,
+        Some(multiply(advances, calls)?),
+        None,
+    ))
 }
 
 pub(super) fn reporting(
-    _constants: &RequiredConstants,
+    constants: &RequiredConstants,
     operation: Reporting<'_>,
 ) -> Result<WorkLedger, Refusal> {
-    match operation {
+    let h = table_units(constants, Shell::Primitive)?;
+    let (units, relocated) = match operation {
         Reporting::Clone { key_bytes, calls } => {
-            let _: (u64, u64) = (key_bytes, calls);
+            let per_call = scale_units(h, add(1, key_bytes)?)?;
+            (scale_units(per_call, calls)?, None)
         }
         Reporting::Entry {
             key_bytes,
             node_bytes,
             calls,
         } => {
-            let _: (u64, Option<u64>, u64) = (key_bytes, node_bytes, calls);
+            let node = layout_bytes(node_bytes)?;
+            let base = scale_units(h, multiply(0x1000, add(1, key_bytes)?)?)?;
+            let extra = [
+                0,
+                0,
+                0,
+                multiply(2_860, key_bytes)?,
+                multiply(0x1000, node)?,
+                0,
+                0,
+            ];
+            (scale_units(add_units(base, extra)?, calls)?, None)
         }
         Reporting::Message { bytes, calls } => {
-            let _: (u64, u64) = (bytes, calls);
+            if !matches!(bytes, 25 | 30 | 42) {
+                return Err(Refusal::Inputs);
+            }
+            let per_call = scale_units(h, add(1, bytes)?)?;
+            (scale_units(per_call, calls)?, None)
         }
         Reporting::Push { history, transfers } => {
-            let _: (VectorInput<'_>, &[Transfer]) = (history, transfers);
+            let generations = vector_history(history)?;
+            if transfers.is_empty() {
+                return Err(Refusal::MissingLayout);
+            }
+            let moved = scale_units(transfer_units(transfers)?, history.pushes)?;
+            let driver = scale_units(h, multiply(2, history.pushes)?)?;
+            (add_units(driver, moved)?, Some(generations.relocated_bytes))
         }
-    }
-    Err(Refusal::NotDerived)
+    };
+    Ok(ledger(units, None, relocated))
 }
 
+// The same symbolic field-slot composer as the existing layout owner. No
+// native size_of/align_of value is manufactured or forwarded to a guest.
 pub(super) fn node_bound(operands: NodeOperands) -> Result<NodeBound, Refusal> {
-    let _: [Option<NativeField>; 5] = [
-        operands.parent,
-        operands.u16_field,
-        operands.key,
-        operands.value,
-        operands.edge,
-    ];
-    Err(Refusal::NotDerived)
+    let parent = required_field(operands.parent)?;
+    let u16_field = required_field(operands.u16_field)?;
+    let key = required_field(operands.key)?;
+    let value = required_field(operands.value)?;
+    let edge = required_field(operands.edge)?;
+    let leaf = private_struct_slot_bound(&[
+        parent,
+        u16_field,
+        u16_field,
+        array_field(key, 11)?,
+        array_field(value, 11)?,
+    ])
+    .map_err(layout_error)?;
+    let internal =
+        private_struct_slot_bound(&[leaf, array_field(edge, 12)?]).map_err(layout_error)?;
+    let node_bytes =
+        u64::try_from(leaf.bytes.max(internal.bytes)).map_err(|_error| Refusal::Overflow)?;
+    Ok(NodeBound {
+        leaf,
+        internal,
+        node_bytes,
+        new_requested_bytes: multiply(66, node_bytes)?,
+    })
 }
 
 pub(super) fn vector_history(input: VectorInput<'_>) -> Result<VectorBound, Refusal> {
-    let _: (u64, u64, u64, Option<u64>, &[VectorChange]) = (
-        input.initial_len,
-        input.initial_capacity,
-        input.pushes,
-        input.stride,
-        input.intervening,
-    );
-    Err(Refusal::NotDerived)
+    let stride = layout_bytes(input.stride)?;
+    if input.initial_len > input.initial_capacity || !input.intervening.is_empty() {
+        return Err(Refusal::Inputs);
+    }
+    let reached = add(input.initial_len, input.pushes)?;
+    let capacity_upper = input.initial_capacity.max(8).max(multiply(2, reached)?);
+    let incoming = multiply(input.initial_capacity, stride)?;
+    if reached <= input.initial_capacity {
+        return Ok(VectorBound {
+            capacity_upper,
+            growths_upper: 0,
+            new_requested_bytes: 0,
+            including_incoming_bytes: incoming,
+            peak_backing_bytes: incoming,
+            relocated_bytes: 0,
+        });
+    }
+    let new_requested_bytes = multiply(multiply(2, capacity_upper)?, stride)?;
+    Ok(VectorBound {
+        capacity_upper,
+        growths_upper: input.pushes.min(65),
+        new_requested_bytes,
+        including_incoming_bytes: add(incoming, new_requested_bytes)?,
+        peak_backing_bytes: new_requested_bytes,
+        relocated_bytes: multiply(capacity_upper, stride)?,
+    })
 }
 
 pub(super) fn retain(
-    _constants: &RequiredConstants,
+    constants: &RequiredConstants,
     input: RetainInput,
 ) -> Result<WorkLedger, Refusal> {
-    let _: (u64, u64, u64, u64, u64, Option<u64>) = (
-        input.length,
-        input.predicates,
-        input.guard,
-        input.moved,
-        input.unwind,
-        input.stride,
-    );
-    Err(Refusal::NotDerived)
+    let h = table_units(constants, Shell::Primitive)?;
+    let stride = layout_bytes(input.stride)?;
+    if input.predicates > input.length
+        || input.guard > 1
+        || input.moved > input.length
+        || input.unwind > input.length
+    {
+        return Err(Refusal::Inputs);
+    }
+    let moves = add(input.moved, input.unwind)?;
+    let k = add(add(add(2, input.predicates)?, input.guard)?, moves)?;
+    let movement = [0, 0, 0, 0, multiply(moves, stride)?, moves, 0];
+    Ok(ledger(
+        add_units(scale_units(h, k)?, movement)?,
+        None,
+        Some(0),
+    ))
 }
 
-// One shell plus the separately computed initialized-child terms. Recursive
-// callers use this same composer; no competing whole-owner retirement price.
+// Child effects are supplied by their existing owner/type graph. This is the
+// sole additive shell composer, not another source reader or whole-owner price.
 pub(super) fn retirement(
-    _constants: &RequiredConstants,
+    constants: &RequiredConstants,
     kind: RetirementShell,
-    _children: &[WorkLedger],
+    children: &[WorkLedger],
 ) -> Result<WorkLedger, Refusal> {
-    match kind {
-        RetirementShell::Scalar | RetirementShell::Tag => {}
-        RetirementShell::Struct { fields } => {
-            let _: u64 = fields;
-        }
+    let h = table_units(constants, Shell::Primitive)?;
+    let k = match kind {
+        RetirementShell::Scalar | RetirementShell::Tag => 1,
+        RetirementShell::Struct { fields } => add(1, fields)?,
         RetirementShell::Vector {
             elements,
             allocated,
-        } => {
-            let _: (u64, bool) = (elements, allocated);
-        }
+        } => add(add(2, elements)?, u64::from(allocated))?,
         RetirementShell::String { allocated }
         | RetirementShell::BoxedStr { allocated }
-        | RetirementShell::Boxed { allocated } => {
-            let _: bool = allocated;
-        }
+        | RetirementShell::Boxed { allocated } => add(1, u64::from(allocated))?,
         RetirementShell::Map { entries, nodes } => {
-            let _: (u64, u64) = (entries, nodes);
+            add(add(2, multiply(2, entries)?)?, multiply(3, nodes)?)?
         }
+    };
+    let mut units = scale_units(h, k)?;
+    for child in children {
+        units = add_units(units, child_units(child)?)?;
     }
-    Err(Refusal::NotDerived)
+    Ok(ledger(units, None, None))
+}
+
+fn table_units(constants: &RequiredConstants, kind: Shell) -> Result<[u64; 7], Refusal> {
+    super::check_constants(constants).map_err(|_error| Refusal::Constants)?;
+    let coefficients = match kind {
+        Shell::Primitive | Shell::Readiness | Shell::Input | Shell::UuidView => {
+            constants.h_coefficients
+        }
+        Shell::OptionResult => constants.e_coefficients,
+    };
+    let mut units = [0; 7];
+    for (target, coefficient) in units.iter_mut().zip(coefficients) {
+        *target = coefficient.ok_or(Refusal::Constants)?;
+    }
+    Ok(units)
+}
+
+fn transfer_units(transfers: &[Transfer]) -> Result<[u64; 7], Refusal> {
+    let mut copied = 0;
+    let mut initialized = 0;
+    for transfer in transfers {
+        let stride = layout_bytes(transfer.stride)?;
+        if transfer.handoffs > 4 {
+            return Err(Refusal::Inputs);
+        }
+        copied = add(copied, multiply(stride, transfer.handoffs)?)?;
+        initialized = add(initialized, transfer.handoffs)?;
+    }
+    Ok([0, 0, 0, 0, copied, initialized, 0])
+}
+
+fn child_units(child: &WorkLedger) -> Result<[u64; 7], Refusal> {
+    let [
+        Some(source),
+        Some(control),
+        None,
+        None,
+        None,
+        Some(scalar),
+        Some(scanned),
+        Some(copied),
+        None,
+        None,
+        Some(constructed),
+        None,
+        Some(cleaned),
+        None,
+    ] = child.components()
+    else {
+        return Err(Refusal::Inputs);
+    };
+    Ok([
+        source,
+        control,
+        scalar,
+        scanned,
+        copied,
+        constructed,
+        cleaned,
+    ])
+}
+
+fn ledger(
+    units: [u64; 7],
+    iterator_visits: Option<u64>,
+    relocated_bytes: Option<u64>,
+) -> WorkLedger {
+    let [
+        source,
+        control,
+        scalar,
+        scanned,
+        copied,
+        constructed,
+        cleaned,
+    ] = units;
+    WorkLedger {
+        source_visits: Some(source),
+        control_visits: Some(control),
+        scalar_comparisons: Some(scalar),
+        scanned_bytes: Some(scanned),
+        copied_bytes: Some(copied),
+        construction_visits: Some(constructed),
+        cleanup_visits: Some(cleaned),
+        iterator_visits,
+        relocated_bytes,
+        ..WorkLedger::default()
+    }
+}
+
+fn add_units(mut left: [u64; 7], right: [u64; 7]) -> Result<[u64; 7], Refusal> {
+    for (target, value) in left.iter_mut().zip(right) {
+        *target = add(*target, value)?;
+    }
+    Ok(left)
+}
+
+fn scale_units(mut units: [u64; 7], factor: u64) -> Result<[u64; 7], Refusal> {
+    for unit in &mut units {
+        *unit = multiply(*unit, factor)?;
+    }
+    Ok(units)
+}
+
+fn layout_bytes(bytes: Option<u64>) -> Result<u64, Refusal> {
+    let value = bytes.ok_or(Refusal::MissingLayout)?;
+    if value == 0 {
+        return Err(Refusal::Inputs);
+    }
+    Ok(value)
+}
+
+fn required_field(field: Option<NativeField>) -> Result<NativeField, Refusal> {
+    let value = field.ok_or(Refusal::MissingLayout)?;
+    value.validate().map_err(layout_error)?;
+    Ok(value)
+}
+
+fn array_field(field: NativeField, count: usize) -> Result<NativeField, Refusal> {
+    Ok(NativeField {
+        bytes: field.bytes.checked_mul(count).ok_or(Refusal::Overflow)?,
+        alignment: field.alignment,
+    })
+}
+
+fn layout_error(error: LayoutError) -> Refusal {
+    match error {
+        LayoutError::Shape => Refusal::Inputs,
+        LayoutError::Arithmetic => Refusal::Overflow,
+    }
+}
+
+fn add(left: u64, right: u64) -> Result<u64, Refusal> {
+    left.checked_add(right).ok_or(Refusal::Overflow)
+}
+
+fn multiply(left: u64, right: u64) -> Result<u64, Refusal> {
+    left.checked_mul(right).ok_or(Refusal::Overflow)
 }
 
 #[cfg(test)]

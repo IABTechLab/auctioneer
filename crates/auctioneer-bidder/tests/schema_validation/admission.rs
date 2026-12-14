@@ -313,6 +313,10 @@ fn policy_tuple_from_source(source: &str) -> Result<PolicyTuple, Refusal> {
     if functions.next().is_some() {
         return Err(Refusal::Unsupported);
     }
+    policy_tuple_from_function(function)
+}
+
+fn policy_tuple_from_function(function: &syn::ItemFn) -> Result<PolicyTuple, Refusal> {
     let work = policy_work_local(native_policy_block(function)?)?;
     let initializer = work.init.as_ref().ok_or(Refusal::Unsupported)?;
     let (byte_stage, constant_closure) = method_parts(&initializer.expr, "and_then")?;
@@ -609,11 +613,302 @@ fn qualification_refusal(
     }
 }
 
+// Component operands come from the canonical source owner. These arithmetic
+// results are not a source witness, token-policy approval or target receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SourceArithmeticRefusal {
+    Policy,
+    SourcePolicy,
+    MissingComponent,
+    EmptyDeclarations,
+    Population,
+    Shape,
+    Overflow,
+}
+
+// Reuse the already source-matched native definition; no file, parser or
+// substitute policy is loaded for the actual report's shape comparison.
+pub(in crate::schema_validation) fn native_source_policy(
+    source: &super::work::CoordinatorSources,
+) -> Result<[u64; 3], SourceArithmeticRefusal> {
+    let original = source
+        .native_policy()
+        .map_err(|_error| SourceArithmeticRefusal::SourcePolicy)?;
+    let policy = policy_tuple_from_function(original.function)
+        .map_err(|_error| SourceArithmeticRefusal::SourcePolicy)?;
+    check_policy_tuple(policy).map_err(|_error| SourceArithmeticRefusal::Policy)?;
+    Ok([policy.constant, policy.bytes, policy.nodes])
+}
+
+pub(in crate::schema_validation) fn componentwise_source_ratios(
+    coefficients: &[[Option<u64>; 3]; 14],
+    policy: [u64; 3],
+) -> Result<[u64; 14], SourceArithmeticRefusal> {
+    if check_policy_tuple(PolicyTuple {
+        constant: policy[0],
+        bytes: policy[1],
+        nodes: policy[2],
+    })
+    .is_err()
+    {
+        return Err(SourceArithmeticRefusal::Policy);
+    }
+    let mut ratios = [0; 14];
+    for (ratio, row) in ratios.iter_mut().zip(coefficients) {
+        for (coefficient, divisor) in row.iter().zip(policy) {
+            let bound = coefficient.ok_or(SourceArithmeticRefusal::MissingComponent)?;
+            let candidate = checked_ceiling(bound, divisor)
+                .map_err(|_error| SourceArithmeticRefusal::Overflow)?;
+            *ratio = (*ratio).max(candidate);
+        }
+    }
+    Ok(ratios)
+}
+
+pub(in crate::schema_validation) fn componentwise_declaration_maxima(
+    declarations: impl IntoIterator<Item = [u64; 14]>,
+) -> Result<[u64; 14], SourceArithmeticRefusal> {
+    let mut entries = declarations.into_iter();
+    let mut maxima = entries
+        .next()
+        .ok_or(SourceArithmeticRefusal::EmptyDeclarations)?;
+    for declaration in entries {
+        for (maximum, ratio) in maxima.iter_mut().zip(declaration) {
+            *maximum = (*maximum).max(ratio);
+        }
+    }
+    Ok(maxima)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct SourceAttemptEnvelope {
+    pub preflight_work: [u64; 14],
+    pub admitted_work: [u64; 14],
+    pub local_work: [u64; 14],
+    pub token_comparison: [u64; 14],
+}
+
+// P is charged for every attempted preflight, including refusals. Admitted
+// work alone uses Q*T; external clock/entropy bodies are deliberately disjoint.
+pub(in crate::schema_validation) fn componentwise_attempt_envelope(
+    attempts: u64,
+    per_attempt: [Option<u64>; 14],
+    admitted: &[[Option<u64>; 14]],
+    debits: &[u64],
+    ratios: [u64; 14],
+) -> Result<SourceAttemptEnvelope, SourceArithmeticRefusal> {
+    if admitted.len() != debits.len()
+        || u64::try_from(admitted.len()).map_err(|_error| SourceArithmeticRefusal::Overflow)?
+            > attempts
+    {
+        return Err(SourceArithmeticRefusal::Population);
+    }
+    let mut preflight_work = [0_u64; 14];
+    let mut admitted_work = [0_u64; 14];
+    let mut policy_work = [0_u64; 14];
+    for (target, bound) in preflight_work.iter_mut().zip(per_attempt) {
+        *target = bound
+            .ok_or(SourceArithmeticRefusal::MissingComponent)?
+            .checked_mul(attempts)
+            .ok_or(SourceArithmeticRefusal::Overflow)?;
+    }
+    for (source, debit) in admitted.iter().zip(debits) {
+        for (((bound, ratio), admitted_total), policy_total) in source
+            .iter()
+            .zip(&ratios)
+            .zip(&mut admitted_work)
+            .zip(&mut policy_work)
+        {
+            let value = bound.ok_or(SourceArithmeticRefusal::MissingComponent)?;
+            let comparison = ratio
+                .checked_mul(*debit)
+                .ok_or(SourceArithmeticRefusal::Overflow)?;
+            if value > comparison {
+                return Err(SourceArithmeticRefusal::Shape);
+            }
+            *admitted_total = admitted_total
+                .checked_add(value)
+                .ok_or(SourceArithmeticRefusal::Overflow)?;
+            *policy_total = policy_total
+                .checked_add(comparison)
+                .ok_or(SourceArithmeticRefusal::Overflow)?;
+        }
+    }
+    let mut local_work = [0_u64; 14];
+    let mut token_comparison = [0_u64; 14];
+    for ((local, comparison), ((preflight, admitted_total), policy_total)) in local_work
+        .iter_mut()
+        .zip(&mut token_comparison)
+        .zip(preflight_work.iter().zip(&admitted_work).zip(&policy_work))
+    {
+        *local = preflight
+            .checked_add(*admitted_total)
+            .ok_or(SourceArithmeticRefusal::Overflow)?;
+        *comparison = preflight
+            .checked_add(*policy_total)
+            .ok_or(SourceArithmeticRefusal::Overflow)?;
+    }
+    Ok(SourceAttemptEnvelope {
+        preflight_work,
+        admitted_work,
+        local_work,
+        token_comparison,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use syn::visit_mut::{self, VisitMut};
+
+    #[test]
+    fn all_fourteen_source_ratios_vary_axes_independently_and_refuse_missing_inputs() {
+        let policy = [1_024, 16, 128];
+        let axes = [
+            ([Some(1_025), Some(0), Some(0)], 2),
+            ([Some(0), Some(49), Some(0)], 4),
+            ([Some(0), Some(0), Some(769)], 7),
+            ([Some(u64::MAX), Some(0), Some(0)], 0x0040_0000_0000_0000),
+        ];
+        for component in 0..14 {
+            for (row, expected) in axes {
+                let mut coefficients = [[Some(0); 3]; 14];
+                coefficients[component] = row;
+                let mut ratios = [0; 14];
+                ratios[component] = expected;
+                assert_eq!(
+                    componentwise_source_ratios(&coefficients, policy),
+                    Ok(ratios)
+                );
+            }
+            for axis in 0..3 {
+                let mut missing = [[Some(0); 3]; 14];
+                missing[component][axis] = None;
+                assert_eq!(
+                    componentwise_source_ratios(&missing, policy),
+                    Err(SourceArithmeticRefusal::MissingComponent)
+                );
+            }
+        }
+        for axis in 0..3 {
+            let mut changed = policy;
+            changed[axis] += 1;
+            assert_eq!(
+                componentwise_source_ratios(&[[Some(0); 3]; 14], changed),
+                Err(SourceArithmeticRefusal::Policy)
+            );
+        }
+        assert_eq!(
+            componentwise_declaration_maxima([]),
+            Err(SourceArithmeticRefusal::EmptyDeclarations)
+        );
+        let first = [2; 14];
+        let mut second = [1; 14];
+        second[7] = 5;
+        let mut expected = [2; 14];
+        expected[7] = 5;
+        assert_eq!(
+            componentwise_declaration_maxima([first, second]),
+            Ok(expected)
+        );
+    }
+
+    #[test]
+    fn attempted_work_charges_every_preflight_separately_from_admitted_debits() {
+        let envelope = componentwise_attempt_envelope(
+            5,
+            [Some(3); 14],
+            &[[Some(11); 14], [Some(17); 14]],
+            &[7, 11],
+            [2; 14],
+        )
+        .unwrap();
+        assert_eq!(
+            envelope,
+            SourceAttemptEnvelope {
+                preflight_work: [15; 14],
+                admitted_work: [28; 14],
+                local_work: [43; 14],
+                token_comparison: [51; 14],
+            }
+        );
+        let refused = componentwise_attempt_envelope(5, [Some(3); 14], &[], &[], [2; 14]).unwrap();
+        assert_eq!(refused.preflight_work, [15; 14]);
+        assert_eq!(refused.admitted_work, [0; 14]);
+        assert_eq!(refused.local_work, [15; 14]);
+        assert_eq!(refused.token_comparison, [15; 14]);
+        assert_attempt_component_refusals();
+        assert_attempt_accumulation_refusals();
+    }
+
+    fn assert_attempt_component_refusals() {
+        for component in 0..14 {
+            let mut missing = [Some(0); 14];
+            missing[component] = None;
+            assert_eq!(
+                componentwise_attempt_envelope(0, missing, &[], &[], [0; 14]),
+                Err(SourceArithmeticRefusal::MissingComponent)
+            );
+            assert_eq!(
+                componentwise_attempt_envelope(1, [Some(0); 14], &[missing], &[1], [1; 14]),
+                Err(SourceArithmeticRefusal::MissingComponent)
+            );
+            let mut overflow = [Some(0); 14];
+            overflow[component] = Some(u64::MAX);
+            assert_eq!(
+                componentwise_attempt_envelope(2, overflow, &[], &[], [0; 14]),
+                Err(SourceArithmeticRefusal::Overflow)
+            );
+            let mut excessive = [Some(0); 14];
+            excessive[component] = Some(3);
+            assert_eq!(
+                componentwise_attempt_envelope(1, [Some(0); 14], &[excessive], &[1], [2; 14]),
+                Err(SourceArithmeticRefusal::Shape)
+            );
+        }
+    }
+
+    fn assert_attempt_accumulation_refusals() {
+        assert_eq!(
+            componentwise_attempt_envelope(0, [Some(0); 14], &[[Some(0); 14]], &[1], [0; 14]),
+            Err(SourceArithmeticRefusal::Population)
+        );
+        assert_eq!(
+            componentwise_attempt_envelope(1, [Some(0); 14], &[[Some(0); 14]], &[], [0; 14]),
+            Err(SourceArithmeticRefusal::Population)
+        );
+        assert_eq!(
+            componentwise_attempt_envelope(
+                1,
+                [Some(u64::MAX); 14],
+                &[[Some(1); 14]],
+                &[1],
+                [1; 14]
+            ),
+            Err(SourceArithmeticRefusal::Overflow)
+        );
+        assert_eq!(
+            componentwise_attempt_envelope(
+                1,
+                [Some(0); 14],
+                &[[Some(0); 14]],
+                &[2],
+                [u64::MAX; 14]
+            ),
+            Err(SourceArithmeticRefusal::Overflow)
+        );
+        assert_eq!(
+            componentwise_attempt_envelope(
+                2,
+                [Some(0); 14],
+                &[[Some(u64::MAX); 14]; 2],
+                &[1, 1],
+                [u64::MAX; 14]
+            ),
+            Err(SourceArithmeticRefusal::Overflow)
+        );
+    }
 
     const ZERO: Option<Coefficient> = Some(Coefficient::ProvenAbsent {
         witness: "fake_explicit_source_absence",

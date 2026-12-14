@@ -52,7 +52,7 @@ const ENTROPY_ENTRY: &str = "std::hash::RandomState::new";
 
 // Distinct source units, never an additive total, CPU units or native tokens.
 // None denotes an unproved count; Some(0) needs a source-proven absence.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::schema_validation) struct WorkLedger {
     source_visits: Option<u64>,
     control_visits: Option<u64>,
@@ -71,8 +71,9 @@ pub(in crate::schema_validation) struct WorkLedger {
 }
 
 impl WorkLedger {
-    // Validation-only executable events; no factory or opaque-helper work.
-    pub(in crate::schema_validation) fn validation_own_source(
+    // Executable own-source events; the stage's source owner proves counts.
+    // Opaque-helper work is separate.
+    pub(in crate::schema_validation) fn own_source(
         source_visits: u64,
         control_visits: u64,
         scalar_comparisons: u64,
@@ -173,7 +174,7 @@ impl WorkLedger {
     }
 
     // Source syntax and opaque helper bodies are disjoint event owners.
-    pub(in crate::schema_validation) fn with_validation_own_source_work(
+    pub(in crate::schema_validation) fn with_disjoint_own_source_work(
         mut self,
         own: &Self,
     ) -> Option<Self> {
@@ -199,6 +200,59 @@ impl WorkLedger {
         self.source_visits = Some(self.source_visits?.checked_add(source)?);
         self.control_visits = Some(self.control_visits?.checked_add(control)?);
         self.scalar_comparisons = Some(self.scalar_comparisons?.checked_add(scalar)?);
+        Some(self)
+    }
+
+    // Whole-engine rows include P1 once. Accumulate all program owners before
+    // joining so a prior search/relocation subtotal cannot be charged twice.
+    pub(in crate::schema_validation) fn with_disjoint_engine_work<'a>(
+        mut self,
+        programs: impl IntoIterator<Item = &'a Self>,
+    ) -> Option<Self> {
+        if self.relocated_bytes.is_some() || self.search_transitions.is_some() {
+            return None;
+        }
+        let mut totals = [0_u64; 6];
+        let mut seen = false;
+        for program in programs {
+            let [
+                None,
+                None,
+                None,
+                Some(map),
+                None,
+                None,
+                Some(scanned),
+                None,
+                None,
+                None,
+                Some(constructed),
+                Some(relocated),
+                Some(cleaned),
+                Some(search),
+            ] = program.components()
+            else {
+                return None;
+            };
+            seen = true;
+            for (total, value) in
+                totals
+                    .iter_mut()
+                    .zip([map, scanned, constructed, relocated, cleaned, search])
+            {
+                *total = total.checked_add(value)?;
+            }
+        }
+        if !seen {
+            return None;
+        }
+        let [map, scanned, constructed, relocated, cleaned, search] = totals;
+        self.map_visits = Some(self.map_visits?.checked_add(map)?);
+        self.scanned_bytes = Some(self.scanned_bytes?.checked_add(scanned)?);
+        self.construction_visits = Some(self.construction_visits?.checked_add(constructed)?);
+        self.cleanup_visits = Some(self.cleanup_visits?.checked_add(cleaned)?);
+        self.relocated_bytes = Some(relocated);
+        self.search_transitions = Some(search);
         Some(self)
     }
 }
@@ -703,7 +757,7 @@ mod tests {
     #[test]
     fn disjoint_search_work_preserves_unknowns_and_refuses_overlap() {
         assert_eq!(
-            WorkLedger::validation_own_source(2, 3, 5).components(),
+            WorkLedger::own_source(2, 3, 5).components(),
             [
                 Some(2),
                 Some(3),
@@ -889,10 +943,10 @@ mod tests {
             map_visits: Some(19),
             ..WorkLedger::default()
         };
-        let own = || WorkLedger::validation_own_source(2, 3, 5);
+        let own = || WorkLedger::own_source(2, 3, 5);
         assert_eq!(
             baseline()
-                .with_validation_own_source_work(&own())
+                .with_disjoint_own_source_work(&own())
                 .unwrap()
                 .components(),
             [
@@ -914,16 +968,12 @@ mod tests {
         );
         assert!(
             WorkLedger::default()
-                .with_validation_own_source_work(&own())
+                .with_disjoint_own_source_work(&own())
                 .is_none()
         );
         let mut foreign = own();
         foreign.copied_bytes = Some(0);
-        assert!(
-            baseline()
-                .with_validation_own_source_work(&foreign)
-                .is_none()
-        );
+        assert!(baseline().with_disjoint_own_source_work(&foreign).is_none());
         let slots: [UnitSlot; 3] = [
             |row| &mut row.source_visits,
             |row| &mut row.control_visits,
@@ -932,16 +982,99 @@ mod tests {
         for select in slots {
             let mut missing = own();
             *select(&mut missing) = None;
-            assert!(
-                baseline()
-                    .with_validation_own_source_work(&missing)
-                    .is_none()
-            );
+            assert!(baseline().with_disjoint_own_source_work(&missing).is_none());
             let mut overflowing = own();
             *select(&mut overflowing) = Some(u64::MAX);
             assert!(
                 baseline()
-                    .with_validation_own_source_work(&overflowing)
+                    .with_disjoint_own_source_work(&overflowing)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn disjoint_engine_rows_preserve_other_owners_and_refuse_missing_overlapping_or_overflowing_units()
+     {
+        type UnitSlot = fn(&mut WorkLedger) -> &mut Option<u64>;
+        let baseline = || WorkLedger {
+            source_visits: Some(2),
+            map_visits: Some(3),
+            scanned_bytes: Some(5),
+            construction_visits: Some(7),
+            cleanup_visits: Some(11),
+            ..WorkLedger::default()
+        };
+        let engine = || WorkLedger {
+            map_visits: Some(13),
+            scanned_bytes: Some(17),
+            construction_visits: Some(19),
+            relocated_bytes: Some(23),
+            cleanup_visits: Some(29),
+            search_transitions: Some(31),
+            ..WorkLedger::default()
+        };
+        let row = engine();
+        assert_eq!(
+            baseline()
+                .with_disjoint_engine_work([&row, &row])
+                .unwrap()
+                .components(),
+            [
+                Some(2),
+                None,
+                None,
+                Some(29),
+                None,
+                None,
+                Some(39),
+                None,
+                None,
+                None,
+                Some(45),
+                Some(46),
+                Some(69),
+                Some(62),
+            ]
+        );
+        assert!(baseline().with_disjoint_engine_work([]).is_none());
+        assert!(
+            WorkLedger::default()
+                .with_disjoint_engine_work([&row])
+                .is_none()
+        );
+        for previous in [
+            WorkLedger {
+                relocated_bytes: Some(0),
+                ..baseline()
+            },
+            WorkLedger {
+                search_transitions: Some(0),
+                ..baseline()
+            },
+        ] {
+            assert!(previous.with_disjoint_engine_work([&row]).is_none());
+        }
+        let mut foreign = engine();
+        foreign.source_visits = Some(0);
+        assert!(baseline().with_disjoint_engine_work([&foreign]).is_none());
+        let slots: [UnitSlot; 6] = [
+            |component| &mut component.map_visits,
+            |component| &mut component.scanned_bytes,
+            |component| &mut component.construction_visits,
+            |component| &mut component.relocated_bytes,
+            |component| &mut component.cleanup_visits,
+            |component| &mut component.search_transitions,
+        ];
+        for select in slots {
+            let mut missing = engine();
+            *select(&mut missing) = None;
+            assert!(baseline().with_disjoint_engine_work([&missing]).is_none());
+            let mut overflow = engine();
+            *select(&mut overflow) = Some(u64::MAX);
+            assert!(
+                baseline()
+                    .with_disjoint_engine_work([&overflow, &row])
                     .is_none()
             );
         }
