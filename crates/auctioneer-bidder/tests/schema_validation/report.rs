@@ -580,6 +580,7 @@ struct StructuralStackOwnerSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct GeneratedStackSourcePath {
     coordinator_frames: Vec<&'static str>,
+    coordinator_dispatch_call: operations::source_syntax::OriginalCall,
     dispatcher: String,
     dispatch_call: operations::source_syntax::OriginalCall,
     generated_root: usize,
@@ -596,6 +597,7 @@ struct StructuralStackSourceComposition {
     input_target_bytes_unavailable: bool,
     coordinator_stack: stack::CoordinatorStackData,
     coordinator_calls: Vec<(String, Vec<operations::source_syntax::OriginalCall>)>,
+    coordinator_dispatch_call: operations::source_syntax::OriginalCall,
     caller_admission_calls: Vec<(String, operations::source_syntax::OriginalCall)>,
     validation_callback_roots: Vec<(String, String, usize)>,
     caller_functions: Vec<String>,
@@ -613,6 +615,11 @@ fn derive_partial_structural_stack_source(
     let coordinator_stack_data = coordinator_stack
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?;
+    let coordinator_call_rows = coordinator_calls
+        .iter()
+        .map(|(function, calls)| (function.clone(), calls.clone()))
+        .collect::<Vec<_>>();
+    let coordinator_dispatch_call = find_coordinator_dispatch_call(&coordinator_call_rows)?;
     let mut owners = Vec::with_capacity(schedules.len());
     for row in schedules {
         let stack_data = row
@@ -661,6 +668,7 @@ fn derive_partial_structural_stack_source(
         let generated_active_paths = stack_data.source_active_paths();
         let composed_paths = compose_generated_stack_paths(
             coordinator_stack_data,
+            &coordinator_dispatch_call,
             dispatch.dispatcher_identity(),
             association.2,
             &dispatch_root_calls,
@@ -737,10 +745,8 @@ fn derive_partial_structural_stack_source(
             .target_frames_unavailable()
             .ok_or(Refusal::IncompleteSource)?,
         coordinator_stack: coordinator_stack_data.clone(),
-        coordinator_calls: coordinator_calls
-            .iter()
-            .map(|(function, calls)| (function.clone(), calls.clone()))
-            .collect(),
+        coordinator_calls: coordinator_call_rows,
+        coordinator_dispatch_call,
         caller_admission_calls,
         validation_callback_roots,
         caller_functions,
@@ -755,6 +761,7 @@ fn derive_partial_structural_stack_source(
 
 fn compose_generated_stack_paths(
     coordinator: &stack::CoordinatorStackData,
+    coordinator_dispatch_call: &operations::source_syntax::OriginalCall,
     dispatcher: &str,
     roots: [usize; 2],
     dispatch_calls: &[operations::source_syntax::OriginalCall; 2],
@@ -780,6 +787,7 @@ fn compose_generated_stack_paths(
             };
             Ok(GeneratedStackSourcePath {
                 coordinator_frames: callback.frames.clone(),
+                coordinator_dispatch_call: coordinator_dispatch_call.clone(),
                 dispatcher: dispatcher.to_owned(),
                 dispatch_call: dispatch_calls[call_index].clone(),
                 generated_root: *root,
@@ -787,6 +795,36 @@ fn compose_generated_stack_paths(
             })
         })
         .collect()
+}
+
+fn find_coordinator_dispatch_call(
+    calls: &[(String, Vec<operations::source_syntax::OriginalCall>)],
+) -> Result<operations::source_syntax::OriginalCall, Refusal> {
+    let mut matches = calls
+        .iter()
+        .filter(|(function, _)| function == "validate_native_parameters")
+        .flat_map(|(_, calls)| calls)
+        .filter(|call| {
+            if call.function != "validate_native_parameters" {
+                return false;
+            }
+            let Ok(path) = syn::parse_str::<syn::ExprPath>(&call.callee) else {
+                return false;
+            };
+            path.qself.is_none()
+                && path.path.leading_colon.is_none()
+                && path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .eq(["super", "staging", "validate_native"])
+        });
+    let call = matches.next().ok_or(Refusal::IncompleteSource)?.clone();
+    if matches.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(call)
 }
 
 fn check_exchange_caller_source(
@@ -865,6 +903,7 @@ fn check_source_generated_stack_rosters(
         let dispatch_root_calls = dispatch.root_calls();
         let expected_composed_paths = compose_generated_stack_paths(
             &composition.coordinator_stack,
+            &composition.coordinator_dispatch_call,
             dispatch.dispatcher_identity(),
             dispatch_roots,
             &dispatch_root_calls,
@@ -941,6 +980,11 @@ fn check_structural_stack_source_composition(
     ]
     .into_iter()
     .all(|required| coordinator_names.contains(required))
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    if find_coordinator_dispatch_call(&composition.coordinator_calls)?
+        != composition.coordinator_dispatch_call
     {
         return Err(Refusal::IncompleteSource);
     }
@@ -5370,6 +5414,14 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "a missing coordinator function refuses the source handoff"
+        );
+
+        let mut changed = composition.clone();
+        changed.coordinator_dispatch_call.callee.push_str("_drift");
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "the callback-to-dispatch edge must match the coordinator source census"
         );
 
         let mut changed = composition.clone();
