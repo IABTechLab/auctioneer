@@ -9,6 +9,7 @@ use super::{
     validate_fixture,
 };
 use crate::schema_validation::operations::WorkLedger;
+use crate::schema_validation::work::partition::IteratorCollection;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ProgramInputs {
@@ -200,45 +201,37 @@ fn iterator_effect(
 
 pub(super) fn i1_source_effects(
     constants: &RequiredConstants,
-    inputs: &[(
-        crate::schema_validation::work::partition::IteratorCollection,
-        u64,
-        u64,
-    )],
+    inputs: &[(IteratorCollection, u64, u64)],
 ) -> Result<WorkLedger, EffectRefusal> {
     let mut total: Option<WorkLedger> = None;
     for (collection, traversals, successful_advances) in inputs {
         let terminal_advances = *traversals;
         let operation = match collection {
-            crate::schema_validation::work::partition::IteratorCollection::Array => {
-                HelperOperation::I1Slice {
-                    traversals: *traversals,
-                    successful_advances: *successful_advances,
-                    terminal_advances,
-                }
-            }
-            crate::schema_validation::work::partition::IteratorCollection::Map => {
-                HelperOperation::I1BTreeMap {
-                    traversals: *traversals,
-                    successful_advances: *successful_advances,
-                    terminal_advances,
-                }
-            }
+            IteratorCollection::Array => HelperOperation::I1Slice {
+                traversals: *traversals,
+                successful_advances: *successful_advances,
+                terminal_advances,
+            },
+            IteratorCollection::Map => HelperOperation::I1BTreeMap {
+                traversals: *traversals,
+                successful_advances: *successful_advances,
+                terminal_advances,
+            },
         };
         let next = whole_helper_effect(constants, operation)?;
         total = Some(match total {
-            Some(prior) => add_helper_ledgers(prior, next)?,
+            Some(prior) => add_helper_ledgers(&prior, &next)?,
             None => next,
         });
     }
     total.ok_or(EffectRefusal::Inputs)
 }
 
-fn add_helper_ledgers(left: WorkLedger, right: WorkLedger) -> Result<WorkLedger, EffectRefusal> {
-    let sum = |left: Option<u64>, right: Option<u64>| {
+fn add_helper_ledgers(left: &WorkLedger, right: &WorkLedger) -> Result<WorkLedger, EffectRefusal> {
+    let sum = |left_value: Option<u64>, right_value: Option<u64>| {
         add(
-            left.ok_or(EffectRefusal::Inputs)?,
-            right.ok_or(EffectRefusal::Inputs)?,
+            left_value.ok_or(EffectRefusal::Inputs)?,
+            right_value.ok_or(EffectRefusal::Inputs)?,
         )
         .map(Some)
     };

@@ -25,6 +25,7 @@ mod caller;
 mod context;
 mod entropy;
 mod histories;
+pub(super) use histories::SearchHistory;
 pub(super) mod partition;
 mod prefix;
 use super::operations::{self, Primitive, model::Recipe};

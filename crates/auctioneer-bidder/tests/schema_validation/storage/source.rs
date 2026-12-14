@@ -1253,37 +1253,108 @@ fn borrowed_iterator_result(receiver: &Ty, method: &str) -> Option<Ty> {
 }
 
 fn borrowed_iterator_constructor(
-    receiver: Option<&Binding>,
+    receiver_binding: Option<&Binding>,
     callee: &str,
-    result: Option<&Binding>,
+    result_binding: Option<&Binding>,
 ) -> bool {
-    let Some(receiver) = receiver else {
+    let Some(receiver_data) = receiver_binding else {
         return false;
     };
-    let Some(result) = result else {
+    let Some(result_data) = result_binding else {
         return false;
     };
-    let prefix = format!("{:?}::", receiver.ty);
+    let prefix = format!("{:?}::", receiver_data.ty);
     let Some(method) = callee.strip_prefix(&prefix) else {
         return false;
     };
-    let Some(item) = borrowed_iterator_result(&receiver.ty, method) else {
+    let Some(item) = borrowed_iterator_result(&receiver_data.ty, method) else {
         return false;
     };
-    receiver.borrowed
-        && result.borrowed
-        && receiver.place == result.place
-        && receiver.origin == result.origin
-        && result.ty == Ty::Iterator(Box::new(item))
+    receiver_data.borrowed
+        && result_data.borrowed
+        && receiver_data.place == result_data.place
+        && receiver_data.origin == result_data.origin
+        && result_data.ty == Ty::Iterator(Box::new(item))
+}
+
+fn primitive_access_storage_effect(
+    helper: Primitive,
+    callee: &str,
+    receiver_binding: Option<&Binding>,
+    result_binding: Option<&Binding>,
+) -> Option<PrimitiveStorageEffect> {
+    use PrimitiveStorageEffect as Effect;
+
+    match helper {
+        Primitive::ValueAccess
+            if [
+                (Ty::Value, "is_string"),
+                (Ty::Value, "is_number"),
+                (Ty::Value, "is_boolean"),
+                (Ty::Value, "is_null"),
+                (Ty::Value, "is_array"),
+                (Ty::Value, "is_object"),
+                (Ty::String, "is_empty"),
+                (Ty::String, "len"),
+                (Ty::Array, "is_empty"),
+                (Ty::Array, "len"),
+                (Ty::Map, "is_empty"),
+                (Ty::Map, "len"),
+            ]
+            .iter()
+            .any(|(ty, method)| typed_method(receiver_binding, callee, ty, method))
+                || ["is_some", "as_ref"]
+                    .iter()
+                    .any(|method| option_method(receiver_binding, callee, method)) =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::StringAccess
+            if typed_method(receiver_binding, callee, &Ty::String, "as_str")
+                || typed_method(receiver_binding, callee, &Ty::String, "starts_with") =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::MapAccess
+            if typed_method(receiver_binding, callee, &Ty::Map, "contains_key") =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::IteratorProtocol
+            if borrowed_iterator_constructor(receiver_binding, callee, result_binding) =>
+        {
+            Some(Effect::NoAdditionalHeap)
+        }
+        Primitive::UuidFormat
+        | Primitive::StateMapConstruction
+        | Primitive::ValueAccess
+        | Primitive::StringAccess
+        | Primitive::MapAccess
+        | Primitive::IteratorProtocol
+        | Primitive::Numeric
+        | Primitive::RegexSearch
+        | Primitive::CacheConstruction
+        | Primitive::Readiness
+        | Primitive::HostnameFormat
+        | Primitive::Equality
+        | Primitive::Uniqueness
+        | Primitive::Cleanup => None,
+    }
 }
 
 fn primitive_storage_effect(
     helper: Primitive,
     callee: &str,
-    receiver: Option<&Binding>,
-    result: Option<&Binding>,
+    receiver_binding: Option<&Binding>,
+    result_binding: Option<&Binding>,
 ) -> Option<PrimitiveStorageEffect> {
     use PrimitiveStorageEffect as Effect;
+
+    if let Some(effect) =
+        primitive_access_storage_effect(helper, callee, receiver_binding, result_binding)
+    {
+        return Some(effect);
+    }
 
     match helper {
         Primitive::Numeric if callee == "jsonschema::__private::types::is_integer_draft4" => {
@@ -1318,64 +1389,27 @@ fn primitive_storage_effect(
             Some(Effect::ExistingCacheBundle)
         }
         Primitive::CacheConstruction
-            if typed_method(receiver, callee, &Ty::Regex, "create_cache") =>
+            if typed_method(receiver_binding, callee, &Ty::Regex, "create_cache") =>
         {
             Some(Effect::ExistingCacheBundle)
         }
         Primitive::RegexSearch
             if callee == "regex_automata::Input::new"
-                || typed_method(receiver, callee, &Ty::Input, "earliest") =>
+                || typed_method(receiver_binding, callee, &Ty::Input, "earliest") =>
         {
             Some(Effect::NoAdditionalHeap)
         }
         Primitive::RegexSearch
-            if typed_method(receiver, callee, &Ty::Regex, "search_half_with") =>
+            if typed_method(receiver_binding, callee, &Ty::Regex, "search_half_with") =>
         {
             Some(Effect::ExistingCacheBundle)
         }
         Primitive::Readiness
-            if receiver.is_some_and(|binding| {
+            if receiver_binding.is_some_and(|binding| {
                 matches!(binding.ty, Ty::LazyRegex(_))
                     && callee == format!("{:?}::as_ref", binding.ty)
             }) =>
         {
-            Some(Effect::NoAdditionalHeap)
-        }
-        Primitive::ValueAccess
-            if [
-                (Ty::Value, "is_string"),
-                (Ty::Value, "is_number"),
-                (Ty::Value, "is_boolean"),
-                (Ty::Value, "is_null"),
-                (Ty::Value, "is_array"),
-                (Ty::Value, "is_object"),
-                (Ty::String, "is_empty"),
-                (Ty::String, "len"),
-                (Ty::Array, "is_empty"),
-                (Ty::Array, "len"),
-                (Ty::Map, "is_empty"),
-                (Ty::Map, "len"),
-            ]
-            .iter()
-            .any(|(ty, method)| typed_method(receiver, callee, ty, method))
-                || ["is_some", "as_ref"]
-                    .iter()
-                    .any(|method| option_method(receiver, callee, method)) =>
-        {
-            Some(Effect::NoAdditionalHeap)
-        }
-        Primitive::StringAccess
-            if typed_method(receiver, callee, &Ty::String, "as_str")
-                || typed_method(receiver, callee, &Ty::String, "starts_with") =>
-        {
-            Some(Effect::NoAdditionalHeap)
-        }
-        Primitive::MapAccess if typed_method(receiver, callee, &Ty::Map, "contains_key") => {
-            Some(Effect::NoAdditionalHeap)
-        }
-        // I1 bounds heap ownership only; iterator layout/stack remains a
-        // separate target-fact obligation.
-        Primitive::IteratorProtocol if borrowed_iterator_constructor(receiver, callee, result) => {
             Some(Effect::NoAdditionalHeap)
         }
         Primitive::Equality
@@ -1536,8 +1570,11 @@ mod tests {
     };
     use regex_automata::{meta::Cache, nfa::thompson::NFA};
     use serde_json::Value;
-    use std::collections::{BTreeMap, BTreeSet};
     use std::ptr;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        iter,
+    };
 
     fn row_string<'a>(row: &'a Value, key: &str) -> &'a str {
         row.get(key)
@@ -1882,81 +1919,83 @@ mod tests {
 
     #[test]
     fn iterator_storage_effects_refuse_mismatched_ownership() {
-        let (callee, receiver, wrong_result) =
+        let (map_iter_callee, map_iter_receiver, wrong_result) =
             borrowed_iterator_bindings(Ty::Map, "iter", Ty::Value);
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::IteratorProtocol,
-                &callee,
-                Some(&receiver),
+                &map_iter_callee,
+                Some(&map_iter_receiver),
                 Some(&wrong_result),
             ),
             None
         );
-        let (_, receiver, result) = borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        let (_, array_receiver, array_result) =
+            borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::IteratorProtocol,
                 "Array::unreviewed",
-                Some(&receiver),
-                Some(&result),
+                Some(&array_receiver),
+                Some(&array_result),
             ),
             None
         );
-        let (callee, mut owned_receiver, result) =
+        let (owned_callee, mut owned_receiver, owned_result) =
             borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
         owned_receiver.borrowed = false;
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::IteratorProtocol,
-                &callee,
+                &owned_callee,
                 Some(&owned_receiver),
-                Some(&result),
+                Some(&owned_result),
             ),
             None
         );
-        let (callee, receiver, _) = borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
+        let (missing_result_callee, missing_result_receiver, _) =
+            borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::IteratorProtocol,
-                &callee,
-                Some(&receiver),
+                &missing_result_callee,
+                Some(&missing_result_receiver),
                 None,
             ),
             None
         );
-        let (callee, receiver, mut unborrowed_result) =
+        let (unborrowed_callee, unborrowed_receiver, mut unborrowed_result) =
             borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
         unborrowed_result.borrowed = false;
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::IteratorProtocol,
-                &callee,
-                Some(&receiver),
+                &unborrowed_callee,
+                Some(&unborrowed_receiver),
                 Some(&unborrowed_result),
             ),
             None
         );
-        let (callee, receiver, mut moved_result) =
+        let (moved_callee, moved_receiver, mut moved_result) =
             borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
         moved_result.place = "other_place".to_owned();
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::IteratorProtocol,
-                &callee,
-                Some(&receiver),
+                &moved_callee,
+                Some(&moved_receiver),
                 Some(&moved_result),
             ),
             None
         );
-        let (callee, receiver, mut detached_result) =
+        let (detached_callee, detached_receiver, mut detached_result) =
             borrowed_iterator_bindings(Ty::Array, "iter", Ty::Value);
         detached_result.origin = Origin::Static("other_origin".to_owned());
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::IteratorProtocol,
-                &callee,
-                Some(&receiver),
+                &detached_callee,
+                Some(&detached_receiver),
                 Some(&detached_result),
             ),
             None
@@ -2132,10 +2171,20 @@ mod tests {
         for callback in &schedule.callbacks {
             assert_eq!(&callback.wrapper, wrapper);
         }
+        assert_primitive_storage_schedule(recipe, schedule, wrapper, factory_root, validation_root);
+    }
+
+    fn assert_primitive_storage_schedule(
+        recipe: &Recipe,
+        schedule: &OwnerSchedule,
+        wrapper: &str,
+        factory_root: usize,
+        validation_root: usize,
+    ) {
         let (factory, inner, _) = super::factory_link(recipe, factory_root, wrapper)
             .expect("source-linked cache factory");
         let validation =
-            super::validation_functions(recipe, validation_root, wrapper, factory, &inner)
+            super::validation_functions(recipe, validation_root, wrapper, factory, inner)
                 .expect("source validation call closure");
         let mut expected_primitives = Vec::new();
         for function_id in &validation {
@@ -2155,9 +2204,7 @@ mod tests {
             .map(|row| (row.site.clone(), row.helper, row.callee.clone()))
             .collect::<Vec<_>>();
         assert_eq!(actual_primitives, expected_primitives);
-        assert!(!super::primitive_storage_effects_are_complete(
-            std::iter::empty()
-        ));
+        assert!(!super::primitive_storage_effects_are_complete(iter::empty()));
         let mut replaced_effect = false;
         if !schedule
             .primitive_storage

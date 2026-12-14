@@ -7,9 +7,8 @@ pub(in crate::schema_validation) use source::{
     CacheCleanupDuty, CacheCleanupKind, CacheCleanupPath, CoordinatorActivePath,
     CoordinatorEarlyReturn, CoordinatorStackData, CoordinatorStackRefusal, DispatchRefusal,
     GeneratedDispatchStackData, GeneratedStackData, InputDependencyStackSlot, InputStackData,
-    Refusal as GeneratedStackRefusal, SourceDependencyOperation, SourceDependencyPhase,
-    SourceDependencyStackBoundary, SourceStackActivePath, SourceStackCallEdge, SourceStackDuty,
-    SourceStackDutyKind, SourceStackFrame, coordinator_stack_data, generated_dispatch_stack_data,
+    Refusal as GeneratedStackRefusal, SourceDependencyStackBoundary, SourceStackActivePath,
+    SourceStackCallEdge, SourceStackFrame, coordinator_stack_data, generated_dispatch_stack_data,
     generated_stack_data, input_stack_data,
 };
 

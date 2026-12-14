@@ -643,6 +643,36 @@ fn search_projection(
         nodes: input.node_cap,
     };
     let validations = input.population.validations;
+    let mut programs = program_search_bounds(recipe, &input, searches, cap, validations)?;
+    let (per_validation_upper, invocations_upper) =
+        summarize_program_search_bounds(&mut programs, validations)?;
+    let boundary_sites =
+        boundary_site_bounds(recipe, input.validation_root, boundaries, cap, validations)?;
+    let bounded_iterator_sites = iterator_site_bounds(
+        recipe,
+        input.validation_root,
+        iterator_sites,
+        cap,
+        validations,
+    )?;
+    Ok(CoupledSearchBounds {
+        input,
+        programs,
+        boundary_sites,
+        iterator_sites: bounded_iterator_sites,
+        own_source,
+        per_validation_upper,
+        invocations_upper,
+    })
+}
+
+fn program_search_bounds(
+    recipe: &Recipe,
+    input: &CoupledFactoryBounds,
+    searches: Vec<SearchOccurrences>,
+    cap: NodeCapData,
+    validations: u64,
+) -> Result<Vec<ProgramSearchBound>, CoupledRefusal> {
     let mut programs: Vec<_> = input
         .factory
         .programs
@@ -680,8 +710,15 @@ fn search_projection(
             invocations_upper,
         });
     }
+    Ok(programs)
+}
+
+fn summarize_program_search_bounds(
+    programs: &mut [ProgramSearchBound],
+    validations: u64,
+) -> Result<(u64, u64), CoupledRefusal> {
     let mut per_validation_upper = 0_u64;
-    for program in &mut programs {
+    for program in programs {
         program.invocations_upper = program
             .per_validation_upper
             .checked_mul(validations)
@@ -694,64 +731,78 @@ fn search_projection(
     let invocations_upper = per_validation_upper
         .checked_mul(validations)
         .ok_or(CoupledRefusal::Overflow)?;
-    let mut boundary_sites = Vec::new();
-    for boundary in boundaries {
-        let coefficient = boundary
-            .occurrences
-            .coefficient()
-            .map_err(|refusal| coupled_input_refusal(recipe, refusal, input.validation_root))?;
-        let upper = checked_bound(coefficient, cap)
-            .map_err(|refusal| coupled_input_refusal(recipe, refusal, input.validation_root))?;
-        let total = upper
-            .checked_mul(validations)
-            .ok_or(CoupledRefusal::Overflow)?;
-        boundary_sites.push(BoundarySiteBound {
-            role: boundary.role,
-            population: SitePopulationBound {
-                site: boundary.site,
-                per_validation: coefficient,
-                per_validation_upper: upper,
-                invocations_upper: total,
-            },
-        });
-    }
-    let mut bounded_iterator_sites = Vec::new();
-    for iterator in iterator_sites {
-        let traversal_coefficient = iterator
-            .traversals
-            .coefficient()
-            .map_err(|refusal| coupled_input_refusal(recipe, refusal, input.validation_root))?;
-        let advance_coefficient = iterator
-            .successful_advances
-            .coefficient()
-            .map_err(|refusal| coupled_input_refusal(recipe, refusal, input.validation_root))?;
-        bounded_iterator_sites.push(IteratorSiteBound {
-            site: iterator.site.clone(),
-            callee: iterator.callee,
-            collection: iterator.collection,
-            traversals: site_population(
-                iterator.site.clone(),
-                traversal_coefficient,
-                cap,
-                validations,
-            )?,
-            successful_advances: site_population(
-                iterator.site,
-                advance_coefficient,
-                cap,
-                validations,
-            )?,
-        });
-    }
-    Ok(CoupledSearchBounds {
-        input,
-        programs,
-        boundary_sites,
-        iterator_sites: bounded_iterator_sites,
-        own_source,
-        per_validation_upper,
-        invocations_upper,
-    })
+    Ok((per_validation_upper, invocations_upper))
+}
+
+fn boundary_site_bounds(
+    recipe: &Recipe,
+    validation_root: usize,
+    boundaries: Vec<BoundaryOccurrences>,
+    cap: NodeCapData,
+    validations: u64,
+) -> Result<Vec<BoundarySiteBound>, CoupledRefusal> {
+    boundaries
+        .into_iter()
+        .map(|boundary| {
+            let coefficient = boundary
+                .occurrences
+                .coefficient()
+                .map_err(|refusal| coupled_input_refusal(recipe, refusal, validation_root))?;
+            let upper = checked_bound(coefficient, cap)
+                .map_err(|refusal| coupled_input_refusal(recipe, refusal, validation_root))?;
+            let total = upper
+                .checked_mul(validations)
+                .ok_or(CoupledRefusal::Overflow)?;
+            Ok(BoundarySiteBound {
+                role: boundary.role,
+                population: SitePopulationBound {
+                    site: boundary.site,
+                    per_validation: coefficient,
+                    per_validation_upper: upper,
+                    invocations_upper: total,
+                },
+            })
+        })
+        .collect()
+}
+
+fn iterator_site_bounds(
+    recipe: &Recipe,
+    validation_root: usize,
+    iterator_sites: Vec<IteratorOccurrences>,
+    cap: NodeCapData,
+    validations: u64,
+) -> Result<Vec<IteratorSiteBound>, CoupledRefusal> {
+    iterator_sites
+        .into_iter()
+        .map(|iterator| {
+            let traversal_coefficient = iterator
+                .traversals
+                .coefficient()
+                .map_err(|refusal| coupled_input_refusal(recipe, refusal, validation_root))?;
+            let advance_coefficient = iterator
+                .successful_advances
+                .coefficient()
+                .map_err(|refusal| coupled_input_refusal(recipe, refusal, validation_root))?;
+            Ok(IteratorSiteBound {
+                site: iterator.site.clone(),
+                callee: iterator.callee,
+                collection: iterator.collection,
+                traversals: site_population(
+                    iterator.site.clone(),
+                    traversal_coefficient,
+                    cap,
+                    validations,
+                )?,
+                successful_advances: site_population(
+                    iterator.site,
+                    advance_coefficient,
+                    cap,
+                    validations,
+                )?,
+            })
+        })
+        .collect()
 }
 
 fn site_population(
@@ -2336,7 +2387,21 @@ impl Deriver<'_> {
         let collection = match collection_type {
             Ty::Array => IteratorCollection::Array,
             Ty::Map => IteratorCollection::Map,
-            _ => return Err(Refusal::IterationBinding(op.site.clone())),
+            Ty::Value
+            | Ty::String
+            | Ty::Number
+            | Ty::Bool
+            | Ty::Scalar
+            | Ty::Regex
+            | Ty::Input
+            | Ty::Cache(_)
+            | Ty::LazyRegex(_)
+            | Ty::Option(_)
+            | Ty::Iterator(_)
+            | Ty::Tuple(_)
+            | Ty::Callback(_)
+            | Ty::Named(_)
+            | Ty::Unit => return Err(Refusal::IterationBinding(op.site.clone())),
         };
         if *protocol != Primitive::IteratorProtocol
             || !matches!(callee.as_str(), "Iterator::all" | "Iterator::next/for")
@@ -7044,7 +7109,7 @@ mod coupled_tests {
                     factories: 3,
                     validations: 2,
                 };
-                let mut bounds = searches(&fixture, 7, population).unwrap();
+                let bounds = searches(&fixture, 7, population).unwrap();
                 let rows = bounds.iterator_site_bounds(&fixture.recipe).unwrap();
                 assert_eq!(rows.len(), 1);
                 let row = &rows[0];

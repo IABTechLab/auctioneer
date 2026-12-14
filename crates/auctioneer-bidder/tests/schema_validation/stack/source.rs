@@ -113,7 +113,7 @@ pub(in crate::schema_validation) struct CacheCleanupPath {
     pub drops: Vec<CacheCleanupDuty>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::schema_validation) enum SourceDependencyPhase {
     Operation,
     ReturnedNone { trigger: Site },
@@ -188,6 +188,7 @@ pub(in crate::schema_validation) enum Refusal {
     PartialCleanup,
     UnwindSource,
     UnwindShape,
+    DuplicateDependencyBoundary,
 }
 
 // Owned partial source projections. This is not a frame-byte fact or a
@@ -301,6 +302,13 @@ impl GeneratedStackData {
                     },
                 });
             }
+        }
+        let mut identities = BTreeSet::new();
+        if boundaries
+            .iter()
+            .any(|boundary| !identities.insert((boundary.site.clone(), boundary.phase.clone())))
+        {
+            return Err(Refusal::DuplicateDependencyBoundary);
         }
         Ok(boundaries)
     }
@@ -1568,28 +1576,54 @@ pub(in crate::schema_validation) struct InputDependencyStackSlot {
     pub operation: &'static str,
 }
 
+fn push_input_dependency_stack_slot(
+    slots: &mut Vec<InputDependencyStackSlot>,
+    identities: &mut BTreeSet<(&'static str, String, usize, &'static str)>,
+    site: &InputSite,
+    phase: &'static str,
+    operation: &'static str,
+    bytes: Option<FrameBytes>,
+) -> bool {
+    if bytes.is_some() {
+        return false;
+    }
+    let function = input_derivation::function_name(site.function);
+    let identity = (function, site.expression.clone(), site.occurrence, phase);
+    if !identities.insert(identity.clone()) {
+        return false;
+    }
+    slots.push(InputDependencyStackSlot {
+        function: identity.0,
+        expression: identity.1,
+        occurrence: identity.2,
+        phase: identity.3,
+        operation,
+    });
+    true
+}
+
 // Source-derived coordinator path data, not target frame bytes or a complete
 // stack certificate. The report joins its callback boundary to generated roots.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CoordinatorStackData {
-    pub(in crate::schema_validation) frames: Vec<&'static str>,
-    pub(in crate::schema_validation) target_frames_unavailable: bool,
-    pub(in crate::schema_validation) active_paths: Vec<CoordinatorActivePath>,
-    pub(in crate::schema_validation) returned_before_enter: Vec<(&'static str, &'static str)>,
-    pub(in crate::schema_validation) early_returns: Vec<CoordinatorEarlyReturn>,
+    pub frames: Vec<&'static str>,
+    pub target_frames_unavailable: bool,
+    pub active_paths: Vec<CoordinatorActivePath>,
+    pub returned_before_enter: Vec<(&'static str, &'static str)>,
+    pub early_returns: Vec<CoordinatorEarlyReturn>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CoordinatorActivePath {
-    pub(in crate::schema_validation) site: &'static str,
-    pub(in crate::schema_validation) frames: Vec<&'static str>,
+    pub site: &'static str,
+    pub frames: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CoordinatorEarlyReturn {
-    pub(in crate::schema_validation) reason: &'static str,
-    pub(in crate::schema_validation) last_returned: &'static str,
-    pub(in crate::schema_validation) not_entered: Vec<&'static str>,
+    pub reason: &'static str,
+    pub last_returned: &'static str,
+    pub not_entered: Vec<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1656,28 +1690,14 @@ impl InputStackData {
                         phase: &'static str,
                         operation: &'static str,
                         bytes: Option<FrameBytes>| {
-            if bytes.is_some() {
-                return false;
-            }
-            let function = input_derivation::function_name(site.function);
-            let identity = (
-                function,
-                site.expression.clone(),
-                site.occurrence,
+            push_input_dependency_stack_slot(
+                &mut slots,
+                &mut identities,
+                site,
                 phase,
                 operation,
-            );
-            if !identities.insert(identity.clone()) {
-                return false;
-            }
-            slots.push(InputDependencyStackSlot {
-                function: identity.0,
-                expression: identity.1,
-                occurrence: identity.2,
-                phase: identity.3,
-                operation: identity.4,
-            });
-            true
+                bytes,
+            )
         };
 
         if !push(
@@ -3243,7 +3263,10 @@ mod tests {
     };
     use quote::ToTokens as _;
     use serde_json::Value;
-    use std::{collections::BTreeSet, slice};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        slice,
+    };
 
     fn input_site(function: InputFunction, expression: syn::Expr, occurrence: usize) -> InputSite {
         InputSite {
@@ -4098,6 +4121,48 @@ mod tests {
             vec![Some(false); 10],
             "every own, argument, serialization, iteration and callback frame category must remain explicit"
         );
+
+        let dependency_slots: [Slot; 8] = [
+            |contract| &mut contract.dependencies.first_mut().unwrap().bytes,
+            |contract| {
+                &mut contract
+                    .calls
+                    .iter_mut()
+                    .find_map(|call| call.arguments.first_mut())
+                    .unwrap()
+                    .bytes
+            },
+            |contract| &mut contract.serialization.slot.bytes,
+            |contract| &mut contract.iterations.first_mut().unwrap().construction.bytes,
+            |contract| &mut contract.iterations.first_mut().unwrap().next.bytes,
+            |contract| &mut contract.iterations.first_mut().unwrap().retirement.bytes,
+            |contract| &mut contract.own_callbacks.first_mut().unwrap().adapter.bytes,
+            |contract| {
+                &mut contract
+                    .own_callbacks
+                    .iter_mut()
+                    .find_map(|callback| callback.nested_slots.first_mut())
+                    .unwrap()
+                    .bytes
+            },
+        ];
+        let mut slot_refusals = Vec::new();
+        for slot in dependency_slots {
+            let mut contract = expected_input_stack();
+            *slot(&mut contract) = Some(FrameBytes(17));
+            slot_refusals.push(
+                InputStackData {
+                    result: Ok(contract),
+                }
+                .source_dependency_stack_slots()
+                .is_none(),
+            );
+        }
+        assert_eq!(
+            slot_refusals,
+            vec![true; 8],
+            "every projected whole-operation dependency refuses target bytes"
+        );
     }
 
     fn assert_retained_input_stack(
@@ -4108,6 +4173,15 @@ mod tests {
         let Some(slots) = original.source_dependency_stack_slots() else {
             panic!("the retained input contract has dependency stack slots");
         };
+        assert_input_phase_counts(&slots, expected);
+        assert_input_operation_inventory(&slots);
+        assert_input_stack_refusal_controls(definitions, expected, &original);
+    }
+
+    fn assert_input_phase_counts(
+        slots: &[super::InputDependencyStackSlot],
+        expected: &InputStackContract,
+    ) {
         let phase_count = |phase| slots.iter().filter(|slot| slot.phase == phase).count();
         assert_eq!(phase_count("serialization"), 1);
         assert_eq!(
@@ -4144,6 +4218,120 @@ mod tests {
                 .sum::<usize>()
         );
         assert_eq!(phase_count("cleanup"), expected.cleanup.len());
+    }
+
+    fn assert_input_operation_inventory(slots: &[super::InputDependencyStackSlot]) {
+        let operation_counts = slots.iter().fold(BTreeMap::new(), |mut counts, slot| {
+            let count = counts
+                .entry((slot.phase, slot.operation))
+                .or_insert(0_usize);
+            *count = count
+                .checked_add(1)
+                .expect("source slot count is bounded by the collected slots");
+            counts
+        });
+        assert_eq!(
+            operation_counts,
+            BTreeMap::from([
+                (
+                    (
+                        "serialization",
+                        "serde_json::to_writer (including provided Write protocol)"
+                    ),
+                    1,
+                ),
+                (("direct_dependency", "u64::checked_add / Option::ok_or"), 2),
+                (("direct_dependency", "u64::try_from / Result::ok"), 2),
+                (("direct_dependency", "Option::ok_or"), 1),
+                (("direct_dependency", "u64::checked_sub / Option::ok_or"), 1),
+                (("direct_dependency", "u32::checked_add / Option::ok_or"), 1),
+                (("direct_dependency", "u32::max"), 1),
+                (("direct_dependency", "Counter::default (fresh zero)"), 1),
+                (("direct_dependency", "slice::len"), 1),
+                (("call_argument", "str::len"), 1),
+                (
+                    ("iterator_construction", "IntoIterator::into_iter(&[Value])"),
+                    1
+                ),
+                (
+                    (
+                        "iterator_construction",
+                        "IntoIterator::into_iter(&serde_json::Map)"
+                    ),
+                    1
+                ),
+                (
+                    ("iterator_next", "Iterator::next (borrowed array slice)"),
+                    1
+                ),
+                (
+                    (
+                        "iterator_next",
+                        "Iterator::next (borrowed serde_json::Map entries)"
+                    ),
+                    1
+                ),
+                (
+                    ("iterator_retirement", "borrowed array iterator retirement"),
+                    1
+                ),
+                (
+                    ("iterator_retirement", "borrowed object iterator retirement"),
+                    1
+                ),
+                (("callback_adapter", "Option::and_then"), 2),
+                (("callback_adapter", "Option::ok_or_else"), 1),
+                (("callback_adapter", "Result::map_err"), 2),
+                (("callback_nested", "u64::checked_add"), 2),
+                (("callback_nested", "io::Error::other"), 1),
+                (
+                    (
+                        "callback_nested",
+                        "serde_json::Error retirement at callback exit"
+                    ),
+                    2
+                ),
+                (("cleanup", "borrowed array iterator cleanup"), 1),
+                (("cleanup", "borrowed object iterator cleanup"), 1),
+                (("cleanup", "Counter local cleanup"), 1),
+                (("cleanup", "mapped serialization error cleanup"), 2),
+            ]),
+            "the source-slot inventory pins operation identity, not just phase totals"
+        );
+    }
+
+    fn assert_input_stack_refusal_controls(
+        definitions: &[(SourceRole, syn::Item)],
+        expected: &InputStackContract,
+        original: &super::InputStackData,
+    ) {
+        let mut duplicate = expected.clone();
+        let Some(first_dependency) = duplicate.dependencies.first().cloned() else {
+            panic!("the input contract has a direct dependency");
+        };
+        duplicate.dependencies.push(first_dependency);
+        assert!(
+            InputStackData {
+                result: Ok(duplicate)
+            }
+            .source_dependency_stack_slots()
+            .is_none(),
+            "duplicate source dependency identities refuse"
+        );
+        let mut relabeled_duplicate = expected.clone();
+        let Some(mut duplicate_site) = relabeled_duplicate.dependencies.first().cloned() else {
+            panic!("the input contract has a direct dependency");
+        };
+        duplicate_site.operation = "unreviewed alternate operation";
+        relabeled_duplicate.dependencies.push(duplicate_site);
+        assert!(
+            InputStackData {
+                result: Ok(relabeled_duplicate)
+            }
+            .source_dependency_stack_slots()
+            .is_none(),
+            "the operation label cannot disguise a duplicate source site and phase"
+        );
         let mut outcomes = Vec::new();
         for (edit, refusal) in [
             (
@@ -4883,6 +5071,7 @@ mod tests {
                 let recipe = analysis.operations.recipe();
                 assert!(!recipe.functions.is_empty());
                 assert_actual_roots(view.graph(), &analysis.marker, recipe);
+                assert_dependency_boundary_refusal(analysis, view.graph());
                 if declaration
                     .get("programs")
                     .and_then(Value::as_array)
@@ -4916,6 +5105,41 @@ mod tests {
         // Check owned census DATA only after the source and outer capture close.
         assert_eq!(guarded, 0, "patched current generated guard census");
         assert_dispatch_controls(dispatch);
+    }
+
+    fn assert_dependency_boundary_refusal(analysis: &OwnerAnalysis, graph: &Value) {
+        let schedule = owner_schedule_data(
+            analysis.operations.recipe(),
+            graph,
+            &analysis.owner,
+            &analysis.marker,
+        )
+        .unwrap_or_else(|error| panic!("source owner schedule: {error:?}"));
+        let source = generated_stack_data(analysis.operations.recipe(), &schedule)
+            .unwrap_or_else(|error| panic!("source generated stack: {error:?}"));
+        assert!(
+            !source
+                .source_dependency_stack_boundaries()
+                .expect("unique source dependency boundaries")
+                .is_empty()
+        );
+
+        let mut duplicate = source.clone();
+        let Some(duty) = duplicate
+            .shape
+            .duties
+            .iter()
+            .find(|duty| !matches!(&duty.kind, DutyKind::Cleanup))
+            .cloned()
+        else {
+            panic!("the generated owner has a dependency stack boundary");
+        };
+        duplicate.shape.duties.push(duty);
+        assert_eq!(
+            duplicate.source_dependency_stack_boundaries(),
+            Err(Refusal::DuplicateDependencyBoundary),
+            "one source site/phase cannot fund duplicate dependency slots"
+        );
     }
 
     struct DispatchControl {
