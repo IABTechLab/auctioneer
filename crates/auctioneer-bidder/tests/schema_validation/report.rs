@@ -169,15 +169,22 @@ struct Draft4TemporaryOwner {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct Draft4StorageComposition {
+    owners: Vec<Draft4TemporaryOwner>,
+    storage: SingleDispatchStorage,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageProofInputs {
     primitive_storage_coverage: Result<(), Refusal>,
-    draft4_temporary_owners: Result<Vec<Draft4TemporaryOwner>, Refusal>,
+    draft4_composition: Result<Draft4StorageComposition, Refusal>,
     entropy_lifetime_composition: Result<(), Refusal>,
 }
 
 impl StorageProofInputs {
     fn from_source_schedules(
         schedules: &[GeneratedStorageSchedule],
+        single_dispatch_storage: &Result<SingleDispatchStorage, Refusal>,
         storage_work_join: &Result<StorageWorkJoin, Refusal>,
         storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
     ) -> Self {
@@ -209,13 +216,28 @@ impl StorageProofInputs {
 
         draft4_temporary_owners
             .sort_by(|left, right| (&left.owner, &left.marker).cmp(&(&right.owner, &right.marker)));
+        let draft4_composition = if owner_roster_is_valid {
+            single_dispatch_storage
+                .as_ref()
+                .map_err(|_error| Refusal::MissingComponentStoragePremise)
+                .and_then(|storage| {
+                    storage_work_join
+                        .as_ref()
+                        .map_err(|_error| Refusal::MissingComponentStoragePremise)
+                        .and_then(|work| {
+                            compose_source_storage_peak(storage, &draft4_temporary_owners, work)
+                        })
+                })
+                .map(|storage| Draft4StorageComposition {
+                    owners: draft4_temporary_owners,
+                    storage,
+                })
+        } else {
+            Err(Refusal::MissingComponentStoragePremise)
+        };
         Self {
             primitive_storage_coverage,
-            draft4_temporary_owners: if owner_roster_is_valid {
-                Ok(draft4_temporary_owners)
-            } else {
-                Err(Refusal::MissingComponentStoragePremise)
-            },
+            draft4_composition,
             entropy_lifetime_composition: derive_storage_entropy_lifetime_composition(
                 schedules,
                 storage_work_join,
@@ -1617,11 +1639,11 @@ fn derive_current_derivations(
     };
     let storage_proof_inputs = StorageProofInputs::from_source_schedules(
         &generated_storage,
+        &single_dispatch_storage,
         &storage_work_join,
         &storage_entropy_population,
     );
     let storage = derive_storage_result(
-        &single_dispatch_storage,
         &storage_work_join,
         &callback_storage_peak_bytes,
         &storage_entropy_population,
@@ -2373,35 +2395,58 @@ fn compose_draft4_temporary_peaks(
     })
 }
 
+fn compose_source_storage_peak(
+    storage: &SingleDispatchStorage,
+    draft4_owners: &[Draft4TemporaryOwner],
+    work: &StorageWorkJoin,
+) -> Result<SingleDispatchStorage, Refusal> {
+    let storage_owners: BTreeSet<_> = storage.owner_peaks.keys().cloned().collect();
+    let mut work_owners = BTreeSet::new();
+    for owner in &work.owners {
+        let key = (owner.owner.clone(), owner.marker.clone());
+        let Some(bundle_peak) = storage.owner_peaks.get(&key) else {
+            return Err(Refusal::MissingComponentStoragePremise);
+        };
+        if !work_owners.insert(key)
+            || owner.bundle_peak_bytes != *bundle_peak
+            || (owner.hostname_callback_sites == 0) != (owner.callback_storage_bytes_once == 0)
+            || owner.callback_storage_bytes_once > owner.bundle_peak_bytes
+        {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+    }
+    if storage_owners != work_owners {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+
+    // The callback cache is already a component of each bundle peak; this
+    // adds only the separately-lived Draft-4 String at its owning validation.
+    compose_draft4_temporary_peaks(storage, draft4_owners)
+}
+
 // The component joins are necessary but not sufficient for the canonical
 // Storage row. Every reached primitive needs a storage disposition, and
 // RandomState overlap/retention must be owned at its actual lifetime sites.
 fn derive_storage_result(
-    single_dispatch_storage: &Result<SingleDispatchStorage, Refusal>,
     storage_work_join: &Result<StorageWorkJoin, Refusal>,
     callback_storage_peak_bytes: &Result<usize, Refusal>,
     storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
     proof_inputs: &StorageProofInputs,
 ) -> DerivationResult {
+    let composed_storage = proof_inputs
+        .draft4_composition
+        .as_ref()
+        .map(|composition| composition.storage.clone())
+        .map_err(|_error| Refusal::MissingComponentStoragePremise);
     let component_result = derive_storage_components_result(
-        single_dispatch_storage,
+        &composed_storage,
         storage_work_join,
         callback_storage_peak_bytes,
         storage_entropy_population,
     );
-    let draft4_composition = single_dispatch_storage
-        .as_ref()
-        .map_err(|_| Refusal::StorageLifecycle)
-        .and_then(|storage| {
-            proof_inputs
-                .draft4_temporary_owners
-                .as_ref()
-                .map_err(|_| Refusal::MissingComponentStoragePremise)
-                .and_then(|owners| compose_draft4_temporary_peaks(storage, owners))
-        });
     if component_result == DerivationResult::Complete
         && proof_inputs.primitive_storage_coverage.is_ok()
-        && draft4_composition.is_ok()
+        && proof_inputs.draft4_composition.is_ok()
         && proof_inputs.entropy_lifetime_composition.is_ok()
     {
         DerivationResult::Complete
@@ -4603,9 +4648,16 @@ mod tests {
     }
 
     fn assert_storage_completion_status(inspection: &ReportInspection) {
+        let composed_storage = inspection
+            .derivations
+            .storage_proof_inputs
+            .draft4_composition
+            .as_ref()
+            .map(|composition| composition.storage.clone())
+            .map_err(|_error| super::Refusal::MissingComponentStoragePremise);
         assert_eq!(
             super::derive_storage_components_result(
-                &inspection.derivations.single_dispatch_storage,
+                &composed_storage,
                 &inspection.derivations.storage_work_join,
                 &inspection.derivations.callback_storage_peak_bytes,
                 &inspection.derivations.storage_entropy_population,
@@ -4736,8 +4788,73 @@ mod tests {
         );
     }
 
+    fn assert_source_storage_peak_join_refusals(inspection: &ReportInspection) {
+        let base = match &inspection.derivations.single_dispatch_storage {
+            Ok(storage) => storage,
+            Err(error) => panic!("source cache bundle is available: {error:?}"),
+        };
+        let composition = match &inspection
+            .derivations
+            .storage_proof_inputs
+            .draft4_composition
+        {
+            Ok(composition) => composition,
+            Err(error) => panic!("source peak composition is available: {error:?}"),
+        };
+        let work = actual_storage_work_join(inspection);
+
+        let mut missing_owner = work.clone();
+        missing_owner.owners.pop();
+        assert_eq!(
+            super::compose_source_storage_peak(base, &composition.owners, &missing_owner),
+            Err(super::Refusal::MissingComponentStoragePremise),
+            "a missing Work owner cannot disappear from peak composition"
+        );
+
+        let mut duplicate_owner = work.clone();
+        let Some(first) = duplicate_owner.owners.first().cloned() else {
+            panic!("actual Work join has a storage owner");
+        };
+        duplicate_owner.owners.push(first);
+        assert_eq!(
+            super::compose_source_storage_peak(base, &composition.owners, &duplicate_owner),
+            Err(super::Refusal::MissingComponentStoragePremise),
+            "duplicate Work owners cannot hide a missing storage owner"
+        );
+
+        let mut changed_bundle = work.clone();
+        let Some(owner) = changed_bundle.owners.first_mut() else {
+            panic!("actual Work join has a storage owner");
+        };
+        owner.bundle_peak_bytes = owner
+            .bundle_peak_bytes
+            .checked_add(1)
+            .expect("source bundle leaves one representable mutation");
+        assert_eq!(
+            super::compose_source_storage_peak(base, &composition.owners, &changed_bundle),
+            Err(super::Refusal::MissingComponentStoragePremise),
+            "a changed Work bundle cannot borrow the component peak"
+        );
+
+        let mut missing_callback = work.clone();
+        let Some(owner) = missing_callback
+            .owners
+            .iter_mut()
+            .find(|owner| owner.hostname_callback_sites > 0)
+        else {
+            panic!("actual source includes a hostname callback owner");
+        };
+        owner.callback_storage_bytes_once = 0;
+        assert_eq!(
+            super::compose_source_storage_peak(base, &composition.owners, &missing_callback),
+            Err(super::Refusal::MissingComponentStoragePremise),
+            "callback storage cannot be omitted from its bundle owner"
+        );
+    }
+
     fn assert_storage_proof_prerequisites_refuse_independently(inspection: &ReportInspection) {
         assert_actual_iterator_storage_effects(inspection);
+        assert_source_storage_peak_join_refusals(inspection);
         let mut expected_draft4_owners = inspection
             .derivations
             .generated_storage
@@ -4759,6 +4876,37 @@ mod tests {
         expected_draft4_owners
             .sort_by(|left, right| (&left.owner, &left.marker).cmp(&(&right.owner, &right.marker)));
         assert!(!expected_draft4_owners.is_empty());
+        let composition = match &inspection
+            .derivations
+            .storage_proof_inputs
+            .draft4_composition
+        {
+            Ok(composition) => composition,
+            Err(error) => panic!("source Draft-4 storage composition: {error:?}"),
+        };
+        assert_eq!(composition.owners, expected_draft4_owners);
+        let base_storage = match &inspection.derivations.single_dispatch_storage {
+            Ok(storage) => storage,
+            Err(error) => panic!("source single-dispatch cache bundle: {error:?}"),
+        };
+        let mut expected_owner_peaks = base_storage.owner_peaks.clone();
+        for owner in &expected_draft4_owners {
+            let Some(peak) =
+                expected_owner_peaks.get_mut(&(owner.owner.clone(), owner.marker.clone()))
+            else {
+                panic!("Draft-4 temporary maps to an existing source owner");
+            };
+            *peak = peak
+                .checked_add(super::DRAFT4_TEMPORARY_PEAK_BYTES)
+                .expect("independent source owner peak remains representable");
+        }
+        let expected_peak = expected_owner_peaks
+            .values()
+            .copied()
+            .max()
+            .expect("the actual source contains cache owners");
+        assert_eq!(composition.storage.owner_peaks, expected_owner_peaks);
+        assert_eq!(composition.storage.peak_bytes, expected_peak);
         let unclassified_primitives = inspection
             .derivations
             .generated_storage
@@ -4790,14 +4938,6 @@ mod tests {
                 .primitive_storage_coverage,
             Err(super::Refusal::MissingComponentStoragePremise),
             "unclassified Equality/Uniqueness calls keep source-storage coverage incomplete"
-        );
-        assert_eq!(
-            inspection
-                .derivations
-                .storage_proof_inputs
-                .draft4_temporary_owners,
-            Ok(expected_draft4_owners),
-            "Draft-4 temporary ownership is derived from actual reached source sites"
         );
         assert_eq!(
             inspection
@@ -4880,17 +5020,25 @@ mod tests {
         let inputs = [
             super::StorageProofInputs {
                 primitive_storage_coverage: Err(super::Refusal::MissingComponentStoragePremise),
-                draft4_temporary_owners: Ok(Vec::new()),
+                draft4_composition: inspection
+                    .derivations
+                    .storage_proof_inputs
+                    .draft4_composition
+                    .clone(),
                 entropy_lifetime_composition: Ok(()),
             },
             super::StorageProofInputs {
                 primitive_storage_coverage: Ok(()),
-                draft4_temporary_owners: Err(super::Refusal::MissingComponentStoragePremise),
+                draft4_composition: Err(super::Refusal::MissingComponentStoragePremise),
                 entropy_lifetime_composition: Ok(()),
             },
             super::StorageProofInputs {
                 primitive_storage_coverage: Ok(()),
-                draft4_temporary_owners: Ok(Vec::new()),
+                draft4_composition: inspection
+                    .derivations
+                    .storage_proof_inputs
+                    .draft4_composition
+                    .clone(),
                 entropy_lifetime_composition: Err(
                     super::Refusal::MissingEntropyLifetimeComposition,
                 ),
@@ -4899,7 +5047,6 @@ mod tests {
         for proof_inputs in inputs {
             assert_eq!(
                 super::derive_storage_result(
-                    &inspection.derivations.single_dispatch_storage,
                     &inspection.derivations.storage_work_join,
                     &inspection.derivations.callback_storage_peak_bytes,
                     &inspection.derivations.storage_entropy_population,
