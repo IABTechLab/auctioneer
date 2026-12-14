@@ -306,6 +306,10 @@ pub(in crate::schema_validation) struct GeneratedDispatchStackData {
 }
 
 impl GeneratedDispatchStackData {
+    pub(in crate::schema_validation) fn dispatcher_identity(&self) -> &str {
+        &self.dispatcher
+    }
+
     pub(in crate::schema_validation) fn association(&self) -> (&str, &str, [usize; 2]) {
         (
             &self.owner,
@@ -316,6 +320,10 @@ impl GeneratedDispatchStackData {
 
     pub(in crate::schema_validation) fn caller_forwarding(&self) -> &OriginalCall {
         &self.forwarding
+    }
+
+    pub(in crate::schema_validation) fn root_calls(&self) -> [OriginalCall; 2] {
+        self.calls.each_ref().map(|call| call.source.clone())
     }
 
     pub(in crate::schema_validation) fn caller_frame_unavailable(&self) -> bool {

@@ -566,7 +566,11 @@ struct StructuralStackOwnerSource {
     source_dependency_boundaries: Vec<stack::SourceDependencyStackBoundary>,
     dispatch_owner: String,
     dispatch_marker: String,
+    dispatch_function: String,
     dispatch_roots: [usize; 2],
+    dispatch_forwarding_call: operations::source_syntax::OriginalCall,
+    dispatch_root_calls: [operations::source_syntax::OriginalCall; 2],
+    dispatch_frame_unavailable: bool,
     dispatch_release_roster: Vec<(String, String)>,
 }
 
@@ -650,7 +654,11 @@ fn derive_partial_structural_stack_source(
             source_dependency_boundaries,
             dispatch_owner: association.0.to_owned(),
             dispatch_marker: association.1.to_owned(),
+            dispatch_function: dispatch.dispatcher_identity().to_owned(),
             dispatch_roots: association.2,
+            dispatch_forwarding_call: dispatch.caller_forwarding().clone(),
+            dispatch_root_calls: dispatch.root_calls(),
+            dispatch_frame_unavailable: dispatch.caller_frame_unavailable(),
             dispatch_release_roster,
         });
     }
@@ -747,7 +755,27 @@ fn check_source_dependency_stack_rosters(
         let expected = stack_data
             .source_dependency_stack_boundaries()
             .map_err(|_error| Refusal::IncompleteSource)?;
-        if expected.is_empty() || owner.source_dependency_boundaries != expected {
+        let dispatch = schedule
+            .dispatch
+            .as_ref()
+            .map_err(|_error| Refusal::IncompleteSource)?;
+        let (dispatch_owner, dispatch_marker, dispatch_roots) = dispatch.association();
+        let mut expected_release_roster = dispatch
+            .release_roster()
+            .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
+            .collect::<Vec<_>>();
+        expected_release_roster.sort();
+        if expected.is_empty()
+            || owner.source_dependency_boundaries != expected
+            || owner.dispatch_owner != dispatch_owner
+            || owner.dispatch_marker != dispatch_marker
+            || owner.dispatch_function != dispatch.dispatcher_identity()
+            || owner.dispatch_roots != dispatch_roots
+            || owner.dispatch_forwarding_call != *dispatch.caller_forwarding()
+            || owner.dispatch_root_calls != dispatch.root_calls()
+            || owner.dispatch_frame_unavailable != dispatch.caller_frame_unavailable()
+            || owner.dispatch_release_roster != expected_release_roster
+        {
             return Err(Refusal::IncompleteSource);
         }
     }
@@ -5119,6 +5147,12 @@ mod tests {
                 .iter()
                 .all(|owner| !owner.source_dependency_boundaries.is_empty())
         );
+        assert!(
+            composition
+                .owners
+                .iter()
+                .all(|owner| owner.dispatch_frame_unavailable)
+        );
         assert_eq!(composition.coordinator_calls.len(), 22);
         assert!(!composition.caller_admission_calls.is_empty());
         assert!(composition.caller_contract_present);
@@ -5141,6 +5175,19 @@ mod tests {
             ),
             Err(super::Refusal::IncompleteSource),
             "a missing generated dependency boundary cannot borrow its source roster"
+        );
+
+        let mut changed = composition.clone();
+        changed.owners[0].dispatch_root_calls[1]
+            .callee
+            .push_str("_drift");
+        assert_eq!(
+            super::check_source_dependency_stack_rosters(
+                &changed,
+                &inspection.derivations.generated_storage,
+            ),
+            Err(super::Refusal::IncompleteSource),
+            "a dispatcher callback cannot point at a different generated entry"
         );
 
         let mut changed = composition.clone();
