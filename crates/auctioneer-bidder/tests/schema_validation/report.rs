@@ -574,6 +574,7 @@ struct StructuralStackOwnerSource {
 // slots are intentionally absent, so this cannot complete StructuralStack.
 struct StructuralStackSourceComposition {
     owners: Vec<StructuralStackOwnerSource>,
+    input_stack: stack::InputStackData,
     input_function_frames: Vec<&'static str>,
     input_target_bytes_unavailable: bool,
     coordinator_stack: stack::CoordinatorStackData,
@@ -685,6 +686,7 @@ fn derive_partial_structural_stack_source(
         .collect();
     let composition = StructuralStackSourceComposition {
         owners,
+        input_stack: input_stack.clone(),
         input_function_frames: input_stack
             .function_frames()
             .ok_or(Refusal::IncompleteSource)?,
@@ -832,7 +834,14 @@ fn input_stack_source_is_composed(composition: &StructuralStackSourceComposition
         .active_paths
         .iter()
         .find(|path| path.site == "measure_input");
-    composition.input_function_frames.as_slice() == expected_frames.as_slice()
+    composition.input_stack.function_frames().as_deref()
+        == Some(composition.input_function_frames.as_slice())
+        && composition
+            .input_stack
+            .cleanup_path_count()
+            .is_some_and(|count| count > 0)
+        && composition.input_stack.target_frames_unavailable() == Some(true)
+        && composition.input_function_frames.as_slice() == expected_frames.as_slice()
         && measure_input.and_then(|path| path.frames.last().copied())
             == Some("measure_schema_input")
 }
@@ -5038,6 +5047,12 @@ mod tests {
             inspection.derivations.generated_storage.len()
         );
         assert_eq!(composition.input_function_frames.len(), 10);
+        assert!(
+            composition
+                .input_stack
+                .cleanup_path_count()
+                .is_some_and(|count| count > 0)
+        );
         assert!(composition.input_target_bytes_unavailable);
         assert_eq!(composition.coordinator_stack.frames.len(), 4);
         assert!(composition.coordinator_stack.target_frames_unavailable);

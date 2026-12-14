@@ -1348,7 +1348,7 @@ struct InputCleanup {
     exits: Vec<InputExit>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct InputStackContract {
     // Only the schema-input walk, never whole-request preflight as a P root.
     root: InputFunction,
@@ -1362,7 +1362,7 @@ struct InputStackContract {
     cleanup: Vec<InputCleanup>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum InputStackRefusal {
     MissingFunction(InputFunction),
     DuplicateFunction(InputFunction),
@@ -1372,7 +1372,7 @@ enum InputStackRefusal {
 
 // Retain the whole conditional projection, including its original refusal.
 // This is source DATA, not common completeness or a target-frame receipt.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct InputStackData {
     result: Result<InputStackContract, InputStackRefusal>,
 }
@@ -1420,6 +1420,13 @@ impl InputStackData {
             .as_ref()
             .ok()
             .map(input_derivation::function_frames)
+    }
+
+    pub(in crate::schema_validation) fn cleanup_path_count(&self) -> Option<usize> {
+        self.result
+            .as_ref()
+            .ok()
+            .map(|contract| contract.cleanup.len())
     }
 
     pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> Option<bool> {
