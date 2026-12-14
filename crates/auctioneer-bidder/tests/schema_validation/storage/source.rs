@@ -1267,14 +1267,14 @@ fn borrowed_iterator_constructor(
     let Some(method) = callee.strip_prefix(&prefix) else {
         return false;
     };
-    let Some(item) = borrowed_iterator_result(&receiver_data.ty, method) else {
+    let Some(result_ty) = borrowed_iterator_result(&receiver_data.ty, method) else {
         return false;
     };
     receiver_data.borrowed
         && result_data.borrowed
         && receiver_data.place == result_data.place
         && receiver_data.origin == result_data.origin
-        && result_data.ty == Ty::Iterator(Box::new(item))
+        && result_data.ty == result_ty
 }
 
 fn primitive_access_storage_effect(
@@ -1379,12 +1379,24 @@ fn primitive_storage_effect(
             Some(Effect::HostnameCallbackCache)
         }
         Primitive::StateMapConstruction
-            if matches!(
-                callee,
-                "std::collections::HashMap::new"
-                    | "std::collections::HashMap::default"
-                    | "std::hash::RandomState::default"
-            ) =>
+            if receiver_binding.is_none()
+                && result_binding.is_some_and(|binding| {
+                    !binding.borrowed
+                        && binding.place.is_empty()
+                        && binding.declaration.is_none()
+                        && matches!(&binding.origin, Origin::Temporary(_))
+                        && match (callee, &binding.ty) {
+                            (
+                                "std::collections::HashMap::new"
+                                | "std::collections::HashMap::default",
+                                Ty::Named(owner),
+                            ) => owner == "StateMap",
+                            ("std::hash::RandomState::default", Ty::Named(owner)) => {
+                                owner == "std::hash::RandomState"
+                            }
+                            _ => false,
+                        }
+                }) =>
         {
             Some(Effect::ExistingCacheBundle)
         }
@@ -1658,8 +1670,28 @@ mod tests {
         callee: &str,
         expected: super::PrimitiveStorageEffect,
     ) {
+        let result_type = match (helper, callee) {
+            (
+                Primitive::StateMapConstruction,
+                "std::collections::HashMap::new" | "std::collections::HashMap::default",
+            ) => Some("StateMap"),
+            (Primitive::StateMapConstruction, "std::hash::RandomState::default") => {
+                Some("std::hash::RandomState")
+            }
+            _ => None,
+        };
+        let result = result_type.map(|owner| Binding {
+            ty: Ty::Named(owner.to_owned()),
+            place: String::new(),
+            borrowed: false,
+            origin: Origin::Temporary(Site {
+                function: 0,
+                lexical: vec![0],
+            }),
+            declaration: None,
+        });
         assert_eq!(
-            super::primitive_storage_effect(helper, callee, None, None),
+            super::primitive_storage_effect(helper, callee, None, result.as_ref()),
             Some(expected),
             "{callee}"
         );
@@ -1846,10 +1878,12 @@ mod tests {
         for (helper, ty, method) in specialized_accessors {
             assert_typed_storage_effect(helper, ty, method, Effect::NoAdditionalHeap);
         }
+        assert_iterator_storage_effects_match_lowered_results();
     }
 
     #[test]
     fn primitive_storage_effects_refuse_unmatched_callee_and_receiver_types() {
+        assert_state_map_storage_effects_refuse_wrong_result_types_and_ownership();
         assert_eq!(
             super::primitive_storage_effect(
                 Primitive::Numeric,
@@ -1999,6 +2033,113 @@ mod tests {
                 Some(&detached_result),
             ),
             None
+        );
+    }
+
+    fn assert_iterator_storage_effects_match_lowered_results() {
+        let syntax = syn::parse_quote! {
+            fn is_valid(instance: &serde_json::Value) -> bool {
+                match instance {
+                    serde_json::Value::Array(arr) => arr.iter().all(|value| value.is_null()),
+                    serde_json::Value::Object(obj) => {
+                        obj.iter().all(|(key, value)| value.is_null())
+                            && obj.values().all(|value| value.is_null())
+                            && obj.keys().all(|key| key.is_empty())
+                    }
+                    _ => true,
+                }
+            }
+        };
+        let operations = operations::classify_source_body(&syntax, &[], &[])
+            .expect("borrowed iterator source passes the shared lowerer");
+        let mut constructors = BTreeSet::new();
+        for function in operations.recipe().functions.values() {
+            model::walk(&function.body, &mut |op| {
+                if let Kind::Primitive {
+                    lemma: Primitive::IteratorProtocol,
+                    callee,
+                    receiver,
+                    ..
+                } = &op.kind
+                {
+                    assert_eq!(
+                        super::primitive_storage_effect(
+                            Primitive::IteratorProtocol,
+                            callee,
+                            receiver.as_ref(),
+                            Some(&op.value),
+                        ),
+                        Some(super::PrimitiveStorageEffect::NoAdditionalHeap),
+                    );
+                    constructors.insert(callee.clone());
+                }
+                Ok(())
+            })
+            .expect("walk the lowered iterator constructors");
+        }
+        assert_eq!(
+            constructors,
+            BTreeSet::from([
+                "Array::iter".to_owned(),
+                "Map::iter".to_owned(),
+                "Map::values".to_owned(),
+                "Map::keys".to_owned(),
+            ]),
+        );
+    }
+
+    fn assert_state_map_storage_effects_refuse_wrong_result_types_and_ownership() {
+        let result = Binding {
+            ty: Ty::Named("StateMap".to_owned()),
+            place: String::new(),
+            borrowed: false,
+            origin: Origin::Temporary(Site {
+                function: 0,
+                lexical: vec![0],
+            }),
+            declaration: None,
+        };
+        for (callee, ty) in [
+            ("std::collections::HashMap::new", Ty::Map),
+            (
+                "std::collections::HashMap::default",
+                Ty::Named("std::hash::RandomState".to_owned()),
+            ),
+            ("std::hash::RandomState::default", result.ty.clone()),
+            ("unreviewed::StateMap::new", result.ty.clone()),
+        ] {
+            let mut wrong_result = result.clone();
+            wrong_result.ty = ty;
+            assert_eq!(
+                super::primitive_storage_effect(
+                    Primitive::StateMapConstruction,
+                    callee,
+                    None,
+                    Some(&wrong_result),
+                ),
+                None,
+                "{callee}",
+            );
+        }
+        let mut borrowed_result = result.clone();
+        borrowed_result.borrowed = true;
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::StateMapConstruction,
+                "std::collections::HashMap::new",
+                None,
+                Some(&borrowed_result),
+            ),
+            None,
+        );
+        assert_eq!(
+            super::primitive_storage_effect(
+                Primitive::StateMapConstruction,
+                "std::collections::HashMap::new",
+                Some(&result),
+                Some(&result),
+            ),
+            None,
         );
     }
 

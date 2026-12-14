@@ -303,12 +303,17 @@ impl GeneratedStackData {
                 });
             }
         }
-        let mut identities = BTreeSet::new();
-        if boundaries
-            .iter()
-            .any(|boundary| !identities.insert((boundary.site.clone(), boundary.phase.clone())))
-        {
-            return Err(Refusal::DuplicateDependencyBoundary);
+        let mut identities: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for boundary in &boundaries {
+            // Nested dependency entries deliberately retain the original
+            // lexical Site. Their distinct operations still need separate slots.
+            let operations = identities
+                .entry((boundary.site.clone(), boundary.phase.clone()))
+                .or_default();
+            if operations.contains(&&boundary.operation) {
+                return Err(Refusal::DuplicateDependencyBoundary);
+            }
+            operations.push(&boundary.operation);
         }
         Ok(boundaries)
     }
@@ -3242,9 +3247,9 @@ mod tests {
         InputDescent, InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback,
         InputRecurrence, InputRelease, InputSerialization, InputSite, InputStackContract,
         InputStackData, InputStackRefusal, InputVisitBound, OriginalCall, OwnerAnalysis,
-        PartialCleanupPath, Refusal, StackDuty, StackShape, UnwindCleanupPath, check_sources,
-        derive_input_stack, derive_shape, generated_stack_data, partial_cleanup_paths,
-        unwind_cleanup_paths,
+        PartialCleanupPath, Refusal, SourceDependencyOperation, SourceDependencyPhase, StackDuty,
+        StackShape, UnwindCleanupPath, check_sources, derive_input_stack, derive_shape,
+        generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
     };
     use crate::schema_build::application::CapturedSeed;
     use crate::schema_residency::{descriptor::ValidationView, with_current_descriptor};
@@ -5105,6 +5110,62 @@ mod tests {
         // Check owned census DATA only after the source and outer capture close.
         assert_eq!(guarded, 0, "patched current generated guard census");
         assert_dispatch_controls(dispatch);
+    }
+
+    #[test]
+    fn dependency_stack_slots_distinguish_operations_at_a_shared_source_site() {
+        let site = Site {
+            function: 0,
+            lexical: vec![1],
+        };
+        let callees = [
+            "std::collections::HashMap::new",
+            "std::collections::HashMap::default",
+            "std::hash::RandomState::default",
+        ];
+        let mut data = GeneratedStackData {
+            shape: StackShape {
+                roots: vec![0],
+                frames: Vec::new(),
+                calls: Vec::new(),
+                paths: Vec::new(),
+                duties: callees
+                    .iter()
+                    .map(|callee| StackDuty {
+                        site: site.clone(),
+                        kind: DutyKind::Primitive(
+                            Primitive::StateMapConstruction,
+                            (*callee).to_owned(),
+                        ),
+                    })
+                    .collect(),
+            },
+            partial_cleanup: Vec::new(),
+            unwind_cleanup: Vec::new(),
+        };
+        let boundaries = data.source_dependency_stack_boundaries().unwrap();
+        assert_eq!(boundaries.len(), 3);
+        for (boundary, callee) in boundaries.iter().zip(callees) {
+            assert_eq!(boundary.site, site);
+            assert_eq!(boundary.phase, SourceDependencyPhase::Operation);
+            assert_eq!(
+                boundary.operation,
+                SourceDependencyOperation::Primitive {
+                    primitive: Primitive::StateMapConstruction,
+                    callee: callee.to_owned(),
+                }
+            );
+        }
+        for index in 0..3 {
+            let duplicate = data.shape.duties[index].clone();
+            data.shape.duties.push(duplicate.clone());
+            assert_eq!(
+                data.source_dependency_stack_boundaries(),
+                Err(Refusal::DuplicateDependencyBoundary)
+            );
+            assert_eq!(data.shape.duties.pop(), Some(duplicate));
+        }
+        assert_eq!(data.source_dependency_stack_boundaries(), Ok(boundaries));
     }
 
     fn assert_dependency_boundary_refusal(analysis: &OwnerAnalysis, graph: &Value) {

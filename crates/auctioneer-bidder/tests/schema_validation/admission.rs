@@ -1261,8 +1261,11 @@ mod tests {
                 "shape_correspondence":{"status":"Incomplete","reason":"source_affine_coefficients_not_closed"},
                 "attempted_work":{"status":"Incomplete","reason":"caller_attempt_closure_not_closed"}
             },
+            "external_storage_slots":[{"slot":"thread_retained_random_state_storage",
+                "status":"required_target_fact", "common_peak_accounting":"outside_pending_target_bound"}],
             "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
-                "clock_service_facts","entropy_service_facts","target_policy_and_funding_acceptance"],
+                "clock_service_facts","entropy_service_facts","thread_retained_random_state_storage",
+                "target_policy_and_funding_acceptance"],
             "observations":{"status":"not_collected","scope":"non_qualifying","rows":[]},
             "numeric_policy_adequacy":"not_evaluated", "attempted_work_funding":"not_established",
             "target_status":"TargetIncomplete", "resource_qualification":false,

@@ -199,6 +199,15 @@ fn iterator_effect(
     Ok(helper_ledger(units, Some(advances), map_visits))
 }
 
+pub(super) fn j1_source_effects(
+    _constants: &RequiredConstants,
+    _bytes: u64,
+    _nodes: u64,
+    _inputs: &[(u64, u64)],
+) -> Result<WorkLedger, EffectRefusal> {
+    Err(EffectRefusal::Inputs)
+}
+
 pub(super) fn i1_source_effects(
     constants: &RequiredConstants,
     inputs: &[(IteratorCollection, u64, u64)],
@@ -651,6 +660,54 @@ mod tests {
             .map(|(_, result)| result)
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn json_lookup_effects_lift_caps_before_population_and_preserve_unknown_units() {
+        let packet = packet();
+        for (bytes, nodes, query, calls, visits, scans) in [
+            (0, 0, 5, 1, 2, 0),
+            (7, 3, 5, 2, 16, 88),
+            (11, 3, 5, 2, 16, 104),
+            (7, 4, 5, 2, 20, 108),
+            (7, 3, 1, 2, 16, 40),
+            (7, 3, 5, 0, 0, 0),
+        ] {
+            let actual =
+                j1_source_effects(&packet.constants, bytes, nodes, &[(query, calls)]).unwrap();
+            assert_eq!(
+                actual.components(),
+                [
+                    None,
+                    None,
+                    None,
+                    Some(visits),
+                    None,
+                    None,
+                    Some(scans),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ]
+            );
+        }
+        let two = j1_source_effects(&packet.constants, 7, 3, &[(5, 2), (1, 3)]).unwrap();
+        assert_eq!(two.map_visits, Some(40));
+        assert_eq!(two.scanned_bytes, Some(148));
+        for calls in [0, 1] {
+            assert_eq!(
+                j1_source_effects(&packet.constants, u64::MAX, 3, &[(5, calls)]),
+                Err(EffectRefusal::Overflow)
+            );
+            assert_eq!(
+                j1_source_effects(&packet.constants, 7, u64::MAX, &[(0, calls)]),
+                Err(EffectRefusal::Overflow)
+            );
+        }
     }
 
     #[test]
