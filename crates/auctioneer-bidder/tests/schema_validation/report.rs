@@ -561,6 +561,7 @@ struct StructuralStackOwnerSource {
     function_frames: Vec<usize>,
     generated_call_edges: Vec<stack::SourceStackCallEdge>,
     generated_active_paths: Vec<stack::SourceStackActivePath>,
+    composed_paths: Vec<GeneratedStackSourcePath>,
     target_frames_unavailable: bool,
     cache_initializers: usize,
     partial_cleanup_paths: usize,
@@ -574,6 +575,15 @@ struct StructuralStackOwnerSource {
     dispatch_root_calls: [operations::source_syntax::OriginalCall; 2],
     dispatch_frame_unavailable: bool,
     dispatch_release_roster: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct GeneratedStackSourcePath {
+    coordinator_frames: Vec<&'static str>,
+    dispatcher: String,
+    dispatch_call: operations::source_syntax::OriginalCall,
+    generated_root: usize,
+    generated_path: stack::SourceStackActivePath,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -600,6 +610,9 @@ fn derive_partial_structural_stack_source(
     caller: &Result<work::CallerInspection, work::CallerRefusal>,
     coordinator_calls: &BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 ) -> Result<StructuralStackSourceComposition, Refusal> {
+    let coordinator_stack_data = coordinator_stack
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
     let mut owners = Vec::with_capacity(schedules.len());
     for row in schedules {
         let stack_data = row
@@ -644,6 +657,15 @@ fn derive_partial_structural_stack_source(
             .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
             .collect::<Vec<_>>();
         dispatch_release_roster.sort();
+        let dispatch_root_calls = dispatch.root_calls();
+        let generated_active_paths = stack_data.source_active_paths();
+        let composed_paths = compose_generated_stack_paths(
+            coordinator_stack_data,
+            dispatch.dispatcher_identity(),
+            association.2,
+            &dispatch_root_calls,
+            &generated_active_paths,
+        )?;
         owners.push(StructuralStackOwnerSource {
             owner: row.owner.clone(),
             marker: row.marker.clone(),
@@ -651,7 +673,8 @@ fn derive_partial_structural_stack_source(
             generated_roots,
             function_frames: stack_data.function_frames().collect(),
             generated_call_edges: stack_data.source_call_edges(),
-            generated_active_paths: stack_data.source_active_paths(),
+            generated_active_paths,
+            composed_paths,
             target_frames_unavailable: stack_data.target_frames_unavailable(),
             cache_initializers: initializer_count,
             partial_cleanup_paths,
@@ -662,7 +685,7 @@ fn derive_partial_structural_stack_source(
             dispatch_function: dispatch.dispatcher_identity().to_owned(),
             dispatch_roots: association.2,
             dispatch_forwarding_call: dispatch.caller_forwarding().clone(),
-            dispatch_root_calls: dispatch.root_calls(),
+            dispatch_root_calls,
             dispatch_frame_unavailable: dispatch.caller_frame_unavailable(),
             dispatch_release_roster,
         });
@@ -680,9 +703,6 @@ fn derive_partial_structural_stack_source(
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?
         .clone();
-    let coordinator_stack = coordinator_stack
-        .as_ref()
-        .map_err(|_error| Refusal::IncompleteSource)?;
     let mut caller_functions = caller.functions.keys().cloned().collect::<Vec<_>>();
     caller_functions.sort();
     let mut caller_admission_calls = caller
@@ -716,7 +736,7 @@ fn derive_partial_structural_stack_source(
         input_target_bytes_unavailable: input_stack
             .target_frames_unavailable()
             .ok_or(Refusal::IncompleteSource)?,
-        coordinator_stack: coordinator_stack.clone(),
+        coordinator_stack: coordinator_stack_data.clone(),
         coordinator_calls: coordinator_calls
             .iter()
             .map(|(function, calls)| (function.clone(), calls.clone()))
@@ -731,6 +751,42 @@ fn derive_partial_structural_stack_source(
     check_exchange_caller_source(&composition, caller)?;
     check_source_generated_stack_rosters(&composition, schedules)?;
     Ok(composition)
+}
+
+fn compose_generated_stack_paths(
+    coordinator: &stack::CoordinatorStackData,
+    dispatcher: &str,
+    roots: [usize; 2],
+    dispatch_calls: &[operations::source_syntax::OriginalCall; 2],
+    generated_paths: &[stack::SourceStackActivePath],
+) -> Result<Vec<GeneratedStackSourcePath>, Refusal> {
+    let mut callbacks = coordinator
+        .active_paths
+        .iter()
+        .filter(|path| path.site == "validation_callback");
+    let callback = callbacks.next().ok_or(Refusal::IncompleteSource)?;
+    if callbacks.next().is_some() || generated_paths.is_empty() {
+        return Err(Refusal::IncompleteSource);
+    }
+
+    generated_paths
+        .iter()
+        .map(|path| {
+            let Some(stack::SourceStackFrame::Function(root)) = path.frames.first() else {
+                return Err(Refusal::IncompleteSource);
+            };
+            let Some(call_index) = roots.iter().position(|candidate| candidate == root) else {
+                return Err(Refusal::IncompleteSource);
+            };
+            Ok(GeneratedStackSourcePath {
+                coordinator_frames: callback.frames.clone(),
+                dispatcher: dispatcher.to_owned(),
+                dispatch_call: dispatch_calls[call_index].clone(),
+                generated_root: *root,
+                generated_path: path.clone(),
+            })
+        })
+        .collect()
 }
 
 fn check_exchange_caller_source(
@@ -806,6 +862,14 @@ fn check_source_generated_stack_rosters(
             .as_ref()
             .map_err(|_error| Refusal::IncompleteSource)?;
         let (dispatch_owner, dispatch_marker, dispatch_roots) = dispatch.association();
+        let dispatch_root_calls = dispatch.root_calls();
+        let expected_composed_paths = compose_generated_stack_paths(
+            &composition.coordinator_stack,
+            dispatch.dispatcher_identity(),
+            dispatch_roots,
+            &dispatch_root_calls,
+            &expected_active_paths,
+        )?;
         let mut expected_release_roster = dispatch
             .release_roster()
             .map(|(owner, marker)| (owner.to_owned(), marker.to_owned()))
@@ -816,6 +880,7 @@ fn check_source_generated_stack_rosters(
             || expected_active_paths.is_empty()
             || owner.generated_call_edges != expected_call_edges
             || owner.generated_active_paths != expected_active_paths
+            || owner.composed_paths != expected_composed_paths
             || owner.dispatch_owner != dispatch_owner
             || owner.dispatch_marker != dispatch_marker
             || owner.dispatch_function != dispatch.dispatcher_identity()
@@ -5214,6 +5279,12 @@ mod tests {
             composition
                 .owners
                 .iter()
+                .all(|owner| owner.composed_paths.len() == owner.generated_active_paths.len())
+        );
+        assert!(
+            composition
+                .owners
+                .iter()
                 .all(|owner| owner.dispatch_frame_unavailable)
         );
         assert_eq!(composition.coordinator_calls.len(), 22);
@@ -5249,6 +5320,17 @@ mod tests {
             ),
             Err(super::Refusal::IncompleteSource),
             "a missing generated active path cannot disappear from source composition"
+        );
+
+        let mut changed = composition.clone();
+        changed.owners[0].composed_paths.pop();
+        assert_eq!(
+            super::check_source_generated_stack_rosters(
+                &changed,
+                &inspection.derivations.generated_storage,
+            ),
+            Err(super::Refusal::IncompleteSource),
+            "a generated path must retain its coordinator and dispatcher prefix"
         );
 
         let Some(owner_index) = composition
