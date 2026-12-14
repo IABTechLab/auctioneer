@@ -598,6 +598,7 @@ struct StructuralStackSourceComposition {
     owners: Vec<StructuralStackOwnerSource>,
     input_stack: stack::InputStackData,
     input_function_frames: Vec<&'static str>,
+    input_dependency_stack_slots: Vec<stack::InputDependencyStackSlot>,
     input_target_bytes_unavailable: bool,
     coordinator_stack: stack::CoordinatorStackData,
     coordinator_calls: Vec<(String, Vec<operations::source_syntax::OriginalCall>)>,
@@ -731,6 +732,9 @@ fn derive_partial_structural_stack_source(
     let input_stack = input_stack
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?;
+    let input_dependency_stack_slots = input_stack
+        .source_dependency_stack_slots()
+        .ok_or(Refusal::IncompleteSource)?;
     let caller = caller_data;
     let caller_contract = caller
         .contract
@@ -755,6 +759,7 @@ fn derive_partial_structural_stack_source(
         input_function_frames: input_stack
             .function_frames()
             .ok_or(Refusal::IncompleteSource)?,
+        input_dependency_stack_slots,
         input_target_bytes_unavailable: input_stack
             .target_frames_unavailable()
             .ok_or(Refusal::IncompleteSource)?,
@@ -1029,6 +1034,18 @@ fn check_structural_stack_source_composition(
 ) -> Result<(), Refusal> {
     if composition.owners.is_empty()
         || composition.input_function_frames.is_empty()
+        || composition.input_dependency_stack_slots.is_empty()
+        || composition
+            .input_dependency_stack_slots
+            .windows(2)
+            .any(|pair| {
+                pair.first()
+                    .zip(pair.get(1))
+                    .is_some_and(|(previous, current)| previous >= current)
+            })
+        || composition.input_dependency_stack_slots.iter().any(|slot| {
+            slot.function.is_empty() || slot.expression.is_empty() || slot.operation.is_empty()
+        })
         || !input_stack_source_is_composed(composition)
         || !composition.input_target_bytes_unavailable
         || !coordinator_stack_source_is_composed(&composition.coordinator_stack)
@@ -1080,6 +1097,14 @@ fn check_structural_stack_source_composition(
             != composition.coordinator_budget_call
         || find_budget_validation_call(&composition.coordinator_calls)?
             != composition.budget_validation_call
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    if composition
+        .input_stack
+        .source_dependency_stack_slots()
+        .as_deref()
+        != Some(composition.input_dependency_stack_slots.as_slice())
     {
         return Err(Refusal::IncompleteSource);
     }
@@ -5390,6 +5415,7 @@ mod tests {
             inspection.derivations.generated_storage.len()
         );
         assert_eq!(composition.input_function_frames.len(), 10);
+        assert!(!composition.input_dependency_stack_slots.is_empty());
         assert!(
             composition
                 .input_stack
@@ -5767,6 +5793,14 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "a missing input function refuses the source composition"
+        );
+
+        let mut changed = composition.clone();
+        changed.input_dependency_stack_slots.pop();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "a missing input dependency slot refuses the source composition"
         );
 
         let mut changed = composition.clone();

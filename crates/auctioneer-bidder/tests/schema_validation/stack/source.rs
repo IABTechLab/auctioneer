@@ -1559,6 +1559,15 @@ pub(in crate::schema_validation) struct InputStackData {
     result: Result<InputStackContract, InputStackRefusal>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(in crate::schema_validation) struct InputDependencyStackSlot {
+    pub function: &'static str,
+    pub expression: String,
+    pub occurrence: usize,
+    pub phase: &'static str,
+    pub operation: &'static str,
+}
+
 // Source-derived coordinator path data, not target frame bytes or a complete
 // stack certificate. The report joins its callback boundary to generated roots.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1635,6 +1644,121 @@ impl InputStackData {
                     .iter()
                     .all(|callback| callback.bytes.is_none())
         })
+    }
+
+    pub(in crate::schema_validation) fn source_dependency_stack_slots(
+        &self,
+    ) -> Option<Vec<InputDependencyStackSlot>> {
+        let contract = self.result.as_ref().ok()?;
+        let mut slots = Vec::new();
+        let mut identities = BTreeSet::new();
+        let mut push = |site: &InputSite,
+                        phase: &'static str,
+                        operation: &'static str,
+                        bytes: Option<FrameBytes>| {
+            if bytes.is_some() {
+                return false;
+            }
+            let function = input_derivation::function_name(site.function);
+            let identity = (
+                function,
+                site.expression.clone(),
+                site.occurrence,
+                phase,
+                operation,
+            );
+            if !identities.insert(identity.clone()) {
+                return false;
+            }
+            slots.push(InputDependencyStackSlot {
+                function: identity.0,
+                expression: identity.1,
+                occurrence: identity.2,
+                phase: identity.3,
+                operation: identity.4,
+            });
+            true
+        };
+
+        if !push(
+            &contract.serialization.slot.site,
+            "serialization",
+            contract.serialization.slot.operation,
+            contract.serialization.slot.bytes,
+        ) {
+            return None;
+        }
+        for dependency in &contract.dependencies {
+            if !push(
+                &dependency.site,
+                "direct_dependency",
+                dependency.operation,
+                dependency.bytes,
+            ) {
+                return None;
+            }
+        }
+        for call in &contract.calls {
+            for argument in &call.arguments {
+                if !push(
+                    &argument.site,
+                    "call_argument",
+                    argument.operation,
+                    argument.bytes,
+                ) {
+                    return None;
+                }
+            }
+        }
+        for iteration in &contract.iterations {
+            for (phase, dependency) in [
+                ("iterator_construction", &iteration.construction),
+                ("iterator_next", &iteration.next),
+                ("iterator_retirement", &iteration.retirement),
+            ] {
+                if !push(
+                    &dependency.site,
+                    phase,
+                    dependency.operation,
+                    dependency.bytes,
+                ) {
+                    return None;
+                }
+            }
+        }
+        for callback in &contract.own_callbacks {
+            if !push(
+                &callback.adapter.site,
+                "callback_adapter",
+                callback.adapter.operation,
+                callback.adapter.bytes,
+            ) {
+                return None;
+            }
+            for nested in &callback.nested_slots {
+                if !push(
+                    &nested.site,
+                    "callback_nested",
+                    nested.operation,
+                    nested.bytes,
+                ) {
+                    return None;
+                }
+            }
+        }
+        for cleanup in &contract.cleanup {
+            let operation = match cleanup.release {
+                InputRelease::BorrowedArrayIterator => "borrowed array iterator cleanup",
+                InputRelease::BorrowedObjectIterator => "borrowed object iterator cleanup",
+                InputRelease::CounterLocal => "Counter local cleanup",
+                InputRelease::MappedSerializationError => "mapped serialization error cleanup",
+            };
+            if !push(&cleanup.site, "cleanup", operation, None) {
+                return None;
+            }
+        }
+        slots.sort();
+        Some(slots)
     }
 }
 
@@ -1716,6 +1840,10 @@ mod input_derivation {
             InputFunction::CounterWrite => (SourceRole::JsonSize, Some("Counter"), "write"),
             InputFunction::CounterFlush => (SourceRole::JsonSize, Some("Counter"), "flush"),
         }
+    }
+
+    pub(super) fn function_name(function: InputFunction) -> &'static str {
+        identity(function).2
     }
 
     pub(super) fn function_frames(contract: &InputStackContract) -> Vec<&'static str> {
@@ -3977,6 +4105,45 @@ mod tests {
         expected: &InputStackContract,
     ) {
         let original = super::input_stack_data(definitions);
+        let Some(slots) = original.source_dependency_stack_slots() else {
+            panic!("the retained input contract has dependency stack slots");
+        };
+        let phase_count = |phase| slots.iter().filter(|slot| slot.phase == phase).count();
+        assert_eq!(phase_count("serialization"), 1);
+        assert_eq!(
+            phase_count("direct_dependency"),
+            expected.dependencies.len()
+        );
+        assert_eq!(
+            phase_count("call_argument"),
+            expected
+                .calls
+                .iter()
+                .map(|call| call.arguments.len())
+                .sum::<usize>()
+        );
+        assert_eq!(
+            phase_count("iterator_construction"),
+            expected.iterations.len()
+        );
+        assert_eq!(phase_count("iterator_next"), expected.iterations.len());
+        assert_eq!(
+            phase_count("iterator_retirement"),
+            expected.iterations.len()
+        );
+        assert_eq!(
+            phase_count("callback_adapter"),
+            expected.own_callbacks.len()
+        );
+        assert_eq!(
+            phase_count("callback_nested"),
+            expected
+                .own_callbacks
+                .iter()
+                .map(|callback| callback.nested_slots.len())
+                .sum::<usize>()
+        );
+        assert_eq!(phase_count("cleanup"), expected.cleanup.len());
         let mut outcomes = Vec::new();
         for (edit, refusal) in [
             (

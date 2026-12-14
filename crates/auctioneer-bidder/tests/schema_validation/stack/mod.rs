@@ -6,7 +6,7 @@ mod source;
 pub(in crate::schema_validation) use source::{
     CacheCleanupDuty, CacheCleanupKind, CacheCleanupPath, CoordinatorActivePath,
     CoordinatorEarlyReturn, CoordinatorStackData, CoordinatorStackRefusal, DispatchRefusal,
-    GeneratedDispatchStackData, GeneratedStackData, InputStackData,
+    GeneratedDispatchStackData, GeneratedStackData, InputDependencyStackSlot, InputStackData,
     Refusal as GeneratedStackRefusal, SourceDependencyOperation, SourceDependencyPhase,
     SourceDependencyStackBoundary, SourceStackActivePath, SourceStackCallEdge, SourceStackDuty,
     SourceStackDutyKind, SourceStackFrame, coordinator_stack_data, generated_dispatch_stack_data,
