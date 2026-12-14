@@ -9,7 +9,7 @@ use super::{
     validate_fixture,
 };
 use crate::schema_validation::operations::WorkLedger;
-use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper};
+use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper, StringHelper};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ProgramInputs {
@@ -227,6 +227,13 @@ pub(super) fn j1_source_effects(
         scanned_bytes: Some(scans),
         ..WorkLedger::default()
     })
+}
+
+pub(super) fn r1_source_effects(
+    _constants: &RequiredConstants,
+    _inputs: &[(StringHelper, u64)],
+) -> Result<WorkLedger, EffectRefusal> {
+    Err(EffectRefusal::Inputs)
 }
 
 pub(super) fn n1_source_effects(
@@ -580,6 +587,83 @@ mod tests {
     }
 
     type HelperCase = (HelperOperation, Result<WorkLedger, EffectRefusal>);
+
+    #[test]
+    fn string_source_effects_pin_views_and_every_literal_alternative() {
+        use StringHelper::{BorrowedView, LiteralComparison};
+        let captured = packet();
+        for (rows, expected) in [
+            (vec![(BorrowedView, 3)], [48, 0, 0, 0, 6_144, 768, 768]),
+            (
+                vec![(LiteralComparison { bytes: 0 }, 2)],
+                [32, 8, 4, 0, 4_096, 512, 512],
+            ),
+            (
+                vec![(LiteralComparison { bytes: 3 }, 2)],
+                [80, 20, 16, 24, 10_240, 1_280, 1_280],
+            ),
+            (
+                vec![
+                    (LiteralComparison { bytes: 4 }, 1),
+                    (BorrowedView, 1),
+                    (LiteralComparison { bytes: 2 }, 1),
+                    (LiteralComparison { bytes: 5 }, 1),
+                    (LiteralComparison { bytes: 0 }, 1),
+                    (LiteralComparison { bytes: 1 }, 1),
+                ],
+                [192, 44, 34, 48, 24_576, 3_072, 3_072],
+            ),
+            (vec![], [0; 7]),
+        ] {
+            assert_eq!(
+                r1_source_effects(&captured.constants, &rows),
+                Ok(helper_ledger(expected, None, None))
+            );
+        }
+    }
+
+    #[test]
+    fn string_source_effects_refuse_constants_and_overflow_before_zero_population() {
+        let captured = packet();
+        for calls in [0, 2] {
+            let mut missing = packet();
+            missing.constants.helpers.r1_compare_base[0] = None;
+            assert_eq!(
+                r1_source_effects(
+                    &missing.constants,
+                    &[(StringHelper::LiteralComparison { bytes: 3 }, calls)]
+                ),
+                Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::R1)))
+            );
+            let mut changed = packet();
+            changed.constants.helpers.r1_compare_per_byte[3] = Some(5);
+            assert_eq!(
+                r1_source_effects(
+                    &changed.constants,
+                    &[(StringHelper::LiteralComparison { bytes: 3 }, calls)]
+                ),
+                Err(EffectRefusal::Premise(Refusal::NumericChanged(Premise::R1)))
+            );
+        }
+        assert_eq!(
+            r1_source_effects(
+                &captured.constants,
+                &[(StringHelper::LiteralComparison { bytes: u64::MAX }, 0)]
+            ),
+            Err(EffectRefusal::Overflow)
+        );
+        let each = [(StringHelper::BorrowedView, 5_000_000_000_000_000)];
+        assert_eq!(
+            r1_source_effects(&captured.constants, &each)
+                .unwrap()
+                .copied_bytes,
+            Some(10_240_000_000_000_000_000)
+        );
+        assert_eq!(
+            r1_source_effects(&captured.constants, &[each[0], each[0]]),
+            Err(EffectRefusal::Overflow)
+        );
+    }
 
     #[test]
     fn numeric_source_effects_scale_each_approved_family_and_keep_other_units_unknown() {

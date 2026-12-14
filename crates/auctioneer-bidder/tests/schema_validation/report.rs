@@ -6501,17 +6501,11 @@ mod tests {
         let unclassified_primitive_set = unclassified_storage_primitives(inspection);
         assert_eq!(
             unclassified_primitive_set,
-            BTreeSet::from([
-                (
-                    operations::Primitive::Equality,
-                    "jsonschema::__private::cmp::equal".to_owned(),
-                ),
-                (
-                    operations::Primitive::Uniqueness,
-                    "jsonschema::__private::unique_items::is_unique".to_owned(),
-                ),
-            ]),
-            "only the reviewed-but-unbounded equality and uniqueness dependency calls remain open"
+            BTreeSet::from([(
+                operations::Primitive::StringAccess,
+                "str::pattern_decision".to_owned(),
+            )]),
+            "the captured string-routing storage premise is still unclassified"
         );
         assert_eq!(
             inspection
@@ -6519,7 +6513,7 @@ mod tests {
                 .storage_proof_inputs
                 .primitive_storage_coverage,
             Err(super::Refusal::MissingComponentStoragePremise),
-            "unclassified Equality/Uniqueness calls keep source-storage coverage incomplete"
+            "unclassified string-routing calls keep source-storage coverage incomplete"
         );
     }
 

@@ -220,6 +220,31 @@ impl NumericSiteBound {
     }
 }
 
+// One source boundary can own several distinct literal comparisons.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::schema_validation) enum StringHelper {
+    BorrowedView,
+    LiteralComparison { bytes: u64 },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct StringSiteBound {
+    site: Site,
+    helpers: Vec<StringHelper>,
+    population: SitePopulationBound,
+}
+
+impl StringSiteBound {
+    pub(in crate::schema_validation) fn effect_inputs(
+        &self,
+    ) -> impl Iterator<Item = (StringHelper, u64)> + '_ {
+        self.helpers
+            .iter()
+            .copied()
+            .map(|helper| (helper, self.population.invocations_upper))
+    }
+}
+
 // Original Recipe metadata only, not a dependency cost or source authority.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(in crate::schema_validation) struct BoundaryProfile {
@@ -394,6 +419,14 @@ impl CoupledSearchBounds {
             });
         }
         Ok(numerics)
+    }
+
+    pub(in crate::schema_validation) fn string_site_bounds(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<Vec<StringSiteBound>, CoupledRefusal> {
+        self.validation_boundary_profiles(recipe)?;
+        Err(CoupledRefusal::BoundaryCoverage)
     }
 
     fn matched_population(
@@ -5733,9 +5766,9 @@ mod coupled_tests {
             use super::super::super::{
                 BoundaryProfile, BoundaryRole, CoupledSearchBounds, IteratorCollection,
                 JsonLookupSiteBound, NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds,
-                ProgramSearchBound, Refusal, SourceBoundCoeff, check_boundary_inventory,
-                checked_bound, coupled_partition, coupled_search_bounds, numeric_helper,
-                partition_analysis, search_projection,
+                ProgramSearchBound, Refusal, SourceBoundCoeff, StringHelper, StringSiteBound,
+                check_boundary_inventory, checked_bound, coupled_partition, coupled_search_bounds,
+                numeric_helper, partition_analysis, search_projection,
             };
             use super::super::{
                 FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
@@ -7405,6 +7438,116 @@ mod coupled_tests {
                             .all(|row| row.population.per_validation_upper == cap)
                     );
                     assert_numeric_profile_refusals(&bounds, &fixture.recipe);
+                }
+            }
+
+            #[test]
+            fn string_sites_bind_decoded_literals_all_alternatives_and_populations() {
+                for (cap, factories, validations, calls) in
+                    [(7, 3, 2, 14), (11, 3, 2, 22), (7, 9, 2, 14), (7, 3, 0, 0)]
+                {
+                    let mut fixture = super::super::fixture(false);
+                    *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({
+                        match instance {
+                            serde_json::Value::String(subject) => {
+                                subject.starts_with("a&\u{e9}")
+                                    && matches!(subject.as_str(), "\u{e9}" | "fake_" | "")
+                                    && subject != "z"
+                            }
+                            _ => false,
+                        }
+                    });
+                    rebuild(&mut fixture);
+                    let bounds = searches(
+                        &fixture,
+                        cap,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let rows = bounds.string_site_bounds(&fixture.recipe).unwrap();
+                    assert_eq!(rows.len(), 4);
+                    assert_eq!(
+                        rows.iter()
+                            .map(|row| &row.site)
+                            .collect::<BTreeSet<_>>()
+                            .len(),
+                        4
+                    );
+                    let mut effects = rows
+                        .iter()
+                        .flat_map(StringSiteBound::effect_inputs)
+                        .collect::<Vec<_>>();
+                    effects.sort_unstable();
+                    assert_eq!(
+                        effects,
+                        vec![
+                            (StringHelper::BorrowedView, calls),
+                            (StringHelper::LiteralComparison { bytes: 0 }, calls),
+                            (StringHelper::LiteralComparison { bytes: 1 }, calls),
+                            (StringHelper::LiteralComparison { bytes: 2 }, calls),
+                            (StringHelper::LiteralComparison { bytes: 4 }, calls),
+                            (StringHelper::LiteralComparison { bytes: 5 }, calls),
+                        ]
+                    );
+                    assert!(rows.iter().all(|row| row.population.per_validation
+                        == SourceBoundCoeff {
+                            constant: 0,
+                            nodes: 1
+                        }));
+                }
+            }
+
+            #[test]
+            fn string_sites_refuse_nonliteral_or_ordering_and_accept_empty_family() {
+                let blocks: [syn::Block; 2] = [
+                    syn::parse_quote!({
+                        match instance {
+                            serde_json::Value::String(subject) => subject.starts_with(subject),
+                            _ => false,
+                        }
+                    }),
+                    syn::parse_quote!({
+                        match instance {
+                            serde_json::Value::String(subject) => subject.as_str() < "z",
+                            _ => false,
+                        }
+                    }),
+                ];
+                for validations in [0, 2] {
+                    for block in &blocks {
+                        let mut fixture = super::super::fixture(false);
+                        *function_mut(&mut fixture, "leaf").block = block.clone();
+                        rebuild(&mut fixture);
+                        let bounds = searches(
+                            &fixture,
+                            7,
+                            CoupledPopulation {
+                                factories: 3,
+                                validations,
+                            },
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            bounds.string_site_bounds(&fixture.recipe),
+                            Err(CoupledRefusal::BoundaryCoverage)
+                        );
+                    }
+                    let mut fixture = super::super::fixture(false);
+                    *function_mut(&mut fixture, "leaf").block = syn::parse_quote!({ true });
+                    rebuild(&mut fixture);
+                    let bounds = searches(
+                        &fixture,
+                        11,
+                        CoupledPopulation {
+                            factories: 9,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(bounds.string_site_bounds(&fixture.recipe), Ok(Vec::new()));
                 }
             }
 

@@ -2447,7 +2447,7 @@ mod input_derivation {
                     .then_some("Counter::default (fresh zero)"),
                     InputFunction::CounterWrite => {
                         if method(node.expression, "ok") {
-                            Some("slice::len / u64::try_from / Result::ok")
+                            Some("u64::try_from / Result::ok")
                         } else if method(node.expression, "len") && node.site.occurrence != 0 {
                             Some("slice::len")
                         } else {
@@ -3587,7 +3587,7 @@ mod tests {
             (
                 CounterWrite,
                 syn::parse_quote!(u64::try_from(buf.len()).ok()),
-                "slice::len / u64::try_from / Result::ok",
+                "u64::try_from / Result::ok",
             ),
         ]
         .into_iter()

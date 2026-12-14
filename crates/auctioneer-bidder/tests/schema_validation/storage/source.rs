@@ -1722,6 +1722,206 @@ mod tests {
         (callee, receiver, result)
     }
 
+    fn borrowed_string_decision_bindings() -> (Binding, Binding) {
+        let receiver = Binding {
+            ty: Ty::String,
+            place: "text".to_owned(),
+            borrowed: true,
+            origin: Origin::Parameter {
+                function: 0,
+                ordinal: 0,
+            },
+            declaration: None,
+        };
+        let result = Binding {
+            ty: Ty::Bool,
+            place: String::new(),
+            borrowed: false,
+            origin: Origin::Temporary(Site {
+                function: 0,
+                lexical: vec![0, 1],
+            }),
+            declaration: None,
+        };
+        (receiver, result)
+    }
+
+    #[test]
+    fn borrowed_string_decision_storage_effects_match_reviewed_paths() {
+        let (receiver, result) = borrowed_string_decision_bindings();
+        for callee in ["str::pattern_decision", "str::Eq", "str::Ne"] {
+            assert_eq!(
+                super::primitive_storage_effect(
+                    Primitive::StringAccess,
+                    callee,
+                    Some(&receiver),
+                    Some(&result),
+                ),
+                Some(super::PrimitiveStorageEffect::NoAdditionalHeap),
+                "{callee}",
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_string_decision_storage_effects_refuse_unsupported_bindings_and_paths() {
+        let (receiver, result) = borrowed_string_decision_bindings();
+        for callee in ["str::pattern_decision", "str::Eq", "str::Ne"] {
+            for invalid_receiver in [
+                None,
+                Some(Binding {
+                    borrowed: false,
+                    ..receiver.clone()
+                }),
+                Some(Binding {
+                    ty: Ty::Scalar,
+                    ..receiver.clone()
+                }),
+            ] {
+                assert_eq!(
+                    super::primitive_storage_effect(
+                        Primitive::StringAccess,
+                        callee,
+                        invalid_receiver.as_ref(),
+                        Some(&result),
+                    ),
+                    None,
+                    "{callee}: {invalid_receiver:?}",
+                );
+            }
+            for invalid_result in [
+                None,
+                Some(Binding {
+                    ty: Ty::String,
+                    ..result.clone()
+                }),
+                Some(Binding {
+                    borrowed: true,
+                    ..result.clone()
+                }),
+                Some(Binding {
+                    place: receiver.place.clone(),
+                    ..result.clone()
+                }),
+                Some(Binding {
+                    origin: receiver.origin.clone(),
+                    ..result.clone()
+                }),
+                Some(Binding {
+                    declaration: Some(Site {
+                        function: 0,
+                        lexical: vec![0, 1],
+                    }),
+                    ..result.clone()
+                }),
+            ] {
+                assert_eq!(
+                    super::primitive_storage_effect(
+                        Primitive::StringAccess,
+                        callee,
+                        Some(&receiver),
+                        invalid_result.as_ref(),
+                    ),
+                    None,
+                    "{callee}: {invalid_result:?}",
+                );
+            }
+        }
+        for callee in [
+            "str::Lt",
+            "str::Le",
+            "str::Gt",
+            "str::Ge",
+            "str::equals",
+            "unreviewed::pattern_decision",
+        ] {
+            assert_eq!(
+                super::primitive_storage_effect(
+                    Primitive::StringAccess,
+                    callee,
+                    Some(&receiver),
+                    Some(&result),
+                ),
+                None,
+                "{callee}",
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_string_decision_storage_effects_match_lowered_results() {
+        let syntax = syn::parse_quote! {
+            fn is_valid(instance: &serde_json::Value) -> bool {
+                match instance {
+                    serde_json::Value::String(text) => {
+                        matches!(text.as_str(), "na" | "eu")
+                            && (match text.as_str() {
+                                "ap" => true,
+                                _ => false,
+                            })
+                            && text.as_str() == "na"
+                            && text.as_str() != "eu"
+                    }
+                    _ => true,
+                }
+            }
+        };
+        let operations = operations::classify_source_body(&syntax, &[], &[]).unwrap();
+        let mut decisions = Vec::new();
+        for function in operations.recipe().functions.values() {
+            model::walk(&function.body, &mut |op| {
+                if let Kind::Primitive {
+                    lemma: Primitive::StringAccess,
+                    callee,
+                    receiver,
+                    ..
+                } = &op.kind
+                    && matches!(
+                        callee.as_str(),
+                        "str::pattern_decision" | "str::Eq" | "str::Ne"
+                    )
+                {
+                    let binding = receiver.as_ref().unwrap();
+                    assert_eq!(binding.ty, Ty::String);
+                    assert!(binding.borrowed);
+                    assert_eq!(
+                        op.value,
+                        Binding {
+                            ty: Ty::Bool,
+                            place: String::new(),
+                            borrowed: false,
+                            origin: Origin::Temporary(op.site.clone()),
+                            declaration: None,
+                        },
+                    );
+                    assert_eq!(
+                        super::primitive_storage_effect(
+                            Primitive::StringAccess,
+                            callee,
+                            receiver.as_ref(),
+                            Some(&op.value),
+                        ),
+                        Some(super::PrimitiveStorageEffect::NoAdditionalHeap),
+                        "{callee}",
+                    );
+                    decisions.push(callee.clone());
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        decisions.sort();
+        assert_eq!(
+            decisions,
+            vec![
+                "str::Eq".to_owned(),
+                "str::Ne".to_owned(),
+                "str::pattern_decision".to_owned(),
+                "str::pattern_decision".to_owned(),
+            ],
+        );
+    }
+
     #[test]
     fn primitive_storage_effects_match_reviewed_callee_and_receiver_types() {
         use super::PrimitiveStorageEffect as Effect;
