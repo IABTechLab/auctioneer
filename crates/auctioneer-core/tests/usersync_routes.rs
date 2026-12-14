@@ -1099,6 +1099,10 @@ mod tests {
     fn getuids_rejects_oversized_or_overpopulated_query() {
         let _serial = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let app = app();
+        let at_cap = format!("/getuids?{}", "x".repeat(32 * 1_024));
+        let at_cap_response = dispatch(&app, Method::GET, &at_cap, Body::empty());
+        assert_eq!(at_cap_response.status(), StatusCode::OK);
+
         let oversized = format!("/getuids?{}", "x".repeat(32 * 1_024 + 1));
         let response = dispatch(&app, Method::GET, &oversized, Body::empty());
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -1107,6 +1111,11 @@ mod tests {
             b"query exceeds 32768 bytes"
         );
         assert_eq!(response.headers()["cache-control"], "no-store");
+
+        let at_parameter_cap = format!("/getuids?{}", vec!["x=1"; 32].join("&"));
+        let at_parameter_cap_response =
+            dispatch(&app, Method::GET, &at_parameter_cap, Body::empty());
+        assert_eq!(at_parameter_cap_response.status(), StatusCode::OK);
 
         let overpopulated = format!("/getuids?{}", vec!["x=1"; 33].join("&"));
         let overpopulated_response = dispatch(&app, Method::GET, &overpopulated, Body::empty());

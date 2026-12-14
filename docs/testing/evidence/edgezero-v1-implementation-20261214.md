@@ -438,3 +438,96 @@ This append preserves the December 13 audit and the unresolved cold-state
 allocation limitation above. These focused receipts do not complete the
 prescribed full matrix or establish allocation, guest, provider or linked-host
 consumer qualification. A new frozen candidate still requires that matrix.
+
+## Request Context Capture Head Limits Follow-up
+
+The clean candidate `74f1fa963eda0ced2b03968a3968e6a2577f1070` failed step
+314's `cargo test --locked -p auctioneer-bidder -p auctioneer-exchange -p auctioneer-core --all-targets`:
+exit 101, with 3,254 passed, one failed and ten ignored across the 114 test
+summaries reached. The complete focused `usersync_routes` command reproduced
+21 passed and one failed at step 315, none ignored or filtered. Step 316 added
+`--no-fail-fast` to the same three-package command and completed all 154 test
+summaries: 3,989 passed, one failed and 11 ignored, with none filtered. Its sole
+failing target was `usersync_routes`; this diagnostic is not a passing required
+matrix receipt. The exact focused command at planning base
+`7459a5266efcaabaf60c07466ec16df4b69597d9` passed all 22 cases at step 318,
+none ignored or filtered. The owned baseline worktree was checked clean and
+removed. The candidate failure is a cutover compatibility mismatch, not a
+pre-existing focused failure.
+
+The target SDK validates normalized heads at the start of `App::dispatch_ingress`,
+before admission; the old SDK endpoint did not perform this check at that App
+entry point. Managed adapters already owned head validation. The extraction-only
+test-support helper configured a temporary App but copied only its extraction
+limits into the capture App. Capture therefore retained the SDK's 8,192-byte
+request-target default instead of the existing fixture's 33 KiB target limit.
+The original 32,769-byte query made a 32,778-byte `/getuids` target, which is
+within that fixture limit but was refused by preliminary capture with 414
+before the real configured App received it.
+
+The correction copies the complete configured `IngressHeadLimits` tuple through
+the SDK's existing getter/setter into the extraction-only capture App. It keeps
+real SDK dispatch and deliberately omits Auctioneer admission on that App.
+Extraction limits, injected clock, route parameters, extensions, unread body and
+the distinction between unfunded capture and admitted auction capture remain
+under their existing controls. No production cap, workload, public API or SDK
+context/receipt construction changed.
+
+The tests first retain an independent normalized-head acceptance check, then
+send the accepted 32 KiB query through extraction-only capture and actual App
+dispatch. The deliberately over-cap target retains its independent validator
+refusal and additionally receives an actual App 414, literal `uri too long`
+plus newline and `Cache-Control: no-store`, without passing through capture.
+The route owner adds separate accepted before-states for a 32 KiB query and 32
+parameters. The original 32,769-byte query and 33-parameter application refusal
+assertions remain unchanged, including their original response bodies. No
+expected capture, ceiling, threshold, workload or lint rule was weakened.
+
+At step 321, only the test changes were installed: `usersync_resources` ran one
+passing and one failing case; `usersync_routes` ran 21 passing and one failing
+case. Both failures observed 414 where capture required 200, with no ignored or
+filtered cases. The helper correction followed this executed red checkpoint.
+Step 328's strict Clippy failure is retained: the new test borrowed a response
+under a shadowed binding. The correction uses a distinct binding without an
+allowance. Step 330's formatting check also failed and remains a failed receipt;
+step 334 formatted the assertion, and steps 335–336 subsequently passed.
+
+The private execution ledger records candidate HEAD
+`74f1fa963eda0ced2b03968a3968e6a2577f1070` and the following pre-command tracked
+diff SHA-256 values. These are source contexts recorded by the controller,
+not hashes inferred from the private patch files:
+
+| Steps | Tracked diff SHA-256 |
+| --- | --- |
+| 314–316 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (clean candidate) |
+| 321 | `a17adf48f3e94b18c40c926df691b0608bced001f8fad0ec6efeafe89ac7d576` |
+| 325–328 | `5a5d994fa03e6d8f76fdf143483e7144578aa4ef6d6ca389a1a26797c0de7c3e` |
+| 330–333 | `34a2a0ae22b4b77767e323c45d222b97b70c7de905e950c790ee4a7c556e150d` |
+| 335–336 | `c36468089be13cd3ef1a1f68a2eec3a931e482da59c209691ebb9d0839d1f373` |
+
+The exact-base command inside step 318 ran in its separate immutable planning-base
+worktree. The focused receipts below precede this prose append. Steps 331–333
+include the distinct response binding; step 334 subsequently changed only the
+assertion's line wrapping.
+
+| Steps | Command | Actual result |
+| --- | --- | --- |
+| 315, 318 | `cargo test --locked -p auctioneer-core --test usersync_routes` | Candidate: exit 101, 21 passed and one failed. Exact planning base: exit 0, 22 passed. None ignored or filtered. |
+| 321 | `cargo test --locked -p auctioneer-core --test usersync_resources --test usersync_routes --no-fail-fast` | Exit 101; resources: one passed, one failed; routes: 21 passed, one failed. None ignored or filtered. |
+| 325, 331 | `cargo test --locked -p auctioneer-core --test usersync_resources --test usersync_routes --no-fail-fast` | Each exited 0; resources: two passed; routes: 22 passed. None failed, ignored or filtered. |
+| 326 | `cargo test --locked -p auctioneer-core --test config_deadline --test admission_holds_through_auction` | Exit 0; `admission_holds_through_auction`: 21 passed; `config_deadline`: ten passed. None failed, ignored or filtered. |
+| 327 | `cargo test --locked -p auctioneer-core --lib test_support::config_store::tests` | Exit 0; three passed, 689 filtered; none failed or ignored. |
+| 328 | `cargo clippy --locked -p auctioneer-core --lib --tests -- -D warnings` | Exit 101; the new response binding violated `shadow_reuse`. |
+| 330 | `cargo fmt --all -- --check` | Exit 1; assertion line wrapping required formatting. |
+| 332 | `cargo clippy --locked -p auctioneer-core --lib --tests -- -D warnings` | Exit 0; actual library and test source checked. |
+| 333 | `cargo test --locked -p auctioneer-bidder --test test_isolation` | Exit 0; 16 passed; none failed, ignored or filtered. |
+| 335 | `cargo fmt --all -- --check` | Exit 0. |
+| 336 | `git diff --check` | Exit 0. |
+
+This append preserves the December 13 audit and the unresolved cold-state
+allocation limitation above. The failing broad run, its diagnostic continuation
+and the later focused passes are distinct receipts. They do not complete the
+prescribed matrix, test a future commit containing this append, establish an
+allocation bound or supply guest, provider or linked-host consumer qualification.
+A new frozen candidate still requires the prescribed acceptance matrix; no
+target is newly declared ready.

@@ -31,8 +31,7 @@ thread_local! {
     static CAPTURED: RefCell<Option<RequestContext>> = const { RefCell::new(None) };
 }
 
-/// Capture production extraction limits without installing Auctioneer admission.
-/// Raw constructors remain available to deliberately unfunded test controls.
+/// Capture configured extraction and ingress-head limits without Auctioneer admission.
 ///
 /// # Panics
 /// Panics if configured SDK dispatch cannot capture the untouched request.
@@ -45,7 +44,8 @@ pub fn context(request: Request) -> RequestContext {
 /// Preserve explicit route parameters and clock injection through real SDK dispatch.
 ///
 /// # Panics
-/// Panics if the route does not match or capture needs body/provider work.
+/// Panics if head limits reject the request, the route does not match, or capture
+/// needs body/provider work.
 #[must_use]
 pub fn context_for_route(request: Request, route: &str, clock: MonotonicClock) -> RequestContext {
     CAPTURED.with(|slot| assert!(slot.borrow().is_none(), "no nested context capture"));
@@ -57,6 +57,7 @@ pub fn context_for_route(request: Request, route: &str, clock: MonotonicClock) -
         .route(route, request.method().clone(), capture_context)
         .build();
     let mut app = App::new(router);
+    app.set_ingress_head_limits(configured.ingress_head_limits());
     app.set_config_extraction_limits(limits)
         .expect("configured extraction limits must be accepted by the capture app");
     app.set_monotonic_clock(clock);
