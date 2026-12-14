@@ -230,10 +230,22 @@ pub(super) fn j1_source_effects(
 }
 
 pub(super) fn n1_source_effects(
-    _constants: &RequiredConstants,
-    _inputs: &[(NumericHelper, u64)],
+    constants: &RequiredConstants,
+    inputs: &[(NumericHelper, u64)],
 ) -> Result<WorkLedger, EffectRefusal> {
-    Err(EffectRefusal::Inputs)
+    super::check_helper_constants(&constants.helpers).map_err(EffectRefusal::Premise)?;
+    let mut total = [0_u64; 7];
+    for (helper, invocations) in inputs {
+        let row = match helper {
+            NumericHelper::Compare => &constants.helpers.n1_number_compare,
+            NumericHelper::Draft4Integer => &constants.helpers.n1_integer_classification,
+        };
+        let units = helper_units(row, Premise::N1)?;
+        for (accumulated, unit) in total.iter_mut().zip(units) {
+            *accumulated = add(*accumulated, multiply(unit, *invocations)?)?;
+        }
+    }
+    Ok(helper_ledger(total, None, None))
 }
 
 pub(super) fn i1_source_effects(
@@ -627,6 +639,17 @@ mod tests {
                 Err(EffectRefusal::Overflow)
             );
         }
+        let each = [(NumericHelper::Draft4Integer, 60_000_000_000_000)];
+        assert_eq!(
+            n1_source_effects(&captured.constants, &each)
+                .unwrap()
+                .copied_bytes,
+            Some(11_377_440_000_000_000_000)
+        );
+        assert_eq!(
+            n1_source_effects(&captured.constants, &[each[0], each[0]]),
+            Err(EffectRefusal::Overflow)
+        );
     }
 
     fn helper_row(operation: HelperOperation, units: [u64; 7]) -> HelperCase {

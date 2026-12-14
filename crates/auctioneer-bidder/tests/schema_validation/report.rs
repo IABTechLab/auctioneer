@@ -2552,6 +2552,7 @@ fn derive_generated_helper_work(
     }
     let mut inputs = Vec::new();
     let mut lookup_inputs = Vec::new();
+    let mut numeric_inputs = Vec::new();
     let mut seen = BTreeSet::new();
     for profile in &facts.histories.profiles {
         let identity = (profile.owner.clone(), profile.marker.clone());
@@ -2582,6 +2583,14 @@ fn derive_generated_helper_work(
                 .iter()
                 .map(work::partition::JsonLookupSiteBound::effect_input),
         );
+        let numerics = bounds
+            .numeric_site_bounds(recipe)
+            .map_err(|_error| Refusal::HelperWork)?;
+        numeric_inputs.extend(
+            numerics
+                .iter()
+                .map(work::partition::NumericSiteBound::effect_input),
+        );
     }
     if seen.len() != recipes.len() {
         return Err(Refusal::HelperWork);
@@ -2594,8 +2603,13 @@ fn derive_generated_helper_work(
         .numeric
         .j1_source_effects(facts.histories.input_limits.nodes, &lookup_inputs)
         .map_err(|_error| Refusal::HelperWork)?;
+    let numeric_work = facts
+        .numeric
+        .n1_source_effects(&numeric_inputs)
+        .map_err(|_error| Refusal::HelperWork)?;
     iterator_work
         .with_disjoint_lookup_work(&lookup_work)
+        .and_then(|work| work.with_disjoint_numeric_work(&numeric_work))
         .ok_or(Refusal::HelperWork)
 }
 

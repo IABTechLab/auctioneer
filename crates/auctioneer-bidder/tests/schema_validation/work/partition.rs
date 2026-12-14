@@ -365,18 +365,7 @@ impl CoupledSearchBounds {
                 continue;
             }
             let query_bytes = json_lookup_query_bytes(&profile)?;
-            let mut populations = self
-                .boundary_sites
-                .iter()
-                .filter(|row| row.role == profile.role && row.population.site == profile.site);
-            let population = populations
-                .next()
-                .ok_or(CoupledRefusal::BoundaryCoverage)?
-                .population
-                .clone();
-            if populations.next().is_some() {
-                return Err(CoupledRefusal::BoundaryCoverage);
-            }
+            let population = self.matched_population(&profile)?;
             lookups.push(JsonLookupSiteBound {
                 site: profile.site,
                 query_bytes,
@@ -390,8 +379,45 @@ impl CoupledSearchBounds {
         &self,
         recipe: &Recipe,
     ) -> Result<Vec<NumericSiteBound>, CoupledRefusal> {
-        self.validation_boundary_profiles(recipe)?;
-        Err(CoupledRefusal::BoundaryCoverage)
+        let profiles = self.validation_boundary_profiles(recipe)?;
+        let mut numerics = Vec::new();
+        for profile in profiles {
+            if !matches!(&profile.role, BoundaryRole::Direct(Primitive::Numeric, _)) {
+                continue;
+            }
+            let helper = numeric_helper(&profile)?;
+            let population = self.matched_population(&profile)?;
+            numerics.push(NumericSiteBound {
+                site: profile.site,
+                helper,
+                population,
+            });
+        }
+        Ok(numerics)
+    }
+
+    fn matched_population(
+        &self,
+        profile: &BoundaryProfile,
+    ) -> Result<SitePopulationBound, CoupledRefusal> {
+        let mut populations = self
+            .boundary_sites
+            .iter()
+            .filter(|row| row.role == profile.role && row.population.site == profile.site);
+        let population = &populations
+            .next()
+            .ok_or(CoupledRefusal::BoundaryCoverage)?
+            .population;
+        if populations.next().is_some()
+            || !population_matches(
+                population,
+                self.input.node_cap,
+                self.input.population.validations,
+            )?
+        {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        Ok(population.clone())
     }
 
     pub(in crate::schema_validation) fn validation_boundary_profiles(
@@ -507,6 +533,56 @@ impl CoupledSearchBounds {
             .ok_or(CoupledRefusal::Overflow)?;
         Ok((per_validation, total))
     }
+}
+
+fn numeric_helper(profile: &BoundaryProfile) -> Result<NumericHelper, CoupledRefusal> {
+    let BoundaryRole::Direct(Primitive::Numeric, callee) = &profile.role else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let Some((number, None)) = profile.arguments.first() else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if profile.receiver.is_some()
+        || number.ty != Ty::Number
+        || !number.borrowed
+        || profile.result.ty != Ty::Bool
+        || profile.result.borrowed
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    if callee == "jsonschema::__private::types::is_integer_draft4" {
+        return if profile.arguments.len() == 1 {
+            Ok(NumericHelper::Draft4Integer)
+        } else {
+            Err(CoupledRefusal::BoundaryCoverage)
+        };
+    }
+    let [_, (literal, Some(Atom::Scalar(spelling)))] = profile.arguments.as_slice() else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let integer = syn::parse_str::<syn::LitInt>(spelling)
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    if !matches!(
+        callee.as_str(),
+        "jsonschema::__private::numeric::ge"
+            | "jsonschema::__private::numeric::gt"
+            | "jsonschema::__private::numeric::le"
+            | "jsonschema::__private::numeric::lt"
+            | "jsonschema::__private::numeric::eq"
+    ) || literal.ty != Ty::Scalar
+        || literal.borrowed
+        || literal.declaration.is_some()
+        || !literal.place.is_empty()
+        || !matches!(&literal.origin, Origin::Temporary(_))
+        || integer.suffix() != "u64"
+        || integer
+            .base10_parse::<u64>()
+            .ok()
+            .is_none_or(|limit| limit > 1)
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    Ok(NumericHelper::Compare)
 }
 
 fn json_lookup_query_bytes(profile: &BoundaryProfile) -> Result<u64, CoupledRefusal> {
@@ -5658,8 +5734,8 @@ mod coupled_tests {
                 BoundaryProfile, BoundaryRole, CoupledSearchBounds, IteratorCollection,
                 JsonLookupSiteBound, NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds,
                 ProgramSearchBound, Refusal, SourceBoundCoeff, check_boundary_inventory,
-                checked_bound, coupled_partition, coupled_search_bounds, partition_analysis,
-                search_projection,
+                checked_bound, coupled_partition, coupled_search_bounds, numeric_helper,
+                partition_analysis, search_projection,
             };
             use super::super::{
                 FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
@@ -7328,7 +7404,49 @@ mod coupled_tests {
                         rows.iter()
                             .all(|row| row.population.per_validation_upper == cap)
                     );
+                    assert_numeric_profile_refusals(&bounds, &fixture.recipe);
                 }
+            }
+
+            fn assert_numeric_profile_refusals(bounds: &CoupledSearchBounds, recipe: &Recipe) {
+                type Edit = fn(&mut BoundaryProfile);
+                let profiles = bounds.validation_boundary_profiles(recipe).unwrap();
+                let original = profiles
+                    .iter()
+                    .find(|profile| {
+                        matches!(
+                            &profile.role, BoundaryRole::Direct(Primitive::Numeric, name)
+                                if name == "jsonschema::__private::numeric::ge"
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(numeric_helper(original), Ok(NumericHelper::Compare));
+                let edits: [Edit; 9] = [
+                    |profile| profile.receiver = Some(profile.arguments[0].0.clone()),
+                    |profile| profile.arguments[0].0.borrowed = false,
+                    |profile| profile.arguments[0].0.ty = Ty::Scalar,
+                    |profile| profile.arguments[0].1 = Some(Atom::Scalar("0u64".into())),
+                    |profile| profile.arguments[1].0.borrowed = true,
+                    |profile| profile.arguments[1].0.ty = Ty::Number,
+                    |profile| profile.result.ty = Ty::Scalar,
+                    |profile| profile.result.borrowed = true,
+                    |profile| {
+                        profile.role = BoundaryRole::Direct(
+                            Primitive::Numeric,
+                            "fake_unreviewed_numeric".into(),
+                        );
+                    },
+                ];
+                for edit in edits {
+                    let mut changed = original.clone();
+                    edit(&mut changed);
+                    assert_ne!(&changed, original);
+                    assert_eq!(
+                        numeric_helper(&changed),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+                assert_eq!(numeric_helper(original), Ok(NumericHelper::Compare));
             }
 
             #[test]

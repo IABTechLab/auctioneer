@@ -122,6 +122,41 @@ impl WorkLedger {
         self.scanned_bytes = Some(self.scanned_bytes?.checked_add(lookup.scanned_bytes?)?);
         Some(self)
     }
+
+    // Only the seven reviewed N1 units belong to this helper-family join.
+    // Iterator, lookup, search and still-unknown owners remain unchanged.
+    pub(in crate::schema_validation) fn with_disjoint_numeric_work(
+        mut self,
+        numeric: &Self,
+    ) -> Option<Self> {
+        let [
+            Some(source),
+            Some(control),
+            None,
+            None,
+            None,
+            Some(scalar),
+            Some(scanned),
+            Some(copied),
+            None,
+            None,
+            Some(constructed),
+            None,
+            Some(cleaned),
+            None,
+        ] = numeric.components()
+        else {
+            return None;
+        };
+        self.source_visits = Some(self.source_visits?.checked_add(source)?);
+        self.control_visits = Some(self.control_visits?.checked_add(control)?);
+        self.scalar_comparisons = Some(self.scalar_comparisons?.checked_add(scalar)?);
+        self.scanned_bytes = Some(self.scanned_bytes?.checked_add(scanned)?);
+        self.copied_bytes = Some(self.copied_bytes?.checked_add(copied)?);
+        self.construction_visits = Some(self.construction_visits?.checked_add(constructed)?);
+        self.cleanup_visits = Some(self.cleanup_visits?.checked_add(cleaned)?);
+        Some(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -704,6 +739,84 @@ mod tests {
             ..WorkLedger::default()
         };
         assert!(baseline().with_disjoint_lookup_work(&foreign).is_none());
+    }
+
+    #[test]
+    fn disjoint_numeric_work_preserves_other_owners_and_refuses_incomplete_units() {
+        type UnitSlot = fn(&mut WorkLedger) -> &mut Option<u64>;
+        let baseline = || WorkLedger {
+            source_visits: Some(1),
+            control_visits: Some(2),
+            scalar_comparisons: Some(3),
+            scanned_bytes: Some(4),
+            copied_bytes: Some(5),
+            construction_visits: Some(6),
+            cleanup_visits: Some(7),
+            iterator_visits: Some(11),
+            map_visits: Some(13),
+            ..WorkLedger::default()
+        };
+        let numeric = || WorkLedger {
+            source_visits: Some(17),
+            control_visits: Some(19),
+            scalar_comparisons: Some(23),
+            scanned_bytes: Some(29),
+            copied_bytes: Some(31),
+            construction_visits: Some(37),
+            cleanup_visits: Some(41),
+            ..WorkLedger::default()
+        };
+        assert_eq!(
+            baseline()
+                .with_disjoint_numeric_work(&numeric())
+                .unwrap()
+                .components(),
+            [
+                Some(18),
+                Some(21),
+                Some(11),
+                Some(13),
+                None,
+                Some(26),
+                Some(33),
+                Some(36),
+                None,
+                None,
+                Some(43),
+                None,
+                Some(48),
+                None
+            ]
+        );
+        assert!(
+            WorkLedger::default()
+                .with_disjoint_numeric_work(&numeric())
+                .is_none()
+        );
+        let mut foreign = numeric();
+        foreign.map_visits = Some(0);
+        assert!(baseline().with_disjoint_numeric_work(&foreign).is_none());
+        let slots: [UnitSlot; 7] = [
+            |row| &mut row.source_visits,
+            |row| &mut row.control_visits,
+            |row| &mut row.scalar_comparisons,
+            |row| &mut row.scanned_bytes,
+            |row| &mut row.copied_bytes,
+            |row| &mut row.construction_visits,
+            |row| &mut row.cleanup_visits,
+        ];
+        for select in slots {
+            let mut missing = numeric();
+            *select(&mut missing) = None;
+            assert!(baseline().with_disjoint_numeric_work(&missing).is_none());
+            let mut overflowing = numeric();
+            *select(&mut overflowing) = Some(u64::MAX);
+            assert!(
+                baseline()
+                    .with_disjoint_numeric_work(&overflowing)
+                    .is_none()
+            );
+        }
     }
 
     fn root(syntax: &mut syn::File) -> &mut syn::ItemFn {
