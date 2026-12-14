@@ -1377,12 +1377,49 @@ pub(in crate::schema_validation) struct InputStackData {
     result: Result<InputStackContract, InputStackRefusal>,
 }
 
+// Source-derived coordinator path data, not target frame bytes or a complete
+// stack certificate. The report joins its callback boundary to generated roots.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorStackData {
+    pub(in crate::schema_validation) frames: Vec<&'static str>,
+    pub(in crate::schema_validation) target_frames_unavailable: bool,
+    pub(in crate::schema_validation) active_paths: Vec<CoordinatorActivePath>,
+    pub(in crate::schema_validation) returned_before_enter: Vec<(&'static str, &'static str)>,
+    pub(in crate::schema_validation) early_returns: Vec<CoordinatorEarlyReturn>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorActivePath {
+    pub(in crate::schema_validation) site: &'static str,
+    pub(in crate::schema_validation) frames: Vec<&'static str>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CoordinatorEarlyReturn {
+    pub(in crate::schema_validation) reason: &'static str,
+    pub(in crate::schema_validation) last_returned: &'static str,
+    pub(in crate::schema_validation) not_entered: Vec<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CoordinatorStackRefusal {
+    SourceProfile,
+}
+
 impl InputStackData {
     pub(in crate::schema_validation) fn own_frame_count(&self) -> Option<usize> {
         self.result
             .as_ref()
             .ok()
             .map(|contract| contract.frames.len())
+    }
+
+    #[cfg(test)]
+    pub(in crate::schema_validation) fn function_frames(&self) -> Option<Vec<&'static str>> {
+        self.result
+            .as_ref()
+            .ok()
+            .map(input_derivation::function_frames)
     }
 
     pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> Option<bool> {
@@ -1418,6 +1455,13 @@ pub(in crate::schema_validation) fn input_stack_data(
     InputStackData {
         result: derive_input_stack(definitions),
     }
+}
+
+#[cfg(test)]
+pub(in crate::schema_validation) fn coordinator_stack_data(
+    definitions: &[(SourceRole, syn::Item)],
+) -> Result<CoordinatorStackData, CoordinatorStackRefusal> {
+    native_budget::source_data(definitions)
 }
 
 #[cfg(test)]
@@ -1483,6 +1527,14 @@ mod input_derivation {
             InputFunction::CounterWrite => (SourceRole::JsonSize, Some("Counter"), "write"),
             InputFunction::CounterFlush => (SourceRole::JsonSize, Some("Counter"), "flush"),
         }
+    }
+
+    pub(super) fn function_frames(contract: &InputStackContract) -> Vec<&'static str> {
+        contract
+            .frames
+            .iter()
+            .map(|(function, _bytes)| identity(*function).2)
+            .collect()
     }
 
     struct Node<'a> {
@@ -2271,6 +2323,86 @@ mod native_budget {
             }
         }
         Ok(contract)
+    }
+
+    pub(super) fn source_data(
+        definitions: &[(SourceRole, syn::Item)],
+    ) -> Result<super::CoordinatorStackData, super::CoordinatorStackRefusal> {
+        let contract =
+            derive(definitions).map_err(|_error| super::CoordinatorStackRefusal::SourceProfile)?;
+        Ok(super::CoordinatorStackData {
+            frames: contract
+                .frames
+                .iter()
+                .map(|(frame, _bytes)| frame_name(*frame))
+                .collect(),
+            target_frames_unavailable: contract
+                .frames
+                .iter()
+                .all(|(_frame, bytes)| bytes.is_none()),
+            active_paths: contract
+                .active
+                .iter()
+                .map(|(site, frames)| super::CoordinatorActivePath {
+                    site: site_name(*site),
+                    frames: frames.iter().map(|frame| frame_name(*frame)).collect(),
+                })
+                .collect(),
+            returned_before_enter: contract
+                .returned_before_enter
+                .iter()
+                .map(|(from, to)| (site_name(*from), site_name(*to)))
+                .collect(),
+            early_returns: contract
+                .early_returns
+                .iter()
+                .map(|alternative| super::CoordinatorEarlyReturn {
+                    reason: reason_name(alternative.reason),
+                    last_returned: site_name(alternative.last_returned),
+                    not_entered: alternative
+                        .not_entered
+                        .iter()
+                        .map(|site| site_name(*site))
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+
+    const fn frame_name(frame: Frame) -> &'static str {
+        match frame {
+            Frame::Native => "validate_native_parameters",
+            Frame::MeasureInput => "measure_schema_input",
+            Frame::Budget => "SchemaWorkBudget::evaluate",
+            Frame::ValidationCallback => "validation_callback",
+        }
+    }
+
+    const fn site_name(site: Site) -> &'static str {
+        match site {
+            Site::NativeExpiryBefore => "native_expiry_before",
+            Site::MeasureInput => "measure_input",
+            Site::Evaluate => "evaluate",
+            Site::BudgetExpiry => "budget_expiry",
+            Site::ValidationCallback => "validation_callback",
+            Site::NativeExpiryAfter => "native_expiry_after",
+        }
+    }
+
+    const fn reason_name(reason: EarlyReturn) -> &'static str {
+        match reason {
+            EarlyReturn::NativeDeadline => "native_deadline",
+            EarlyReturn::InitializationUnavailable => "initialization_unavailable",
+            EarlyReturn::OwnerUnavailable => "owner_unavailable",
+            EarlyReturn::WasmUnavailable => "wasm_unavailable",
+            EarlyReturn::InputRejected => "input_rejected",
+            EarlyReturn::BudgetDeadline => "budget_deadline",
+            EarlyReturn::CostOverflow => "cost_overflow",
+            EarlyReturn::ZeroWork => "zero_work",
+            EarlyReturn::SingleWork => "single_work",
+            EarlyReturn::Scratch => "scratch",
+            EarlyReturn::AggregateWork => "aggregate_work",
+        }
     }
 
     fn one_call<'a>(

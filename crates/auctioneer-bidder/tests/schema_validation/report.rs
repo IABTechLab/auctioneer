@@ -574,9 +574,12 @@ struct StructuralStackOwnerSource {
 // slots are intentionally absent, so this cannot complete StructuralStack.
 struct StructuralStackSourceComposition {
     owners: Vec<StructuralStackOwnerSource>,
-    input_frame_count: usize,
+    input_function_frames: Vec<&'static str>,
     input_target_bytes_unavailable: bool,
+    coordinator_stack: stack::CoordinatorStackData,
     coordinator_calls: Vec<(String, Vec<operations::source_syntax::OriginalCall>)>,
+    caller_admission_calls: Vec<(String, operations::source_syntax::OriginalCall)>,
+    validation_callback_roots: Vec<(String, String, usize)>,
     caller_functions: Vec<String>,
     caller_contract_present: bool,
 }
@@ -584,6 +587,7 @@ struct StructuralStackSourceComposition {
 fn derive_partial_structural_stack_source(
     schedules: &[GeneratedStorageSchedule],
     input_stack: &Result<stack::InputStackData, work::CallerRefusal>,
+    coordinator_stack: &Result<stack::CoordinatorStackData, stack::CoordinatorStackRefusal>,
     caller: &Result<work::CallerInspection, work::CallerRefusal>,
     coordinator_calls: &BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 ) -> Result<StructuralStackSourceComposition, Refusal> {
@@ -652,20 +656,48 @@ fn derive_partial_structural_stack_source(
     let caller = caller
         .as_ref()
         .map_err(|_error| Refusal::IncompleteSource)?;
+    let coordinator_stack = coordinator_stack
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
     let mut caller_functions = caller.functions.keys().cloned().collect::<Vec<_>>();
     caller_functions.sort();
+    let mut caller_admission_calls = caller
+        .functions
+        .iter()
+        .flat_map(|(function, calls)| {
+            calls
+                .iter()
+                .filter(|call| call.callee == "validate_native_parameters")
+                .map(|call| (function.clone(), call.clone()))
+        })
+        .collect::<Vec<_>>();
+    caller_admission_calls
+        .sort_by(|left, right| (&left.0, left.1.ordinal).cmp(&(&right.0, right.1.ordinal)));
+    let validation_callback_roots = owners
+        .iter()
+        .map(|owner| {
+            (
+                owner.owner.clone(),
+                owner.marker.clone(),
+                owner.dispatch_roots[1],
+            )
+        })
+        .collect();
     let composition = StructuralStackSourceComposition {
         owners,
-        input_frame_count: input_stack
-            .own_frame_count()
+        input_function_frames: input_stack
+            .function_frames()
             .ok_or(Refusal::IncompleteSource)?,
         input_target_bytes_unavailable: input_stack
             .target_frames_unavailable()
             .ok_or(Refusal::IncompleteSource)?,
+        coordinator_stack: coordinator_stack.clone(),
         coordinator_calls: coordinator_calls
             .iter()
             .map(|(function, calls)| (function.clone(), calls.clone()))
             .collect(),
+        caller_admission_calls,
+        validation_callback_roots,
         caller_functions,
         caller_contract_present: caller.contract.is_ok(),
     };
@@ -677,9 +709,12 @@ fn check_structural_stack_source_composition(
     composition: &StructuralStackSourceComposition,
 ) -> Result<(), Refusal> {
     if composition.owners.is_empty()
-        || composition.input_frame_count == 0
+        || composition.input_function_frames.is_empty()
+        || !input_stack_source_is_composed(composition)
         || !composition.input_target_bytes_unavailable
+        || !coordinator_stack_source_is_composed(&composition.coordinator_stack)
         || composition.coordinator_calls.len() != 22
+        || composition.caller_admission_calls.is_empty()
         || composition.caller_functions.is_empty()
         || !composition.caller_contract_present
     {
@@ -718,6 +753,34 @@ fn check_structural_stack_source_composition(
     {
         return Err(Refusal::IncompleteSource);
     }
+    if composition
+        .caller_admission_calls
+        .iter()
+        .any(|(function, call)| {
+            function != &call.function
+                || call.callee != "validate_native_parameters"
+                || !composition.caller_functions.contains(function)
+        })
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let mut expected_callback_roots = composition
+        .owners
+        .iter()
+        .map(|owner| (owner.owner.clone(), owner.marker.clone(), owner.roots[1]))
+        .collect::<Vec<_>>();
+    expected_callback_roots.sort();
+    let mut actual_callback_roots = composition.validation_callback_roots.clone();
+    actual_callback_roots.sort();
+    let callback_root_ids = actual_callback_roots
+        .iter()
+        .map(|(_, _, root)| *root)
+        .collect::<BTreeSet<_>>();
+    if actual_callback_roots != expected_callback_roots
+        || callback_root_ids.len() != actual_callback_roots.len()
+    {
+        return Err(Refusal::IncompleteSource);
+    }
     for owner in &composition.owners {
         let frames = owner
             .function_frames
@@ -749,6 +812,136 @@ fn check_structural_stack_source_composition(
         }
     }
     Ok(())
+}
+
+fn input_stack_source_is_composed(composition: &StructuralStackSourceComposition) -> bool {
+    let expected_frames = [
+        "measure_schema_input",
+        "visit",
+        "enter_container",
+        "charge_node",
+        "charge_bytes",
+        "check_string_len",
+        "charge_string",
+        "serialized_json_bytes",
+        "write",
+        "flush",
+    ];
+    let measure_input = composition
+        .coordinator_stack
+        .active_paths
+        .iter()
+        .find(|path| path.site == "measure_input");
+    composition.input_function_frames.as_slice() == expected_frames.as_slice()
+        && measure_input.and_then(|path| path.frames.last().copied())
+            == Some("measure_schema_input")
+}
+
+fn coordinator_stack_source_is_composed(data: &stack::CoordinatorStackData) -> bool {
+    let expected_frames = [
+        "validate_native_parameters",
+        "measure_schema_input",
+        "SchemaWorkBudget::evaluate",
+        "validation_callback",
+    ];
+    let expected_active_paths = [
+        stack::CoordinatorActivePath {
+            site: "native_expiry_before",
+            frames: vec!["validate_native_parameters"],
+        },
+        stack::CoordinatorActivePath {
+            site: "measure_input",
+            frames: vec!["validate_native_parameters", "measure_schema_input"],
+        },
+        stack::CoordinatorActivePath {
+            site: "evaluate",
+            frames: vec!["validate_native_parameters", "SchemaWorkBudget::evaluate"],
+        },
+        stack::CoordinatorActivePath {
+            site: "budget_expiry",
+            frames: vec!["validate_native_parameters", "SchemaWorkBudget::evaluate"],
+        },
+        stack::CoordinatorActivePath {
+            site: "validation_callback",
+            frames: vec![
+                "validate_native_parameters",
+                "SchemaWorkBudget::evaluate",
+                "validation_callback",
+            ],
+        },
+        stack::CoordinatorActivePath {
+            site: "native_expiry_after",
+            frames: vec!["validate_native_parameters"],
+        },
+    ];
+    let expected_return_edges = [
+        ("native_expiry_before", "measure_input"),
+        ("measure_input", "evaluate"),
+        ("budget_expiry", "validation_callback"),
+        ("evaluate", "native_expiry_after"),
+    ];
+    let expected_early_returns = [
+        stack::CoordinatorEarlyReturn {
+            reason: "native_deadline",
+            last_returned: "native_expiry_before",
+            not_entered: vec!["measure_input", "evaluate", "validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "initialization_unavailable",
+            last_returned: "native_expiry_before",
+            not_entered: vec!["measure_input", "evaluate", "validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "owner_unavailable",
+            last_returned: "native_expiry_before",
+            not_entered: vec!["measure_input", "evaluate", "validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "wasm_unavailable",
+            last_returned: "native_expiry_before",
+            not_entered: vec!["measure_input", "evaluate", "validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "input_rejected",
+            last_returned: "measure_input",
+            not_entered: vec!["evaluate", "validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "budget_deadline",
+            last_returned: "budget_expiry",
+            not_entered: vec!["validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "cost_overflow",
+            last_returned: "budget_expiry",
+            not_entered: vec!["validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "zero_work",
+            last_returned: "budget_expiry",
+            not_entered: vec!["validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "single_work",
+            last_returned: "budget_expiry",
+            not_entered: vec!["validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "scratch",
+            last_returned: "budget_expiry",
+            not_entered: vec!["validation_callback"],
+        },
+        stack::CoordinatorEarlyReturn {
+            reason: "aggregate_work",
+            last_returned: "budget_expiry",
+            not_entered: vec!["validation_callback"],
+        },
+    ];
+    data.frames.as_slice() == expected_frames.as_slice()
+        && data.target_frames_unavailable
+        && data.active_paths.as_slice() == expected_active_paths.as_slice()
+        && data.returned_before_enter.as_slice() == expected_return_edges.as_slice()
+        && data.early_returns.as_slice() == expected_early_returns.as_slice()
 }
 
 impl DerivationResults {
@@ -1857,6 +2050,7 @@ fn derive_current_derivations(
             derive_partial_structural_stack_source(
                 &generated_storage,
                 facts.input_stack,
+                facts.coordinator_stack,
                 facts.caller,
                 facts.coordinator_calls,
             )
@@ -2679,6 +2873,7 @@ struct StorageWorkFacts<'a> {
     histories: &'a work::SourceHistories,
     numeric: &'a operations::premises::CurrentPremiseObservation,
     input_stack: &'a Result<stack::InputStackData, work::CallerRefusal>,
+    coordinator_stack: &'a Result<stack::CoordinatorStackData, stack::CoordinatorStackRefusal>,
     caller: &'a Result<work::CallerInspection, work::CallerRefusal>,
     coordinator_calls: &'a BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 }
@@ -2765,6 +2960,7 @@ struct CurrentSourceInspection {
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
     scalar_sites: Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
+    coordinator_stack: Result<stack::CoordinatorStackData, stack::CoordinatorStackRefusal>,
     histories: work::SourceHistories,
     build: operations::premises::CurrentBuildData,
     numeric: operations::premises::CurrentPremiseObservation,
@@ -2819,8 +3015,17 @@ fn inspect_current_sources(
         .as_ref()
         .map_err(|_error| work::ScalarRefusal::MissingSourceProof)
         .and_then(|_profile| work::scalar_source_dispositions(&inspection.calls.coordinator));
-    let input_stack = work::matched_context_definitions(inputs, seed, view)
-        .map(|definitions| stack::input_stack_data(&definitions));
+    let (input_stack, coordinator_stack) =
+        match work::matched_context_definitions(inputs, seed, view) {
+            Ok(definitions) => (
+                Ok(stack::input_stack_data(&definitions)),
+                stack::coordinator_stack_data(&definitions),
+            ),
+            Err(error) => (
+                Err(error),
+                Err(stack::CoordinatorStackRefusal::SourceProfile),
+            ),
+        };
     let numeric = operations::premises::PremiseData::from_current(operations::premises::Binding {
         build: &build,
         registry,
@@ -2849,6 +3054,7 @@ fn inspect_current_sources(
         scalar,
         scalar_sites,
         input_stack,
+        coordinator_stack,
         histories: programs.histories,
         build,
         numeric,
@@ -2908,6 +3114,7 @@ fn inspect_current_report(
                         histories: &source.histories,
                         numeric: &source.numeric,
                         input_stack: &source.input_stack,
+                        coordinator_stack: &source.coordinator_stack,
                         caller: &source.caller,
                         coordinator_calls: &source.calls.coordinator,
                     }),
@@ -4830,9 +5037,15 @@ mod tests {
             composition.owners.len(),
             inspection.derivations.generated_storage.len()
         );
-        assert!(composition.input_frame_count > 0);
+        assert_eq!(composition.input_function_frames.len(), 10);
         assert!(composition.input_target_bytes_unavailable);
+        assert_eq!(composition.coordinator_stack.frames.len(), 4);
+        assert!(composition.coordinator_stack.target_frames_unavailable);
+        assert_eq!(composition.coordinator_stack.active_paths.len(), 6);
+        assert_eq!(composition.coordinator_stack.returned_before_enter.len(), 4);
+        assert_eq!(composition.coordinator_stack.early_returns.len(), 11);
         assert_eq!(composition.coordinator_calls.len(), 22);
+        assert!(!composition.caller_admission_calls.is_empty());
         assert!(composition.caller_contract_present);
         assert!(!composition.caller_functions.is_empty());
 
@@ -4850,6 +5063,57 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "a missing coordinator function refuses the source handoff"
+        );
+
+        let mut changed = composition.clone();
+        changed.coordinator_stack.active_paths.pop();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "a missing coordinator active path refuses the stack composition"
+        );
+
+        let mut changed = composition.clone();
+        changed.coordinator_stack.target_frames_unavailable = false;
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "source frame identities do not stand in for target frame bytes"
+        );
+
+        let mut changed = composition.clone();
+        changed.coordinator_stack.early_returns.pop();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "a missing coordinator refusal branch cannot disappear"
+        );
+
+        let mut changed = composition.clone();
+        changed.caller_admission_calls.clear();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "the exchange caller must reach the coordinator before its active paths"
+        );
+
+        let mut changed = composition.clone();
+        let Some((_, call)) = changed.caller_admission_calls.first_mut() else {
+            panic!("the original caller contains a schema admission call");
+        };
+        call.callee = "other_admission".to_owned();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "the caller edge must retain the schema admission callee"
+        );
+
+        let mut changed = composition.clone();
+        changed.validation_callback_roots.pop();
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "every admitted generated validation root must remain under the callback"
         );
 
         let mut changed = composition.clone();
@@ -4900,11 +5164,22 @@ mod tests {
         );
 
         let mut changed = composition.clone();
-        changed.input_frame_count = 0;
+        changed.input_function_frames.pop();
         assert_eq!(
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
-            "missing input-stack frames refuse the source composition"
+            "a missing input function refuses the source composition"
+        );
+
+        let mut changed = composition.clone();
+        let Some(root) = changed.input_function_frames.first_mut() else {
+            panic!("the input stack contains its root frame");
+        };
+        *root = "visit";
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "the coordinator measure call remains bound to the input stack root"
         );
 
         let mut changed = composition.clone();

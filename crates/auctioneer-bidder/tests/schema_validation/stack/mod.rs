@@ -4,10 +4,11 @@
 
 mod source;
 pub(in crate::schema_validation) use source::{
-    CacheCleanupDuty, CacheCleanupKind, CacheCleanupPath, DispatchRefusal,
+    CacheCleanupDuty, CacheCleanupKind, CacheCleanupPath, CoordinatorActivePath,
+    CoordinatorEarlyReturn, CoordinatorStackData, CoordinatorStackRefusal, DispatchRefusal,
     GeneratedDispatchStackData, GeneratedStackData, InputStackData,
-    Refusal as GeneratedStackRefusal, generated_dispatch_stack_data, generated_stack_data,
-    input_stack_data,
+    Refusal as GeneratedStackRefusal, coordinator_stack_data, generated_dispatch_stack_data,
+    generated_stack_data, input_stack_data,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
