@@ -1572,6 +1572,62 @@ pub(in crate::schema_validation) struct InputStackData {
     result: Result<InputStackContract, InputStackRefusal>,
 }
 
+// Input-only symbolic DATA: maximum of path sums, not source authority or bytes.
+#[cfg(test)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct InputSymbolicFormula {
+    paths: Vec<InputSymbolicPath>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputSymbolicPath {
+    terms: Vec<InputSymbolicTerm>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct InputSymbolicTerm {
+    symbol: InputStackSymbol,
+    coefficient: InputDepthCoefficient,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct InputDepthCoefficient {
+    constant: u64,
+    // The symbolic coefficient is constant + containers * D.
+    containers: u64,
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum InputStackSymbol {
+    OwnFunction(&'static str),
+    OwnCallback {
+        function: &'static str,
+        expression: String,
+        occurrence: usize,
+    },
+    WholeOperation {
+        slot: InputDependencyStackSlot,
+        target: InputTargetValue,
+    },
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InputTargetValue {
+    Unknown,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum InputSymbolicRefusal {
+    SourceContract,
+    NotDerived,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(in crate::schema_validation) struct InputDependencyStackSlot {
     pub function: &'static str,
@@ -1637,6 +1693,16 @@ pub(in crate::schema_validation) enum CoordinatorStackRefusal {
 }
 
 impl InputStackData {
+    #[cfg(test)]
+    pub(in crate::schema_validation) fn symbolic_formula(
+        &self,
+    ) -> Result<InputSymbolicFormula, InputSymbolicRefusal> {
+        match self.result.as_ref() {
+            Err(_) => Err(InputSymbolicRefusal::SourceContract),
+            Ok(_contract) => Err(InputSymbolicRefusal::NotDerived),
+        }
+    }
+
     pub(in crate::schema_validation) fn own_frame_count(&self) -> Option<usize> {
         self.result
             .as_ref()
@@ -3244,9 +3310,10 @@ mod tests {
     use super::{
         ActivePath, CallEdge, CheckedBodies, CounterCallback, DutyKind, FrameBytes, FrameKey,
         FrameSlot, GeneratedStackData, InputCall, InputChild, InputCleanup, InputDependency,
-        InputDescent, InputExit, InputFrame, InputFunction, InputIteration, InputOwnCallback,
-        InputRecurrence, InputRelease, InputSerialization, InputSite, InputStackContract,
-        InputStackData, InputStackRefusal, InputVisitBound, OriginalCall, OwnerAnalysis,
+        InputDepthCoefficient, InputDescent, InputExit, InputFrame, InputFunction, InputIteration,
+        InputOwnCallback, InputRecurrence, InputRelease, InputSerialization, InputSite,
+        InputStackContract, InputStackData, InputStackRefusal, InputStackSymbol, InputSymbolicPath,
+        InputSymbolicTerm, InputTargetValue, InputVisitBound, OriginalCall, OwnerAnalysis,
         PartialCleanupPath, Refusal, SourceDependencyOperation, SourceDependencyPhase, StackDuty,
         StackShape, UnwindCleanupPath, check_sources, derive_input_stack, derive_shape,
         generated_stack_data, partial_cleanup_paths, unwind_cleanup_paths,
@@ -3260,8 +3327,8 @@ mod tests {
             model::{self, Exit, Kind, Op, Recipe, Site, Ty},
         },
         stack::{
-            CallPath, DepthInputs, LogicalFormula, Refusal as StackRefusal, SourceHelper,
-            TargetIdentity, evaluate_hypothetical,
+            CallPath, DepthInputs, InputSymbolicFormula, InputSymbolicRefusal, LogicalFormula,
+            Refusal as StackRefusal, SourceHelper, TargetIdentity, evaluate_hypothetical,
         },
         storage::{OwnerSchedule, owner_schedule_data},
         work::{self, SourceRole},
@@ -4064,7 +4131,7 @@ mod tests {
         );
     }
 
-    fn assert_actual_input_stack(seed: &CapturedSeed, view: ValidationView<'_>) {
+    fn assert_actual_input_stack(seed: &CapturedSeed, view: ValidationView<'_>) -> InputStackData {
         let (definitions, actual) = handoff::with_current_sources(seed, view, |inputs| {
             work::matched_context_definitions(inputs, seed, view).map(|definitions| {
                 let actual = derive_input_stack(&definitions);
@@ -4081,6 +4148,352 @@ mod tests {
         assert_input_type_profile_refuses(&definitions, &expected);
         assert_input_unavailable_frame_categories();
         assert_retained_input_stack(&definitions, &expected);
+        InputStackData { result: actual }
+    }
+
+    fn symbolic_input_own(
+        function: &'static str,
+        constant: u64,
+        containers: u64,
+    ) -> InputSymbolicTerm {
+        InputSymbolicTerm {
+            symbol: InputStackSymbol::OwnFunction(function),
+            coefficient: InputDepthCoefficient {
+                constant,
+                containers,
+            },
+        }
+    }
+
+    fn symbolic_input_slot(
+        function: &'static str,
+        expression: syn::Expr,
+        phase: &'static str,
+        operation: &'static str,
+    ) -> InputSymbolicTerm {
+        InputSymbolicTerm {
+            symbol: InputStackSymbol::WholeOperation {
+                slot: super::InputDependencyStackSlot {
+                    function,
+                    expression: expression.into_token_stream().to_string(),
+                    occurrence: 0,
+                    phase,
+                    operation,
+                },
+                target: InputTargetValue::Unknown,
+            },
+            coefficient: InputDepthCoefficient {
+                constant: 1,
+                containers: 0,
+            },
+        }
+    }
+
+    fn symbolic_input_callback(function: &'static str, expression: syn::Expr) -> InputSymbolicTerm {
+        InputSymbolicTerm {
+            symbol: InputStackSymbol::OwnCallback {
+                function,
+                expression: expression.into_token_stream().to_string(),
+                occurrence: 0,
+            },
+            coefficient: InputDepthCoefficient {
+                constant: 1,
+                containers: 0,
+            },
+        }
+    }
+
+    fn symbolic_input_operation(term: &InputSymbolicTerm) -> Option<(&str, &str)> {
+        match &term.symbol {
+            InputStackSymbol::WholeOperation { slot, target } => {
+                assert_eq!(*target, InputTargetValue::Unknown);
+                assert_eq!(
+                    term.coefficient,
+                    InputDepthCoefficient {
+                        constant: 1,
+                        containers: 0
+                    }
+                );
+                Some((slot.phase, slot.operation))
+            }
+            InputStackSymbol::OwnFunction(_) | InputStackSymbol::OwnCallback { .. } => None,
+        }
+    }
+
+    fn assert_input_symbolic_literal_paths(formula: &InputSymbolicFormula) {
+        assert_input_symbolic_depth_paths(formula);
+        assert_input_symbolic_argument_paths(formula);
+        assert_input_symbolic_serialization_paths(formula);
+        assert_input_symbolic_mapped_error_paths(formula);
+        assert_input_symbolic_retirement_paths(formula);
+        assert_input_symbolic_retirement_exclusions(formula);
+    }
+
+    fn assert_input_symbolic_depth_paths(formula: &InputSymbolicFormula) {
+        // Literal path oracles never call the contract projector or formula method.
+        let root = symbolic_input_own("measure_schema_input", 1, 0);
+        let visit = symbolic_input_own("visit", 1, 1);
+        let enter = symbolic_input_own("enter_container", 1, 0);
+        assert!(formula.paths.contains(&InputSymbolicPath {
+            terms: vec![root.clone(), visit.clone()],
+        }));
+        assert!(
+            formula.paths.contains(&InputSymbolicPath {
+                terms: vec![root.clone(), visit.clone(), enter],
+            }),
+            "a rejected root container retains one visit even at D=0"
+        );
+        let actual_visit = formula
+            .paths
+            .iter()
+            .flat_map(|path| &path.terms)
+            .find(|term| term.symbol == InputStackSymbol::OwnFunction("visit"))
+            .expect("the derived formula retains visit frames");
+        assert_eq!(
+            actual_visit.coefficient,
+            InputDepthCoefficient {
+                constant: 1,
+                containers: 1
+            }
+        );
+    }
+
+    fn assert_input_symbolic_argument_paths(formula: &InputSymbolicFormula) {
+        let root = symbolic_input_own("measure_schema_input", 1, 0);
+        let visit = symbolic_input_own("visit", 1, 1);
+        let argument = symbolic_input_slot(
+            "charge_string",
+            syn::parse_quote!(text.len()),
+            "call_argument",
+            "str::len",
+        );
+        assert!(formula.paths.contains(&InputSymbolicPath {
+            terms: vec![
+                root.clone(),
+                visit.clone(),
+                symbolic_input_own("charge_string", 1, 0),
+                argument.clone()
+            ],
+        }));
+        assert!(
+            formula
+                .paths
+                .iter()
+                .filter(|path| path.terms.contains(&argument))
+                .all(|path| {
+                    !path.terms.iter().any(|term| {
+                        term.symbol == InputStackSymbol::OwnFunction("check_string_len")
+                    })
+                }),
+            "argument evaluation must finish before entering its callee"
+        );
+    }
+
+    fn assert_input_symbolic_serialization_paths(formula: &InputSymbolicFormula) {
+        let root = symbolic_input_own("measure_schema_input", 1, 0);
+        let visit = symbolic_input_own("visit", 1, 1);
+        let serializer = symbolic_input_slot(
+            "serialized_json_bytes",
+            syn::parse_quote!(serde_json::to_writer(&mut counter, value)),
+            "serialization",
+            "serde_json::to_writer (including provided Write protocol)",
+        );
+        let counter = symbolic_input_own("write", 1, 0);
+        let adapter = symbolic_input_slot(
+            "write",
+            syn::parse_quote!(
+                u64::try_from(buf.len())
+                    .ok()
+                    .and_then(|len| self.0.checked_add(len))
+                    .ok_or_else(|| io::Error::other("JSON size overflow"))
+            ),
+            "callback_adapter",
+            "Option::ok_or_else",
+        );
+        let callback = symbolic_input_callback(
+            "write",
+            syn::parse_quote!(|| io::Error::other("JSON size overflow")),
+        );
+        let nested = symbolic_input_slot(
+            "write",
+            syn::parse_quote!(io::Error::other("JSON size overflow")),
+            "callback_nested",
+            "io::Error::other",
+        );
+        assert!(
+            formula.paths.contains(&InputSymbolicPath {
+                terms: vec![
+                    root.clone(),
+                    visit.clone(),
+                    symbolic_input_own("serialized_json_bytes", 1, 0),
+                    serializer,
+                    counter,
+                    adapter,
+                    callback,
+                    nested
+                ],
+            }),
+            "serializer, Counter and its source callback coexist with the nested requirement"
+        );
+    }
+
+    fn assert_input_symbolic_mapped_error_paths(formula: &InputSymbolicFormula) {
+        let root = symbolic_input_own("measure_schema_input", 1, 0);
+        let visit = symbolic_input_own("visit", 1, 1);
+        let error_adapter = symbolic_input_slot(
+            "visit",
+            syn::parse_quote!(
+                serialized_json_bytes(value)
+                    .map_err(|_serialization| SchemaInputError::Representation)
+            ),
+            "callback_adapter",
+            "Result::map_err",
+        );
+        let error_callback = symbolic_input_callback(
+            "visit",
+            syn::parse_quote!(|_serialization| SchemaInputError::Representation),
+        );
+        let error_drop = symbolic_input_slot(
+            "visit",
+            syn::parse_quote!(
+                serialized_json_bytes(value)
+                    .map_err(|_serialization| SchemaInputError::Representation)
+            ),
+            "cleanup",
+            "mapped serialization error cleanup",
+        );
+        assert!(formula.paths.contains(&InputSymbolicPath {
+            terms: vec![root, visit, error_adapter, error_callback, error_drop],
+        }));
+        assert!(
+            formula
+                .paths
+                .iter()
+                .filter(|path| path.terms.iter().any(|term| {
+                    symbolic_input_operation(term).is_some_and(|(_, operation)| {
+                        operation == "mapped serialization error cleanup"
+                    })
+                }))
+                .all(|path| !path.terms.iter().any(|term| {
+                    matches!(
+                        &term.symbol,
+                        InputStackSymbol::OwnFunction("serialized_json_bytes" | "write" | "flush")
+                    ) || symbolic_input_operation(term)
+                        .is_some_and(|(phase, _)| phase == "serialization")
+                })),
+            "mapped-error cleanup runs after the serializer and Counter have returned"
+        );
+    }
+
+    fn assert_input_symbolic_retirement_paths(formula: &InputSymbolicFormula) {
+        for operation in [
+            "IntoIterator::into_iter(&[Value])",
+            "Iterator::next (borrowed array slice)",
+            "borrowed array iterator retirement",
+            "IntoIterator::into_iter(&serde_json::Map)",
+            "Iterator::next (borrowed serde_json::Map entries)",
+            "borrowed object iterator retirement",
+            "borrowed array iterator cleanup",
+            "borrowed object iterator cleanup",
+            "Counter local cleanup",
+        ] {
+            assert!(
+                formula
+                    .paths
+                    .iter()
+                    .any(|path| path.terms.iter().any(|term| {
+                        symbolic_input_operation(term)
+                            .is_some_and(|(_, actual)| actual == operation)
+                    })),
+                "missing serial operation/drop alternative: {operation}"
+            );
+        }
+    }
+
+    fn assert_input_symbolic_retirement_exclusions(formula: &InputSymbolicFormula) {
+        for path in &formula.paths {
+            let iterator_operations = path
+                .terms
+                .iter()
+                .filter_map(symbolic_input_operation)
+                .filter(|(phase, operation)| {
+                    matches!(
+                        *phase,
+                        "iterator_construction" | "iterator_next" | "iterator_retirement"
+                    ) || matches!(
+                        *operation,
+                        "borrowed array iterator cleanup" | "borrowed object iterator cleanup"
+                    )
+                })
+                .count();
+            assert!(
+                iterator_operations <= 1,
+                "iterator setup, next and retirement are not simultaneous calls"
+            );
+            if path.terms.iter().any(|term| {
+                symbolic_input_operation(term)
+                    .is_some_and(|(phase, _)| phase == "cleanup" || phase == "iterator_retirement")
+            }) {
+                assert!(!path.terms.iter().any(|term| matches!(&term.symbol,
+                    InputStackSymbol::WholeOperation { slot, .. } if slot.phase == "serialization"
+                )), "local retirement does not retain the returned serializer");
+            }
+        }
+    }
+
+    #[test]
+    fn input_symbolic_formula_retains_literal_paths_and_exclusions() {
+        let data = InputStackData {
+            result: Ok(expected_input_stack()),
+        };
+        let formula = data
+            .symbolic_formula()
+            .expect("matched input contract must produce symbolic DATA");
+        assert_input_symbolic_literal_paths(&formula);
+        assert_eq!(data.target_frames_unavailable(), Some(true));
+    }
+
+    #[test]
+    fn input_symbolic_formula_consumes_private_dependency_data() {
+        let mut contract = expected_input_stack();
+        assert_eq!(
+            contract.dependencies[0].operation,
+            "u64::checked_add / Option::ok_or"
+        );
+        contract.dependencies[0].operation = "fixture changed whole-operation requirement";
+        let data = InputStackData {
+            result: Ok(contract),
+        };
+        let formula = data
+            .symbolic_formula()
+            .expect("private synthetic contract must be projected");
+        assert!(
+            formula
+                .paths
+                .iter()
+                .any(|path| path.terms.iter().any(|term| {
+                    symbolic_input_operation(term).is_some_and(|(_, operation)| {
+                        operation == "fixture changed whole-operation requirement"
+                    })
+                })),
+            "the formula must consume its own contract, not the literal oracle"
+        );
+        assert!(!formula.paths.iter().any(|path| path.terms.iter().any(|term| {
+            matches!(&term.symbol, InputStackSymbol::WholeOperation { slot, .. }
+                if slot.function == "charge_bytes" && slot.operation == "u64::checked_add / Option::ok_or")
+        })));
+        assert_eq!(data.target_frames_unavailable(), Some(true));
+    }
+
+    #[test]
+    fn input_symbolic_formula_preserves_source_refusal() {
+        let data = InputStackData {
+            result: Err(InputStackRefusal::MissingFunction(InputFunction::Visit)),
+        };
+        assert_eq!(
+            data.symbolic_formula(),
+            Err(InputSymbolicRefusal::SourceContract)
+        );
     }
 
     fn assert_input_unavailable_frame_categories() {
@@ -5043,73 +5456,83 @@ mod tests {
 
     #[test]
     fn actual_stack_roots_and_call_sites_match_the_capture() {
-        let (guarded, dispatch) = with_current_descriptor(|seed, descriptor, _dependencies| {
-            let view = descriptor.validation_view().unwrap();
-            assert_eq!(view.check_handoff(view.assignments()), Ok(()));
-            let declarations = view
-                .graph()
-                .get("declarations")
-                .and_then(Value::as_array)
-                .unwrap();
-            assert!(!declarations.is_empty());
-            let checked_result = check_sources(seed, view);
-            assert_eq!(
-                checked_result.as_ref().map(|data| data.analyses().len()),
-                Ok(declarations.len())
-            );
-            let checked = checked_result.unwrap();
-            assert_eq!(checked.recheck(view), Ok(()));
-            let mut owners = BTreeSet::new();
-            let mut no_cache = 0_usize;
-            for analysis in checked.analyses() {
-                assert!(owners.insert(analysis.owner.as_str()));
-                let declaration = declarations
-                    .iter()
-                    .find(|row| {
-                        row.get("owner").and_then(Value::as_str) == Some(analysis.owner.as_str())
-                    })
-                    .unwrap();
-                assert_eq!(
-                    declaration.get("marker").and_then(Value::as_str),
-                    Some(analysis.marker.as_str())
-                );
-                let recipe = analysis.operations.recipe();
-                assert!(!recipe.functions.is_empty());
-                assert_actual_roots(view.graph(), &analysis.marker, recipe);
-                assert_dependency_boundary_refusal(analysis, view.graph());
-                if declaration
-                    .get("programs")
+        let (guarded, dispatch, input_stack) =
+            with_current_descriptor(|seed, descriptor, _dependencies| {
+                let view = descriptor.validation_view().unwrap();
+                assert_eq!(view.check_handoff(view.assignments()), Ok(()));
+                let declarations = view
+                    .graph()
+                    .get("declarations")
                     .and_then(Value::as_array)
-                    .unwrap()
-                    .is_empty()
-                {
-                    no_cache = no_cache.checked_add(1).unwrap();
-                    assert!(recipe.initialization.values().all(Vec::is_empty));
+                    .unwrap();
+                assert!(!declarations.is_empty());
+                let checked_result = check_sources(seed, view);
+                assert_eq!(
+                    checked_result.as_ref().map(|data| data.analyses().len()),
+                    Ok(declarations.len())
+                );
+                let checked = checked_result.unwrap();
+                assert_eq!(checked.recheck(view), Ok(()));
+                let mut owners = BTreeSet::new();
+                let mut no_cache = 0_usize;
+                for analysis in checked.analyses() {
+                    assert!(owners.insert(analysis.owner.as_str()));
+                    let declaration = declarations
+                        .iter()
+                        .find(|row| {
+                            row.get("owner").and_then(Value::as_str)
+                                == Some(analysis.owner.as_str())
+                        })
+                        .unwrap();
+                    assert_eq!(
+                        declaration.get("marker").and_then(Value::as_str),
+                        Some(analysis.marker.as_str())
+                    );
+                    let recipe = analysis.operations.recipe();
+                    assert!(!recipe.functions.is_empty());
+                    assert_actual_roots(view.graph(), &analysis.marker, recipe);
+                    assert_dependency_boundary_refusal(analysis, view.graph());
+                    if declaration
+                        .get("programs")
+                        .and_then(Value::as_array)
+                        .unwrap()
+                        .is_empty()
+                    {
+                        no_cache = no_cache.checked_add(1).unwrap();
+                        assert!(recipe.initialization.values().all(Vec::is_empty));
+                    }
                 }
-            }
-            assert_eq!(owners.len(), declarations.len());
-            assert!(no_cache > 0);
-            assert_eq!(
-                check_sources(&changed_seed(seed), view).map(|data| data.analyses().len()),
-                Err(handoff::Refusal::Binding)
-            );
-            assert_eq!(checked.recheck(view), Ok(()));
-            assert_actual_partial_cleanup(checked.analyses(), declarations, view.graph());
-            assert_eq!(checked.recheck(view), Ok(()));
-            assert_generated_stack_composition(checked.analyses(), view.graph());
-            assert_eq!(checked.recheck(view), Ok(()));
-            assert_actual_input_stack(seed, view);
-            assert_eq!(checked.recheck(view), Ok(()));
-            super::native_budget::assert_current(seed, view);
-            assert_eq!(checked.recheck(view), Ok(()));
-            let dispatch = collect_dispatch_controls(&checked, view);
-            assert_eq!(checked.recheck(view), Ok(()));
-            Ok((current_guard_count(checked.analyses()), dispatch))
-        })
-        .unwrap();
+                assert_eq!(owners.len(), declarations.len());
+                assert!(no_cache > 0);
+                assert_eq!(
+                    check_sources(&changed_seed(seed), view).map(|data| data.analyses().len()),
+                    Err(handoff::Refusal::Binding)
+                );
+                assert_eq!(checked.recheck(view), Ok(()));
+                assert_actual_partial_cleanup(checked.analyses(), declarations, view.graph());
+                assert_eq!(checked.recheck(view), Ok(()));
+                assert_generated_stack_composition(checked.analyses(), view.graph());
+                assert_eq!(checked.recheck(view), Ok(()));
+                let input_source = assert_actual_input_stack(seed, view);
+                assert_eq!(checked.recheck(view), Ok(()));
+                super::native_budget::assert_current(seed, view);
+                assert_eq!(checked.recheck(view), Ok(()));
+                let dispatch = collect_dispatch_controls(&checked, view);
+                assert_eq!(checked.recheck(view), Ok(()));
+                Ok((
+                    current_guard_count(checked.analyses()),
+                    dispatch,
+                    input_source,
+                ))
+            })
+            .unwrap();
         // Check owned census DATA only after the source and outer capture close.
         assert_eq!(guarded, 0, "patched current generated guard census");
         assert_dispatch_controls(dispatch);
+        let input_formula = input_stack
+            .symbolic_formula()
+            .expect("actual matched input contract must produce symbolic DATA");
+        assert_input_symbolic_literal_paths(&input_formula);
     }
 
     #[test]

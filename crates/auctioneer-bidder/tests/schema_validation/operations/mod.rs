@@ -71,6 +71,20 @@ pub(in crate::schema_validation) struct WorkLedger {
 }
 
 impl WorkLedger {
+    // Validation-only executable events; no factory or opaque-helper work.
+    pub(in crate::schema_validation) fn validation_own_source(
+        source_visits: u64,
+        control_visits: u64,
+        scalar_comparisons: u64,
+    ) -> Self {
+        Self {
+            source_visits: Some(source_visits),
+            control_visits: Some(control_visits),
+            scalar_comparisons: Some(scalar_comparisons),
+            ..Self::default()
+        }
+    }
+
     // Read the actual partial ledger without reconstructing its event counts.
     pub(in crate::schema_validation) const fn components(&self) -> [Option<u64>; 14] {
         [
@@ -123,11 +137,11 @@ impl WorkLedger {
         Some(self)
     }
 
-    // Only the seven reviewed N1 units belong to this helper-family join.
+    // Only the seven reviewed whole-helper units belong to this join.
     // Iterator, lookup, search and still-unknown owners remain unchanged.
-    pub(in crate::schema_validation) fn with_disjoint_numeric_work(
+    pub(in crate::schema_validation) fn with_disjoint_helper_work(
         mut self,
-        numeric: &Self,
+        helper: &Self,
     ) -> Option<Self> {
         let [
             Some(source),
@@ -144,7 +158,7 @@ impl WorkLedger {
             None,
             Some(cleaned),
             None,
-        ] = numeric.components()
+        ] = helper.components()
         else {
             return None;
         };
@@ -658,6 +672,25 @@ mod tests {
 
     #[test]
     fn disjoint_search_work_preserves_unknowns_and_refuses_overlap() {
+        assert_eq!(
+            WorkLedger::validation_own_source(2, 3, 5).components(),
+            [
+                Some(2),
+                Some(3),
+                None,
+                None,
+                None,
+                Some(5),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ]
+        );
         let iterator = WorkLedger {
             iterator_visits: Some(3),
             ..WorkLedger::default()
@@ -768,7 +801,7 @@ mod tests {
         };
         assert_eq!(
             baseline()
-                .with_disjoint_numeric_work(&numeric())
+                .with_disjoint_helper_work(&numeric())
                 .unwrap()
                 .components(),
             [
@@ -790,12 +823,12 @@ mod tests {
         );
         assert!(
             WorkLedger::default()
-                .with_disjoint_numeric_work(&numeric())
+                .with_disjoint_helper_work(&numeric())
                 .is_none()
         );
         let mut foreign = numeric();
         foreign.map_visits = Some(0);
-        assert!(baseline().with_disjoint_numeric_work(&foreign).is_none());
+        assert!(baseline().with_disjoint_helper_work(&foreign).is_none());
         let slots: [UnitSlot; 7] = [
             |row| &mut row.source_visits,
             |row| &mut row.control_visits,
@@ -808,14 +841,10 @@ mod tests {
         for select in slots {
             let mut missing = numeric();
             *select(&mut missing) = None;
-            assert!(baseline().with_disjoint_numeric_work(&missing).is_none());
+            assert!(baseline().with_disjoint_helper_work(&missing).is_none());
             let mut overflowing = numeric();
             *select(&mut overflowing) = Some(u64::MAX);
-            assert!(
-                baseline()
-                    .with_disjoint_numeric_work(&overflowing)
-                    .is_none()
-            );
+            assert!(baseline().with_disjoint_helper_work(&overflowing).is_none());
         }
     }
 

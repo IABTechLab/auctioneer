@@ -235,13 +235,8 @@ pub(in crate::schema_validation) struct StringSiteBound {
 }
 
 impl StringSiteBound {
-    pub(in crate::schema_validation) fn effect_inputs(
-        &self,
-    ) -> impl Iterator<Item = (StringHelper, u64)> + '_ {
-        self.helpers
-            .iter()
-            .copied()
-            .map(|helper| (helper, self.population.invocations_upper))
+    pub(in crate::schema_validation) fn effect_input(&self) -> (&[StringHelper], u64) {
+        (&self.helpers, self.population.invocations_upper)
     }
 }
 
@@ -356,6 +351,15 @@ impl CoupledSearchBounds {
         Ok(())
     }
 
+    // Project only retained validation events, never factory or helper work.
+    pub(in crate::schema_validation) fn validation_own_source_work(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<operations::WorkLedger, CoupledRefusal> {
+        self.validation_boundary_profiles(recipe)?;
+        Err(CoupledRefusal::OwnSourceCoverage)
+    }
+
     pub(super) fn check_boundary_coverage(&self, recipe: &Recipe) -> Result<(), CoupledRefusal> {
         self.boundary_profiles(recipe).map(|_| ())
     }
@@ -425,8 +429,24 @@ impl CoupledSearchBounds {
         &self,
         recipe: &Recipe,
     ) -> Result<Vec<StringSiteBound>, CoupledRefusal> {
-        self.validation_boundary_profiles(recipe)?;
-        Err(CoupledRefusal::BoundaryCoverage)
+        let profiles = self.validation_boundary_profiles(recipe)?;
+        let mut strings = Vec::new();
+        for profile in profiles {
+            if !matches!(
+                &profile.role,
+                BoundaryRole::Direct(Primitive::StringAccess, _)
+            ) {
+                continue;
+            }
+            let helpers = string_helpers(&profile)?;
+            let population = self.matched_population(&profile)?;
+            strings.push(StringSiteBound {
+                site: profile.site,
+                helpers,
+                population,
+            });
+        }
+        Ok(strings)
     }
 
     fn matched_population(
@@ -566,6 +586,142 @@ impl CoupledSearchBounds {
             .ok_or(CoupledRefusal::Overflow)?;
         Ok((per_validation, total))
     }
+}
+
+fn string_helpers(profile: &BoundaryProfile) -> Result<Vec<StringHelper>, CoupledRefusal> {
+    let BoundaryRole::Direct(Primitive::StringAccess, callee) = &profile.role else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let Some(receiver) = &profile.receiver else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if receiver.ty != Ty::String
+        || !receiver.borrowed
+        || profile
+            .arguments
+            .first()
+            .is_none_or(|(argument, _)| argument != receiver)
+        || !profile.parameters.is_empty()
+        || profile.iteration_collection.is_some()
+        || profile.callback_uses.is_some()
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    match callee.as_str() {
+        "String::as_str" => {
+            let mut expected = receiver.clone();
+            expected.declaration = None;
+            if profile.arguments.len() != 1
+                || profile.result != expected
+                || !profile.string_patterns.is_empty()
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            Ok(vec![StringHelper::BorrowedView])
+        }
+        "String::starts_with" | "str::Eq" | "str::Ne" => {
+            string_comparison_helpers(profile, receiver, callee)
+        }
+        "str::pattern_decision" => string_pattern_helpers(profile, receiver),
+        _ => Err(CoupledRefusal::BoundaryCoverage),
+    }
+}
+
+fn string_boolean_result(profile: &BoundaryProfile, receiver: &Binding, inherited: bool) -> bool {
+    profile.result.ty == Ty::Bool
+        && !profile.result.borrowed
+        && profile.result.declaration.is_none()
+        && if inherited {
+            profile.result.place == receiver.place && profile.result.origin == receiver.origin
+        } else {
+            profile.result.place.is_empty()
+                && profile.result.origin == Origin::Temporary(profile.site.clone())
+        }
+}
+
+fn borrowed_literal_bytes(
+    binding: &Binding,
+    literal: Option<&Atom>,
+) -> Result<Option<u64>, CoupledRefusal> {
+    if binding.ty != Ty::String || !binding.borrowed {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let Some(atom) = literal else {
+        return Ok(None);
+    };
+    let Atom::String(value) = atom else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    if binding.declaration.is_some()
+        || !binding.place.is_empty()
+        || !matches!(&binding.origin, Origin::Temporary(_))
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    u64::try_from(value.len())
+        .map(Some)
+        .map_err(|_error| CoupledRefusal::Overflow)
+}
+
+fn string_comparison_helpers(
+    profile: &BoundaryProfile,
+    receiver: &Binding,
+    callee: &str,
+) -> Result<Vec<StringHelper>, CoupledRefusal> {
+    let [(left, left_literal), (right, right_literal)] = profile.arguments.as_slice() else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let method = callee == "String::starts_with";
+    if !string_boolean_result(profile, receiver, method) || !profile.string_patterns.is_empty() {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let left_bytes = borrowed_literal_bytes(left, left_literal.as_ref())?;
+    let right_bytes = borrowed_literal_bytes(right, right_literal.as_ref())?;
+    let bytes = if method {
+        right_bytes
+    } else {
+        right_bytes.or(left_bytes)
+    }
+    .ok_or(CoupledRefusal::BoundaryCoverage)?;
+    // q bounds min(n,q) even before an admitted receiver-byte cap is proved.
+    Ok(vec![StringHelper::LiteralComparison { bytes }])
+}
+
+fn string_pattern_helpers(
+    profile: &BoundaryProfile,
+    receiver: &Binding,
+) -> Result<Vec<StringHelper>, CoupledRefusal> {
+    if profile.arguments.len() != 1
+        || profile.string_patterns.is_empty()
+        || !string_boolean_result(profile, receiver, false)
+        || profile.string_patterns.iter().any(|(_, guarded)| *guarded)
+    {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let mut pending = profile
+        .string_patterns
+        .iter()
+        .map(|(pattern, _)| pattern)
+        .rev()
+        .collect::<Vec<_>>();
+    let mut helpers = Vec::new();
+    while let Some(pattern) = pending.pop() {
+        match pattern {
+            Pattern::Wild => {}
+            Pattern::Literal(spelling) => {
+                let literal = syn::parse_str::<syn::LitStr>(spelling)
+                    .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+                let bytes = u64::try_from(literal.value().len())
+                    .map_err(|_error| CoupledRefusal::Overflow)?;
+                helpers.push(StringHelper::LiteralComparison { bytes });
+            }
+            Pattern::Or(choices) if !choices.is_empty() => pending.extend(choices.iter().rev()),
+            Pattern::Binding(_) | Pattern::Variant(_, _) | Pattern::Tuple(_) | Pattern::Or(_) => {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+        }
+    }
+    Ok(helpers)
 }
 
 fn numeric_helper(profile: &BoundaryProfile) -> Result<NumericHelper, CoupledRefusal> {
@@ -5766,7 +5922,7 @@ mod coupled_tests {
             use super::super::super::{
                 BoundaryProfile, BoundaryRole, CoupledSearchBounds, IteratorCollection,
                 JsonLookupSiteBound, NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds,
-                ProgramSearchBound, Refusal, SourceBoundCoeff, StringHelper, StringSiteBound,
+                ProgramSearchBound, Refusal, SourceBoundCoeff, StringHelper,
                 check_boundary_inventory, checked_bound, coupled_partition, coupled_search_bounds,
                 numeric_helper, partition_analysis, search_projection,
             };
@@ -6100,10 +6256,75 @@ mod coupled_tests {
                             );
                         }
                     }
+                    assert_validation_own_source_events(&syntax, each, three);
                 }
                 assert_own_pattern_events();
                 assert_own_try_events();
                 assert_own_guard_events();
+            }
+
+            fn assert_validation_own_source_events(
+                syntax: &syn::File,
+                each: [u64; 3],
+                three: [u64; 3],
+            ) {
+                let mut fixture = factory_fixture(false);
+                for item in &syntax.items {
+                    let syn::Item::Fn(declaration) = item else {
+                        panic!("own-source fixture function");
+                    };
+                    if declaration.sig.ident == "is_valid" {
+                        function_mut(&mut fixture, "entry_is_valid").block =
+                            declaration.block.clone();
+                    } else {
+                        *function_mut(&mut fixture, &declaration.sig.ident.to_string()) =
+                            declaration.clone();
+                    }
+                }
+                rebuild(&mut fixture);
+                // The unchanged public wrapper adds seven executable nodes:
+                // two scopes, the call, and four argument/projection nodes.
+                for cap in [7, 11] {
+                    for factories in [0, 9] {
+                        for (validations, totals) in [
+                            (0, [0, 0, 0]),
+                            (1, [each[0].checked_add(7).unwrap(), each[1], each[2]]),
+                            (3, [three[0].checked_add(21).unwrap(), three[1], three[2]]),
+                        ] {
+                            let population = CoupledPopulation {
+                                factories,
+                                validations,
+                            };
+                            let bounds = searches(&fixture, cap, population).unwrap();
+                            assert_eq!(bounds.roots(), fixture.recipe.roots.as_slice());
+                            assert_eq!(bounds.node_cap(), cap);
+                            assert_eq!(bounds.population(), population);
+                            assert_eq!(bounds.check_boundary_coverage(&fixture.recipe), Ok(()));
+                            assert_eq!(bounds.check_own_source_populations(), Ok(()));
+                            assert_eq!(
+                                bounds
+                                    .validation_own_source_work(&fixture.recipe)
+                                    .map(|work| work.components()),
+                                Ok([
+                                    Some(totals[0]),
+                                    Some(totals[1]),
+                                    None,
+                                    None,
+                                    None,
+                                    Some(totals[2]),
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                ])
+                            );
+                        }
+                    }
+                }
             }
 
             fn assert_own_guard_events() {
@@ -6456,6 +6677,7 @@ mod coupled_tests {
             }
 
             fn assert_own_projection_overflow_is_separate() {
+                assert_validation_own_source_refusals();
                 let fixture = factory_fixture(false);
                 let mut analysis = coupled_partition(
                     &fixture.recipe,
@@ -6526,6 +6748,137 @@ mod coupled_tests {
                     );
                 }
                 assert_literal_own_projection_overflow();
+            }
+
+            fn assert_validation_own_source_refusals() {
+                let fixture = factory_fixture(false);
+                for validations in [0, 3] {
+                    let population = CoupledPopulation {
+                        factories: 0,
+                        validations,
+                    };
+                    let mut failed = searches(&fixture, 7, population).unwrap();
+                    assert_eq!(failed.own_source.as_ref().map(|_| ()), Ok(()));
+                    failed.own_source = Err(Refusal::Source(operations::Refusal::UnclassifiedCall));
+                    assert_eq!(
+                        failed.validation_own_source_work(&fixture.recipe),
+                        Err(CoupledRefusal::OwnSourceCoverage)
+                    );
+                    failed.own_source = Err(Refusal::Overflow);
+                    assert_eq!(
+                        failed.validation_own_source_work(&fixture.recipe),
+                        Err(CoupledRefusal::Overflow)
+                    );
+
+                    let mut empty = searches(&fixture, 7, population).unwrap();
+                    assert!(empty.own_source.as_ref().unwrap().source_visits.constant > 0);
+                    empty.own_source.as_mut().unwrap().source_visits = SourceBoundCoeff {
+                        constant: 0,
+                        nodes: 0,
+                    };
+                    assert_eq!(
+                        empty.validation_own_source_work(&fixture.recipe),
+                        Err(CoupledRefusal::OwnSourceCoverage)
+                    );
+
+                    let mut missing = searches(&fixture, 7, population).unwrap();
+                    assert!(missing.input.input_partition.take().is_some());
+                    assert_eq!(
+                        missing.validation_own_source_work(&fixture.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let mut cap = searches(&fixture, 7, population).unwrap();
+                    assert_eq!(cap.input.input_partition.as_ref().unwrap().cap.nodes, 7);
+                    cap.input.input_partition.as_mut().unwrap().cap.nodes = 11;
+                    assert_eq!(
+                        cap.validation_own_source_work(&fixture.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let mut attempts = searches(&fixture, 7, population).unwrap();
+                    assert_eq!(
+                        attempts.input.input_partition.as_ref().unwrap().attempts,
+                        validations
+                    );
+                    attempts.input.input_partition.as_mut().unwrap().attempts =
+                        validations.checked_add(1).unwrap();
+                    assert_eq!(
+                        attempts.validation_own_source_work(&fixture.recipe),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                    let original = searches(&fixture, 7, population).unwrap();
+                    let mut changed = fixture.recipe.clone();
+                    assert_eq!(changed.roots.len(), 2);
+                    changed.roots.pop().unwrap();
+                    assert_eq!(
+                        original.validation_own_source_work(&changed),
+                        Err(CoupledRefusal::BoundaryCoverage)
+                    );
+                }
+                assert_validation_own_source_overflow(&fixture);
+            }
+
+            fn assert_validation_own_source_overflow(fixture: &Fixture) {
+                for index in 0..3 {
+                    for validations in [0, 2] {
+                        let population = CoupledPopulation {
+                            factories: 0,
+                            validations,
+                        };
+                        let mut bounds = searches(fixture, 7, population).unwrap();
+                        let unit = SourceBoundCoeff {
+                            constant: 1,
+                            nodes: 0,
+                        };
+                        let mut coefficients = [unit; 3];
+                        coefficients[index] = SourceBoundCoeff {
+                            constant: u64::MAX,
+                            nodes: 1,
+                        };
+                        bounds.own_source = Ok(OwnSourceBounds {
+                            source_visits: coefficients[0],
+                            control_visits: coefficients[1],
+                            scalar_comparisons: coefficients[2],
+                        });
+                        assert_eq!(
+                            bounds.validation_own_source_work(&fixture.recipe),
+                            Err(CoupledRefusal::Overflow)
+                        );
+                        coefficients[index].nodes = 0;
+                        bounds.own_source = Ok(OwnSourceBounds {
+                            source_visits: coefficients[0],
+                            control_visits: coefficients[1],
+                            scalar_comparisons: coefficients[2],
+                        });
+                        if validations == 0 {
+                            assert_eq!(
+                                bounds
+                                    .validation_own_source_work(&fixture.recipe)
+                                    .map(|work| work.components()),
+                                Ok([
+                                    Some(0),
+                                    Some(0),
+                                    None,
+                                    None,
+                                    None,
+                                    Some(0),
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                    None,
+                                ])
+                            );
+                        } else {
+                            assert_eq!(
+                                bounds.validation_own_source_work(&fixture.recipe),
+                                Err(CoupledRefusal::Overflow)
+                            );
+                        }
+                    }
+                }
             }
 
             fn assert_literal_own_projection_overflow() {
@@ -7470,15 +7823,32 @@ mod coupled_tests {
                     let rows = bounds.string_site_bounds(&fixture.recipe).unwrap();
                     assert_eq!(rows.len(), 4);
                     assert_eq!(
-                        rows.iter()
-                            .map(|row| &row.site)
+                        bounds
+                            .validation_boundary_profiles(&fixture.recipe)
+                            .unwrap()
+                            .iter()
+                            .filter(|profile| matches!(
+                                &profile.role,
+                                BoundaryRole::Direct(Primitive::StringAccess, _)
+                            ))
+                            .map(|profile| (&profile.site, &profile.role))
                             .collect::<BTreeSet<_>>()
                             .len(),
                         4
                     );
+                    assert_eq!(
+                        rows.iter()
+                            .map(|row| &row.site)
+                            .collect::<BTreeSet<_>>()
+                            .len(),
+                        3
+                    );
                     let mut effects = rows
                         .iter()
-                        .flat_map(StringSiteBound::effect_inputs)
+                        .flat_map(|row| {
+                            let (helpers, site_calls) = row.effect_input();
+                            helpers.iter().map(move |helper| (*helper, site_calls))
+                        })
                         .collect::<Vec<_>>();
                     effects.sort_unstable();
                     assert_eq!(

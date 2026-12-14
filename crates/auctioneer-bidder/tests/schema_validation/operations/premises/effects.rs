@@ -230,10 +230,33 @@ pub(super) fn j1_source_effects(
 }
 
 pub(super) fn r1_source_effects(
-    _constants: &RequiredConstants,
-    _inputs: &[(StringHelper, u64)],
+    constants: &RequiredConstants,
+    inputs: &[(&[StringHelper], u64)],
 ) -> Result<WorkLedger, EffectRefusal> {
-    Err(EffectRefusal::Inputs)
+    super::check_helper_constants(&constants.helpers).map_err(EffectRefusal::Premise)?;
+    let mut total = [0_u64; 7];
+    for (helpers, invocations) in inputs {
+        let mut site_units = [0_u64; 7];
+        for helper in *helpers {
+            let units = match helper {
+                StringHelper::BorrowedView => {
+                    helper_units(&constants.helpers.r1_str_view, Premise::R1)?
+                }
+                StringHelper::LiteralComparison { bytes } => add_scaled(
+                    helper_units(&constants.helpers.r1_compare_base, Premise::R1)?,
+                    helper_units(&constants.helpers.r1_compare_per_byte, Premise::R1)?,
+                    *bytes,
+                )?,
+            };
+            for (accumulated, unit) in site_units.iter_mut().zip(units) {
+                *accumulated = add(*accumulated, unit)?;
+            }
+        }
+        for (accumulated, unit) in total.iter_mut().zip(site_units) {
+            *accumulated = add(*accumulated, multiply(unit, *invocations)?)?;
+        }
+    }
+    Ok(helper_ledger(total, None, None))
 }
 
 pub(super) fn n1_source_effects(
@@ -593,30 +616,42 @@ mod tests {
         use StringHelper::{BorrowedView, LiteralComparison};
         let captured = packet();
         for (rows, expected) in [
-            (vec![(BorrowedView, 3)], [48, 0, 0, 0, 6_144, 768, 768]),
             (
-                vec![(LiteralComparison { bytes: 0 }, 2)],
+                vec![(vec![BorrowedView], 3)],
+                [48, 0, 0, 0, 6_144, 768, 768],
+            ),
+            (
+                vec![(vec![LiteralComparison { bytes: 0 }], 2)],
                 [32, 8, 4, 0, 4_096, 512, 512],
             ),
             (
-                vec![(LiteralComparison { bytes: 3 }, 2)],
+                vec![(vec![LiteralComparison { bytes: 3 }], 2)],
                 [80, 20, 16, 24, 10_240, 1_280, 1_280],
             ),
             (
                 vec![
-                    (LiteralComparison { bytes: 4 }, 1),
-                    (BorrowedView, 1),
-                    (LiteralComparison { bytes: 2 }, 1),
-                    (LiteralComparison { bytes: 5 }, 1),
-                    (LiteralComparison { bytes: 0 }, 1),
-                    (LiteralComparison { bytes: 1 }, 1),
+                    (vec![LiteralComparison { bytes: 4 }], 1),
+                    (vec![BorrowedView], 1),
+                    (
+                        vec![
+                            LiteralComparison { bytes: 2 },
+                            LiteralComparison { bytes: 5 },
+                            LiteralComparison { bytes: 0 },
+                        ],
+                        1,
+                    ),
+                    (vec![LiteralComparison { bytes: 1 }], 1),
                 ],
                 [192, 44, 34, 48, 24_576, 3_072, 3_072],
             ),
             (vec![], [0; 7]),
         ] {
+            let borrowed = rows
+                .iter()
+                .map(|(helpers, calls)| (helpers.as_slice(), *calls))
+                .collect::<Vec<_>>();
             assert_eq!(
-                r1_source_effects(&captured.constants, &rows),
+                r1_source_effects(&captured.constants, &borrowed),
                 Ok(helper_ledger(expected, None, None))
             );
         }
@@ -631,7 +666,7 @@ mod tests {
             assert_eq!(
                 r1_source_effects(
                     &missing.constants,
-                    &[(StringHelper::LiteralComparison { bytes: 3 }, calls)]
+                    &[(&[StringHelper::LiteralComparison { bytes: 3 }], calls)]
                 ),
                 Err(EffectRefusal::Premise(Refusal::MissingNumeric(Premise::R1)))
             );
@@ -640,7 +675,7 @@ mod tests {
             assert_eq!(
                 r1_source_effects(
                     &changed.constants,
-                    &[(StringHelper::LiteralComparison { bytes: 3 }, calls)]
+                    &[(&[StringHelper::LiteralComparison { bytes: 3 }], calls)]
                 ),
                 Err(EffectRefusal::Premise(Refusal::NumericChanged(Premise::R1)))
             );
@@ -648,11 +683,11 @@ mod tests {
         assert_eq!(
             r1_source_effects(
                 &captured.constants,
-                &[(StringHelper::LiteralComparison { bytes: u64::MAX }, 0)]
+                &[(&[StringHelper::LiteralComparison { bytes: u64::MAX }], 0)]
             ),
             Err(EffectRefusal::Overflow)
         );
-        let each = [(StringHelper::BorrowedView, 5_000_000_000_000_000)];
+        let each = [(&[StringHelper::BorrowedView][..], 5_000_000_000_000_000)];
         assert_eq!(
             r1_source_effects(&captured.constants, &each)
                 .unwrap()
@@ -662,6 +697,18 @@ mod tests {
         assert_eq!(
             r1_source_effects(&captured.constants, &[each[0], each[0]]),
             Err(EffectRefusal::Overflow)
+        );
+        let alternatives = [StringHelper::LiteralComparison {
+            bytes: 10_000_000_000_000_000,
+        }; 2];
+        assert_eq!(
+            r1_source_effects(&captured.constants, &[(&alternatives[..1], 0)]),
+            Ok(helper_ledger([0; 7], None, None)),
+        );
+        assert_eq!(
+            r1_source_effects(&captured.constants, &[(&alternatives, 0)]),
+            Err(EffectRefusal::Overflow),
+            "the complete source-site lift must fit before a zero population is applied",
         );
     }
 

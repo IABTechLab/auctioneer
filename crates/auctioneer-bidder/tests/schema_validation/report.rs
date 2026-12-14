@@ -176,6 +176,7 @@ struct Draft4StorageComposition {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StorageProofInputs {
+    helper_profiles: Result<(), Refusal>,
     primitive_storage_coverage: Result<(), Refusal>,
     draft4_composition: Result<Draft4StorageComposition, Refusal>,
     entropy_lifetime_composition: Result<(), Refusal>,
@@ -187,6 +188,7 @@ impl StorageProofInputs {
         single_dispatch_storage: &Result<SingleDispatchStorage, Refusal>,
         storage_work_join: &Result<StorageWorkJoin, Refusal>,
         storage_entropy_population: &Result<StorageEntropyPopulation, Refusal>,
+        helper_profiles: Result<(), Refusal>,
     ) -> Self {
         let mut primitive_storage_coverage = Ok(());
         let mut draft4_temporary_owners = Vec::new();
@@ -234,6 +236,7 @@ impl StorageProofInputs {
             Err(Refusal::MissingComponentStoragePremise)
         };
         Self {
+            helper_profiles,
             primitive_storage_coverage,
             draft4_composition,
             entropy_lifetime_composition: derive_storage_entropy_lifetime_composition(
@@ -2491,11 +2494,18 @@ fn derive_current_derivations(
             }),
         _ => Err(Refusal::StorageEntropyPopulation),
     };
+    let helper_inputs = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
+        collect_generated_helper_inputs(bodies, facts)
+    });
     let storage_proof_inputs = StorageProofInputs::from_source_schedules(
         &generated_storage,
         &single_dispatch_storage,
         &storage_work_join,
         &storage_entropy_population,
+        helper_inputs
+            .as_ref()
+            .map(|_| ())
+            .map_err(|_error| Refusal::MissingComponentStoragePremise),
     );
     let storage = derive_storage_result(
         &storage_work_join,
@@ -2504,7 +2514,7 @@ fn derive_current_derivations(
         &storage_proof_inputs,
     );
     let partial_source_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
-        derive_partial_source_work(bodies, facts, &storage_work_join)
+        derive_partial_source_work(&helper_inputs, facts, &storage_work_join)
     });
     let partial_structural_stack_source =
         storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
@@ -2533,10 +2543,56 @@ fn derive_current_derivations(
     })
 }
 
-fn derive_generated_helper_work(
+#[derive(Default)]
+struct GeneratedHelperInputs {
+    iterators: Vec<(work::partition::IteratorCollection, u64, u64)>,
+    lookups: Vec<(u64, u64)>,
+    numeric: Vec<(work::partition::NumericHelper, u64)>,
+    strings: Vec<work::partition::StringSiteBound>,
+}
+
+impl GeneratedHelperInputs {
+    fn extend(
+        &mut self,
+        bounds: &work::partition::CoupledSearchBounds,
+        recipe: &operations::model::Recipe,
+    ) -> Result<(), Refusal> {
+        let iterators = bounds
+            .iterator_site_bounds(recipe)
+            .map_err(|_error| Refusal::HelperWork)?;
+        self.iterators.extend(
+            iterators
+                .iter()
+                .map(work::partition::IteratorSiteBound::effect_input),
+        );
+        let lookups = bounds
+            .json_lookup_site_bounds(recipe)
+            .map_err(|_error| Refusal::HelperWork)?;
+        self.lookups.extend(
+            lookups
+                .iter()
+                .map(work::partition::JsonLookupSiteBound::effect_input),
+        );
+        let numeric = bounds
+            .numeric_site_bounds(recipe)
+            .map_err(|_error| Refusal::HelperWork)?;
+        self.numeric.extend(
+            numeric
+                .iter()
+                .map(work::partition::NumericSiteBound::effect_input),
+        );
+        let strings = bounds
+            .string_site_bounds(recipe)
+            .map_err(|_error| Refusal::HelperWork)?;
+        self.strings.extend(strings);
+        Ok(())
+    }
+}
+
+fn collect_generated_helper_inputs(
     bodies: &Bodies<'_>,
     facts: StorageWorkFacts<'_>,
-) -> Result<operations::WorkLedger, Refusal> {
+) -> Result<GeneratedHelperInputs, Refusal> {
     if facts.histories.profiles.len() != bodies.analyses().len() {
         return Err(Refusal::HelperWork);
     }
@@ -2550,9 +2606,7 @@ fn derive_generated_helper_work(
             return Err(Refusal::HelperWork);
         }
     }
-    let mut inputs = Vec::new();
-    let mut lookup_inputs = Vec::new();
-    let mut numeric_inputs = Vec::new();
+    let mut inputs = GeneratedHelperInputs::default();
     let mut seen = BTreeSet::new();
     for profile in &facts.histories.profiles {
         let identity = (profile.owner.clone(), profile.marker.clone());
@@ -2567,58 +2621,55 @@ fn derive_generated_helper_work(
         if bounds.node_cap() != facts.histories.input_limits.nodes {
             return Err(Refusal::HelperWork);
         }
-        let sites = bounds
-            .iterator_site_bounds(recipe)
-            .map_err(|_error| Refusal::HelperWork)?;
-        inputs.extend(
-            sites
-                .iter()
-                .map(super::work::partition::IteratorSiteBound::effect_input),
-        );
-        let lookups = bounds
-            .json_lookup_site_bounds(recipe)
-            .map_err(|_error| Refusal::HelperWork)?;
-        lookup_inputs.extend(
-            lookups
-                .iter()
-                .map(work::partition::JsonLookupSiteBound::effect_input),
-        );
-        let numerics = bounds
-            .numeric_site_bounds(recipe)
-            .map_err(|_error| Refusal::HelperWork)?;
-        numeric_inputs.extend(
-            numerics
-                .iter()
-                .map(work::partition::NumericSiteBound::effect_input),
-        );
+        inputs.extend(bounds, recipe)?;
     }
     if seen.len() != recipes.len() {
         return Err(Refusal::HelperWork);
     }
+    Ok(inputs)
+}
+
+fn derive_generated_helper_work(
+    inputs: &GeneratedHelperInputs,
+    facts: StorageWorkFacts<'_>,
+) -> Result<operations::WorkLedger, Refusal> {
     let iterator_work = facts
         .numeric
-        .i1_source_effects(&inputs)
+        .i1_source_effects(&inputs.iterators)
         .map_err(|_error| Refusal::HelperWork)?;
     let lookup_work = facts
         .numeric
-        .j1_source_effects(facts.histories.input_limits.nodes, &lookup_inputs)
+        .j1_source_effects(facts.histories.input_limits.nodes, &inputs.lookups)
         .map_err(|_error| Refusal::HelperWork)?;
     let numeric_work = facts
         .numeric
-        .n1_source_effects(&numeric_inputs)
+        .n1_source_effects(&inputs.numeric)
+        .map_err(|_error| Refusal::HelperWork)?;
+    let string_sites = inputs
+        .strings
+        .iter()
+        .map(work::partition::StringSiteBound::effect_input)
+        .collect::<Vec<_>>();
+    let string_work = facts
+        .numeric
+        .r1_source_effects(&string_sites)
         .map_err(|_error| Refusal::HelperWork)?;
     iterator_work
         .with_disjoint_lookup_work(&lookup_work)
-        .and_then(|work| work.with_disjoint_numeric_work(&numeric_work))
+        .and_then(|work| work.with_disjoint_helper_work(&numeric_work))
+        .and_then(|work| work.with_disjoint_helper_work(&string_work))
         .ok_or(Refusal::HelperWork)
 }
 
 fn derive_partial_source_work(
-    bodies: &Bodies<'_>,
+    inputs: &Result<GeneratedHelperInputs, Refusal>,
     facts: StorageWorkFacts<'_>,
     storage_work_join_result: &Result<StorageWorkJoin, Refusal>,
 ) -> Result<operations::WorkLedger, Refusal> {
-    let helper_work = derive_generated_helper_work(bodies, facts)?;
+    let helper_work = derive_generated_helper_work(
+        inputs.as_ref().map_err(|_error| Refusal::HelperWork)?,
+        facts,
+    )?;
     let joined_storage_work = storage_work_join_result
         .as_ref()
         .map_err(|_error| Refusal::HelperWork)?;
@@ -3370,6 +3421,7 @@ fn derive_storage_result(
         storage_entropy_population,
     );
     if component_result == DerivationResult::Complete
+        && proof_inputs.helper_profiles.is_ok()
         && proof_inputs.primitive_storage_coverage.is_ok()
         && proof_inputs.draft4_composition.is_ok()
         && proof_inputs.entropy_lifetime_composition.is_ok()
@@ -6284,8 +6336,8 @@ mod tests {
         );
         assert_eq!(
             inspection.document["derivations"]["storage"],
-            json!({"status":"Incomplete","reason":"storage_lifecycle_not_closed"}),
-            "the serialized source report stays incomplete until primitive and entropy lifetime proofs close; primitive coverage={:?}, unresolved={:?}, entropy={:?}",
+            json!({"status":"Complete"}),
+            "Storage consumes the source-owned primitive, peak and entropy joins; primitive coverage={:?}, unresolved={:?}, entropy={:?}",
             inspection
                 .derivations
                 .storage_proof_inputs
@@ -6298,15 +6350,11 @@ mod tests {
         );
         assert_storage_proof_prerequisites_refuse_independently(inspection);
         assert!(inspection.derivations.storage.matches_document(&json!({
-            "status":"Incomplete",
-            "reason":"storage_lifecycle_not_closed"
+            "status":"Complete"
         })));
-        assert!(
-            !inspection
-                .derivations
-                .storage
-                .matches_document(&json!({"status":"Complete"}))
-        );
+        assert!(!inspection.derivations.storage.matches_document(
+            &json!({"status":"Incomplete","reason":"storage_lifecycle_not_closed"})
+        ));
         assert!(
             !inspection
                 .derivations
@@ -6501,19 +6549,21 @@ mod tests {
         let unclassified_primitive_set = unclassified_storage_primitives(inspection);
         assert_eq!(
             unclassified_primitive_set,
-            BTreeSet::from([(
-                operations::Primitive::StringAccess,
-                "str::pattern_decision".to_owned(),
-            )]),
-            "the captured string-routing storage premise is still unclassified"
+            BTreeSet::new(),
+            "every reached primitive has a source-applicable storage disposition"
         );
         assert_eq!(
             inspection
                 .derivations
                 .storage_proof_inputs
                 .primitive_storage_coverage,
-            Err(super::Refusal::MissingComponentStoragePremise),
-            "unclassified string-routing calls keep source-storage coverage incomplete"
+            Ok(()),
+            "the borrowed string decisions do not create an additional heap owner"
+        );
+        assert_eq!(
+            inspection.derivations.storage_proof_inputs.helper_profiles,
+            Ok(()),
+            "literal operands, source result bindings and per-site populations are checked before Storage closes"
         );
     }
 
@@ -6615,6 +6665,7 @@ mod tests {
             super::DerivationResult::Incomplete(super::DerivationGap::StorageLifecycle);
         let inputs = [
             super::StorageProofInputs {
+                helper_profiles: Ok(()),
                 primitive_storage_coverage: Err(super::Refusal::MissingComponentStoragePremise),
                 draft4_composition: inspection
                     .derivations
@@ -6624,11 +6675,13 @@ mod tests {
                 entropy_lifetime_composition: Ok(()),
             },
             super::StorageProofInputs {
+                helper_profiles: Ok(()),
                 primitive_storage_coverage: Ok(()),
                 draft4_composition: Err(super::Refusal::MissingComponentStoragePremise),
                 entropy_lifetime_composition: Ok(()),
             },
             super::StorageProofInputs {
+                helper_profiles: Ok(()),
                 primitive_storage_coverage: Ok(()),
                 draft4_composition: inspection
                     .derivations
@@ -6638,6 +6691,16 @@ mod tests {
                 entropy_lifetime_composition: Err(
                     super::Refusal::MissingEntropyLifetimeComposition,
                 ),
+            },
+            super::StorageProofInputs {
+                helper_profiles: Err(super::Refusal::MissingComponentStoragePremise),
+                primitive_storage_coverage: Ok(()),
+                draft4_composition: inspection
+                    .derivations
+                    .storage_proof_inputs
+                    .draft4_composition
+                    .clone(),
+                entropy_lifetime_composition: Ok(()),
             },
         ];
         for proof_inputs in inputs {

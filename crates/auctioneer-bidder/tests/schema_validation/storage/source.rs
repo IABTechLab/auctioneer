@@ -1277,6 +1277,23 @@ fn borrowed_iterator_constructor(
         && result_data.ty == result_ty
 }
 
+// Binding-only R1 storage disposition; operand/pattern applicability is separate.
+fn borrowed_string_decision(
+    receiver_binding: Option<&Binding>,
+    callee: &str,
+    result_binding: Option<&Binding>,
+) -> bool {
+    matches!(callee, "str::pattern_decision" | "str::Eq" | "str::Ne")
+        && receiver_binding.is_some_and(|binding| binding.ty == Ty::String && binding.borrowed)
+        && result_binding.is_some_and(|binding| {
+            binding.ty == Ty::Bool
+                && !binding.borrowed
+                && binding.place.is_empty()
+                && binding.declaration.is_none()
+                && matches!(&binding.origin, Origin::Temporary(_))
+        })
+}
+
 fn primitive_access_storage_effect(
     helper: Primitive,
     callee: &str,
@@ -1311,7 +1328,8 @@ fn primitive_access_storage_effect(
         }
         Primitive::StringAccess
             if typed_method(receiver_binding, callee, &Ty::String, "as_str")
-                || typed_method(receiver_binding, callee, &Ty::String, "starts_with") =>
+                || typed_method(receiver_binding, callee, &Ty::String, "starts_with")
+                || borrowed_string_decision(receiver_binding, callee, result_binding) =>
         {
             Some(Effect::NoAdditionalHeap)
         }

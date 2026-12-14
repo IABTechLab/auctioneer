@@ -18,7 +18,7 @@ use crate::schema_build::{
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_selected_half_search::{CounterBound, HalfSearchCertificate};
 use crate::schema_validation::handoff::SourceInputs;
-use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper};
+use crate::schema_validation::work::partition::{IteratorCollection, NumericHelper, StringHelper};
 use crate::schema_validation::work::{
     ScalarContract, ScalarSourceDisposition, scalar_source_dispositions,
 };
@@ -459,6 +459,13 @@ impl CurrentPremiseObservation {
         inputs: &[(NumericHelper, u64)],
     ) -> Result<WorkLedger, Refusal> {
         effects::n1_source_effects(&self.constants, inputs).map_err(|_error| Refusal::HelperWork)
+    }
+
+    pub(in crate::schema_validation) fn r1_source_effects(
+        &self,
+        inputs: &[(&[StringHelper], u64)],
+    ) -> Result<WorkLedger, Refusal> {
+        effects::r1_source_effects(&self.constants, inputs).map_err(|_error| Refusal::HelperWork)
     }
 }
 

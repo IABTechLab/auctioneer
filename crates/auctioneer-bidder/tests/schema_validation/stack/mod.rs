@@ -11,6 +11,8 @@ pub(in crate::schema_validation) use source::{
     SourceStackCallEdge, SourceStackFrame, coordinator_stack_data, generated_dispatch_stack_data,
     generated_stack_data, input_stack_data,
 };
+#[cfg(test)]
+pub(in crate::schema_validation) use source::{InputSymbolicFormula, InputSymbolicRefusal};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FrameBytes(u64);

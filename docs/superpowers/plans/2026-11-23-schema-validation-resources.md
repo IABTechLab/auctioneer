@@ -570,6 +570,17 @@ The historical correction9a1008e appended four files and20 selectors to the exis
 
 **Maintainer amendment, 2026-11-28:** Source-prove our schedule; trust the exact reviewed component/premise effects at the dependency boundary.
 
+**Batched implementation update, 2026-12-14 (fixing-head hosted verification pending):** The four Storage subjoins now have implementation and source/refusal controls; do not count them as hosted-verified closure yet. The current source assertion requires `Complete`, while every missing-proof refusal and the final five-derivation `CommonSourceComplete` gate is preserved.
+
+| Subjoin | Actual evidence consumed by the implementation |
+| --- | --- |
+| Helper/owned transfer | Original `factory_link` and independent Work Option-map site; owned temporary/result checks; canonical iterator/numeric/string receiver, operand, result and per-site applicability profiles. |
+| Callback/entropy | Source-bounded callback invocations, original constructor/program/site rosters, completed-plus-constructing component peaks and hostname closure-exit ownership. Thread-retained RandomState stays a required target slot, not multiplied by calls. |
+| External release | Independently parsed exact dispatch arm and `LeakedCache` refusal; source factory/prefix/wrapper release walks; partial-return and unwind drops matched to complete field owners. Copied projections remain consistency checks only. |
+| Checked component composition | Descriptor-owned component envelopes, per-owner callback-covered bundle, separate 24-byte Draft-4 temporary, checked per-owner sums and dispatch maximum; missing/duplicate/mismatched/overflow inputs refuse. |
+
+The borrowed-string effect boundary retains all alternatives at one source site and checks their combined lift before multiplying its invocation population, including zero. The positive source control distinguishes four operation-qualified identities at three lexical sites. A read-only review caught and rechecked both corrections. Separate tests-first controls cover the symbolic input-stack path formula and projection of already-derived validation source events; their implementations deliberately refuse pending hosted RED. These are not target layout/frame, whole Work, whole StructuralStack, ShapeCorrespondence or AttemptedWork completion claims. No local tests or proof execution ran; the exact authorized two-target strict Clippy command completed with exit 0 in 10.91s after batched lint repairs.
+
 **Progress update, 2026-12-11:**
 
 - [x] Generated-field lifecycle and source-ordered component-phase projections have executed in the existing source owner; the fixing-head selected-schema job also passes its actual packet-binding control. These are component/source sub-deliveries only.
