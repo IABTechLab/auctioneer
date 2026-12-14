@@ -597,6 +597,7 @@ struct StructuralStackSourceComposition {
     input_target_bytes_unavailable: bool,
     coordinator_stack: stack::CoordinatorStackData,
     coordinator_calls: Vec<(String, Vec<operations::source_syntax::OriginalCall>)>,
+    coordinator_input_call: operations::source_syntax::OriginalCall,
     coordinator_dispatch_call: operations::source_syntax::OriginalCall,
     caller_admission_calls: Vec<(String, operations::source_syntax::OriginalCall)>,
     validation_callback_roots: Vec<(String, String, usize)>,
@@ -619,6 +620,7 @@ fn derive_partial_structural_stack_source(
         .iter()
         .map(|(function, calls)| (function.clone(), calls.clone()))
         .collect::<Vec<_>>();
+    let coordinator_input_call = find_coordinator_input_call(&coordinator_call_rows)?;
     let coordinator_dispatch_call = find_coordinator_dispatch_call(&coordinator_call_rows)?;
     let mut owners = Vec::with_capacity(schedules.len());
     for row in schedules {
@@ -746,6 +748,7 @@ fn derive_partial_structural_stack_source(
             .ok_or(Refusal::IncompleteSource)?,
         coordinator_stack: coordinator_stack_data.clone(),
         coordinator_calls: coordinator_call_rows,
+        coordinator_input_call,
         coordinator_dispatch_call,
         caller_admission_calls,
         validation_callback_roots,
@@ -819,6 +822,23 @@ fn find_coordinator_dispatch_call(
                     .iter()
                     .map(|segment| segment.ident.to_string())
                     .eq(["super", "staging", "validate_native"])
+        });
+    let call = matches.next().ok_or(Refusal::IncompleteSource)?.clone();
+    if matches.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(call)
+}
+
+fn find_coordinator_input_call(
+    calls: &[(String, Vec<operations::source_syntax::OriginalCall>)],
+) -> Result<operations::source_syntax::OriginalCall, Refusal> {
+    let mut matches = calls
+        .iter()
+        .filter(|(function, _)| function == "validate_native_parameters")
+        .flat_map(|(_, calls)| calls)
+        .filter(|call| {
+            call.function == "validate_native_parameters" && call.callee == "measure_schema_input"
         });
     let call = matches.next().ok_or(Refusal::IncompleteSource)?.clone();
     if matches.next().is_some() {
@@ -985,6 +1005,8 @@ fn check_structural_stack_source_composition(
     }
     if find_coordinator_dispatch_call(&composition.coordinator_calls)?
         != composition.coordinator_dispatch_call
+        || find_coordinator_input_call(&composition.coordinator_calls)?
+            != composition.coordinator_input_call
     {
         return Err(Refusal::IncompleteSource);
     }
@@ -5332,6 +5354,14 @@ mod tests {
                 .all(|owner| owner.dispatch_frame_unavailable)
         );
         assert_eq!(composition.coordinator_calls.len(), 22);
+        assert_eq!(
+            composition.coordinator_input_call.function,
+            "validate_native_parameters"
+        );
+        assert_eq!(
+            composition.coordinator_input_call.callee,
+            "measure_schema_input"
+        );
         assert!(!composition.caller_admission_calls.is_empty());
         assert!(composition.caller_contract_present);
         assert!(!composition.caller_functions.is_empty());
@@ -5422,6 +5452,68 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "the callback-to-dispatch edge must match the coordinator source census"
+        );
+
+        let mut changed = composition.clone();
+        changed.coordinator_input_call.callee.push_str("_drift");
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "the input-measurement edge must match the coordinator source census"
+        );
+
+        let mut changed = composition.clone();
+        let Some((_, calls)) = changed
+            .coordinator_calls
+            .iter_mut()
+            .find(|(function, calls)| {
+                function == "validate_native_parameters"
+                    && calls
+                        .iter()
+                        .any(|call| call.callee == "measure_schema_input")
+            })
+        else {
+            panic!("the coordinator census contains the input-measurement edge");
+        };
+        let Some(call) = calls
+            .iter_mut()
+            .find(|call| call.callee == "measure_schema_input")
+        else {
+            panic!("the selected source row has the input-measurement edge");
+        };
+        call.callee.push_str("_drift");
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "a renamed input-measurement source call refuses composition"
+        );
+
+        let mut changed = composition.clone();
+        let Some((_, calls)) = changed
+            .coordinator_calls
+            .iter_mut()
+            .find(|(function, calls)| {
+                function == "validate_native_parameters"
+                    && calls
+                        .iter()
+                        .any(|call| call.callee == "measure_schema_input")
+            })
+        else {
+            panic!("the coordinator census contains the input-measurement edge");
+        };
+        let Some(mut duplicate) = calls
+            .iter()
+            .find(|call| call.callee == "measure_schema_input")
+            .cloned()
+        else {
+            panic!("the selected source row has the input-measurement edge");
+        };
+        duplicate.ordinal = calls.len();
+        calls.push(duplicate);
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "duplicate input-measurement source calls refuse composition"
         );
 
         let mut changed = composition.clone();
