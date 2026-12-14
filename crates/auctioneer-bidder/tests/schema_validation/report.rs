@@ -563,6 +563,7 @@ struct StructuralStackOwnerSource {
     cache_initializers: usize,
     partial_cleanup_paths: usize,
     unwind_cleanup_paths: usize,
+    source_dependency_boundaries: Vec<stack::SourceDependencyStackBoundary>,
     dispatch_owner: String,
     dispatch_marker: String,
     dispatch_roots: [usize; 2],
@@ -615,6 +616,9 @@ fn derive_partial_structural_stack_source(
             .filter(|path| path.kind == stack::CacheCleanupKind::Unwind)
             .count();
         let initializer_count = row.schedule.initializers().count();
+        let source_dependency_boundaries = stack_data
+            .source_dependency_stack_boundaries()
+            .map_err(|_error| Refusal::IncompleteSource)?;
         let expected_unwind_count = initializer_count
             .checked_add(1)
             .ok_or(Refusal::IncompleteSource)?;
@@ -643,6 +647,7 @@ fn derive_partial_structural_stack_source(
             cache_initializers: initializer_count,
             partial_cleanup_paths,
             unwind_cleanup_paths,
+            source_dependency_boundaries,
             dispatch_owner: association.0.to_owned(),
             dispatch_marker: association.1.to_owned(),
             dispatch_roots: association.2,
@@ -704,7 +709,49 @@ fn derive_partial_structural_stack_source(
         caller_contract_present: caller.contract.is_ok(),
     };
     check_structural_stack_source_composition(&composition)?;
+    check_source_dependency_stack_rosters(&composition, schedules)?;
     Ok(composition)
+}
+
+fn check_source_dependency_stack_rosters(
+    composition: &StructuralStackSourceComposition,
+    schedules: &[GeneratedStorageSchedule],
+) -> Result<(), Refusal> {
+    let schedule_by_identity = schedules
+        .iter()
+        .map(|schedule| {
+            (
+                (schedule.owner.as_str(), schedule.marker.as_str()),
+                schedule,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    if schedule_by_identity.len() != schedules.len() || schedules.len() != composition.owners.len()
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+
+    let mut seen = BTreeSet::new();
+    for owner in &composition.owners {
+        let identity = (owner.owner.as_str(), owner.marker.as_str());
+        if !seen.insert(identity) {
+            return Err(Refusal::IncompleteSource);
+        }
+        let schedule = schedule_by_identity
+            .get(&identity)
+            .ok_or(Refusal::IncompleteSource)?;
+        let stack_data = schedule
+            .stack
+            .as_ref()
+            .map_err(|_error| Refusal::IncompleteSource)?;
+        let expected = stack_data
+            .source_dependency_stack_boundaries()
+            .map_err(|_error| Refusal::IncompleteSource)?;
+        if expected.is_empty() || owner.source_dependency_boundaries != expected {
+            return Err(Refusal::IncompleteSource);
+        }
+    }
+    Ok(())
 }
 
 fn check_structural_stack_source_composition(
@@ -5043,6 +5090,13 @@ mod tests {
             Ok(())
         );
         assert_eq!(
+            super::check_source_dependency_stack_rosters(
+                composition,
+                &inspection.derivations.generated_storage,
+            ),
+            Ok(())
+        );
+        assert_eq!(
             composition.owners.len(),
             inspection.derivations.generated_storage.len()
         );
@@ -5059,6 +5113,12 @@ mod tests {
         assert_eq!(composition.coordinator_stack.active_paths.len(), 6);
         assert_eq!(composition.coordinator_stack.returned_before_enter.len(), 4);
         assert_eq!(composition.coordinator_stack.early_returns.len(), 11);
+        assert!(
+            composition
+                .owners
+                .iter()
+                .all(|owner| !owner.source_dependency_boundaries.is_empty())
+        );
         assert_eq!(composition.coordinator_calls.len(), 22);
         assert!(!composition.caller_admission_calls.is_empty());
         assert!(composition.caller_contract_present);
@@ -5070,6 +5130,17 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "a missing generated owner cannot borrow the complete dispatch roster"
+        );
+
+        let mut changed = composition.clone();
+        changed.owners[0].source_dependency_boundaries.pop();
+        assert_eq!(
+            super::check_source_dependency_stack_rosters(
+                &changed,
+                &inspection.derivations.generated_storage,
+            ),
+            Err(super::Refusal::IncompleteSource),
+            "a missing generated dependency boundary cannot borrow its source roster"
         );
 
         let mut changed = composition.clone();

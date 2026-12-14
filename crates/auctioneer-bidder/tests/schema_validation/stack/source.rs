@@ -113,6 +113,35 @@ pub(in crate::schema_validation) struct CacheCleanupPath {
     pub drops: Vec<CacheCleanupDuty>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SourceDependencyPhase {
+    Operation,
+    ReturnedNone { trigger: Site },
+    Unwind { trigger: Site },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SourceDependencyOperation {
+    Primitive {
+        primitive: Primitive,
+        callee: String,
+    },
+    Service(ServiceBinding),
+    CacheDrop {
+        field: String,
+        program: String,
+    },
+}
+
+// Source identity for a whole-operation target slot. No target bytes or target
+// receipt are implied by retaining this dependency-side boundary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct SourceDependencyStackBoundary {
+    pub site: Site,
+    pub phase: SourceDependencyPhase,
+    pub operation: SourceDependencyOperation,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Refusal {
     MissingCallee(usize),
@@ -124,7 +153,7 @@ pub(in crate::schema_validation) enum Refusal {
 
 // Owned partial source projections. This is not a frame-byte fact or a
 // whole-stack completion capability, and has no deserializing constructor.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct GeneratedStackData {
     shape: StackShape,
     partial_cleanup: Vec<PartialCleanupPath>,
@@ -148,6 +177,63 @@ impl GeneratedStackData {
 
     pub(in crate::schema_validation) fn target_frames_unavailable(&self) -> bool {
         self.shape.frames.iter().all(|frame| frame.bytes.is_none())
+    }
+
+    pub(in crate::schema_validation) fn source_dependency_stack_boundaries(
+        &self,
+    ) -> Result<Vec<SourceDependencyStackBoundary>, Refusal> {
+        let mut boundaries = self
+            .shape
+            .duties
+            .iter()
+            .filter_map(|duty| {
+                let operation = match &duty.kind {
+                    DutyKind::Primitive(primitive, callee) => {
+                        SourceDependencyOperation::Primitive {
+                            primitive: *primitive,
+                            callee: callee.clone(),
+                        }
+                    }
+                    DutyKind::Service(binding) => {
+                        SourceDependencyOperation::Service(binding.clone())
+                    }
+                    DutyKind::CacheDrop { field, program } => {
+                        SourceDependencyOperation::CacheDrop {
+                            field: field.clone(),
+                            program: program.clone(),
+                        }
+                    }
+                    DutyKind::Cleanup => return None,
+                };
+                Some(SourceDependencyStackBoundary {
+                    site: duty.site.clone(),
+                    phase: SourceDependencyPhase::Operation,
+                    operation,
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for path in self.cache_cleanup_paths()? {
+            let phase = match path.kind {
+                CacheCleanupKind::ReturnedNone => SourceDependencyPhase::ReturnedNone {
+                    trigger: path.trigger.clone(),
+                },
+                CacheCleanupKind::Unwind => SourceDependencyPhase::Unwind {
+                    trigger: path.trigger.clone(),
+                },
+            };
+            for drop in path.drops {
+                boundaries.push(SourceDependencyStackBoundary {
+                    site: drop.site,
+                    phase: phase.clone(),
+                    operation: SourceDependencyOperation::CacheDrop {
+                        field: drop.field,
+                        program: drop.program,
+                    },
+                });
+            }
+        }
+        Ok(boundaries)
     }
 
     pub(in crate::schema_validation) fn cache_cleanup_paths(
