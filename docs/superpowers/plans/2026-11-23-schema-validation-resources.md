@@ -36,6 +36,8 @@ All commands below are future commands with expected, not executed, results unle
 
 ## Progress Reconciliation (2026-12-13; current checklist counts)
 
+**Canonical Storage slot clarification, 2026-12-14 (hosted verification pending):** The current report now identifies `thread_retained_random_state_storage` as an explicit separate target-bound storage slot, with its accounting scope outside the common per-validation peak and no zero-byte implication. The report policy requires the exact slot record; its omission or substitution refuses. This is a reporting clarification only: it does not close a Storage subjoin, resolve Equality/Uniqueness effects, complete the technical premise/source join, or change `CommonSourceComplete`. The current head still requires its own hosted run.
+
 The following are verified sub-deliveries, not closure of their parent task or any common derivation. The checklist counts below are current as of this reconciliation; the 2026-12-13 source-composition checkpoint does not close a whole Task 6 checklist item. The original 56f4d97 entry below is historical RED evidence; it is superseded for the actual packet-binding control by fixing head `93c0c61ba47d44532e985c88d94698184d289fba`. Later task checklists are authoritative for item counts; dated execution records preserve their status at the time and do not override this current reconciliation. Numeric-approval-pending statements in older records are superseded by the 2026-12-08 decision.
 
 | Task | Checked | Open |

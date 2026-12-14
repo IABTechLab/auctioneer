@@ -1606,6 +1606,8 @@ fn render_current_document(
         "source_exclusions":[{"kind":"terminal_allocation_failure_diagnostics",
             "conditional_on":"allocation_success", "ordinary_error_unwind_cleanup_excluded":false}],
         "derivations":derivations,
+        "external_storage_slots":[{"slot":THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT,
+            "status":"required_target_fact", "common_peak_accounting":"outside_pending_target_bound"}],
         "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
             "clock_service_facts","entropy_service_facts",THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT,
             "target_policy_and_funding_acceptance"],
@@ -3701,6 +3703,7 @@ pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
             "premises",
             "source_exclusions",
             "derivations",
+            "external_storage_slots",
             "required_target_facts",
             "observations",
             "numeric_policy_adequacy",
@@ -3791,6 +3794,14 @@ fn check_report_policy(document: &Value) -> Result<(), Refusal> {
                 "kind":"terminal_allocation_failure_diagnostics",
                 "conditional_on":"allocation_success",
                 "ordinary_error_unwind_cleanup_excluded":false
+            }]),
+        ),
+        (
+            "external_storage_slots",
+            json!([{
+                "slot":THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT,
+                "status":"required_target_fact",
+                "common_peak_accounting":"outside_pending_target_bound"
             }]),
         ),
         (
@@ -4441,6 +4452,8 @@ mod tests {
                 "shape_correspondence":{"status":"Incomplete","reason":"source_affine_coefficients_not_closed"},
                 "attempted_work":{"status":"Incomplete","reason":"caller_attempt_closure_not_closed"}
             },
+            "external_storage_slots":[{"slot":"thread_retained_random_state_storage",
+                "status":"required_target_fact", "common_peak_accounting":"outside_pending_target_bound"}],
             "required_target_facts":["matched_artifact_layout_and_frames","allocator_allocation_success",
             "clock_service_facts","entropy_service_facts","thread_retained_random_state_storage",
             "target_policy_and_funding_acceptance"],
@@ -8213,6 +8226,7 @@ mod tests {
                 "premises",
                 "source_exclusions",
                 "derivations",
+                "external_storage_slots",
                 "required_target_facts",
                 "observations",
                 "numeric_policy_adequacy",
@@ -8223,7 +8237,7 @@ mod tests {
                 "serving_permission"
             ])
         );
-        assert_eq!(fields.len(), 16);
+        assert_eq!(fields.len(), 17);
     }
 
     fn assert_report_mutants(current: &Value) {
@@ -8246,6 +8260,22 @@ mod tests {
             ("numeric_policy_adequacy", json!("qualified")),
             ("attempted_work_funding", json!("funded")),
             ("heuristic_fallback", json!({"work_units":1_024_u64})),
+            (
+                "external_storage_slots",
+                json!([{
+                    "slot":"fake_unbounded_storage",
+                    "status":"required_target_fact",
+                    "common_peak_accounting":"outside_pending_target_bound"
+                }]),
+            ),
+            (
+                "external_storage_slots",
+                json!([{
+                    "slot":"thread_retained_random_state_storage",
+                    "status":"required_target_fact",
+                    "common_peak_accounting":"included_as_zero"
+                }]),
+            ),
         ] {
             let mut changed = current.clone();
             assert_ne!(changed.get(field), Some(&value));
