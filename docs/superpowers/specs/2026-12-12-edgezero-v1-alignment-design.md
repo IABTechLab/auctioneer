@@ -121,6 +121,42 @@ through existing typed errors and fixed diagnostics without logging rejected
 configuration, identifiers, consent or credentials. New SDK geo, mTLS, record
 store and native provider capabilities are not enabled by this issue.
 
+### Approved Client-IP Amendment
+
+During implementation, the endpoint audit established that managed Axum strips
+raw forwarding headers before Auctioneer's handler. The maintainer approved a
+stricter trust rule on 2026-12-13: SDK-verified forwarding metadata is the only
+HTTP-derived source for implicit device-IP filling. This supersedes the earlier
+compatibility proposal recorded as pending in the immutable
+[source-audit checkpoint](../../testing/evidence/edgezero-v1-alignment-20261213.md).
+
+At the HTTP handler boundary, accept only the SDK's configured trusted proxy
+chain sources, `ClientIpSource::TrustedForwarded` and
+`ClientIpSource::TrustedXForwardedFor`, from
+`RequestContext::client_info()`. Ignore raw `True-Client-IP`, `X-Real-IP` and
+`X-Forwarded-For` as independent authorities, even when they contain a valid
+public address. Do not use direct-peer, peer-fallback, provider network-peer or
+other source classes as a visitor-address fallback. With absent, unavailable
+or unsupported metadata, leave the implicit device IP unset.
+
+Capture only the accepted `Option<IpAddr>` before body reading consumes the
+context; format that bounded address locally for the existing borrowed
+`RequestHeaders` input. Its existing XFF slot carries the one verified address,
+with the raw IP-header slots absent. Do not add a public field, clone retained
+client/TLS metadata, reparse a forwarding chain in Auctioneer or restore stripped
+headers. The raw-model `RequestHeaders` API remains available to its explicit
+callers; this amendment governs signals obtained from an HTTP request. Preserve
+existing bid-request IP validation, privacy restrictions and explicit payload
+IP handling.
+
+Controls must independently vary trusted/untrusted source class and IPv4/IPv6
+address, show that conflicting raw headers cannot override the verified fact,
+and prove that absent/unavailable metadata never supplies a fallback. Exercise
+the real managed Axum path with configured trusted and untrusted peers in
+addition to inline handler controls. Keep the privacy-wire boundary and all
+workload/resource limits unchanged. Resource correspondence includes the
+bounded temporary address and the SDK's retained context fields.
+
 The root's exact `fastly` requirement conflicts with the target SDK's newer
 exact requirement and must move coherently with the selected SDK. Review the
 resolved `fastly`, `fastly-shared`, `fastly-sys` and logging tuple. Preserve the
