@@ -145,7 +145,8 @@ pub(crate) async fn respond(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::config_store::configured_sync_host;
+    use crate::test_support::{config_store::configured_sync_host, usersync_keys as cookie_keys};
+    use crate::usersync::cookie::UidCookie;
     use crate::usersync::signed::CookieKeyring;
     use auctioneer_config_data::usersync::OptoutCookie;
     use edgezero_core::http::{HeaderValue, header::COOKIE};
@@ -198,5 +199,78 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(body(&response), b"{}\n");
         assert!(!response.headers().contains_key("set-cookie"));
+    }
+
+    #[test]
+    fn getuids_host_optout_precedes_uid_merge_resource_refusal() {
+        let mut host = configured_sync_host();
+        host.user_sync.as_mut().unwrap().allowed_origins = vec!["https://publisher.example".into()];
+        host.host_cookie.optout_cookie = Some(OptoutCookie {
+            name: "optout".into(),
+            value: "yes".into(),
+        });
+        let mut stored = UidCookie::default();
+        stored
+            .set_uid("fam_a", "stored-user", now(), &CookieLimits::default())
+            .unwrap();
+        let encoded = cookie_keys::encode_cookie(&stored, &CookieLimits::default()).unwrap();
+        let decoded = cookie_keys::decode_cookie(&encoded, &CookieLimits::default()).unwrap();
+        assert_eq!(decoded.cookie.uid("fam_a"), Some("stored-user"));
+        for (extra_cookie, expected_status, expected) in [
+            ("optout=yes; ", StatusCode::OK, b"{}\n".as_slice()),
+            (
+                "",
+                StatusCode::BAD_REQUEST,
+                b"cookie resource limit exceeded".as_slice(),
+            ),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "origin",
+                HeaderValue::from_static("https://publisher.example"),
+            );
+            headers.insert(
+                COOKIE,
+                HeaderValue::from_str(&format!(
+                    "{extra_cookie}uids={encoded}; auctioneer_uid={}",
+                    "x".repeat(25_000),
+                ))
+                .unwrap(),
+            );
+            let application_response = respond(&headers, &host, now());
+            let response = sync_http::SyncBrowserPolicy::new(host.user_sync.as_ref().unwrap())
+                .decorate(
+                    application_response,
+                    &headers,
+                    sync_http::response_header_cap(),
+                )
+                .unwrap();
+            assert_eq!(response.status(), expected_status);
+            assert_eq!(body(&response), expected);
+            assert_eq!(
+                response
+                    .headers()
+                    .get("content-type")
+                    .map(|value| value.to_str().unwrap()),
+                (expected_status == StatusCode::OK).then_some("text/plain; charset=utf-8"),
+            );
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            assert!(!response.headers().contains_key("set-cookie"));
+            assert_eq!(
+                response.headers()["access-control-allow-origin"],
+                "https://publisher.example"
+            );
+            assert_eq!(
+                response.headers()["access-control-allow-credentials"],
+                "true"
+            );
+            assert!(
+                response.headers()["vary"]
+                    .to_str()
+                    .unwrap()
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("origin"))
+            );
+        }
     }
 }

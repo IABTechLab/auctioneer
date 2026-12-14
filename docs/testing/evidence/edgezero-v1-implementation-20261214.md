@@ -359,3 +359,82 @@ The source correction still requires two advisory reviews and a new frozen
 candidate for the full prescribed matrix. These prior checkpoints do not test
 a future commit containing this append or establish complete resource, provider
 or linked-host qualification.
+
+## Usersync Ingress And Application Precedence Follow-up
+
+The clean candidate `a9055d8a5bb89740b00dc2f9d80d2bc97a591066` failed
+step 233's
+`cargo test --locked -p auctioneer-bidder -p auctioneer-exchange -p auctioneer-core --all-targets`:
+exit 101, with 3,205 passed, 4 failed and 10 ignored across the test binaries
+reached. Its four failures were in `usersync_precedence`. The complete focused
+command `cargo test --locked -p auctioneer-core --test usersync_precedence`
+reproduced 21 passed and 4 failed, none ignored or filtered, at step 236. The
+same focused command at the exact planning base
+`7459a5266efcaabaf60c07466ec16df4b69597d9` passed all 25 cases at step 239,
+none ignored or filtered. The separate step 241 workspace invocation was
+cancelled during compilation with exit 130 before any tests ran. These failed
+and cancelled receipts remain failures and incomplete execution, respectively.
+
+Source inspection identified normalized-head validation before App admission
+in the target SDK; the old managed adapters already performed this validation.
+Seven rows supplied a 25,000-byte host UID through the unchanged 16,384-byte
+admitted header limit, so they could no longer reach their asserted application
+stages through App dispatch. The
+[usersync specification](../../superpowers/specs/2026-09-30-usersync-design.md)
+sections 9–11 put application precedence after ingress acceptance and require
+ingress failures to avoid config I/O and CORS allow headers. The candidate
+failure is a cutover compatibility mismatch, not a pre-existing focused failure.
+
+The test-only repair preserves all 14 variants from the four affected tests:
+seven admitted variants remain in registered-App coverage, and the seven
+oversized application assertions move beside their handlers (three
+`cookie_sync`, two `setuid`, two `getuids`). They retain the original status,
+body bytes/newlines, content-type presence or absence, no-store, no Set-Cookie
+and credentialed CORS/Vary assertions. The valid signed stored UID is checked
+present before the `getuids` opt-out pair. The invalid-GDPR cookie_sync row
+still omits `account`; the other rows retain their explicit disabled or empty
+account values. Existing private helpers, signing keys, capable fake bidder
+roles and browser decoration supply the inline boundary.
+
+The integration owner additionally dispatches all seven original oversized
+variants through the real App, independently pinning 431, `too many header
+bytes` plus newline, text/plain content type, no-store, no Set-Cookie, no CORS
+allow headers and zero config/secret reads after every request. A new admitted
+`getuids` pair distinguishes host opt-out from invalid UID cookie refusal.
+Three benign-padding controls independently account for final CRLF and each
+header name, value and separator at 16,383/16,384/16,385 bytes. The admitted
+before-states retain CORS and config reads; the refusal adds no config or secret
+read. The original 25,000-byte workloads, fixture caps and production code are
+unchanged.
+
+Intermediate failures are retained: step 252 exited 101 before tests with a
+mixed `String`/`&str` array compile error; step 257's formatting check exited 1;
+step 260's strict Clippy exited 101 for three shadowed bindings; step 268's
+strict Clippy exited 101 for two decimal-literal spelling violations. The
+corrections use a borrowed bidder name, formatted tuples, distinct bindings
+and numerically identical independent hexadecimal literals. No lint allowance
+or threshold change was introduced.
+
+The complete inline modules at steps 264–266 ran at HEAD
+`a9055d8a5bb89740b00dc2f9d80d2bc97a591066` plus tracked diff
+`a4f5436f4dbd822369d7f9ff4377fc4d2b1b5c0dfcf9e68745e876b9831ea2e3`.
+After the two literal-spelling corrections, steps 270–273 used the same HEAD
+plus tracked diff
+`6cda5ec61bd1ef1d1cc4ae1380622b3bd1e2aa53975db3a914327d95ddc0ba3c`.
+These source contexts precede this evidence append and are recorded in the
+private execution ledger.
+
+| Step | Command | Actual result |
+| --- | --- | --- |
+| 264 | `cargo test --locked -p auctioneer-core --lib handlers::cookie_sync::tests` | Exit 0; 21 passed, 671 filtered; none failed or ignored. |
+| 265 | `cargo test --locked -p auctioneer-core --lib handlers::setuid::tests` | Exit 0; 16 passed, 676 filtered; none failed or ignored. |
+| 266 | `cargo test --locked -p auctioneer-core --lib handlers::getuids::tests` | Exit 0; 3 passed, 689 filtered; none failed or ignored. |
+| 270 | `cargo fmt --all -- --check` | Exit 0. |
+| 271 | `cargo test --locked -p auctioneer-core --test usersync_precedence` | Exit 0; 26 passed; none failed, ignored or filtered. |
+| 272 | `cargo clippy --locked -p auctioneer-core --lib --tests -- -D warnings` | Exit 0; actual library and test source checked. |
+| 273 | `cargo test --locked -p auctioneer-bidder --test test_isolation` | Exit 0; 16 passed; none failed, ignored or filtered. |
+
+This append preserves the December 13 audit and the unresolved cold-state
+allocation limitation above. These focused receipts do not complete the
+prescribed full matrix or establish allocation, guest, provider or linked-host
+consumer qualification. A new frozen candidate still requires that matrix.

@@ -104,6 +104,19 @@ mod tests {
                     .split(',')
                     .any(|part| part.trim().eq_ignore_ascii_case("origin"))
             );
+        } else {
+            assert!(
+                response
+                    .headers()
+                    .get("access-control-allow-methods")
+                    .is_none()
+            );
+            assert!(
+                response
+                    .headers()
+                    .get("access-control-allow-headers")
+                    .is_none()
+            );
         }
     }
 
@@ -400,75 +413,155 @@ mod tests {
     }
 
     #[test]
-    fn cookie_sync_account_denial_precedes_host_uid_merge_limit() {
+    fn oversized_usersync_heads_refuse_before_application_precedence() {
         let app = TestApp::new(POLICY);
-        let cookie = format!("auctioneer_uid={}", "x".repeat(25_000));
-        for (account, expected) in [
-            (
-                "disabled",
-                b"account is disabled, please reach out to the prebid server host\n".as_slice(),
-            ),
-            ("", b"cookie resource limit exceeded\n".as_slice()),
-        ] {
-            let payload = serde_json::json!({
-                "account": account,
+        let host_cookie = format!("auctioneer_uid={}", "x".repeat(25_000));
+        for (account, gdpr) in [(Some("disabled"), 0_i32), (Some(""), 0_i32), (None, 2_i32)] {
+            let mut payload = serde_json::json!({
                 "bidders": [live_catalog::redirect().name()],
-                "gdpr": 0_i32,
+                "gdpr": gdpr,
             });
+            if let Some(account_value) = account {
+                payload["account"] = json!(account_value);
+            }
             let response = app.dispatch(
                 Method::POST,
                 "/cookie_sync",
                 &[
                     ("origin", ORIGIN),
                     ("content-type", "application/json"),
-                    ("cookie", &cookie),
+                    ("cookie", &host_cookie),
                 ],
                 Body::from_bytes(serde_json::to_vec(&payload).unwrap()),
             );
             assert_wire(
                 &response,
-                StatusCode::BAD_REQUEST,
-                expected,
+                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+                b"too many header bytes\n",
                 Some("text/plain; charset=utf-8"),
-                true,
+                false,
             );
+            assert_eq!(app.store().reads(), 0);
+            assert_eq!(app.secrets().reads(), 0);
         }
-        assert_eq!(app.store().reads(), 2);
-    }
-
-    #[test]
-    fn cookie_sync_uid_merge_limit_precedes_invalid_privacy() {
-        let app = TestApp::new(POLICY);
-        let cookie = format!("auctioneer_uid={}", "x".repeat(25_000));
-        for (extra_headers, expected) in [
-            (
-                vec![("cookie", cookie.as_str())],
-                b"cookie resource limit exceeded\n".as_slice(),
-            ),
-            (vec![], b"GDPR signal should be integer 0 or 1\n".as_slice()),
+        for bidder in [
+            live_catalog::unsyncable().name.as_str(),
+            live_catalog::iframe().name(),
         ] {
-            let mut headers = vec![("origin", ORIGIN), ("content-type", "application/json")];
-            headers.extend(extra_headers);
             let response = app.dispatch(
-                Method::POST,
-                "/cookie_sync",
-                &headers,
-                Body::from_bytes(
-                    serde_json::to_vec(&json!({
-                        "bidders": [live_catalog::redirect().name()], "gdpr": 2_i32
-                    }))
-                    .unwrap(),
-                ),
+                Method::GET,
+                &format!("/setuid?bidder={bidder}&f=b&gdpr=2"),
+                &[("origin", ORIGIN), ("cookie", &host_cookie)],
+                Body::empty(),
             );
             assert_wire(
                 &response,
-                StatusCode::BAD_REQUEST,
+                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+                b"too many header bytes\n",
+                Some("text/plain; charset=utf-8"),
+                false,
+            );
+            assert_eq!(app.store().reads(), 0);
+            assert_eq!(app.secrets().reads(), 0);
+        }
+        let family = live_catalog::redirect().family();
+        let mut stored = UidCookie::default();
+        stored
+            .set_uid(family, "stored-user", TEST_NOW, &CookieLimits::default())
+            .unwrap();
+        let encoded = encode_cookie(&stored, &CookieLimits::default()).unwrap();
+        let decoded = decode_cookie(&encoded, &CookieLimits::default()).unwrap();
+        assert_eq!(decoded.cookie.uid(family), Some("stored-user"));
+        for extra_cookie in ["optout=yes; ", ""] {
+            let cookie = format!("{extra_cookie}uids={encoded}; {host_cookie}");
+            let response = app.dispatch(
+                Method::GET,
+                "/getuids",
+                &[("origin", ORIGIN), ("cookie", &cookie)],
+                Body::empty(),
+            );
+            assert_wire(
+                &response,
+                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+                b"too many header bytes\n",
+                Some("text/plain; charset=utf-8"),
+                false,
+            );
+            assert_eq!(app.store().reads(), 0);
+            assert_eq!(app.secrets().reads(), 0);
+        }
+    }
+
+    #[test]
+    fn cookie_sync_invalid_privacy_without_uid_merge_keeps_credentialed_cors() {
+        let app = TestApp::new(POLICY);
+        let response = app.dispatch(
+            Method::POST,
+            "/cookie_sync",
+            &[("origin", ORIGIN), ("content-type", "application/json")],
+            Body::from_bytes(
+                serde_json::to_vec(&json!({
+                    "bidders": [live_catalog::redirect().name()], "gdpr": 2_i32
+                }))
+                .unwrap(),
+            ),
+        );
+        assert_wire(
+            &response,
+            StatusCode::BAD_REQUEST,
+            b"GDPR signal should be integer 0 or 1\n",
+            Some("text/plain; charset=utf-8"),
+            true,
+        );
+        assert_eq!(app.store().reads(), 1);
+    }
+
+    #[test]
+    fn normalized_head_byte_limit_is_inclusive_before_usersync_config() {
+        let app = TestApp::new(POLICY);
+        for (padding_bytes, expected_head_bytes, admitted) in [
+            (16_313, 16_383, true),
+            (16_314, 0x4000, true),
+            (16_315, 0x4001, false),
+        ] {
+            let padding = "x".repeat(padding_bytes);
+            let headers = [
+                ("origin", ORIGIN),
+                ("cookie", "optout=yes"),
+                ("x-padding", padding.as_str()),
+            ];
+            // Independently account for final CRLF and each name, colon/space,
+            // value and CRLF, without consulting the ingress implementation.
+            let head_bytes = 2 + headers
+                .iter()
+                .map(|(name, value)| name.len() + 2 + value.len() + 2)
+                .sum::<usize>();
+            assert_eq!(head_bytes, expected_head_bytes);
+            let config_reads = app.store().reads();
+            let secret_reads = app.secrets().reads();
+            if !admitted {
+                assert_eq!(config_reads, 2, "both smaller heads reached the handler");
+                assert_eq!(secret_reads, 0, "host opt-out precedes signing key reads");
+            }
+            let response = app.dispatch(Method::GET, "/getuids", &headers, Body::empty());
+            let (status, expected) = if admitted {
+                (StatusCode::OK, b"{}\n".as_slice())
+            } else {
+                (
+                    StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+                    b"too many header bytes\n".as_slice(),
+                )
+            };
+            assert_wire(
+                &response,
+                status,
                 expected,
                 Some("text/plain; charset=utf-8"),
-                true,
+                admitted,
             );
+            assert_eq!(app.store().reads(), config_reads + usize::from(admitted));
+            assert_eq!(app.secrets().reads(), secret_reads);
         }
-        assert_eq!(app.store().reads(), 2);
     }
 
     #[test]
@@ -614,7 +707,6 @@ mod tests {
     #[test]
     fn setuid_adjacent_faults_obey_application_order_without_cookies() {
         let app = TestApp::new(POLICY);
-        let oversized_cookie = format!("auctioneer_uid={}", "x".repeat(25_000));
         let format_fault = format!(
             "bidder={}&f=bad&account=disabled",
             live_catalog::redirect().name()
@@ -623,8 +715,6 @@ mod tests {
             "bidder={}&f=b&account=disabled",
             live_catalog::unsyncable().name
         );
-        let syncer_fault = format!("bidder={}&f=b&gdpr=2", live_catalog::unsyncable().name);
-        let cookie_fault = format!("bidder={}&f=b&gdpr=2", live_catalog::iframe().name());
         let privacy_fault = format!(
             "bidder={}&f=b&gdpr=2&account=denied",
             live_catalog::iframe().name()
@@ -664,20 +754,6 @@ mod tests {
                 "",
                 StatusCode::BAD_REQUEST,
                 b"account is disabled, please reach out to the prebid server host".as_slice(),
-            ),
-            (
-                "syncer before UID decode",
-                syncer_fault.as_str(),
-                &oversized_cookie,
-                StatusCode::BAD_REQUEST,
-                b"The bidder name provided is not supported by Prebid Server".as_slice(),
-            ),
-            (
-                "UID decode before privacy",
-                cookie_fault.as_str(),
-                &oversized_cookie,
-                StatusCode::BAD_REQUEST,
-                b"cookie resource limit exceeded".as_slice(),
             ),
             (
                 "privacy before activity",
@@ -966,30 +1042,17 @@ mod tests {
     }
 
     #[test]
-    fn getuids_host_optout_precedes_uid_merge_resource_refusal() {
+    fn getuids_host_optout_precedes_invalid_uid_cookie() {
         let app = TestApp::new(POLICY);
-        let mut stored = UidCookie::default();
-        stored
-            .set_uid(
-                live_catalog::redirect().family(),
-                "stored-user",
-                TEST_NOW,
-                &CookieLimits::default(),
-            )
-            .unwrap();
-        let encoded = encode_cookie(&stored, &CookieLimits::default()).unwrap();
         for (extra_cookie, expected_status, expected) in [
             ("optout=yes; ", StatusCode::OK, b"{}\n".as_slice()),
             (
                 "",
                 StatusCode::BAD_REQUEST,
-                b"cookie resource limit exceeded".as_slice(),
+                b"invalid UID cookie".as_slice(),
             ),
         ] {
-            let cookie = format!(
-                "{extra_cookie}uids={encoded}; auctioneer_uid={}",
-                "x".repeat(25_000),
-            );
+            let cookie = format!("{extra_cookie}uids=invalid");
             let response = app.dispatch(
                 Method::GET,
                 "/getuids",
@@ -1005,6 +1068,7 @@ mod tests {
             );
         }
         assert_eq!(app.store().reads(), 2);
+        assert_eq!(app.secrets().reads(), 1);
     }
 
     #[test]
