@@ -598,6 +598,8 @@ struct StructuralStackSourceComposition {
     coordinator_stack: stack::CoordinatorStackData,
     coordinator_calls: Vec<(String, Vec<operations::source_syntax::OriginalCall>)>,
     coordinator_input_call: operations::source_syntax::OriginalCall,
+    coordinator_budget_call: operations::source_syntax::OriginalCall,
+    budget_validation_call: operations::source_syntax::OriginalCall,
     coordinator_dispatch_call: operations::source_syntax::OriginalCall,
     caller_admission_calls: Vec<(String, operations::source_syntax::OriginalCall)>,
     validation_callback_roots: Vec<(String, String, usize)>,
@@ -621,6 +623,8 @@ fn derive_partial_structural_stack_source(
         .map(|(function, calls)| (function.clone(), calls.clone()))
         .collect::<Vec<_>>();
     let coordinator_input_call = find_coordinator_input_call(&coordinator_call_rows)?;
+    let coordinator_budget_call = find_coordinator_budget_call(&coordinator_call_rows)?;
+    let budget_validation_call = find_budget_validation_call(&coordinator_call_rows)?;
     let coordinator_dispatch_call = find_coordinator_dispatch_call(&coordinator_call_rows)?;
     let mut owners = Vec::with_capacity(schedules.len());
     for row in schedules {
@@ -749,6 +753,8 @@ fn derive_partial_structural_stack_source(
         coordinator_stack: coordinator_stack_data.clone(),
         coordinator_calls: coordinator_call_rows,
         coordinator_input_call,
+        coordinator_budget_call,
+        budget_validation_call,
         coordinator_dispatch_call,
         caller_admission_calls,
         validation_callback_roots,
@@ -805,10 +811,10 @@ fn find_coordinator_dispatch_call(
 ) -> Result<operations::source_syntax::OriginalCall, Refusal> {
     let mut matches = calls
         .iter()
-        .filter(|(function, _)| function == "validate_native_parameters")
+        .filter(|(function, _)| function == "Native::validate_native_parameters")
         .flat_map(|(_, calls)| calls)
         .filter(|call| {
-            if call.function != "validate_native_parameters" {
+            if call.function != "Native::validate_native_parameters" {
                 return false;
             }
             let Ok(path) = syn::parse_str::<syn::ExprPath>(&call.callee) else {
@@ -835,10 +841,49 @@ fn find_coordinator_input_call(
 ) -> Result<operations::source_syntax::OriginalCall, Refusal> {
     let mut matches = calls
         .iter()
-        .filter(|(function, _)| function == "validate_native_parameters")
+        .filter(|(function, _)| function == "Native::validate_native_parameters")
         .flat_map(|(_, calls)| calls)
         .filter(|call| {
-            call.function == "validate_native_parameters" && call.callee == "measure_schema_input"
+            call.function == "Native::validate_native_parameters"
+                && call.callee == "measure_schema_input"
+        });
+    let call = matches.next().ok_or(Refusal::IncompleteSource)?.clone();
+    if matches.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(call)
+}
+
+fn find_coordinator_budget_call(
+    calls: &[(String, Vec<operations::source_syntax::OriginalCall>)],
+) -> Result<operations::source_syntax::OriginalCall, Refusal> {
+    let mut matches = calls
+        .iter()
+        .filter(|(function, _)| function == "Native::validate_native_parameters")
+        .flat_map(|(_, calls)| calls)
+        .filter(|call| {
+            call.function == "Native::validate_native_parameters"
+                && call.callee == "evaluate"
+                && call.receiver.as_deref() == Some("budget")
+        });
+    let call = matches.next().ok_or(Refusal::IncompleteSource)?.clone();
+    if matches.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(call)
+}
+
+fn find_budget_validation_call(
+    calls: &[(String, Vec<operations::source_syntax::OriginalCall>)],
+) -> Result<operations::source_syntax::OriginalCall, Refusal> {
+    let mut matches = calls
+        .iter()
+        .filter(|(function, _)| function == "Budget::SchemaWorkBudget::evaluate")
+        .flat_map(|(_, calls)| calls)
+        .filter(|call| {
+            call.function == "Budget::SchemaWorkBudget::evaluate"
+                && call.callee == "validate"
+                && call.receiver.is_none()
         });
     let call = matches.next().ok_or(Refusal::IncompleteSource)?.clone();
     if matches.next().is_some() {
@@ -994,9 +1039,9 @@ fn check_structural_stack_source_composition(
         }
     }
     if ![
-        "validate_native_parameters",
-        "measure_schema_input",
-        "serialized_json_bytes",
+        "Native::validate_native_parameters",
+        "Input::measure_schema_input",
+        "JsonSize::serialized_json_bytes",
     ]
     .into_iter()
     .all(|required| coordinator_names.contains(required))
@@ -1007,6 +1052,10 @@ fn check_structural_stack_source_composition(
         != composition.coordinator_dispatch_call
         || find_coordinator_input_call(&composition.coordinator_calls)?
             != composition.coordinator_input_call
+        || find_coordinator_budget_call(&composition.coordinator_calls)?
+            != composition.coordinator_budget_call
+        || find_budget_validation_call(&composition.coordinator_calls)?
+            != composition.budget_validation_call
     {
         return Err(Refusal::IncompleteSource);
     }
@@ -5356,12 +5405,18 @@ mod tests {
         assert_eq!(composition.coordinator_calls.len(), 22);
         assert_eq!(
             composition.coordinator_input_call.function,
-            "validate_native_parameters"
+            "Native::validate_native_parameters"
         );
         assert_eq!(
             composition.coordinator_input_call.callee,
             "measure_schema_input"
         );
+        assert_eq!(composition.coordinator_budget_call.callee, "evaluate");
+        assert_eq!(
+            composition.coordinator_budget_call.receiver.as_deref(),
+            Some("budget")
+        );
+        assert_eq!(composition.budget_validation_call.callee, "validate");
         assert!(!composition.caller_admission_calls.is_empty());
         assert!(composition.caller_contract_present);
         assert!(!composition.caller_functions.is_empty());
@@ -5467,7 +5522,7 @@ mod tests {
             .coordinator_calls
             .iter_mut()
             .find(|(function, calls)| {
-                function == "validate_native_parameters"
+                function == "Native::validate_native_parameters"
                     && calls
                         .iter()
                         .any(|call| call.callee == "measure_schema_input")
@@ -5493,7 +5548,7 @@ mod tests {
             .coordinator_calls
             .iter_mut()
             .find(|(function, calls)| {
-                function == "validate_native_parameters"
+                function == "Native::validate_native_parameters"
                     && calls
                         .iter()
                         .any(|call| call.callee == "measure_schema_input")
@@ -5514,6 +5569,37 @@ mod tests {
             super::check_structural_stack_source_composition(&changed),
             Err(super::Refusal::IncompleteSource),
             "duplicate input-measurement source calls refuse composition"
+        );
+
+        let mut changed = composition.clone();
+        changed.coordinator_budget_call.receiver = Some("other_budget".to_owned());
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "the budget invocation must retain its source receiver"
+        );
+
+        let mut changed = composition.clone();
+        let Some((_, calls)) = changed
+            .coordinator_calls
+            .iter_mut()
+            .find(|(function, calls)| {
+                function.as_str() == "Budget::SchemaWorkBudget::evaluate"
+                    && calls.iter().any(|call| call.callee == "validate")
+            })
+        else {
+            panic!("the budget census contains its validation callback call");
+        };
+        let Some(mut duplicate) = calls.iter().find(|call| call.callee == "validate").cloned()
+        else {
+            panic!("the selected budget source row has its callback call");
+        };
+        duplicate.ordinal = calls.len();
+        calls.push(duplicate);
+        assert_eq!(
+            super::check_structural_stack_source_composition(&changed),
+            Err(super::Refusal::IncompleteSource),
+            "duplicate budget callback calls refuse composition"
         );
 
         let mut changed = composition.clone();
