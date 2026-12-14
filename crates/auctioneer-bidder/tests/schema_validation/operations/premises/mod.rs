@@ -833,6 +833,13 @@ pub(in crate::schema_validation) fn validate_dependencies(
     Ok(Qualification::Unqualified)
 }
 
+pub(in crate::schema_validation) fn validate_helper_runtime_dependencies(
+    _runtime: &RegistryProjection,
+    _scalar_and_uuid: &RegistryProjection,
+) -> Result<Qualification, Refusal> {
+    Err(Refusal::RegistryCoverage)
+}
+
 fn validate_engine(engine: &VerifiedSource, features: &[String]) -> Result<(), Refusal> {
     if engine.archive_sha256 != "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158" {
         return Err(Refusal::Identity);
@@ -1796,6 +1803,142 @@ pub(in crate::schema_validation) mod tests {
                 })
                 .collect(),
             lock_sha256: "fake_retained_lock_witness".into(),
+        }
+    }
+
+    fn helper_runtime_fixture() -> RegistryProjection {
+        let mut runtime = registry_fixture();
+        runtime
+            .packages
+            .retain(|name, _| matches!(name.as_str(), "serde_json" | "uuid-simd"));
+        for (name, version, checksum, features) in [
+            (
+                "jsonschema",
+                "0.62.0",
+                "4c5400a8dc340fa3ed743068cf8f3c1719f4f71e1260115dffc64da6bf339135",
+                &["macros"][..],
+            ),
+            (
+                "jsonschema-value",
+                "0.62.0",
+                "fcb55c1402635417a02ce0a53e890ce191cf5b276fc1ec92284fc544d257d127",
+                &["default", "macros", "serde_json"][..],
+            ),
+            (
+                "num-cmp",
+                "0.1.0",
+                "63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa",
+                &[][..],
+            ),
+            (
+                "num-traits",
+                "0.2.19",
+                "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841",
+                &["default", "i128", "std"][..],
+            ),
+            (
+                "outref",
+                "0.5.2",
+                "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e",
+                &[][..],
+            ),
+        ] {
+            assert!(
+                runtime
+                    .packages
+                    .insert(
+                        name.to_owned(),
+                        RegistryPackage {
+                            package_id: format!("fake_registry::{name}::{version}"),
+                            version: version.to_owned(),
+                            source: "registry+https://github.com/rust-lang/crates.io-index"
+                                .to_owned(),
+                            checksum: checksum.to_owned(),
+                            features: features.iter().map(|value| (*value).to_owned()).collect(),
+                        }
+                    )
+                    .is_none()
+            );
+        }
+        runtime
+    }
+
+    #[test]
+    fn helper_runtime_identity_covers_numeric_and_uuid_transitive_packages() {
+        let runtime = helper_runtime_fixture();
+        let scalar = registry_fixture();
+        assert_eq!(runtime.packages.len(), 7);
+        assert_eq!(
+            super::validate_helper_runtime_dependencies(&runtime, &scalar),
+            Ok(Qualification::Unqualified)
+        );
+        for name in [
+            "jsonschema",
+            "jsonschema-value",
+            "num-cmp",
+            "num-traits",
+            "outref",
+        ] {
+            let mut missing = helper_runtime_fixture();
+            assert!(missing.packages.remove(name).is_some());
+            assert_eq!(
+                super::validate_helper_runtime_dependencies(&missing, &scalar),
+                Err(Refusal::RegistryCoverage)
+            );
+            let mut version = helper_runtime_fixture();
+            version
+                .packages
+                .get_mut(name)
+                .unwrap()
+                .version
+                .push_str("-unreviewed");
+            assert_eq!(
+                super::validate_helper_runtime_dependencies(&version, &scalar),
+                Err(Refusal::Identity)
+            );
+            let mut checksum = helper_runtime_fixture();
+            checksum.packages.get_mut(name).unwrap().checksum = "00".repeat(32);
+            assert_eq!(
+                super::validate_helper_runtime_dependencies(&checksum, &scalar),
+                Err(Refusal::Identity)
+            );
+            let mut features = helper_runtime_fixture();
+            assert!(
+                features
+                    .packages
+                    .get_mut(name)
+                    .unwrap()
+                    .features
+                    .insert("fake_unreviewed".to_owned())
+            );
+            assert_eq!(
+                super::validate_helper_runtime_dependencies(&features, &scalar),
+                Err(Refusal::Features)
+            );
+        }
+    }
+
+    #[test]
+    fn helper_runtime_identity_joins_the_same_lock_and_shared_packages() {
+        let scalar = registry_fixture();
+        let mut lock = helper_runtime_fixture();
+        lock.lock_sha256.push_str("_changed");
+        assert_eq!(
+            super::validate_helper_runtime_dependencies(&lock, &scalar),
+            Err(Refusal::Identity)
+        );
+        for name in ["serde_json", "uuid-simd"] {
+            let mut changed = helper_runtime_fixture();
+            changed
+                .packages
+                .get_mut(name)
+                .unwrap()
+                .package_id
+                .push_str("_other_package");
+            assert_eq!(
+                super::validate_helper_runtime_dependencies(&changed, &scalar),
+                Err(Refusal::Identity)
+            );
         }
     }
 

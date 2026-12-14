@@ -87,6 +87,55 @@ impl ResolvedRegexDependencies {
     /// Refuses malformed or ambiguous inputs, a stale lock witness, invalid
     /// features or checksums, and non-exact helper edges.
     pub fn registry(&self, manifest: &Value) -> Result<RegistryProjection, RegistryRefusal> {
+        self.project_registry(
+            manifest,
+            &["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"],
+            &[
+                ("serde_json", "itoa"),
+                ("serde_json", "zmij"),
+                ("uuid-simd", "vsimd"),
+            ],
+        )
+    }
+
+    /// Extracts the seven N1/U1 runtime packages and their exact direct edges.
+    /// Uses the same retained metadata, lock and manifest binding as `registry`;
+    /// package identities and features remain DATA, not premise approval.
+    ///
+    /// # Errors
+    /// Refuses malformed or ambiguous inputs, a stale lock witness, invalid
+    /// features or checksums, and non-exact runtime helper edges.
+    pub fn helper_runtime_registry(
+        &self,
+        manifest: &Value,
+    ) -> Result<RegistryProjection, RegistryRefusal> {
+        self.project_registry(
+            manifest,
+            &[
+                "jsonschema",
+                "jsonschema-value",
+                "num-cmp",
+                "num-traits",
+                "outref",
+                "serde_json",
+                "uuid-simd",
+            ],
+            &[
+                ("jsonschema", "jsonschema-value"),
+                ("jsonschema-value", "num-cmp"),
+                ("jsonschema-value", "num-traits"),
+                ("jsonschema-value", "serde_json"),
+                ("uuid-simd", "outref"),
+            ],
+        )
+    }
+
+    fn project_registry(
+        &self,
+        manifest: &Value,
+        names: &[&'static str],
+        edges: &[(&'static str, &'static str)],
+    ) -> Result<RegistryProjection, RegistryRefusal> {
         let lock_sha256 = hex::encode(Sha256::digest(self.lock.as_bytes()));
         bind_registry_lock(manifest, &lock_sha256)?;
         let metadata: Value =
@@ -107,15 +156,11 @@ impl ResolvedRegexDependencies {
             .and_then(Toml::as_array)
             .ok_or(RegistryRefusal::Lock)?;
         let mut projection = BTreeMap::new();
-        for name in ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"] {
+        for &name in names {
             let package = registry_package(packages, nodes, locked, name)?;
             projection.insert(name.to_owned(), package);
         }
-        for (parent, helper) in [
-            ("serde_json", "itoa"),
-            ("serde_json", "zmij"),
-            ("uuid-simd", "vsimd"),
-        ] {
+        for &(parent, helper) in edges {
             let parent_package = projection
                 .get(parent)
                 .ok_or(RegistryRefusal::Package(parent))?;
@@ -263,13 +308,15 @@ fn verify_registry_edge(
 ) -> Result<(), RegistryRefusal> {
     let refusal = RegistryRefusal::Edge(parent, helper);
     let deps = node.get("deps").and_then(Value::as_array).ok_or(refusal)?;
+    // Cargo normalizes dependency names, not registry package names or IDs.
+    let dependency_name = helper.replace('-', "_");
     let mut candidates = deps.iter().filter(|edge| {
-        edge.get("name").and_then(Value::as_str) == Some(helper)
+        edge.get("name").and_then(Value::as_str) == Some(dependency_name.as_str())
             || edge.get("pkg").and_then(Value::as_str) == Some(expected_id)
     });
     let edge = candidates.next().ok_or(refusal)?;
     if candidates.next().is_some()
-        || edge.get("name").and_then(Value::as_str) != Some(helper)
+        || edge.get("name").and_then(Value::as_str) != Some(dependency_name.as_str())
         || edge.get("pkg").and_then(Value::as_str) != Some(expected_id)
     {
         return Err(refusal);
@@ -1081,6 +1128,656 @@ mod tests {
         assert_eq!(
             malformed.registry(&registry_manifest(&malformed.lock)),
             Err(RegistryRefusal::Lock)
+        );
+    }
+
+    fn helper_runtime_registry_fixture() -> (Value, Value) {
+        let (mut metadata, mut lock) = registry_fixture();
+        let packages = json!([
+            {"name":"jsonschema","id":"jsonschema-id","version":"0.62.0"},
+            {"name":"jsonschema-value","id":"jsonschema-value-id","version":"0.62.0"},
+            {"name":"num-cmp","id":"num-cmp-id","version":"0.1.0"},
+            {"name":"num-traits","id":"num-traits-id","version":"0.2.19"},
+            {"name":"outref","id":"outref-id","version":"0.5.2"}
+        ]);
+        for mut package in packages.as_array().unwrap().iter().cloned() {
+            package["source"] = json!("registry+https://github.com/rust-lang/crates.io-index");
+            metadata["packages"].as_array_mut().unwrap().push(package);
+        }
+        let nodes = json!([
+            {"id":"outref-id","features":[],"deps":[]},
+            {"id":"num-traits-id","features":["std","i128","default"],"deps":[]},
+            {"id":"jsonschema-value-id","features":["serde_json","macros","default"],"deps":[
+                {"name":"num_cmp","pkg":"num-cmp-id","dep_kinds":[{"kind":null,"target":null}]},
+                {"name":"num_traits","pkg":"num-traits-id","dep_kinds":[{"kind":null,"target":null}]},
+                {"name":"serde_json","pkg":"serde-json-id","dep_kinds":[{"kind":null,"target":null}]}]},
+            {"id":"num-cmp-id","features":[],"deps":[]},
+            {"id":"jsonschema-id","features":["macros"],"deps":[
+                {"name":"jsonschema_value","pkg":"jsonschema-value-id","dep_kinds":[{"kind":null,"target":null}]}]}
+        ]);
+        metadata["resolve"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .extend(nodes.as_array().unwrap().iter().cloned());
+        fixture_row_mut(&mut metadata["resolve"]["nodes"], "id", "uuid-id")["deps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"outref","pkg":"outref-id","dep_kinds":[{"kind":null,"target":null}]}));
+        // Fictional archive checksums: extraction is not frozen-premise validation.
+        let locked = json!([
+            {"name":"num-traits","version":"0.2.19","checksum":"4444444444444444444444444444444444444444444444444444444444444444"},
+            {"name":"outref","version":"0.5.2","checksum":"5555555555555555555555555555555555555555555555555555555555555555"},
+            {"name":"jsonschema-value","version":"0.62.0","checksum":"2222222222222222222222222222222222222222222222222222222222222222"},
+            {"name":"jsonschema","version":"0.62.0","checksum":"1111111111111111111111111111111111111111111111111111111111111111"},
+            {"name":"num-cmp","version":"0.1.0","checksum":"3333333333333333333333333333333333333333333333333333333333333333"}
+        ]);
+        for mut package in locked.as_array().unwrap().iter().cloned() {
+            package["source"] = json!("registry+https://github.com/rust-lang/crates.io-index");
+            lock["package"].as_array_mut().unwrap().push(package);
+        }
+        (metadata, lock)
+    }
+
+    fn expected_helper_runtime_packages() -> BTreeMap<String, RegistryPackage> {
+        // Independent literal oracle; package keys keep their registry spelling.
+        [
+            (
+                "jsonschema",
+                "jsonschema-id",
+                "0.62.0",
+                "1111111111111111111111111111111111111111111111111111111111111111",
+                &["macros"][..],
+            ),
+            (
+                "jsonschema-value",
+                "jsonschema-value-id",
+                "0.62.0",
+                "2222222222222222222222222222222222222222222222222222222222222222",
+                &["default", "macros", "serde_json"][..],
+            ),
+            (
+                "num-cmp",
+                "num-cmp-id",
+                "0.1.0",
+                "3333333333333333333333333333333333333333333333333333333333333333",
+                &[][..],
+            ),
+            (
+                "num-traits",
+                "num-traits-id",
+                "0.2.19",
+                "4444444444444444444444444444444444444444444444444444444444444444",
+                &["default", "i128", "std"][..],
+            ),
+            (
+                "outref",
+                "outref-id",
+                "0.5.2",
+                "5555555555555555555555555555555555555555555555555555555555555555",
+                &[][..],
+            ),
+            (
+                "serde_json",
+                "serde-json-id",
+                "1.0.150",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                &["arbitrary_precision", "std"][..],
+            ),
+            (
+                "uuid-simd",
+                "uuid-id",
+                "0.8.0",
+                "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                &["default", "detect", "std"][..],
+            ),
+        ]
+        .into_iter()
+        .map(|(name, id, version, checksum, features)| {
+            (
+                name.to_owned(),
+                RegistryPackage {
+                    package_id: id.to_owned(),
+                    version: version.to_owned(),
+                    source: "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
+                    checksum: checksum.to_owned(),
+                    features: features
+                        .iter()
+                        .map(|feature| (*feature).to_owned())
+                        .collect(),
+                },
+            )
+        })
+        .collect()
+    }
+
+    #[test]
+    fn helper_runtime_registry_projects_seven_packages_without_widening_scalar_registry() {
+        let (mut metadata, mut lock_document) = helper_runtime_registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
+        let dependencies = inspect_with_lock(&metadata, &lock).unwrap();
+        let manifest = registry_manifest(&lock);
+        let runtime = dependencies.helper_runtime_registry(&manifest).unwrap();
+        assert_eq!(
+            runtime,
+            RegistryProjection {
+                packages: expected_helper_runtime_packages(),
+                lock_sha256: hex::encode(Sha256::digest(lock.as_bytes())),
+            }
+        );
+        let scalar = dependencies.registry(&manifest).unwrap();
+        assert_eq!(scalar.packages, expected_registry_packages());
+        assert_eq!(runtime.lock_sha256, scalar.lock_sha256);
+        for name in ["serde_json", "uuid-simd"] {
+            assert_eq!(runtime.packages.get(name), scalar.packages.get(name));
+        }
+        // The sidecar does not inherit the scalar/UUID projection's helper prerequisites.
+        for (name, id) in [
+            ("itoa", "itoa-id"),
+            ("zmij", "zmij-id"),
+            ("vsimd", "vsimd-id"),
+        ] {
+            assert!(
+                metadata["packages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["name"] == name)
+            );
+            assert!(
+                lock_document["package"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["name"] == name)
+            );
+            metadata["packages"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["name"] != name);
+            metadata["resolve"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["id"] != id);
+            lock_document["package"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["name"] != name);
+            for node in metadata["resolve"]["nodes"].as_array_mut().unwrap() {
+                node["deps"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|edge| edge["pkg"] != id);
+            }
+        }
+        let reduced_lock = toml::to_string(&lock_document).unwrap();
+        let reduced_dependencies = inspect_with_lock(&metadata, &reduced_lock).unwrap();
+        assert_eq!(
+            reduced_dependencies.helper_runtime_registry(&registry_manifest(&reduced_lock)),
+            Ok(RegistryProjection {
+                packages: expected_helper_runtime_packages(),
+                lock_sha256: hex::encode(Sha256::digest(reduced_lock.as_bytes())),
+            })
+        );
+        assert_eq!(
+            reduced_dependencies.registry(&registry_manifest(&reduced_lock)),
+            Err(RegistryRefusal::Package("itoa"))
+        );
+    }
+
+    #[test]
+    fn helper_runtime_registry_refuses_missing_duplicate_and_unlocked_packages() {
+        let (metadata, lock_document) = helper_runtime_registry_fixture();
+        for name in [
+            "jsonschema",
+            "jsonschema-value",
+            "num-cmp",
+            "num-traits",
+            "outref",
+            "serde_json",
+            "uuid-simd",
+        ] {
+            for mutation in [
+                "missing package",
+                "duplicate package",
+                "missing lock",
+                "duplicate lock",
+                "stale version",
+                "nonregistry source",
+                "bad checksum",
+            ] {
+                let mut changed = metadata.clone();
+                let mut changed_lock = lock_document.clone();
+                let original = fixture_row_mut(&mut changed["packages"], "name", name).clone();
+                let locked = fixture_row_mut(&mut changed_lock["package"], "name", name).clone();
+                match mutation {
+                    "missing package" => changed["packages"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|row| row["name"] != name),
+                    "duplicate package" => {
+                        let mut extra = original;
+                        extra["id"] = json!("second-package-id");
+                        changed["packages"].as_array_mut().unwrap().push(extra);
+                    }
+                    "missing lock" => changed_lock["package"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|row| row["name"] != name),
+                    "duplicate lock" => {
+                        changed_lock["package"].as_array_mut().unwrap().push(locked);
+                    }
+                    "stale version" => {
+                        fixture_row_mut(&mut changed_lock["package"], "name", name)["version"] =
+                            json!("9.8.7");
+                    }
+                    "nonregistry source" => {
+                        fixture_row_mut(&mut changed["packages"], "name", name)["source"] =
+                            Value::Null;
+                    }
+                    _ => {
+                        fixture_row_mut(&mut changed_lock["package"], "name", name)["checksum"] =
+                            json!("not-sha256");
+                    }
+                }
+                let lock = toml::to_string(&changed_lock).unwrap();
+                assert_eq!(
+                    inspect_with_lock(&changed, &lock)
+                        .unwrap()
+                        .helper_runtime_registry(&registry_manifest(&lock)),
+                    Err(RegistryRefusal::Package(name)),
+                    "{name}: {mutation}"
+                );
+            }
+        }
+        // Only Cargo dependency names, never package names or lock keys, are normalized.
+        for name in ["jsonschema-value", "num-cmp", "num-traits", "uuid-simd"] {
+            let mut changed = metadata.clone();
+            fixture_row_mut(&mut changed["packages"], "name", name)["name"] =
+                json!(name.replace('-', "_"));
+            let lock = toml::to_string(&lock_document).unwrap();
+            assert_eq!(
+                inspect_with_lock(&changed, &lock)
+                    .unwrap()
+                    .helper_runtime_registry(&registry_manifest(&lock)),
+                Err(RegistryRefusal::Package(name)),
+                "package spelling {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn helper_runtime_registry_captures_features_but_refuses_missing_or_malformed_sets() {
+        let (metadata, lock_document) = helper_runtime_registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
+        let manifest = registry_manifest(&lock);
+        for (name, id) in [
+            ("jsonschema", "jsonschema-id"),
+            ("jsonschema-value", "jsonschema-value-id"),
+            ("num-cmp", "num-cmp-id"),
+            ("num-traits", "num-traits-id"),
+            ("outref", "outref-id"),
+            ("serde_json", "serde-json-id"),
+            ("uuid-simd", "uuid-id"),
+        ] {
+            for features in [json!([]), json!(["fictional_feature"])] {
+                let mut captured_features = metadata.clone();
+                fixture_row_mut(&mut captured_features["resolve"]["nodes"], "id", id)["features"] =
+                    features.clone();
+                let mut expected = expected_helper_runtime_packages();
+                expected.get_mut(name).unwrap().features = if features == json!([]) {
+                    BTreeSet::new()
+                } else {
+                    BTreeSet::from(["fictional_feature".to_owned()])
+                };
+                assert_eq!(
+                    inspect_with_lock(&captured_features, &lock)
+                        .unwrap()
+                        .helper_runtime_registry(&manifest),
+                    Ok(RegistryProjection {
+                        packages: expected,
+                        lock_sha256: hex::encode(Sha256::digest(lock.as_bytes()))
+                    }),
+                    "features are DATA, not approval: {name}"
+                );
+            }
+            for features in [
+                json!(["std", "std"]),
+                json!([""]),
+                json!([false]),
+                json!([null]),
+                json!("std"),
+                Value::Null,
+            ] {
+                let mut malformed_features = metadata.clone();
+                fixture_row_mut(&mut malformed_features["resolve"]["nodes"], "id", id)["features"] =
+                    features;
+                assert_eq!(
+                    inspect_with_lock(&malformed_features, &lock)
+                        .unwrap()
+                        .helper_runtime_registry(&manifest),
+                    Err(RegistryRefusal::Features(name)),
+                    "malformed features {name}"
+                );
+            }
+            let mut missing_features = metadata.clone();
+            assert!(
+                fixture_row_mut(&mut missing_features["resolve"]["nodes"], "id", id)
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("features")
+                    .is_some()
+            );
+            assert_eq!(
+                inspect_with_lock(&missing_features, &lock)
+                    .unwrap()
+                    .helper_runtime_registry(&manifest),
+                Err(RegistryRefusal::Features(name))
+            );
+            let mut missing_node = metadata.clone();
+            assert!(
+                missing_node["resolve"]["nodes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|node| node["id"] == id)
+            );
+            missing_node["resolve"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|node| node["id"] != id);
+            assert_eq!(
+                inspect_with_lock(&missing_node, &lock)
+                    .unwrap()
+                    .helper_runtime_registry(&manifest),
+                Err(RegistryRefusal::Features(name))
+            );
+            assert_helper_runtime_duplicate_ids_refuse(&metadata, &lock, &manifest, name, id);
+        }
+    }
+
+    fn assert_helper_runtime_duplicate_ids_refuse(
+        metadata: &Value,
+        lock: &str,
+        manifest: &Value,
+        name: &str,
+        id: &str,
+    ) {
+        for collection in ["packages", "nodes"] {
+            let mut duplicate_ids = metadata.clone();
+            let rows = if collection == "packages" {
+                &mut duplicate_ids["packages"]
+            } else {
+                &mut duplicate_ids["resolve"]["nodes"]
+            };
+            let mut extra = fixture_row_mut(rows, "id", id).clone();
+            if collection == "packages" {
+                extra["name"] = json!("unrelated-id-collision");
+            }
+            rows.as_array_mut().unwrap().push(extra);
+            assert_eq!(
+                inspect_with_lock(&duplicate_ids, lock)
+                    .unwrap()
+                    .helper_runtime_registry(manifest),
+                Err(RegistryRefusal::Metadata),
+                "duplicate {collection} ID: {name}"
+            );
+        }
+    }
+
+    fn mutate_helper_runtime_edge(
+        deps: &mut Value,
+        helper: &str,
+        dependency_name: &str,
+        mutation: &str,
+    ) {
+        let original = fixture_row_mut(deps, "name", dependency_name).clone();
+        match mutation {
+            "missing" => deps
+                .as_array_mut()
+                .unwrap()
+                .retain(|edge| edge["name"] != dependency_name),
+            "duplicate" => deps.as_array_mut().unwrap().push(original),
+            "alias" => {
+                let mut extra = original;
+                extra["name"] = json!("alias");
+                deps.as_array_mut().unwrap().push(extra);
+            }
+            _ => {
+                let edge = fixture_row_mut(deps, "name", dependency_name);
+                match mutation {
+                    "substituted ID" => edge["pkg"] = json!(helper),
+                    "renamed" => edge["name"] = json!("unrelated"),
+                    "hyphenated dependency name" => edge["name"] = json!(helper),
+                    "build" | "dev" => {
+                        edge["dep_kinds"] = json!([{"kind":mutation,"target":null}]);
+                    }
+                    "target" => {
+                        edge["dep_kinds"] = json!([{"kind":null,"target":"cfg(unix)"}]);
+                    }
+                    "empty kinds" => edge["dep_kinds"] = json!([]),
+                    "duplicate kinds" => {
+                        edge["dep_kinds"] =
+                            json!([{"kind":null,"target":null},{"kind":null,"target":null}]);
+                    }
+                    "normal plus build" => {
+                        edge["dep_kinds"] =
+                            json!([{"kind":null,"target":null},{"kind":"build","target":null}]);
+                    }
+                    "extra kind field" => edge["dep_kinds"][0]["extra"] = json!(true),
+                    field => {
+                        assert!(
+                            edge["dep_kinds"][0]
+                                .as_object_mut()
+                                .unwrap()
+                                .remove(if field == "missing kind" {
+                                    "kind"
+                                } else {
+                                    "target"
+                                })
+                                .is_some()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn helper_runtime_registry_requires_exact_unconditional_normal_edges() {
+        let (metadata, lock_document) = helper_runtime_registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
+        let manifest = registry_manifest(&lock);
+        for (parent, parent_id, helper, dependency_name) in [
+            (
+                "jsonschema",
+                "jsonschema-id",
+                "jsonschema-value",
+                "jsonschema_value",
+            ),
+            (
+                "jsonschema-value",
+                "jsonschema-value-id",
+                "num-cmp",
+                "num_cmp",
+            ),
+            (
+                "jsonschema-value",
+                "jsonschema-value-id",
+                "num-traits",
+                "num_traits",
+            ),
+            (
+                "jsonschema-value",
+                "jsonschema-value-id",
+                "serde_json",
+                "serde_json",
+            ),
+            ("uuid-simd", "uuid-id", "outref", "outref"),
+        ] {
+            for mutation in [
+                "missing",
+                "duplicate",
+                "substituted ID",
+                "renamed",
+                "alias",
+                "build",
+                "dev",
+                "target",
+                "empty kinds",
+                "duplicate kinds",
+                "normal plus build",
+                "missing kind",
+                "missing target",
+                "extra kind field",
+                "hyphenated dependency name",
+            ] {
+                if mutation == "hyphenated dependency name" && dependency_name == helper {
+                    continue;
+                }
+                let mut changed = metadata.clone();
+                let deps =
+                    &mut fixture_row_mut(&mut changed["resolve"]["nodes"], "id", parent_id)["deps"];
+                mutate_helper_runtime_edge(deps, helper, dependency_name, mutation);
+                assert_eq!(
+                    inspect_with_lock(&changed, &lock)
+                        .unwrap()
+                        .helper_runtime_registry(&manifest),
+                    Err(RegistryRefusal::Edge(parent, helper)),
+                    "{parent}->{helper}: {mutation}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn helper_runtime_registry_joins_opaque_package_ids_not_package_names() {
+        let (metadata, lock_document) = helper_runtime_registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
+        let manifest = registry_manifest(&lock);
+        for (name, id) in [
+            ("jsonschema", "jsonschema-id"),
+            ("jsonschema-value", "jsonschema-value-id"),
+            ("num-cmp", "num-cmp-id"),
+            ("num-traits", "num-traits-id"),
+            ("outref", "outref-id"),
+            ("serde_json", "serde-json-id"),
+            ("uuid-simd", "uuid-id"),
+        ] {
+            let mut changed = metadata.clone();
+            fixture_row_mut(&mut changed["resolve"]["nodes"], "id", id)["id"] = json!(name);
+            assert_eq!(
+                inspect_with_lock(&changed, &lock)
+                    .unwrap()
+                    .helper_runtime_registry(&manifest),
+                Err(RegistryRefusal::Features(name)),
+                "node lookup must use ID: {name}"
+            );
+            fixture_row_mut(&mut changed["packages"], "name", name)["id"] = json!(name);
+            for node in changed["resolve"]["nodes"].as_array_mut().unwrap() {
+                for edge in node["deps"].as_array_mut().unwrap() {
+                    if edge["pkg"] == id {
+                        edge["pkg"] = json!(name);
+                    }
+                }
+            }
+            let mut expected = expected_helper_runtime_packages();
+            expected.get_mut(name).unwrap().package_id = name.to_owned();
+            assert_eq!(
+                inspect_with_lock(&changed, &lock)
+                    .unwrap()
+                    .helper_runtime_registry(&manifest),
+                Ok(RegistryProjection {
+                    packages: expected,
+                    lock_sha256: hex::encode(Sha256::digest(lock.as_bytes()))
+                }),
+                "coherent opaque ID change: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn helper_runtime_registry_refuses_stale_lock_witnesses_without_freezing_identity_data() {
+        let (metadata, lock_document) = helper_runtime_registry_fixture();
+        let lock = toml::to_string(&lock_document).unwrap();
+        let manifest = registry_manifest(&lock);
+        for name in [
+            "jsonschema",
+            "jsonschema-value",
+            "num-cmp",
+            "num-traits",
+            "outref",
+            "serde_json",
+            "uuid-simd",
+        ] {
+            for field in ["version", "source", "checksum"] {
+                let replacement = match field {
+                    "version" => "9.8.7",
+                    "source" => "registry+https://example.invalid/fictional-index",
+                    _ => "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                };
+                let mut changed = metadata.clone();
+                let mut changed_lock = lock_document.clone();
+                fixture_row_mut(&mut changed_lock["package"], "name", name)[field] =
+                    json!(replacement);
+                if field != "checksum" {
+                    fixture_row_mut(&mut changed["packages"], "name", name)[field] =
+                        json!(replacement);
+                }
+                let text = toml::to_string(&changed_lock).unwrap();
+                let dependencies = inspect_with_lock(&changed, &text).unwrap();
+                assert_eq!(
+                    dependencies.helper_runtime_registry(&manifest),
+                    Err(RegistryRefusal::Binding),
+                    "stale witness {name}/{field}"
+                );
+                let mut expected = expected_helper_runtime_packages();
+                let package = expected.get_mut(name).unwrap();
+                match field {
+                    "version" => package.version = replacement.to_owned(),
+                    "source" => package.source = replacement.to_owned(),
+                    _ => package.checksum = replacement.to_owned(),
+                }
+                assert_eq!(
+                    dependencies.helper_runtime_registry(&registry_manifest(&text)),
+                    Ok(RegistryProjection {
+                        packages: expected,
+                        lock_sha256: hex::encode(Sha256::digest(text.as_bytes()))
+                    }),
+                    "coherent DATA change {name}/{field}"
+                );
+                if field != "checksum" {
+                    assert_eq!(
+                        inspect_with_lock(&changed, &lock)
+                            .unwrap()
+                            .helper_runtime_registry(&manifest),
+                        Err(RegistryRefusal::Package(name)),
+                        "metadata-only {name}/{field}"
+                    );
+                }
+            }
+        }
+        let dependencies = inspect_with_lock(&metadata, &lock).unwrap();
+        let mut duplicate = manifest.clone();
+        duplicate["identity"]["inputs"]
+            .as_array_mut()
+            .unwrap()
+            .push(manifest["identity"]["inputs"][1].clone());
+        assert_eq!(
+            dependencies.helper_runtime_registry(&duplicate),
+            Err(RegistryRefusal::Binding)
+        );
+        let mut missing = manifest.clone();
+        assert_eq!(
+            missing["identity"]["inputs"]
+                .as_array_mut()
+                .unwrap()
+                .pop()
+                .unwrap()["id"],
+            "Cargo.lock"
+        );
+        assert_eq!(
+            dependencies.helper_runtime_registry(&missing),
+            Err(RegistryRefusal::Binding)
         );
     }
 
