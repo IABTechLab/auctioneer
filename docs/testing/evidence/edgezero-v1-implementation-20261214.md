@@ -806,3 +806,126 @@ No actual A7 or completed managed-release qualification is claimed. All four
 adapters retain `required_fit = false`, with [#51](https://github.com/IABTechLab/auctioneer/issues/51)
 and [#76](https://github.com/IABTechLab/auctioneer/issues/76) unresolved. The December 13
 audit and earlier evidence remain unchanged.
+
+## Cargo Promotion Ownership Follow-up
+
+Clean candidate `115e11611c5c677f7175a4095e993b7db9810628`, tree
+`29df6ab01d136ee94d66b3263412724809302bb1`, passed its 17 supplemental focused
+commands (690–693, 695, 697–708): 211 test executions, 16 nonempty summaries,
+zero failed/ignored and 4,069 filtered. Refused reused-output locator attempt
+694 remains exit 1 and excluded; 696 separately checked the fresh literal SDK
+root file. Privacy-wire's one host case requires 80 total socket requests
+(16 legacy plus 64 managed) and the forced-watchdog cleanup control.
+
+All 25 hosted jobs passed across [Tests](https://github.com/IABTechLab/auctioneer/actions/runs/49393208222),
+[Format](https://github.com/IABTechLab/auctioneer/actions/runs/49393208044),
+[Fastly](https://github.com/IABTechLab/auctioneer/actions/runs/49393208368),
+[Cloudflare](https://github.com/IABTechLab/auctioneer/actions/runs/49393208003) and
+[Spin](https://github.com/IABTechLab/auctioneer/actions/runs/49393208006).
+All job pages, applicable steps, logs and routed ignored owners were inspected.
+Actual Linux checkout was PR merge `e8ce9700e7ae2962e5e0d61d5ab809030d361237`,
+with parents `7459a5266efcaabaf60c07466ec16df4b69597d9` and `115e11611c5c677f7175a4095e993b7db9810628`
+and the same tree as the candidate. These are externally executed hosted results;
+no complete local 75-command, local vendor or disposable-graph qualification is
+claimed for `115e116`. They do not qualify the uncommitted correction below.
+
+Actual Linux managed attempt 714 at clean `115e116` used the unchanged selected
+SDK CLI-build script: stage 39 exited 0 (Cargo 9m26s); publish/download stages
+40/41 and preparation 42 exited 0. Stage 43 exited 0 (Cargo 3m32s) using:
+
+```sh
+cargo build --offline --locked --no-default-features --message-format=json \
+  --target wasm32-wasip1 --profile release \
+  -p auctioneer-adapter-fastly -p auctioneer-config-data \
+  --features auctioneer-config-data/test-harness-override \
+  --features auctioneer-adapter-fastly/fastly
+```
+
+Stage 44's real CLI `qualify providers capture-build` exited 2 with
+`artifact_identity`; attempt 714 exited 1 and its owned-container cleanup passed.
+Its Cargo JSON is bound to the successful build stdout, SHA-256
+`89f4d3556242e197904174f583492dd24a4a9cf35bf901f6dc9bec78c5c3ca41`.
+The correctly featured release bin's primary WASM and sole internal `deps` alias
+were the same inode with two links: 59,111,285 bytes, SHA-256
+`5986b40fbc43a3c99d24f7713061b0095c9116f4ca0afb6188ad8483b42391b6`.
+Its observed mtime was 1,797,283,542,973,452,168 ns, after the recorded build
+start 1,797,283,330,340 ms; strict shared artifact I/O refused the two-link file.
+
+Diagnostic 715 made an independent one-link copy with identical bytes and that
+observed mtime, without changing the original. Fresh-image read-only reproduction
+716 retained exit 2; its log and stage-44 stderr share SHA-256
+`34eb705fd0a6d8ffe4803471b7c2f8a814157104d5ef051bce43c15a19f242a8`.
+Read-only copy-overlay diagnostic 717 exited 0, log SHA-256
+`f5eb83e90b228f598f9e54a30830eeb3c062f364516eb59549bb714c4f69f194`.
+It is one-variable diagnostic evidence, not an authentic managed-release pass.
+718 only read back 715's receipt. Linux ownership checks 724/725 are prerequisites,
+not build, package, staging or offline-verification acceptance.
+
+Red step 720 ran `cargo test --locked -p auctioneer-cli --bin auctioneer-cli capture_cargo_bin_promotion`
+at red-only diff SHA-256
+`e62fedde7d218dcda5d47a9531ef0aa00f518c754d9fe7b9606d3a0d3b54bca5`
+and exited 101: `test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 816 filtered out; finished in 1.31s`.
+The valid pair was refused and the stale-original control got `artifact_identity`
+instead of `artifact_stale`. Log SHA-256:
+`a0c6bcc57f2aff1d0cb4c3795308b0dddcd7b57413aca7af57e13464946ecd64`.
+
+The narrow Unix/Fastly correction validates completed-Cargo bin/source proof,
+the exact private target/profile, sole same-inode hashed alias, ownership, header,
+size and original mtime before an 8 KiB bounded copy. It synchronizes a fresh
+single-link file, preserves the observed mtime, replaces only the emitted primary
+path and retains the `deps` alias. The caller must close writers and own an
+exclusive producer window; metadata rechecks cannot revoke open handles or turn
+replacement into inode compare-and-swap. Frozen inputs, shared strict I/O,
+final single-link/path/digest/freshness guards, caps and the original 13 selector
+controls remain intact. Cloudflare/Spin gain no hardlink allowance.
+Seven promotion controls include the four red cases plus content/replacement,
+malformed-alias and header/size/start boundaries. The ctime control has a bounded
+two-second wait that fails if its observable precondition is unavailable; no
+actual Linux flake is claimed. Fixture `0x0800_0001_u64` is exactly 134,217,729
+(128 MiB plus one), preserving the over-cap boundary without changing a ceiling.
+
+All following precommit commands ran at HEAD `115e116` plus uncommitted source.
+The evidence append was not an input. Steps 733–736 bind two-file diff SHA-256
+`55280169807f3de648cb9d243cf75b26897546e27af21b862398fde3b45673cd`:
+
+| Step | Actual command | Exit and verbatim summary |
+| --- | --- | --- |
+| 733 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli capture_cargo_bin_promotion` | 0; `test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 816 filtered out; finished in 1.80s` |
+| 734 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli qualification::harness::providers::` | 0; `test result: ok. 111 passed; 0 failed; 0 ignored; 0 measured; 712 filtered out; finished in 6.20s` |
+| 735 | `cargo test --locked -p auctioneer-cli --lib native_control::io::` | 0; `test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.04s` |
+| 736 | `cargo test --locked -p auctioneer-bidder --test test_isolation` | 0; `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.07s` |
+
+The earlier v2 runtime receipts 727–730 remain separate. Strict Clippy 731
+exited 101 with nine policy violations; after 732's import/binding/test fixes,
+737 exited 101 on one decimal-literal policy violation. Their following planned
+format/diff commands did not execute. No lint allowance was added. Step 738
+made only the numerically identical hexadecimal fixture correction.
+Failed-log SHA-256: 731 `f4b9caf37c94e8e40225abf7c313ef60364c271e2eecdf61895b72a65534d5b8`;
+737 `f104a81d028ac20ebcea6c47ecf7aa097aaac2d845917d16675e565638b4495c`.
+
+Steps 739–742 bind final two-file diff SHA-256
+`69842438f5e3d4bdd5da374d1031079e6d7339ba5e4e2d51a91d09c202924967`
+and `artifacts.rs` SHA-256 `440ee439de01938ed3a22fbda95c4b9ed8d225c0d4a79b02a714f236270eea37`:
+
+| Step | Actual command | Exit and result |
+| --- | --- | --- |
+| 739 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli capture_cargo_bin_promotion` | 0; `test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 816 filtered out; finished in 1.57s` |
+| 740 | `cargo clippy --locked -p auctioneer-cli --all-targets -- -D warnings` | 0; completed the dev profile in 16.02s. |
+| 741, 742 | `cargo fmt --all -- --check`; `git diff --check` | Each exit 0, empty log/SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+Log SHA-256: 733 `b0ba88f7e4ca69206069c39a282c89ecc72e4e6933ec6d2e80a6f94822946be6`;
+734 `5b240102b2b3d97a6cb0627a8229951ec756aa7489d3b0f22965bab22ac3bbf7`;
+735 `f040b6a5b2f2125b46797112bbb7ec68980df400a22a898366ef8227b51aeb1f`;
+736 `72e4033509436ecfea75dedb01e8755bc4ad1bd5850da2ec49f03fac7af105a7`;
+739 `471e2c258a2098505580cc44e3cac5c6a4c67fe32c5f96e6aca94bb28ce37a57`;
+740 `69443dcb326fdbc80362e32a1cafbebdd5deade804b89c394023fcf8110451c0`.
+Overlapping focused/provider counts are executions, not unique cases.
+
+A genuine new code commit requires fresh 17-focused and full 75-command local
+validation, vendor/managed and dependency-graph receipts, hosted CI inspection
+and the actual A7 consumer receipt. Those are not run for a new candidate.
+The [old consumer handoff remains held](https://github.com/IABTechLab/trusted-server/pull/1651#issuecomment-7712921792).
+All four `required_fit` verdicts remain false; linked-host execution and combined
+fit remain with [#51](https://github.com/IABTechLab/auctioneer/issues/51) and
+[#76](https://github.com/IABTechLab/auctioneer/issues/76). No completed managed
+release, physical-fit certificate, approval, merge or finding resolution is claimed.

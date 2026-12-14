@@ -218,6 +218,22 @@ preparation. A separate host build-dependency library may have no features or
 exactly `test-harness-override`; it cannot supply the required guest proof. Unknown,
 mixed, or noncanonical library paths and extra host features are rejected. It
 computes the artifact digest, checks freshness and rejects repository-target fallback.
+On Unix, a fresh Fastly bin may be Cargo's two-link promotion: the emitted
+`auctioneer-adapter-fastly.wasm` and one same-inode
+`deps/auctioneer_adapter_fastly-<16 lowercase hex>.wasm` inside that exact
+isolated target/profile. Capture validates the original path, bin/source proof,
+header, size and original modification time before transferring its bytes into
+an exclusive single-link file at the emitted primary path. It preserves the
+observed modification time and keeps the Cargo `deps` alias. Other hardlink
+shapes refuse; Cloudflare and Spin receive no new hardlink allowance. Receipts
+and handoffs retain the strict single-link checks.
+
+Finish Cargo and close every writer before capture, and keep the private output
+directory exclusive throughout capture. Stable metadata checks detect observed
+changes; they cannot revoke preexisting write handles or make the final check
+and atomic replacement an inode compare-and-swap. Source, configuration and
+fixture inputs must remain frozen throughout this transfer and handoff.
+
 The receipt also binds `fixture_metadata_sha256`; a receipt for another isolated
 fixture cannot be reused merely because its source revision/features match.
 Synthetic eight-byte WASMs in unit tests are control inputs, not compiled Apps.
