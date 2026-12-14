@@ -929,3 +929,113 @@ All four `required_fit` verdicts remain false; linked-host execution and combine
 fit remain with [#51](https://github.com/IABTechLab/auctioneer/issues/51) and
 [#76](https://github.com/IABTechLab/auctioneer/issues/76). No completed managed
 release, physical-fit certificate, approval, merge or finding resolution is claimed.
+
+## Fastly alias identity and filesystem precision follow-up
+
+Clean candidate `073873be29e3807e1a840a9b404a36f67e9a170e`, tree
+`6ce112b37d6b99b2d53cc4f2286170553e64a7ff`, passed all 25 hosted jobs:
+
+| Hosted workflow | Actual run | Successful jobs |
+| --- | --- | --- |
+| Tests | [49406481013](https://github.com/IABTechLab/auctioneer/actions/runs/49406481013) | 20 |
+| Format | [49406480937](https://github.com/IABTechLab/auctioneer/actions/runs/49406480937) | 2 |
+| Fastly | [49406481046](https://github.com/IABTechLab/auctioneer/actions/runs/49406481046) | 1 |
+| Cloudflare | [49406481408](https://github.com/IABTechLab/auctioneer/actions/runs/49406481408) | 1 |
+| Spin | [49406480986](https://github.com/IABTechLab/auctioneer/actions/runs/49406480986) | 1 |
+
+All five were attempt-1 `pull_request` runs. Every job page and applicable step
+and nonempty log was inspected; each second jobs page was empty. Actual Linux
+checkout was PR merge `64111c65ddd6d474af346aa1e6c5b938582e35ff`, with parents
+`7459a5266efcaabaf60c07466ec16df4b69597d9` and `073873be29e3807e1a840a9b404a36f67e9a170e`
+and the candidate's exact tree. CLI execution included all seven promotion and
+seven config-library regressions plus the original 13-control selector owner;
+ignored cases and prescribed producer/compiler filters had their real owners.
+These external results do not override the managed failure below or establish
+local 17-focused, 75-command, vendor or disposable-graph acceptance at `073873be`.
+
+Actual Linux managed attempt 754 at clean `073873be` used the selected SDK's
+unchanged `build-app-cli.sh`: stage 39 exited 0 (Cargo 12m17s); publish/download
+40/41 and preparation 42 exited 0. Stage 43 exited 0 (Cargo 8m45s) using:
+
+```sh
+cargo build --offline --locked --no-default-features --message-format=json \
+  --target wasm32-wasip1 --profile release \
+  -p auctioneer-adapter-fastly -p auctioneer-config-data \
+  --features auctioneer-config-data/test-harness-override \
+  --features auctioneer-adapter-fastly/fastly
+```
+
+Stage 44's actual CLI `qualify providers capture-build` exited 2 with
+`artifact_identity`; outer 754 exited 1 and owned-container cleanup passed.
+The completed build's Cargo JSON stdout SHA-256 is
+`1873edad2693a357b65136b9443e7f90adc609d9a375dfcd6e208009667aa2b7`.
+Fresh-image read-only product reproduction 755 used the retained CLI and input,
+repeated exit 2, and shared stage-44 stderr SHA-256
+`34eb705fd0a6d8ffe4803471b7c2f8a814157104d5ef051bce43c15a19f242a8`.
+Outer 754 log SHA-256: `b8fce2a21601ef894ea9ce39cfea9c43aeb81d9722b3927e20273199a0544f64`.
+
+Read-only standard-library diagnostic 757 exited 0, log SHA-256
+`8256cda51ce72a537ffcb93673314cf6e337929b23c029ab4e8742b2b4e969d9`;
+its source SHA-256 is `e12a1afbff81fa79ae9612aa30893fff217b76bdafb92c00de6ea8d8e9717325`.
+Across 425 entries it found one valid hashed alias and zero directory-entry inode
+hint matches. The alias's `d_ino` was 762,885,310, whereas both paths and held
+file descriptors reported device 50/inode 54,559, UID 0, mode 0700, two links,
+59,111,285 bytes, valid WASM header and equal stable states. Original mtime
+(1,797,287,973 s, 167,181,314 ns) followed recorded build start
+1,797,287,445,761 ms; ctime was (1,797,287,973 s, 368,835,980 ns).
+At `073873be`, `DirEntry::ino()` therefore excluded the real alias before a
+promotion could reach copying or persistence. This diagnoses inconsistent
+inode namespaces on the shared mount; it is not a successful SDK/app receipt.
+
+Correction 759 changes only candidate identity selection to no-follow
+`symlink_metadata` device/inode comparison and retains the existing no-follow
+open plus held-descriptor state proof. Exact-name, sole-alias, source/bin/profile/
+feature, owner, mode, link, freshness, header, size, bounded-copy, digest and final
+strict-I/O guards remain intact, as do the seven earlier promotion controls and
+13 selector controls. The new positive control leaves an unrelated valid alias
+name on a different inode unchanged while capturing the intended pair.
+
+The following precommit checks ran at HEAD `073873be` plus one dirty source file,
+before this evidence append, with diff SHA-256
+`15ee0c7cdd9f8be1493cc0a552bee9f137b94bab8cd6e60b2ddf5458c6090452`
+and `artifacts.rs` SHA-256 `ef16389b86225cf7463ae3aa36e89fd355351a7bafc33805d638591e60ed7fe9`:
+
+| Step | Actual command | Exit and result |
+| --- | --- | --- |
+| 760 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli capture_cargo_bin_promotion` | 0; `test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 816 filtered out; finished in 1.69s` |
+| 761 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli qualification::harness::providers::` | 0; `test result: ok. 112 passed; 0 failed; 0 ignored; 0 measured; 712 filtered out; finished in 6.54s` |
+| 762 | `cargo clippy --locked -p auctioneer-cli --all-targets -- -D warnings` | 0; completed the dev profile in 1m19s. |
+| 763, 764 | `cargo fmt --all -- --check`; `git diff --check` | Each exit 0, empty log. |
+
+Log SHA-256: 760 `fa903e0bc54bcc261bd74aa738e4eb15fcd3019e7f4c14f0d0e6790cd95f2088`;
+761 `d209e6595ede069bc8f388f67e97a724d85bec176fd8de0387a86950b3efa6a7`;
+762 `14a75eeb3baf74dca09ecc3c7ff2709a32090f3ccce0185960b9ff8a857abbb7`;
+763/764 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+Overlapping focused/provider executions are not unique cases or clean-head passes.
+
+Standard-library filesystem probes 766/767 used the same source, SHA-256
+`88ff3e5495d7b7af429d02e4ed7d12d1a3cc47c52f61f7a5da26202d7ab00c2c`,
+and only a new eight-byte fixture; the real failed artifact stayed mounted
+read-only. Shared-host-bind probe 766 exited 1 before replacement: setting the
+retained timestamp requested (1,797,287,973 s, 167,181,314 ns) but observed
+(1,797,287,973 s, 0 ns), with `retained timestamp loses precision`.
+Its log SHA-256 is `9bfc074dfb7fd9f54a79339208f0385a6fbe3ebfc1d6bf071e679dcd48483664`.
+Container-native-storage probe 767 exited 0 and preserved that exact timestamp
+and the fixture's own mtime. On device 65 its fresh 0600 single-link snapshot
+had a new inode; atomic primary replacement retained one link on each file,
+matching path/held-FD state, exact bytes/mtime and unchanged real failed primary.
+Its log SHA-256 is `3175a7935422cabc2e99100fc0cb97113c707efcde09738d220b36f9df339492`.
+These are filesystem diagnostics, not compiled-application or managed passes.
+They ground capable native Linux storage for a fresh managed attempt without
+weakening exact mtime guards; that native-storage harness has not run here.
+
+A new genuine correction commit requires fresh 17-focused and full 75-command
+local validation, local vendors, native-storage managed execution, dependency
+graphs, hosted CI inspection and the actual A7 consumer receipt. Those new-head
+gates remain pending; no completed managed release or provider readiness is claimed.
+The [old consumer handoff remains held](https://github.com/IABTechLab/trusted-server/pull/1651#issuecomment-7712921792).
+All four `required_fit` verdicts remain false; linked-host execution and combined
+fit remain with [#51](https://github.com/IABTechLab/auctioneer/issues/51) and
+[#76](https://github.com/IABTechLab/auctioneer/issues/76). No physical-fit certificate,
+formal approval, merge or finding resolution is claimed. Earlier evidence and the
+December 13 audit retain their original bytes.

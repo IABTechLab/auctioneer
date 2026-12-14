@@ -309,7 +309,7 @@ mod cargo_promotion {
     use sha2::{Digest as _, Sha256};
     use std::fs::{self, File, FileTimes};
     use std::io::{Read as _, Seek as _, Write as _};
-    use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _};
+    use std::os::unix::fs::MetadataExt as _;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     const INVALID: HarnessError = HarnessError::new("artifact_identity");
@@ -420,7 +420,10 @@ mod cargo_promotion {
                 return Err(INVALID);
             }
             let entry = entry_result.map_err(|_error| INVALID)?;
-            if entry.ino() != original.identity.1 {
+            let alias_path = entry.path();
+            // Shared mounts can report dirent inode hints in a different namespace from stat.
+            let metadata = fs::symlink_metadata(&alias_path).map_err(|_error| INVALID)?;
+            if (metadata.dev(), metadata.ino()) != original.identity {
                 continue;
             }
             let entry_name = entry.file_name();
@@ -433,7 +436,6 @@ mod cargo_promotion {
             {
                 return Err(INVALID);
             }
-            let alias_path = entry.path();
             let file = open_output(&alias_path)?;
             if state(&file)? != original {
                 return Err(INVALID);
@@ -1812,6 +1814,39 @@ pub(super) mod tests {
                 HarnessError::new("artifact_identity")
             );
         }
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn capture_cargo_bin_promotion_keeps_unrelated_valid_name_with_other_inode() {
+        use std::os::unix::fs::MetadataExt as _;
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let (primary, alias, rows) = promoted_fastly_bin(&plan);
+        let unrelated = alias
+            .parent()
+            .unwrap()
+            .join("auctioneer_adapter_fastly-fedcba9876543210.wasm");
+        assert!(!unrelated.exists());
+        fs::write(&unrelated, b"unrelated output").unwrap();
+        assert!(unrelated.is_file());
+        let metadata = fs::symlink_metadata(&unrelated).unwrap();
+        let primary_metadata = fs::symlink_metadata(&primary).unwrap();
+        assert_eq!(metadata.dev(), primary_metadata.dev());
+        assert_ne!(metadata.ino(), primary_metadata.ino());
+        assert_eq!(metadata.nlink(), 1);
+        let before = promoted_output_state(&[&unrelated]);
+        let captured = capture(&plan, &json_lines(&rows), 1, &supervisor)
+            .await
+            .unwrap();
+        assert_eq!(captured.artifact, primary);
+        assert_eq!(captured.artifact_sha256, io::sha256(b"\0asm\x01\0\0\0"));
+        assert_eq!(fs::metadata(&primary).unwrap().nlink(), 1);
+        assert_eq!(fs::metadata(&alias).unwrap().nlink(), 1);
+        assert_eq!(promoted_output_state(&[&unrelated]), before);
+        assert_eq!(fs::metadata(&unrelated).unwrap().uid(), metadata.uid());
+        assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated output");
         supervisor.cleanup().await.unwrap();
     }
 
