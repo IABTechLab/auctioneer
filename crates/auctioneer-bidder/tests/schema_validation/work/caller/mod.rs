@@ -9,6 +9,9 @@
 //! The byte join reuses the context/source-window owners, not the
 //! independent test-side source assertions as its implementation.
 
+mod imp_preservation;
+pub(in crate::schema_validation) use imp_preservation::CallerImpPreservation;
+
 use super::{ContextSources, SourceRole};
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
@@ -41,6 +44,29 @@ pub(in crate::schema_validation) enum CallerUnit {
     ExchangeRoot,
     BidderTypes,
     BidderRoot,
+    PrivacyProjection,
+    ScrubClassified,
+    ScrubFields,
+    ScrubRoot,
+    ScrubLimits,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerSupportIdentity {
+    pub unit: CallerUnit,
+    pub path: &'static str,
+    pub sha256: String,
+}
+
+fn imp_support_unit(unit: CallerUnit) -> bool {
+    matches!(
+        unit,
+        CallerUnit::PrivacyProjection
+            | CallerUnit::ScrubClassified
+            | CallerUnit::ScrubFields
+            | CallerUnit::ScrubRoot
+            | CallerUnit::ScrubLimits
+    )
 }
 
 struct BorrowedCallerSource<'a> {
@@ -190,6 +216,12 @@ pub(in crate::schema_validation) struct CallerContract {
 }
 
 impl SourceAnchor {
+    pub(in crate::schema_validation) fn function_identity(self) -> String {
+        format!("{:?}::{}", self.owner, self.item)
+    }
+    pub(in crate::schema_validation) fn json_field_view() -> Self {
+        context_anchor(SourceRole::JsonField, "JsonField::as_ref")
+    }
     pub(in crate::schema_validation) fn context_source(self) -> Option<(SourceRole, &'static str)> {
         match self.owner {
             Owner::Context(role) => Some((role, self.item)),
@@ -387,6 +419,7 @@ pub(in crate::schema_validation) struct CallerCoverageInputs<'a> {
     caller: &'a CallerInspection,
     storage: &'a CallerStorageSource,
     lineage: CallerPopulationLineage,
+    imp_preservation: CallerImpPreservation,
 }
 
 impl CallerCoverageInputs<'_> {
@@ -398,6 +431,9 @@ impl CallerCoverageInputs<'_> {
     }
     pub(in crate::schema_validation) fn lineage(&self) -> &CallerPopulationLineage {
         &self.lineage
+    }
+    pub(in crate::schema_validation) fn imp_preservation(&self) -> &CallerImpPreservation {
+        &self.imp_preservation
     }
 }
 
@@ -575,6 +611,83 @@ pub(in crate::schema_validation) struct CallerAdmissionSource {
 }
 
 impl CallerInspection {
+    pub(in crate::schema_validation) fn checked_work_body(
+        &self,
+        source: SourceAnchor,
+    ) -> Result<(&syn::Block, &[OriginalCall]), CallerStorageRefusal> {
+        self.storage_source()?;
+        checked_storage_recipe(&self.ast).map_err(|_error| CallerStorageRefusal::CallerRecipe)?;
+        let admitted = source == caller_anchor(CallerUnit::BidderTypes, "BidderName::as_str")
+            || matches!(
+                source.context_source(),
+                Some((
+                    SourceRole::ExchangeSchema,
+                    "admit" | "retain_valid" | "error"
+                ))
+            );
+        if !admitted {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
+        checked_work_prelude_scope(
+            self.ast
+                .sources
+                .file(source.owner)
+                .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+        )?;
+        checked_work_context_types(&self.ast.sources)?;
+        let body = schema_storage_body(&self.ast, source)?;
+        let calls = self
+            .functions
+            .get(&source.function_identity())
+            .ok_or(CallerStorageRefusal::OwnershipSite)?;
+        Ok((body, calls))
+    }
+
+    pub(in crate::schema_validation) fn checked_work_signature(
+        &self,
+        source: SourceAnchor,
+    ) -> Result<&syn::Signature, CallerStorageRefusal> {
+        self.checked_work_body(source)?;
+        only(
+            self.ast.matched.iter().filter(|item| item.anchor == source),
+            source.owner,
+        )
+        .map(|item| &item.signature)
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)
+    }
+
+    pub(in crate::schema_validation) fn checked_work_key_declaration(
+        &self,
+    ) -> Result<&syn::ItemStruct, CallerStorageRefusal> {
+        self.storage_source()?;
+        bidder_identity_bindings(&self.ast.sources)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+        let owner = Owner::Caller(CallerUnit::BidderTypes);
+        let declaration = identity_structure_source(
+            &self.ast.sources,
+            owner,
+            &syn::parse_quote! {
+                #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+                pub struct BidderName(Box<str>);
+            },
+        )
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+        for unit in [CallerUnit::BidderTypes, CallerUnit::BidderRoot] {
+            checked_work_prelude_scope(
+                self.ast
+                    .sources
+                    .file(Owner::Caller(unit))
+                    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+            )?;
+            checked_builtin_clone(
+                self.ast
+                    .sources
+                    .file(Owner::Caller(unit))
+                    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+            )?;
+        }
+        Ok(declaration)
+    }
     pub(in crate::schema_validation) fn admission_stack_source(
         &self,
     ) -> Result<CallerAdmissionSource, CallerStorageRefusal> {
@@ -640,6 +753,23 @@ impl CallerInspection {
         })
     }
 
+    pub(in crate::schema_validation) fn imp_preservation_source(
+        &self,
+        admission: &CallerAdmissionSource,
+    ) -> Result<CallerImpPreservation, CallerStorageRefusal> {
+        // Reuse the retained original source owner, not a supplied label,
+        // independent source reader, or a newly manufactured call inventory.
+        if admission != &self.admission_stack_source()? {
+            return Err(CallerStorageRefusal::PopulationSource);
+        }
+        let contract = self
+            .contract
+            .as_ref()
+            .map_err(|_error| CallerStorageRefusal::CallerRecipe)?;
+        imp_preservation::project(&self.ast, contract, admission)
+            .map_err(|_error| CallerStorageRefusal::PopulationSource)
+    }
+
     pub(in crate::schema_validation) fn storage_coverage_inputs(
         &self,
     ) -> Result<CallerCoverageInputs<'_>, CallerStorageRefusal> {
@@ -655,10 +785,13 @@ impl CallerInspection {
             return Err(CallerStorageRefusal::CapCorrespondence);
         }
         let lineage = retain_population_lineage(&self.ast, contract)?;
+        let admission = self.admission_stack_source()?;
+        let imp_preservation = self.imp_preservation_source(&admission)?;
         Ok(CallerCoverageInputs {
             caller: self,
             storage,
             lineage,
+            imp_preservation,
         })
     }
 
@@ -696,7 +829,7 @@ pub(in crate::schema_validation) enum Refusal {
     Context(super::Refusal),
 }
 
-const CALLER_PATHS: [(CallerUnit, &str); 16] = [
+const CALLER_PATHS: [(CallerUnit, &str); 21] = [
     (
         CallerUnit::CorePrepare,
         "crates/auctioneer-core/src/auction/prepare.rs",
@@ -761,10 +894,31 @@ const CALLER_PATHS: [(CallerUnit, &str); 16] = [
         CallerUnit::BidderRoot,
         "crates/auctioneer-bidder/src/lib.rs",
     ),
+    (
+        CallerUnit::PrivacyProjection,
+        "crates/auctioneer-exchange/src/privacy_projection.rs",
+    ),
+    (
+        CallerUnit::ScrubClassified,
+        "crates/auctioneer-exchange/src/scrub/classified.rs",
+    ),
+    (
+        CallerUnit::ScrubFields,
+        "crates/auctioneer-exchange/src/scrub/fields.rs",
+    ),
+    (
+        CallerUnit::ScrubRoot,
+        "crates/auctioneer-exchange/src/scrub/mod.rs",
+    ),
+    (
+        CallerUnit::ScrubLimits,
+        "crates/auctioneer-exchange/src/scrub/limits.rs",
+    ),
 ];
 
 struct ParsedSources {
     files: Vec<(Owner, syn::File)>,
+    support_identities: Vec<CallerSupportIdentity>,
 }
 
 pub(in crate::schema_validation) fn source_paths() -> &'static [(CallerUnit, &'static str)] {
@@ -797,6 +951,7 @@ pub(in crate::schema_validation) fn inspect_consumed_sources(
             let (_, bytes, sha256) = inputs
                 .source_record(path)
                 .ok_or(Refusal::MissingSource(unit))?;
+            check_imp_support_identity(unit, path, sha256, &manifest)?;
             Ok(BorrowedCallerSource {
                 unit,
                 path,
@@ -806,6 +961,30 @@ pub(in crate::schema_validation) fn inspect_consumed_sources(
         })
         .collect::<Result<Vec<_>, Refusal>>()?;
     inspect_caller_sources(&context, &sources, attempts)
+}
+
+fn check_imp_support_identity(
+    unit: CallerUnit,
+    path: &str,
+    sha256: &str,
+    manifest: &Value,
+) -> Result<(), Refusal> {
+    if !imp_support_unit(unit) {
+        return Ok(());
+    }
+    let rows = manifest
+        .pointer("/identity/inputs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| shape(Owner::Caller(unit)))?;
+    let mut matching = rows.iter().filter(|row| row["id"].as_str() == Some(path));
+    let row = matching.next().ok_or_else(|| shape(Owner::Caller(unit)))?;
+    if matching.next().is_some()
+        || row["kind"].as_str() != Some("ModelSource")
+        || row["sha256"].as_str() != Some(sha256)
+    {
+        return Err(shape(Owner::Caller(unit)));
+    }
+    Ok(())
 }
 
 pub(super) fn consumed_context_sources<'a>(
@@ -918,9 +1097,10 @@ impl ParsedSources {
         sources: &[BorrowedCallerSource<'_>],
     ) -> Result<Self, Refusal> {
         let mut files = Vec::new();
+        let mut support_identities = Vec::new();
         for (unit, path) in CALLER_PATHS {
             let owner = Owner::Caller(unit);
-            let (_, bytes, _) = SourceInputs::checked_record_data(
+            let (_, bytes, sha256) = SourceInputs::checked_record_data(
                 sources.iter().map(|source| {
                     (
                         source.unit,
@@ -941,6 +1121,13 @@ impl ParsedSources {
                 return Err(shape(owner));
             }
             files.push((owner, file));
+            if imp_support_unit(unit) {
+                support_identities.push(CallerSupportIdentity {
+                    unit,
+                    path,
+                    sha256: sha256.to_owned(),
+                });
+            }
         }
         if sources.len() != CALLER_PATHS.len() {
             return Err(Refusal::SourceShape(CallerUnit::CorePrepare));
@@ -958,7 +1145,10 @@ impl ParsedSources {
             }
             files.push((owner, file));
         }
-        Ok(Self { files })
+        Ok(Self {
+            files,
+            support_identities,
+        })
     }
 
     fn file(&self, owner: Owner) -> Result<&syn::File, Refusal> {
@@ -3540,6 +3730,145 @@ fn grouped_imp_population_gate() -> syn::Block {
     }}
 }
 
+fn checked_builtin_clone(file: &syn::File) -> Result<(), CallerStorageRefusal> {
+    let mut trait_names = vec!["Clone".to_owned()];
+    for item in &file.items {
+        if let syn::Item::Use(import) = item {
+            let mut leaves = Vec::new();
+            import_leaves(&import.tree, "", &mut leaves);
+            for (name, destination) in leaves {
+                if name == "Clone" || name == "*" {
+                    return Err(CallerStorageRefusal::OwnershipSite);
+                }
+                if matches!(
+                    destination.as_str(),
+                    "core::clone::Clone" | "std::clone::Clone"
+                ) {
+                    trait_names.push(name);
+                }
+            }
+        }
+        if let syn::Item::Macro(macro_item) = item
+            && macro_item
+                .ident
+                .as_ref()
+                .is_some_and(|name| name == "Clone")
+        {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
+        if let syn::Item::ExternCrate(external) = item
+            && external
+                .attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("macro_use"))
+        {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
+    }
+    for item in &file.items {
+        if let syn::Item::Impl(implementation) = item
+            && matches!(implementation.self_ty.as_ref(), syn::Type::Path(path) if path.qself.is_none() && path.path.is_ident("BidderName"))
+            && implementation.trait_.as_ref().is_some_and(|(path, _)| {
+                path.segments.last().is_some_and(|segment| {
+                    trait_names
+                        .iter()
+                        .any(|name| segment.ident == name.as_str())
+                })
+            })
+        {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
+    }
+    Ok(())
+}
+
+fn checked_work_context_types(sources: &ParsedSources) -> Result<(), CallerStorageRefusal> {
+    let owner = Owner::Caller(CallerUnit::ExchangeContext);
+    imports(
+        sources,
+        owner,
+        &[
+            ("Clock", "auctioneer_runtime::Clock"),
+            ("Reservation", "auctioneer_runtime::Reservation"),
+        ],
+    )
+    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let file = sources
+        .file(owner)
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    checked_work_prelude_scope(file)?;
+    let context = only(
+        file.items.iter().filter_map(|item| {
+            if let syn::Item::Struct(declaration) = item
+                && declaration.ident == "AuctionContext"
+            {
+                Some(declaration)
+            } else {
+                None
+            }
+        }),
+        owner,
+    )
+    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let expected: [(&str, syn::Type); 3] = [
+        ("schema_scratch_bytes", syn::parse_quote!(u64)),
+        (
+            "projection_reservation",
+            syn::parse_quote!(Option<&'a Reservation<'a>>),
+        ),
+        ("clock", syn::parse_quote!(&'a dyn Clock)),
+    ];
+    for (name, expected_type) in expected {
+        let field = only(
+            context
+                .fields
+                .iter()
+                .filter(|field| field.ident.as_ref().is_some_and(|ident| ident == name)),
+            owner,
+        )
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+        same(owner, &field.ty, &expected_type)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    }
+    Ok(())
+}
+
+fn checked_work_prelude_scope(file: &syn::File) -> Result<(), CallerStorageRefusal> {
+    let protected = [
+        "Box", "str", "String", "Vec", "Option", "Result", "Some", "None", "Ok", "Err", "u64",
+    ];
+    for declaration in &file.items {
+        let shadow = match declaration {
+            syn::Item::Use(import) => {
+                let mut leaves = Vec::new();
+                import_leaves(&import.tree, "", &mut leaves);
+                leaves
+                    .iter()
+                    .any(|(name, _)| name == "*" || protected.contains(&name.as_str()))
+            }
+            syn::Item::Fn(item) => protected.iter().any(|name| item.sig.ident == *name),
+            syn::Item::Struct(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Enum(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Type(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Const(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Static(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Mod(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Trait(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::TraitAlias(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Union(item) => protected.iter().any(|name| item.ident == *name),
+            syn::Item::Impl(_) => false,
+            syn::Item::Macro(_)
+            | syn::Item::ExternCrate(_)
+            | syn::Item::ForeignMod(_)
+            | syn::Item::Verbatim(_)
+            | _ => true,
+        };
+        if shadow {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
+    }
+    Ok(())
+}
 fn checked_storage_recipe(ast: &CallerAst) -> Result<(), Refusal> {
     core_gates(&ast.matched)?;
     policy_gates(&ast.matched)?;
@@ -4076,6 +4405,18 @@ fn checked_nominal_import(
         }
         (Owner::Context(ExchangeRun), "PerBidderRequest") => {
             &[(ExchangeRun, "crate::split::PerBidderRequest")]
+        }
+        (Owner::Context(ExchangeSplit), "PerBidderRequest") => {
+            // This is the checked local declaration, not an import hop.
+            // Its exact existing identity recipe must still succeed; the
+            // retirement join then uses the paired graph's canonical root.
+            bidder_identity_bindings(sources).map_err(|_error| {
+                CallerTypeBindingGap::ImportBinding {
+                    source: ExchangeSplit,
+                    local,
+                }
+            })?;
+            &[]
         }
         _ => return Err(CallerTypeBindingGap::NotProjected),
     };
@@ -4838,6 +5179,7 @@ pub(super) mod tests {
         let rows = sources();
         let inspection =
             super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap();
+        assert_checked_work_sources(&inspection);
         let source = inspection.storage_source().unwrap();
         assert_eq!(
             source
@@ -4870,6 +5212,48 @@ pub(super) mod tests {
         );
     }
 
+    fn assert_checked_work_sources(inspection: &super::CallerInspection) {
+        let source = super::caller_anchor(CallerUnit::BidderTypes, "BidderName::as_str");
+        let (body, calls) = inspection.checked_work_body(source).unwrap();
+        let expected: syn::Block = syn::parse_quote!({ &self.0 });
+        assert_eq!(tokens(body), tokens(&expected));
+        assert!(calls.is_empty());
+        let expected_signature: syn::Signature = syn::parse_quote!(fn as_str(&self) -> &str);
+        assert_eq!(
+            tokens(inspection.checked_work_signature(source).unwrap()),
+            tokens(&expected_signature)
+        );
+        let declaration = inspection.checked_work_key_declaration().unwrap();
+        assert_eq!(declaration.ident, "BidderName");
+        assert_eq!(declaration.fields.len(), 1);
+        let owner = Owner::Caller(CallerUnit::BidderTypes);
+        let original = inspection.ast.sources.file(owner).unwrap();
+        assert_eq!(super::checked_work_prelude_scope(original), Ok(()));
+        let mut shadow = original.clone();
+        shadow.items.push(syn::parse_quote!(
+            type Box<T> = Other<T>;
+        ));
+        assert_eq!(
+            super::checked_work_prelude_scope(&shadow),
+            Err(super::CallerStorageRefusal::OwnershipSite)
+        );
+        shadow = original.clone();
+        shadow.items.push(syn::parse_quote!(
+            use fake::Clone;
+        ));
+        assert_eq!(
+            super::checked_builtin_clone(&shadow),
+            Err(super::CallerStorageRefusal::OwnershipSite)
+        );
+        shadow = original.clone();
+        shadow.items.push(syn::parse_quote! {
+            impl core::clone::Clone for BidderName { fn clone(&self) -> Self { loop {} } }
+        });
+        assert_eq!(
+            super::checked_builtin_clone(&shadow),
+            Err(super::CallerStorageRefusal::OwnershipSite)
+        );
+    }
     #[test]
     fn population_inputs_bind_actual_caps_and_original_grouping_recipes() {
         let inspection = storage_source_fixture();
@@ -4952,7 +5336,7 @@ pub(super) mod tests {
                 names.body.stmts.insert(end - 1, repeated);
             } else {
                 names.body.stmts[0] = syn::parse_quote! {
-                    let bidder_name = BidderName::new("not-a-prepared-root-key");
+                    let bidder_name = BidderName::new("fake_not_a_prepared_root_key");
                 };
             }
             assert_eq!(
@@ -5172,12 +5556,9 @@ pub(super) mod tests {
         else {
             panic!("expiry borrow fixture");
         };
-        assert_eq!(
-            closure.expression(),
-            tokens(&quote!(|| {
-                ctx.clock.now_monotonic() >= tmax.deadline.deadline_at
-            }))
-        );
+        let expected_closure: syn::ExprClosure =
+            syn::parse_quote!(|| { ctx.clock.now_monotonic() >= tmax.deadline.deadline_at });
+        assert_eq!(closure.expression(), tokens(&expected_closure));
         assert_eq!(
             clock.expression(),
             tokens(&quote!(ctx.clock.now_monotonic()))
@@ -5339,6 +5720,17 @@ pub(super) mod tests {
             error.canonical_import("ErrorEntry"),
             Ok("auctioneer_exchange::response::ErrorEntry")
         );
+        let materialize = signatures
+            .iter()
+            .find(|signature| {
+                signature.source().context_source()
+                    == Some((SourceRole::ExchangeSplit, "materialize_per_bidder"))
+            })
+            .unwrap();
+        assert_eq!(
+            materialize.canonical_import("PerBidderRequest"),
+            Ok("auctioneer_exchange::split::PerBidderRequest")
+        );
         inspected.contract = Err(Refusal::SourceShape(CallerUnit::CorePrepare));
         assert_eq!(
             inspected.checked_signatures().map(|_| ()),
@@ -5425,6 +5817,53 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn checked_local_request_binding_refuses_redirects_and_changed_declarations() {
+        let context = context();
+        let rows = sources();
+        let owner = Owner::Context(SourceRole::ExchangeSplit);
+        for replacement in [
+            syn::parse_quote!(
+                use fake_module::PerBidderRequest;
+            ),
+            syn::parse_quote!(
+                type PerBidderRequest = fake_module::PerBidderRequest;
+            ),
+            syn::parse_quote!(
+                pub struct UnrelatedRequest;
+            ),
+            syn::parse_quote! {
+                #[derive(Debug)]
+                pub struct PerBidderRequest {
+                    pub bidder: BidderName, pub base: BidderName, pub request: FakeBidRequest,
+                }
+            },
+        ] {
+            let mut parsed = super::ParsedSources::new(&context, &borrowed_sources(&rows)).unwrap();
+            assert_eq!(
+                super::checked_nominal_import(&parsed, owner, "PerBidderRequest"),
+                Ok("auctioneer_exchange::split::PerBidderRequest")
+            );
+            let file = parsed
+                .files
+                .iter_mut()
+                .find(|(source_owner, _)| *source_owner == owner)
+                .map(|(_, file)| file)
+                .unwrap();
+            let declaration = file.items.iter_mut().find(|item|
+                matches!(item, syn::Item::Struct(structure) if structure.ident == "PerBidderRequest"))
+                .unwrap();
+            *declaration = replacement;
+            assert_eq!(
+                super::checked_nominal_import(&parsed, owner, "PerBidderRequest"),
+                Err(super::CallerTypeBindingGap::ImportBinding {
+                    source: SourceRole::ExchangeSplit,
+                    local: "PerBidderRequest",
+                })
+            );
+        }
+    }
+
+    #[test]
     fn checked_method_match_retains_the_validated_original_signature() {
         let expected: syn::ItemImpl = syn::parse_quote! {
             impl FakeSignatureOwner {
@@ -5475,86 +5914,111 @@ pub(super) mod tests {
         super::derive_caller_sources(context, &borrowed, attempts)
     }
 
-    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 16] = [
+    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 21] = [
         (
             CallerUnit::CorePrepare,
             "crates/auctioneer-core/src/auction/prepare.rs",
-            include_bytes!("../../../../auctioneer-core/src/auction/prepare.rs"),
+            include_bytes!("../../../../../auctioneer-core/src/auction/prepare.rs"),
         ),
         (
             CallerUnit::CoreServices,
             "crates/auctioneer-core/src/auction/services.rs",
-            include_bytes!("../../../../auctioneer-core/src/auction/services.rs"),
+            include_bytes!("../../../../../auctioneer-core/src/auction/services.rs"),
         ),
         (
             CallerUnit::CoreOperation,
             "crates/auctioneer-core/src/auction/operation.rs",
-            include_bytes!("../../../../auctioneer-core/src/auction/operation.rs"),
+            include_bytes!("../../../../../auctioneer-core/src/auction/operation.rs"),
         ),
         (
             CallerUnit::PolicyHost,
             "crates/auctioneer-core/src/config/policy_host.rs",
-            include_bytes!("../../../../auctioneer-core/src/config/policy_host.rs"),
+            include_bytes!("../../../../../auctioneer-core/src/config/policy_host.rs"),
         ),
         (
             CallerUnit::PolicyResolve,
             "crates/auctioneer-core/src/config/resolve.rs",
-            include_bytes!("../../../../auctioneer-core/src/config/resolve.rs"),
+            include_bytes!("../../../../../auctioneer-core/src/config/resolve.rs"),
         ),
         (
             CallerUnit::NormalizedPrepare,
             "crates/auctioneer-openrtb/src/prepare/mod.rs",
-            include_bytes!("../../../../auctioneer-openrtb/src/prepare/mod.rs"),
+            include_bytes!("../../../../../auctioneer-openrtb/src/prepare/mod.rs"),
         ),
         (
             CallerUnit::ImplicitFill,
             "crates/auctioneer-openrtb/src/prepare/implicit_fill.rs",
-            include_bytes!("../../../../auctioneer-openrtb/src/prepare/implicit_fill.rs"),
+            include_bytes!("../../../../../auctioneer-openrtb/src/prepare/implicit_fill.rs"),
         ),
         (
             CallerUnit::ExchangeContext,
             "crates/auctioneer-exchange/src/context.rs",
-            include_bytes!("../../../../auctioneer-exchange/src/context.rs"),
+            include_bytes!("../../../../../auctioneer-exchange/src/context.rs"),
         ),
         (
             CallerUnit::RuntimeBudget,
             "crates/auctioneer-runtime/src/budget.rs",
-            include_bytes!("../../../../auctioneer-runtime/src/budget.rs"),
+            include_bytes!("../../../../../auctioneer-runtime/src/budget.rs"),
         ),
         (
             CallerUnit::CoreAuctionRoot,
             "crates/auctioneer-core/src/auction/mod.rs",
-            include_bytes!("../../../../auctioneer-core/src/auction/mod.rs"),
+            include_bytes!("../../../../../auctioneer-core/src/auction/mod.rs"),
         ),
         (
             CallerUnit::CoreConfigRoot,
             "crates/auctioneer-core/src/config/mod.rs",
-            include_bytes!("../../../../auctioneer-core/src/config/mod.rs"),
+            include_bytes!("../../../../../auctioneer-core/src/config/mod.rs"),
         ),
         (
             CallerUnit::OpenRtbRoot,
             "crates/auctioneer-openrtb/src/lib.rs",
-            include_bytes!("../../../../auctioneer-openrtb/src/lib.rs"),
+            include_bytes!("../../../../../auctioneer-openrtb/src/lib.rs"),
         ),
         (
             CallerUnit::RuntimeRoot,
             "crates/auctioneer-runtime/src/lib.rs",
-            include_bytes!("../../../../auctioneer-runtime/src/lib.rs"),
+            include_bytes!("../../../../../auctioneer-runtime/src/lib.rs"),
         ),
         (
             CallerUnit::ExchangeRoot,
             "crates/auctioneer-exchange/src/lib.rs",
-            include_bytes!("../../../../auctioneer-exchange/src/lib.rs"),
+            include_bytes!("../../../../../auctioneer-exchange/src/lib.rs"),
         ),
         (
             CallerUnit::BidderTypes,
             "crates/auctioneer-bidder/src/types.rs",
-            include_bytes!("../../../src/types.rs"),
+            include_bytes!("../../../../src/types.rs"),
         ),
         (
             CallerUnit::BidderRoot,
             "crates/auctioneer-bidder/src/lib.rs",
-            include_bytes!("../../../src/lib.rs"),
+            include_bytes!("../../../../src/lib.rs"),
+        ),
+        (
+            CallerUnit::PrivacyProjection,
+            "crates/auctioneer-exchange/src/privacy_projection.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/privacy_projection.rs"),
+        ),
+        (
+            CallerUnit::ScrubClassified,
+            "crates/auctioneer-exchange/src/scrub/classified.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/scrub/classified.rs"),
+        ),
+        (
+            CallerUnit::ScrubFields,
+            "crates/auctioneer-exchange/src/scrub/fields.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/scrub/fields.rs"),
+        ),
+        (
+            CallerUnit::ScrubRoot,
+            "crates/auctioneer-exchange/src/scrub/mod.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/scrub/mod.rs"),
+        ),
+        (
+            CallerUnit::ScrubLimits,
+            "crates/auctioneer-exchange/src/scrub/limits.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/scrub/limits.rs"),
         ),
     ];
 
@@ -5603,7 +6067,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 40 {
+        if inputs.source_count() != 45 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -6010,7 +6474,19 @@ pub(super) mod tests {
             compiled_sources: &census,
         };
         assert_eq!(bind_attempt_context(&binding, context).map(|_| ()), Ok(()));
-        assert_eq!(rows.len(), 16);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| !super::imp_support_unit(row.unit))
+                .count(),
+            16
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| super::imp_support_unit(row.unit))
+                .count(),
+            5
+        );
+        assert_eq!(rows.len(), 21);
         for (unit, path, bytes) in CALLER_SOURCES {
             let matching: Vec<_> = rows.iter().filter(|row| row.unit == unit).collect();
             assert_eq!(matching.len(), 1);
@@ -7311,6 +7787,10 @@ pub(super) mod tests {
         assert_fold_reporting_transfers(&context, &rows);
         assert_requested_key_reporting(&context, &rows);
         assert_schema_caller_stack(&context, &rows);
+        assert_imp_preservation_support(&context, &rows);
+        assert_imp_preservation_drifts(&context, &rows);
+        assert_imp_support_identity_receipts();
+        assert_imp_support_namespace_and_signature_drifts(&context, &rows);
     }
 
     fn replace_function_body(file: &mut syn::File, name: &str, replacement: &syn::Block) {
@@ -8419,5 +8899,310 @@ pub(super) mod tests {
             .collect::<Vec<_>>();
         assert_eq!(markers, ["fake_census_before", "fake_census_after"]);
         assert!(calls.last().unwrap().ordinal > calls.first().unwrap().ordinal);
+    }
+    fn assert_imp_preservation_support(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        use super::imp_preservation::ImpRemoval;
+        let inspected = super::inspect_caller_sources(context, &borrowed_sources(rows), 0).unwrap();
+        let admission = inspected.admission_stack_source().unwrap();
+        assert_eq!(admission.unexpanded_imp_mutations.len(), 2);
+        let receipt = inspected.imp_preservation_source(&admission).unwrap();
+        assert_eq!(receipt.matches_admission(&admission), Ok(()));
+        assert_eq!(
+            receipt.impressions_upper(),
+            &expected().original_impressions_upper
+        );
+        assert_eq!(receipt.imp_nodes_upper(), &expected().scoped_nodes_upper);
+        assert_eq!(receipt.sources().len(), 8);
+        assert_eq!(receipt.child_signatures().len(), 2);
+        assert_eq!(receipt.identities().len(), 5);
+        assert_eq!(
+            receipt.covered_scrub_calls(),
+            admission.unexpanded_imp_mutations.as_slice()
+        );
+        assert_eq!(
+            receipt
+                .removals()
+                .iter()
+                .map(|site| site.rule)
+                .collect::<Vec<_>>(),
+            [
+                ImpRemoval::OptionalStringTake,
+                ImpRemoval::MapTidRemove,
+                ImpRemoval::MalformedShadowExtRemove
+            ]
+        );
+        assert_eq!(
+            receipt.requested_identity().expression(),
+            "decisions . get (& pbr . bidder)"
+        );
+        assert_eq!(
+            receipt.before_scrub().expression(),
+            "scope_limits . ensure (& pbr . request)"
+        );
+        assert_eq!(receipt.handoffs().len(), 3);
+        assert_eq!(receipt.preflight_boundaries().len(), 2);
+        assert_eq!(receipt.read_only_preflights().len(), 2);
+        assert_eq!(receipt.namespace().len(), 10);
+        let inputs = inspected.storage_coverage_inputs().unwrap();
+        assert_eq!(inputs.imp_preservation(), &receipt);
+        assert_imp_admission_correspondence(&receipt, &inspected, &admission);
+    }
+
+    fn assert_imp_admission_correspondence(
+        receipt: &super::CallerImpPreservation,
+        inspected: &super::CallerInspection,
+        admission: &super::CallerAdmissionSource,
+    ) {
+        let mut changed = admission.clone();
+        changed.unexpanded_imp_mutations.clear();
+        assert_eq!(
+            receipt.matches_admission(&changed),
+            Err(super::CallerStorageRefusal::PopulationSource)
+        );
+        assert_eq!(
+            inspected.imp_preservation_source(&changed).err(),
+            Some(super::CallerStorageRefusal::PopulationSource)
+        );
+        let mut drifted = admission.clone();
+        drifted.imp_mutation_calls[0]
+            .arguments
+            .push("other".to_owned());
+        assert_ne!(&drifted, admission);
+        assert_eq!(
+            receipt.matches_admission(&drifted),
+            Err(super::CallerStorageRefusal::PopulationSource)
+        );
+        let mut wrong_key = admission.clone();
+        wrong_key.key.ident = syn::Ident::new("OtherRequestedKey", proc_macro2::Span::call_site());
+        assert_eq!(
+            receipt.matches_admission(&wrong_key),
+            Err(super::CallerStorageRefusal::PopulationSource)
+        );
+    }
+    fn assert_imp_preservation_drifts(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let mutations: [(CallerUnit, &str, syn::Stmt, &str); 3] = [
+            (
+                CallerUnit::PrivacyProjection,
+                "apply_legacy_projection",
+                syn::parse_quote!(request.imp.push(Default::default());),
+                "append impression",
+            ),
+            (
+                CallerUnit::ScrubFields,
+                "tid",
+                syn::parse_quote! {
+                    for imp in &mut req.imp { imp.other.insert("added".to_owned(), Value::Bool(true)); }
+                },
+                "add impression field",
+            ),
+            (
+                CallerUnit::ScrubClassified,
+                "mutate",
+                syn::parse_quote!(req.imp.clear();),
+                "wrong mutation target",
+            ),
+        ];
+        for (unit, name, statement, label) in mutations {
+            let mut changed = rows.to_vec();
+            let row = changed.iter_mut().find(|row| row.unit == unit).unwrap();
+            let mut file = syntax(&row.bytes);
+            let original = function(&file, name);
+            let mut replacement = original.clone();
+            replacement.stmts.push(statement);
+            assert_ne!(tokens(&original), tokens(&replacement), "{label}");
+            replace_function_body(&mut file, name, &replacement);
+            row.bytes = file.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            for attempts in [0, 1] {
+                let inspected =
+                    super::inspect_caller_sources(context, &borrowed_sources(&changed), attempts)
+                        .unwrap();
+                let admission = inspected.admission_stack_source().unwrap();
+                assert_eq!(
+                    super::imp_preservation::project(
+                        &inspected.ast,
+                        inspected.contract.as_ref().unwrap(),
+                        &admission
+                    )
+                    .err(),
+                    Some(Refusal::SourceShape(unit)),
+                    "{label}"
+                );
+                assert_eq!(
+                    inspected.storage_coverage_inputs().err(),
+                    Some(super::CallerStorageRefusal::PopulationSource),
+                    "{label}"
+                );
+            }
+        }
+        assert_missing_imp_support(context, rows);
+    }
+
+    fn assert_missing_imp_support(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        for unit in [
+            CallerUnit::PrivacyProjection,
+            CallerUnit::ScrubClassified,
+            CallerUnit::ScrubFields,
+            CallerUnit::ScrubRoot,
+            CallerUnit::ScrubLimits,
+        ] {
+            let mut missing = rows.to_vec();
+            let index = missing.iter().position(|row| row.unit == unit).unwrap();
+            assert_eq!(missing.remove(index).unit, unit);
+            for attempts in [0, 1] {
+                assert_eq!(
+                    super::inspect_caller_sources(context, &borrowed_sources(&missing), attempts)
+                        .err(),
+                    Some(Refusal::MissingSource(unit))
+                );
+            }
+        }
+    }
+
+    fn assert_imp_support_identity_receipts() {
+        let rows = sources();
+        for unit in [
+            CallerUnit::PrivacyProjection,
+            CallerUnit::ScrubClassified,
+            CallerUnit::ScrubFields,
+            CallerUnit::ScrubRoot,
+            CallerUnit::ScrubLimits,
+        ] {
+            let source = rows.iter().find(|row| row.unit == unit).unwrap();
+            let manifest = json!({"identity":{"inputs":[{
+                "id":source.path,"kind":"ModelSource","sha256":source.sha256
+            }]}});
+            assert_eq!(
+                super::check_imp_support_identity(unit, source.path, &source.sha256, &manifest),
+                Ok(())
+            );
+            for (field, value) in [
+                ("id", json!(format!("./{}", source.path))),
+                ("kind", json!("GeneratorSource")),
+                ("sha256", json!("other")),
+            ] {
+                let mut changed = manifest.clone();
+                changed["identity"]["inputs"][0][field] = value;
+                assert_ne!(changed, manifest);
+                assert_eq!(
+                    super::check_imp_support_identity(unit, source.path, &source.sha256, &changed),
+                    Err(Refusal::SourceShape(unit))
+                );
+            }
+            let mut missing = manifest;
+            missing["identity"]["inputs"]
+                .as_array_mut()
+                .unwrap()
+                .clear();
+            assert_eq!(
+                super::check_imp_support_identity(unit, source.path, &source.sha256, &missing),
+                Err(Refusal::SourceShape(unit))
+            );
+        }
+    }
+
+    fn assert_imp_support_namespace_and_signature_drifts(
+        context: &ContextSources<'_>,
+        rows: &[CallerSource],
+    ) {
+        use syn::token::Mut;
+
+        type HeaderEdit = fn(&mut syn::Signature);
+        let header_edits: [HeaderEdit; 3] = [
+            |signature| {
+                let syn::FnArg::Typed(argument) = &mut signature.inputs[0] else {
+                    panic!("typed borrowed request");
+                };
+                let syn::Type::Reference(reference) = argument.ty.as_mut() else {
+                    panic!("shared request");
+                };
+                assert!(reference.mutability.is_none());
+                reference.mutability = Some(Mut::default());
+            },
+            |signature| {
+                assert!(signature.generics.params.is_empty());
+                signature.generics.params.push(syn::parse_quote!(T));
+            },
+            |signature| {
+                let syn::FnArg::Typed(argument) = &mut signature.inputs[0] else {
+                    panic!("typed request");
+                };
+                *argument.ty = syn::parse_quote!(&OtherCarrier);
+            },
+        ];
+        for name in ["request", "request_with_limits"] {
+            for edit in header_edits {
+                let mut changed = rows.to_vec();
+                let row = changed
+                    .iter_mut()
+                    .find(|row| row.unit == CallerUnit::ScrubLimits)
+                    .unwrap();
+                let mut file = syntax(&row.bytes);
+                let mut touched = 0_usize;
+                for item in &mut file.items {
+                    if let syn::Item::Fn(function) = item
+                        && function.sig.ident == name
+                    {
+                        edit(&mut function.sig);
+                        touched = touched.checked_add(1).unwrap();
+                    }
+                }
+                assert_eq!(touched, 1);
+                row.bytes = file.to_token_stream().to_string().into_bytes();
+                row.sha256 = digest(&row.bytes);
+                assert_imp_support_refusal(context, &changed);
+            }
+        }
+        assert_imp_support_namespace_drifts(context, rows);
+    }
+
+    fn assert_imp_support_namespace_drifts(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        for redirect in [false, true] {
+            let mut changed = rows.to_vec();
+            let row = changed
+                .iter_mut()
+                .find(|row| row.unit == CallerUnit::ScrubRoot)
+                .unwrap();
+            let mut file = syntax(&row.bytes);
+            let mut touched = 0_usize;
+            for item in &mut file.items {
+                if redirect && let syn::Item::Use(import) = item {
+                    let mut leaves = Vec::new();
+                    super::import_leaves(&import.tree, "", &mut leaves);
+                    if leaves.iter().any(|leaf| leaf.0 == "apply_classified") {
+                        *import = syn::parse_quote!(
+                            pub use other::apply_classified;
+                        );
+                        touched = touched.checked_add(1).unwrap();
+                    }
+                }
+                if !redirect
+                    && let syn::Item::Mod(module) = item
+                    && module.ident == "fields"
+                {
+                    assert!(module.attrs.is_empty());
+                    module
+                        .attrs
+                        .push(syn::parse_quote!(#[cfg(feature = "unreviewed")]));
+                    touched = touched.checked_add(1).unwrap();
+                }
+            }
+            assert_eq!(touched, 1);
+            row.bytes = file.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            assert_imp_support_refusal(context, &changed);
+        }
+    }
+
+    fn assert_imp_support_refusal(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        for attempts in [0, 1] {
+            let inspected =
+                super::inspect_caller_sources(context, &borrowed_sources(rows), attempts).unwrap();
+            let admission = inspected.admission_stack_source().unwrap();
+            assert_eq!(
+                inspected.imp_preservation_source(&admission).err(),
+                Some(super::CallerStorageRefusal::PopulationSource)
+            );
+        }
     }
 }

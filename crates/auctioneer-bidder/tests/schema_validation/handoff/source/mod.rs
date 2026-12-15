@@ -557,7 +557,7 @@ mod tests {
             )
         );
         assert_eq!(inputs.sources, data.sources.as_slice());
-        assert_eq!(inputs.source_count(), 40);
+        assert_eq!(inputs.source_count(), 45);
         for (source, spec) in inputs.sources.iter().zip(source_roster()) {
             assert_eq!(source.unit, format!("{:?}", spec.unit));
             assert!(source.path.is_absolute());
@@ -716,6 +716,35 @@ mod tests {
         ),
     ];
 
+    const INDEPENDENT_CALLER_SUPPORT_ROSTER: [(SourceUnit, &str); 5] = [
+        (
+            SourceUnit::Caller(CallerSourceUnit::PrivacyProjection),
+            "crates/auctioneer-exchange/src/privacy_projection.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::ScrubClassified),
+            "crates/auctioneer-exchange/src/scrub/classified.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::ScrubFields),
+            "crates/auctioneer-exchange/src/scrub/fields.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::ScrubRoot),
+            "crates/auctioneer-exchange/src/scrub/mod.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::ScrubLimits),
+            "crates/auctioneer-exchange/src/scrub/limits.rs",
+        ),
+    ];
+
+    fn caller_support_unit(unit: SourceUnit) -> bool {
+        INDEPENDENT_CALLER_SUPPORT_ROSTER
+            .iter()
+            .any(|row| row.0 == unit)
+    }
+
     const INDEPENDENT_TYPE_SUPPORT_ROSTER: [(SourceUnit, &str); 13] = [
         (
             SourceUnit::TypeSupport(TypeSourceUnit::RequestModels),
@@ -779,11 +808,20 @@ mod tests {
         let complete: Vec<_> = source_roster().collect();
         let core = complete
             .iter()
-            .filter(|spec| !matches!(spec.unit, SourceUnit::TypeSupport(_)))
+            .filter(|spec| {
+                !matches!(spec.unit, SourceUnit::TypeSupport(_)) && !caller_support_unit(spec.unit)
+            })
             .map(|spec| (spec.unit, spec.relative))
             .collect::<Vec<_>>();
         assert_eq!(core, INDEPENDENT_SOURCE_ROSTER);
         assert_eq!(core.len(), 27);
+        let caller_support = complete
+            .iter()
+            .filter(|spec| caller_support_unit(spec.unit))
+            .map(|spec| (spec.unit, spec.relative))
+            .collect::<Vec<_>>();
+        assert_eq!(caller_support, INDEPENDENT_CALLER_SUPPORT_ROSTER);
+        assert_eq!(caller_support.len(), 5);
         let support = complete
             .iter()
             .filter(|spec| matches!(spec.unit, SourceUnit::TypeSupport(_)))
@@ -801,11 +839,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             INDEPENDENT_SOURCE_ROSTER
                 .iter()
+                .chain(&INDEPENDENT_CALLER_SUPPORT_ROSTER)
                 .chain(&INDEPENDENT_TYPE_SUPPORT_ROSTER)
                 .copied()
                 .collect::<Vec<_>>()
         );
-        assert_eq!(complete.len(), 40);
+        assert_eq!(complete.len(), 45);
         assert_eq!(
             complete
                 .iter()
@@ -816,7 +855,8 @@ mod tests {
         assert_eq!(
             complete
                 .iter()
-                .filter(|spec| matches!(spec.unit, SourceUnit::Caller(_)))
+                .filter(|spec| matches!(spec.unit, SourceUnit::Caller(_))
+                    && !caller_support_unit(spec.unit))
                 .count(),
             16
         );
@@ -825,8 +865,8 @@ mod tests {
             .map(|spec| format!("{:?}", spec.unit))
             .collect();
         let paths: BTreeSet<_> = complete.iter().map(|spec| spec.relative).collect();
-        assert_eq!(units.len(), 40);
-        assert_eq!(paths.len(), 40);
+        assert_eq!(units.len(), 45);
+        assert_eq!(paths.len(), 45);
     }
 
     fn assert_opening_coverage_control(
@@ -835,7 +875,7 @@ mod tests {
         data: &Fixture,
     ) {
         let mut reads = replay(data);
-        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(40));
+        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(45));
         assert_eq!(*reads.events.borrow(), expected_events());
         // Missing own-source coverage gates consumer entry and retains
         // every closing check.
@@ -1127,7 +1167,7 @@ mod tests {
                 registry_projection = Some((projection, lock_witness));
                 Ok::<_, ConsumerError>(count)
             });
-            assert_eq!(actual, Ok(40));
+            assert_eq!(actual, Ok(45));
             assert_source_closing_controls(seed, view, &data, &changed);
             Ok((
                 caller_setup,
@@ -1551,7 +1591,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(40));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(45));
             for phase in [Phase::Before, Phase::After] {
                 for change_path in [true, false] {
                     let mut reads = replay(&data);
@@ -1637,7 +1677,7 @@ mod tests {
                 .any(|(unit, _)| source.unit == source_unit_label(*unit))
         });
         assert_eq!(before_count.checked_sub(sources.len()), Some(13));
-        assert_eq!(sources.len(), 27);
+        assert_eq!(sources.len(), 32);
         assert_eq!(
             sources
                 .iter()
@@ -1645,6 +1685,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             INDEPENDENT_SOURCE_ROSTER
                 .iter()
+                .chain(&INDEPENDENT_CALLER_SUPPORT_ROSTER)
                 .map(|(unit, _)| source_unit_label(*unit))
                 .collect::<Vec<_>>()
         );
@@ -1789,7 +1830,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(40));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(45));
             assert_coverage_controls(seed, view, &data);
             assert_hash_controls(seed, view, &data);
             for (index, spec) in source_roster().enumerate() {
@@ -1853,7 +1894,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut positive = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(40));
+            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(45));
             assert_eq!(*positive.events.borrow(), expected_events());
             let mut refused = replay(&data);
             assert_eq!(

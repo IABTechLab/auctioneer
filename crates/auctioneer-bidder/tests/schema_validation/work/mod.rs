@@ -30,7 +30,9 @@ pub(super) use context::{
 };
 mod entropy;
 mod generated_formats;
-pub(super) use generated_formats::{FormatWorkProjection, format_work_projection};
+pub(super) use generated_formats::{
+    FormatSourceWork, FormatWorkProjection, format_work_projection,
+};
 mod histories;
 pub(super) use histories::SearchHistory;
 pub(super) mod partition;
@@ -53,9 +55,9 @@ pub(super) use caller::tests::{
     assert_consumed_projection, consumed_source_setup, storage_source_fixture,
 };
 pub(super) use caller::{
-    BorrowDuty, CallerAdmissionSource, CallerContract, CallerCoverageInputs, CallerInspection,
-    CallerKeyByteSource, CallerKeyBytes, CallerPopulationLineage, CallerStorageSource,
-    CallerUnit as CallerSourceUnit, CapExpression, CheckedCallerSignature,
+    BorrowDuty, CallerAdmissionSource, CallerContract, CallerCoverageInputs, CallerImpPreservation,
+    CallerInspection, CallerKeyByteSource, CallerKeyBytes, CallerPopulationLineage,
+    CallerStorageSource, CallerUnit as CallerSourceUnit, CapExpression, CheckedCallerSignature,
     Refusal as CallerRefusal, SourceAnchor, SourceLifeRule,
     join_consumed_sources as join_caller_sources,
 };

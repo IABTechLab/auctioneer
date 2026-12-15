@@ -29,8 +29,11 @@ pub(in crate::schema_validation) enum TestProfile {
 }
 
 #[derive(Default)]
-pub(super) struct Profiles {
+pub(in crate::schema_validation) struct Profiles {
     pub tests: BTreeMap<String, TestProfile>,
+    // Only original literal dispatch matches selected by the adapter below.
+    // Their byte comparisons still require a separate R1 owner.
+    pub literal_matches: BTreeSet<String>,
     pub compile_time_booleans: BTreeSet<String>,
     pub selected_blocks: BTreeSet<String>,
     pub fixed_parameters: BTreeSet<String>,
@@ -126,7 +129,7 @@ struct Walker<'a> {
     function: &'a str,
 }
 
-pub(super) fn inspect<'a>(
+pub(in crate::schema_validation) fn inspect<'a>(
     function: &str,
     statements: impl IntoIterator<Item = (usize, &'a syn::Stmt)>,
     profiles: &Profiles,
@@ -153,6 +156,38 @@ fn child(path: &[usize], ordinal: usize) -> Vec<usize> {
     let mut next = path.to_vec();
     next.push(ordinal);
     next
+}
+
+// Reuse the existing walker for the captured dispatcher/forwarder bodies.
+// Literal patterns are permitted only at the selected whole root match;
+// all other unprofiled tests/guards/loops still refuse.
+pub(in crate::schema_validation) fn inspect_dispatcher_function(
+    function: &syn::ItemFn,
+) -> Result<Plan, Refusal> {
+    let mut profiles = Profiles::default();
+    if let [syn::Stmt::Expr(syn::Expr::Match(choice), None)] = function.block.stmts.as_slice() {
+        profiles.literal_matches.insert(tokens(choice));
+    }
+    inspect(
+        &function.sig.ident.to_string(),
+        function.block.stmts.iter().enumerate(),
+        &profiles,
+    )
+}
+
+fn literal_pattern_tests(pattern: &syn::Pat) -> Option<u64> {
+    if let syn::Pat::Lit(literal) = pattern
+        && literal.attrs.is_empty()
+        && matches!(literal.lit, syn::Lit::Str(_))
+    {
+        Some(1)
+    } else if let syn::Pat::Wild(wild) = pattern
+        && wild.attrs.is_empty()
+    {
+        Some(0)
+    } else {
+        None
+    }
 }
 
 impl Walker<'_> {
@@ -607,14 +642,17 @@ impl Walker<'_> {
         path: &[usize],
         region: &Population,
     ) -> Result<(), Refusal> {
-        self.require(&tokens(value), path, &TestProfile::FixedTag)?;
+        let literal = self.profiles.literal_matches.contains(&tokens(value));
+        if !literal {
+            self.require(&tokens(value), path, &TestProfile::FixedTag)?;
+        }
         self.event(path, region, Rule::Branch, &tokens(value), [1, 0, 0], None)?;
         self.event(
             &child(path, 0),
             region,
             Rule::Discriminant,
             &tokens(&value.expr),
-            [1, 0, 1],
+            [1, 0, u64::from(!literal)],
             None,
         )?;
         self.expression(&value.expr, &child(&child(path, 0), 0), region)?;
@@ -630,9 +668,18 @@ impl Walker<'_> {
             {
                 return Err(Refusal::Syntax(self.site(path)));
             }
-            let tests =
-                pattern_tests(source_pattern).ok_or_else(|| Refusal::Syntax(self.site(path)))?;
-            let scalar = if first && tests != 0 {
+            let tests = if literal {
+                if source_guard.is_some() {
+                    return Err(Refusal::Syntax(self.site(path)));
+                }
+                literal_pattern_tests(source_pattern)
+            } else {
+                pattern_tests(source_pattern)
+            }
+            .ok_or_else(|| Refusal::Syntax(self.site(path)))?;
+            let scalar = if literal {
+                0
+            } else if first && tests != 0 {
                 first = false;
                 tests.checked_sub(1).ok_or(Refusal::Overflow)?
             } else {

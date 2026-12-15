@@ -24,6 +24,12 @@ use crate::schema_validation::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
+mod known_helpers;
+pub(in crate::schema_validation) mod symbolic;
+
+#[cfg(test)]
+pub(in crate::schema_validation) use tests::assert_extra_accumulation;
+
 pub(in crate::schema_validation) type DeclarationKey = (String, String);
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -307,29 +313,14 @@ impl<'observation> Observation<'observation> {
         context: &mut ExtraRows<'_>,
     ) -> Result<(), GeneratedWorkRefusal> {
         for row in rows {
-            match &row.role {
-                GeneratedWorkRole::A1(_)
-                | GeneratedWorkRole::R1(_)
-                | GeneratedWorkRole::N1(_)
-                | GeneratedWorkRole::J1 { .. }
-                | GeneratedWorkRole::I1 {
-                    is_driver: true, ..
-                } => {
-                    let (work, axes) = self.generated_helper_row(row)?;
-                    add_work(context.total, &work, axes, 1)?;
-                }
-                GeneratedWorkRole::I1 {
-                    is_driver: false, ..
-                } => {}
-                GeneratedWorkRole::EngineConstruction
-                | GeneratedWorkRole::EngineSearch { .. }
-                | GeneratedWorkRole::Readiness
-                | GeneratedWorkRole::InputNew { .. }
-                | GeneratedWorkRole::InputEarliest { .. }
-                | GeneratedWorkRole::FactoryMap { .. }
-                | GeneratedWorkRole::Format(_) => {
-                    self.generated_additional_row(key, rows, row, context)?;
-                }
+            if !known_helpers::accumulate(
+                &self.constants,
+                [self.caps.bytes, self.caps.nodes],
+                &row.role,
+                row.invocations_upper,
+                context.total,
+            )? {
+                self.generated_additional_row(key, rows, row, context)?;
             }
         }
         Ok(())
@@ -415,49 +406,6 @@ impl<'observation> Observation<'observation> {
             &transfers,
         )
         .map_err(|_error| GeneratedWorkRefusal::ScopeEffect)
-    }
-
-    fn generated_helper_row(
-        &self,
-        row: &GeneratedBoundaryWorkInput,
-    ) -> Result<(WorkLedger, &'static [usize]), GeneratedWorkRefusal> {
-        let calls = row.invocations_upper;
-        match &row.role {
-            GeneratedWorkRole::A1(helper) => {
-                Ok((self.a1_source_effects(&[(*helper, calls)])?, HELPER))
-            }
-            GeneratedWorkRole::R1(chain) => Ok((
-                self.r1_source_effects(&[(chain.as_slice(), calls)])?,
-                HELPER,
-            )),
-            GeneratedWorkRole::J1 { query_bytes } => Ok((
-                self.j1_source_effects(self.caps.nodes, &[(*query_bytes, calls)])?,
-                LOOKUP,
-            )),
-            GeneratedWorkRole::N1(helper) => {
-                Ok((self.n1_source_effects(&[(*helper, calls)])?, HELPER))
-            }
-            GeneratedWorkRole::I1 {
-                collection,
-                traversals,
-                successful_advances,
-                is_driver: true,
-                ..
-            } => Ok((
-                self.i1_source_effects(&[(*collection, *traversals, *successful_advances)])?,
-                ITERATOR,
-            )),
-            GeneratedWorkRole::I1 {
-                is_driver: false, ..
-            }
-            | GeneratedWorkRole::Readiness
-            | GeneratedWorkRole::InputNew { .. }
-            | GeneratedWorkRole::InputEarliest { .. }
-            | GeneratedWorkRole::EngineSearch { .. }
-            | GeneratedWorkRole::EngineConstruction
-            | GeneratedWorkRole::FactoryMap { .. }
-            | GeneratedWorkRole::Format(_) => Err(GeneratedWorkRefusal::ScopeEffect),
-        }
     }
 
     fn generated_factory_owners(
@@ -1102,7 +1050,7 @@ fn transfer(
     let stride = operand
         .inline_bytes
         .ok_or_else(|| GeneratedWorkRefusal::MissingLayout(key.clone()))?;
-    if operand.handoffs_upper == 0 || operand.handoffs_upper > 4 {
+    if operand.handoffs_upper == 0 || operand.handoffs_upper > helpers::MAX_TRANSFER_HANDOFFS {
         return Err(GeneratedWorkRefusal::ScopeEffect);
     }
     Ok(helpers::Transfer {
@@ -1607,6 +1555,464 @@ mod tests {
                 super::super::Refusal::NumericChanged(super::super::Premise::U1)
             ))
         );
+    }
+
+    const ACCUMULATOR_SEED: [u64; 14] = [11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61];
+    const LITERAL_H: [u64; 14] = [64, 32, 0, 0, 0, 32, 0, 8_192, 0, 0, 1_024, 0, 1_024, 0];
+    const LITERAL_E: [u64; 14] = [16, 2, 0, 0, 0, 2, 0, 2_048, 0, 0, 256, 0, 256, 0];
+
+    // The view still borrows the original checked observation. Only layout DATA
+    // is substituted, to exercise arithmetic rather than claim a target layout.
+    // Some(1) is the minimum-positive control; missing/zero still refuse.
+    pub(in crate::schema_validation) fn assert_extra_accumulation(
+        view: &super::Observation<'_>,
+        source: &super::GeneratedWorkSource,
+        histories: &super::SourceHistories,
+        original: &GeneratedWorkLayouts,
+    ) {
+        assert_eq!(view.caps.bytes, 0x0001_0000);
+        for distinct in [false, true] {
+            let layouts = literal_layouts(original, distinct);
+            let complete = view
+                .generated_boundary_work(histories, &layouts, &source.formats)
+                .unwrap();
+            let engines = view
+                .generated_engine_parts(histories, layouts.cache_inline_bytes)
+                .unwrap();
+            let mut aggregate = [0; 14];
+            assert_eq!(complete.sources, source.declarations);
+            for (key, body) in &source.declarations {
+                let mut expected = [0; 14];
+                for own in &body.own {
+                    let [(_, visits), (_, controls), (_, scalar)] = own.rows;
+                    literal_add(
+                        &mut expected,
+                        &[visits, controls, 0, 0, 0, scalar, 0, 0, 0, 0, 0, 0, 0, 0],
+                        1,
+                    );
+                }
+                assert_factory_accumulation(view, body, &mut expected);
+                for environment in &body.environments {
+                    assert_environment_accumulation(
+                        view,
+                        key,
+                        environment,
+                        source,
+                        &layouts,
+                        &mut expected,
+                    );
+                }
+                assert_additional_rows(view, key, body, source, &layouts, &mut expected);
+                for engine in &engines[key] {
+                    literal_owned_add(&mut expected, engine, super::ENGINE);
+                }
+                assert_eq!(body.absence, (0, 0));
+                *expected.get_mut(4).unwrap() = body.property.property_visits_upper().unwrap();
+                assert_eq!(
+                    complete.declarations[key].components(),
+                    expected.map(Some),
+                    "exact generated declaration accumulator: {key:?}, distinct={distinct}"
+                );
+                literal_add(&mut aggregate, &expected, 1);
+            }
+            assert_eq!(complete.total.components(), aggregate.map(Some));
+        }
+    }
+
+    fn literal_layouts(original: &GeneratedWorkLayouts, distinct: bool) -> GeneratedWorkLayouts {
+        let transfers = original
+            .transfers
+            .keys()
+            .map(|key| {
+                let bytes = match key {
+                    GeneratedLayoutKey::Input => 13,
+                    GeneratedLayoutKey::UuidSlice => 11,
+                    GeneratedLayoutKey::UuidOut => 17,
+                    GeneratedLayoutKey::UuidResult => 19,
+                    GeneratedLayoutKey::Environment { .. } => 23,
+                    GeneratedLayoutKey::FormatEnvironment { .. } => 29,
+                    GeneratedLayoutKey::FactoryCache {
+                        representation: FactoryRepresentation::InputOption,
+                        ..
+                    } => 5,
+                    GeneratedLayoutKey::FactoryCache {
+                        representation: FactoryRepresentation::OutputOption,
+                        ..
+                    } => 7,
+                    GeneratedLayoutKey::MetaCache => {
+                        panic!("meta::Cache retains its separate component-owned operand")
+                    }
+                };
+                (
+                    key.clone(),
+                    GeneratedTransferOperand {
+                        inline_bytes: Some(if distinct { bytes } else { 1 }),
+                        handoffs_upper: 4,
+                    },
+                )
+            })
+            .collect();
+        GeneratedWorkLayouts {
+            cache_inline_bytes: original.cache_inline_bytes,
+            transfers,
+        }
+    }
+
+    fn assert_factory_accumulation(
+        view: &super::Observation<'_>,
+        body: &super::GeneratedBodyWorkInputs,
+        total: &mut [u64; 14],
+    ) {
+        let population = body.own.last().unwrap().population;
+        let mut units = [0; 14];
+        for owner in &body.factory_owners {
+            let mut construction = [0; 14];
+            *construction.get_mut(10).unwrap() = 1;
+            literal_add(&mut units, &construction, population);
+            match &owner.role {
+                super::GeneratedFactoryOwnerRole::Struct { fields } => {
+                    literal_add(
+                        &mut units,
+                        &LITERAL_H,
+                        fields
+                            .checked_add(1)
+                            .unwrap()
+                            .checked_mul(population)
+                            .unwrap(),
+                    );
+                }
+                // E owns the input tag, not the returned Option<OuterCache>.
+                super::GeneratedFactoryOwnerRole::OptionInput { .. } => {}
+            }
+        }
+        let mut actual = ACCUMULATOR_SEED;
+        view.generated_factory_owners(body, &mut actual).unwrap();
+        let mut expected = ACCUMULATOR_SEED;
+        literal_add(&mut expected, &units, 1);
+        assert_eq!(
+            actual, expected,
+            "factory constructors and struct retirement"
+        );
+        literal_add(total, &units, 1);
+    }
+
+    fn assert_environment_accumulation(
+        view: &super::Observation<'_>,
+        key: &super::DeclarationKey,
+        environment: &super::GeneratedEnvironmentWork,
+        source: &super::GeneratedWorkSource,
+        layouts: &GeneratedWorkLayouts,
+        total: &mut [u64; 14],
+    ) {
+        let request = GeneratedLayoutKey::Environment {
+            owner: key.0.clone(),
+            marker: key.1.clone(),
+            site: environment.site.clone(),
+        };
+        let units = literal_environment(environment.fields_upper, &request, layouts);
+        let mut actual = ACCUMULATOR_SEED;
+        let mut used = super::BTreeSet::new();
+        let mut context = super::ExtraRows {
+            layouts,
+            formats: &source.formats,
+            used_layouts: &mut used,
+            total: &mut actual,
+        };
+        view.generated_environment_work(key, environment, &mut context)
+            .unwrap();
+        let mut expected = ACCUMULATOR_SEED;
+        literal_add(&mut expected, &units, environment.creations_upper);
+        assert_eq!(
+            actual, expected,
+            "environment creation, transfer and retirement"
+        );
+        assert_eq!(used, super::BTreeSet::from([request]));
+        literal_add(total, &units, environment.creations_upper);
+    }
+
+    fn assert_additional_rows(
+        view: &super::Observation<'_>,
+        key: &super::DeclarationKey,
+        body: &super::GeneratedBodyWorkInputs,
+        source: &super::GeneratedWorkSource,
+        layouts: &GeneratedWorkLayouts,
+        total: &mut [u64; 14],
+    ) {
+        for row in &body.boundaries {
+            let Some(units) = literal_additional_row(view, key, row, source, layouts) else {
+                assert!(
+                    super::known_helpers::accumulate(
+                        &view.constants,
+                        [view.caps.bytes, view.caps.nodes],
+                        &row.role,
+                        row.invocations_upper,
+                        total,
+                    )
+                    .unwrap()
+                );
+                continue;
+            };
+            let mut actual = ACCUMULATOR_SEED;
+            let mut used = super::BTreeSet::new();
+            let mut context = super::ExtraRows {
+                layouts,
+                formats: &source.formats,
+                used_layouts: &mut used,
+                total: &mut actual,
+            };
+            view.generated_additional_row(key, &body.boundaries, row, &mut context)
+                .unwrap();
+            let mut expected = ACCUMULATOR_SEED;
+            literal_add(&mut expected, &units, row.invocations_upper);
+            assert_eq!(actual, expected, "additional row: {:?}", row.role);
+            literal_add(total, &units, row.invocations_upper);
+        }
+    }
+
+    fn literal_additional_row(
+        view: &super::Observation<'_>,
+        key: &super::DeclarationKey,
+        row: &super::GeneratedBoundaryWorkInput,
+        source: &super::GeneratedWorkSource,
+        layouts: &GeneratedWorkLayouts,
+    ) -> Option<[u64; 14]> {
+        use super::GeneratedWorkRole as Role;
+        let mut units = match &row.role {
+            Role::Readiness | Role::InputNew { .. } => LITERAL_H,
+            Role::FactoryMap { .. } => LITERAL_E,
+            Role::Format(kind) => {
+                return Some(assert_format_accumulation(view, *kind, source, layouts));
+            }
+            Role::InputEarliest { .. } | Role::EngineConstruction | Role::EngineSearch { .. } => {
+                [0; 14]
+            }
+            Role::A1(_) | Role::R1(_) | Role::I1 { .. } | Role::J1 { .. } | Role::N1(_) => {
+                return None;
+            }
+        };
+        match &row.role {
+            Role::InputNew { .. } => {
+                literal_transfer(&mut units, &GeneratedLayoutKey::Input, layouts);
+            }
+            Role::FactoryMap { inner, outer } => {
+                for (representation, cache_type) in [
+                    (FactoryRepresentation::InputOption, inner),
+                    (FactoryRepresentation::OutputOption, outer),
+                ] {
+                    let request = GeneratedLayoutKey::FactoryCache {
+                        owner: key.0.clone(),
+                        marker: key.1.clone(),
+                        representation,
+                        cache_type: cache_type.clone(),
+                    };
+                    literal_transfer(&mut units, &request, layouts);
+                }
+            }
+            Role::Readiness
+            | Role::InputEarliest { .. }
+            | Role::EngineConstruction
+            | Role::EngineSearch { .. }
+            | Role::Format(_)
+            | Role::A1(_)
+            | Role::R1(_)
+            | Role::I1 { .. }
+            | Role::J1 { .. }
+            | Role::N1(_) => {}
+        }
+        Some(units)
+    }
+
+    fn assert_format_accumulation(
+        view: &super::Observation<'_>,
+        kind: super::PropertyNonJson,
+        source: &super::GeneratedWorkSource,
+        layouts: &GeneratedWorkLayouts,
+    ) -> [u64; 14] {
+        let function = match kind {
+            super::PropertyNonJson::UuidBytes => super::FormatFunction::Uuid,
+            super::PropertyNonJson::HostnameBytes => super::FormatFunction::Hostname,
+            super::PropertyNonJson::Readiness
+            | super::PropertyNonJson::CacheConstruction
+            | super::PropertyNonJson::RegexInput
+            | super::PropertyNonJson::RegexHalfSearch => panic!("not a format body"),
+        };
+        let body = &source.formats.functions[&function];
+        let mut expected = [0; 14];
+        let own = body.own.own_work(&body.populations).unwrap();
+        literal_owned_add(&mut expected, &own, super::OWN);
+        let mut actual = [0; 14];
+        let mut used = super::BTreeSet::new();
+        let mut context = super::ExtraRows {
+            layouts,
+            formats: &source.formats,
+            used_layouts: &mut used,
+            total: &mut actual,
+        };
+        for slot in &body.slots {
+            let units = literal_format_slot(slot.kind, layouts);
+            let mut isolated = ACCUMULATOR_SEED;
+            if let Some((work, axes)) = view.generated_format_slot(slot, &mut context).unwrap() {
+                add_work(&mut isolated, &work, axes, 1).unwrap();
+            }
+            let mut slot_expected = ACCUMULATOR_SEED;
+            literal_add(&mut slot_expected, &units, 1);
+            assert_eq!(isolated, slot_expected, "format slot: {:?}", slot.kind);
+            literal_add(&mut expected, &units, 1);
+        }
+        for region in &body.own.regions {
+            if let super::Population::Callback(site) = &region.population {
+                let fields = match function {
+                    super::FormatFunction::Uuid => 0,
+                    super::FormatFunction::Hostname => 1,
+                };
+                let request = GeneratedLayoutKey::FormatEnvironment {
+                    function,
+                    lexical: site.lexical.clone(),
+                };
+                literal_add(
+                    &mut expected,
+                    &literal_environment(fields, &request, layouts),
+                    1,
+                );
+            }
+        }
+        match function {
+            super::FormatFunction::Uuid => {
+                assert_eq!(body.decoded_elements, Some(16));
+                // [0_u8; 16]: sixteen byte copies, one array + sixteen elements.
+                literal_add(
+                    &mut expected,
+                    &[0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 17, 0, 0, 0],
+                    1,
+                );
+            }
+            super::FormatFunction::Hostname => assert_eq!(body.decoded_elements, None),
+        }
+        let work = view.generated_format_work(kind, &mut context).unwrap();
+        assert_eq!(
+            work.components(),
+            expected.map(Some),
+            "whole format: {function:?}"
+        );
+        expected
+    }
+
+    fn literal_format_slot(
+        kind: super::FormatSlotKind,
+        layouts: &GeneratedWorkLayouts,
+    ) -> [u64; 14] {
+        use super::FormatSlotKind as Kind;
+        let mut units = match kind {
+            // H*(2+65_537) + E*65_536, plus 65_537 advances/65_536 scanned bytes.
+            Kind::UuidPrefix => [
+                5_243_072,
+                2_228_320,
+                0x0001_0001,
+                0,
+                0,
+                2_228_320,
+                0x0001_0000,
+                671_113_216,
+                0,
+                0,
+                83_889_152,
+                0,
+                83_889_152,
+                0,
+            ],
+            Kind::UuidParser => [1, 0, 0, 0, 0, 1, 72, 16, 0, 0, 1, 0, 0, 0],
+            Kind::HostnameLength
+            | Kind::HostnameReadiness
+            | Kind::UuidAsBytes
+            | Kind::UuidAsOut
+            | Kind::HostnameInput => LITERAL_H,
+            Kind::HostnameBorrow
+            | Kind::HostnameOption
+            | Kind::HostnameResult
+            | Kind::UuidResult => LITERAL_E,
+            // Covered prefix/engine scopes and source-witnessed noDrop add no
+            // second charge. Every axis, including cleanup, is asserted exactly.
+            Kind::UuidBytes
+            | Kind::UuidAscii
+            | Kind::BorrowedCleanup
+            | Kind::EngineCacheCreate
+            | Kind::EngineSearch
+            | Kind::EngineCacheDrop => [0; 14],
+        };
+        let request = match kind {
+            Kind::UuidAsBytes => Some(GeneratedLayoutKey::UuidSlice),
+            Kind::UuidAsOut => Some(GeneratedLayoutKey::UuidOut),
+            Kind::UuidResult => Some(GeneratedLayoutKey::UuidResult),
+            Kind::HostnameInput => Some(GeneratedLayoutKey::Input),
+            Kind::UuidPrefix
+            | Kind::UuidParser
+            | Kind::HostnameLength
+            | Kind::HostnameReadiness
+            | Kind::HostnameBorrow
+            | Kind::HostnameOption
+            | Kind::HostnameResult
+            | Kind::UuidBytes
+            | Kind::UuidAscii
+            | Kind::BorrowedCleanup
+            | Kind::EngineCacheCreate
+            | Kind::EngineSearch
+            | Kind::EngineCacheDrop => None,
+        };
+        if let Some(key) = request {
+            literal_transfer(&mut units, &key, layouts);
+        }
+        units
+    }
+
+    fn literal_environment(
+        fields: u64,
+        request: &GeneratedLayoutKey,
+        layouts: &GeneratedWorkLayouts,
+    ) -> [u64; 14] {
+        let operand = &layouts.transfers[request];
+        let inline = operand.inline_bytes.unwrap();
+        assert_eq!(operand.handoffs_upper, 4);
+        let mut units = [0; 14];
+        literal_add(
+            &mut units,
+            &LITERAL_H,
+            fields.checked_mul(2).unwrap().checked_add(1).unwrap(),
+        );
+        let mut own = [0; 14];
+        *own.get_mut(7).unwrap() = inline.checked_mul(5).unwrap();
+        *own.get_mut(10).unwrap() = fields.checked_add(5).unwrap();
+        literal_add(&mut units, &own, 1);
+        units
+    }
+
+    fn literal_transfer(
+        units: &mut [u64; 14],
+        key: &GeneratedLayoutKey,
+        layouts: &GeneratedWorkLayouts,
+    ) {
+        let operand = &layouts.transfers[key];
+        assert_eq!(operand.handoffs_upper, 4);
+        let copied = operand.inline_bytes.unwrap().checked_mul(4).unwrap();
+        literal_add(units, &[0, 0, 0, 0, 0, 0, 0, copied, 0, 0, 4, 0, 0, 0], 1);
+    }
+
+    fn literal_owned_add(total: &mut [u64; 14], work: &WorkLedger, axes: &[usize]) {
+        for (index, (destination, component)) in total.iter_mut().zip(work.components()).enumerate()
+        {
+            if axes.contains(&index) {
+                *destination = destination.checked_add(component.unwrap()).unwrap();
+            } else {
+                assert!(component.is_none() || component == Some(0));
+            }
+        }
+    }
+
+    fn literal_add(total: &mut [u64; 14], units: &[u64; 14], population: u64) {
+        for (destination, each) in total.iter_mut().zip(units) {
+            *destination = destination
+                .checked_add(each.checked_mul(population).unwrap())
+                .unwrap();
+        }
     }
 
     fn helper_work() -> WorkLedger {

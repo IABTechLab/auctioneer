@@ -381,6 +381,7 @@ pub(super) struct FormatInspection {
     pub uuid: Result<PrimitiveSource, Refusal>,
     pub initialization: Result<(), Refusal>,
     pub validation_forwarding: Result<source_syntax::OriginalCall, Refusal>,
+    pub validation_forwarding_source: Result<source_syntax::Ast<syn::ItemFn>, Refusal>,
 }
 
 impl BodyOperations {
@@ -904,17 +905,22 @@ pub(super) fn inspect_current_formats(bytes: &[u8]) -> Result<FormatInspection, 
     let mut functions = BTreeMap::new();
     collect_format_calls(&file.items, "", &mut functions)?;
     collect_format_calls(items, "formats::", &mut functions)?;
+    let forwarding = validation_forwarding_profile(&file.items);
     Ok(FormatInspection {
         functions,
         uuid: uuid_primitive(items),
         initialization: initialization_profile(&file.items, items),
-        validation_forwarding: validation_forwarding_profile(&file.items),
+        validation_forwarding: forwarding
+            .as_ref()
+            .map(|(call, _)| call.clone())
+            .map_err(|_error| Refusal::PrimitiveSemanticsChanged),
+        validation_forwarding_source: forwarding.map(|(_, function)| function),
     })
 }
 
 fn validation_forwarding_profile(
     root: &[syn::Item],
-) -> Result<source_syntax::OriginalCall, Refusal> {
+) -> Result<(source_syntax::OriginalCall, source_syntax::Ast<syn::ItemFn>), Refusal> {
     let expected: syn::ItemFn = syn::parse_quote! {
         #[cfg(not(target_arch = "wasm32"))]
         pub(super) fn validate_native(owner: &str, value: &Value) -> Option<bool> {
@@ -942,7 +948,7 @@ fn validation_forwarding_profile(
     let [forwarding] = calls.as_slice() else {
         return Err(Refusal::PrimitiveSemanticsChanged);
     };
-    Ok(forwarding.clone())
+    Ok((forwarding.clone(), actual.clone().into()))
 }
 
 fn initialization_profile(root: &[syn::Item], formats: &[syn::Item]) -> Result<(), Refusal> {

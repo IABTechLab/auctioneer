@@ -7,6 +7,9 @@
 use super::{RequiredConstants, WorkLedger};
 use crate::schema_heap_layout::{LayoutError, NativeField, private_struct_slot_bound};
 
+// The existing approved T cap, shared by numeric and symbolic consumers.
+pub(super) const MAX_TRANSFER_HANDOFFS: u64 = 4;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
     Constants,
@@ -16,7 +19,7 @@ pub(super) enum Refusal {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Shell {
+pub(in crate::schema_validation) enum Shell {
     Primitive,
     OptionResult,
     Readiness,
@@ -25,13 +28,13 @@ pub(super) enum Shell {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Transfer {
+pub(in crate::schema_validation) struct Transfer {
     pub stride: Option<u64>,
     pub handoffs: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct NodeOperands {
+pub(in crate::schema_validation) struct NodeOperands {
     pub parent: Option<NativeField>,
     pub u16_field: Option<NativeField>,
     pub key: Option<NativeField>,
@@ -40,7 +43,7 @@ pub(super) struct NodeOperands {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct NodeBound {
+pub(in crate::schema_validation) struct NodeBound {
     pub leaf: NativeField,
     pub internal: NativeField,
     pub node_bytes: u64,
@@ -48,7 +51,7 @@ pub(super) struct NodeBound {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum VectorChange {
+pub(in crate::schema_validation) enum VectorChange {
     Reserve,
     Shrink,
     Reset,
@@ -56,7 +59,7 @@ pub(super) enum VectorChange {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct VectorInput<'a> {
+pub(in crate::schema_validation) struct VectorInput<'a> {
     pub initial_len: u64,
     pub initial_capacity: u64,
     pub pushes: u64,
@@ -65,7 +68,7 @@ pub(super) struct VectorInput<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct VectorBound {
+pub(in crate::schema_validation) struct VectorBound {
     pub capacity_upper: u64,
     pub growths_upper: u64,
     pub new_requested_bytes: u64,
@@ -75,7 +78,7 @@ pub(super) struct VectorBound {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Reporting<'a> {
+pub(in crate::schema_validation) enum Reporting<'a> {
     Clone {
         key_bytes: u64,
         calls: u64,
@@ -96,7 +99,7 @@ pub(super) enum Reporting<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RetainInput {
+pub(in crate::schema_validation) struct RetainInput {
     pub length: u64,
     pub predicates: u64,
     pub guard: u64,
@@ -106,7 +109,7 @@ pub(super) struct RetainInput {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum RetirementShell {
+pub(in crate::schema_validation) enum RetirementShell {
     Scalar,
     Struct { fields: u64 },
     Tag,
@@ -354,12 +357,19 @@ fn table_units(constants: &RequiredConstants, kind: Shell) -> Result<[u64; 7], R
     Ok(units)
 }
 
+pub(super) fn representation_transfers(transfers: &[Transfer]) -> Result<WorkLedger, Refusal> {
+    if transfers.is_empty() {
+        return Err(Refusal::MissingLayout);
+    }
+    transfer_units(transfers).map(|units| ledger(units, None, None))
+}
+
 fn transfer_units(transfers: &[Transfer]) -> Result<[u64; 7], Refusal> {
     let mut copied = 0;
     let mut initialized = 0;
     for transfer in transfers {
         let stride = layout_bytes(transfer.stride)?;
-        if transfer.handoffs > 4 {
+        if transfer.handoffs > MAX_TRANSFER_HANDOFFS {
             return Err(Refusal::Inputs);
         }
         copied = add(copied, multiply(stride, transfer.handoffs)?)?;
@@ -481,6 +491,63 @@ fn multiply(left: u64, right: u64) -> Result<u64, Refusal> {
 mod tests {
     use super::*;
     use std::slice::from_ref;
+
+    #[test]
+    fn representation_only_transfers_add_no_helper_shell() {
+        assert_effect(
+            representation_transfers(&[
+                Transfer {
+                    stride: Some(11),
+                    handoffs: 3,
+                },
+                Transfer {
+                    stride: Some(7),
+                    handoffs: 1,
+                },
+            ]),
+            [0, 0, 0, 0, 40, 4, 0],
+            None,
+            None,
+        );
+        assert_effect(
+            representation_transfers(&[Transfer {
+                stride: Some(11),
+                handoffs: 0,
+            }]),
+            [0; 7],
+            None,
+            None,
+        );
+        assert_eq!(representation_transfers(&[]), Err(Refusal::MissingLayout));
+        assert_eq!(
+            representation_transfers(&[Transfer {
+                stride: None,
+                handoffs: 0
+            }]),
+            Err(Refusal::MissingLayout),
+        );
+        assert_eq!(
+            representation_transfers(&[Transfer {
+                stride: Some(0),
+                handoffs: 1
+            }]),
+            Err(Refusal::Inputs),
+        );
+        assert_eq!(
+            representation_transfers(&[Transfer {
+                stride: Some(11),
+                handoffs: 5
+            }]),
+            Err(Refusal::Inputs),
+        );
+        assert_eq!(
+            representation_transfers(&[Transfer {
+                stride: Some(u64::MAX),
+                handoffs: 2
+            }]),
+            Err(Refusal::Overflow),
+        );
+    }
 
     #[test]
     fn coordinator_bases_keep_transfers_and_own_callbacks_separate() {

@@ -31,12 +31,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::slice;
 
+pub(in crate::schema_validation) mod caller;
 mod effects;
 pub(in crate::schema_validation) mod generated;
 mod helpers;
 pub(in crate::schema_validation) mod programs;
 
 pub(in crate::schema_validation) use effects::j1_map_visits_upper;
+pub(in crate::schema_validation) use helpers::{
+    NodeBound, NodeOperands, Reporting, RetainInput, RetirementShell, Shell, Transfer, VectorInput,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Qualification {
@@ -460,6 +464,26 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
 }
 
 impl CurrentPremiseObservation {
+    /// The already reviewed default consuming/deallocating retirement profile.
+    /// This is correspondence and an allocator/ABI obligation, not a new
+    /// numerical row or a claim about allocator-internal physical storage.
+    pub(in crate::schema_validation) fn default_retirement_storage_premise(
+        &self,
+    ) -> Result<DefaultRetirementStoragePremise, Refusal> {
+        // Validate the existing complete retirement-shell constants. The
+        // discarded ledger is not a runtime occurrence or an added price.
+        helpers::retirement(&self.constants, helpers::RetirementShell::Scalar, &[])
+            .map_err(|_error| Refusal::HelperWork)?;
+        Ok(DefaultRetirementStoragePremise {
+            binding: self.binding.clone(),
+            targets: self.target_requirements.to_vec(),
+        })
+    }
+
+    pub(in crate::schema_validation) fn caller(&self) -> caller::Observation<'_> {
+        caller::Observation::new(self)
+    }
+
     pub(in crate::schema_validation) fn generated(&self) -> generated::Observation<'_> {
         generated::Observation::new(self)
     }
@@ -928,6 +952,21 @@ fn unavailable_target_requirements() -> [TargetRequirement; 5] {
         TargetRequirement::Unavailable(TargetFact::EntropyService),
         TargetRequirement::Unavailable(TargetFact::TargetPolicyAndFundingAcceptance),
     ]
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct DefaultRetirementStoragePremise {
+    binding: Value,
+    targets: Vec<TargetRequirement>,
+}
+
+impl DefaultRetirementStoragePremise {
+    pub(in crate::schema_validation) fn binding(&self) -> &Value {
+        &self.binding
+    }
+    pub(in crate::schema_validation) fn targets(&self) -> &[TargetRequirement] {
+        &self.targets
+    }
 }
 
 // Actual retained-owner observations, not a qualification or target receipt.

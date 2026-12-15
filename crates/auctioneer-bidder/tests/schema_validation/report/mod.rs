@@ -19,7 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 use std::slice;
 
+mod caller_work;
+mod correspondence;
+mod dispatcher_work;
 mod generated_work;
+mod preflight_work;
 
 type Bodies<'a> = handoff::CheckedBodies<
     'a,
@@ -547,12 +551,17 @@ struct DerivationResults {
     source_policy: Result<[u64; 3], admission::SourceArithmeticRefusal>,
     owned_type_rules: Result<OwnedTypeRuleData, Refusal>,
     caller_storage_source: Result<CallerStorageSourceComposition, Refusal>,
+    symbolic_storage_source: Result<SymbolicStorageParts, Refusal>,
     generated_structural_absence: Result<GeneratedAbsenceRows, Refusal>,
     generated_property_sources: Result<GeneratedPropertyRows, Refusal>,
     generated_work_source: Result<operations::premises::generated::GeneratedWorkSource, Refusal>,
+    generated_shape_source: Result<correspondence::SourceShape, Refusal>,
+    dispatcher_work_source: Result<dispatcher_work::OwnedDispatcherWork, Refusal>,
     scalar_prefix_work: Result<operations::premises::ScalarPrefixWork, Refusal>,
     format_stack_source: Result<FormatStackSourceComposition, Refusal>,
     coordinator_source_work: Result<CoordinatorSourceWork, Refusal>,
+    preflight_work_source: Result<preflight_work::Projection, preflight_work::Refusal>,
+    caller_work_source: Result<caller_work::Projection, caller_work::Refusal>,
     coordinator_scalar_storage: Result<CoordinatorScalarStorage, Refusal>,
     storage: DerivationResult,
     work: DerivationResult,
@@ -636,6 +645,91 @@ struct CallerStorageSourceComposition {
     requested_bytes_upper: type_support::CallerStorageBound,
     requirements: Vec<type_support::CallerStorageRequirement>,
     coverage: type_support::CallerCoverageOperands,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SymbolicStorageExpression {
+    SchemaReporting(Box<type_support::CallerStorageBound>),
+    // Each owner value already includes its live cache, hostname callback and
+    // Draft-4 overlap. Max applies between serial dispatches, not their parts.
+    SerialDispatch(SingleDispatchStorage),
+    BorrowedEnvironments {
+        environments: Vec<work::closure_env::EnvironmentLifetime>,
+        inline_upper: u64,
+    },
+    // Existing named external boundaries, not an installed byte ceiling.
+    // Constructor service ownership and once-per-thread retention stay opaque.
+    EntropyBoundaries(Box<ThreadRetainedStorage>),
+    Sum(Vec<Self>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ReachedStorageEffect {
+    owner: String,
+    marker: String,
+    site: Site,
+    primitive: operations::Primitive,
+    callee: String,
+    effect: storage::PrimitiveStorageEffect,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum EntropyStorageConstructor {
+    Generated {
+        owner: String,
+        marker: String,
+        site: Site,
+        program: String,
+    },
+    Hostname {
+        owner: String,
+        marker: String,
+        site: Site,
+        constructor: operations::source_syntax::OriginalCall,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ThreadRetainedStorage {
+    slot: &'static str,
+    constructor_service_slot: &'static str,
+    constructors: Vec<EntropyStorageConstructor>,
+    // A single per-thread target operand, not multiplied by construction count.
+    target_bytes: Option<u64>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct SymbolicStorageParts {
+    // An existing-owner covered-by relation, NOT a numeric post-mutation
+    // footprint derived from the old scoped_nodes expression.
+    existing_request_owner: type_support::CallerBorrowedStorageOperands,
+    // Schema's accounted contribution, NOT the whole auction's live heap.
+    expression: SymbolicStorageExpression,
+    primitives: Vec<ReachedStorageEffect>,
+    helper_effects: operations::WorkLedger,
+    coordinator: work::CoordinatorProjection,
+    coordinator_effects: Vec<CoordinatorStorageSite>,
+    scalar_exclusion: ScalarStorageExclusion,
+    catalogue_owners: BTreeMap<String, String>,
+    expiry: StackExpiryBinding,
+    format_paths: Vec<GeneratedFormatStackPath>,
+    entropy: ThreadRetainedStorage,
+    // Later mixed writers/replacement generations keep their own owner. The
+    // existing transfer is not another schema allocation or a final release.
+    external_reporting_handoff: Vec<CallerStorageProtocol>,
+    default_release: type_support::DefaultReleaseStorage,
+}
+
+struct SymbolicStorageInputs<'a> {
+    schedules: &'a [GeneratedStorageSchedule],
+    caller: &'a Result<CallerStorageSourceComposition, Refusal>,
+    coordinator: &'a Result<CoordinatorScalarStorage, Refusal>,
+    coordinator_work: &'a Result<CoordinatorSourceWork, Refusal>,
+    stack_source: &'a Result<StructuralStackSourceComposition, Refusal>,
+    formats: &'a Result<FormatStackSourceComposition, Refusal>,
+    helper_effects: &'a Result<operations::WorkLedger, Refusal>,
+    proof: &'a StorageProofInputs,
+    binding: &'a Value,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1164,7 +1258,9 @@ fn check_nominal_stack_source(source: &NominalStackSource) -> Result<(), Refusal
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FullRequestStackCaps {
     request: type_support::Id,
-    // The checked caller expressions, not schema-parameter S1/S2 caps.
+    // Checked pre-mutation root expressions, not schema-parameter S1/S2 caps.
+    // After privacy, only Imp inherits N/depth through RejectedImpStackCap;
+    // the possibly enlarged full request has no such bound here.
     nodes: work::CapExpression,
     // Every JSON container level contains a node. This conservative depth
     // operand is the same checked full-request node cap, not a new limit.
@@ -1521,7 +1617,7 @@ struct StructuralStackSourceClosure {
     expression: StructuralStackExpression,
     // The caller's checked N precedes &mut scrub/projection helpers. The
     // expression is only a candidate bound until this separate source join.
-    post_scrub_imp_cap: Result<(), Refusal>,
+    post_scrub_imp_cap: Result<RejectedImpStackCap, Refusal>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -3000,6 +3096,192 @@ fn retain_complete_stack_operands(
     })
 }
 
+// The pre-mutation full-root cap is inherited only by the retained Imp
+// forest. Privacy may grow user/device/regs; no post-privacy root bound follows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RejectedImpStackCap {
+    preservation: work::CallerImpPreservation,
+    request: type_support::Id,
+    impression: type_support::Id,
+    request_rule: type_support::NominalRule,
+    impression_rule: type_support::NominalRule,
+    caps: FullRequestStackCaps,
+    before_scrub: StackSourceSite,
+    requested_identity: StackSourceSite,
+    handoffs: Vec<StackSourceSite>,
+    cleanup: CallerNominalCleanupPath,
+}
+
+fn preservation_stack_handoffs(
+    preservation: &work::CallerImpPreservation,
+) -> Result<Vec<StackSourceSite>, Refusal> {
+    preservation
+        .handoffs()
+        .iter()
+        .map(|site| {
+            stack_source_site(
+                site.source()
+                    .context_source()
+                    .ok_or(Refusal::PostScrubImpressionCap)?,
+                site.expression(),
+                0,
+            )
+        })
+        .collect()
+}
+
+fn retain_rejected_imp_stack_cap(
+    source: &StructuralStackSourceOperands,
+    caller: &work::CallerInspection,
+) -> Result<RejectedImpStackCap, Refusal> {
+    let admission = &source.admission.source.caller;
+    let preservation = caller
+        .imp_preservation_source(admission)
+        .map_err(|_error| Refusal::PostScrubImpressionCap)?;
+    preservation
+        .matches_admission(admission)
+        .map_err(|_error| Refusal::PostScrubImpressionCap)?;
+    let binding = &source.caller_nominal;
+    let mut cleanups = binding
+        .paths
+        .iter()
+        .filter(|path| path.phase == "rejected impression cleanup");
+    let cleanup = cleanups.next().ok_or(Refusal::PostScrubImpressionCap)?;
+    if cleanups.next().is_some() {
+        return Err(Refusal::PostScrubImpressionCap);
+    }
+    let before = preservation.before_scrub();
+    let identity = preservation.requested_identity();
+    let retained = RejectedImpStackCap {
+        request: binding.request.root.clone(),
+        impression: binding.rejected_impression.clone(),
+        request_rule: source
+            .nominal
+            .nodes
+            .get(&binding.request.root)
+            .ok_or(Refusal::PostScrubImpressionCap)?
+            .source
+            .clone(),
+        impression_rule: source
+            .nominal
+            .nodes
+            .get(&binding.rejected_impression)
+            .ok_or(Refusal::PostScrubImpressionCap)?
+            .source
+            .clone(),
+        caps: binding.caps.clone(),
+        before_scrub: stack_source_site(
+            before
+                .source()
+                .context_source()
+                .ok_or(Refusal::PostScrubImpressionCap)?,
+            before.expression(),
+            0,
+        )?,
+        requested_identity: stack_source_site(
+            identity
+                .source()
+                .context_source()
+                .ok_or(Refusal::PostScrubImpressionCap)?,
+            identity.expression(),
+            0,
+        )?,
+        handoffs: preservation_stack_handoffs(&preservation)?,
+        preservation,
+        cleanup: cleanup.clone(),
+    };
+    check_rejected_imp_stack_cap(source, &retained)?;
+    Ok(retained)
+}
+
+fn check_preserved_imp_population(
+    source: &StructuralStackSourceOperands,
+    retained: &RejectedImpStackCap,
+) -> Result<(), Refusal> {
+    let binding = &source.caller_nominal;
+    let preservation = &retained.preservation;
+    preservation
+        .matches_admission(&source.admission.source.caller)
+        .map_err(|_error| Refusal::PostScrubImpressionCap)?;
+    if retained.caps != binding.caps
+        || preservation.imp_nodes_upper() != &retained.caps.nodes
+        || retained.caps.depth != retained.caps.nodes
+        || preservation.impressions_upper() != &retained.caps.impressions
+        || preservation.covered_scrub_calls()
+            != source
+                .admission
+                .source
+                .caller
+                .unexpanded_imp_mutations
+                .as_slice()
+        || retained.handoffs != preservation_stack_handoffs(preservation)?
+    {
+        return Err(Refusal::PostScrubImpressionCap);
+    }
+    let before = preservation.before_scrub();
+    let identity = preservation.requested_identity();
+    if before.source().context_source()
+        != Some((
+            retained.before_scrub.role,
+            retained.before_scrub.function.as_str(),
+        ))
+        || before.expression() != retained.before_scrub.expression
+        || identity.source().context_source()
+            != Some((
+                retained.requested_identity.role,
+                retained.requested_identity.function.as_str(),
+            ))
+        || identity.expression() != retained.requested_identity.expression
+    {
+        return Err(Refusal::PostScrubImpressionCap);
+    }
+    Ok(())
+}
+
+fn check_rejected_imp_stack_cap(
+    source: &StructuralStackSourceOperands,
+    retained: &RejectedImpStackCap,
+) -> Result<(), Refusal> {
+    check_complete_stack_operands(source)?;
+    check_preserved_imp_population(source, retained)?;
+    let binding = &source.caller_nominal;
+    let request = source
+        .nominal
+        .nodes
+        .get(&retained.request)
+        .ok_or(Refusal::PostScrubImpressionCap)?;
+    let impression = source
+        .nominal
+        .nodes
+        .get(&retained.impression)
+        .ok_or(Refusal::PostScrubImpressionCap)?;
+    if retained.request != binding.request.root
+        || retained.impression != binding.rejected_impression
+        || retained.request_rule != request.source
+        || retained.impression_rule != impression.source
+        || nominal_stack_field(&source.nominal, &retained.request, "imp")?
+            != &type_support::Rule::Vector(Box::new(type_support::Rule::Own(
+                retained.impression.clone(),
+            )))
+    {
+        return Err(Refusal::PostScrubImpressionCap);
+    }
+    let caller = retain_caller_stack(&source.caller_contract)?;
+    let expected = retain_nominal_cleanup_path(
+        &caller,
+        "retain_valid",
+        "rejected impression cleanup",
+        &retained.impression,
+    )?;
+    if retained.cleanup != expected || !binding.paths.contains(&retained.cleanup) {
+        return Err(Refusal::PostScrubImpressionCap);
+    }
+    // Vec::retain owns rejection/guard unwind; its returned predicate and
+    // native validator are not reinstated by this Imp-only source receipt.
+    checked_stack_requirement(retained.cleanup.requirement.clone())?;
+    Ok(())
+}
+
 fn derive_complete_structural_stack_source(
     partial: &Result<StructuralStackSourceComposition, Refusal>,
     format_result: &Result<FormatStackSourceComposition, Refusal>,
@@ -3044,17 +3326,7 @@ fn derive_complete_structural_stack_source(
     let source =
         retain_complete_stack_operands(outer, formats, caller, nominal, caller_nominal, facts)?;
     let expression = compose_complete_stack_expression(&source)?;
-    let post_scrub_imp_cap = if source
-        .admission
-        .source
-        .caller
-        .unexpanded_imp_mutations
-        .is_empty()
-    {
-        Ok(())
-    } else {
-        Err(Refusal::PostScrubImpressionCap)
-    };
+    let post_scrub_imp_cap = retain_rejected_imp_stack_cap(&source, caller);
     Ok(StructuralStackSourceClosure {
         source,
         expression,
@@ -3066,7 +3338,13 @@ fn structural_stack_result(
     source: &Result<StructuralStackSourceClosure, Refusal>,
 ) -> DerivationResult {
     match source {
-        Ok(closed) if closed.post_scrub_imp_cap.is_ok() => DerivationResult::Complete,
+        Ok(closed)
+            if closed.post_scrub_imp_cap.as_ref().is_ok_and(|retained| {
+                check_rejected_imp_stack_cap(&closed.source, retained).is_ok()
+            }) =>
+        {
+            DerivationResult::Complete
+        }
         Ok(_) | Err(_) => DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
     }
 }
@@ -6007,6 +6285,7 @@ struct ReportInspection {
     own_types: type_support::Inspection,
     build: operations::premises::CurrentBuildData,
     numeric: operations::premises::CurrentPremiseObservation,
+    coordinator_source: work::CoordinatorSources,
     calls: work::SourceCallCensus,
     validation_forwarding: operations::source_syntax::OriginalCall,
     caller: Result<work::CallerInspection, work::CallerRefusal>,
@@ -6357,7 +6636,7 @@ fn derive_generated_storage_components(
     let wrapper_inline = schedule
         .initializers()
         .count()
-        .checked_mul(size_of::<Cache>())
+        .checked_mul(component_cache_inline_bytes())
         .ok_or(Refusal::StorageLifecycle)?;
     let hostname_callbacks = schedule
         .callbacks()
@@ -6368,7 +6647,7 @@ fn derive_generated_storage_components(
     } else {
         Some(
             storage_program_peak(view, view.runtime_hostname().0, layout)?
-                .checked_add(size_of::<Cache>())
+                .checked_add(component_cache_inline_bytes())
                 .ok_or(Refusal::StorageLifecycle)?,
         )
     };
@@ -7085,13 +7364,26 @@ fn derive_generated_storage_schedules(
     Ok(generated_storage)
 }
 
-fn derive_current_derivations(
+struct CurrentGeneratedDerivations {
+    generated_storage: Vec<GeneratedStorageSchedule>,
+    single_dispatch_storage: Result<SingleDispatchStorage, Refusal>,
+    storage_work_join: Result<StorageWorkJoin, Refusal>,
+    callback_storage_peak_bytes: Result<usize, Refusal>,
+    storage_entropy_population: Result<StorageEntropyPopulation, Refusal>,
+    generated_helper_effects: Result<operations::WorkLedger, Refusal>,
+    partial_source_work: Result<operations::WorkLedger, Refusal>,
+    engine_source_work: Result<operations::WorkLedger, Refusal>,
+    generated_structural_absence: Result<GeneratedAbsenceRows, Refusal>,
+    generated_property_sources: Result<GeneratedPropertyRows, Refusal>,
+}
+
+fn derive_current_generated(
     view: ValidationView<'_>,
     bodies: &Bodies<'_>,
     forwarding: Option<&operations::source_syntax::OriginalCall>,
     hostname_lifecycle: &operations::HostnameCacheLifecycle,
     storage_work: Option<StorageWorkFacts<'_>>,
-) -> Result<DerivationResults, Refusal> {
+) -> Result<CurrentGeneratedDerivations, Refusal> {
     let generated_storage =
         derive_generated_storage_schedules(view, bodies, forwarding, hostname_lifecycle)?;
     let single_dispatch_storage = Ok(derive_single_dispatch_storage(
@@ -7111,25 +7403,16 @@ fn derive_current_derivations(
     let helper_inputs = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
         collect_generated_helper_inputs(bodies, facts)
     });
-    let storage_proof_inputs = StorageProofInputs::from_source_schedules(
-        &generated_storage,
-        &single_dispatch_storage,
-        &storage_work_join,
-        &storage_entropy_population,
-        helper_inputs
-            .as_ref()
-            .map(|_| ())
-            .map_err(|_error| Refusal::MissingComponentStoragePremise),
-        // Generated cache/helper coverage does not bound caller-created
-        // errors, vector generations, retained requests or their releases.
-        Err(Refusal::MissingCallerStorageComposition),
-    );
-    let storage = derive_storage_result(
-        &storage_work_join,
-        &callback_storage_peak_bytes,
-        &storage_entropy_population,
-        &storage_proof_inputs,
-    );
+    let generated_helper_effects =
+        storage_work.map_or(Err(Refusal::MissingComponentStoragePremise), |facts| {
+            derive_generated_helper_profile_effects(
+                helper_inputs
+                    .as_ref()
+                    .map_err(|_error| Refusal::MissingComponentStoragePremise)?,
+                facts,
+            )
+            .map_err(|_error| Refusal::MissingComponentStoragePremise)
+        });
     let generated_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
         derive_partial_source_work(&helper_inputs, facts, &storage_work_join)
     });
@@ -7137,18 +7420,6 @@ fn derive_current_derivations(
         Ok(work) => (Ok(work.helper_and_search), work.with_engine),
         Err(error) => (Err(error), Err(error)),
     };
-    let CurrentStructuralStackSources {
-        partial: partial_structural_stack_source,
-        formats: format_stack_source,
-        closed: complete_structural_stack_source,
-    } = derive_current_structural_stack_sources(&generated_storage, bodies, storage_work);
-    let source_policy = source_policy_for_facts(storage_work);
-    let owned_type_rules =
-        storage_work.map_or(Err(Refusal::IncompleteSource), retain_owned_type_rules);
-    let caller_storage_source = storage_work.map_or(
-        Err(Refusal::MissingCallerStorageComposition),
-        derive_caller_storage_source,
-    );
     let generated_structural_absence = helper_inputs
         .as_ref()
         .map_err(|_error| Refusal::HelperWork)
@@ -7157,28 +7428,140 @@ fn derive_current_derivations(
         .as_ref()
         .map_err(|_error| Refusal::HelperWork)
         .and_then(retain_generated_property_sources);
-    // One P_i includes a complete, possibly refusing measurement prefix.
-    // This conditional operand is not V_i or a claim about total attempts.
-    let scalar_prefix_work =
-        storage_work.map_or(Err(Refusal::HelperWork), derive_scalar_prefix_work);
-    let coordinator_source_work =
-        storage_work.map_or(Err(Refusal::HelperWork), derive_coordinator_source_work);
-    let coordinator_scalar_storage = storage_work.map_or(
-        Err(Refusal::MissingComponentStoragePremise),
-        derive_coordinator_scalar_storage,
-    );
-    Ok(DerivationResults {
-        generated_work_source: storage_work.map_or(Err(Refusal::HelperWork), |facts| {
-            generated_work::source_projection(bodies, facts)
-        }),
+    Ok(CurrentGeneratedDerivations {
+        generated_storage,
+        single_dispatch_storage,
+        storage_work_join,
+        callback_storage_peak_bytes,
+        storage_entropy_population,
+        generated_helper_effects,
+        partial_source_work,
+        engine_source_work,
+        generated_structural_absence,
+        generated_property_sources,
+    })
+}
+
+struct CurrentOwnSourceCosts {
+    source_policy: Result<[u64; 3], admission::SourceArithmeticRefusal>,
+    owned_type_rules: Result<OwnedTypeRuleData, Refusal>,
+    caller_storage_source: Result<CallerStorageSourceComposition, Refusal>,
+    scalar_prefix_work: Result<operations::premises::ScalarPrefixWork, Refusal>,
+    coordinator_source_work: Result<CoordinatorSourceWork, Refusal>,
+    coordinator_scalar_storage: Result<CoordinatorScalarStorage, Refusal>,
+}
+
+fn derive_current_own_source(facts: Option<StorageWorkFacts<'_>>) -> CurrentOwnSourceCosts {
+    CurrentOwnSourceCosts {
+        source_policy: source_policy_for_facts(facts),
+        owned_type_rules: facts.map_or(Err(Refusal::IncompleteSource), retain_owned_type_rules),
+        caller_storage_source: facts.map_or(
+            Err(Refusal::MissingCallerStorageComposition),
+            derive_caller_storage_source,
+        ),
+        // One P_i includes a complete, possibly refusing measurement prefix.
+        // This operand is not V_i or a claim about total attempts.
+        scalar_prefix_work: facts.map_or(Err(Refusal::HelperWork), derive_scalar_prefix_work),
+        coordinator_source_work: facts
+            .map_or(Err(Refusal::HelperWork), derive_coordinator_source_work),
+        coordinator_scalar_storage: facts.map_or(
+            Err(Refusal::MissingComponentStoragePremise),
+            derive_coordinator_scalar_storage,
+        ),
+    }
+}
+
+fn derive_current_derivations(
+    view: ValidationView<'_>,
+    bodies: &Bodies<'_>,
+    forwarding: Option<&operations::source_syntax::OriginalCall>,
+    hostname_lifecycle: &operations::HostnameCacheLifecycle,
+    storage_work: Option<StorageWorkFacts<'_>>,
+) -> Result<DerivationResults, Refusal> {
+    let CurrentGeneratedDerivations {
+        generated_storage,
+        single_dispatch_storage,
+        storage_work_join,
+        callback_storage_peak_bytes,
+        storage_entropy_population,
+        generated_helper_effects: effects,
+        partial_source_work,
+        engine_source_work,
+        generated_structural_absence,
+        generated_property_sources,
+    } = derive_current_generated(view, bodies, forwarding, hostname_lifecycle, storage_work)?;
+    let CurrentStructuralStackSources {
+        partial: partial_structural_stack_source,
+        formats: format_stack_source,
+        closed: complete_structural_stack_source,
+    } = derive_current_structural_stack_sources(&generated_storage, bodies, storage_work);
+    let CurrentOwnSourceCosts {
         source_policy,
         owned_type_rules,
         caller_storage_source,
+        scalar_prefix_work,
+        coordinator_source_work,
+        coordinator_scalar_storage,
+    } = derive_current_own_source(storage_work);
+    let mut storage_proof_inputs = StorageProofInputs::from_source_schedules(
+        &generated_storage,
+        &single_dispatch_storage,
+        &storage_work_join,
+        &storage_entropy_population,
+        effects.as_ref().map(|_| ()).map_err(|error| *error),
+        Err(Refusal::MissingCallerStorageComposition),
+    );
+    let symbolic_storage_source = current_symbolic_storage(
+        &SymbolicStorageInputs {
+            schedules: &generated_storage,
+            caller: &caller_storage_source,
+            coordinator: &coordinator_scalar_storage,
+            coordinator_work: &coordinator_source_work,
+            stack_source: &partial_structural_stack_source,
+            formats: &format_stack_source,
+            helper_effects: &effects,
+            proof: &storage_proof_inputs,
+            binding: view.binding(),
+        },
+        storage_work,
+    );
+    // Storage release-only coverage is source/type/premise-bound and does not
+    // depend on a Work/Stack node population or on the whole Stack result.
+    storage_proof_inputs.caller_storage_composition = symbolic_storage_source
+        .as_ref()
+        .map(|_| ())
+        .map_err(|error| *error);
+    let storage = derive_storage_result(
+        &storage_work_join,
+        &callback_storage_peak_bytes,
+        &storage_entropy_population,
+        &storage_proof_inputs,
+    );
+    let (generated_work_source, generated_shape_source, dispatcher_work_source) =
+        generated_work::source_projections(
+            bodies,
+            storage_work,
+            &source_policy,
+            &coordinator_source_work,
+        );
+    let preflight_work_source =
+        preflight_work::for_facts(storage_work, &coordinator_source_work, &scalar_prefix_work);
+    Ok(DerivationResults {
+        generated_work_source,
+        shape_correspondence: current_shape_status(&generated_shape_source),
+        generated_shape_source,
+        dispatcher_work_source,
+        source_policy,
+        owned_type_rules,
+        caller_storage_source,
+        symbolic_storage_source,
         generated_structural_absence,
         generated_property_sources,
         scalar_prefix_work,
         format_stack_source,
+        caller_work_source: caller_work::for_facts(storage_work, &coordinator_source_work),
         coordinator_source_work,
+        preflight_work_source,
         coordinator_scalar_storage,
         storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -7187,7 +7570,6 @@ fn derive_current_derivations(
         structural_stack: structural_stack_result(&complete_structural_stack_source),
         complete_structural_stack_source,
         partial_structural_stack_source,
-        shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
         generated_storage,
         single_dispatch_storage,
@@ -7196,6 +7578,21 @@ fn derive_current_derivations(
         storage_entropy_population,
         storage_proof_inputs,
     })
+}
+
+fn current_symbolic_storage(
+    input: &SymbolicStorageInputs<'_>,
+    facts: Option<StorageWorkFacts<'_>>,
+) -> Result<SymbolicStorageParts, Refusal> {
+    let source = facts.ok_or(Refusal::MissingCallerStorageComposition)?;
+    derive_symbolic_storage_parts(input, source)
+}
+
+fn current_shape_status(source: &Result<correspondence::SourceShape, Refusal>) -> DerivationResult {
+    match source {
+        Ok(_) => DerivationResult::Complete,
+        Err(_) => DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
+    }
 }
 
 fn source_policy_for_facts(
@@ -7269,6 +7666,308 @@ fn derive_source_stack_for_facts(
         facts.coordinator_calls,
         facts.histories,
     )
+}
+
+fn reached_storage_effects(
+    schedules: &[GeneratedStorageSchedule],
+) -> Result<Vec<ReachedStorageEffect>, Refusal> {
+    let mut effects = Vec::new();
+    let mut owners = BTreeSet::new();
+    for schedule in schedules {
+        if !owners.insert((schedule.owner.clone(), schedule.marker.clone()))
+            || !schedule.schedule.primitive_storage_is_complete()
+        {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+        for (site, primitive, callee, disposition) in schedule.schedule.primitive_storage() {
+            let effect = disposition.ok_or(Refusal::MissingComponentStoragePremise)?;
+            // Exhaustive: a newly added effect must acquire a disposition.
+            match effect {
+                storage::PrimitiveStorageEffect::ExistingCacheBundle
+                | storage::PrimitiveStorageEffect::HostnameCallbackCache
+                | storage::PrimitiveStorageEffect::NoAdditionalHeap
+                | storage::PrimitiveStorageEffect::Draft4StringTemporary => {}
+            }
+            effects.push(ReachedStorageEffect {
+                owner: schedule.owner.clone(),
+                marker: schedule.marker.clone(),
+                site: site.clone(),
+                primitive,
+                callee: callee.to_owned(),
+                effect,
+            });
+        }
+    }
+    if effects.is_empty() {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+    Ok(effects)
+}
+
+fn checked_storage_expiry(
+    caller: &CallerStorageSourceComposition,
+    outer: &StructuralStackSourceComposition,
+) -> Result<StackExpiryBinding, Refusal> {
+    let mut bindings = caller.protocols.iter().filter_map(|protocol| {
+        if let work::SourceLifeRule::NativeExpiryBorrow {
+            closure,
+            clock,
+            captures,
+        } = &protocol.source
+        {
+            Some((protocol, closure, clock, captures))
+        } else {
+            None
+        }
+    });
+    let (protocol, closure, clock, captures) = bindings
+        .next()
+        .ok_or(Refusal::MissingCallerStorageComposition)?;
+    if bindings.next().is_some()
+        || protocol.effect != type_support::SchemaLifeEffect::ExpiryEnvironmentBorrowsCallerOwners
+        || !protocol.owners.is_empty()
+        || captures.is_empty()
+        || captures
+            .iter()
+            .any(|(_, ty)| !matches!(&**ty, syn::Type::Reference(_)))
+    {
+        return Err(Refusal::MissingCallerStorageComposition);
+    }
+    let closure_source = closure
+        .source()
+        .context_source()
+        .ok_or(Refusal::MissingCallerStorageComposition)?;
+    let clock_source = clock
+        .source()
+        .context_source()
+        .ok_or(Refusal::MissingCallerStorageComposition)?;
+    if stack_source_site(closure_source, closure.expression(), 0)?
+        != outer.expiry_stack_binding.closure
+        || stack_source_site(clock_source, clock.expression(), 0)?
+            != outer.expiry_stack_binding.clock_site
+        || !outer.unresolved_expiry_bodies.is_empty()
+    {
+        return Err(Refusal::MissingCallerStorageComposition);
+    }
+    // This existing check joins original census invocations to the original
+    // callback/caller argument; it is not a proof from two copied labels.
+    check_expiry_stack_requirements(&outer.callback_stack_source, &outer.expiry_stack_binding)?;
+    Ok(outer.expiry_stack_binding.clone())
+}
+
+fn borrowed_environment_storage(
+    source: &CoordinatorSourceWork,
+) -> Result<SymbolicStorageExpression, Refusal> {
+    let native = source
+        .source
+        .native_closures
+        .as_ref()
+        .ok_or(Refusal::MissingComponentStoragePremise)?;
+    let mut seen = Vec::new();
+    let mut inline_upper = 0_u64;
+    for lifetime in &native.environments {
+        let environment = &lifetime.environment;
+        if seen.contains(&environment.identity) || environment.inline_operand.is_empty() {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+        seen.push(environment.identity.clone());
+        for capture in &environment.captures {
+            match capture.access {
+                work::closure_env::CaptureAccess::SharedBorrow
+                | work::closure_env::CaptureAccess::MutableBorrow => {}
+            }
+            if capture.declaration.is_empty() || capture.place.is_empty() {
+                return Err(Refusal::MissingComponentStoragePremise);
+            }
+        }
+        // Reuse the approved ABI-conditional ceiling from its source owner.
+        // Summing all environments conservatively covers their overlap.
+        inline_upper = inline_upper
+            .checked_add(
+                environment
+                    .inline_storage_upper()
+                    .map_err(|_error| Refusal::MissingComponentStoragePremise)?,
+            )
+            .ok_or(Refusal::MissingComponentStoragePremise)?;
+    }
+    if seen.is_empty() {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+    Ok(SymbolicStorageExpression::BorrowedEnvironments {
+        environments: native.environments.clone(),
+        inline_upper,
+    })
+}
+
+fn entropy_storage_constructors(
+    schedules: &[GeneratedStorageSchedule],
+) -> Result<ThreadRetainedStorage, Refusal> {
+    let mut constructors = Vec::new();
+    for schedule in schedules {
+        let components = schedule
+            .components
+            .as_ref()
+            .ok_or(Refusal::MissingEntropyLifetimeComposition)?;
+        for (_, program, site, _) in schedule.schedule.initializers() {
+            constructors.push(EntropyStorageConstructor::Generated {
+                owner: schedule.owner.clone(),
+                marker: schedule.marker.clone(),
+                site: site.clone(),
+                program: program.to_owned(),
+            });
+        }
+        for callback in &components.hostname_callbacks {
+            constructors.push(EntropyStorageConstructor::Hostname {
+                owner: schedule.owner.clone(),
+                marker: schedule.marker.clone(),
+                site: callback.site.clone(),
+                constructor: callback.constructor.clone(),
+            });
+        }
+    }
+    if constructors.is_empty() {
+        return Err(Refusal::MissingEntropyLifetimeComposition);
+    }
+    Ok(ThreadRetainedStorage {
+        slot: THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT,
+        constructors,
+        target_bytes: None,
+        constructor_service_slot: "entropy_service_facts",
+    })
+}
+
+fn checked_reporting_handoff(
+    caller: &CallerStorageSourceComposition,
+) -> Result<Vec<CallerStorageProtocol>, Refusal> {
+    let handoffs = caller
+        .protocols
+        .iter()
+        .filter(|protocol| {
+            matches!(
+                &protocol.source,
+                work::SourceLifeRule::ReportingHandoff { .. }
+            )
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let [handoff] = handoffs.as_slice() else {
+        return Err(Refusal::MissingCallerStorageComposition);
+    };
+    if handoff.effect != type_support::SchemaLifeEffect::MixedReportingTransferNotRetirement
+        || handoff.owners.is_empty()
+    {
+        return Err(Refusal::MissingCallerStorageComposition);
+    }
+    Ok(handoffs)
+}
+
+fn checked_default_release_storage(
+    caller: &CallerStorageSourceComposition,
+    facts: StorageWorkFacts<'_>,
+    binding: &Value,
+) -> Result<type_support::DefaultReleaseStorage, Refusal> {
+    let paired = facts
+        .own_types
+        .retirement()
+        .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+    let release = paired
+        .default_release_storage(facts.numeric)
+        .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+    if release.premise().binding() != binding
+        || release.premise().targets().is_empty()
+        || release.roots() != paired.roots()
+    {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+    for protocol in &caller.protocols {
+        match protocol.effect {
+            type_support::SchemaLifeEffect::VacantEntryAndEagerKey
+            | type_support::SchemaLifeEffect::PushTransfersOrRetiresItsInitializedArgumentOnUnwind
+            | type_support::SchemaLifeEffect::RetainDriverRetiresRejectedImpAndGuardPreservesSuffix
+            | type_support::SchemaLifeEffect::EnclosingScopedVectorOwnsSchemaUnwind => {
+                for owner in &protocol.owners {
+                    if release.effect(owner).map_err(|_error| Refusal::MissingComponentStoragePremise)?
+                        != type_support::RequestedHeapReleaseEffect::ReleaseExistingOnly
+                    {
+                        return Err(Refusal::MissingComponentStoragePremise);
+                    }
+                }
+            }
+            type_support::SchemaLifeEffect::BorrowReturnDoesNotRetireRequest
+            | type_support::SchemaLifeEffect::ExpiryEnvironmentBorrowsCallerOwners
+            | type_support::SchemaLifeEffect::MixedReportingTransferNotRetirement => {}
+        }
+    }
+    // This qualitative effect is independent of n/depth: it covers only the
+    // approved default release interfaces, not allocator-internal residency,
+    // CPU, frame size, or a whole-owner drop price. Work/Stack keep their caps.
+    Ok(release)
+}
+
+fn derive_symbolic_storage_parts(
+    input: &SymbolicStorageInputs<'_>,
+    facts: StorageWorkFacts<'_>,
+) -> Result<SymbolicStorageParts, Refusal> {
+    let caller = input.caller.as_ref().map_err(|error| *error)?;
+    let coordinator = input.coordinator.as_ref().map_err(|error| *error)?;
+    let coordinator_work = input.coordinator_work.as_ref().map_err(|error| *error)?;
+    let outer = input.stack_source.as_ref().map_err(|error| *error)?;
+    let formats = input.formats.as_ref().map_err(|error| *error)?;
+    let catalogue = facts.catalogue_storage.as_ref().map_err(|error| *error)?;
+    let helper_effects = input.helper_effects.as_ref().map_err(|error| *error)?;
+    let draft4 = input
+        .proof
+        .draft4_composition
+        .as_ref()
+        .map_err(|error| *error)?;
+    input
+        .proof
+        .entropy_lifetime_composition
+        .as_ref()
+        .map_err(|error| *error)?;
+    input
+        .proof
+        .primitive_storage_coverage
+        .as_ref()
+        .map_err(|error| *error)?;
+    let checked_coordinator = derive_coordinator_scalar_storage(facts)?;
+    if *caller != derive_caller_storage_source(facts)?
+        || *coordinator != checked_coordinator
+        || caller.coverage.reporting_requested_bytes() != &caller.requested_bytes_upper
+        || caller.coverage.borrowed_storage().source_limits() != caller.request_limits.as_slice()
+    {
+        return Err(Refusal::MissingCallerStorageComposition);
+    }
+    check_source_generated_stack_rosters(outer, input.schedules, facts.histories)?;
+    let expiry = checked_storage_expiry(caller, outer)?;
+    let primitives = reached_storage_effects(input.schedules)?;
+    let environments = borrowed_environment_storage(coordinator_work)?;
+    let entropy = entropy_storage_constructors(input.schedules)?;
+    let handoff = checked_reporting_handoff(caller)?;
+    let expression = SymbolicStorageExpression::Sum(vec![
+        SymbolicStorageExpression::SchemaReporting(Box::new(
+            caller.coverage.reporting_requested_bytes().clone(),
+        )),
+        SymbolicStorageExpression::SerialDispatch(draft4.storage.clone()),
+        environments,
+        SymbolicStorageExpression::EntropyBoundaries(Box::new(entropy.clone())),
+    ]);
+    let default_release = checked_default_release_storage(caller, facts, input.binding)?;
+    Ok(SymbolicStorageParts {
+        existing_request_owner: caller.coverage.borrowed_storage().clone(),
+        expression,
+        primitives,
+        helper_effects: helper_effects.clone(),
+        coordinator: checked_coordinator.native_helpers,
+        coordinator_effects: coordinator.sites.clone(),
+        scalar_exclusion: coordinator.scalar_exclusion.clone(),
+        catalogue_owners: catalogue.selection.public_owners.clone(),
+        expiry,
+        format_paths: formats.paths.clone(),
+        entropy,
+        external_reporting_handoff: handoff,
+        default_release,
+    })
 }
 
 fn derive_caller_storage_source(
@@ -8198,7 +8897,7 @@ fn retain_generated_property_sources(
     Ok(rows)
 }
 
-fn derive_generated_helper_work(
+fn derive_generated_helper_profile_effects(
     inputs: &GeneratedHelperInputs,
     facts: StorageWorkFacts<'_>,
 ) -> Result<operations::WorkLedger, Refusal> {
@@ -8237,12 +8936,20 @@ fn derive_generated_helper_work(
         .numeric
         .a1_source_effects(&accessor_sites)
         .map_err(|_error| Refusal::HelperWork)?;
-    let mut combined = iterator_work
+    let combined = iterator_work
         .with_disjoint_lookup_work(&lookup_work)
         .and_then(|work| work.with_disjoint_helper_work(&numeric_work))
         .and_then(|work| work.with_disjoint_helper_work(&string_work))
         .and_then(|work| work.with_disjoint_helper_work(&accessor_work))
         .ok_or(Refusal::HelperWork)?;
+    Ok(combined)
+}
+
+fn derive_generated_helper_work(
+    inputs: &GeneratedHelperInputs,
+    facts: StorageWorkFacts<'_>,
+) -> Result<operations::WorkLedger, Refusal> {
+    let mut combined = derive_generated_helper_profile_effects(inputs, facts)?;
     for source in &inputs.own_source {
         combined = combined
             .with_disjoint_own_source_work(source.as_ref().map_err(|_error| Refusal::HelperWork)?)
@@ -8255,6 +8962,10 @@ struct GeneratedSourceWork {
     // Retain the original narrow inspected subtotal; it is not full Work.
     helper_and_search: operations::WorkLedger,
     with_engine: Result<operations::WorkLedger, Refusal>,
+}
+
+fn component_cache_inline_bytes() -> usize {
+    size_of::<Cache>()
 }
 
 fn derive_partial_source_work(
@@ -8280,7 +8991,7 @@ fn derive_partial_source_work(
     // storage component above, not a physical/native-to-guest layout claim.
     let engine_work = facts
         .numeric
-        .program_engine_work(Some(size_of::<Cache>()))
+        .program_engine_work(Some(component_cache_inline_bytes()))
         .map_err(|_error| Refusal::HelperWork)
         .and_then(|engine| {
             helper_work
@@ -9378,6 +10089,7 @@ fn inspect_current_report(
                 own_types: source.own_types,
                 build: source.build,
                 numeric: source.numeric,
+                coordinator_source: source.coordinator_source,
                 calls: source.calls,
                 validation_forwarding: source.validation_forwarding,
                 caller: source.caller,
@@ -12388,6 +13100,7 @@ mod tests {
         let closed = result
             .as_ref()
             .expect("actual source stack formula and all cleanup phases");
+        assert_rejected_imp_stack_cap(inspection, closed);
         assert_admission_stack_receipt(&closed.source);
         assert_eq!(
             super::structural_stack_result(result),
@@ -12435,6 +13148,95 @@ mod tests {
         assert_nominal_stack_literal_controls(&closed.source.nominal);
         assert_complete_stack_phase_refusals(&closed.source);
         assert_complete_stack_join_refusals(&closed.source);
+    }
+
+    fn assert_rejected_imp_stack_cap(
+        inspection: &ReportInspection,
+        closed: &super::StructuralStackSourceClosure,
+    ) {
+        let retained = closed
+            .post_scrub_imp_cap
+            .as_ref()
+            .expect("paired Imp-only post-helper source receipt");
+        assert_eq!(
+            super::check_rejected_imp_stack_cap(&closed.source, retained),
+            Ok(())
+        );
+        let caller = inspection.caller.as_ref().unwrap();
+        assert_eq!(
+            caller.imp_preservation_source(&closed.source.admission.source.caller),
+            Ok(retained.preservation.clone())
+        );
+        assert_eq!(retained.request.name, "BidRequest");
+        assert_eq!(retained.impression.name, "Imp");
+        assert_eq!(retained.cleanup.phase, "rejected impression cleanup");
+        assert_eq!(retained.cleanup.owner, retained.impression);
+        assert_eq!(
+            retained.cleanup.requirement.exits,
+            ["normal", "returned_error", "unwind"]
+        );
+        assert_eq!(retained.cleanup.requirement.target_bytes, None);
+        assert_eq!(retained.cleanup.requirement.target_binding, None);
+        assert_rejected_imp_cap_refusals(&closed.source, retained);
+    }
+
+    fn assert_rejected_imp_cap_refusals(
+        source: &super::StructuralStackSourceOperands,
+        retained: &super::RejectedImpStackCap,
+    ) {
+        let mut wrong_cap = retained.clone();
+        let nodes = wrong_cap.caps.nodes.clone();
+        wrong_cap.caps.nodes = work::CapExpression::Add(Box::new(nodes.clone()), Box::new(nodes));
+        assert_eq!(
+            super::check_rejected_imp_stack_cap(source, &wrong_cap),
+            Err(Refusal::PostScrubImpressionCap)
+        );
+
+        let mut wrong_owner = retained.clone();
+        wrong_owner.impression = source.caller_nominal.report.root.clone();
+        assert_eq!(
+            super::check_rejected_imp_stack_cap(source, &wrong_owner),
+            Err(Refusal::PostScrubImpressionCap)
+        );
+
+        let mut missing_handoff = retained.clone();
+        assert!(!missing_handoff.handoffs.is_empty());
+        missing_handoff.handoffs.pop();
+        assert_eq!(
+            super::check_rejected_imp_stack_cap(source, &missing_handoff),
+            Err(Refusal::PostScrubImpressionCap)
+        );
+
+        for exit in ["normal", "returned_error", "unwind"] {
+            let mut wrong_cleanup = retained.clone();
+            assert_eq!(
+                wrong_cleanup.cleanup.requirement.exits,
+                ["normal", "returned_error", "unwind"]
+            );
+            wrong_cleanup
+                .cleanup
+                .requirement
+                .exits
+                .retain(|candidate| *candidate != exit);
+            assert_eq!(
+                super::check_rejected_imp_stack_cap(source, &wrong_cleanup),
+                Err(Refusal::PostScrubImpressionCap)
+            );
+        }
+
+        let mut drifted_admission = source.clone();
+        let original = drifted_admission
+            .admission
+            .source
+            .caller
+            .imp_mutation_calls
+            .first_mut()
+            .unwrap();
+        original.expression.push_str("_drift");
+        assert_eq!(
+            super::check_rejected_imp_stack_cap(&drifted_admission, retained),
+            Err(Refusal::IncompleteSource)
+        );
     }
 
     fn assert_admission_stack_receipt(source: &super::StructuralStackSourceOperands) {
@@ -13378,6 +14180,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn draft4_serial_peak_is_maximum_after_each_owning_bundle_overlap() {
+        let first = ("toy_first".to_owned(), "toy_marker".to_owned());
+        let second = ("toy_second".to_owned(), "toy_marker".to_owned());
+        let storage = super::SingleDispatchStorage {
+            owner_peaks: BTreeMap::from([(first.clone(), 100), (second.clone(), 120)]),
+            peak_bytes: 120,
+        };
+        for (keys, expected_first, expected_second, expected_peak) in [
+            (vec![], 100, 120, 120),
+            (vec![first.clone()], 124, 120, 124),
+            (vec![second.clone()], 100, 144, 144),
+            (vec![first.clone(), second.clone()], 124, 144, 144),
+        ] {
+            let owners = keys
+                .into_iter()
+                .map(|(owner, marker)| super::Draft4TemporaryOwner { owner, marker })
+                .collect::<Vec<_>>();
+            let composed = super::compose_draft4_temporary_peaks(&storage, &owners).unwrap();
+            assert_eq!(
+                composed.owner_peaks,
+                BTreeMap::from([
+                    (first.clone(), expected_first),
+                    (second.clone(), expected_second)
+                ])
+            );
+            assert_eq!(composed.peak_bytes, expected_peak);
+        }
+    }
+
     fn assert_storage_completion_status(inspection: &ReportInspection) {
         let composed_storage = inspection
             .derivations
@@ -13575,6 +14407,9 @@ mod tests {
             GeneratedLayoutKey, GeneratedWorkLayouts, GeneratedWorkRefusal,
         };
 
+        assert_generated_symbolic_expression(inspection);
+        super::generated_work::assert_numeric_consistency(inspection);
+        super::generated_work::assert_generated_admission_quantification(inspection);
         let projection = inspection
             .derivations
             .generated_work_source
@@ -13618,6 +14453,60 @@ mod tests {
                 GeneratedLayoutKey::MetaCache
             )),
         );
+    }
+
+    fn assert_generated_symbolic_expression(inspection: &ReportInspection) {
+        use super::operations::premises::generated::{
+            GeneratedLayoutKey, GeneratedWorkLayouts, GeneratedWorkRefusal,
+            symbolic::{self, CheckedFunction, RequiredJoin},
+        };
+
+        let source = inspection
+            .derivations
+            .generated_work_source
+            .as_ref()
+            .unwrap();
+        let format = &inspection
+            .derivations
+            .format_stack_source
+            .as_ref()
+            .unwrap()
+            .source;
+        let expression = symbolic::fold(
+            &inspection.numeric.generated(),
+            source,
+            &inspection.histories,
+            format,
+            &inspection.calls,
+        )
+        .unwrap();
+        assert_eq!(symbolic::common_domain(source, &expression), Ok(()));
+        assert_eq!(expression.layouts, source.layout_requirements().unwrap());
+        assert_eq!(expression.population_caps.len(), source.declarations.len());
+        let outputs = expression
+            .required_joins
+            .iter()
+            .filter(|join| matches!(join, RequiredJoin::FactoryOutputConsumption { .. }))
+            .count();
+        assert_eq!(outputs, source.declarations.len());
+        let missing = GeneratedWorkLayouts {
+            cache_inline_bytes: None,
+            transfers: BTreeMap::new(),
+        };
+        for (unit, (function, b, c)) in expression.coefficients().into_iter().enumerate() {
+            assert_eq!(function.unit, unit);
+            assert_eq!(
+                function.function,
+                CheckedFunction::GeneratedBoundaryKernelAtSourceCaps
+            );
+            assert_eq!((b, c), (0, 0));
+            assert_eq!(
+                function.evaluate(&missing),
+                Err(GeneratedWorkRefusal::MissingLayout(
+                    GeneratedLayoutKey::MetaCache
+                ))
+            );
+        }
     }
 
     fn assert_source_storage_peak_join_refusals(inspection: &ReportInspection) {
@@ -14544,6 +15433,9 @@ mod tests {
     }
 
     fn assert_coordinator_source_work(inspection: &ReportInspection) {
+        super::caller_work::assert_inspection(inspection);
+        assert_symbolic_storage_source_algebra(inspection);
+        assert_actual_symbolic_storage_parts(inspection);
         assert_actual_caller_storage_source(inspection);
         assert_actual_coordinator_scalar_storage(
             inspection
@@ -14578,6 +15470,215 @@ mod tests {
         ] {
             assert_eq!(base[index], Some(expected));
         }
+    }
+
+    fn assert_actual_symbolic_storage_parts(inspection: &ReportInspection) {
+        let parts = inspection
+            .derivations
+            .symbolic_storage_source
+            .as_ref()
+            .expect("actual source/type/premise storage operands close together");
+        let caller = inspection
+            .derivations
+            .caller_storage_source
+            .as_ref()
+            .unwrap();
+        let coordinator = inspection
+            .derivations
+            .coordinator_scalar_storage
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            &parts.existing_request_owner,
+            caller.coverage.borrowed_storage()
+        );
+        assert_eq!(parts.coordinator, coordinator.native_helpers);
+        assert_eq!(parts.coordinator_effects, coordinator.sites);
+        assert_eq!(parts.scalar_exclusion, coordinator.scalar_exclusion);
+        assert!(!parts.catalogue_owners.is_empty());
+        assert!(!parts.format_paths.is_empty());
+        assert!(
+            parts
+                .helper_effects
+                .components()
+                .iter()
+                .any(|component| component.is_some_and(|value| value > 0))
+        );
+        assert_eq!(
+            super::reached_storage_effects(&inspection.derivations.generated_storage),
+            Ok(parts.primitives.clone())
+        );
+        assert_eq!(
+            super::checked_reporting_handoff(caller),
+            Ok(parts.external_reporting_handoff.clone())
+        );
+        assert_eq!(
+            super::entropy_storage_constructors(&inspection.derivations.generated_storage),
+            Ok(parts.entropy.clone())
+        );
+        let outer = inspection
+            .derivations
+            .partial_structural_stack_source
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            super::checked_storage_expiry(caller, outer),
+            Ok(parts.expiry.clone())
+        );
+        assert_actual_symbolic_storage_expression(parts, caller);
+    }
+
+    fn assert_actual_symbolic_storage_expression(
+        parts: &super::SymbolicStorageParts,
+        caller: &super::CallerStorageSourceComposition,
+    ) {
+        let super::SymbolicStorageExpression::Sum(terms) = &parts.expression else {
+            panic!("schema contributions retain conservative overlap");
+        };
+        let [
+            super::SymbolicStorageExpression::SchemaReporting(reporting),
+            super::SymbolicStorageExpression::SerialDispatch(serial),
+            super::SymbolicStorageExpression::BorrowedEnvironments {
+                environments,
+                inline_upper,
+            },
+            super::SymbolicStorageExpression::EntropyBoundaries(entropy),
+        ] = terms.as_slice()
+        else {
+            panic!("reporting, serial temporaries, borrowed environments");
+        };
+        assert_eq!(&**reporting, caller.coverage.reporting_requested_bytes());
+        assert!(!serial.owner_peaks.is_empty());
+        assert!(!environments.is_empty());
+        assert!(*inline_upper > 0);
+        assert_eq!(
+            parts.entropy.slot,
+            super::THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT
+        );
+        assert_eq!(
+            parts.entropy.constructor_service_slot,
+            "entropy_service_facts"
+        );
+        assert_eq!(parts.entropy.target_bytes, None);
+        assert_eq!(&**entropy, &parts.entropy);
+        assert!(!parts.entropy.constructors.is_empty());
+        assert!(!parts.default_release.premise().targets().is_empty());
+        for (owner, _) in &caller.fields {
+            assert_eq!(
+                parts.default_release.effect(owner),
+                Ok(type_support::RequestedHeapReleaseEffect::ReleaseExistingOnly)
+            );
+        }
+    }
+
+    fn independent_symbolic_serial_storage(
+        inspection: &ReportInspection,
+    ) -> super::SingleDispatchStorage {
+        let mut peaks = inspection
+            .derivations
+            .single_dispatch_storage
+            .as_ref()
+            .unwrap()
+            .owner_peaks
+            .clone();
+        for schedule in &inspection.derivations.generated_storage {
+            if schedule
+                .schedule
+                .primitive_storage()
+                .any(|(_, _, _, effect)| {
+                    effect == Some(super::storage::PrimitiveStorageEffect::Draft4StringTemporary)
+                })
+            {
+                let peak = peaks
+                    .get_mut(&(schedule.owner.clone(), schedule.marker.clone()))
+                    .unwrap();
+                *peak = peak
+                    .checked_add(super::DRAFT4_TEMPORARY_PEAK_BYTES)
+                    .unwrap();
+            }
+        }
+        let peak_bytes = peaks.values().copied().max().unwrap();
+        super::SingleDispatchStorage {
+            owner_peaks: peaks,
+            peak_bytes,
+        }
+    }
+
+    fn assert_symbolic_storage_source_algebra(inspection: &ReportInspection) {
+        use super::SymbolicStorageExpression::{
+            BorrowedEnvironments, EntropyBoundaries, SchemaReporting, SerialDispatch, Sum,
+        };
+        let parts = inspection
+            .derivations
+            .symbolic_storage_source
+            .as_ref()
+            .unwrap();
+        let caller = inspection
+            .derivations
+            .caller_storage_source
+            .as_ref()
+            .unwrap();
+        let native = inspection
+            .derivations
+            .coordinator_source_work
+            .as_ref()
+            .unwrap()
+            .source
+            .native_closures
+            .as_ref()
+            .unwrap();
+        let inline_upper = native
+            .environments
+            .iter()
+            .try_fold(0_u64, |total, lifetime| {
+                let slots = lifetime
+                    .environment
+                    .capture_occurrences_upper
+                    .checked_add(1)?;
+                total.checked_add(slots.checked_mul(128)?)
+            })
+            .unwrap();
+        assert_eq!(
+            parts.expression,
+            Sum(vec![
+                SchemaReporting(Box::new(
+                    caller.coverage.reporting_requested_bytes().clone()
+                )),
+                SerialDispatch(independent_symbolic_serial_storage(inspection)),
+                BorrowedEnvironments {
+                    environments: native.environments.clone(),
+                    inline_upper
+                },
+                EntropyBoundaries(Box::new(parts.entropy.clone())),
+            ])
+        );
+        // The source owner already requires this receipt in common_coverage.
+        // Retain that check here; do not introduce a second proof owner/gate.
+        let inputs = inspection
+            .caller
+            .as_ref()
+            .unwrap()
+            .storage_coverage_inputs()
+            .unwrap();
+        assert_eq!(
+            caller.coverage.imp_preservation(),
+            inputs.imp_preservation()
+        );
+        let mut unknown = caller.fields[1].0.clone();
+        unknown.name.push_str("_Unlisted");
+        assert_eq!(
+            parts.default_release.effect(&unknown).map_err(|_error| ()),
+            Err(())
+        );
+        assert_eq!(parts.entropy.target_bytes, None);
+        assert_eq!(
+            parts.entropy.constructor_service_slot,
+            "entropy_service_facts"
+        );
+        assert_eq!(
+            parts.entropy.slot,
+            super::THREAD_RETAINED_RANDOM_STATE_STORAGE_FACT
+        );
     }
 
     fn assert_actual_caller_storage_source(inspection: &ReportInspection) {

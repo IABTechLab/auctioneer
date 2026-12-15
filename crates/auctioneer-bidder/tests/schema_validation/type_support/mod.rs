@@ -10,9 +10,10 @@ mod witness;
 pub(super) use current::{Inspection, assert_current, inspect};
 pub(super) use graph::Id;
 pub(super) use retirement::{
-    CallerCoverageOperands, CallerStorageBound, CallerStorageClosure, CallerStorageRequirement,
-    LastRelease, NominalRule, NormalRetirement, NormalRetirementRefusal, Rule,
-    SchemaFieldBindingRefusal, SchemaLifeEffect,
+    CallerBorrowedStorageOperands, CallerCoverageOperands, CallerStorageBound,
+    CallerStorageClosure, CallerStorageRequirement, DefaultReleaseStorage, LastRelease,
+    NominalRule, NormalRetirement, NormalRetirementRefusal, OwnedNormalRetirement,
+    RequestedHeapReleaseEffect, Rule, SchemaFieldBindingRefusal, SchemaLifeEffect,
 };
 
 use super::handoff::SourceInputs;

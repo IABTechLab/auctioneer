@@ -77,6 +77,7 @@ pub(in crate::schema_validation) struct SourceCallCensus {
     pub coordinator: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
     pub formats: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
     pub validation_forwarding: Option<operations::source_syntax::OriginalCall>,
+    pub validation_forwarding_source: Option<operations::source_syntax::Ast<syn::ItemFn>>,
     pub dispatch: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
     pub forwarding: BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
 }
@@ -369,6 +370,7 @@ fn inspect_bound_histories(
             coordinator: schedule.coordinator,
             formats: formats.functions,
             validation_forwarding,
+            validation_forwarding_source: formats.validation_forwarding_source.ok(),
             dispatch,
             forwarding: schedule.forwarding,
         },

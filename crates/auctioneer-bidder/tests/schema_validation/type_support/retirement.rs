@@ -7,11 +7,13 @@
 //! Exact types remain in the paired `Graph`; `Closure` alone is not source proof.
 
 use super::graph::{Body, Field, Graph, Id, Ty, Variant};
-use crate::schema_validation::operations::premises::CurrentPremiseObservation;
+use crate::schema_validation::operations::premises::{
+    CurrentPremiseObservation, DefaultRetirementStoragePremise,
+};
 use crate::schema_validation::work::{
-    BorrowDuty, CallerCoverageInputs, CallerInspection, CallerKeyBytes, CallerPopulationLineage,
-    CallerStorageSource, CapExpression, CheckedCallerSignature, SourceAnchor, SourceLifeRule,
-    SourceRole,
+    BorrowDuty, CallerCoverageInputs, CallerImpPreservation, CallerInspection, CallerKeyBytes,
+    CallerPopulationLineage, CallerStorageSource, CapExpression, CheckedCallerSignature,
+    SourceAnchor, SourceLifeRule, SourceRole,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ptr::eq;
@@ -92,6 +94,28 @@ pub(in crate::schema_validation) struct NormalRetirement<'a> {
     last_release: LastRelease,
 }
 
+/// Owned graph/rule projection minted while the original source pair lives.
+/// Reborrowing verifies correspondence; it is not a new reader or admission.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct OwnedNormalRetirement {
+    graph: Graph,
+    closure: Closure,
+    last_release: LastRelease,
+}
+
+impl OwnedNormalRetirement {
+    pub(in crate::schema_validation) fn paired(
+        &self,
+    ) -> Result<NormalRetirement<'_>, NormalRetirementRefusal> {
+        if derive(&self.graph).as_ref() != Ok(&self.closure) {
+            return Err(NormalRetirementRefusal::Correspondence);
+        }
+        let mut paired = NormalRetirement::new(&self.graph, &self.closure)?;
+        paired.last_release = self.last_release;
+        Ok(paired)
+    }
+}
+
 impl<'a> NormalRetirement<'a> {
     pub(super) fn new(
         graph: &'a Graph,
@@ -121,6 +145,37 @@ impl<'a> NormalRetirement<'a> {
 
     pub(in crate::schema_validation) const fn last_release(&self) -> LastRelease {
         self.last_release
+    }
+
+    pub(in crate::schema_validation) fn owned_projection(
+        &self,
+    ) -> Result<OwnedNormalRetirement, NormalRetirementRefusal> {
+        if derive(self.graph).as_ref() != Ok(self.closure) {
+            return Err(NormalRetirementRefusal::Correspondence);
+        }
+        Ok(OwnedNormalRetirement {
+            graph: self.graph.clone(),
+            closure: self.closure.clone(),
+            last_release: self.last_release,
+        })
+    }
+
+    /// Logical requested-heap effect of the existing default release profiles.
+    /// Counts/depth and allocator-body physical effects are separate owners.
+    pub(in crate::schema_validation) fn default_release_storage(
+        &self,
+        numeric: &CurrentPremiseObservation,
+    ) -> Result<DefaultReleaseStorage, ReleaseStorageRefusal> {
+        let premise = numeric
+            .default_retirement_storage_premise()
+            .map_err(|_error| ReleaseStorageRefusal::Premise)?;
+        let effects = release_storage_effects(self.graph, self.closure)?;
+        Ok(DefaultReleaseStorage {
+            graph: self.graph.clone(),
+            rules: self.closure.clone(),
+            premise,
+            effects,
+        })
     }
 
     pub(in crate::schema_validation) fn bind_caller_storage(
@@ -529,12 +584,16 @@ impl CallerBorrowedStorageOperands {
 /// must still be composed there; success is not a whole-Storage marker.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CallerCoverageOperands {
+    imp_preservation: CallerImpPreservation,
     populations: CallerPopulationLineage,
     reporting_requested_bytes: CallerStorageBound,
     borrowed_storage: CallerBorrowedStorageOperands,
 }
 
 impl CallerCoverageOperands {
+    pub(in crate::schema_validation) fn imp_preservation(&self) -> &CallerImpPreservation {
+        &self.imp_preservation
+    }
     pub(in crate::schema_validation) fn populations(&self) -> &CallerPopulationLineage {
         &self.populations
     }
@@ -600,6 +659,8 @@ impl CallerStorageClosure<'_> {
             || inputs.lineage().impressions() != self.source.impressions()
             || inputs.lineage().bidders() != self.source.bidders()
             || inputs.lineage().scoped_nodes() != self.source.scoped_nodes()
+            || inputs.imp_preservation().impressions_upper() != self.source.impressions()
+            || inputs.imp_preservation().imp_nodes_upper() != self.source.scoped_nodes()
         {
             return Err(SchemaFieldBindingRefusal::PopulationCorrespondence);
         }
@@ -624,6 +685,7 @@ impl CallerStorageClosure<'_> {
             return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
         }
         Ok(CallerCoverageOperands {
+            imp_preservation: inputs.imp_preservation().clone(),
             populations: inputs.lineage().clone(),
             reporting_requested_bytes,
             borrowed_storage: CallerBorrowedStorageOperands {
@@ -779,6 +841,133 @@ fn mutable_nominal_parameter(
         return Err(SchemaFieldBindingRefusal::SignatureShape);
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum RequestedHeapReleaseEffect {
+    // No numeric zero inferred from work. The conditional standard profile
+    // releases existing backing owners and recursively releases children.
+    ReleaseExistingOnly,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum ReleaseStorageRefusal {
+    Premise,
+    SourceRulePair,
+    MissingOwner,
+}
+
+/// Owned diagnostic projection made while the original source pair is held.
+/// Both source topology and rules remain paired; rules alone grant nothing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct DefaultReleaseStorage {
+    graph: Graph,
+    rules: Closure,
+    premise: DefaultRetirementStoragePremise,
+    effects: BTreeSet<Id>,
+}
+
+impl DefaultReleaseStorage {
+    pub(in crate::schema_validation) fn roots(&self) -> &[Id] {
+        &self.graph.roots
+    }
+    pub(in crate::schema_validation) fn premise(&self) -> &DefaultRetirementStoragePremise {
+        &self.premise
+    }
+    pub(in crate::schema_validation) fn effect(
+        &self,
+        owner: &Id,
+    ) -> Result<RequestedHeapReleaseEffect, ReleaseStorageRefusal> {
+        // Read both halves even in the retained owned projection.
+        if !self.graph.nodes.contains_key(owner) || !self.rules.nodes.contains_key(owner) {
+            return Err(ReleaseStorageRefusal::MissingOwner);
+        }
+        release_storage_effect(&self.effects, owner)
+    }
+}
+
+fn release_storage_effects(
+    graph: &Graph,
+    closure: &Closure,
+) -> Result<BTreeSet<Id>, ReleaseStorageRefusal> {
+    if derive(graph).as_ref() != Ok(closure)
+        || graph.roots != closure.roots
+        || !graph.nodes.keys().eq(closure.nodes.keys())
+    {
+        return Err(ReleaseStorageRefusal::SourceRulePair);
+    }
+    let mut effects = BTreeSet::new();
+    for (owner, rule) in &closure.nodes {
+        release_nominal_storage(rule, closure)?;
+        effects.insert(owner.clone());
+    }
+    Ok(effects)
+}
+
+fn release_storage_effect(
+    effects: &BTreeSet<Id>,
+    owner: &Id,
+) -> Result<RequestedHeapReleaseEffect, ReleaseStorageRefusal> {
+    if effects.contains(owner) {
+        Ok(RequestedHeapReleaseEffect::ReleaseExistingOnly)
+    } else {
+        Err(ReleaseStorageRefusal::MissingOwner)
+    }
+}
+
+fn release_nominal_storage(
+    nominal: &NominalRule,
+    closure: &Closure,
+) -> Result<(), ReleaseStorageRefusal> {
+    match nominal {
+        NominalRule::Struct(fields) => {
+            for (_, field) in fields {
+                release_rule_storage(field, closure)?;
+            }
+        }
+        NominalRule::ScalarEnum => {}
+        NominalRule::FixedPayloadEnum(variants) => {
+            // Classification covers each possible active variant; it never
+            // sums variants or invents a population of initialized children.
+            for variant in variants {
+                for (_, _, field) in &variant.fields {
+                    release_rule_storage(field, closure)?;
+                }
+            }
+        }
+        NominalRule::JsonField { payload } => release_rule_storage(payload, closure)?,
+    }
+    Ok(())
+}
+
+fn release_rule_storage(rule: &Rule, closure: &Closure) -> Result<(), ReleaseStorageRefusal> {
+    match rule {
+        // String/raw string free their existing backing owner. Value/Number
+        // are only the existing ordinary dependency profiles, never a new
+        // interpreter or a custom/shared ownership generalization.
+        Rule::Scalar | Rule::String | Rule::RawString | Rule::Value | Rule::Number => Ok(()),
+        Rule::Own(owner) => {
+            // The paired derivation above proves acyclicity, and the outer
+            // pass checks every reachable nominal. Do not expand each shared
+            // declaration path repeatedly or inspect runtime populations.
+            closure
+                .nodes
+                .get(owner)
+                .map(|_| ())
+                .ok_or(ReleaseStorageRefusal::MissingOwner)
+        }
+        Rule::Option(child) | Rule::Vector(child) | Rule::SizedBox(child) => {
+            // Default drop, retain release and unwind guards move/release
+            // existing owners; no reserve/clone/construction row is applied.
+            release_rule_storage(child, closure)
+        }
+        Rule::TreeMap { key, value } => {
+            // The approved consuming/deallocating traversal holds its guard
+            // and navigation state inline; child effects remain recursive.
+            release_rule_storage(key, closure)?;
+            release_rule_storage(value, closure)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1240,6 +1429,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn toy_caller_reporting_retains_the_complete_symbolic_allocation_recipe() {
+        use super::CallerStorageBound::{
+            Add, CallerCap, Inline, Literal, Maximum, Multiply, PreparedRootKeyBytes, ReportingNode,
+        };
+        let caller = storage_source_fixture();
+        let graph = caller_storage_graph();
+        let closure = derive(&graph).unwrap();
+        let normal = NormalRetirement::new(&graph, &closure).unwrap();
+        let joined = normal.bind_caller_storage(&caller).unwrap();
+        let source = joined.source();
+        let message_bytes = source
+            .fixed_messages()
+            .iter()
+            .map(|(_, bytes)| *bytes)
+            .max()
+            .unwrap();
+        let entry = joined.fields().report().id().clone();
+        let key = joined.fields().key().id().clone();
+        let pushes = Maximum(vec![Literal(1), CallerCap(source.impressions().clone())]);
+        let expected = Multiply(vec![
+            CallerCap(source.bidders().clone()),
+            Add(vec![
+                PreparedRootKeyBytes(source.key_bytes().clone()),
+                Multiply(vec![
+                    Literal(66),
+                    ReportingNode {
+                        key,
+                        entry: entry.clone(),
+                    },
+                ]),
+                Multiply(vec![pushes.clone(), Literal(message_bytes)]),
+                Multiply(vec![
+                    Literal(2),
+                    Maximum(vec![Literal(8), Multiply(vec![Literal(2), pushes])]),
+                    Inline(entry),
+                ]),
+            ]),
+        ]);
+        // Symbolic identities/operations only, never assigned target sizes.
+        assert_eq!(joined.requested_bytes_upper(), &expected);
+    }
+
     fn assert_caller_coverage_operands(
         joined: &super::CallerStorageClosure<'_>,
         caller: &super::CallerInspection,
@@ -1258,6 +1490,17 @@ mod tests {
             joined.requested_bytes_upper()
         );
         assert_eq!(borrowed.nodes_upper(), joined.source().scoped_nodes());
+        assert_eq!(coverage.imp_preservation(), inputs.imp_preservation());
+        assert_eq!(
+            coverage.imp_preservation().impressions_upper(),
+            joined.source().impressions()
+        );
+        assert_eq!(
+            coverage.imp_preservation().imp_nodes_upper(),
+            borrowed.nodes_upper()
+        );
+        assert_eq!(coverage.imp_preservation().identities().len(), 5);
+        assert_eq!(coverage.imp_preservation().removals().len(), 3);
         assert_eq!(borrowed.key_bytes(), joined.source().key_bytes());
         assert_eq!(borrowed.borrow(), inputs.lineage().borrow());
         assert_eq!(borrowed.source_limits(), joined.source().request_limits());
@@ -1361,6 +1604,61 @@ mod tests {
         assert_eq!(
             changed_source_view.paired_field(&owner("FakeParent"), "missing"),
             Err(super::SchemaFieldBindingRefusal::FieldShape)
+        );
+    }
+
+    #[test]
+    fn default_release_storage_classifies_without_runtime_counts_or_depth() {
+        let graph = fixture();
+        let closure = derive(&graph).unwrap();
+        let effects = super::release_storage_effects(&graph, &closure).unwrap();
+        assert_eq!(
+            effects.iter().collect::<Vec<_>>(),
+            graph.nodes.keys().collect::<Vec<_>>()
+        );
+        for owner in graph.nodes.keys() {
+            assert_eq!(
+                super::release_storage_effect(&effects, owner),
+                Ok(super::RequestedHeapReleaseEffect::ReleaseExistingOnly)
+            );
+        }
+        // Type/profile eligibility is not a source population, cleanup price,
+        // last-release schedule, allocator-body bound or target layout fact.
+        let normal = NormalRetirement::new(&graph, &closure).unwrap();
+        assert_eq!(normal.last_release(), LastRelease::Unresolved);
+    }
+
+    #[test]
+    fn default_release_storage_refuses_stale_or_unknown_ownership() {
+        let graph = fixture();
+        let mut stale = derive(&graph).unwrap();
+        let NominalRule::Struct(fields) = stale.nodes.get_mut(&owner("FakeParent")).unwrap() else {
+            panic!("fixture parent");
+        };
+        fields
+            .iter_mut()
+            .find(|(name, _)| name == "message")
+            .unwrap()
+            .1 = Rule::Scalar;
+        assert_eq!(
+            super::release_storage_effects(&graph, &stale),
+            Err(super::ReleaseStorageRefusal::SourceRulePair)
+        );
+        let mut unknown = fixture();
+        unknown.nodes.insert(
+            owner("FakeChild"),
+            Body::Struct(vec![field(
+                "shared",
+                external(
+                    "std::sync::Arc",
+                    vec![external("std::string::String", vec![])],
+                ),
+            )]),
+        );
+        let original = derive(&graph).unwrap();
+        assert_eq!(
+            super::release_storage_effects(&unknown, &original),
+            Err(super::ReleaseStorageRefusal::SourceRulePair)
         );
     }
 

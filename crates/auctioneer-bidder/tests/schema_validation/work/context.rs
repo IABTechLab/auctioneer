@@ -108,6 +108,40 @@ pub(in crate::schema_validation) struct NativePolicySource<'a> {
 }
 
 impl CoordinatorSources {
+    pub(in crate::schema_validation) fn checked_json_field_view(
+        &self,
+    ) -> Result<(&syn::ImplItemFn, String), Refusal> {
+        checked_retained_items(
+            &self.definitions,
+            SourceRole::JsonField,
+            json_field_recipe(),
+        )?;
+        let mut selected = None;
+        for (role, item) in &self.definitions {
+            if *role != SourceRole::JsonField {
+                continue;
+            }
+            if let syn::Item::Impl(implementation) = item
+                && implementation.trait_.is_none()
+            {
+                for member in &implementation.items {
+                    if let syn::ImplItem::Fn(method) = member
+                        && method.sig.ident == "as_ref"
+                    {
+                        let identity = format!(
+                            "JsonField::{}::{}",
+                            tokens(&implementation.self_ty),
+                            method.sig.ident
+                        );
+                        if selected.replace((method, identity)).is_some() {
+                            return Err(Refusal::UnsupportedContext);
+                        }
+                    }
+                }
+            }
+        }
+        selected.ok_or(Refusal::UnsupportedContext)
+    }
     pub(super) fn checked_exchange_admit(&self) -> Result<&syn::ItemFn, Refusal> {
         checked_retained_items(
             &self.definitions,
@@ -1409,6 +1443,9 @@ pub(super) fn matched_definitions(
         ),
     ] {
         let parsed = parse(bytes, role)?;
+        if role == SourceRole::JsonField {
+            checked_json_field_scope(&parsed, &supported)?;
+        }
         if role == SourceRole::Native {
             let selected = require_recipe(&parsed, native_initialization_recipe(), role)?
                 .into_iter()
@@ -1503,6 +1540,55 @@ fn nonempty_collection(value: &Value) -> bool {
 // change the implicit cleanup of the matched input/Counter types. Test-only
 // modules cannot affect this production closure; unused functions may remain
 // only when their syntax introduces no additional items or macro effects.
+
+fn checked_json_field_scope(actual: &syn::File, supported: &syn::File) -> Result<(), Refusal> {
+    let namespace: syn::File = syn::parse_quote! {
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+        const _: fn(JsonField<()>) -> Option<()> = move_payload::<()>;
+    };
+    let test_attribute: syn::Attribute = syn::parse_quote!(#[cfg(test)]);
+    for item in &actual.items {
+        if supported
+            .items
+            .iter()
+            .chain(&namespace.items)
+            .any(|expected| recipe_item_matches(item, expected))
+        {
+            continue;
+        }
+        let admitted = match item {
+            syn::Item::Mod(module) => {
+                module.attrs.len() == 1
+                    && module
+                        .attrs
+                        .first()
+                        .is_some_and(|attr| tokens(attr) == tokens(&test_attribute))
+            }
+            syn::Item::Fn(function) => unmatched_input_function(function, supported),
+            syn::Item::Impl(implementation) => {
+                implementation.trait_.is_some() && implementation.attrs.iter().all(literal_doc)
+            }
+            syn::Item::Const(_)
+            | syn::Item::Enum(_)
+            | syn::Item::ExternCrate(_)
+            | syn::Item::ForeignMod(_)
+            | syn::Item::Macro(_)
+            | syn::Item::Static(_)
+            | syn::Item::Struct(_)
+            | syn::Item::Trait(_)
+            | syn::Item::TraitAlias(_)
+            | syn::Item::Type(_)
+            | syn::Item::Union(_)
+            | syn::Item::Use(_)
+            | syn::Item::Verbatim(_)
+            | _ => false,
+        };
+        if !admitted {
+            return Err(Refusal::SourceShape(SourceRole::JsonField));
+        }
+    }
+    Ok(())
+}
 fn require_input_ownership(
     actual: &syn::File,
     supported: &syn::File,

@@ -28,6 +28,18 @@ const MODEL_PATHS: [&str; 19] = [
     "crates/auctioneer-openrtb/src/types/user.rs",
 ];
 
+const CALLER_SUPPORT_PATHS: [&str; 5] = [
+    "crates/auctioneer-exchange/src/privacy_projection.rs",
+    "crates/auctioneer-exchange/src/scrub/classified.rs",
+    "crates/auctioneer-exchange/src/scrub/fields.rs",
+    "crates/auctioneer-exchange/src/scrub/mod.rs",
+    "crates/auctioneer-exchange/src/scrub/limits.rs",
+];
+
+fn model_paths() -> impl Iterator<Item = &'static str> {
+    MODEL_PATHS.into_iter().chain(CALLER_SUPPORT_PATHS)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Refusal {
     Manifest,
@@ -66,7 +78,7 @@ fn check<'a>(manifest: &Value, source: &impl Fn(&str) -> Option<(&'a [u8], &'a s
         .pointer("/identity/inputs")
         .and_then(Value::as_array)
         .ok_or(Refusal::Inputs)?;
-    for path in MODEL_PATHS {
+    for path in model_paths() {
         let mut matching = rows.iter().filter(|row| row["id"].as_str() == Some(path));
         let row = matching.next().ok_or(Refusal::Missing(path))?;
         if matching.next().is_some() {
@@ -85,7 +97,7 @@ fn check<'a>(manifest: &Value, source: &impl Fn(&str) -> Option<(&'a [u8], &'a s
         .iter()
         .filter(|row| row["kind"] == "ModelSource")
         .count()
-        != MODEL_PATHS.len()
+        != model_paths().count()
     {
         return Err(Refusal::Extra);
     }
@@ -96,9 +108,8 @@ fn check<'a>(manifest: &Value, source: &impl Fn(&str) -> Option<(&'a [u8], &'a s
 fn fixture_manifest<'a>(
     source: &impl Fn(&str) -> Option<(&'a [u8], &'a str)>,
 ) -> Result<Value, Refusal> {
-    let mut rows = MODEL_PATHS
-        .iter()
-        .map(|&path| {
+    let mut rows = model_paths()
+        .map(|path| {
             let (_, sha256) = source(path).ok_or(Refusal::Source(path))?;
             Ok(json!({"id":path,"kind":"ModelSource","sha256":sha256}))
         })
@@ -255,8 +266,8 @@ pub(in crate::schema_validation) fn assert_controls_retained(result: &Inspection
 #[cfg(test)]
 mod tests {
     use super::{
-        Inspection, MODEL_PATHS, assert_controls_retained, check, controls, digest,
-        fixture_manifest,
+        CALLER_SUPPORT_PATHS, Inspection, MODEL_PATHS, assert_controls_retained, check, controls,
+        digest, fixture_manifest,
     };
 
     #[test]
@@ -264,8 +275,7 @@ mod tests {
         let bytes = b"model-source guard fixture".as_slice();
         let sha256 = digest(bytes);
         let source = |path: &str| {
-            MODEL_PATHS
-                .contains(&path)
+            (MODEL_PATHS.contains(&path) || CALLER_SUPPORT_PATHS.contains(&path))
                 .then_some((bytes, sha256.as_str()))
         };
         let manifest = fixture_manifest(&source).unwrap();
