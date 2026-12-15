@@ -39,7 +39,7 @@ pub(super) mod partition;
 mod prefix;
 pub(super) mod preflight;
 pub(super) mod source_events;
-use super::operations::{self, Primitive, model::Recipe};
+use super::operations::{self, Primitive};
 #[cfg(test)]
 use crate::schema_build::application::CapturedSeed;
 use crate::schema_build::{RegistryProjection, ResolvedRegexDependencies};
@@ -71,7 +71,6 @@ pub(super) use histories::{
 };
 pub(super) use prefix::{ScalarContract, ScalarRefusal, scalar_source_dispositions};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;
 
 pub(super) fn source_refusal(stage: &str, owner: Option<(&str, &str)>) {
@@ -305,18 +304,6 @@ struct PrefixCounts {
     input_unresolved_calls: Vec<&'static str>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
-struct RecipeCounts {
-    root_entries: u64,
-    helpers: BTreeMap<String, u64>,
-    iterator_callbacks: u64,
-    searches: u64,
-    fresh_cache_calls: u64,
-    cache_drop_entries: u64,
-    seed_invocations: Option<u64>,
-    unresolved: Vec<Primitive>,
-}
-
 // This validates conditional source data, not a sealed descriptor capability.
 pub(super) fn bind_attempt_context<'a>(
     binding: &'a ContextBinding<'a>,
@@ -508,408 +495,425 @@ fn native_prefix_path(
     Ok(shape)
 }
 
-fn recipe_counts(
-    context: &AttemptContext<'_>,
-    recipe: &Recipe,
-    dimensions: SchemaInputStats,
-    attempts: u64,
-) -> Result<RecipeCounts, Refusal> {
-    if recipe.roots.is_empty()
-        || dimensions.nodes == 0
-        || dimensions.serialized_bytes > context.native_input_limits.serialized_bytes
-        || dimensions.nodes > context.native_input_limits.nodes
-        || dimensions.max_depth > context.native_input_limits.depth
-    {
-        return Err(Refusal::UnsupportedContext);
-    }
-    let mut counts = empty_recipe_counts();
-    counts.root_entries = attempts
-        .checked_mul(u64::try_from(recipe.roots.len()).map_err(|_error| Refusal::Overflow)?)
-        .ok_or(Refusal::Overflow)?;
-    let mut active = BTreeSet::new();
-    for root in &recipe.roots {
-        let function = recipe
-            .functions
-            .get(root)
-            .ok_or(Refusal::UnsupportedContext)?;
-        if !active.insert(*root) {
-            return Err(Refusal::UnsupportedContext);
-        }
-        let root_counts = count_operation(
-            recipe,
-            &function.body,
-            dimensions.nodes,
-            attempts,
-            &mut active,
-        )?;
-        active.remove(root);
-        add_recipe_counts(&mut counts, root_counts)?;
-    }
-    // Source requirements survive zero invocation. A synthetic zero count is
-    // not an absence proof for the ordinary primitive closure or hash seeding.
-    counts.unresolved = source_duties(recipe)?.into_iter().collect();
-    // These are individual engine-cache constructor/drop bounds, unlike the
-    // native prefix's validation-wrapper episode count. Fields remain distinct.
-    counts.cache_drop_entries = counts.fresh_cache_calls;
-    Ok(counts)
-}
-
-fn empty_recipe_counts() -> RecipeCounts {
-    RecipeCounts {
-        root_entries: 0,
-        helpers: BTreeMap::new(),
-        iterator_callbacks: 0,
-        searches: 0,
-        fresh_cache_calls: 0,
-        cache_drop_entries: 0,
-        seed_invocations: None,
-        unresolved: Vec::new(),
-    }
-}
-
-fn add_recipe_counts(total: &mut RecipeCounts, next: RecipeCounts) -> Result<(), Refusal> {
-    checked_add(&mut total.root_entries, next.root_entries)?;
-    checked_add(&mut total.iterator_callbacks, next.iterator_callbacks)?;
-    checked_add(&mut total.searches, next.searches)?;
-    checked_add(&mut total.fresh_cache_calls, next.fresh_cache_calls)?;
-    checked_add(&mut total.cache_drop_entries, next.cache_drop_entries)?;
-    for (helper, visits) in next.helpers {
-        checked_add(total.helpers.entry(helper).or_default(), visits)?;
-    }
-    Ok(())
-}
-
-fn maximum_recipe_counts(total: &mut RecipeCounts, next: RecipeCounts) {
-    total.root_entries = total.root_entries.max(next.root_entries);
-    total.iterator_callbacks = total.iterator_callbacks.max(next.iterator_callbacks);
-    total.searches = total.searches.max(next.searches);
-    total.fresh_cache_calls = total.fresh_cache_calls.max(next.fresh_cache_calls);
-    total.cache_drop_entries = total.cache_drop_entries.max(next.cache_drop_entries);
-    for (helper, visits) in next.helpers {
-        let prior = total.helpers.entry(helper).or_default();
-        *prior = (*prior).max(visits);
-    }
-}
-
-fn count_sequence(
-    recipe: &Recipe,
-    steps: &[operations::model::Op],
-    nodes: u64,
-    visits: u64,
-    active: &mut BTreeSet<usize>,
-) -> Result<RecipeCounts, Refusal> {
-    let mut total = empty_recipe_counts();
-    for step in steps {
-        add_recipe_counts(
-            &mut total,
-            count_operation(recipe, step, nodes, visits, active)?,
-        )?;
-        if matches!(
-            &step.kind,
-            operations::model::Kind::Exit(
-                operations::model::Exit::Return(_) | operations::model::Exit::Break(_),
-                _
-            )
-        ) {
-            break;
-        }
-    }
-    Ok(total)
-}
-
-fn count_choice(
-    recipe: &Recipe,
-    selector: &operations::model::Op,
-    arms: &[operations::model::Arm],
-    nodes: u64,
-    visits: u64,
-    active: &mut BTreeSet<usize>,
-) -> Result<RecipeCounts, Refusal> {
-    let mut total = count_operation(recipe, selector, nodes, visits, active)?;
-    let mut alternatives = empty_recipe_counts();
-    // A failed guard can precede a later selected body. Guards sum;
-    // only bodies of the same source match/if are exclusive.
-    for arm in arms {
-        if let Some(guard) = &arm.guard {
-            // Nested or-pattern alternatives can retest a failed guard.
-            // A once-per-arm count is not a bound for that protocol.
-            if pattern_has_alternatives(&arm.pattern) {
-                return Err(Refusal::UnsupportedContext);
-            }
-            add_recipe_counts(
-                &mut total,
-                count_operation(recipe, guard, nodes, visits, active)?,
-            )?;
-        }
-        maximum_recipe_counts(
-            &mut alternatives,
-            count_operation(recipe, &arm.body, nodes, visits, active)?,
-        );
-    }
-    add_recipe_counts(&mut total, alternatives)?;
-    Ok(total)
-}
-
-fn count_called(
-    recipe: &Recipe,
-    target: usize,
-    evaluation: &[operations::model::Op],
-    nodes: u64,
-    visits: u64,
-    active: &mut BTreeSet<usize>,
-) -> Result<RecipeCounts, Refusal> {
-    let mut total = count_sequence(recipe, evaluation, nodes, visits, active)?;
-    let function = recipe
-        .functions
-        .get(&target)
-        .ok_or(Refusal::UnsupportedContext)?;
-    if !active.insert(target) {
-        return Err(Refusal::UnsupportedContext);
-    }
-    checked_add(
-        total.helpers.entry(function.identity.clone()).or_default(),
-        visits,
-    )?;
-    let called = count_operation(recipe, &function.body, nodes, visits, active)?;
-    active.remove(&target);
-    add_recipe_counts(&mut total, called)?;
-    Ok(total)
-}
-
-fn count_iteration(
-    recipe: &Recipe,
-    bound: &operations::model::IterationBound,
-    body: &operations::model::Op,
-    evaluation: &operations::model::Op,
-    nodes: u64,
-    visits: u64,
-    active: &mut BTreeSet<usize>,
-) -> Result<RecipeCounts, Refusal> {
-    use operations::model::Ty;
-
-    let mut total = count_operation(recipe, evaluation, nodes, visits, active)?;
-    let remaining = nodes.checked_sub(1).ok_or(Refusal::UnsupportedContext)?;
-    let members = match &bound.collection.ty {
-        Ty::Array => remaining,
-        Ty::Map => remaining.checked_div(2).ok_or(Refusal::Overflow)?,
-        Ty::Value
-        | Ty::String
-        | Ty::Number
-        | Ty::Bool
-        | Ty::Scalar
-        | Ty::Regex
-        | Ty::Input
-        | Ty::Cache(_)
-        | Ty::LazyRegex(_)
-        | Ty::Option(_)
-        | Ty::Iterator(_)
-        | Ty::Tuple(_)
-        | Ty::Callback(_)
-        | Ty::Named(_)
-        | Ty::Unit => return Err(Refusal::UnsupportedContext),
-    };
-    let callbacks = visits.checked_mul(members).ok_or(Refusal::Overflow)?;
-    checked_add(&mut total.iterator_callbacks, callbacks)?;
-    // This deliberately retains a global subtree ceiling per nested
-    // pass. No disjoint-child optimization is inferred from an origin
-    // label; a stronger aggregate formula needs its own source proof.
-    add_recipe_counts(
-        &mut total,
-        count_operation(recipe, body, nodes, callbacks, active)?,
-    )?;
-    Ok(total)
-}
-
-fn count_operation(
-    recipe: &Recipe,
-    op: &operations::model::Op,
-    nodes: u64,
-    visits: u64,
-    active: &mut BTreeSet<usize>,
-) -> Result<RecipeCounts, Refusal> {
-    use operations::model::Kind;
-    let mut total = empty_recipe_counts();
-    match &op.kind {
-        Kind::Value(_) => {}
-        Kind::Scope { steps, .. }
-        | Kind::Evaluate(_, steps)
-        | Kind::ScalarTest(_, steps)
-        | Kind::ShortCircuit(_, steps) => {
-            // Both short-circuit operands may execute. Keeping all occurrences
-            // is conservative; it does not claim every input takes that path.
-            total = count_sequence(recipe, steps, nodes, visits, active)?;
-        }
-        Kind::Bind { value, .. } => total = count_operation(recipe, value, nodes, visits, active)?,
-        Kind::Choice { selector, arms } => {
-            total = count_choice(recipe, selector, arms, nodes, visits, active)?;
-        }
-        Kind::Call {
-            target, evaluation, ..
-        } => {
-            total = count_called(recipe, *target, evaluation, nodes, visits, active)?;
-        }
-        Kind::Primitive {
-            lemma,
-            arguments,
-            source_calls,
-            ..
-        } => {
-            total = count_sequence(recipe, arguments, nodes, visits, active)?;
-            add_recipe_counts(
-                &mut total,
-                count_sequence(recipe, source_calls, nodes, visits, active)?,
-            )?;
-            match lemma {
-                Primitive::RegexSearch => checked_add(&mut total.searches, visits)?,
-                Primitive::CacheConstruction => checked_add(&mut total.fresh_cache_calls, visits)?,
-                Primitive::UuidFormat
-                | Primitive::StateMapConstruction
-                | Primitive::ValueAccess
-                | Primitive::StringAccess
-                | Primitive::MapAccess
-                | Primitive::IteratorProtocol
-                | Primitive::Numeric
-                | Primitive::Readiness
-                | Primitive::HostnameFormat
-                | Primitive::Equality
-                | Primitive::Uniqueness
-                | Primitive::Cleanup => {}
-            }
-        }
-        Kind::Service(_) => return Err(Refusal::UnsupportedContext),
-        Kind::Iterate {
-            bound,
-            body,
-            evaluation,
-            ..
-        } => {
-            total = count_iteration(recipe, bound, body, evaluation, nodes, visits, active)?;
-        }
-        Kind::Callback {
-            body, evaluation, ..
-        } => {
-            total = count_operation(recipe, evaluation, nodes, visits, active)?;
-            add_recipe_counts(
-                &mut total,
-                count_operation(recipe, body, nodes, visits, active)?,
-            )?;
-        }
-        Kind::Construct { fields, .. } => {
-            for (_, field) in fields {
-                add_recipe_counts(
-                    &mut total,
-                    count_operation(recipe, field, nodes, visits, active)?,
-                )?;
-            }
-        }
-        Kind::Exit(_, value) => {
-            if let Some(exit_value) = value {
-                total = count_operation(recipe, exit_value, nodes, visits, active)?;
-            }
-        }
-    }
-    Ok(total)
-}
-
-fn pattern_has_alternatives(pattern: &operations::model::Pattern) -> bool {
-    use operations::model::Pattern;
-    match pattern {
-        Pattern::Or(_) => true,
-        Pattern::Variant(_, fields) | Pattern::Tuple(fields) => {
-            fields.iter().any(pattern_has_alternatives)
-        }
-        Pattern::Wild | Pattern::Binding(_) | Pattern::Literal(_) => false,
-    }
-}
-
-fn require_source_leaf_cost(
-    _context: &AttemptContext<'_>,
-    recipe: &Recipe,
-    duty: Primitive,
-) -> Result<(), Refusal> {
-    if source_duties(recipe)?.contains(&duty) {
-        Err(Refusal::MissingRuntimeLemma(duty))
-    } else {
-        Err(Refusal::NoSourceLeafDuty(duty))
-    }
-}
-
 fn checked_add(total: &mut u64, value: u64) -> Result<(), Refusal> {
     *total = total.checked_add(value).ok_or(Refusal::Overflow)?;
     Ok(())
 }
 
-fn source_duties(recipe: &Recipe) -> Result<BTreeSet<Primitive>, Refusal> {
-    use operations::model::{Kind, walk};
-    let mut pending = recipe.roots.clone();
-    let mut visited = BTreeSet::new();
-    let mut duties = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        let function = recipe
-            .functions
-            .get(&id)
-            .ok_or(Refusal::UnsupportedContext)?;
-        walk(&function.body, &mut |op| {
-            match &op.kind {
-                Kind::Call { target, .. } => pending.push(*target),
-                Kind::Primitive { lemma, .. }
-                | Kind::Construct {
-                    cleanup: Some(lemma),
-                    ..
-                } => {
-                    duties.insert(*lemma);
-                }
-                Kind::Iterate {
-                    protocol,
-                    parameters,
-                    ..
-                }
-                | Kind::Callback {
-                    protocol,
-                    parameters,
-                    ..
-                } => {
-                    duties.insert(*protocol);
-                    if parameters.iter().any(operations::model::needs_cleanup) {
-                        duties.insert(Primitive::Cleanup);
-                    }
-                }
-                Kind::Scope { locals, .. }
-                    if locals.iter().any(operations::model::needs_cleanup) =>
-                {
-                    duties.insert(Primitive::Cleanup);
-                }
-                Kind::Value(_)
-                | Kind::Scope { .. }
-                | Kind::Bind { .. }
-                | Kind::Evaluate(_, _)
-                | Kind::ScalarTest(_, _)
-                | Kind::Choice { .. }
-                | Kind::ShortCircuit(_, _)
-                | Kind::Service(_)
-                | Kind::Construct { cleanup: None, .. }
-                | Kind::Exit(_, _) => {}
-            }
-            Ok(())
-        })
-        .map_err(|_error| Refusal::UnsupportedContext)?;
-    }
-    Ok(duties)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema_validation::operations::source_syntax;
+    use crate::schema_validation::operations::{model::Recipe, source_syntax};
     use quote::ToTokens as _;
     use serde_json::json;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fmt::Debug;
     use std::iter::repeat_with;
     use syn::visit_mut::{self, VisitMut};
+
+    // Independent characterization oracle; never consumed by canonical derivations.
+    #[derive(Debug, Eq, PartialEq)]
+    struct RecipeCounts {
+        root_entries: u64,
+        helpers: BTreeMap<String, u64>,
+        iterator_callbacks: u64,
+        searches: u64,
+        fresh_cache_calls: u64,
+        cache_drop_entries: u64,
+        seed_invocations: Option<u64>,
+        unresolved: Vec<Primitive>,
+    }
+
+    fn recipe_counts(
+        context: &AttemptContext<'_>,
+        recipe: &Recipe,
+        dimensions: SchemaInputStats,
+        attempts: u64,
+    ) -> Result<RecipeCounts, Refusal> {
+        if recipe.roots.is_empty()
+            || dimensions.nodes == 0
+            || dimensions.serialized_bytes > context.native_input_limits.serialized_bytes
+            || dimensions.nodes > context.native_input_limits.nodes
+            || dimensions.max_depth > context.native_input_limits.depth
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        let mut counts = empty_recipe_counts();
+        counts.root_entries = attempts
+            .checked_mul(u64::try_from(recipe.roots.len()).map_err(|_error| Refusal::Overflow)?)
+            .ok_or(Refusal::Overflow)?;
+        let mut active = BTreeSet::new();
+        for root in &recipe.roots {
+            let function = recipe
+                .functions
+                .get(root)
+                .ok_or(Refusal::UnsupportedContext)?;
+            if !active.insert(*root) {
+                return Err(Refusal::UnsupportedContext);
+            }
+            let root_counts = count_operation(
+                recipe,
+                &function.body,
+                dimensions.nodes,
+                attempts,
+                &mut active,
+            )?;
+            active.remove(root);
+            add_recipe_counts(&mut counts, root_counts)?;
+        }
+        // Source requirements survive zero invocation. A synthetic zero count is
+        // not an absence proof for the ordinary primitive closure or hash seeding.
+        counts.unresolved = source_duties(recipe)?.into_iter().collect();
+        // These are individual engine-cache constructor/drop bounds, unlike the
+        // native prefix's validation-wrapper episode count. Fields remain distinct.
+        counts.cache_drop_entries = counts.fresh_cache_calls;
+        Ok(counts)
+    }
+
+    fn empty_recipe_counts() -> RecipeCounts {
+        RecipeCounts {
+            root_entries: 0,
+            helpers: BTreeMap::new(),
+            iterator_callbacks: 0,
+            searches: 0,
+            fresh_cache_calls: 0,
+            cache_drop_entries: 0,
+            seed_invocations: None,
+            unresolved: Vec::new(),
+        }
+    }
+
+    fn add_recipe_counts(total: &mut RecipeCounts, next: RecipeCounts) -> Result<(), Refusal> {
+        checked_add(&mut total.root_entries, next.root_entries)?;
+        checked_add(&mut total.iterator_callbacks, next.iterator_callbacks)?;
+        checked_add(&mut total.searches, next.searches)?;
+        checked_add(&mut total.fresh_cache_calls, next.fresh_cache_calls)?;
+        checked_add(&mut total.cache_drop_entries, next.cache_drop_entries)?;
+        for (helper, visits) in next.helpers {
+            checked_add(total.helpers.entry(helper).or_default(), visits)?;
+        }
+        Ok(())
+    }
+
+    fn maximum_recipe_counts(total: &mut RecipeCounts, next: RecipeCounts) {
+        total.root_entries = total.root_entries.max(next.root_entries);
+        total.iterator_callbacks = total.iterator_callbacks.max(next.iterator_callbacks);
+        total.searches = total.searches.max(next.searches);
+        total.fresh_cache_calls = total.fresh_cache_calls.max(next.fresh_cache_calls);
+        total.cache_drop_entries = total.cache_drop_entries.max(next.cache_drop_entries);
+        for (helper, visits) in next.helpers {
+            let prior = total.helpers.entry(helper).or_default();
+            *prior = (*prior).max(visits);
+        }
+    }
+
+    fn count_sequence(
+        recipe: &Recipe,
+        steps: &[operations::model::Op],
+        nodes: u64,
+        visits: u64,
+        active: &mut BTreeSet<usize>,
+    ) -> Result<RecipeCounts, Refusal> {
+        let mut total = empty_recipe_counts();
+        for step in steps {
+            add_recipe_counts(
+                &mut total,
+                count_operation(recipe, step, nodes, visits, active)?,
+            )?;
+            if matches!(
+                &step.kind,
+                operations::model::Kind::Exit(
+                    operations::model::Exit::Return(_) | operations::model::Exit::Break(_),
+                    _
+                )
+            ) {
+                break;
+            }
+        }
+        Ok(total)
+    }
+
+    fn count_choice(
+        recipe: &Recipe,
+        selector: &operations::model::Op,
+        arms: &[operations::model::Arm],
+        nodes: u64,
+        visits: u64,
+        active: &mut BTreeSet<usize>,
+    ) -> Result<RecipeCounts, Refusal> {
+        let mut total = count_operation(recipe, selector, nodes, visits, active)?;
+        let mut alternatives = empty_recipe_counts();
+        // A failed guard can precede a later selected body. Guards sum;
+        // only bodies of the same source match/if are exclusive.
+        for arm in arms {
+            if let Some(guard) = &arm.guard {
+                // Nested or-pattern alternatives can retest a failed guard.
+                // A once-per-arm count is not a bound for that protocol.
+                if pattern_has_alternatives(&arm.pattern) {
+                    return Err(Refusal::UnsupportedContext);
+                }
+                add_recipe_counts(
+                    &mut total,
+                    count_operation(recipe, guard, nodes, visits, active)?,
+                )?;
+            }
+            maximum_recipe_counts(
+                &mut alternatives,
+                count_operation(recipe, &arm.body, nodes, visits, active)?,
+            );
+        }
+        add_recipe_counts(&mut total, alternatives)?;
+        Ok(total)
+    }
+
+    fn count_called(
+        recipe: &Recipe,
+        target: usize,
+        evaluation: &[operations::model::Op],
+        nodes: u64,
+        visits: u64,
+        active: &mut BTreeSet<usize>,
+    ) -> Result<RecipeCounts, Refusal> {
+        let mut total = count_sequence(recipe, evaluation, nodes, visits, active)?;
+        let function = recipe
+            .functions
+            .get(&target)
+            .ok_or(Refusal::UnsupportedContext)?;
+        if !active.insert(target) {
+            return Err(Refusal::UnsupportedContext);
+        }
+        checked_add(
+            total.helpers.entry(function.identity.clone()).or_default(),
+            visits,
+        )?;
+        let called = count_operation(recipe, &function.body, nodes, visits, active)?;
+        active.remove(&target);
+        add_recipe_counts(&mut total, called)?;
+        Ok(total)
+    }
+
+    fn count_iteration(
+        recipe: &Recipe,
+        bound: &operations::model::IterationBound,
+        body: &operations::model::Op,
+        evaluation: &operations::model::Op,
+        nodes: u64,
+        visits: u64,
+        active: &mut BTreeSet<usize>,
+    ) -> Result<RecipeCounts, Refusal> {
+        use operations::model::Ty;
+
+        let mut total = count_operation(recipe, evaluation, nodes, visits, active)?;
+        let remaining = nodes.checked_sub(1).ok_or(Refusal::UnsupportedContext)?;
+        let members = match &bound.collection.ty {
+            Ty::Array => remaining,
+            Ty::Map => remaining.checked_div(2).ok_or(Refusal::Overflow)?,
+            Ty::Value
+            | Ty::String
+            | Ty::Number
+            | Ty::Bool
+            | Ty::Scalar
+            | Ty::Regex
+            | Ty::Input
+            | Ty::Cache(_)
+            | Ty::LazyRegex(_)
+            | Ty::Option(_)
+            | Ty::Iterator(_)
+            | Ty::Tuple(_)
+            | Ty::Callback(_)
+            | Ty::Named(_)
+            | Ty::Unit => return Err(Refusal::UnsupportedContext),
+        };
+        let callbacks = visits.checked_mul(members).ok_or(Refusal::Overflow)?;
+        checked_add(&mut total.iterator_callbacks, callbacks)?;
+        // This deliberately retains a global subtree ceiling per nested
+        // pass. No disjoint-child optimization is inferred from an origin
+        // label; a stronger aggregate formula needs its own source proof.
+        add_recipe_counts(
+            &mut total,
+            count_operation(recipe, body, nodes, callbacks, active)?,
+        )?;
+        Ok(total)
+    }
+
+    fn count_operation(
+        recipe: &Recipe,
+        op: &operations::model::Op,
+        nodes: u64,
+        visits: u64,
+        active: &mut BTreeSet<usize>,
+    ) -> Result<RecipeCounts, Refusal> {
+        use operations::model::Kind;
+        let mut total = empty_recipe_counts();
+        match &op.kind {
+            Kind::Value(_) => {}
+            Kind::Scope { steps, .. }
+            | Kind::Evaluate(_, steps)
+            | Kind::ScalarTest(_, steps)
+            | Kind::ShortCircuit(_, steps) => {
+                // Both short-circuit operands may execute. Keeping all occurrences
+                // is conservative; it does not claim every input takes that path.
+                total = count_sequence(recipe, steps, nodes, visits, active)?;
+            }
+            Kind::Bind { value, .. } => {
+                total = count_operation(recipe, value, nodes, visits, active)?;
+            }
+            Kind::Choice { selector, arms } => {
+                total = count_choice(recipe, selector, arms, nodes, visits, active)?;
+            }
+            Kind::Call {
+                target, evaluation, ..
+            } => {
+                total = count_called(recipe, *target, evaluation, nodes, visits, active)?;
+            }
+            Kind::Primitive {
+                lemma,
+                arguments,
+                source_calls,
+                ..
+            } => {
+                total = count_sequence(recipe, arguments, nodes, visits, active)?;
+                add_recipe_counts(
+                    &mut total,
+                    count_sequence(recipe, source_calls, nodes, visits, active)?,
+                )?;
+                match lemma {
+                    Primitive::RegexSearch => checked_add(&mut total.searches, visits)?,
+                    Primitive::CacheConstruction => {
+                        checked_add(&mut total.fresh_cache_calls, visits)?;
+                    }
+                    Primitive::UuidFormat
+                    | Primitive::StateMapConstruction
+                    | Primitive::ValueAccess
+                    | Primitive::StringAccess
+                    | Primitive::MapAccess
+                    | Primitive::IteratorProtocol
+                    | Primitive::Numeric
+                    | Primitive::Readiness
+                    | Primitive::HostnameFormat
+                    | Primitive::Equality
+                    | Primitive::Uniqueness
+                    | Primitive::Cleanup => {}
+                }
+            }
+            Kind::Service(_) => return Err(Refusal::UnsupportedContext),
+            Kind::Iterate {
+                bound,
+                body,
+                evaluation,
+                ..
+            } => {
+                total = count_iteration(recipe, bound, body, evaluation, nodes, visits, active)?;
+            }
+            Kind::Callback {
+                body, evaluation, ..
+            } => {
+                total = count_operation(recipe, evaluation, nodes, visits, active)?;
+                add_recipe_counts(
+                    &mut total,
+                    count_operation(recipe, body, nodes, visits, active)?,
+                )?;
+            }
+            Kind::Construct { fields, .. } => {
+                for (_, field) in fields {
+                    add_recipe_counts(
+                        &mut total,
+                        count_operation(recipe, field, nodes, visits, active)?,
+                    )?;
+                }
+            }
+            Kind::Exit(_, value) => {
+                if let Some(exit_value) = value {
+                    total = count_operation(recipe, exit_value, nodes, visits, active)?;
+                }
+            }
+        }
+        Ok(total)
+    }
+
+    fn pattern_has_alternatives(pattern: &operations::model::Pattern) -> bool {
+        use operations::model::Pattern;
+        match pattern {
+            Pattern::Or(_) => true,
+            Pattern::Variant(_, fields) | Pattern::Tuple(fields) => {
+                fields.iter().any(pattern_has_alternatives)
+            }
+            Pattern::Wild | Pattern::Binding(_) | Pattern::Literal(_) => false,
+        }
+    }
+
+    fn require_source_leaf_cost(
+        _context: &AttemptContext<'_>,
+        recipe: &Recipe,
+        duty: Primitive,
+    ) -> Result<(), Refusal> {
+        if source_duties(recipe)?.contains(&duty) {
+            Err(Refusal::MissingRuntimeLemma(duty))
+        } else {
+            Err(Refusal::NoSourceLeafDuty(duty))
+        }
+    }
+
+    fn source_duties(recipe: &Recipe) -> Result<BTreeSet<Primitive>, Refusal> {
+        use operations::model::{Kind, walk};
+        let mut pending = recipe.roots.clone();
+        let mut visited = BTreeSet::new();
+        let mut duties = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let function = recipe
+                .functions
+                .get(&id)
+                .ok_or(Refusal::UnsupportedContext)?;
+            walk(&function.body, &mut |op| {
+                match &op.kind {
+                    Kind::Call { target, .. } => pending.push(*target),
+                    Kind::Primitive { lemma, .. }
+                    | Kind::Construct {
+                        cleanup: Some(lemma),
+                        ..
+                    } => {
+                        duties.insert(*lemma);
+                    }
+                    Kind::Iterate {
+                        protocol,
+                        parameters,
+                        ..
+                    }
+                    | Kind::Callback {
+                        protocol,
+                        parameters,
+                        ..
+                    } => {
+                        duties.insert(*protocol);
+                        if parameters.iter().any(operations::model::needs_cleanup) {
+                            duties.insert(Primitive::Cleanup);
+                        }
+                    }
+                    Kind::Scope { locals, .. }
+                        if locals.iter().any(operations::model::needs_cleanup) =>
+                    {
+                        duties.insert(Primitive::Cleanup);
+                    }
+                    Kind::Value(_)
+                    | Kind::Scope { .. }
+                    | Kind::Bind { .. }
+                    | Kind::Evaluate(_, _)
+                    | Kind::ScalarTest(_, _)
+                    | Kind::Choice { .. }
+                    | Kind::ShortCircuit(_, _)
+                    | Kind::Service(_)
+                    | Kind::Construct { cleanup: None, .. }
+                    | Kind::Exit(_, _) => {}
+                }
+                Ok(())
+            })
+            .map_err(|_error| Refusal::UnsupportedContext)?;
+        }
+        Ok(duties)
+    }
 
     pub(super) fn sources() -> ContextSources<'static> {
         ContextSources {
