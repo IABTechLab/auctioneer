@@ -501,6 +501,498 @@ struct CheckedBody {
     identity: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct LocalConsumption {
+    pub delegate: DelegatedCall,
+    pub body: Option<SourceAnchor>,
+    pub kernel: Option<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct ConsumptionReceipt {
+    pub local: Vec<LocalConsumption>,
+    // These are deliberately OPEN until the composition owner joins them to
+    // its catalogue, Native preflight/expiry or required Clock-service term.
+    pub external: Vec<DelegatedCall>,
+    pub body_kernels: Vec<usize>,
+}
+
+impl ConsumptionReceipt {
+    pub(in crate::schema_validation) fn contains(&self, call: &DelegatedCall) -> bool {
+        let mut selected = self
+            .local
+            .iter()
+            .map(|row| &row.delegate)
+            .chain(&self.external)
+            .filter(|row| **row == *call);
+        selected.next().is_some() && selected.next().is_none()
+    }
+}
+
+fn required_delegations(
+    parts: &CallerWorkParts,
+    bodies: &[CheckedBody],
+) -> Result<Vec<DelegatedCall>, Refusal> {
+    let mut expected = Vec::new();
+    for body in bodies {
+        let (plan, _) = inspect_body(body)?;
+        let counts = populations(body, &plan)?;
+        let events = plan
+            .events
+            .iter()
+            .filter(|event| event.rule == source_events::Rule::Call);
+        for (original, event) in body.calls.iter().zip(events) {
+            let Some(owner) = delegated_owner(body.role, original.ordinal) else {
+                continue;
+            };
+            if owner == DelegatedOwner::JsonFieldView {
+                continue;
+            }
+            let population = counts
+                .get(&event.population)
+                .ok_or(Refusal::Population)?
+                .clone();
+            if owner == DelegatedOwner::NativeValidation {
+                expected.push(DelegatedCall {
+                    source: original.clone(),
+                    owner: DelegatedOwner::NativeExpiryEnvironment,
+                    population: population.clone(),
+                });
+            }
+            expected.push(DelegatedCall {
+                source: original.clone(),
+                owner,
+                population,
+            });
+        }
+    }
+    expected.push(required_json_constructor(parts)?);
+    if expected.len() != parts.delegates.len()
+        || expected.iter().any(|row| {
+            parts
+                .delegates
+                .iter()
+                .filter(|actual| *actual == row)
+                .count()
+                != 1
+        })
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(expected)
+}
+
+fn required_json_constructor(parts: &CallerWorkParts) -> Result<DelegatedCall, Refusal> {
+    let mut methods = parts.kernels.iter().filter_map(|row| match &row.kernel {
+        Kernel::JsonFieldView {
+            source,
+            plan,
+            calls,
+            ..
+        } => Some((source, plan, calls)),
+        Kernel::FixedTransfers { .. }
+        | Kernel::Primitive { .. }
+        | Kernel::OptionResult { .. }
+        | Kernel::BorrowedView { .. }
+        | Kernel::CloneKey { .. }
+        | Kernel::VacantEntry { .. }
+        | Kernel::Message { .. }
+        | Kernel::Push { .. }
+        | Kernel::Retain { .. }
+        | Kernel::TemporaryErrorDrop { .. }
+        | Kernel::ErrorOwnTransfers { .. }
+        | Kernel::Environment { .. } => None,
+    });
+    let (method, plan, calls) = methods.next().ok_or(Refusal::Source)?;
+    if methods.next().is_some() || *calls != Count::PopulationAxis(PopulationAxis::Predicates) {
+        return Err(Refusal::Source);
+    }
+    let anchor = SourceAnchor::json_field_view();
+    let originals = parts
+        .bindings
+        .iter()
+        .filter(|row| row.source == anchor)
+        .map(|row| row.call.clone())
+        .collect::<Vec<_>>();
+    // Coordinator method identities include the instantiated self type;
+    // the caller anchor is a source selector, not that method's census key.
+    let identity = originals.first().ok_or(Refusal::Source)?.function.clone();
+    let body = CheckedBody {
+        role: BodyRole::JsonField,
+        source: anchor,
+        body: method.block.clone().into(),
+        calls: originals,
+        identity,
+    };
+    let (original, _) = inspect_body(&body)?;
+    if original != **plan || body.calls.len() != 1 {
+        return Err(Refusal::Source);
+    }
+    let call = body.calls.first().ok_or(Refusal::Source)?;
+    typed_role(BodyRole::JsonField, call)?;
+    Ok(DelegatedCall {
+        source: call.clone(),
+        owner: DelegatedOwner::FixedConstructor,
+        population: calls.clone(),
+    })
+}
+
+fn delegation_sum(delegates: &[DelegatedCall], owner: &DelegatedOwner) -> Result<Count, Refusal> {
+    let calls = delegates
+        .iter()
+        .filter(|row| &row.owner == owner)
+        .map(|row| row.population.clone())
+        .collect::<Vec<_>>();
+    if calls.is_empty() {
+        return Err(Refusal::Population);
+    }
+    Ok(Count::Add(calls))
+}
+
+fn required_own_body<'a>(
+    parts: &'a CallerWorkParts,
+    body: &CheckedBody,
+    plan: &Plan,
+    delegates: &[DelegatedCall],
+) -> Result<&'a OwnBody, Refusal> {
+    let mut selected = parts.own.iter().filter(|row| row.source == body.source);
+    let retained = selected.next().ok_or(Refusal::Source)?;
+    let mut counts = populations(body, plan)?;
+    for count in counts.values_mut() {
+        if *count == Count::PopulationAxis(PopulationAxis::Errors) {
+            *count = delegation_sum(delegates, &DelegatedOwner::ErrorConstructor)?;
+        }
+        if *count == Count::PopulationAxis(PopulationAxis::Views) {
+            *count = delegation_sum(delegates, &DelegatedOwner::NameView)?;
+        }
+    }
+    if selected.next().is_some()
+        || retained.body != body.body
+        || &retained.plan != plan
+        || retained.populations != counts
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(retained)
+}
+
+fn unique_kernel(
+    parts: &CallerWorkParts,
+    predicate: impl Fn(&KernelApplication) -> bool,
+) -> Result<usize, Refusal> {
+    let mut selected = parts
+        .kernels
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| predicate(row));
+    let (index, _) = selected.next().ok_or(Refusal::Source)?;
+    if selected.next().is_some() {
+        return Err(Refusal::Source);
+    }
+    Ok(index)
+}
+
+fn required_body_kernel(
+    parts: &CallerWorkParts,
+    body: &CheckedBody,
+    expected: &Kernel,
+) -> Result<usize, Refusal> {
+    unique_kernel(parts, |row| {
+        row.sources.is_empty()
+            && row
+                .body
+                .as_ref()
+                .is_some_and(|(anchor, syntax)| *anchor == body.source && syntax == &body.body)
+            && &row.kernel == expected
+    })
+}
+
+fn required_callback_kernels(
+    parts: &CallerWorkParts,
+    body: &CheckedBody,
+    native: &work::closure_env::NativeClosureWork,
+) -> Result<Vec<usize>, Refusal> {
+    let (plan, facts) = inspect_body(body)?;
+    let counts = populations(body, &plan)?;
+    let callbacks = callback_bindings(body, &plan, &counts)?;
+    for callback in &callbacks {
+        if parts
+            .callbacks
+            .iter()
+            .filter(|row| *row == callback)
+            .count()
+            != 1
+        {
+            return Err(Refusal::Source);
+        }
+    }
+    let mut used = Vec::new();
+    for region in &plan.regions {
+        let Population::Callback(site) = &region.population else {
+            continue;
+        };
+        let role = callback_role(body, &region.expression)?;
+        let mut syntax = facts
+            .closures
+            .iter()
+            .filter(|closure| tokens(*closure) == region.expression);
+        let closure = syntax.next().ok_or(Refusal::Source)?;
+        if syntax.next().is_some() {
+            return Err(Refusal::Source);
+        }
+        if role == CallbackRole::Clock {
+            check_native_expiry(body, closure, native)?;
+            continue;
+        }
+        let parent = region.parent.as_ref().ok_or(Refusal::Population)?;
+        let kernel = Kernel::Environment {
+            fields_upper: capture_upper(body.role, closure)?,
+            calls: counts.get(parent).ok_or(Refusal::Population)?.clone(),
+            source: body.source,
+            lexical: site.lexical.clone(),
+            internal_handoffs: 4,
+        };
+        used.push(required_body_kernel(parts, body, &kernel)?);
+    }
+    if used.len()
+        != callbacks
+            .iter()
+            .filter(|row| !row.environment_owned_by_native)
+            .count()
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(used)
+}
+
+fn required_intrinsic_kernel(
+    parts: &CallerWorkParts,
+    body: &CheckedBody,
+    delegates: &[DelegatedCall],
+) -> Result<Option<usize>, Refusal> {
+    let kernel = match body.role {
+        BodyRole::Error => {
+            let mut owners = parts
+                .retirement
+                .applications()
+                .iter()
+                .filter(|row| row.root == retirement::Root::ErrorTemporary);
+            let owner = owners.next().ok_or(Refusal::Source)?;
+            if owners.next().is_some() {
+                return Err(Refusal::Source);
+            }
+            Kernel::ErrorOwnTransfers {
+                owner: owner.owner.clone(),
+                source: body.source,
+                calls: delegation_sum(delegates, &DelegatedOwner::ErrorConstructor)?,
+            }
+        }
+        BodyRole::View => Kernel::BorrowedView {
+            calls: delegation_sum(delegates, &DelegatedOwner::NameView)?,
+        },
+        BodyRole::Admit | BodyRole::Retain | BodyRole::JsonField => return Ok(None),
+    };
+    required_body_kernel(parts, body, &kernel).map(Some)
+}
+
+fn body_by_role(bodies: &[CheckedBody], role: BodyRole) -> Result<&CheckedBody, Refusal> {
+    let mut selected = bodies.iter().filter(|body| body.role == role);
+    let body = selected.next().ok_or(Refusal::Source)?;
+    if selected.next().is_some() {
+        return Err(Refusal::Source);
+    }
+    Ok(body)
+}
+
+fn local_consumption(
+    parts: &CallerWorkParts,
+    bodies: &[CheckedBody],
+    delegate: &DelegatedCall,
+    message_bytes: u64,
+) -> Result<Option<LocalConsumption>, Refusal> {
+    let mut consumed = LocalConsumption {
+        delegate: delegate.clone(),
+        body: None,
+        kernel: None,
+    };
+    match delegate.owner {
+        DelegatedOwner::EntryDefault => {
+            consumed.kernel = Some(unique_kernel(parts, |row| {
+                matches!(&row.kernel, Kernel::VacantEntry { calls } if calls == &delegate.population)
+                    && row.sources.len() == 1
+                    && row.sources.first().is_some_and(|call| {
+                        delegate.source.receiver.as_ref() == Some(&call.expression)
+                    })
+            })?);
+        }
+        DelegatedOwner::ErrorConstructor => {
+            let body = body_by_role(bodies, BodyRole::Error)?;
+            let calls = delegation_sum(&parts.delegates, &DelegatedOwner::ErrorConstructor)?;
+            consumed.body = Some(body.source);
+            consumed.kernel = Some(unique_kernel(parts, |row| {
+                row.sources == body.calls
+                    && matches!(&row.kernel, Kernel::Message { bytes, calls: count }
+                    if *bytes == message_bytes && *count == calls)
+            })?);
+        }
+        DelegatedOwner::RetainBody => {
+            let body = body_by_role(bodies, BodyRole::Retain)?;
+            let original = parts
+                .own
+                .iter()
+                .find(|row| row.source == body.source)
+                .ok_or(Refusal::Source)?;
+            if original
+                .populations
+                .get(&Population::Function(body.identity.clone()))
+                != Some(&delegate.population)
+            {
+                return Err(Refusal::Population);
+            }
+            consumed.body = Some(body.source);
+        }
+        DelegatedOwner::NameView => {
+            let body = body_by_role(bodies, BodyRole::View)?;
+            let kernel = Kernel::BorrowedView {
+                calls: delegation_sum(&parts.delegates, &DelegatedOwner::NameView)?,
+            };
+            consumed.body = Some(body.source);
+            consumed.kernel = Some(required_body_kernel(parts, body, &kernel)?);
+        }
+        DelegatedOwner::FixedConstructor => {
+            consumed.kernel = Some(unique_kernel(parts, |row| {
+                matches!(&row.kernel, Kernel::JsonFieldView { plan, calls, .. }
+                    if calls == &delegate.population && plan.events.iter().any(|event|
+                        event.rule == source_events::Rule::Call
+                            && event.site.function == delegate.source.function
+                            && event.expression == delegate.source.expression))
+            })?);
+        }
+        DelegatedOwner::CatalogueRequired
+        | DelegatedOwner::CatalogueAvailable
+        | DelegatedOwner::NativeValidation
+        | DelegatedOwner::ClockCaller
+        | DelegatedOwner::NativeExpiryEnvironment => return Ok(None),
+        DelegatedOwner::JsonFieldView => return Err(Refusal::Source),
+    }
+    Ok(Some(consumed))
+}
+
+pub(in crate::schema_validation) fn check_consumption(
+    parts: &CallerWorkParts,
+    caller: &CallerInspection,
+    native: &work::closure_env::NativeClosureWork,
+) -> Result<ConsumptionReceipt, Refusal> {
+    let bodies = checked_sources(caller)?;
+    let delegates = required_delegations(parts, &bodies)?;
+    if bodies.len() != parts.own.len() {
+        return Err(Refusal::Source);
+    }
+    let mut body_kernels = Vec::new();
+    for body in &bodies {
+        let (plan, _) = inspect_body(body)?;
+        required_own_body(parts, body, &plan, &delegates)?;
+        body_kernels.extend(required_callback_kernels(parts, body, native)?);
+        if let Some(index) = required_intrinsic_kernel(parts, body, &delegates)? {
+            body_kernels.push(index);
+        }
+    }
+    if body_kernels.iter().collect::<BTreeSet<_>>().len() != body_kernels.len()
+        || parts
+            .kernels
+            .iter()
+            .filter(|row| row.sources.is_empty())
+            .count()
+            != body_kernels.len()
+    {
+        return Err(Refusal::Source);
+    }
+    let message_bytes = caller
+        .storage_source()
+        .map_err(|_storage_error| Refusal::Source)?
+        .fixed_messages()
+        .iter()
+        .map(|(_, bytes)| *bytes)
+        .max()
+        .ok_or(Refusal::Source)?;
+    let mut result = ConsumptionReceipt {
+        local: Vec::new(),
+        external: Vec::new(),
+        body_kernels,
+    };
+    for delegate in &delegates {
+        if let Some(local) = local_consumption(parts, &bodies, delegate, message_bytes)? {
+            result.local.push(local);
+        } else {
+            result.external.push(delegate.clone());
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+pub(in crate::schema_validation::report) fn assert_consumption_controls(
+    parts: &mut CallerWorkParts,
+    caller: &CallerInspection,
+    native: &work::closure_env::NativeClosureWork,
+) {
+    let original = check_consumption(parts, caller, native).unwrap();
+    for index in &original.body_kernels {
+        let removed = parts.kernels.remove(*index);
+        assert_eq!(
+            check_consumption(parts, caller, native),
+            Err(Refusal::Source)
+        );
+        parts.kernels.insert(*index, removed);
+        let duplicate = parts.kernels[*index].clone();
+        parts.kernels.push(duplicate);
+        assert_eq!(
+            check_consumption(parts, caller, native),
+            Err(Refusal::Source)
+        );
+        assert!(parts.kernels.pop().is_some());
+        let old = mem::replace(
+            &mut parts.kernels[*index].kernel,
+            Kernel::Primitive {
+                calls: Count::Literal(0),
+            },
+        );
+        assert_eq!(
+            check_consumption(parts, caller, native),
+            Err(Refusal::Source)
+        );
+        parts.kernels[*index].kernel = old;
+        assert_eq!(
+            check_consumption(parts, caller, native),
+            Ok(original.clone())
+        );
+    }
+    for index in 0..parts.delegates.len() {
+        let removed = parts.delegates.remove(index);
+        assert_eq!(
+            check_consumption(parts, caller, native),
+            Err(Refusal::Source)
+        );
+        parts.delegates.insert(index, removed);
+        parts.delegates.push(parts.delegates[index].clone());
+        assert_eq!(
+            check_consumption(parts, caller, native),
+            Err(Refusal::Source)
+        );
+        assert!(parts.delegates.pop().is_some());
+        let old = mem::replace(
+            &mut parts.delegates[index].owner,
+            DelegatedOwner::JsonFieldView,
+        );
+        assert_eq!(
+            check_consumption(parts, caller, native),
+            Err(Refusal::Source)
+        );
+        parts.delegates[index].owner = old;
+    }
+    assert_eq!(check_consumption(parts, caller, native), Ok(original));
+}
+
 fn checked_sources(caller: &CallerInspection) -> Result<Vec<CheckedBody>, Refusal> {
     let admission = caller
         .admission_stack_source()

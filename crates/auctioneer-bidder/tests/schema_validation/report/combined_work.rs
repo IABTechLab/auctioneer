@@ -1,6 +1,6 @@
 //! Actual source-owned P/V composition, conditional on named cap/layout DATA.
 //! No input accepts a cost vector. Missing source owners remain explicit terms;
-//! this partial partition cannot establish `WorkComplete`.
+//! Completion requires the checked, source-bound formula below, not projection alone.
 
 use super::{
     CoordinatorSourceWork, CurrentSourceWorkPlans, ReportInspection, StorageWorkFacts, attempts,
@@ -15,18 +15,16 @@ use operations::{
     },
     source_syntax::OriginalCall,
 };
-use std::collections::BTreeMap;
-use std::ptr;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
+use work::source_events::{Plan, Population, Rule as EventRule};
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Refusal {
     Source,
     SingleAttempt,
     Population,
-    UnapprovedCatalogueInputJoin {
-        caller_views: Vec<OriginalCall>,
-        native_inputs: Vec<catalogue::Layout>,
-    },
     Layout,
     Ledger,
     Overflow,
@@ -76,14 +74,6 @@ pub(super) struct SourceWork<'a> {
     native_catalogue_lookup: catalogue::NativeOwnerLookup<'a>,
 }
 
-// Only a reviewed source-owned covered-by join may construct this receipt.
-// Its fields bind both immutable owners; a supplied pair of totals is not a
-// disjointness witness. No constructor succeeds while coalescing is pending.
-struct DisjointReceipt<'a> {
-    caller: &'a source::CallerWorkParts,
-    catalogue: &'a catalogue::CatalogueSourceWork,
-}
-
 // One substitution of each actual cap symbol is reused by caller retirement,
 // attempt multiplication and the final formula; a stateful DATA callback may
 // not silently supply different populations to sibling kernels.
@@ -99,9 +89,248 @@ impl ResolvedCaps<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Outer {
+    CallerAndRetirement,
+    CatalogueScopes,
+    NativeOwnerAttempts,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Attempt {
+    PreflightOne,
+    DispatcherOne,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum KernelFunction {
+    FixedTransfers,
+    Primitive,
+    OptionResult,
+    BorrowedView,
+    CloneKey,
+    VacantEntry,
+    Message(u64),
+    Push,
+    Retain,
+    TemporaryErrorDrop,
+    ErrorOwnTransfers,
+    JsonFieldView,
+    Environment { fields: u64, internal: u64 },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Application {
+    function: KernelFunction,
+    calls: Vec<OriginalCall>,
+    body: Option<work::SourceAnchor>,
+    counts: Vec<source::Count>,
+    operands: Vec<source::LayoutOperand>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CoveredCall {
+    binding: source::CallBinding,
+    kernels: Vec<usize>,
+    delegates: Vec<source::DelegatedCall>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CoverageReceipt {
+    calls: Vec<CoveredCall>,
+    own: Vec<(work::SourceAnchor, BTreeMap<Population, source::Count>)>,
+    error_owner: super::type_support::Id,
+    consumption: source::ConsumptionReceipt,
+}
+
+#[cfg_attr(test, derive(Clone))]
+#[derive(Debug, Eq, PartialEq)]
+struct CheckedScopeReceipt {
+    operands: Vec<source::LayoutOperand>,
+    // Original producer and immediate consumer of the same borrowed view.
+    catalogue_inputs: Vec<(OriginalCall, OriginalCall)>,
+}
+
+#[cfg_attr(test, derive(Clone))]
+#[derive(Debug, Eq, PartialEq)]
+struct SourcePlans {
+    applications: Vec<Application>,
+    representations: Vec<source::RepresentationBinding>,
+    caps: [work::CapExpression; 3],
+    root_key_bytes: work::CallerKeyBytes,
+    catalogue: Vec<catalogue::Layout>,
+    preflight: Vec<(preflight_work::LayoutKey, preflight_work::LayoutRequest)>,
+    dispatcher: Vec<dispatcher_work::LayoutRequest>,
+    generated: BTreeSet<operations::premises::generated::GeneratedLayoutKey>,
+    declarations: Vec<DeclarationKey>,
+    allowance: OriginalCall,
+    services: attempts::ServiceSources,
+}
+
+// One assignment per canonical operand is shared across all stages. The
+// two Native parameter aliases consume the caller's existing NameView value.
+struct OperandValues {
+    caller: Vec<(source::LayoutOperand, u64)>,
+    catalogue: BTreeMap<catalogue::Layout, u64>,
+    preflight: Vec<(preflight_work::LayoutRequest, u64)>,
+    dispatcher: Vec<(dispatcher_work::LayoutRequest, u64)>,
+}
+
+impl OperandValues {
+    fn caller(&self, request: &source::LayoutOperand) -> Option<u64> {
+        self.caller
+            .iter()
+            .find(|(original, _)| original == request)
+            .map(|(_, bytes)| *bytes)
+    }
+}
+
+impl SourcePlans {
+    fn assign(
+        &self,
+        operands: &impl Operands,
+        generated: &GeneratedWorkLayouts,
+        catalogue: &catalogue::CatalogueSourceWork,
+        scope: &catalogue::ScopeReceipt<'_>,
+    ) -> Result<OperandValues, Refusal> {
+        if self.catalogue.as_slice() != catalogue.layouts() {
+            return Err(Refusal::Source);
+        }
+        let mut caller = Vec::new();
+        for request in self
+            .representations
+            .iter()
+            .map(|row| &row.operand)
+            .chain(self.applications.iter().flat_map(|row| &row.operands))
+        {
+            if *request != source::LayoutOperand::ReportingNode
+                && !caller.iter().any(|(original, _)| original == request)
+            {
+                caller.push((
+                    request.clone(),
+                    operands.caller_layout(request).ok_or(Refusal::Layout)?,
+                ));
+            }
+        }
+        let mut result = OperandValues {
+            caller,
+            catalogue: BTreeMap::new(),
+            preflight: Vec::new(),
+            dispatcher: Vec::new(),
+        };
+        let view = self
+            .applications
+            .iter()
+            .find(|row| row.function == KernelFunction::BorrowedView)
+            .and_then(|row| row.operands.first())
+            .ok_or(Refusal::Source)?;
+        // covers_input deliberately uses owner identity. Iterate the original
+        // checked catalogue, never the cloned immutable interface keys above.
+        for request in catalogue.layouts() {
+            let alias = scope.covers_input(request);
+            let bytes = if alias {
+                result.caller(view).ok_or(Refusal::Layout)?
+            } else {
+                operands.catalogue_layout(request).ok_or(Refusal::Layout)?
+            };
+            if result.catalogue.insert(request.clone(), bytes).is_some() {
+                return Err(Refusal::Source);
+            }
+        }
+        for (_, request) in &self.preflight {
+            if !result
+                .preflight
+                .iter()
+                .any(|(original, _)| original == request)
+            {
+                result.preflight.push((
+                    request.clone(),
+                    operands.preflight_layout(request).ok_or(Refusal::Layout)?,
+                ));
+            }
+        }
+        for request in &self.dispatcher {
+            if request
+                .generated
+                .as_ref()
+                .is_some_and(|key| !generated.transfers.contains_key(key))
+            {
+                return Err(Refusal::Layout);
+            }
+            if request.generated.is_none()
+                && !result
+                    .dispatcher
+                    .iter()
+                    .any(|(original, _)| original == request)
+            {
+                result.dispatcher.push((
+                    request.clone(),
+                    operands.dispatcher_layout(request).ok_or(Refusal::Layout)?,
+                ));
+            }
+        }
+        Ok(result)
+    }
+}
+
+// CurrentSourceWorkPlans remains the owner of function bodies and event plans.
+// This stores small cloned type-binding ASTs and OriginalCall records for the
+// immutable application/coverage interfaces, not cloned executable plans.
+#[cfg_attr(test, derive(Clone))]
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct OwnedFormula {
+    source_binding: Value,
+    outer: [Outer; 3],
+    attempt: [Attempt; 2],
+    coverage: CoverageReceipt,
+    scopes: CheckedScopeReceipt,
+    plans: SourcePlans,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct WholePartition {
+    pub local: ConditionalPartition,
+    pub with_services: [u64; 14],
+}
+
+pub(super) fn compile(input: Inputs<'_>) -> Result<OwnedFormula, Refusal> {
+    project(input)?.compile()
+}
+
+impl OwnedFormula {
+    pub(super) fn evaluate(
+        &self,
+        input: Inputs<'_>,
+        operands: &impl Operands,
+        admitted: &[(DeclarationKey, u64)],
+        services: &attempts::ServiceFacts<'_>,
+    ) -> Result<WholePartition, Refusal> {
+        let original = self.bind(input)?;
+        let local =
+            original.evaluate_stages(self.outer, self.attempt, &self.plans, operands, admitted)?;
+        let with_services = local
+            .priced
+            .including_services(services)
+            .map_err(Refusal::Attempts)?;
+        Ok(WholePartition {
+            local,
+            with_services,
+        })
+    }
+
+    fn bind<'a>(&self, input: Inputs<'a>) -> Result<SourceWork<'a>, Refusal> {
+        let original = project(input)?;
+        if input.facts.numeric.source_binding() != &self.source_binding
+            || self != &original.compile()?
+        {
+            return Err(Refusal::Source);
+        }
+        Ok(original)
+    }
+}
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct ConditionalPartition {
-    // Still conditional on target operands and the pending covered-by receipt.
+    // Conditional on named target operands; source scopes are checked at compile.
     pub priced: attempts::FormalBound,
     pub native_catalogue_attempts: [u64; 14],
     pub caller_and_retirement: [u64; 14],
@@ -149,7 +378,7 @@ pub(super) fn project(input: Inputs<'_>) -> Result<SourceWork<'_>, Refusal> {
         .as_ref()
         .map_err(|_error| Refusal::Source)?;
     dispatcher
-        .check_structure(generated_source)
+        .check_expression(&generated)
         .map_err(Refusal::Dispatcher)?;
     check_owned_plans(input, preflight, caller)?;
     attempts
@@ -231,31 +460,528 @@ fn native_catalogue_lookup(calls: &work::SourceCallCensus) -> Result<OriginalCal
     Ok(original.clone())
 }
 
-impl SourceWork<'_> {
-    // These gaps are source applicability refusals, not tunable work numbers.
-    // Both remain visible even though pricing's first failing kernel returns
-    // only the first refusal.
-    fn applicability_refusals(&self) -> Vec<pricing::Refusal> {
-        self.caller
-            .parts()
+fn closed_count(expression: &source::Count) -> Result<(), Refusal> {
+    use source::{Count, PopulationAxis};
+    match expression {
+        Count::PopulationAxis(PopulationAxis::Views) => Err(Refusal::Population),
+        Count::Literal(_)
+        | Count::PopulationAxis(
+            PopulationAxis::Scopes
+            | PopulationAxis::Impressions
+            | PopulationAxis::Predicates
+            | PopulationAxis::Native
+            | PopulationAxis::Clock
+            | PopulationAxis::Errors,
+        ) => Ok(()),
+        Count::Add(children) | Count::Multiply(children) | Count::Maximum(children) => {
+            if children.is_empty() {
+                return Err(Refusal::Population);
+            }
+            for child in children {
+                closed_count(child)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn application(
+    parts: &source::CallerWorkParts,
+    original: &source::KernelApplication,
+) -> Result<Application, Refusal> {
+    use source::{Kernel, LayoutOperand, WrapperPort};
+    let (function, counts, operands) = match &original.kernel {
+        Kernel::FixedTransfers {
+            calls,
+            representations,
+        } => (
+            KernelFunction::FixedTransfers,
+            vec![calls.clone()],
+            representations.clone(),
+        ),
+        Kernel::Primitive { calls } => (KernelFunction::Primitive, vec![calls.clone()], Vec::new()),
+        Kernel::OptionResult {
+            calls,
+            representations,
+        } => (
+            KernelFunction::OptionResult,
+            vec![calls.clone()],
+            representations.clone(),
+        ),
+        Kernel::BorrowedView { calls } => (
+            KernelFunction::BorrowedView,
+            vec![calls.clone()],
+            vec![parts.wrappers.layout(WrapperPort::NameView)],
+        ),
+        Kernel::CloneKey { calls } => (
+            KernelFunction::CloneKey,
+            vec![calls.clone()],
+            vec![
+                parts.wrappers.layout(WrapperPort::BoxChild),
+                parts.wrappers.layout(WrapperPort::KeyReturn),
+            ],
+        ),
+        Kernel::VacantEntry { calls } => (
+            KernelFunction::VacantEntry,
+            vec![calls.clone()],
+            vec![LayoutOperand::ReportingNode],
+        ),
+        Kernel::Message { bytes, calls } => (
+            KernelFunction::Message(*bytes),
+            vec![calls.clone()],
+            Vec::new(),
+        ),
+        Kernel::Push {
+            per_scope,
+            scopes,
+            entry,
+        } => (
+            KernelFunction::Push,
+            vec![per_scope.clone(), scopes.clone()],
+            vec![LayoutOperand::ErrorEntry(entry.clone())],
+        ),
+        Kernel::Retain { calls, impression } => (
+            KernelFunction::Retain,
+            vec![calls.clone()],
+            vec![LayoutOperand::Impression(impression.clone())],
+        ),
+        Kernel::TemporaryErrorDrop { owner, calls } => (
+            KernelFunction::TemporaryErrorDrop,
+            vec![calls.clone()],
+            vec![LayoutOperand::ErrorEntry(owner.clone())],
+        ),
+        Kernel::ErrorOwnTransfers {
+            owner,
+            source,
+            calls,
+        } => (
+            KernelFunction::ErrorOwnTransfers,
+            vec![calls.clone()],
+            vec![
+                LayoutOperand::ErrorChoicePair(owner.clone()),
+                LayoutOperand::NativeErrorArgument { source: *source },
+            ],
+        ),
+        Kernel::JsonFieldView {
+            calls,
+            return_covered_by,
+            ..
+        } => (
+            KernelFunction::JsonFieldView,
+            vec![calls.clone()],
+            vec![return_covered_by.clone()],
+        ),
+        Kernel::Environment {
+            fields_upper,
+            calls,
+            source,
+            lexical,
+            internal_handoffs,
+        } => (
+            environment_function(*fields_upper, *internal_handoffs)?,
+            vec![calls.clone()],
+            vec![LayoutOperand::Environment {
+                source: *source,
+                lexical: lexical.clone(),
+            }],
+        ),
+    };
+    finish_application(parts, original, function, counts, operands)
+}
+
+fn environment_function(fields: u64, internal: u64) -> Result<KernelFunction, Refusal> {
+    if internal != 4 {
+        return Err(Refusal::Source);
+    }
+    Ok(KernelFunction::Environment { fields, internal })
+}
+
+fn finish_application(
+    parts: &source::CallerWorkParts,
+    original: &source::KernelApplication,
+    function: KernelFunction,
+    counts: Vec<source::Count>,
+    operands: Vec<source::LayoutOperand>,
+) -> Result<Application, Refusal> {
+    for count in &counts {
+        closed_count(count)?;
+    }
+    if original.sources.is_empty() && original.body.is_none() {
+        return Err(Refusal::Source);
+    }
+    if let Some((owner, body)) = &original.body
+        && parts
+            .own
+            .iter()
+            .filter(|row| row.source == *owner && &row.body == body)
+            .count()
+            != 1
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(Application {
+        function,
+        calls: original.sources.clone(),
+        body: original.body.as_ref().map(|(owner, _)| *owner),
+        counts,
+        operands,
+    })
+}
+
+fn event_count_is_bound(
+    parts: &source::CallerWorkParts,
+    binding: &source::CallBinding,
+    expected: &source::Count,
+) -> bool {
+    if &binding.population == expected {
+        return true;
+    }
+    // The existing error owner conservatively sums the two source sites,
+    // while its call binding retains the branch-sensitive Errors axis.
+    // Retain both; neither is a guessed equality of runtime populations.
+    let incoming = parts
+        .delegates
+        .iter()
+        .filter(|row| row.owner == source::DelegatedOwner::ErrorConstructor)
+        .map(|row| row.population.clone())
+        .collect::<Vec<_>>();
+    binding.population == source::Count::PopulationAxis(source::PopulationAxis::Errors)
+        && !incoming.is_empty()
+        && *expected == source::Count::Add(incoming)
+        && parts.ownership.iter().any(|rule| {
+            matches!(rule, work::SourceLifeRule::ErrorTransfer { message, .. }
+                if message.source() == binding.source)
+        })
+}
+
+fn cover_plan(
+    parts: &source::CallerWorkParts,
+    consumption: &source::ConsumptionReceipt,
+    owner: work::SourceAnchor,
+    plan: &Plan,
+    populations: &BTreeMap<Population, source::Count>,
+    covered: &mut Vec<CoveredCall>,
+) -> Result<(), Refusal> {
+    if populations.len() != plan.regions.len()
+        || plan
+            .regions
+            .iter()
+            .any(|region| !populations.contains_key(&region.population))
+    {
+        return Err(Refusal::Population);
+    }
+    for count in populations.values() {
+        closed_count(count)?;
+    }
+    let events = plan
+        .events
+        .iter()
+        .filter(|event| event.rule == EventRule::Call)
+        .collect::<Vec<_>>();
+    if events.len() != plan.opaque_entries.len() {
+        return Err(Refusal::Source);
+    }
+    for (ordinal, event) in events.into_iter().enumerate() {
+        if plan
+            .opaque_entries
+            .iter()
+            .filter(|site| **site == event.site)
+            .count()
+            != 1
+        {
+            return Err(Refusal::Source);
+        }
+        let mut selected = parts
+            .bindings
+            .iter()
+            .filter(|binding| binding.source == owner && binding.event == event.site);
+        let binding = selected.next().ok_or(Refusal::Source)?;
+        if selected.next().is_some()
+            || binding.call.function != event.site.function
+            || binding.call.ordinal != ordinal
+            || binding.call.expression != event.expression
+            || !event_count_is_bound(
+                parts,
+                binding,
+                populations
+                    .get(&event.population)
+                    .ok_or(Refusal::Population)?,
+            )
+            || covered
+                .iter()
+                .any(|row| row.binding.source == owner && row.binding.event == event.site)
+        {
+            return Err(Refusal::Source);
+        }
+        let kernels = parts
             .kernels
             .iter()
-            .filter_map(|application| match &application.kernel {
-                source::Kernel::CloneKey { .. } => Some(pricing::Refusal::UnretainedCloneBody),
-                source::Kernel::BorrowedView { .. } => Some(pricing::Refusal::UnapprovedBoxBorrow),
-                source::Kernel::FixedTransfers { .. }
-                | source::Kernel::Primitive { .. }
-                | source::Kernel::OptionResult { .. }
-                | source::Kernel::VacantEntry { .. }
-                | source::Kernel::Message { .. }
-                | source::Kernel::Push { .. }
-                | source::Kernel::Retain { .. }
-                | source::Kernel::TemporaryErrorDrop { .. }
-                | source::Kernel::ErrorOwnTransfers { .. }
-                | source::Kernel::JsonFieldView { .. }
-                | source::Kernel::Environment { .. } => None,
+            .enumerate()
+            .filter_map(|(index, kernel)| kernel.sources.contains(&binding.call).then_some(index))
+            .collect::<Vec<_>>();
+        let delegates = parts
+            .delegates
+            .iter()
+            .filter(|row| row.source == binding.call)
+            .map(|row| {
+                closed_count(&row.population)?;
+                if row.population != binding.population {
+                    return Err(Refusal::Source);
+                }
+                if consumption.contains(row) {
+                    Ok(row.clone())
+                } else {
+                    Err(Refusal::Source)
+                }
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        if kernels.is_empty() && delegates.is_empty() {
+            return Err(Refusal::Source);
+        }
+        covered.push(CoveredCall {
+            binding: binding.clone(),
+            kernels,
+            delegates,
+        });
+    }
+    Ok(())
+}
+
+fn coverage(
+    parts: &source::CallerWorkParts,
+    consumption: source::ConsumptionReceipt,
+) -> Result<CoverageReceipt, Refusal> {
+    let mut calls = Vec::new();
+    let mut own = Vec::new();
+    for body in &parts.own {
+        if own.iter().any(|(owner, _)| *owner == body.source) {
+            return Err(Refusal::Source);
+        }
+        cover_plan(
+            parts,
+            &consumption,
+            body.source,
+            &body.plan,
+            &body.populations,
+            &mut calls,
+        )?;
+        own.push((body.source, body.populations.clone()));
+    }
+    for kernel in &parts.kernels {
+        if let source::Kernel::JsonFieldView {
+            plan,
+            calls: entries,
+            ..
+        } = &kernel.kernel
+        {
+            let mut populations = BTreeMap::new();
+            for region in &plan.regions {
+                if !matches!(region.population, Population::Function(_))
+                    || populations
+                        .insert(region.population.clone(), entries.clone())
+                        .is_some()
+                {
+                    return Err(Refusal::Population);
+                }
+            }
+            cover_plan(
+                parts,
+                &consumption,
+                work::SourceAnchor::json_field_view(),
+                plan,
+                &populations,
+                &mut calls,
+            )?;
+        }
+    }
+    if calls.is_empty() || calls.len() != parts.bindings.len() {
+        return Err(Refusal::Source);
+    }
+    for call in parts
+        .kernels
+        .iter()
+        .flat_map(|kernel| &kernel.sources)
+        .chain(parts.delegates.iter().map(|delegate| &delegate.source))
+    {
+        if calls.iter().filter(|row| row.binding.call == *call).count() != 1 {
+            return Err(Refusal::Source);
+        }
+    }
+    parts.retirement.check().map_err(Refusal::Cleanup)?;
+    let mut errors = parts
+        .retirement
+        .applications()
+        .iter()
+        .filter(|row| row.root == retirement::Root::ErrorTemporary);
+    let error = errors.next().ok_or(Refusal::Source)?;
+    let mut drops = parts.kernels.iter().filter_map(|row| {
+        if let source::Kernel::TemporaryErrorDrop { owner, .. } = &row.kernel {
+            Some(owner)
+        } else {
+            None
+        }
+    });
+    if errors.next().is_some() || drops.next() != Some(&error.owner) || drops.next().is_some() {
+        return Err(Refusal::Source);
+    }
+    Ok(CoverageReceipt {
+        calls,
+        own,
+        error_owner: error.owner.clone(),
+        consumption,
+    })
+}
+
+impl SourceWork<'_> {
+    fn checked_coverage(
+        &self,
+        parts: &source::CallerWorkParts,
+    ) -> Result<CoverageReceipt, Refusal> {
+        let caller = self
+            .input
+            .facts
+            .caller
+            .as_ref()
+            .map_err(|_caller_error| Refusal::Source)?;
+        let native = self
+            .preflight
+            .source()
+            .native_closures
+            .as_ref()
+            .ok_or(Refusal::Source)?;
+        let receipt = source::check_consumption(parts, caller, native)
+            .map_err(|_consumption_error| Refusal::Source)?;
+        let scopes = self.scope_bindings(&self.caller_catalogue_receipt()?)?;
+        let services = self.attempts.service_sources().map_err(Refusal::Attempts)?;
+        for row in &receipt.external {
+            match row.owner {
+                source::DelegatedOwner::CatalogueRequired
+                | source::DelegatedOwner::CatalogueAvailable => {
+                    if row.population
+                        != source::Count::PopulationAxis(source::PopulationAxis::Scopes)
+                        || scopes
+                            .catalogue_inputs
+                            .iter()
+                            .filter(|(_, call)| call == &row.source)
+                            .count()
+                            != 1
+                    {
+                        return Err(Refusal::Source);
+                    }
+                }
+                source::DelegatedOwner::NativeValidation
+                | source::DelegatedOwner::NativeExpiryEnvironment => {
+                    self.check_native_consumer(parts, row, native)?;
+                }
+                source::DelegatedOwner::ClockCaller if services.consumes_clock(row) => {}
+                source::DelegatedOwner::ClockCaller
+                | source::DelegatedOwner::JsonFieldView
+                | source::DelegatedOwner::ErrorConstructor
+                | source::DelegatedOwner::NameView
+                | source::DelegatedOwner::RetainBody
+                | source::DelegatedOwner::FixedConstructor
+                | source::DelegatedOwner::EntryDefault => return Err(Refusal::Source),
+            }
+        }
+        coverage(parts, receipt)
+    }
+
+    fn check_native_consumer(
+        &self,
+        parts: &source::CallerWorkParts,
+        row: &source::DelegatedCall,
+        native: &work::closure_env::NativeClosureWork,
+    ) -> Result<(), Refusal> {
+        let identity = format!("Native::{}", self.attempts.native.sig.ident);
+        if row.population != source::Count::PopulationAxis(source::PopulationAxis::Native)
+            || self.attempts.native.sig.ident != row.source.callee
+            || native
+                .own
+                .plan
+                .regions
+                .iter()
+                .filter(|region| region.population == Population::Function(identity.clone()))
+                .count()
+                != 1
+        {
+            return Err(Refusal::Source);
+        }
+        if row.owner == source::DelegatedOwner::NativeExpiryEnvironment
+            && (native
+                .environments
+                .iter()
+                .filter(|environment| *environment == &self.attempts.expiry)
+                .count()
+                != 1
+                || parts
+                    .callbacks
+                    .iter()
+                    .filter(|callback| {
+                        callback.source == row.source
+                            && callback.argument == 3
+                            && callback.environment_owned_by_native
+                            && row.source.arguments.get(callback.argument)
+                                == Some(&callback.expression)
+                    })
+                    .count()
+                    != 1)
+        {
+            return Err(Refusal::Source);
+        }
+        Ok(())
+    }
+
+    fn compile(&self) -> Result<OwnedFormula, Refusal> {
+        let parts = self.caller.parts();
+        parts
+            .wrappers
+            .check(parts, self.input.facts.numeric)
+            .map_err(|_error| Refusal::Source)?;
+        self.dispatcher
+            .check_expression(&self.generated)
+            .map_err(Refusal::Dispatcher)?;
+        let coverage = self.checked_coverage(parts)?;
+        let receipt = self.caller_catalogue_receipt()?;
+        let scopes = self.scope_bindings(&receipt)?;
+        let lineage = parts.coverage.populations();
+        let plans = SourcePlans {
+            applications: parts
+                .kernels
+                .iter()
+                .map(|kernel| application(parts, kernel))
+                .collect::<Result<Vec<_>, _>>()?,
+            representations: parts.representations.clone(),
+            caps: [
+                lineage.bidders().clone(),
+                lineage.impressions().clone(),
+                parts.coverage.imp_preservation().imp_nodes_upper().clone(),
+            ],
+            root_key_bytes: parts.coverage.borrowed_storage().key_bytes().clone(),
+            catalogue: self.caller.catalogue().layouts().to_vec(),
+            preflight: self
+                .preflight
+                .layouts()
+                .iter()
+                .map(|(key, request)| (key.clone(), request.clone()))
+                .collect(),
+            dispatcher: self.dispatcher.layouts.clone(),
+            generated: self.generated.layouts.clone(),
+            declarations: self.generated.source.declarations.keys().cloned().collect(),
+            allowance: self.attempts.budget_constructor.clone(),
+            services: self.attempts.service_sources().map_err(Refusal::Attempts)?,
+        };
+        Ok(OwnedFormula {
+            source_binding: self.input.facts.numeric.source_binding().clone(),
+            outer: [
+                Outer::CallerAndRetirement,
+                Outer::CatalogueScopes,
+                Outer::NativeOwnerAttempts,
+            ],
+            attempt: [Attempt::PreflightOne, Attempt::DispatcherOne],
+            coverage,
+            scopes,
+            plans,
+        })
     }
 
     pub(super) fn evaluate(
@@ -263,47 +989,58 @@ impl SourceWork<'_> {
         operands: &impl Operands,
         admitted: &[(DeclarationKey, u64)],
     ) -> Result<ConditionalPartition, Refusal> {
+        let formula = self.compile()?;
+        self.evaluate_stages(
+            formula.outer,
+            formula.attempt,
+            &formula.plans,
+            operands,
+            admitted,
+        )
+    }
+
+    fn evaluate_stages(
+        &self,
+        outer_stages: [Outer; 3],
+        attempt_stages: [Attempt; 2],
+        plans: &SourcePlans,
+        operands: &impl Operands,
+        admitted: &[(DeclarationKey, u64)],
+    ) -> Result<ConditionalPartition, Refusal> {
         let generated_layouts = operands.generated();
+        let receipt = self.caller_catalogue_receipt()?;
+        let assigned = plans.assign(
+            operands,
+            generated_layouts,
+            self.caller.catalogue(),
+            &receipt,
+        )?;
         let caps = self.bind_caps(operands)?;
         let counts = self
             .attempts
             .counts(&|expression| caps.value(expression))
             .map_err(Refusal::Attempts)?;
-        let caller = self.price_caller(operands, &caps, counts)?;
-        let catalogue = helper_units(
-            &self
-                .caller
-                .catalogue()
-                .upper(self.input.facts.numeric, counts.scopes, &|request| {
-                    operands.catalogue_layout(request)
-                })
-                .map_err(Refusal::Catalogue)?,
-        )?;
-        let receipt = self.caller_catalogue_receipt()?;
-        let joined_outer = self.join_disjoint_outer(&receipt, caller, catalogue)?;
-        // This kernel is already weighted by A. Add it to the cap-level P
-        // term once; do not also put it in native_pref or generated V.
-        let native_catalogue = helper_units(
-            &self
-                .native_catalogue_lookup
-                .upper(self.input.facts.numeric, counts.attempts, &|request| {
-                    operands.catalogue_layout(request)
-                })
-                .map_err(Refusal::Catalogue)?,
-        )?;
-        let outer = add(joined_outer, native_catalogue)?;
-        let preflight = self.price_preflight(operands)?;
-        let dispatcher = self
-            .dispatcher
-            .evaluate(
-                self.input.facts.numeric,
-                self.generated.source,
-                &|request| match &request.generated {
-                    Some(key) => generated_layouts.transfers.get(key)?.inline_bytes,
-                    None => operands.dispatcher_layout(request),
-                },
-            )
-            .map_err(Refusal::Dispatcher)?;
+        let outer_values = self.evaluate_outer(outer_stages, operands, &caps, counts, &assigned)?;
+        let outer = outer_values
+            .values()
+            .try_fold([0; 14], |sum, row| add(sum, *row))?;
+        let attempt_values =
+            self.evaluate_attempts(attempt_stages, &assigned, generated_layouts)?;
+        let caller = *outer_values
+            .get(&Outer::CallerAndRetirement)
+            .ok_or(Refusal::Source)?;
+        let catalogue = *outer_values
+            .get(&Outer::CatalogueScopes)
+            .ok_or(Refusal::Source)?;
+        let native_catalogue = *outer_values
+            .get(&Outer::NativeOwnerAttempts)
+            .ok_or(Refusal::Source)?;
+        let preflight = *attempt_values
+            .get(&Attempt::PreflightOne)
+            .ok_or(Refusal::Source)?;
+        let dispatcher = *attempt_values
+            .get(&Attempt::DispatcherOne)
+            .ok_or(Refusal::Source)?;
         // These three vectors are constructed HERE from the actual source
         // kernels. They are not parameters, fixtures, or independent authority.
         let evaluation = attempts::Evaluation {
@@ -363,52 +1100,146 @@ impl SourceWork<'_> {
         Ok(ResolvedCaps { entries })
     }
 
-    fn caller_catalogue_receipt(&self) -> Result<DisjointReceipt<'_>, Refusal> {
-        let caller_views = self
-            .caller
-            .parts()
-            .delegates
-            .iter()
-            .filter(|row| row.owner == source::DelegatedOwner::NameView)
-            .map(|row| row.source.clone())
-            .collect::<Vec<_>>();
-        let native_inputs = self
-            .caller
-            .catalogue()
-            .layouts()
-            .iter()
-            .filter(|layout| {
-                layout.port == "input"
-                    && matches!(
-                        layout.function.as_str(),
-                        "Native::native_schema_required" | "Native::native_schema_available"
-                    )
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        if caller_views.is_empty() || native_inputs.is_empty() {
-            return Err(Refusal::Source);
+    fn evaluate_outer(
+        &self,
+        stages: [Outer; 3],
+        operands: &impl Operands,
+        caps: &ResolvedCaps<'_>,
+        counts: attempts::Counts,
+        assigned: &OperandValues,
+    ) -> Result<BTreeMap<Outer, [u64; 14]>, Refusal> {
+        let receipt = self.caller_catalogue_receipt()?;
+        let mut rows = BTreeMap::new();
+        for stage in stages {
+            let row = match stage {
+                Outer::CallerAndRetirement => {
+                    self.price_caller(operands, caps, counts, &|request| assigned.caller(request))?
+                }
+                Outer::CatalogueScopes => helper_units(
+                    &self
+                        .caller
+                        .catalogue()
+                        .upper_joined(
+                            self.input.facts.numeric,
+                            counts.scopes,
+                            &|request| assigned.catalogue.get(request).copied(),
+                            &receipt,
+                        )
+                        .map_err(Refusal::Catalogue)?,
+                )?,
+                // This owner is already weighted by A. It stays in outer P,
+                // never another per-attempt or generated contribution.
+                Outer::NativeOwnerAttempts => helper_units(
+                    &self
+                        .native_catalogue_lookup
+                        .upper(self.input.facts.numeric, counts.attempts, &|request| {
+                            assigned.catalogue.get(request).copied()
+                        })
+                        .map_err(Refusal::Catalogue)?,
+                )?,
+            };
+            if rows.insert(stage, row).is_some() {
+                return Err(Refusal::Source);
+            }
         }
-        // Audit identified a shared accessor-result/immediate-argument move.
-        // Do not decide which T owner covers it without the reviewed join.
-        Err(Refusal::UnapprovedCatalogueInputJoin {
-            caller_views,
-            native_inputs,
-        })
+        Ok(rows)
     }
 
-    fn join_disjoint_outer(
+    fn evaluate_attempts(
         &self,
-        receipt: &DisjointReceipt<'_>,
-        caller: [u64; 14],
-        catalogue: [u64; 14],
-    ) -> Result<[u64; 14], Refusal> {
-        if !ptr::eq(receipt.caller, self.caller.parts())
-            || !ptr::eq(receipt.catalogue, self.caller.catalogue())
-        {
+        stages: [Attempt; 2],
+        assigned: &OperandValues,
+        generated: &GeneratedWorkLayouts,
+    ) -> Result<BTreeMap<Attempt, [u64; 14]>, Refusal> {
+        let mut rows = BTreeMap::new();
+        for stage in stages {
+            let row = match stage {
+                Attempt::PreflightOne => self.price_preflight(&|request| {
+                    assigned
+                        .preflight
+                        .iter()
+                        .find(|(original, _)| original == request)
+                        .map(|(_, bytes)| *bytes)
+                })?,
+                Attempt::DispatcherOne => self
+                    .dispatcher
+                    .evaluate(
+                        self.input.facts.numeric,
+                        self.generated.source,
+                        &|request| match &request.generated {
+                            Some(key) => generated.transfers.get(key)?.inline_bytes,
+                            None => assigned
+                                .dispatcher
+                                .iter()
+                                .find(|(original, _)| original == request)
+                                .map(|(_, bytes)| *bytes),
+                        },
+                    )
+                    .map_err(Refusal::Dispatcher)?,
+            };
+            if rows.insert(stage, row).is_some() {
+                return Err(Refusal::Source);
+            }
+        }
+        Ok(rows)
+    }
+
+    fn caller_catalogue_receipt(&self) -> Result<catalogue::ScopeReceipt<'_>, Refusal> {
+        let parts = self.caller.parts();
+        parts
+            .wrappers
+            .check(parts, self.input.facts.numeric)
+            .map_err(|_error| Refusal::Source)?;
+        let receipt = self
+            .caller
+            .catalogue()
+            .scope_receipt(parts)
+            .map_err(Refusal::Catalogue)?;
+        if !receipt.matches(parts, self.caller.catalogue()) {
             return Err(Refusal::Source);
         }
-        add(caller, catalogue)
+        Ok(receipt)
+    }
+
+    fn scope_bindings(
+        &self,
+        receipt: &catalogue::ScopeReceipt<'_>,
+    ) -> Result<CheckedScopeReceipt, Refusal> {
+        let parts = self.caller.parts();
+        if !receipt.matches(parts, self.caller.catalogue()) {
+            return Err(Refusal::Source);
+        }
+        let mut catalogue_inputs = Vec::new();
+        for owner in [
+            source::DelegatedOwner::CatalogueRequired,
+            source::DelegatedOwner::CatalogueAvailable,
+        ] {
+            let mut consumers = parts.delegates.iter().filter(|row| row.owner == owner);
+            let consumer = consumers.next().ok_or(Refusal::Source)?;
+            if consumers.next().is_some() {
+                return Err(Refusal::Source);
+            }
+            let mut views = parts.delegates.iter().filter(|row| {
+                row.owner == source::DelegatedOwner::NameView
+                    && consumer.source.arguments.first() == Some(&row.source.expression)
+            });
+            let view = views.next().ok_or(Refusal::Source)?;
+            if views.next().is_some() {
+                return Err(Refusal::Source);
+            }
+            catalogue_inputs.push((view.source.clone(), consumer.source.clone()));
+        }
+        Ok(CheckedScopeReceipt {
+            operands: [
+                source::WrapperPort::BoxChild,
+                source::WrapperPort::KeyReturn,
+                source::WrapperPort::NameView,
+            ]
+            .into_iter()
+            .map(|port| parts.wrappers.layout(port))
+            .collect(),
+            catalogue_inputs,
+        })
     }
 
     fn price_caller(
@@ -416,6 +1247,7 @@ impl SourceWork<'_> {
         operands: &impl Operands,
         resolved: &ResolvedCaps<'_>,
         counts: attempts::Counts,
+        layouts: &impl Fn(&source::LayoutOperand) -> Option<u64>,
     ) -> Result<[u64; 14], Refusal> {
         let original = self
             .input
@@ -434,13 +1266,13 @@ impl SourceWork<'_> {
             impressions: counts.impressions,
             key_bytes,
         };
-        // This kernel validates named layouts before zero populations and
-        // retains both currently unapproved wrapper refusals.
+        // Validate named layouts and the source-owned wrapper scope even for
+        // zero populations. Target DATA never supplies applicability.
         let priced = pricing::evaluate(
             self.caller.parts(),
             self.input.facts.numeric,
             caps,
-            &|request| operands.caller_layout(request),
+            layouts,
             operands.node(),
         )
         .map_err(Refusal::Caller)?;
@@ -489,13 +1321,16 @@ impl SourceWork<'_> {
             .try_fold(priced.units, |sum, row| add(sum, helper_units(row)?))
     }
 
-    fn price_preflight(&self, operands: &impl Operands) -> Result<[u64; 14], Refusal> {
+    fn price_preflight(
+        &self,
+        values: &impl Fn(&preflight_work::LayoutRequest) -> Option<u64>,
+    ) -> Result<[u64; 14], Refusal> {
         let layouts = self
             .preflight
             .layouts()
             .iter()
             .map(|(key, request)| {
-                let bytes = operands.preflight_layout(request).ok_or(Refusal::Layout)?;
+                let bytes = values(request).ok_or(Refusal::Layout)?;
                 if bytes == 0 {
                     return Err(Refusal::Layout);
                 }
@@ -594,29 +1429,293 @@ pub(super) fn assert_actual_source(inspection: &ReportInspection) {
     );
     assert_eq!(project(input).map(|_| ()), Ok(()));
     assert_eq!(
-        projection.applicability_refusals(),
-        vec![
-            pricing::Refusal::UnretainedCloneBody,
-            pricing::Refusal::UnapprovedBoxBorrow
-        ],
+        projection
+            .caller
+            .parts()
+            .wrappers
+            .check(projection.caller.parts(), input.facts.numeric),
+        Ok(()),
     );
+    let formula = compile(input).unwrap();
+    assert_eq!(
+        &formula.source_binding,
+        input.facts.numeric.source_binding()
+    );
+    assert_eq!(formula.bind(input).map(|_| ()), Ok(()));
+    assert_formula_controls(input, &formula);
+    assert_coverage_controls(input);
+    assert_alias_assignment(&projection, &formula);
     assert_eq!(
         projection.native_catalogue_lookup.entry(),
         &native_catalogue_lookup(&inspection.calls).unwrap(),
     );
-    assert!(matches!(
-        projection.caller_catalogue_receipt(),
-        Err(Refusal::UnapprovedCatalogueInputJoin { .. }),
-    ));
+    assert_eq!(
+        projection.caller_catalogue_receipt().map(|receipt| {
+            receipt.matches(projection.caller.parts(), projection.caller.catalogue())
+        }),
+        Ok(true),
+    );
+    let mut caller = caller_work::for_facts(Some(input.facts), input.coordinator)
+        .unwrap()
+        .into_parts();
+    catalogue::assert_scope_controls(
+        projection.caller.catalogue(),
+        &mut caller,
+        input.facts.numeric,
+    );
     for cap in [0, 2] {
-        let operands = tests::LiteralData::new(cap);
-        assert_eq!(
-            projection.evaluate(&operands, &[]),
-            Err(Refusal::Caller(pricing::Refusal::UnretainedCloneBody)),
-        );
-        assert_eq!(operands.generated_reads(), 1);
+        assert_numeric_case(input, &projection, &formula, cap);
     }
-    // No global derivation-status assertion is changed here.
+    assert_eq!(inspection.derivations.work_formula.as_ref(), Ok(&formula));
+}
+
+#[cfg(test)]
+fn assert_numeric_case(
+    input: Inputs<'_>,
+    projection: &SourceWork<'_>,
+    formula: &OwnedFormula,
+    cap: u64,
+) {
+    let scope = projection.caller_catalogue_receipt().unwrap();
+    let aliases = projection
+        .caller
+        .catalogue()
+        .layouts()
+        .iter()
+        .filter(|request| scope.covers_input(request))
+        .cloned()
+        .collect::<Vec<_>>();
+    let operands = tests::LiteralData::new(cap)
+        .with_generated(&projection.generated.layouts)
+        .reject_catalogue_inputs(&aliases);
+    let result = projection.evaluate(&operands, &[]).unwrap();
+    assert_eq!(result.priced.counts.scopes, cap);
+    assert_eq!(result.priced.counts.impressions, cap);
+    if cap == 0 {
+        assert_eq!(result.priced.work.local_work, [0; 14]);
+        assert_eq!(result.priced.work.preflight_work, [0; 14]);
+    } else {
+        assert!(result.priced.work.local_work.iter().any(|unit| *unit > 0));
+        assert!(
+            result
+                .priced
+                .work
+                .preflight_work
+                .iter()
+                .any(|unit| *unit > 0)
+        );
+    }
+    assert_eq!(operands.generated_reads(), 1);
+    assert!(
+        !operands
+            .catalogue_reads()
+            .iter()
+            .any(|request| aliases.contains(request))
+    );
+    let view = projection
+        .caller
+        .parts()
+        .wrappers
+        .layout(source::WrapperPort::NameView);
+    assert_eq!(
+        operands
+            .caller_reads()
+            .iter()
+            .filter(|request| **request == view)
+            .count(),
+        1
+    );
+    let whole_data = tests::LiteralData::new(cap)
+        .with_generated(&projection.generated.layouts)
+        .reject_catalogue_inputs(&aliases);
+    let clock = [Some(2); 14];
+    let entropy = [Some(5); 14];
+    let services = attempts::ServiceFacts {
+        sources: &formula.plans.services,
+        clock: &clock,
+        entropy: &entropy,
+    };
+    let whole = formula
+        .evaluate(input, &whole_data, &[], &services)
+        .unwrap();
+    assert_eq!(whole.local, result);
+    assert_eq!(
+        whole.with_services,
+        result.priced.including_services(&services).unwrap()
+    );
+    assert_eq!(whole_data.generated_reads(), 1);
+}
+
+#[cfg(test)]
+fn assert_alias_assignment(projection: &SourceWork<'_>, formula: &OwnedFormula) {
+    let catalogue = projection.caller.catalogue();
+    let scope = projection.caller_catalogue_receipt().unwrap();
+    let aliases = catalogue
+        .layouts()
+        .iter()
+        .filter(|request| scope.covers_input(request))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(aliases.len(), formula.scopes.catalogue_inputs.len());
+    assert!(!aliases.is_empty());
+    // Equal cloned keys do not acquire the original owner's pointer receipt.
+    assert!(aliases.iter().all(|request| !scope.covers_input(request)));
+    let data = tests::LiteralData::new(2)
+        .with_generated(&projection.generated.layouts)
+        .reject_catalogue_inputs(&aliases);
+    let assigned = formula
+        .plans
+        .assign(&data, data.generated(), catalogue, &scope)
+        .unwrap();
+    let view = projection
+        .caller
+        .parts()
+        .wrappers
+        .layout(source::WrapperPort::NameView);
+    let width = assigned.caller(&view).unwrap();
+    assert_eq!(width, 7);
+    for alias in &aliases {
+        assert_eq!(assigned.catalogue.get(alias), Some(&width));
+        assert!(!data.catalogue_reads().contains(alias));
+        assert_eq!(data.catalogue_layout(alias), None);
+    }
+    assert_eq!(
+        data.caller_reads()
+            .iter()
+            .filter(|request| **request == view)
+            .count(),
+        1
+    );
+    assert_eq!(data.generated_reads(), 1);
+}
+
+#[cfg(test)]
+fn assert_coverage_controls(input: Inputs<'_>) {
+    let mut parts = caller_work::for_facts(Some(input.facts), input.coordinator)
+        .unwrap()
+        .into_parts();
+    let projection = project(input).unwrap();
+    let check = |candidate: &source::CallerWorkParts| projection.checked_coverage(candidate);
+    let caller = input.facts.caller.as_ref().unwrap();
+    let native = projection
+        .preflight
+        .source()
+        .native_closures
+        .as_ref()
+        .unwrap();
+    source::assert_consumption_controls(&mut parts, caller, native);
+    let original = check(&parts).unwrap();
+    let last = parts.bindings.pop().unwrap();
+    assert_eq!(check(&parts), Err(Refusal::Source));
+    parts.bindings.push(last);
+    assert_eq!(check(&parts), Ok(original.clone()));
+    let before = parts.bindings.first().unwrap().clone();
+    parts
+        .bindings
+        .first_mut()
+        .unwrap()
+        .event
+        .lexical
+        .push(usize::MAX);
+    assert_eq!(check(&parts), Err(Refusal::Source));
+    *parts.bindings.first_mut().unwrap() = before;
+    assert_eq!(check(&parts), Ok(original.clone()));
+    let json = parts
+        .kernels
+        .iter()
+        .position(|row| matches!(row.kernel, source::Kernel::JsonFieldView { .. }))
+        .unwrap();
+    let method = parts.kernels.remove(json);
+    assert_eq!(check(&parts), Err(Refusal::Source));
+    parts.kernels.insert(json, method);
+    assert_eq!(check(&parts), Ok(original.clone()));
+    let opaque = parts
+        .own
+        .iter()
+        .find(|body| !body.plan.opaque_entries.is_empty())
+        .unwrap()
+        .plan
+        .opaque_entries
+        .first()
+        .unwrap()
+        .clone();
+    parts
+        .own
+        .iter_mut()
+        .find(|body| !body.plan.opaque_entries.is_empty())
+        .unwrap()
+        .plan
+        .opaque_entries
+        .push(opaque.clone());
+    assert_eq!(check(&parts), Err(Refusal::Source));
+    assert_eq!(
+        parts
+            .own
+            .iter_mut()
+            .find(|body| !body.plan.opaque_entries.is_empty())
+            .unwrap()
+            .plan
+            .opaque_entries
+            .pop(),
+        Some(opaque)
+    );
+    assert_eq!(check(&parts), Ok(original.clone()));
+    let population = parts.delegates.first().unwrap().population.clone();
+    parts.delegates.first_mut().unwrap().population = source::Count::Literal(u64::MAX);
+    assert_eq!(check(&parts), Err(Refusal::Source));
+    parts.delegates.first_mut().unwrap().population = population;
+    assert_eq!(check(&parts), Ok(original.clone()));
+    let kernels = mem::take(&mut parts.kernels);
+    let delegates = mem::take(&mut parts.delegates);
+    assert_eq!(check(&parts), Err(Refusal::Source));
+    parts.kernels = kernels;
+    parts.delegates = delegates;
+    assert_eq!(check(&parts), Ok(original));
+}
+
+#[cfg(test)]
+fn assert_formula_controls(input: Inputs<'_>, original: &OwnedFormula) {
+    let mut binding = original.clone();
+    binding.source_binding = serde_json::json!({"foreign_formula_source": true});
+    assert_ne!(&binding, original);
+    assert_eq!(binding.bind(input).map(|_| ()), Err(Refusal::Source));
+    let mut outer = original.clone();
+    outer.outer[0] = Outer::CatalogueScopes;
+    assert_eq!(outer.bind(input).map(|_| ()), Err(Refusal::Source));
+    let mut attempt = original.clone();
+    attempt.attempt[0] = Attempt::DispatcherOne;
+    assert_eq!(attempt.bind(input).map(|_| ()), Err(Refusal::Source));
+    let mut missing = original.clone();
+    assert!(missing.coverage.calls.pop().is_some());
+    assert_eq!(missing.bind(input).map(|_| ()), Err(Refusal::Source));
+    let mut event = original.clone();
+    event
+        .coverage
+        .calls
+        .first_mut()
+        .unwrap()
+        .binding
+        .event
+        .lexical
+        .push(usize::MAX);
+    assert_eq!(event.bind(input).map(|_| ()), Err(Refusal::Source));
+    let mut count = original.clone();
+    count
+        .plans
+        .applications
+        .first_mut()
+        .unwrap()
+        .counts
+        .push(source::Count::Literal(0));
+    assert_eq!(count.bind(input).map(|_| ()), Err(Refusal::Source));
+    let missing_coordinator = Err(super::Refusal::HelperWork);
+    assert_eq!(
+        compile(Inputs {
+            coordinator: &missing_coordinator,
+            ..input
+        }),
+        Err(Refusal::Source)
+    );
 }
 
 #[cfg(test)]
@@ -627,19 +1726,49 @@ mod tests {
     };
     use crate::schema_heap_layout::NativeField;
     use crate::schema_validation::operations::premises::{
-        NodeOperands, generated::GeneratedWorkLayouts,
+        NodeOperands,
+        generated::{GeneratedLayoutKey, GeneratedTransferOperand, GeneratedWorkLayouts},
     };
-    use std::cell::Cell;
-    use std::collections::BTreeMap;
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
 
     // Conditional toy DATA only; never a target size/alignment witness.
     pub(super) struct LiteralData {
         cap: u64,
         generated: GeneratedWorkLayouts,
         generated_reads: Cell<usize>,
+        rejected_catalogue: Vec<catalogue::Layout>,
+        catalogue_reads: RefCell<Vec<catalogue::Layout>>,
+        caller_reads: RefCell<Vec<source::LayoutOperand>>,
     }
 
     impl LiteralData {
+        pub(super) fn with_generated(mut self, keys: &BTreeSet<GeneratedLayoutKey>) -> Self {
+            for key in keys {
+                self.generated.transfers.insert(
+                    key.clone(),
+                    GeneratedTransferOperand {
+                        inline_bytes: Some(7),
+                        handoffs_upper: 4,
+                    },
+                );
+            }
+            self
+        }
+
+        pub(super) fn reject_catalogue_inputs(mut self, aliases: &[catalogue::Layout]) -> Self {
+            self.rejected_catalogue = aliases.to_vec();
+            self
+        }
+
+        pub(super) fn catalogue_reads(&self) -> Vec<catalogue::Layout> {
+            self.catalogue_reads.borrow().clone()
+        }
+
+        pub(super) fn caller_reads(&self) -> Vec<source::LayoutOperand> {
+            self.caller_reads.borrow().clone()
+        }
+
         pub(super) fn generated_reads(&self) -> usize {
             self.generated_reads.get()
         }
@@ -652,6 +1781,9 @@ mod tests {
                     transfers: BTreeMap::new(),
                 },
                 generated_reads: Cell::new(0),
+                rejected_catalogue: Vec::new(),
+                catalogue_reads: RefCell::new(Vec::new()),
+                caller_reads: RefCell::new(Vec::new()),
             }
         }
     }
@@ -688,7 +1820,8 @@ mod tests {
                 edge: Some(field),
             }
         }
-        fn caller_layout(&self, _request: &source::LayoutOperand) -> Option<u64> {
+        fn caller_layout(&self, request: &source::LayoutOperand) -> Option<u64> {
+            self.caller_reads.borrow_mut().push(request.clone());
             Some(7)
         }
         fn preflight_layout(&self, _request: &preflight_work::LayoutRequest) -> Option<u64> {
@@ -697,8 +1830,13 @@ mod tests {
         fn dispatcher_layout(&self, _request: &dispatcher_work::LayoutRequest) -> Option<u64> {
             Some(7)
         }
-        fn catalogue_layout(&self, _request: &catalogue::Layout) -> Option<u64> {
-            Some(7)
+        fn catalogue_layout(&self, request: &catalogue::Layout) -> Option<u64> {
+            self.catalogue_reads.borrow_mut().push(request.clone());
+            if self.rejected_catalogue.contains(request) {
+                None
+            } else {
+                Some(7)
+            }
         }
     }
 

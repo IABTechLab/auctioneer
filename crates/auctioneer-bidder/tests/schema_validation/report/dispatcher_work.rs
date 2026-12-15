@@ -624,9 +624,17 @@ fn transfer(
 
 impl OwnedDispatcherWork {
     pub(super) fn check_expression(&self, expression: &symbolic::Work<'_>) -> Result<(), Refusal> {
-        // Tests-first: construction's join roster must also be rechecked at
-        // consumption, rather than trusting a stored positive count.
-        self.check_structure(expression.source)
+        self.check_structure(expression.source)?;
+        required_joins(
+            expression,
+            &self.dispatch_calls,
+            &self.forwarding_call,
+            &self.factory_outputs,
+        )?;
+        if self.entropy_entries_upper != expression.external_seed_entries_upper {
+            return Err(Refusal::Join);
+        }
+        Ok(())
     }
 
     // Closed dispatcher-only coefficient function over actual I_t operands.
@@ -710,6 +718,7 @@ impl OwnedDispatcherWork {
             }
         }
         self.check_output_joins(generated)?;
+        self.check_delegated_populations(generated)?;
         if layout_requests(
             &self.delegates,
             &self.factory_outputs,
@@ -717,6 +726,24 @@ impl OwnedDispatcherWork {
         )? != self.layouts
         {
             return Err(Refusal::Source);
+        }
+        Ok(())
+    }
+
+    fn check_delegated_populations(&self, generated: &GeneratedWorkSource) -> Result<(), Refusal> {
+        for delegate in &self.delegates {
+            let original = generated
+                .declarations
+                .get(&delegate.declaration)
+                .ok_or(Refusal::Join)?;
+            let [validation, factory] = &original.own;
+            if delegate.factory_root != factory.root
+                || delegate.validation_root != validation.root
+                || delegate.factories_upper != factory.population
+                || delegate.validations_upper != validation.population
+            {
+                return Err(Refusal::Delegation);
+            }
         }
         Ok(())
     }

@@ -141,6 +141,15 @@ fn scale(mut units: [u64; 14], calls: u64) -> Result<[u64; 14], Refusal> {
     Ok(units)
 }
 
+fn retain_row(ledger: &WorkLedger) -> Result<[u64; 14], Refusal> {
+    // Retain owns an explicit zero capacity-growth effect. Do not erase that
+    // proved unit or allow an unknown/nonzero relocation through HELPER.
+    if ledger.components()[11] != Some(0) {
+        return Err(Refusal::Numeric);
+    }
+    row(ledger, PUSH)
+}
+
 fn unapproved(kernel: &Kernel) -> Result<(), Refusal> {
     if matches!(kernel, Kernel::BorrowedView { .. }) {
         Err(Refusal::UnapprovedBoxBorrow)
@@ -289,17 +298,50 @@ impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
 
     fn cloned_key(&self, calls: &Count) -> Result<[u64; 14], Refusal> {
         let scope = self.wrappers.ok_or(Refusal::UnretainedCloneBody)?;
-        self.bytes(&scope.layout(WrapperPort::BoxChild))?;
-        self.bytes(&scope.layout(WrapperPort::KeyReturn))?;
-        count(calls, self.caps)?;
-        Err(Refusal::UnretainedCloneBody)
+        let moved = [
+            self.transfer(&scope.layout(WrapperPort::BoxChild), 4)?,
+            self.transfer(&scope.layout(WrapperPort::KeyReturn), 4)?,
+        ];
+        let child = self
+            .numeric
+            .caller()
+            .reporting(Reporting::Clone {
+                key_bytes: self.caps.key_bytes,
+                calls: 1,
+            })
+            .map_err(|_error| Refusal::Numeric)?;
+        let wrapper = self
+            .numeric
+            .caller()
+            .shell(Shell::Primitive, 1, &[])
+            .map_err(|_error| Refusal::Numeric)?;
+        let transfers = self
+            .numeric
+            .caller()
+            .representation_transfers(&moved)
+            .map_err(|_error| Refusal::Numeric)?;
+        let mut units = row(&child, HELPER)?;
+        add(&mut units, row(&wrapper, HELPER)?)?;
+        add(&mut units, row(&transfers, HELPER)?)?;
+        scale(units, count(calls, self.caps)?)
     }
 
     fn borrowed_name(&self, calls: &Count) -> Result<[u64; 14], Refusal> {
         let scope = self.wrappers.ok_or(Refusal::UnapprovedBoxBorrow)?;
-        self.bytes(&scope.layout(WrapperPort::NameView))?;
-        count(calls, self.caps)?;
-        Err(Refusal::UnapprovedBoxBorrow)
+        let moved = [self.transfer(&scope.layout(WrapperPort::NameView), 4)?];
+        let wrapper = self
+            .numeric
+            .caller()
+            .shell(Shell::Primitive, 1, &[])
+            .map_err(|_error| Refusal::Numeric)?;
+        let transfers = self
+            .numeric
+            .caller()
+            .representation_transfers(&moved)
+            .map_err(|_error| Refusal::Numeric)?;
+        let mut units = row(&wrapper, HELPER)?;
+        add(&mut units, row(&transfers, HELPER)?)?;
+        scale(units, count(calls, self.caps)?)
     }
 
     fn error_transfers(
@@ -370,7 +412,7 @@ impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
                 stride: Some(stride),
             })
             .map_err(|_error| Refusal::Numeric)?;
-        scale(row(&ledger, HELPER)?, count(calls, self.caps)?)
+        scale(retain_row(&ledger)?, count(calls, self.caps)?)
     }
 
     fn environment(
@@ -504,16 +546,17 @@ fn assign_layouts(
     requests: &[LayoutOperand],
     read: &impl Fn(&LayoutOperand) -> Option<u64>,
 ) -> Result<Vec<(LayoutOperand, u64)>, Refusal> {
-    // Tests-first extraction of the current repeated-read behavior. The
-    // fixing implementation will resolve each canonical operand once.
-    requests
-        .iter()
-        .filter(|request| **request != LayoutOperand::ReportingNode)
-        .map(|request| {
-            let bytes = read(request).ok_or_else(|| Refusal::Layout(request.clone()))?;
-            Ok((request.clone(), bytes))
-        })
-        .collect()
+    let mut assigned = Vec::<(LayoutOperand, u64)>::new();
+    for request in requests {
+        if *request == LayoutOperand::ReportingNode
+            || assigned.iter().any(|(key, _)| key == request)
+        {
+            continue;
+        }
+        let bytes = read(request).ok_or_else(|| Refusal::Layout(request.clone()))?;
+        assigned.push((request.clone(), bytes));
+    }
+    Ok(assigned)
 }
 
 pub(in crate::schema_validation::report) fn evaluate(
@@ -527,13 +570,6 @@ pub(in crate::schema_validation::report) fn evaluate(
         .caller()
         .node_bound(nodes)
         .map_err(|_error| Refusal::NodeLayout)?;
-    let context = Context {
-        numeric,
-        caps,
-        layouts,
-        node_bytes: node.node_bytes,
-        wrappers: Some(&source.wrappers),
-    };
     numeric
         .caller()
         .shell(Shell::Primitive, 0, &[])
@@ -542,17 +578,19 @@ pub(in crate::schema_validation::report) fn evaluate(
         .wrappers
         .check(source, numeric)
         .map_err(|_error| Refusal::Source)?;
-    for binding in &source.representations {
-        context.bytes(&binding.operand)?;
-    }
-    for application in &source.kernels {
-        for operand in kernel_operands(&application.kernel) {
-            context.bytes(&operand)?;
-        }
-    }
-    for operand in layout_requests(source) {
-        context.bytes(&operand)?;
-    }
+    let assigned = assign_layouts(&layout_requests(source), layouts)?;
+    let immutable = |operand: &LayoutOperand| {
+        assigned
+            .iter()
+            .find_map(|(key, bytes)| (key == operand).then_some(*bytes))
+    };
+    let context = Context {
+        numeric,
+        caps,
+        layouts: &immutable,
+        node_bytes: node.node_bytes,
+        wrappers: Some(&source.wrappers),
+    };
     let mut result = PricedCaller {
         units: [0; 14],
         temporary_retirements: Vec::new(),
@@ -591,6 +629,33 @@ pub(super) fn assert_numeric_controls(numeric: &CurrentPremiseObservation) {
     };
     assert_message_and_push(&context);
     assert_retain_and_refusals(&context);
+    assert_retain_projection(numeric);
+}
+
+#[cfg(test)]
+fn assert_retain_projection(numeric: &CurrentPremiseObservation) {
+    let caller = numeric.caller();
+    let missing = caller.shell(Shell::Primitive, 1, &[]).unwrap();
+    assert_eq!(missing.components()[11], None);
+    assert_eq!(retain_row(&missing), Err(Refusal::Numeric));
+    let transfers = [Transfer {
+        stride: Some(7),
+        handoffs: 1,
+    }];
+    let relocated = caller
+        .reporting(Reporting::Push {
+            history: VectorInput {
+                initial_len: 0,
+                initial_capacity: 0,
+                pushes: 1,
+                stride: Some(7),
+                intervening: &[],
+            },
+            transfers: &transfers,
+        })
+        .unwrap();
+    assert!(relocated.components()[11].is_some_and(|bytes| bytes > 0));
+    assert_eq!(retain_row(&relocated), Err(Refusal::Numeric));
 }
 
 #[cfg(test)]
@@ -700,7 +765,7 @@ fn assert_wrapper_effects(source: &CallerWorkParts, numeric: &CurrentPremiseObse
         context.kernel(&Kernel::BorrowedView {
             calls: Count::Literal(3)
         }),
-        Ok([192, 96, 0, 0, 0, 96, 0, 24732, 0, 0, 3084, 0, 3072, 0]),
+        Ok([192, 96, 0, 0, 0, 96, 0, 24_732, 0, 0, 3084, 0, 3072, 0]),
     );
     assert_wrapper_refusals(&context, source);
 }

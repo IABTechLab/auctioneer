@@ -101,6 +101,26 @@ pub(super) fn shape_projection(
 }
 
 #[cfg(test)]
+pub(super) fn assert_source_projection_diagnostics(inspection: &ReportInspection) {
+    let formats = inspection.format_stack.as_ref().unwrap();
+    let source = inspection
+        .numeric
+        .generated()
+        .generated_work_source(&inspection.histories, formats, &inspection.calls)
+        .unwrap_or_else(|error| panic!("generated_work_source: {error:?}"));
+    let expression = symbolic::fold(
+        &inspection.numeric.generated(),
+        &source,
+        &inspection.histories,
+        formats,
+        &inspection.calls,
+    )
+    .unwrap_or_else(|error| panic!("generated source fold: {error:?}"));
+    symbolic::common_domain(&source, &expression)
+        .unwrap_or_else(|error| panic!("generated source common_domain: {error:?}"));
+}
+
+#[cfg(test)]
 pub(super) fn assert_numeric_consistency(inspection: &super::ReportInspection) {
     super::preflight_work::assert_inspection(inspection);
     super::dispatcher_work::assert_actual_source_controls(

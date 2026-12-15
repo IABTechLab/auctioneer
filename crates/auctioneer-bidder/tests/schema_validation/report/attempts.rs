@@ -262,7 +262,7 @@ pub(super) struct Counts {
 }
 
 impl OwnedPlan {
-    fn service_sources(&self) -> Result<ServiceSources, Refusal> {
+    pub(super) fn service_sources(&self) -> Result<ServiceSources, Refusal> {
         let mut clocks = self
             .caller
             .delegates
@@ -455,6 +455,14 @@ pub(super) struct ServiceFacts<'a> {
     pub sources: &'a ServiceSources,
     pub clock: &'a [Option<u64>; 14],
     pub entropy: &'a [Option<u64>; 14],
+}
+
+impl ServiceSources {
+    pub(super) fn consumes_clock(&self, row: &source::DelegatedCall) -> bool {
+        row.owner == source::DelegatedOwner::ClockCaller
+            && row.source == self.clock
+            && row.population == source::Count::PopulationAxis(source::PopulationAxis::Clock)
+    }
 }
 
 impl FormalBound {

@@ -3,7 +3,7 @@
 //! the direct source rule, never an inferred compiler expansion.
 
 use super::super::{CatalogueStorageSource, CoordinatorSourceWork};
-use super::source::{CallerWorkParts, Count, DelegatedOwner, PopulationAxis};
+use super::source::{self, CallBinding, CallerWorkParts, Count, DelegatedOwner, PopulationAxis};
 use crate::schema_validation::{
     operations::{
         WorkLedger,
@@ -17,6 +17,7 @@ use crate::schema_validation::{
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::ptr;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation::report) enum Refusal {
@@ -66,13 +67,189 @@ struct Body {
     calls: Vec<OriginalCall>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation::report) struct CatalogueSourceWork {
     source: CatalogueStorageSource,
     bodies: Vec<Body>,
     callers: Vec<OriginalCall>,
     literals: Vec<StringHelper>,
     layouts: Vec<Layout>,
+}
+
+// The caller's one BorrowedView kernel owns accessor return -> caller
+// argument -> Native parameter. Only these two aliases leave catalogue T.
+pub(in crate::schema_validation::report) struct ScopeReceipt<'a> {
+    caller: &'a CallerWorkParts,
+    catalogue: &'a CatalogueSourceWork,
+    inputs: [&'a Layout; 2],
+}
+
+impl ScopeReceipt<'_> {
+    pub(in crate::schema_validation::report) fn covers_input(&self, request: &Layout) -> bool {
+        self.inputs.iter().any(|input| ptr::eq(*input, request))
+    }
+
+    pub(in crate::schema_validation::report) fn matches(
+        &self,
+        caller: &CallerWorkParts,
+        catalogue: &CatalogueSourceWork,
+    ) -> bool {
+        ptr::eq(self.caller, caller) && ptr::eq(self.catalogue, catalogue)
+    }
+}
+
+fn scope_binding(caller: &CallerWorkParts, ordinal: usize) -> Result<&CallBinding, Refusal> {
+    let mut selected = caller.bindings.iter().filter(|binding| {
+        binding.source == caller.admission.source && binding.call.ordinal == ordinal
+    });
+    let binding = selected.next().ok_or(Refusal::Source)?;
+    if selected.next().is_some()
+        || caller.admission.calls.get(ordinal) != Some(&binding.call)
+        || binding.call.function != caller.admission.source.function_identity()
+        || binding.event.function != binding.call.function
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(binding)
+}
+
+fn scope_delegate(
+    caller: &CallerWorkParts,
+    binding: &CallBinding,
+    owner: &DelegatedOwner,
+) -> Result<(), Refusal> {
+    let mut rows = caller.delegates.iter().filter(|row| {
+        &row.owner == owner
+            && row.source.function == binding.call.function
+            && row.source.ordinal == binding.call.ordinal
+    });
+    let row = rows.next().ok_or(Refusal::Source)?;
+    if rows.next().is_some() || row.source != binding.call || row.population != binding.population {
+        return Err(Refusal::Source);
+    }
+    Ok(())
+}
+
+fn scope_view<'a>(
+    caller: &'a CallerWorkParts,
+    view_ordinal: usize,
+    parent_ordinal: usize,
+    owner: &DelegatedOwner,
+    population: PopulationAxis,
+) -> Result<&'a CallBinding, Refusal> {
+    let view = scope_binding(caller, view_ordinal)?;
+    let parent = scope_binding(caller, parent_ordinal)?;
+    scope_delegate(caller, view, &DelegatedOwner::NameView)?;
+    scope_delegate(caller, parent, owner)?;
+    let receiver: syn::Type = syn::parse_quote!(&BidderName);
+    let result: syn::Type = syn::parse_quote!(&str);
+    let expected = Count::PopulationAxis(population);
+    if view.call.callee != "as_str"
+        || view.call.receiver.as_deref() != Some("pbr . base")
+        || !view.call.arguments.is_empty()
+        || view.types.receiver.as_ref().map(tokens) != Some(tokens(&receiver))
+        || !view.types.arguments.is_empty()
+        || tokens(&view.types.result) != tokens(&result)
+        || view.population != expected
+        || parent.population != expected
+        || parent.call.receiver.is_some()
+        || parent.types.receiver.is_some()
+        || parent.call.arguments.first() != Some(&view.call.expression)
+        || parent.types.arguments.first() != Some(&view.types.result)
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(parent)
+}
+
+fn scope_view_kernel(caller: &CallerWorkParts) -> Result<(), Refusal> {
+    if caller.admission.source.context_source() != Some((work::SourceRole::ExchangeSchema, "admit"))
+        || caller
+            .delegates
+            .iter()
+            .filter(|row| row.owner == DelegatedOwner::NameView)
+            .count()
+            != 3
+    {
+        return Err(Refusal::Source);
+    }
+    let expected_calls = Count::Add(vec![
+        Count::PopulationAxis(PopulationAxis::Scopes),
+        Count::PopulationAxis(PopulationAxis::Scopes),
+        Count::PopulationAxis(PopulationAxis::Native),
+    ]);
+    let mut kernels = caller.kernels.iter().filter_map(|application| {
+        if let source::Kernel::BorrowedView {
+            calls: kernel_calls,
+            ..
+        } = &application.kernel
+        {
+            Some((application, kernel_calls))
+        } else {
+            None
+        }
+    });
+    let (kernel, population) = kernels.next().ok_or(Refusal::Source)?;
+    if kernels.next().is_some()
+        || *population != expected_calls
+        || !kernel.sources.is_empty()
+        || !matches!(kernel.body.as_ref(), Some((anchor, body))
+            if *anchor == caller.admission.accessor_source
+                && *body == caller.admission.accessor_body)
+    {
+        return Err(Refusal::Source);
+    }
+    let [
+        source::ImplicitBoundary::BoxStrBorrow {
+            source: accessor_source,
+            signature,
+            receiver,
+            result,
+            ..
+        },
+    ] = caller.implicit_boundaries.as_slice()
+    else {
+        return Err(Refusal::Source);
+    };
+    let expected_receiver: syn::Type = syn::parse_quote!(&Box<str>);
+    let expected_result: syn::Type = syn::parse_quote!(&str);
+    let expected_body: syn::Block = syn::parse_quote!({ &self.0 });
+    if *accessor_source != caller.admission.accessor_source
+        || caller.key_declaration != caller.admission.key
+        || *signature != caller.admission.accessor_signature
+        || tokens(receiver) != tokens(&expected_receiver)
+        || tokens(result) != tokens(&expected_result)
+        || tokens(&caller.admission.accessor_body) != tokens(&expected_body)
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(())
+}
+
+fn scope_parameter(function: &syn::ItemFn) -> Result<(), Refusal> {
+    let signature = &function.sig;
+    let Some(syn::FnArg::Typed(parameter)) = signature.inputs.first() else {
+        return Err(Refusal::Source);
+    };
+    let expected: syn::Type = syn::parse_quote!(&str);
+    let returned: syn::ReturnType = syn::parse_quote!(-> bool);
+    if signature.inputs.len() != 1
+        || !signature.generics.params.is_empty()
+        || signature.generics.where_clause.is_some()
+        || signature.asyncness.is_some()
+        || signature.constness.is_some()
+        || !matches!(signature.safety, syn::Safety::Default)
+        || signature.abi.is_some()
+        || signature.variadic.is_some()
+        || tokens(parameter.ty.as_ref()) != tokens(&expected)
+        || tokens(&signature.output) != tokens(&returned)
+        || !matches!(parameter.pat.as_ref(), syn::Pat::Ident(name)
+            if name.ident == "name" && name.by_ref.is_none()
+                && name.mutability.is_none() && name.subpat.is_none())
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(())
 }
 
 fn selected<'a>(
@@ -450,6 +627,104 @@ pub(in crate::schema_validation::report) struct NativeOwnerLookup<'a> {
 }
 
 impl CatalogueSourceWork {
+    pub(in crate::schema_validation::report) fn scope_receipt<'a>(
+        &'a self,
+        caller: &'a CallerWorkParts,
+    ) -> Result<ScopeReceipt<'a>, Refusal> {
+        scope_view_kernel(caller)?;
+        if self.callers.len() != 2 {
+            return Err(Refusal::Source);
+        }
+        let required = self.scope_input(
+            caller,
+            1,
+            0,
+            &DelegatedOwner::CatalogueRequired,
+            "native_schema_required",
+        )?;
+        let available = self.scope_input(
+            caller,
+            3,
+            2,
+            &DelegatedOwner::CatalogueAvailable,
+            "native_schema_available",
+        )?;
+        let native = scope_view(
+            caller,
+            12,
+            11,
+            &DelegatedOwner::NativeValidation,
+            PopulationAxis::Native,
+        )?;
+        if native.call.callee != "validate_native_parameters" {
+            return Err(Refusal::Source);
+        }
+        for function in [
+            "staging::native_owner",
+            "staging::native_required",
+            "generated::native_owner",
+            "generated::native_required",
+        ] {
+            self.scope_port(function)?;
+        }
+        Ok(ScopeReceipt {
+            caller,
+            catalogue: self,
+            inputs: [required, available],
+        })
+    }
+
+    fn scope_input(
+        &self,
+        caller: &CallerWorkParts,
+        view_ordinal: usize,
+        parent_ordinal: usize,
+        owner: &DelegatedOwner,
+        function: &str,
+    ) -> Result<&Layout, Refusal> {
+        let parent = scope_view(
+            caller,
+            view_ordinal,
+            parent_ordinal,
+            owner,
+            PopulationAxis::Scopes,
+        )?;
+        let result: syn::Type = syn::parse_quote!(bool);
+        if parent.call.callee != function
+            || parent.call.arguments.len() != 1
+            || parent.types.arguments.len() != 1
+            || tokens(&parent.types.result) != tokens(&result)
+            || self
+                .callers
+                .iter()
+                .filter(|call| **call == parent.call)
+                .count()
+                != 1
+        {
+            return Err(Refusal::Source);
+        }
+        let identity = format!("Native::{function}");
+        let mut bodies = self.bodies.iter().filter(|body| body.identity == identity);
+        let body = bodies.next().ok_or(Refusal::Source)?;
+        if bodies.next().is_some() || body.original.sig.ident != function {
+            return Err(Refusal::Source);
+        }
+        scope_parameter(&body.original)?;
+        self.scope_port(&identity)
+    }
+
+    fn scope_port(&self, function: &str) -> Result<&Layout, Refusal> {
+        let mut rows = self
+            .layouts
+            .iter()
+            .filter(|request| request.function == function && request.port == "input");
+        let request = rows.next().ok_or(Refusal::Source)?;
+        if rows.next().is_some() || *request != layout(function, "input", "&str", 1) {
+            return Err(Refusal::Source);
+        }
+        Ok(request)
+    }
+
     pub(in crate::schema_validation::report) fn layouts(&self) -> &[Layout] {
         &self.layouts
     }
@@ -460,20 +735,43 @@ impl CatalogueSourceWork {
         scopes: u64,
         values: &impl Fn(&Layout) -> Option<u64>,
     ) -> Result<WorkLedger, Refusal> {
-        let transfers = self
-            .layouts
-            .iter()
-            .map(|request| {
-                let bytes = values(request).ok_or_else(|| Refusal::Layout(request.clone()))?;
-                if bytes == 0 {
-                    return Err(Refusal::Layout(request.clone()));
-                }
-                Ok(Transfer {
+        self.upper_with_inputs(numeric, scopes, values, None)
+    }
+
+    pub(in crate::schema_validation::report) fn upper_joined(
+        &self,
+        numeric: &CurrentPremiseObservation,
+        scopes: u64,
+        values: &impl Fn(&Layout) -> Option<u64>,
+        receipt: &ScopeReceipt<'_>,
+    ) -> Result<WorkLedger, Refusal> {
+        if !ptr::eq(receipt.catalogue, self) {
+            return Err(Refusal::Overlap);
+        }
+        self.upper_with_inputs(numeric, scopes, values, Some(receipt))
+    }
+
+    fn upper_with_inputs(
+        &self,
+        numeric: &CurrentPremiseObservation,
+        scopes: u64,
+        values: &impl Fn(&Layout) -> Option<u64>,
+        receipt: Option<&ScopeReceipt<'_>>,
+    ) -> Result<WorkLedger, Refusal> {
+        let mut transfers = Vec::new();
+        for request in &self.layouts {
+            // Even an alias and a zero population retain their layout obligation.
+            let bytes = values(request).ok_or_else(|| Refusal::Layout(request.clone()))?;
+            if bytes == 0 {
+                return Err(Refusal::Layout(request.clone()));
+            }
+            if !receipt.is_some_and(|shared| shared.covers_input(request)) {
+                transfers.push(Transfer {
                     stride: Some(bytes),
                     handoffs: request.handoffs,
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+                });
+            }
+        }
         let moved = numeric
             .caller()
             .representation_transfers(&transfers)
@@ -837,6 +1135,160 @@ pub(super) fn assert_current(source: &CatalogueSourceWork, numeric: &CurrentPrem
         first.clone().with_disjoint_helper_work(&first).unwrap()
     );
     source_events::assert_literal_required_controls();
+}
+
+#[cfg(test)]
+pub(in crate::schema_validation::report) fn assert_scope_controls(
+    source: &CatalogueSourceWork,
+    caller: &mut CallerWorkParts,
+    numeric: &CurrentPremiseObservation,
+) {
+    assert_scope_upper(source, caller, numeric);
+    let ordinal = caller
+        .bindings
+        .iter()
+        .position(|binding| binding.source == caller.admission.source && binding.call.ordinal == 1)
+        .unwrap();
+    let original = caller.bindings[ordinal].clone();
+    let mut foreign = original.clone();
+    foreign.call.function.push_str("::foreign");
+    let mut population = original.clone();
+    population.population = Count::Literal(0);
+    let mut returned = original.clone();
+    let changed_result: syn::Type = syn::parse_quote!(&[u8]);
+    returned.types.result = changed_result.into();
+    let mut receiver = original.clone();
+    let changed_receiver: syn::Type = syn::parse_quote!(&String);
+    receiver.types.receiver = Some(changed_receiver.into());
+    for changed in [foreign, population, returned, receiver] {
+        assert_ne!(changed, original);
+        caller.bindings[ordinal] = changed;
+        assert_scope_refusal(source, caller, numeric);
+        caller.bindings[ordinal] = original.clone();
+        assert_eq!(source.scope_receipt(caller).map(|_| ()), Ok(()));
+    }
+    let native = caller
+        .bindings
+        .iter()
+        .position(|binding| binding.source == caller.admission.source && binding.call.ordinal == 12)
+        .unwrap();
+    let original_population = caller.bindings[native].population.clone();
+    caller.bindings[native].population = Count::PopulationAxis(PopulationAxis::Scopes);
+    assert_scope_refusal(source, caller, numeric);
+    caller.bindings[native].population = original_population;
+    let mut changed_port = source.clone();
+    let input = changed_port
+        .layouts
+        .iter_mut()
+        .find(|request| {
+            request.function == "Native::native_schema_required" && request.port == "input"
+        })
+        .unwrap();
+    input.port = "return";
+    assert_scope_refusal(&changed_port, caller, numeric);
+    assert_scope_upper(source, caller, numeric);
+}
+
+#[cfg(test)]
+fn assert_scope_refusal(
+    source: &CatalogueSourceWork,
+    caller: &CallerWorkParts,
+    numeric: &CurrentPremiseObservation,
+) {
+    for scopes in [0, 2] {
+        assert_eq!(
+            source.scope_receipt(caller).and_then(|receipt| {
+                source.upper_joined(numeric, scopes, &|_| Some(8), &receipt)
+            }),
+            Err(Refusal::Source),
+        );
+    }
+}
+
+#[cfg(test)]
+fn assert_scope_upper(
+    source: &CatalogueSourceWork,
+    caller: &CallerWorkParts,
+    numeric: &CurrentPremiseObservation,
+) {
+    let receipt = source.scope_receipt(caller).unwrap();
+    assert!(receipt.matches(caller, source));
+    assert_scope_input_identity(source, &receipt);
+    assert_eq!(
+        receipt.inputs.map(|input| input.function.as_str()),
+        [
+            "Native::native_schema_required",
+            "Native::native_schema_available"
+        ],
+    );
+    let forwarding = source
+        .layouts
+        .iter()
+        .filter(|request| request.port == "input" && !receipt.covers_input(request))
+        .map(|request| request.function.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        forwarding,
+        [
+            "staging::native_owner",
+            "staging::native_required",
+            "generated::native_owner",
+            "generated::native_required",
+        ]
+    );
+    let missing = source.layouts.first().unwrap().clone();
+    for bytes in [None, Some(0)] {
+        assert_eq!(
+            source.upper_joined(numeric, 0, &|_| bytes, &receipt),
+            Err(Refusal::Layout(missing.clone())),
+        );
+    }
+    let omitted = numeric
+        .caller()
+        .representation_transfers(&[
+            Transfer {
+                stride: Some(8),
+                handoffs: 1,
+            },
+            Transfer {
+                stride: Some(8),
+                handoffs: 1,
+            },
+        ])
+        .unwrap();
+    for scopes in [0, 2] {
+        let joined = source
+            .upper_joined(numeric, scopes, &|_| Some(8), &receipt)
+            .unwrap();
+        let shared = repeat(numeric, omitted.clone(), scopes).unwrap();
+        assert_eq!(
+            joined.with_disjoint_helper_work(&shared),
+            Some(source.upper(numeric, scopes, &|_| Some(8)).unwrap()),
+        );
+    }
+}
+
+#[cfg(test)]
+fn assert_scope_input_identity(source: &CatalogueSourceWork, receipt: &ScopeReceipt<'_>) {
+    let mut covered = 0_usize;
+    for request in &source.layouts {
+        let expected = request.port == "input"
+            && matches!(
+                request.function.as_str(),
+                "Native::native_schema_required" | "Native::native_schema_available"
+            );
+        assert_eq!(receipt.covers_input(request), expected);
+        if expected {
+            covered = covered.checked_add(1).unwrap();
+        }
+        let copied = request.clone();
+        assert_eq!(&copied, request);
+        assert!(
+            !receipt.covers_input(&copied),
+            "equal metadata is not one of the original shared-input ports",
+        );
+    }
+    assert_eq!(covered, 2);
 }
 
 #[cfg(test)]

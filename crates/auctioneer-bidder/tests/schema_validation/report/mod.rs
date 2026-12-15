@@ -557,6 +557,7 @@ struct DerivationResults {
     generated_structural_absence: Result<GeneratedAbsenceRows, Refusal>,
     generated_property_sources: Result<GeneratedPropertyRows, Refusal>,
     work_plans: CurrentSourceWorkPlans,
+    work_formula: Result<combined_work::OwnedFormula, combined_work::Refusal>,
     scalar_prefix_work: Result<operations::premises::ScalarPrefixWork, Refusal>,
     format_stack_source: Result<FormatStackSourceComposition, Refusal>,
     coordinator_source_work: Result<CoordinatorSourceWork, Refusal>,
@@ -7564,9 +7565,17 @@ fn derive_current_derivations(
         &coordinator_source_work,
         &scalar_prefix_work,
     );
+    let work_formula = current_work_formula(
+        storage_work,
+        &work_plans,
+        &coordinator_source_work,
+        &scalar_prefix_work,
+    );
+    let [work, attempted_work] = current_work_results(&work_formula);
     Ok(DerivationResults {
         shape_correspondence: current_shape_status(&work_plans.shape),
         work_plans,
+        work_formula,
         source_policy,
         owned_type_rules,
         caller_storage_source,
@@ -7578,13 +7587,13 @@ fn derive_current_derivations(
         coordinator_source_work,
         coordinator_scalar_storage,
         storage,
-        work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
+        work,
         partial_source_work,
         engine_source_work,
         structural_stack: structural_stack_result(&complete_structural_stack_source),
         complete_structural_stack_source,
         partial_structural_stack_source,
-        attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
+        attempted_work,
         generated_storage,
         single_dispatch_storage,
         storage_work_join,
@@ -7624,6 +7633,40 @@ fn current_source_work_plans(
         caller,
         attempts,
     }
+}
+
+fn current_work_formula(
+    source_facts: Option<StorageWorkFacts<'_>>,
+    plans: &CurrentSourceWorkPlans,
+    coordinator: &Result<CoordinatorSourceWork, Refusal>,
+    scalar: &Result<operations::premises::ScalarPrefixWork, Refusal>,
+) -> Result<combined_work::OwnedFormula, combined_work::Refusal> {
+    let facts = source_facts.ok_or(combined_work::Refusal::Source)?;
+    combined_work::compile(combined_work::Inputs {
+        facts,
+        plans,
+        coordinator,
+        scalar,
+    })
+}
+
+fn current_complete_work_result(
+    formula: &Result<combined_work::OwnedFormula, combined_work::Refusal>,
+    gap: DerivationGap,
+) -> DerivationResult {
+    match formula {
+        Ok(_) => DerivationResult::Complete,
+        Err(_) => DerivationResult::Incomplete(gap),
+    }
+}
+
+fn current_work_results(
+    formula: &Result<combined_work::OwnedFormula, combined_work::Refusal>,
+) -> [DerivationResult; 2] {
+    [
+        current_complete_work_result(formula, DerivationGap::PrimitiveWork),
+        current_complete_work_result(formula, DerivationGap::CallerAttempts),
+    ]
 }
 
 fn current_symbolic_storage(
@@ -14458,11 +14501,7 @@ mod tests {
                 "unproved work unit {index} stays open"
             );
         }
-        assert_eq!(
-            inspection.document["derivations"]["work"],
-            json!({"status":"Incomplete","reason":"ordinary_primitive_work_not_closed"}),
-            "partial source ledgers do not close the Work derivation"
-        );
+        assert_partial_work_needs_the_common_source_constructor(inspection);
         let engine = inspection
             .derivations
             .engine_source_work
@@ -14492,6 +14531,39 @@ mod tests {
                 engine.components()[index],
                 None,
                 "non-engine unit {index} remains unproved"
+            );
+        }
+    }
+
+    fn assert_partial_work_needs_the_common_source_constructor(inspection: &ReportInspection) {
+        let coordinator = &inspection.derivations.coordinator_source_work;
+        let scalar = &inspection.derivations.scalar_prefix_work;
+        let plans = &inspection.derivations.work_plans;
+        let missing = super::current_work_formula(None, plans, coordinator, scalar);
+        assert_eq!(missing, Err(super::combined_work::Refusal::Source));
+        let missing_coordinator = Err(super::Refusal::HelperWork);
+        let absent_owner = super::current_work_formula(
+            Some(inspection.facts()),
+            plans,
+            &missing_coordinator,
+            scalar,
+        );
+        assert_eq!(absent_owner, Err(super::combined_work::Refusal::Source));
+        for rejected in [&missing, &absent_owner] {
+            let result =
+                super::current_complete_work_result(rejected, super::DerivationGap::PrimitiveWork);
+            assert_eq!(
+                result,
+                super::DerivationResult::Incomplete(super::DerivationGap::PrimitiveWork)
+            );
+            assert_eq!(
+                result.document(),
+                json!({"status":"Incomplete","reason":"ordinary_primitive_work_not_closed"}),
+                "partial source ledgers do not close a constructor missing required source"
+            );
+            assert_eq!(
+                super::current_complete_work_result(rejected, super::DerivationGap::CallerAttempts),
+                super::DerivationResult::Incomplete(super::DerivationGap::CallerAttempts),
             );
         }
     }
@@ -15346,6 +15418,7 @@ mod tests {
         with_case(
             |seed, view, _bodies, _forwarding, _hostname, census, _coverage, dependencies| {
                 let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                super::generated_work::assert_source_projection_diagnostics(&inspection);
                 let generated = inspection
                     .derivations
                     .work_plans
@@ -17527,7 +17600,9 @@ mod tests {
     }
 
     // Format DATA only: accepted JSON cannot construct a source/target receipt.
-    fn assert_derivation_formats(current: &Value) {
+    fn assert_derivation_formats(report: &CurrentReport) {
+        assert_missing_owner_derivation_constructor(report);
+        let current = &report.document;
         let names = [
             "storage",
             "work",
@@ -17610,6 +17685,34 @@ mod tests {
         assert_eq!(complete_result, Ok(()));
     }
 
+    fn assert_missing_owner_derivation_constructor(report: &CurrentReport) {
+        // This report was constructed through source_only: no caller/coordinator
+        // StorageWorkFacts exist. Do not force the fully captured report red.
+        let derived = &report.derivations;
+        assert_eq!(
+            derived.work_formula,
+            Err(super::combined_work::Refusal::Source)
+        );
+        for (result, gap) in [
+            (&derived.storage, super::DerivationGap::StorageLifecycle),
+            (&derived.work, super::DerivationGap::PrimitiveWork),
+            (
+                &derived.structural_stack,
+                super::DerivationGap::PrimitiveStack,
+            ),
+            (
+                &derived.shape_correspondence,
+                super::DerivationGap::AffineCoefficients,
+            ),
+            (
+                &derived.attempted_work,
+                super::DerivationGap::CallerAttempts,
+            ),
+        ] {
+            assert_eq!(*result, super::DerivationResult::Incomplete(gap));
+        }
+    }
+
     fn assert_derivation_refusals(current: &Value, name: &str) {
         let other_reason = if name == "storage" {
             "ordinary_primitive_work_not_closed"
@@ -17663,7 +17766,6 @@ mod tests {
                 assert_eq!(check_current_report(&current), Ok(()));
                 assert_report_mutants(&current);
                 assert_program_mutants(&current);
-                assert_derivation_formats(&current);
                 let report = describe_validation(
                     seed,
                     view,
@@ -17674,6 +17776,7 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(report.document, current);
+                assert_derivation_formats(&report);
                 assert_generated_storage_roster_and_transfers(&report.derivations, view, bodies);
                 assert_generated_storage_components(&report.derivations, view);
                 assert_generated_stack_sources(&report.derivations, bodies);
