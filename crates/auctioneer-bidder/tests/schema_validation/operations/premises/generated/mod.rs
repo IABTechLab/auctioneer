@@ -19,6 +19,7 @@ use crate::schema_validation::{
             GeneratedFactoryOwnerRole, GeneratedWorkRole, PropertyNonJson,
         },
         source_events::Population,
+        source_refusal,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,19 +138,31 @@ impl<'observation> Observation<'observation> {
         formats: &FormatStackData,
         calls: &SourceCallCensus,
     ) -> Result<GeneratedWorkSource, GeneratedWorkRefusal> {
-        self.check_generated_source_caps(histories)?;
-        self.check_generated_populations(histories)?;
+        self.check_generated_source_caps(histories)
+            .inspect_err(|_error| source_refusal("generated_work_source/caps", None))?;
+        self.check_generated_populations(histories)
+            .inspect_err(|_error| source_refusal("generated_work_source/populations", None))?;
         let mut declarations = BTreeMap::new();
         for profile in &histories.profiles {
             let key = (profile.owner.clone(), profile.marker.clone());
-            let input = generated_body_work(profile, self.caps.nodes)?;
+            let input = generated_body_work(profile, self.caps.nodes).inspect_err(|_error| {
+                source_refusal(
+                    "generated_work_source/body",
+                    Some((&profile.owner, &profile.marker)),
+                );
+            })?;
             if declarations.insert(key, input).is_some() {
                 return Err(GeneratedWorkRefusal::Roster);
             }
         }
-        let source_formats = format_work_projection(formats, calls, self.caps.bytes)
-            .map_err(|_error| GeneratedWorkRefusal::Source)?;
-        let engine = self.program_engine_diagnostics(None)?;
+        let source_formats =
+            format_work_projection(formats, calls, self.caps.bytes).map_err(|_error| {
+                source_refusal("generated_work_source/formats", None);
+                GeneratedWorkRefusal::Source
+            })?;
+        let engine = self
+            .program_engine_diagnostics(None)
+            .inspect_err(|_error| source_refusal("generated_work_source/engine", None))?;
         Ok(GeneratedWorkSource {
             declarations,
             formats: source_formats,
@@ -173,13 +186,20 @@ impl<'observation> Observation<'observation> {
                 .declarations
                 .get(&key)
                 .ok_or(GeneratedWorkRefusal::Roster)?;
-            let bounds = profile
-                .bounds
-                .as_ref()
-                .map_err(|_error| GeneratedWorkRefusal::Source)?;
-            let programs = bounds
-                .program_populations()
-                .map_err(|_error| GeneratedWorkRefusal::Source)?;
+            let bounds = profile.bounds.as_ref().map_err(|_error| {
+                source_refusal(
+                    "generated_populations/bounds",
+                    Some((&profile.owner, &profile.marker)),
+                );
+                GeneratedWorkRefusal::Source
+            })?;
+            let programs = bounds.program_populations().map_err(|_error| {
+                source_refusal(
+                    "generated_populations/program_populations",
+                    Some((&profile.owner, &profile.marker)),
+                );
+                GeneratedWorkRefusal::Source
+            })?;
             if programs.len() != declaration.programs.len() {
                 return Err(GeneratedWorkRefusal::Roster);
             }
@@ -954,38 +974,69 @@ fn generated_body_work(
     profile: &DeclarationProfiles,
     nodes: u64,
 ) -> Result<GeneratedBodyWorkInputs, GeneratedWorkRefusal> {
-    let bounds = profile
-        .bounds
-        .as_ref()
-        .map_err(|_error| GeneratedWorkRefusal::Source)?;
+    let bounds = profile.bounds.as_ref().map_err(|_error| {
+        source_refusal(
+            "generated_body_work/bounds",
+            Some((&profile.owner, &profile.marker)),
+        );
+        GeneratedWorkRefusal::Source
+    })?;
     if bounds.node_cap() != nodes
         || bounds
             .validation_boundary_profiles(&profile.recipe)
-            .map_err(|_error| GeneratedWorkRefusal::Source)?
+            .map_err(|_error| {
+                source_refusal(
+                    "generated_body_work/validation_boundary_profiles",
+                    Some((&profile.owner, &profile.marker)),
+                );
+                GeneratedWorkRefusal::Source
+            })?
             != profile.sites
         || bounds
             .factory_boundary_profiles(&profile.recipe)
-            .map_err(|_error| GeneratedWorkRefusal::Source)?
+            .map_err(|_error| {
+                source_refusal(
+                    "generated_body_work/factory_boundary_profiles",
+                    Some((&profile.owner, &profile.marker)),
+                );
+                GeneratedWorkRefusal::Source
+            })?
             != profile.factory_sites
     {
         return Err(GeneratedWorkRefusal::Roster);
     }
     bounds
         .generated_work_inputs(&profile.recipe)
-        .map_err(|_error| GeneratedWorkRefusal::Source)
+        .map_err(|_error| {
+            source_refusal(
+                "generated_body_work/generated_work_inputs",
+                Some((&profile.owner, &profile.marker)),
+            );
+            GeneratedWorkRefusal::Source
+        })
 }
 
 fn generated_hostname_population(
     profile: &DeclarationProfiles,
     declaration: &DeclarationHistory,
 ) -> Result<u64, GeneratedWorkRefusal> {
-    let bounds = profile
-        .bounds
-        .as_ref()
-        .map_err(|_error| GeneratedWorkRefusal::Source)?;
-    let (per_validation, callbacks) = bounds
-        .hostname_populations(&profile.recipe)
-        .map_err(|_error| GeneratedWorkRefusal::Source)?;
+    let bounds = profile.bounds.as_ref().map_err(|_error| {
+        source_refusal(
+            "generated_populations/bounds",
+            Some((&profile.owner, &profile.marker)),
+        );
+        GeneratedWorkRefusal::Source
+    })?;
+    let (per_validation, callbacks) =
+        bounds
+            .hostname_populations(&profile.recipe)
+            .map_err(|_error| {
+                source_refusal(
+                    "generated_populations/hostname_populations",
+                    Some((&profile.owner, &profile.marker)),
+                );
+                GeneratedWorkRefusal::Source
+            })?;
     check_declaration_scope(profile, declaration, per_validation, callbacks)?;
     Ok(callbacks)
 }

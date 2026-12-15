@@ -147,7 +147,9 @@ pub(super) fn assert_inspection(inspection: &super::ReportInspection) {
 
 #[cfg(test)]
 fn assert_native_identity_refusal(input: &Inputs<'_>) {
-    let mut rebuilt = work::native_budget_work(input.sources, input.calls, 1).unwrap();
+    let mut rebuilt = work::native_budget_work(input.sources, input.calls, 1)
+        .and_then(|source| source.with_input_counter(input.sources, input.calls, input.numeric, 1))
+        .unwrap();
     let changed = rebuilt.native_closures.as_mut().unwrap();
     assert_eq!(changed.expiry_call, input.native.expiry_call);
     changed.expiry_call.function.push_str("::wrong_owner");

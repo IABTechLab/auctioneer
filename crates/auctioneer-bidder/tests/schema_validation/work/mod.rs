@@ -74,6 +74,16 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;
 
+pub(super) fn source_refusal(stage: &str, owner: Option<(&str, &str)>) {
+    use std::io::{Write as _, stderr};
+
+    let (source_owner, marker) = owner.unwrap_or(("-", "-"));
+    let _write_result = writeln!(
+        stderr().lock(),
+        "schema-source-refusal phase={stage} owner={source_owner} marker={marker}",
+    );
+}
+
 // Conditional applicability DATA at original serialization calls, not prices,
 // dependency bindings, successful whole-input admission or source completion.
 #[derive(Clone, Debug, Eq, PartialEq)]

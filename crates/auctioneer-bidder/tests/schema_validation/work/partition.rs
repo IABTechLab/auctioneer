@@ -9,6 +9,7 @@
 //! Pattern/Option event rules are shared with the operation model; neither
 //! consumer supplies an alternate completion or dependency-cost route.
 
+use super::source_refusal;
 use crate::schema_validation::{
     operations::{
         self, Primitive,
@@ -740,10 +741,17 @@ impl CoupledSearchBounds {
         &self,
         recipe: &Recipe,
     ) -> Result<GeneratedBodyWorkInputs, CoupledRefusal> {
-        let property = self.property_source_bound(recipe)?;
+        let property = self
+            .property_source_bound(recipe)
+            .inspect_err(|_error| source_refusal("generated_work_inputs/property", None))?;
         property.property_visits_upper()?;
-        let factory_profiles = self.factory_boundary_profiles(recipe)?;
-        let mut strings = self.string_site_bounds(recipe)?.into_iter();
+        let factory_profiles = self
+            .factory_boundary_profiles(recipe)
+            .inspect_err(|_error| source_refusal("generated_work_inputs/factory_profiles", None))?;
+        let mut strings = self
+            .string_site_bounds(recipe)
+            .inspect_err(|_error| source_refusal("generated_work_inputs/strings", None))?
+            .into_iter();
         let mut boundaries = Vec::new();
         for row in property.boundary_frontier() {
             let in_factory = factory_profiles
@@ -761,7 +769,8 @@ impl CoupledSearchBounds {
             boundaries.push(GeneratedBoundaryWorkInput {
                 profile: row.source_profile().clone(),
                 site: row.source_profile().site.clone(),
-                role: generated_work_role(row, invocations_upper, &mut strings)?,
+                role: generated_work_role(row, invocations_upper, &mut strings)
+                    .inspect_err(|_error| source_refusal("generated_work_inputs/role", None))?,
                 invocations_upper,
             });
         }
@@ -772,17 +781,25 @@ impl CoupledSearchBounds {
             GeneratedOwnWorkInput {
                 root: self.input.validation_root,
                 population: self.input.population.validations,
-                rows: self.checked_own_source_populations()?,
+                rows: self
+                    .checked_own_source_populations()
+                    .inspect_err(|_error| {
+                        source_refusal("generated_work_inputs/validation_own", None);
+                    })?,
             },
             GeneratedOwnWorkInput {
                 root: self.input.factory.root,
                 population: self.input.population.factories,
-                rows: self.factory_own_source_work(recipe)?,
+                rows: self.factory_own_source_work(recipe).inspect_err(|_error| {
+                    source_refusal("generated_work_inputs/factory_own", None);
+                })?,
             },
         ];
         let absence = property.absence.effect_input();
-        let environments = generated_environments(&boundaries)?;
-        let factory_owners = generated_factory_owners(recipe, &self.input, &factory_profiles)?;
+        let environments = generated_environments(&boundaries)
+            .inspect_err(|_error| source_refusal("generated_work_inputs/environments", None))?;
+        let factory_owners = generated_factory_owners(recipe, &self.input, &factory_profiles)
+            .inspect_err(|_error| source_refusal("generated_work_inputs/factory_owners", None))?;
         Ok(GeneratedBodyWorkInputs {
             property,
             own,

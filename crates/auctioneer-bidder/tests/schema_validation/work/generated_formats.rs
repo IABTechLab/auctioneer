@@ -1,7 +1,7 @@
 //! Original format event populations and approved-role routing only.
 //! Reuses the existing format source owner and executable event walker.
 
-use super::{SourceCallCensus, source_events};
+use super::{SourceCallCensus, source_events, source_refusal};
 use crate::schema_validation::{
     operations::source_syntax::{Ast, OriginalCall, tokens},
     stack::{FormatFrame, FormatFunction, FormatSlot, FormatSlotKind, FormatStackData},
@@ -41,21 +41,41 @@ pub(in crate::schema_validation) fn format_work_projection(
     let mut functions = BTreeMap::new();
     for binding in &source.bindings {
         let function = binding.function;
+        let owner = Some((function.source_function(), "format"));
         if census.formats.get(function.source_function()) != Some(&binding.calls) {
+            source_refusal("format_work_projection/census", owner);
             return Err(Refusal::Census);
         }
-        let profiles = event_profiles(source, function, &binding.original_function)?;
+        let profiles =
+            event_profiles(source, function, &binding.original_function).inspect_err(|_error| {
+                source_refusal("format_work_projection/event_profiles", owner);
+            })?;
         let own = source_events::inspect(
             function.source_function(),
             binding.original_function.block.stmts.iter().enumerate(),
             &profiles,
         )
-        .map_err(Refusal::Events)?;
-        check_own_call_slots(&own, &binding.calls)?;
-        let slots = source_slots(source, function)?;
-        check_slot_calls(&slots, &binding.calls)?;
-        let populations = source_populations(source, function, &own, &slots, bytes_cap)?;
-        own.own_work(&populations).map_err(Refusal::Events)?;
+        .map_err(|error| {
+            source_refusal("format_work_projection/inspect", owner);
+            Refusal::Events(error)
+        })?;
+        check_own_call_slots(&own, &binding.calls).inspect_err(|_error| {
+            source_refusal("format_work_projection/own_call_slots", owner);
+        })?;
+        let slots = source_slots(source, function).inspect_err(|_error| {
+            source_refusal("format_work_projection/source_slots", owner);
+        })?;
+        check_slot_calls(&slots, &binding.calls).inspect_err(|_error| {
+            source_refusal("format_work_projection/slot_calls", owner);
+        })?;
+        let populations = source_populations(source, function, &own, &slots, bytes_cap)
+            .inspect_err(|_error| {
+                source_refusal("format_work_projection/populations", owner);
+            })?;
+        own.own_work(&populations).map_err(|error| {
+            source_refusal("format_work_projection/own_work", owner);
+            Refusal::Events(error)
+        })?;
         let decoded_elements =
             (function == FormatFunction::Uuid).then_some(source.decoded.elements);
         if functions
