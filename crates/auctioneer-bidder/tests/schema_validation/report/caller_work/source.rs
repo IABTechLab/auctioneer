@@ -566,7 +566,10 @@ fn required_delegations(
             });
         }
     }
-    expected.push(required_json_constructor(parts)?);
+    expected.push(
+        required_json_constructor(parts)
+            .inspect_err(|_error| work::source_refusal("caller/json_constructor", None))?,
+    );
     if expected.len() != parts.delegates.len()
         || expected.iter().any(|row| {
             parts
@@ -884,16 +887,25 @@ pub(in crate::schema_validation) fn check_consumption(
     native: &work::closure_env::NativeClosureWork,
 ) -> Result<ConsumptionReceipt, Refusal> {
     let bodies = checked_sources(caller)?;
-    let delegates = required_delegations(parts, &bodies)?;
+    let delegates = required_delegations(parts, &bodies)
+        .inspect_err(|_error| work::source_refusal("caller/required_delegations", None))?;
     if bodies.len() != parts.own.len() {
         return Err(Refusal::Source);
     }
     let mut body_kernels = Vec::new();
     for body in &bodies {
         let (plan, _) = inspect_body(body)?;
-        required_own_body(parts, body, &plan, &delegates)?;
-        body_kernels.extend(required_callback_kernels(parts, body, native)?);
-        if let Some(index) = required_intrinsic_kernel(parts, body, &delegates)? {
+        required_own_body(parts, body, &plan, &delegates).inspect_err(|_error| {
+            work::source_refusal("caller/own_body", Some((&body.identity, "-")));
+        })?;
+        body_kernels.extend(required_callback_kernels(parts, body, native).inspect_err(
+            |_error| work::source_refusal("caller/callback_kernels", Some((&body.identity, "-"))),
+        )?);
+        if let Some(index) =
+            required_intrinsic_kernel(parts, body, &delegates).inspect_err(|_error| {
+                work::source_refusal("caller/intrinsic_kernel", Some((&body.identity, "-")));
+            })?
+        {
             body_kernels.push(index);
         }
     }
@@ -905,6 +917,7 @@ pub(in crate::schema_validation) fn check_consumption(
             .count()
             != body_kernels.len()
     {
+        work::source_refusal("caller/body_kernel_membership", None);
         return Err(Refusal::Source);
     }
     let message_bytes = caller
@@ -921,7 +934,14 @@ pub(in crate::schema_validation) fn check_consumption(
         body_kernels,
     };
     for delegate in &delegates {
-        if let Some(local) = local_consumption(parts, &bodies, delegate, message_bytes)? {
+        if let Some(local) = local_consumption(parts, &bodies, delegate, message_bytes)
+            .inspect_err(|_error| {
+                work::source_refusal(
+                    "caller/local_consumption",
+                    Some((&delegate.source.function, &delegate.source.expression)),
+                );
+            })?
+        {
             result.local.push(local);
         } else {
             result.external.push(delegate.clone());

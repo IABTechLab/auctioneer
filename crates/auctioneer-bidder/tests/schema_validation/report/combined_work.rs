@@ -777,7 +777,13 @@ fn coverage(
             &body.plan,
             &body.populations,
             &mut calls,
-        )?;
+        )
+        .inspect_err(|_error| {
+            work::source_refusal(
+                "formula/own_call_coverage",
+                Some((&body.source.function_identity(), "-")),
+            );
+        })?;
         own.push((body.source, body.populations.clone()));
     }
     for kernel in &parts.kernels {
@@ -804,7 +810,8 @@ fn coverage(
                 plan,
                 &populations,
                 &mut calls,
-            )?;
+            )
+            .inspect_err(|_error| work::source_refusal("formula/json_call_coverage", None))?;
         }
     }
     if calls.is_empty() || calls.len() != parts.bindings.len() {
@@ -1059,8 +1066,11 @@ impl SourceWork<'_> {
             .as_ref()
             .ok_or(Refusal::Source)?;
         let receipt = source::check_consumption(parts, caller, native)
+            .inspect_err(|_error| work::source_refusal("formula/caller_consumption", None))
             .map_err(|_consumption_error| Refusal::Source)?;
-        let scopes = self.scope_bindings(&self.caller_catalogue_receipt()?)?;
+        let scopes = self
+            .scope_bindings(&self.caller_catalogue_receipt()?)
+            .inspect_err(|_error| work::source_refusal("formula/consumption_scopes", None))?;
         let services = self.attempts.service_sources().map_err(Refusal::Attempts)?;
         for row in &receipt.external {
             match row.owner {
@@ -1075,12 +1085,22 @@ impl SourceWork<'_> {
                             .count()
                             != 1
                     {
+                        work::source_refusal(
+                            "formula/catalogue_consumer",
+                            Some((&row.source.function, &row.source.expression)),
+                        );
                         return Err(Refusal::Source);
                     }
                 }
                 source::DelegatedOwner::NativeValidation
                 | source::DelegatedOwner::NativeExpiryEnvironment => {
-                    self.check_native_consumer(parts, row, native)?;
+                    self.check_native_consumer(parts, row, native)
+                        .inspect_err(|_error| {
+                            work::source_refusal(
+                                "formula/native_consumer",
+                                Some((&row.source.function, &row.source.expression)),
+                            );
+                        })?;
                 }
                 source::DelegatedOwner::ClockCaller if services.consumes_clock(row) => {}
                 source::DelegatedOwner::ClockCaller
@@ -1093,6 +1113,7 @@ impl SourceWork<'_> {
             }
         }
         coverage(parts, receipt)
+            .inspect_err(|_error| work::source_refusal("formula/call_coverage", None))
     }
 
     fn check_native_consumer(
