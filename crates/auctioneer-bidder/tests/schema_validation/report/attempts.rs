@@ -744,6 +744,7 @@ pub(super) fn assert_source_controls(input: &Inputs<'_, '_>, layouts: &Generated
 fn assert_history_identity_refusal(input: &Inputs<'_, '_>) {
     let foreign = work::SourceHistories {
         input_limits: input.facts.histories.input_limits,
+        hostname_source: input.facts.histories.hostname_source.clone(),
         searches: Vec::new(),
         declarations: Vec::new(),
         profiles: Vec::new(),

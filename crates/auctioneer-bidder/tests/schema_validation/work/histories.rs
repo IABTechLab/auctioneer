@@ -46,9 +46,20 @@ pub(in crate::schema_validation) struct DeclarationHistory {
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct SourceHistories {
     pub input_limits: SchemaInputLimits,
+    // Retained from the same bound source window, not another history row.
+    pub hostname_source: Vec<u8>,
     pub searches: Vec<SearchHistory>,
     pub declarations: Vec<DeclarationHistory>,
     pub profiles: Vec<DeclarationProfiles>,
+}
+
+impl SourceHistories {
+    pub(in crate::schema_validation) fn hostname_history(
+        &self,
+        pattern: &str,
+    ) -> Result<(u64, u64), Refusal> {
+        hostname_history(&self.hostname_source, pattern)
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -359,6 +370,7 @@ fn inspect_bound_histories(
         });
         Ok(SourceHistories {
             input_limits: schedule.limits,
+            hostname_source: context.formats.to_vec(),
             searches: order_histories(rows, view)?,
             declarations,
             profiles,
@@ -1495,6 +1507,14 @@ mod tests {
         let source = sources().formats;
         let pattern = r"^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])(\.([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]{0,61}[a-zA-Z0-9]))*$";
         assert_eq!(hostname_history(source, pattern), Ok((255, 1)));
+        let mut retained = super::SourceHistories {
+            input_limits: fresh_schedule(&sources()).unwrap().limits,
+            hostname_source: source.to_vec(),
+            searches: Vec::new(),
+            declarations: Vec::new(),
+            profiles: Vec::new(),
+        };
+        assert_eq!(retained.hostname_history(pattern), Ok((255, 1)));
         for (from, to) in [
             ("value.len() < 256", "value.len() <= 256"),
             (
@@ -1506,9 +1526,17 @@ mod tests {
         ] {
             let mutation = changed(source, from, to);
             assert_eq!(hostname_history(&mutation, pattern), Err(Refusal::Hostname));
+            retained.hostname_source = mutation;
+            assert_eq!(retained.hostname_history(pattern), Err(Refusal::Hostname));
+            retained.hostname_source = source.to_vec();
+            assert_eq!(retained.hostname_history(pattern), Ok((255, 1)));
         }
         assert_eq!(
             hostname_history(source, "^fake_changed$"),
+            Err(Refusal::Hostname)
+        );
+        assert_eq!(
+            retained.hostname_history("^fake_changed$"),
             Err(Refusal::Hostname)
         );
     }

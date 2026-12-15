@@ -228,7 +228,12 @@ fn check_population_searches(
     view: ValidationView<'_>,
     searches: &[work::SearchHistory],
     populations: &BTreeMap<String, u64>,
+    source: &work::SourceHistories,
 ) -> Result<(), ContextRefusal> {
+    let (hostname, hostname_pattern) = view.runtime_hostname();
+    let hostname_bounds = source
+        .hostname_history(hostname_pattern)
+        .map_err(|_error| ContextRefusal::ProgramProfile)?;
     let expected = view
         .programs()
         .map(|(identity, pattern, _)| (identity, pattern))
@@ -248,6 +253,8 @@ fn check_population_searches(
         if !seen.insert(search.identity.as_str())
             || !populations.contains_key(&search.identity)
             || search.pattern != *pattern
+            || (search.identity == hostname
+                && (search.input_bytes, search.calls) != hostname_bounds)
         {
             return Err(ContextRefusal::ProgramProfile);
         }
@@ -308,7 +315,7 @@ pub(super) fn cache_populations_for_rows(
     if populations.insert(hostname.to_owned(), callbacks).is_some() {
         return Err(ContextRefusal::ProgramProfile);
     }
-    check_population_searches(view, searches, &populations)?;
+    check_population_searches(view, searches, &populations, source)?;
     populations
         .values()
         .try_fold(0_u64, |total, count| total.checked_add(*count))

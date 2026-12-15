@@ -2513,6 +2513,7 @@ pub(in crate::schema_validation) mod tests {
         let histories = &context.programs.histories;
         let missing_profiles = SourceHistories {
             input_limits: histories.input_limits,
+            hostname_source: histories.hostname_source.clone(),
             searches: histories.searches.clone(),
             declarations: histories.declarations.clone(),
             profiles: Vec::new(),

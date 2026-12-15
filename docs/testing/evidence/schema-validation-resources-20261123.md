@@ -1605,3 +1605,36 @@ validation-dispatch exit: 1
 Both source selections fail only `current_source_covers_every_discovered_owner` at the existing CallerExpiry count assertion, with actual3 versus expected2. The original source has three distinct sites: Budget::SchemaWorkBudget::evaluate entry, Native::validate_native_parameters entry and Native::validate_native_parameters exit. These are lexical sites, not three guaranteed dynamic executions per attempt. The proposed exact function/ordinal roster correction awaits direct approval; no assertion is changed in this record. Later assertions in that case and its current original-call census publication have not executed and are not credited.
 
 All four actual application attachment checks pass their unchanged CommonSourceComplete gate; no physical/guest qualification, policy adequacy, funding, serving permission or full-suite GREEN follows. A separate checklist audit finds the effective debug/UB/precondition/panic-profile applicability join still absent from the common premise interface. The conditional-common-profile versus actual-profile ownership decision is pending. No missing work is treated as zero or silently assigned to target CPU. No local tests, proofs, mutations or additional Cargo checks are run to obtain this record; these are completed hosted results read back by CREATOR.
+
+### Current Census And Hostname Association RED
+
+The maintainer subsequently approved all three oracle/profile corrections, recorded in [issuecomment7752703319](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7752703319), without weakening a final common-completion or qualification gate. At fixing head `d40362629359ff1752838dc6eaa7c26eeb22f607`, the full matrix again completes24successful/one failed; no run is cancelled. Completed [schema owner152989214144](https://github.com/IABTechLab/auctioneer/actions/runs/49669417419/job/152989214144) records:
+
+```text
+test result: FAILED. 1162 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 957.24s
+schema-source exit: 101
+test result: ok. 349 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 147.73s
+schema-controls exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 312 passed; 1 failed; 0 ignored; 0 measured; 856 filtered out; finished in 266.47s
+validation-test exit: 101
+validation-dispatch exit: 1
+```
+
+The expiry and canonical coordinator assertions now pass. The source case crosses both closing windows and emits its current original-call census before its unchanged numeric-association assertion fails. It reports exactly two bad outcomes: `source-bound engine flattened calls` and `source-bound engine flattened input bytes`, both Ok versus expected Err(ProgramProfile). The first flattened search is hostname: its identity and pattern were checked, but its per-fresh-cache byte/call tuple was not compared with the source-derived contract. Existing generated-program rows already make that comparison against their coupled source bounds. This is a missing guard, not permission to change the expected refusals.
+
+The complete `schema-original-call-data` JSON parses in each source/development log and retains the original function, ordinal, callee, receiver, arguments and expression for every occurrence. Aggregate membership is identical across the two lanes:
+
+| Existing census owner | Function scopes | Explicit calls |
+| --- | ---: | ---: |
+| Generated bodies (16 declarations) | 223 | 548 |
+| Coordinator | 22 | 126 |
+| Formats | 10 | 39 |
+| Dispatch | 5 | 81 |
+| Forwarding | 3 | 3 |
+| Caller/context | 33 | 676 |
+| Total | 296 | 1473 |
+
+These are source lexical counts, not dynamic invocation, cost or target facts. Forwarding's separate alias is deliberately not duplicated. Historical295/1472 figures remain their earlier receipt. Parsing/counting hosted DATA is not local proof/test execution, a replacement source reader or authority for an unapproved row; no uncomputed unpriced-occurrence count is reported as zero. The later numeric-group assertion still fails, so no final source/control GREEN or full acceptance is claimed.
+
+The correcting implementation retains the same already-bound format bytes in SourceHistories and invokes the existing own-source hostname recognizer at the inner population checker, unconditionally including zero callback populations. It checks the candidate tuple, not another numeric history copy, and does not multiply per-cache search counts by the callback population twice. Original expected refusals stay unchanged. The existing unit case adds retained-source semantic mutations and restoration; both negative SourceHistories fixtures preserve original source bytes. No source path, reader, capture, coefficient, runtime/input limit, reservation, job, target or case changes. The sole authorized local strict-Clippy command exits0 in17.10s and whitespace checking exits0. No local tests/proofs/mutations run; the next fixing-head full hosted matrix remains mandatory.
