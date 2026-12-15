@@ -1039,3 +1039,154 @@ fit remain with [#51](https://github.com/IABTechLab/auctioneer/issues/51) and
 [#76](https://github.com/IABTechLab/auctioneer/issues/76). No physical-fit certificate,
 formal approval, merge or finding resolution is claimed. Earlier evidence and the
 December 13 audit retain their original bytes.
+
+
+## Fastly package directory spelling follow-up
+
+Frozen candidate `8af3a240d65ff945adbd2314e67d839042d2ac97`, tree
+`e6313b303362d5a42e6c7adef5f325b1a126a605`, passed the 17 focused commands
+(779–795), 23 secure-stage commands (798–820), and seven workspace-stage
+commands (824–830). The default workspace reported 6,734 passes, zero failures,
+19 ignores and the two separately owned producer filters; the development
+workspace reported 6,525 passes with the same ignored/filtered counts. Both
+explicit schema selections ran 34 cases; config-data ran 184, transports 17,
+and privacy wire one. Overlapping invocations are not unique cases. The other
+45 prescribed commands and fresh local vendor/graph controls did not run at
+this head before the managed failure. This is an incomplete local matrix.
+
+Private root-verified receipt SHA-256: focused
+`076af41abbd5dfba18dfd03b88ec63ca2a9bb5971ae6a634b99e317a7550d467`;
+secure `f63927f90c318bc11fbb9148bde04c86fc39f77304d87d34f3f11331e3f878f3`;
+workspace `97dab981b3d125cd2afe8f256e5ac043e7a1a07fadac1dd81bef5cca92bce2fc`.
+A failed private preflight 796 used the wrong expected SDK environment label;
+797 corrected it to the existing literal `EDGEZERO_SDK_ROOT` interface before
+any of the 75 commands started. No product guard or environment alias changed.
+
+All 25 externally executed GitHub jobs at this head passed and were inspected,
+including actual steps/nonempty logs, pagination, producer/ignored owners and
+artifact metadata. The actual synthetic merge checkout
+`f053d00f383100675502624bc75623bb9fa7f3ff` has parents
+`7459a5266efcaabaf60c07466ec16df4b69597d9` and `8af3a240d65ff945adbd2314e67d839042d2ac97`
+and the same tree. These results remain separate from local execution:
+
+| Workflow | Actual run | Successful jobs |
+| --- | --- | --- |
+| Tests | [49419571151](https://github.com/IABTechLab/auctioneer/actions/runs/49419571151) | 20 |
+| Format | [49419571174](https://github.com/IABTechLab/auctioneer/actions/runs/49419571174) | 2 |
+| Fastly | [49419571176](https://github.com/IABTechLab/auctioneer/actions/runs/49419571176) | 1 |
+| Cloudflare | [49419571148](https://github.com/IABTechLab/auctioneer/actions/runs/49419571148) | 1 |
+| Spin | [49419572008](https://github.com/IABTechLab/auctioneer/actions/runs/49419572008) | 1 |
+
+The first authentic native-storage attempt 822 passed SDK CLI build,
+publish/download, preparation, Fastly WASM build, capture and vendor packaging,
+then failed a private global archive-cardinality assertion. Pinned Fastly
+legitimately emits a manifest-named final package and a separate manifest-only
+`package.tar.gz`. No SDK release, staging or final offline verification ran.
+The 7,335-member failed partial export was independently content-verified;
+producer quiescence and owned-container cleanup passed. Its retained archive
+SHA-256 is `ea9d74cc587ac7d8560a8ad5301bec280eb03b29d1bca27023316cafeccd46f6`;
+manifest `fb2d22f4ef89937d622f7477ebd9e4875a12f739345c6533392bf905e2d534b5`.
+
+A reviewed private correction selects the exact final filename from the copied
+manifest and derives the retained original-package pointer from the single
+successful SDK release ledger row. It preserves intermediates, SDK bytes,
+commands, profiles, caps, strict I/O, freshness and body/digest attestations.
+Fourteen retained-body, 26 fictional pointer-boundary and 13 export-protocol
+controls passed; these are controls, not actual SDK acceptance receipts.
+
+Fresh authentic attempt 832 used that correction and the same exact source/SDK.
+The real SDK CLI release build passed (Cargo reported 12m10s); stages 40–42
+published/downloaded/prepared successfully. Actual Fastly build 43, capture 44,
+vendor packaging 46 and SDK release packaging 47 each exited 0. Stage 48
+`qualify providers stage-fastly` exited 2 with `release_invalid`; final offline
+verification did not run. Outer 832 exited 1, log SHA-256
+`65e887283fed8c6abc29dac44b468a3712f03265e60014d2e7ed5816fb5cb725`.
+The complete failed partial evidence export has 7,369 members, archive SHA-256
+`784e573eda6b3b27fb5a4cc2bb4c028787fc705b4c1e2c4648cc42ee075665e9`
+and manifest `78cde7430f1d927db88d4de27f62be275b03335464bff0fef651fd75f081ae75`.
+Independent host verification passed every exact name/type/body digest; native
+PID-1 quiescence reported no remaining producers. Cleanup removed only the
+owned stopped container and passed. Failure remains failure.
+
+The actual final package is 11,258,953 bytes, SHA-256
+`b38836dd38e61f7d05f811462e7fe2a655b762cd7de9cc2d05339c650076c284`.
+Its TAR headers contain two directories named `auctioneer-adapter-fastly` and
+`auctioneer-adapter-fastly/bin`, without trailing slashes, followed by the regular
+WASM and manifest. The captured 59,111,285-byte WASM SHA-256 is
+`5986b40fbc43a3c99d24f7713061b0095c9116f4ca0afb6188ad8483b42391b6`;
+its manifest SHA-256 is
+`c40313579b7b8984c6487d663f39976fb21ee73bfffc91805a5b45d9424b165a`.
+The five SDK release body files and every metadata digest agree with the frozen
+inputs; this is not a package-pointer or SDK metadata mismatch.
+
+Read-only exact-image GNU tar probes 834/835 exited 0 and reproduced the two bare
+directory names paired with `d`-prefixed verbose records; host BSD tar probes
+838/839 did the same. The product verifier inferred regular type solely from a
+name lacking `/`, so it refused those real directory entries. Existing complete
+bundle fixtures listed only the two regular files and did not exercise this
+provider representation. This identifies a product compatibility defect; no
+claim that it is pre-existing follows without an exact-base reproduction.
+Diagnostic log SHA-256: 834
+`d335c6b1bf8cb72b74382927be2ba0adb06d0bce373ee929fda915c3670ee400`;
+835 `c8520eacd0ff3e2340f97a9fce8223271e449f5d25e48f7edaefe980372dceb5`.
+The private root-verified failed-run receipt SHA-256 is
+`2e00c1a94c3b5a8aba9364368c11b3bca2b86846b03e1aaf311bf0b16ee615dc`.
+
+The reviewed correction recognizes explicit directory and regular types while
+requiring both selected data members to be regular and every slash-suffixed name
+to be a directory. All other types, listing-count mismatches, unsafe/duplicate/
+ambiguous paths, process controls, bounded reads and independent digests remain
+required. It adds no public API, dependency, profile, format or cap.
+
+The test-only RED source was HEAD `8af3a240d65ff945adbd2314e67d839042d2ac97`
+plus the inline fixture/regressions: `artifacts.rs` SHA-256
+`b6e2729dda75d516ed3707cbc2c2cd11e1e809475a867054c03602848929b3f2`,
+diff `cfe406562433aeea9e545c7629e79a122fc728c0e30de1908a7f7f39ec935548`.
+Step 842 compiled and executed all three selected tests; the bare-directory
+positive failed with `release_invalid`, while slash-directory acceptance and
+selected-directory/subtree refusals passed. Exit 101:
+
+```text
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 824 filtered out; finished in 0.04s
+```
+
+The production fix plus its 36-case type-boundary table passed all four selected
+controls (845) and all 116 provider owners (846). Strict Clippy 847 then exited
+101 for `clippy::byte_char_slices` in the new test fixture. Correction 848 changed
+only `[b'd', b'-', b'-']` to the equivalent `*b"d--"`; no lint allowance or
+production logic changed. The original failed lint log remains retained.
+
+The final pre-append source is `artifacts.rs` SHA-256
+`e57fb9d0ee52f8e2223dd0b2e69afa338540d0cde7d41ab5d5f0d5bb31aa6847`,
+HEAD `8af3a240d65ff945adbd2314e67d839042d2ac97` plus diff
+`e630b9c3a31177f2ad70b993816c0bdeb3b821f3050e25556e0983bce0f24524`.
+These checks ran before this append, against that exact dirty source:
+
+| Step | Actual command | Exit and result |
+| --- | --- | --- |
+| 849 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli fastly_package_` | 0; `test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 824 filtered out; finished in 0.03s` |
+| 850 | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli qualification::harness::providers::` | 0; `test result: ok. 116 passed; 0 failed; 0 ignored; 0 measured; 712 filtered out; finished in 6.47s` |
+| 851 | `cargo clippy --locked -p auctioneer-cli --all-targets -- -D warnings` | 0; completed the dev profile in 22.63s. |
+| 852, 853 | `cargo fmt --all -- --check`; `git diff --check` | Each exit 0, empty log. |
+
+Log SHA-256:
+842 `c061dfe440b0768903a58b8ac37cdd7f11c4526755f750809f8b281f2ee998f5`;
+845 `a34069f84c9c6b87b850e902a7bbef0123634cde3d76c8ff554f18dccb5c4cdb`;
+846 `54ce99ef3450072bad43d578426407c0c4c51916b6f91226330ab6f2710fecec`;
+847 `3bc5c4c21db61bd80c302303bdfc4942729545b9fd7c8c356c5c3e4a0e5dd04e`;
+849 `27bcaf2c63edbf337bc8e53ea9922795006077f9652025a62999cc20d691d704`;
+850 `3e35d4311c8e8c26d2d05d30cf6abe1b99a0d03957b05856b8ef8dd8ec7a498b`;
+851 `009ea8d14889a28adb05a844f3bb92075e009b0be68fec784f27df98c4ee58a6`;
+852 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`;
+853 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`;
+overlapping executions are not unique cases or clean-head qualification.
+
+
+A resulting new source head requires fresh focused and complete local matrix,
+actual managed release/staging/offline verification, vendor/graph controls,
+hosted inspection and actual A7 consumer evidence. No earlier-head receipt
+qualifies it. The old consumer handoff remains held; no replacement request is
+published before complete authentic managed success. All four `required_fit`
+verdicts remain false; #51/#76 own linked-host execution and combined fit. No
+readiness, formal approval, merge, finding resolution or physical-fit claim is
+made. The preceding 71,804 bytes and December 13 audit remain unchanged.

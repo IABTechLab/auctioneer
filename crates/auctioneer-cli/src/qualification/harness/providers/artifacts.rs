@@ -1014,6 +1014,31 @@ fn package_members(bytes: &[u8]) -> Result<(Vec<String>, String, String)> {
     ))
 }
 
+fn package_entry_types(
+    bytes: &[u8],
+    names: &[String],
+    artifact_member: &str,
+    manifest_member: &str,
+) -> Result<()> {
+    let text = from_utf8(bytes).map_err(|_error| HarnessError::new("release_invalid"))?;
+    // Fastly TAR directory headers can omit the trailing slash. Type comes
+    // from the verbose listing; both selected payloads must remain regular.
+    if names.is_empty()
+        || text.lines().count() != names.len()
+        || !text
+            .lines()
+            .zip(names)
+            .all(|(line, name)| match line.as_bytes().first() {
+                Some(b'd') => name != artifact_member && name != manifest_member,
+                Some(b'-') => !name.ends_with('/'),
+                _ => false,
+            })
+    {
+        return Err(HarnessError::new("release_invalid"));
+    }
+    Ok(())
+}
+
 async fn verify_package(
     supervisor: &process::Supervisor,
     package: &Path,
@@ -1024,15 +1049,7 @@ async fn verify_package(
     let listing = tar(supervisor, package, "-tzf", None, INPUT_CAP).await?;
     let (names, artifact_member, manifest_member) = package_members(&listing.stdout)?;
     let verbose = tar(supervisor, package, "-tvzf", None, INPUT_CAP).await?;
-    let verbose_text =
-        from_utf8(&verbose.stdout).map_err(|_error| HarnessError::new("release_invalid"))?;
-    if verbose_text.lines().count() != names.len()
-        || !verbose_text.lines().zip(&names).all(|(line, name)| {
-            line.as_bytes().first() == Some(if name.ends_with('/') { &b'd' } else { &b'-' })
-        })
-    {
-        return Err(HarnessError::new("release_invalid"));
-    }
+    package_entry_types(&verbose.stdout, &names, &artifact_member, &manifest_member)?;
     let artifact = tar(
         supervisor,
         package,
@@ -1189,6 +1206,7 @@ pub(super) fn create_member_parents(root: &Path, relative: &str) -> Result<()> {
 pub(super) mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use tar::EntryType;
 
     fn minimal_bundle() -> (tempfile::TempDir, PathBuf, ReleaseMetadata) {
         let directory = tempfile::tempdir().unwrap();
@@ -2529,6 +2547,196 @@ pub(super) mod tests {
         );
         assert_eq!(checked, 16);
         supervisor.cleanup().await.unwrap();
+    }
+
+    fn fastly_package_fixture(
+        members: &[(&str, EntryType, &[u8])],
+    ) -> (tempfile::TempDir, PathBuf) {
+        use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+        use std::io::Read as _;
+
+        let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        for (name, kind, bytes) in members {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(*kind);
+            header.set_size(u64::try_from(bytes.len()).unwrap());
+            header.set_mode(0o600);
+            header.set_cksum();
+            archive.append_data(&mut header, name, *bytes).unwrap();
+        }
+        let bytes = archive.into_inner().unwrap().finish().unwrap();
+        let mut observed = tar::Archive::new(GzDecoder::new(bytes.as_slice()));
+        let mut entries = observed.entries().unwrap();
+        for (name, kind, expected) in members {
+            let mut entry = entries.next().unwrap().unwrap();
+            assert_eq!(entry.header().path_bytes().as_ref(), name.as_bytes());
+            assert_eq!(entry.header().entry_type(), *kind);
+            let mut body = Vec::new();
+            entry.read_to_end(&mut body).unwrap();
+            assert_eq!(body, *expected);
+        }
+        assert!(entries.next().is_none());
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("package.tar.gz");
+        fs::write(&path, bytes).unwrap();
+        assert!(path.is_file());
+        (directory, path)
+    }
+
+    async fn valid_fastly_package_directories(directories: [&str; 2]) {
+        let supervisor = process::Supervisor::new();
+        let (_directory, path) = fastly_package_fixture(&[
+            (directories[0], EntryType::Directory, b""),
+            (directories[1], EntryType::Directory, b""),
+            (
+                "fictional-fastly/bin/main.wasm",
+                EntryType::Regular,
+                b"\0asm\x01\0\0\0",
+            ),
+            (
+                "fictional-fastly/fastly.toml",
+                EntryType::Regular,
+                b"name = 'fictional-fastly'\n",
+            ),
+        ]);
+        let receipt = verify_package(
+            &supervisor,
+            &path,
+            "93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476",
+            "df725bf31dc304c1b9112a0a0e35f26eee26abaabda49bffe155433aa7c4b7ef",
+        )
+        .await
+        .unwrap();
+        assert_eq!(receipt.artifact_member, "fictional-fastly/bin/main.wasm");
+        assert_eq!(receipt.manifest_member, "fictional-fastly/fastly.toml");
+        assert_eq!(
+            receipt.artifact_sha256,
+            "93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476"
+        );
+        assert_eq!(
+            receipt.manifest_sha256,
+            "df725bf31dc304c1b9112a0a0e35f26eee26abaabda49bffe155433aa7c4b7ef"
+        );
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fastly_package_accepts_bare_directory_headers() {
+        valid_fastly_package_directories(["fictional-fastly", "fictional-fastly/bin"]).await;
+    }
+
+    #[tokio::test]
+    async fn fastly_package_accepts_slash_suffixed_directory_headers() {
+        valid_fastly_package_directories(["fictional-fastly/", "fictional-fastly/bin/"]).await;
+    }
+
+    #[tokio::test]
+    async fn fastly_package_refuses_selected_directories_with_regular_subtrees() {
+        let supervisor = process::Supervisor::new();
+        for (selected, child, body, regular, regular_body) in [
+            (
+                "fictional-fastly/bin/main.wasm",
+                "fictional-fastly/bin/main.wasm/payload",
+                b"\0asm\x01\0\0\0".as_slice(),
+                "fictional-fastly/fastly.toml",
+                b"name = 'fictional-fastly'\n".as_slice(),
+            ),
+            (
+                "fictional-fastly/fastly.toml",
+                "fictional-fastly/fastly.toml/payload",
+                b"name = 'fictional-fastly'\n".as_slice(),
+                "fictional-fastly/bin/main.wasm",
+                b"\0asm\x01\0\0\0".as_slice(),
+            ),
+        ] {
+            let (_directory, path) = fastly_package_fixture(&[
+                (selected, EntryType::Directory, b""),
+                (child, EntryType::Regular, body),
+                (regular, EntryType::Regular, regular_body),
+            ]);
+            assert_eq!(
+                verify_package(
+                    &supervisor,
+                    &path,
+                    "93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476",
+                    "df725bf31dc304c1b9112a0a0e35f26eee26abaabda49bffe155433aa7c4b7ef",
+                )
+                .await
+                .unwrap_err(),
+                HarnessError::new("release_invalid")
+            );
+        }
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[test]
+    fn fastly_package_listing_types_bind_count_suffixes_and_selected_regular_members() {
+        let names = vec![
+            "fictional-fastly".to_owned(),
+            "fictional-fastly/bin/main.wasm".to_owned(),
+            "fictional-fastly/fastly.toml".to_owned(),
+        ];
+        let check = |bytes: &[u8], entries: &[String]| {
+            package_entry_types(
+                bytes,
+                entries,
+                "fictional-fastly/bin/main.wasm",
+                "fictional-fastly/fastly.toml",
+            )
+        };
+        let mut checked = 0_u32;
+        for valid in [
+            b"d parent\n- artifact\n- manifest\n".as_slice(),
+            b"- additional-regular\n- artifact\n- manifest\n".as_slice(),
+        ] {
+            assert_eq!(check(valid, &names), Ok(()));
+            checked = checked.checked_add(1).unwrap();
+        }
+        let slash_names = vec![
+            "fictional-fastly/".to_owned(),
+            "fictional-fastly/bin/main.wasm".to_owned(),
+            "fictional-fastly/fastly.toml".to_owned(),
+        ];
+        assert_eq!(
+            check(b"d parent\n- artifact\n- manifest\n", &slash_names),
+            Ok(())
+        );
+        checked = checked.checked_add(1).unwrap();
+        assert_eq!(check(b"", &[]), Err(HarnessError::new("release_invalid")));
+        checked = checked.checked_add(1).unwrap();
+        for invalid in [
+            b"".as_slice(),
+            b"d parent\n- artifact\n".as_slice(),
+            b"d parent\n- artifact\n- manifest\n- extra\n".as_slice(),
+            b"\n- artifact\n- manifest\n".as_slice(),
+            b"d parent\nd artifact\n- manifest\n".as_slice(),
+            b"d parent\n- artifact\nd manifest\n".as_slice(),
+            b"\xff\n- artifact\n- manifest\n".as_slice(),
+        ] {
+            assert_eq!(
+                check(invalid, &names),
+                Err(HarnessError::new("release_invalid"))
+            );
+            checked = checked.checked_add(1).unwrap();
+        }
+        assert_eq!(
+            check(b"- parent\n- artifact\n- manifest\n", &slash_names),
+            Err(HarnessError::new("release_invalid"))
+        );
+        checked = checked.checked_add(1).unwrap();
+        for unsafe_type in [b'l', b'h', b'c', b'b', b'p', b's', b'?', 0] {
+            for slot in 0..3 {
+                let mut lines = *b"d--";
+                lines[slot] = unsafe_type;
+                let bytes = [lines[0], b'\n', lines[1], b'\n', lines[2], b'\n'];
+                assert_eq!(
+                    check(&bytes, &names),
+                    Err(HarnessError::new("release_invalid"))
+                );
+                checked = checked.checked_add(1).unwrap();
+            }
+        }
+        assert_eq!(checked, 36);
     }
 
     #[test]
