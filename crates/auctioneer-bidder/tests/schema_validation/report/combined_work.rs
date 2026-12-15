@@ -3,8 +3,8 @@
 //! this partial partition cannot establish `WorkComplete`.
 
 use super::{
-    ReportInspection, attempts, caller_work, correspondence, dispatcher_work, operations,
-    preflight_work, work,
+    CoordinatorSourceWork, CurrentSourceWorkPlans, ReportInspection, StorageWorkFacts, attempts,
+    caller_work, correspondence, dispatcher_work, operations, preflight_work, work,
 };
 use caller_work::{catalogue, pricing, retirement, source};
 use operations::{
@@ -53,8 +53,18 @@ pub(super) trait Operands {
     fn catalogue_layout(&self, request: &catalogue::Layout) -> Option<u64>;
 }
 
+// Borrow the owned plans while the source window is still open. Composition
+// must not depend on a report which can only be rendered after it completes.
+#[derive(Clone, Copy)]
+pub(super) struct Inputs<'a> {
+    pub facts: StorageWorkFacts<'a>,
+    pub plans: &'a CurrentSourceWorkPlans,
+    pub coordinator: &'a Result<CoordinatorSourceWork, super::Refusal>,
+    pub scalar: &'a Result<operations::premises::ScalarPrefixWork, super::Refusal>,
+}
+
 pub(super) struct SourceWork<'a> {
-    inspection: &'a ReportInspection,
+    input: Inputs<'a>,
     generated: symbolic::Work<'a>,
     preflight: &'a preflight_work::Projection,
     caller: &'a caller_work::Projection,
@@ -100,11 +110,11 @@ pub(super) struct ConditionalPartition {
     pub dispatcher_per_attempt: [u64; 14],
 }
 
-pub(super) fn project(inspection: &ReportInspection) -> Result<SourceWork<'_>, Refusal> {
-    let facts = inspection.facts();
-    let retained = &inspection.derivations;
+pub(super) fn project(input: Inputs<'_>) -> Result<SourceWork<'_>, Refusal> {
+    let facts = input.facts;
+    let retained = input.plans;
     let generated_source = retained
-        .generated_work_source
+        .generated
         .as_ref()
         .map_err(|_error| Refusal::Source)?;
     let formats = facts
@@ -121,37 +131,31 @@ pub(super) fn project(inspection: &ReportInspection) -> Result<SourceWork<'_>, R
     .map_err(|_error| Refusal::Source)?;
     symbolic::common_domain(generated_source, &generated).map_err(|_error| Refusal::Source)?;
     let preflight = retained
-        .preflight_work_source
+        .preflight
         .as_ref()
         .map_err(|_error| Refusal::Source)?;
-    let caller = retained
-        .caller_work_source
-        .as_ref()
-        .map_err(|_error| Refusal::Source)?;
+    let caller = retained.caller.as_ref().map_err(|_error| Refusal::Source)?;
     let attempts = retained
-        .attempt_service_source
+        .attempts
         .as_ref()
         .map_err(|_error| Refusal::Source)?;
-    let coordinator = retained
-        .coordinator_source_work
+    let coordinator = input
+        .coordinator
         .as_ref()
         .map_err(|_error| Refusal::Source)?;
-    let shape = retained
-        .generated_shape_source
-        .as_ref()
-        .map_err(|_error| Refusal::Source)?;
+    let shape = retained.shape.as_ref().map_err(|_error| Refusal::Source)?;
     let dispatcher = retained
-        .dispatcher_work_source
+        .dispatcher
         .as_ref()
         .map_err(|_error| Refusal::Source)?;
     dispatcher
         .check_structure(generated_source)
         .map_err(Refusal::Dispatcher)?;
-    check_owned_plans(inspection, preflight, caller)?;
+    check_owned_plans(input, preflight, caller)?;
     attempts
         .check(&attempts::Inputs {
             facts,
-            coordinator: &retained.coordinator_source_work,
+            coordinator: input.coordinator,
             caller: caller.parts(),
             generated: &generated,
         })
@@ -167,7 +171,7 @@ pub(super) fn project(inspection: &ReportInspection) -> Result<SourceWork<'_>, R
         return Err(Refusal::Source);
     }
     Ok(SourceWork {
-        inspection,
+        input,
         generated,
         preflight,
         caller,
@@ -182,26 +186,21 @@ pub(super) fn project(inspection: &ReportInspection) -> Result<SourceWork<'_>, R
 }
 
 fn check_owned_plans(
-    inspection: &ReportInspection,
+    input: Inputs<'_>,
     preflight: &preflight_work::Projection,
     caller: &caller_work::Projection,
 ) -> Result<(), Refusal> {
-    let retained = &inspection.derivations;
-    let rebuilt_preflight = preflight_work::for_facts(
-        Some(inspection.facts()),
-        &retained.coordinator_source_work,
-        &retained.scalar_prefix_work,
-    )
-    .map_err(Refusal::Preflight)?;
+    let rebuilt_preflight =
+        preflight_work::for_facts(Some(input.facts), input.coordinator, input.scalar)
+            .map_err(Refusal::Preflight)?;
     if preflight != &rebuilt_preflight {
         return Err(Refusal::Source);
     }
     // P is already a complete one-attempt prefix; multiplying a population-
     // weighted prefix again would double-charge the attempt population.
     single_attempt(preflight.scalar().attempts)?;
-    let rebuilt_caller =
-        caller_work::for_facts(Some(inspection.facts()), &retained.coordinator_source_work)
-            .map_err(|_error| Refusal::Source)?;
+    let rebuilt_caller = caller_work::for_facts(Some(input.facts), input.coordinator)
+        .map_err(|_error| Refusal::Source)?;
     if caller != &rebuilt_caller {
         return Err(Refusal::Source);
     }
@@ -275,7 +274,7 @@ impl SourceWork<'_> {
             &self
                 .caller
                 .catalogue()
-                .upper(&self.inspection.numeric, counts.scopes, &|request| {
+                .upper(self.input.facts.numeric, counts.scopes, &|request| {
                     operands.catalogue_layout(request)
                 })
                 .map_err(Refusal::Catalogue)?,
@@ -287,7 +286,7 @@ impl SourceWork<'_> {
         let native_catalogue = helper_units(
             &self
                 .native_catalogue_lookup
-                .upper(&self.inspection.numeric, counts.attempts, &|request| {
+                .upper(self.input.facts.numeric, counts.attempts, &|request| {
                     operands.catalogue_layout(request)
                 })
                 .map_err(Refusal::Catalogue)?,
@@ -297,7 +296,7 @@ impl SourceWork<'_> {
         let dispatcher = self
             .dispatcher
             .evaluate(
-                &self.inspection.numeric,
+                self.input.facts.numeric,
                 self.generated.source,
                 &|request| match &request.generated {
                     Some(key) => generated_layouts.transfers.get(key)?.inline_bytes,
@@ -309,8 +308,8 @@ impl SourceWork<'_> {
         // kernels. They are not parameters, fixtures, or independent authority.
         let evaluation = attempts::Evaluation {
             source: attempts::Inputs {
-                facts: self.inspection.facts(),
-                coordinator: &self.inspection.derivations.coordinator_source_work,
+                facts: self.input.facts,
+                coordinator: self.input.coordinator,
                 caller: self.caller.parts(),
                 generated: &self.generated,
             },
@@ -419,7 +418,8 @@ impl SourceWork<'_> {
         counts: attempts::Counts,
     ) -> Result<[u64; 14], Refusal> {
         let original = self
-            .inspection
+            .input
+            .facts
             .caller
             .as_ref()
             .map_err(|_error| Refusal::Source)?;
@@ -438,7 +438,7 @@ impl SourceWork<'_> {
         // retains both currently unapproved wrapper refusals.
         let priced = pricing::evaluate(
             self.caller.parts(),
-            &self.inspection.numeric,
+            self.input.facts.numeric,
             caps,
             &|request| operands.caller_layout(request),
             operands.node(),
@@ -477,7 +477,7 @@ impl SourceWork<'_> {
         // retirement owner independently proves their branch-sensitive cap.
         // Do not require that syntactic sum to equal the Native attempt cap.
         let rows = common
-            .evaluate(&self.inspection.numeric, &|symbol| {
+            .evaluate(self.input.facts.numeric, &|symbol| {
                 if let retirement::Operand::Cap(expression) = symbol {
                     resolved.value(expression)
                 } else {
@@ -511,7 +511,7 @@ impl SourceWork<'_> {
             })
             .collect::<Result<BTreeMap<_, _>, Refusal>>()?;
         self.preflight
-            .evaluate(&self.inspection.numeric, &layouts)
+            .evaluate(self.input.facts.numeric, &layouts)
             .map_err(Refusal::Preflight)
     }
 }
@@ -566,7 +566,33 @@ fn add(left: [u64; 14], right: [u64; 14]) -> Result<[u64; 14], Refusal> {
 
 #[cfg(test)]
 pub(super) fn assert_actual_source(inspection: &ReportInspection) {
-    let projection = project(inspection).unwrap();
+    let input = Inputs {
+        facts: inspection.facts(),
+        plans: &inspection.derivations.work_plans,
+        coordinator: &inspection.derivations.coordinator_source_work,
+        scalar: &inspection.derivations.scalar_prefix_work,
+    };
+    let projection = project(input).unwrap();
+    let missing_coordinator = Err(super::Refusal::HelperWork);
+    assert_eq!(
+        project(Inputs {
+            coordinator: &missing_coordinator,
+            ..input
+        })
+        .map(|_| ()),
+        Err(Refusal::Source),
+    );
+    assert_eq!(project(input).map(|_| ()), Ok(()));
+    let missing_scalar = Err(super::Refusal::HelperWork);
+    assert_eq!(
+        project(Inputs {
+            scalar: &missing_scalar,
+            ..input
+        })
+        .map(|_| ()),
+        Err(Refusal::Preflight(preflight_work::Refusal::Scalar)),
+    );
+    assert_eq!(project(input).map(|_| ()), Ok(()));
     assert_eq!(
         projection.applicability_refusals(),
         vec![

@@ -106,19 +106,22 @@ pub(super) fn assert_numeric_consistency(inspection: &super::ReportInspection) {
     super::dispatcher_work::assert_actual_source_controls(
         inspection
             .derivations
-            .dispatcher_work_source
+            .work_plans
+            .dispatcher
             .as_ref()
             .unwrap(),
         &inspection.numeric,
         inspection
             .derivations
-            .generated_work_source
+            .work_plans
+            .generated
             .as_ref()
             .unwrap(),
     );
     let source = inspection
         .derivations
-        .generated_work_source
+        .work_plans
+        .generated
         .as_ref()
         .unwrap();
     let prior = inspection.derivations.engine_source_work.as_ref().unwrap();
@@ -149,11 +152,7 @@ pub(super) fn assert_numeric_consistency(inspection: &super::ReportInspection) {
         .generated()
         .generated_boundary_work(&inspection.histories, &layouts, &source.formats)
         .unwrap();
-    let shape = inspection
-        .derivations
-        .generated_shape_source
-        .as_ref()
-        .unwrap();
+    let shape = inspection.derivations.work_plans.shape.as_ref().unwrap();
     let formats = &inspection
         .derivations
         .format_stack_source
@@ -450,7 +449,8 @@ pub(super) fn assert_generated_admission_quantification(inspection: &ReportInspe
     );
     let source = inspection
         .derivations
-        .generated_work_source
+        .work_plans
+        .generated
         .as_ref()
         .unwrap();
     let formats = &inspection

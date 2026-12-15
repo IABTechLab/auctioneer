@@ -109,7 +109,8 @@ fn derive(input: &Inputs<'_>) -> Result<Projection, Refusal> {
 pub(super) fn assert_inspection(inspection: &super::ReportInspection) {
     let retained = inspection
         .derivations
-        .caller_work_source
+        .work_plans
+        .caller
         .as_ref()
         .unwrap_or_else(|error| panic!("actual caller own-work source: {error:?}"));
     let coordinator = inspection

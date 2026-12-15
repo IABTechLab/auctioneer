@@ -128,7 +128,7 @@ pub(super) fn assert_inspection(inspection: &super::ReportInspection) {
     assert_controls(&input);
     assert_eq!(
         derive(&input).as_ref(),
-        inspection.derivations.preflight_work_source.as_ref()
+        inspection.derivations.work_plans.preflight.as_ref()
     );
 }
 

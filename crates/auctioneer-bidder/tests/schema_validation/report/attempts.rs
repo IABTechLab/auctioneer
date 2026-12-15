@@ -511,7 +511,8 @@ pub(super) fn assert_inspection(
     let original = inspection.facts();
     let projection = inspection
         .derivations
-        .generated_work_source
+        .work_plans
+        .generated
         .as_ref()
         .unwrap();
     let format_data = inspection.format_stack.as_ref().unwrap();
@@ -525,7 +526,8 @@ pub(super) fn assert_inspection(
     .unwrap();
     let caller_parts = inspection
         .derivations
-        .caller_work_source
+        .work_plans
+        .caller
         .as_ref()
         .unwrap()
         .parts();
@@ -535,18 +537,14 @@ pub(super) fn assert_inspection(
         caller: caller_parts,
         generated: &expression,
     };
-    let retained = inspection
-        .derivations
-        .attempt_service_source
-        .as_ref()
-        .unwrap();
+    let retained = inspection.derivations.work_plans.attempts.as_ref().unwrap();
     assert_eq!(derive(&input).as_ref(), Ok(retained));
     assert_eq!(
         for_facts(
             Some(original),
             &inspection.derivations.coordinator_source_work,
-            &inspection.derivations.caller_work_source,
-            &inspection.derivations.generated_work_source
+            &inspection.derivations.work_plans.caller,
+            &inspection.derivations.work_plans.generated
         )
         .as_ref(),
         Ok(retained)
@@ -555,8 +553,8 @@ pub(super) fn assert_inspection(
         for_facts(
             None,
             &inspection.derivations.coordinator_source_work,
-            &inspection.derivations.caller_work_source,
-            &inspection.derivations.generated_work_source
+            &inspection.derivations.work_plans.caller,
+            &inspection.derivations.work_plans.generated
         ),
         Err(Refusal::Source)
     );

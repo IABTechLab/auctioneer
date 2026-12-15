@@ -556,15 +556,10 @@ struct DerivationResults {
     symbolic_storage_source: Result<SymbolicStorageParts, Refusal>,
     generated_structural_absence: Result<GeneratedAbsenceRows, Refusal>,
     generated_property_sources: Result<GeneratedPropertyRows, Refusal>,
-    generated_work_source: Result<operations::premises::generated::GeneratedWorkSource, Refusal>,
-    generated_shape_source: Result<correspondence::SourceShape, Refusal>,
-    dispatcher_work_source: Result<dispatcher_work::OwnedDispatcherWork, Refusal>,
+    work_plans: CurrentSourceWorkPlans,
     scalar_prefix_work: Result<operations::premises::ScalarPrefixWork, Refusal>,
     format_stack_source: Result<FormatStackSourceComposition, Refusal>,
     coordinator_source_work: Result<CoordinatorSourceWork, Refusal>,
-    preflight_work_source: Result<preflight_work::Projection, preflight_work::Refusal>,
-    caller_work_source: Result<caller_work::Projection, caller_work::Refusal>,
-    attempt_service_source: Result<attempts::OwnedPlan, attempts::Refusal>,
     coordinator_scalar_storage: Result<CoordinatorScalarStorage, Refusal>,
     storage: DerivationResult,
     work: DerivationResult,
@@ -7570,10 +7565,8 @@ fn derive_current_derivations(
         &scalar_prefix_work,
     );
     Ok(DerivationResults {
-        generated_work_source: work_plans.generated,
         shape_correspondence: current_shape_status(&work_plans.shape),
-        generated_shape_source: work_plans.shape,
-        dispatcher_work_source: work_plans.dispatcher,
+        work_plans,
         source_policy,
         owned_type_rules,
         caller_storage_source,
@@ -7582,10 +7575,7 @@ fn derive_current_derivations(
         generated_property_sources,
         scalar_prefix_work,
         format_stack_source,
-        caller_work_source: work_plans.caller,
-        attempt_service_source: work_plans.attempts,
         coordinator_source_work,
-        preflight_work_source: work_plans.preflight,
         coordinator_scalar_storage,
         storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -7604,6 +7594,7 @@ fn derive_current_derivations(
     })
 }
 
+#[derive(Debug, Eq, PartialEq)]
 struct CurrentSourceWorkPlans {
     generated: Result<operations::premises::generated::GeneratedWorkSource, Refusal>,
     shape: Result<correspondence::SourceShape, Refusal>,
@@ -14469,7 +14460,8 @@ mod tests {
         super::generated_work::assert_generated_admission_quantification(inspection);
         let projection = inspection
             .derivations
-            .generated_work_source
+            .work_plans
+            .generated
             .as_ref()
             .unwrap_or_else(|error| panic!("generated symbolic Work source: {error:?}"));
         assert_eq!(
@@ -14520,7 +14512,8 @@ mod tests {
 
         let source = inspection
             .derivations
-            .generated_work_source
+            .work_plans
+            .generated
             .as_ref()
             .unwrap();
         let format = &inspection
