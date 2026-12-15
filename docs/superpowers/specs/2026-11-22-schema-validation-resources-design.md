@@ -8,6 +8,8 @@
 
 Implementation plan: [Shared Schema Validation Bounds](../plans/2026-11-23-schema-validation-resources.md). Issue: [#47](https://github.com/IABTechLab/auctioneer/issues/47), under [#9](https://github.com/IABTechLab/auctioneer/issues/9). Original planning basis: `8baf0a5e71bf685d3e8ae755d4adcbe0d2329525`, including [#262](https://github.com/IABTechLab/auctioneer/pull/262); planning PR #267 is merged. This amendment stays inside implementation PR #268, not a second specification or planning PR. Reuse #46's delivered source interface without claiming its remaining certification is complete.
 
+**Approval supplement, 2026-12-15:** The maintainer directly approved the two narrow wrapper applicability rows in section7.2.5, their one-time shared-view transfer and the missing-owner replacement for the contradictory whole-report Incomplete characterization ([CREATOR record of the direct decision](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7727403370)). This supersedes only the earlier pending-decision wording for those scopes. The existing H/T numbers, partial/P1 controls, exact source joins and final CommonSourceComplete gates remain. It does not approve an additional check-profile boundary, any unrelated assertion change, target qualification or merging.
+
 ## 1. Objective
 
 **Maintainer amendment, 2026-11-28:** Complete the common validation-storage, work, structural-stack, shape-correspondence and attempted-work derivations by composing source-proved Auctioneer behavior with version-bound, reviewed dependency premises. `CommonSourceComplete` means complete derivation under that stated trust boundary, not a source proof of dependency internals.

@@ -1586,3 +1586,22 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1167 filtered out; f
 ```
 
 This is executed common-source closure in the attached applications, not physical/guest qualification or a full-matrix pass. The source/control/development selection remains pending at this recording. Static advisory review also identifies that the synthetic combined-formula fixture inserts MetaCache into transfers despite already supplying cache_inline_bytes. The strict generated roster deliberately counts the separate cache slot once. Repair only fixture population, add an independent exact-key control and keep every evaluator/assertion unchanged; the fixing-head hosted result is still required. The authorized local strict-Clippy command finishes in8.73s with exit0; no local tests run. No runtime, premise, workload, limit, reservation, token, roster, dependency, patch, job or target changes follow.
+
+### Completed Current Matrix And Remaining Oracle
+
+At `777a6db4ce2683bce9331627e26b2090725c663d`, [Run Tests49530554504](https://github.com/IABTechLab/auctioneer/actions/runs/49530554504) and its sibling packaging/lint workflows complete all25 checks:24successful and one failing. The completed [schema owner152493618395](https://github.com/IABTechLab/auctioneer/actions/runs/49530554504/job/152493618395) records:
+
+```text
+test result: FAILED. 1162 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1051.57s
+schema-source exit: 101
+test result: ok. 349 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 150.58s
+schema-controls exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 312 passed; 1 failed; 0 ignored; 0 measured; 856 filtered out; finished in 270.39s
+validation-test exit: 101
+validation-dispatch exit: 1
+```
+
+Both source selections fail only `current_source_covers_every_discovered_owner` at the existing CallerExpiry count assertion, with actual3 versus expected2. The original source has three distinct sites: Budget::SchemaWorkBudget::evaluate entry, Native::validate_native_parameters entry and Native::validate_native_parameters exit. These are lexical sites, not three guaranteed dynamic executions per attempt. The proposed exact function/ordinal roster correction awaits direct approval; no assertion is changed in this record. Later assertions in that case and its current original-call census publication have not executed and are not credited.
+
+All four actual application attachment checks pass their unchanged CommonSourceComplete gate; no physical/guest qualification, policy adequacy, funding, serving permission or full-suite GREEN follows. A separate checklist audit finds the effective debug/UB/precondition/panic-profile applicability join still absent from the common premise interface. The conditional-common-profile versus actual-profile ownership decision is pending. No missing work is treated as zero or silently assigned to target CPU. No local tests, proofs, mutations or additional Cargo checks are run to obtain this record; these are completed hosted results read back by CREATOR.
