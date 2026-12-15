@@ -18,6 +18,7 @@ pub(super) enum Refusal {
     Caller,
     Population,
     Cost,
+    Budget,
     Generated,
     Overflow,
 }
@@ -283,6 +284,13 @@ impl OwnedPlan {
         Ok(())
     }
 
+    fn allowance_units(&self, input: &Allowance<'_>) -> Result<u64, Refusal> {
+        if input.setup != &self.budget_setup || input.constructor != &self.budget_constructor {
+            return Err(Refusal::Source);
+        }
+        input.units.ok_or(Refusal::Budget)
+    }
+
     pub(super) fn evaluate(
         &self,
         input: &Evaluation<'_, '_>,
@@ -326,6 +334,8 @@ impl OwnedPlan {
             debits.push(*debit);
         }
         let population = self.counts(caps)?;
+        let allowance = self.allowance_units(&input.allowance)?;
+        let paid_debit = paid_debits(&debits, self.policy[0], allowance)?;
         let work = formal_work(
             population.attempts,
             &input.costs,
@@ -333,9 +343,13 @@ impl OwnedPlan {
             &debits,
             ratios,
         )?;
+        let auction_upper = quantify(&work, ratios, allowance)?;
         Ok(FormalBound {
             counts: population,
             work,
+            allowance,
+            paid_debit,
+            auction_upper,
             clock_body_upper: population.clock_upper,
             entropy_body_upper: population.seed_upper,
             engine_bodies: self
@@ -374,20 +388,71 @@ pub(super) struct Evaluation<'a, 'source> {
     pub source: Inputs<'a, 'source>,
     pub shape: &'a correspondence::SourceShape,
     pub layouts: &'a GeneratedWorkLayouts,
+    pub allowance: Allowance<'a>,
     pub costs: Costs,
     // Each occurrence is independent, including repeated requested-name aliases.
-    // Debits are conditional DATA; this is not an observed execution receipt.
+    // Include every paid callback, even false results or a subsequent deadline.
+    // These are conditional DATA, not an observed execution receipt.
     pub admitted: &'a [(DeclarationKey, u64)],
+}
+
+pub(super) struct Allowance<'a> {
+    pub setup: &'a work::BudgetSetupSource,
+    pub constructor: &'a OriginalCall,
+    pub units: Option<u64>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct FormalBound {
     pub counts: Counts,
     pub work: admission::SourceAttemptEnvelope,
+    pub allowance: u64,
+    pub paid_debit: u64,
+    // P includes all refusing prefixes; Q uses the same generated source/shape.
+    pub auction_upper: [u64; 14],
     // Still-unpriced whole service bodies remain obligations at these counts.
     pub clock_body_upper: u64,
     pub entropy_body_upper: u64,
     pub engine_bodies: Vec<String>,
+}
+
+fn paid_debits(debits: &[u64], minimum: u64, allowance: u64) -> Result<u64, Refusal> {
+    if minimum == 0 {
+        return Err(Refusal::Budget);
+    }
+    let mut total = 0_u64;
+    for debit in debits {
+        if *debit < minimum {
+            return Err(Refusal::Budget);
+        }
+        total = total.checked_add(*debit).ok_or(Refusal::Overflow)?;
+    }
+    if total > allowance {
+        return Err(Refusal::Budget);
+    }
+    Ok(total)
+}
+
+fn quantify(
+    work: &admission::SourceAttemptEnvelope,
+    ratios: [u64; 14],
+    allowance: u64,
+) -> Result<[u64; 14], Refusal> {
+    let mut upper = [0_u64; 14];
+    for (((target, prefix), ratio), comparison) in upper
+        .iter_mut()
+        .zip(work.preflight_work)
+        .zip(ratios)
+        .zip(work.token_comparison)
+    {
+        *target = prefix
+            .checked_add(ratio.checked_mul(allowance).ok_or(Refusal::Overflow)?)
+            .ok_or(Refusal::Overflow)?;
+        if comparison > *target {
+            return Err(Refusal::Budget);
+        }
+    }
+    Ok(upper)
 }
 
 fn formal_work(
@@ -519,10 +584,15 @@ pub(super) fn assert_source_controls(input: &Inputs<'_, '_>, layouts: &Generated
     let shape =
         correspondence::derive(input.generated, plan.policy, plan.gate.clone(), coordinator)
             .unwrap();
-    let evaluation = Evaluation {
+    let mut evaluation = Evaluation {
         source: *input,
         shape: &shape,
         layouts,
+        allowance: Allowance {
+            setup: &plan.budget_setup,
+            constructor: &plan.budget_constructor,
+            units: Some(4096),
+        },
         costs: Costs {
             caller_caps: [Some(1); 14],
             native_pref: [Some(1); 14],
@@ -533,6 +603,16 @@ pub(super) fn assert_source_controls(input: &Inputs<'_, '_>, layouts: &Generated
     let result = plan.evaluate(&evaluation, &|_cap| Some(1)).unwrap();
     assert_eq!(result.work.local_work, [3; 14]);
     assert_eq!(result.clock_body_upper, 3);
+    assert_eq!(result.paid_debit, 0);
+    assert_eq!(result.allowance, 4096);
+    evaluation.allowance.units = None;
+    assert_eq!(
+        plan.evaluate(&evaluation, &|_cap| Some(0)),
+        Err(Refusal::Budget)
+    );
+    evaluation.allowance.units = Some(4096);
+    let restored = plan.evaluate(&evaluation, &|_cap| Some(0)).unwrap();
+    assert_eq!(restored.work.local_work, [1; 14]);
     assert_eq!(plan.counts(&|_cap| None), Err(Refusal::Population));
     let mut body = derive(input).unwrap();
     body.native.block.stmts.clear();
@@ -581,6 +661,35 @@ fn assert_history_identity_refusal(input: &Inputs<'_, '_>) {
 #[cfg(test)]
 fn assert_budget_setup_binding(input: &Inputs<'_, '_>) {
     let actual = derive(input).unwrap();
+    let amount = Allowance {
+        setup: &actual.budget_setup,
+        constructor: &actual.budget_constructor,
+        units: Some(4096),
+    };
+    assert_eq!(actual.allowance_units(&amount), Ok(4096));
+    let mut foreign_setup = actual.budget_setup.clone();
+    let foreign_allowance: syn::Expr = syn::parse_quote!(limits.single_evaluation_work_units);
+    foreign_setup.allowance = foreign_allowance.into();
+    assert_ne!(foreign_setup, actual.budget_setup);
+    assert_eq!(
+        actual.allowance_units(&Allowance {
+            setup: &foreign_setup,
+            constructor: amount.constructor,
+            units: amount.units
+        }),
+        Err(Refusal::Source)
+    );
+    let mut foreign_constructor = actual.budget_constructor.clone();
+    foreign_constructor.arguments.push("fake_budget".to_owned());
+    assert_ne!(foreign_constructor, actual.budget_constructor);
+    assert_eq!(
+        actual.allowance_units(&Allowance {
+            setup: amount.setup,
+            constructor: &foreign_constructor,
+            units: amount.units
+        }),
+        Err(Refusal::Source)
+    );
     assert_eq!(
         actual.budget_constructor.callee,
         actual.budget_setup.factory.sig.ident.to_string()
@@ -603,7 +712,53 @@ fn assert_budget_setup_binding(input: &Inputs<'_, '_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Costs, Counts, Refusal, counts, formal_work};
+    use super::admission::SourceAttemptEnvelope;
+    use super::{Costs, Counts, Refusal, counts, formal_work, paid_debits, quantify};
+
+    #[test]
+    fn paid_callback_prefixes_respect_source_allowance_and_policy_floor() {
+        assert_eq!(paid_debits(&[], 1024, 0), Ok(0));
+        assert_eq!(paid_debits(&[1024, 1536], 1024, 2560), Ok(2560));
+        assert_eq!(paid_debits(&[1024, 1536], 1024, 2559), Err(Refusal::Budget));
+        assert_eq!(paid_debits(&[1023], 1024, 4096), Err(Refusal::Budget));
+        assert_eq!(paid_debits(&[], 0, 0), Err(Refusal::Budget));
+        assert_eq!(
+            paid_debits(&[u64::MAX, 1], 1, u64::MAX),
+            Err(Refusal::Overflow)
+        );
+    }
+
+    #[test]
+    fn allowance_envelope_keeps_all_attempts_and_paid_callback_occurrences() {
+        let costs = Costs {
+            caller_caps: [Some(7); 14],
+            native_pref: [Some(2); 14],
+            dispatcher: [Some(3); 14],
+        };
+        let paid = formal_work(2, &costs, &[[Some(4); 14]; 2], &[1024, 1024], [3; 14]).unwrap();
+        assert_eq!(paid.preflight_work, [17; 14]);
+        assert_eq!(paid.admitted_work, [8; 14]);
+        assert_eq!(paid.token_comparison, [6161; 14]);
+        assert_eq!(quantify(&paid, [3; 14], 4096), Ok([12305; 14]));
+        let refused = formal_work(2, &costs, &[], &[], [3; 14]).unwrap();
+        assert_eq!(quantify(&refused, [3; 14], 0), Ok([17; 14]));
+        for component in 0..14 {
+            let mut overflow = [0_u64; 14];
+            overflow[component] = u64::MAX;
+            assert_eq!(quantify(&refused, overflow, 2), Err(Refusal::Overflow));
+        }
+        assert_eq!(quantify(&paid, [3; 14], 2047), Err(Refusal::Budget));
+        let overflowing_prefix = SourceAttemptEnvelope {
+            preflight_work: [u64::MAX; 14],
+            admitted_work: [0; 14],
+            local_work: [u64::MAX; 14],
+            token_comparison: [u64::MAX; 14],
+        };
+        assert_eq!(
+            quantify(&overflowing_prefix, [1; 14], 1),
+            Err(Refusal::Overflow)
+        );
+    }
 
     #[test]
     fn independent_populations_and_literal_attempt_service_bounds() {

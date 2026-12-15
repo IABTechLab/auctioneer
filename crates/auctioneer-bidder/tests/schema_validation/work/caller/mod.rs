@@ -628,6 +628,13 @@ impl CallerInspection {
             .functions
             .get(&source.function_identity())
             .ok_or(CallerStorageRefusal::OwnershipSite)?;
+        let observed = super::operations::source_syntax::original_calls(
+            &source.function_identity(),
+            self.checked_body(source)?,
+        );
+        if &observed != calls {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
         let mut selected = calls
             .iter()
             .filter(|call| call.expression == site.expression());
@@ -5281,6 +5288,44 @@ pub(super) mod tests {
             Err(super::CallerStorageRefusal::OwnershipSite)
         );
     }
+    #[test]
+    fn shared_budget_constructor_rejoins_all_call_metadata_to_retained_source() {
+        enum Field {
+            Function,
+            Ordinal,
+            Arguments,
+        }
+        let mut inspection = storage_source_fixture();
+        let expected = inspection.shared_schema_budget_source().unwrap();
+        let identity = expected.function.clone();
+        let position = inspection.functions[&identity]
+            .iter()
+            .position(|call| call == &expected)
+            .unwrap();
+        let mut checked = 0_usize;
+        for field in [Field::Function, Field::Ordinal, Field::Arguments] {
+            let mut changed = expected.clone();
+            match field {
+                Field::Function => changed.function.push_str("::other"),
+                Field::Ordinal => changed.ordinal = changed.ordinal.checked_add(1).unwrap(),
+                Field::Arguments => changed.arguments.push("other".into()),
+            }
+            assert_ne!(changed, expected);
+            inspection.functions.get_mut(&identity).unwrap()[position] = changed;
+            assert_eq!(
+                inspection.shared_schema_budget_source(),
+                Err(super::CallerStorageRefusal::OwnershipSite),
+            );
+            inspection.functions.get_mut(&identity).unwrap()[position] = expected.clone();
+            assert_eq!(
+                inspection.shared_schema_budget_source(),
+                Ok(expected.clone())
+            );
+            checked = checked.checked_add(1).unwrap();
+        }
+        assert_eq!(checked, 3);
+    }
+
     #[test]
     fn population_inputs_bind_actual_caps_and_original_grouping_recipes() {
         let inspection = storage_source_fixture();

@@ -43,6 +43,8 @@ pub(super) enum Refusal {
 pub(super) trait Operands {
     fn cap(&self, expression: &work::CapExpression) -> Option<u64>;
     fn root_key_bytes(&self, source: &work::CallerKeyBytes) -> Option<u64>;
+    fn allowance(&self, setup: &work::BudgetSetupSource, constructor: &OriginalCall)
+    -> Option<u64>;
     fn generated(&self) -> &GeneratedWorkLayouts;
     fn node(&self) -> NodeOperands;
     fn caller_layout(&self, request: &source::LayoutOperand) -> Option<u64>;
@@ -262,6 +264,7 @@ impl SourceWork<'_> {
         operands: &impl Operands,
         admitted: &[(DeclarationKey, u64)],
     ) -> Result<ConditionalPartition, Refusal> {
+        let generated_layouts = operands.generated();
         let caps = self.bind_caps(operands)?;
         let counts = self
             .attempts
@@ -297,7 +300,7 @@ impl SourceWork<'_> {
                 &self.inspection.numeric,
                 self.generated.source,
                 &|request| match &request.generated {
-                    Some(key) => operands.generated().transfers.get(key)?.inline_bytes,
+                    Some(key) => generated_layouts.transfers.get(key)?.inline_bytes,
                     None => operands.dispatcher_layout(request),
                 },
             )
@@ -312,7 +315,15 @@ impl SourceWork<'_> {
                 generated: &self.generated,
             },
             shape: self.shape,
-            layouts: operands.generated(),
+            layouts: generated_layouts,
+            allowance: attempts::Allowance {
+                setup: &self.attempts.budget_setup,
+                constructor: &self.attempts.budget_constructor,
+                units: operands.allowance(
+                    &self.attempts.budget_setup,
+                    &self.attempts.budget_constructor,
+                ),
+            },
             costs: attempts::Costs {
                 caller_caps: outer.map(Some),
                 native_pref: preflight.map(Some),
@@ -577,6 +588,7 @@ pub(super) fn assert_actual_source(inspection: &ReportInspection) {
             projection.evaluate(&operands, &[]),
             Err(Refusal::Caller(pricing::Refusal::UnretainedCloneBody)),
         );
+        assert_eq!(operands.generated_reads(), 1);
     }
     // No global derivation-status assertion is changed here.
 }
@@ -591,15 +603,21 @@ mod tests {
     use crate::schema_validation::operations::premises::{
         NodeOperands, generated::GeneratedWorkLayouts,
     };
+    use std::cell::Cell;
     use std::collections::BTreeMap;
 
     // Conditional toy DATA only; never a target size/alignment witness.
     pub(super) struct LiteralData {
         cap: u64,
         generated: GeneratedWorkLayouts,
+        generated_reads: Cell<usize>,
     }
 
     impl LiteralData {
+        pub(super) fn generated_reads(&self) -> usize {
+            self.generated_reads.get()
+        }
+
         pub(super) fn new(cap: u64) -> Self {
             Self {
                 cap,
@@ -607,6 +625,7 @@ mod tests {
                     cache_inline_bytes: Some(8),
                     transfers: BTreeMap::new(),
                 },
+                generated_reads: Cell::new(0),
             }
         }
     }
@@ -618,7 +637,16 @@ mod tests {
         fn root_key_bytes(&self, _source: &work::CallerKeyBytes) -> Option<u64> {
             Some(17)
         }
+        fn allowance(
+            &self,
+            _setup: &work::BudgetSetupSource,
+            _constructor: &super::OriginalCall,
+        ) -> Option<u64> {
+            Some(4096)
+        }
         fn generated(&self) -> &GeneratedWorkLayouts {
+            self.generated_reads
+                .set(self.generated_reads.get().checked_add(1).unwrap());
             &self.generated
         }
         fn node(&self) -> NodeOperands {
