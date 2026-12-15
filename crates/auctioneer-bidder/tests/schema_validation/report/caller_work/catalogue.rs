@@ -21,10 +21,33 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation::report) enum Refusal {
     Source,
+    SourceCheck {
+        function: String,
+        check: &'static str,
+    },
+    OwnSource(source_events::Refusal),
+    Stage {
+        stage: &'static str,
+        source: Box<Self>,
+    },
     Overlap,
     Layout(Layout),
     Numeric,
     Overflow,
+}
+
+fn source_check(function: &str, check: &'static str) -> Refusal {
+    Refusal::SourceCheck {
+        function: function.to_owned(),
+        check,
+    }
+}
+
+fn at_stage(stage: &'static str, source: Refusal) -> Refusal {
+    Refusal::Stage {
+        stage,
+        source: Box::new(source),
+    }
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -85,7 +108,7 @@ fn body(
         function.sig.ident.to_string()
     };
     if original_calls(&original_identity, &function.block) != census {
-        return Err(Refusal::Source);
+        return Err(source_check(identity, "original call census"));
     }
     let mut profiles = Profiles::default();
     if public {
@@ -93,7 +116,7 @@ fn body(
         // source regions is conservative for either compiled branch.
         for statement in &function.block.stmts {
             if !matches!(statement, syn::Stmt::Expr(syn::Expr::Block(_), None)) {
-                return Err(Refusal::Source);
+                return Err(source_check(identity, "public cfg blocks"));
             }
             profiles.selected_blocks.insert(tokens(statement));
         }
@@ -104,14 +127,14 @@ fn body(
         profiles.literal_matches.insert(tokens(choice));
     }
     let own = source_events::inspect(identity, function.block.stmts.iter().enumerate(), &profiles)
-        .map_err(|_error| Refusal::Source)?;
+        .map_err(Refusal::OwnSource)?;
     if own.regions.len() != 1
         || own
             .regions
             .iter()
             .any(|region| !matches!(&region.population, Population::Function(_)))
     {
-        return Err(Refusal::Source);
+        return Err(source_check(identity, "single function region"));
     }
     Ok(Body {
         identity: identity.to_owned(),
@@ -141,7 +164,7 @@ fn disjoint(coordinator: &CoordinatorSourceWork) -> Result<(), Refusal> {
         .source
         .own
         .as_ref()
-        .map_err(|_error| Refusal::Source)?;
+        .map_err(|error| Refusal::OwnSource(error.clone()))?;
     let refined = coordinator
         .source
         .native_closures
@@ -181,10 +204,11 @@ pub(in crate::schema_validation::report) fn derive(
     coordinator: &CoordinatorSourceWork,
     caller: &CallerWorkParts,
 ) -> Result<CatalogueSourceWork, Refusal> {
-    disjoint(coordinator)?;
+    disjoint(coordinator).map_err(|error| at_stage("coordinator disjointness", error))?;
     // Reuse the exact existing source/type matcher, including at zero. Its
     // zero here is a checking population, not this projection's scope bound.
-    work::native_budget_profiles(sources, calls, 0).map_err(|_error| Refusal::Source)?;
+    work::native_budget_profiles(sources, calls, 0)
+        .map_err(|_error| source_check("Native/Budget", "source profile"))?;
     let mut bodies = Vec::new();
     let mut callers = Vec::new();
     let mut layouts = Vec::new();
@@ -195,8 +219,10 @@ pub(in crate::schema_validation::report) fn derive(
         &mut callers,
         &mut bodies,
         &mut layouts,
-    )?;
-    append_catalogue(source, calls, &mut bodies, &mut layouts)?;
+    )
+    .map_err(|error| at_stage("public wrappers", error))?;
+    append_catalogue(source, calls, &mut bodies, &mut layouts)
+        .map_err(|error| at_stage("catalogue forwarders/selectors", error))?;
     let literals = source
         .selection
         .public_owners
@@ -213,7 +239,7 @@ pub(in crate::schema_validation::report) fn derive(
         .map(|row| &row.identity)
         .collect::<BTreeSet<_>>();
     if identities.len() != 6 {
-        return Err(Refusal::Source);
+        return Err(source_check("catalogue", "six distinct body identities"));
     }
     Ok(CatalogueSourceWork {
         source: source.clone(),
@@ -240,19 +266,24 @@ fn append_public(
         ),
     ] {
         let mut delegates = caller.delegates.iter().filter(|row| row.owner == owner);
-        let actual = delegates.next().ok_or(Refusal::Source)?;
+        let actual = delegates
+            .next()
+            .ok_or_else(|| source_check(name, "delegate present"))?;
         if delegates.next().is_some()
             || actual.source.callee != name
             || actual.population != Count::PopulationAxis(PopulationAxis::Scopes)
         {
-            return Err(Refusal::Source);
+            return Err(source_check(name, "unique scope-weighted delegate"));
         }
         callers.push(actual.source.clone());
         let identity = format!("Native::{name}");
         bodies.push(body(
             &identity,
-            selected(sources, name)?,
-            calls.coordinator.get(&identity).ok_or(Refusal::Source)?,
+            selected(sources, name).map_err(|error| at_stage("public source selection", error))?,
+            calls
+                .coordinator
+                .get(&identity)
+                .ok_or_else(|| source_check(&identity, "coordinator census present"))?,
             true,
         )?);
         layouts.push(layout(&identity, "input", "&str", 1));
@@ -277,8 +308,9 @@ fn append_catalogue(
     bodies: &mut Vec<Body>,
     layouts: &mut Vec<Layout>,
 ) -> Result<(), Refusal> {
-    append_forwarders(source, calls, bodies, layouts)?;
-    append_selectors(source, calls, bodies, layouts)
+    append_forwarders(source, calls, bodies, layouts)
+        .map_err(|error| at_stage("forwarders", error))?;
+    append_selectors(source, calls, bodies, layouts).map_err(|error| at_stage("selectors", error))
 }
 
 fn append_forwarders(
@@ -289,7 +321,10 @@ fn append_forwarders(
 ) -> Result<(), Refusal> {
     for function in &source.forwarding.functions {
         let name = function.sig.ident.to_string();
-        let census = calls.formats.get(&name).ok_or(Refusal::Source)?;
+        let census = calls
+            .formats
+            .get(&name)
+            .ok_or_else(|| source_check(&name, "forwarder census present"))?;
         if source
             .forwarding
             .calls
@@ -298,7 +333,7 @@ fn append_forwarders(
             .count()
             != 1
         {
-            return Err(Refusal::Source);
+            return Err(source_check(&name, "one forwarding call"));
         }
         bodies.push(body(&format!("staging::{name}"), function, census, false)?);
         layouts.push(layout(&format!("staging::{name}"), "input", "&str", 1));
@@ -325,9 +360,12 @@ fn append_selectors(
     for function in &source.generated {
         let source_function: &syn::ItemFn = function;
         let name = function.sig.ident.to_string();
-        let census = calls.dispatch.get(&name).ok_or(Refusal::Source)?;
+        let census = calls
+            .dispatch
+            .get(&name)
+            .ok_or_else(|| source_check(&name, "selector census present"))?;
         if name != "native_owner" && name != "native_required" {
-            return Err(Refusal::Source);
+            return Err(source_check(&name, "known selector"));
         }
         let is_macro = matches!(function.block.stmts.as_slice(),
             [syn::Stmt::Expr(syn::Expr::Macro(value), None)]
@@ -335,7 +373,7 @@ fn append_selectors(
                 && matches!(value.mac.delimiter, syn::MacroDelimiter::Paren(_)));
         let row = if is_macro && name == "native_required" {
             if !census.is_empty() {
-                return Err(Refusal::Source);
+                return Err(source_check(&name, "literal macro has no calls"));
             }
             let identity = format!("generated::{name}");
             let own = source_events::inspect_literal_required(
@@ -343,7 +381,7 @@ fn append_selectors(
                 function,
                 &source.selection.required_names,
             )
-            .map_err(|_error| Refusal::Source)?;
+            .map_err(Refusal::OwnSource)?;
             Body {
                 identity,
                 original: source_function.clone().into(),
@@ -799,4 +837,55 @@ pub(super) fn assert_current(source: &CatalogueSourceWork, numeric: &CurrentPrem
         first.clone().with_disjoint_helper_work(&first).unwrap()
     );
     source_events::assert_literal_required_controls();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Refusal, at_stage, body, original_calls, source_events};
+
+    #[test]
+    fn source_refusals_retain_the_stage_and_original_lexical_site() {
+        let accepted: syn::ItemFn = syn::parse_quote! {
+            fn native_owner(name: &str) -> Option<&'static str> {
+                match name { "fake" => Some("fake"), _ => None }
+            }
+        };
+        let calls = original_calls("native_owner", &accepted.block);
+        assert_eq!(
+            body("generated::native_owner", &accepted, &calls, false)
+                .unwrap()
+                .calls,
+            calls,
+        );
+        assert_eq!(
+            body("generated::native_owner", &accepted, &[], false),
+            Err(Refusal::SourceCheck {
+                function: "generated::native_owner".to_owned(),
+                check: "original call census",
+            }),
+        );
+        let unsupported: syn::ItemFn = syn::parse_quote! {
+            fn native_owner(name: &str) -> Option<&'static str> {
+                if name.is_empty() { None } else { Some("fake") }
+            }
+        };
+        let unsupported_calls = original_calls("native_owner", &unsupported.block);
+        let original = source_events::Refusal::TestProfile(source_events::Site {
+            function: "generated::native_owner".to_owned(),
+            lexical: vec![0],
+        });
+        assert_eq!(
+            body(
+                "generated::native_owner",
+                &unsupported,
+                &unsupported_calls,
+                false
+            )
+            .map_err(|error| at_stage("selectors", error)),
+            Err(Refusal::Stage {
+                stage: "selectors",
+                source: Box::new(Refusal::OwnSource(original)),
+            }),
+        );
+    }
 }

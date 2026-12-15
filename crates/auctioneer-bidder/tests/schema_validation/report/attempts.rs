@@ -262,6 +262,29 @@ pub(super) struct Counts {
 }
 
 impl OwnedPlan {
+    fn service_sources(&self) -> Result<ServiceSources, Refusal> {
+        let mut clocks = self
+            .caller
+            .delegates
+            .iter()
+            .filter(|row| row.owner == source::DelegatedOwner::ClockCaller);
+        let clock = clocks.next().ok_or(Refusal::Source)?;
+        if clocks.next().is_some()
+            || clock.population != source::Count::PopulationAxis(source::PopulationAxis::Clock)
+        {
+            return Err(Refusal::Source);
+        }
+        Ok(ServiceSources {
+            clock: clock.source.clone(),
+            invocations: self.clock_sites.clone(),
+            entropy: self
+                .engine_requirements
+                .iter()
+                .map(|(program, layout, _)| (program.clone(), layout.clone()))
+                .collect(),
+        })
+    }
+
     pub(super) fn counts(
         &self,
         caps: &impl Fn(&work::CapExpression) -> Option<u64>,
@@ -357,6 +380,7 @@ impl OwnedPlan {
                 .iter()
                 .map(|(program, _, _)| program.clone())
                 .collect(),
+            services: self.service_sources()?,
         })
     }
 }
@@ -414,6 +438,55 @@ pub(super) struct FormalBound {
     pub clock_body_upper: u64,
     pub entropy_body_upper: u64,
     pub engine_bodies: Vec<String>,
+    pub services: ServiceSources,
+}
+
+// Whole host bodies remain target facts. Their keys bind the original clock
+// call/invocations and the generated program/cache owners, not a supplied cost
+// for our own code. P1/P2/G engine effects are already in generated work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ServiceSources {
+    clock: OriginalCall,
+    invocations: Vec<OriginalCall>,
+    entropy: Vec<(String, GeneratedLayoutKey)>,
+}
+
+pub(super) struct ServiceFacts<'a> {
+    pub sources: &'a ServiceSources,
+    pub clock: &'a [Option<u64>; 14],
+    pub entropy: &'a [Option<u64>; 14],
+}
+
+impl FormalBound {
+    pub(super) fn including_services(
+        &self,
+        facts: &ServiceFacts<'_>,
+    ) -> Result<[u64; 14], Refusal> {
+        if facts.sources != &self.services
+            || self.clock_body_upper != self.counts.clock_upper
+            || self.entropy_body_upper != self.counts.seed_upper
+        {
+            return Err(Refusal::Source);
+        }
+        service_work(
+            self.auction_upper,
+            self.clock_body_upper,
+            self.entropy_body_upper,
+            facts.clock,
+            facts.entropy,
+        )
+    }
+}
+
+fn service_work(
+    _local: [u64; 14],
+    _clocks: u64,
+    _seeds: u64,
+    _clock: &[Option<u64>; 14],
+    _entropy: &[Option<u64>; 14],
+) -> Result<[u64; 14], Refusal> {
+    // Tests-first boundary; whole-body operands must not silently become zero.
+    Err(Refusal::Cost)
 }
 
 fn paid_debits(debits: &[u64], minimum: u64, allowance: u64) -> Result<u64, Refusal> {
@@ -603,6 +676,14 @@ pub(super) fn assert_source_controls(input: &Inputs<'_, '_>, layouts: &Generated
     assert_eq!(result.clock_body_upper, 3);
     assert_eq!(result.paid_debit, 0);
     assert_eq!(result.allowance, 4096);
+    assert_eq!(result.services, plan.service_sources().unwrap());
+    assert_eq!(result.services.clock.callee, "now_monotonic");
+    assert_eq!(result.services.invocations.len(), 3);
+    assert_eq!(
+        result.services.entropy.len(),
+        plan.engine_requirements.len()
+    );
+    assert_service_source_controls(&result);
     evaluation.allowance.units = None;
     assert_eq!(
         plan.evaluate(&evaluation, &|_cap| Some(0)),
@@ -709,9 +790,126 @@ fn assert_budget_setup_binding(input: &Inputs<'_, '_>) {
 }
 
 #[cfg(test)]
+fn assert_service_source_controls(bound: &FormalBound) {
+    let clock = [Some(2); 14];
+    let entropy = [Some(5); 14];
+    let original = ServiceFacts {
+        sources: &bound.services,
+        clock: &clock,
+        entropy: &entropy,
+    };
+    let expected = bound.auction_upper.map(|local| {
+        local
+            .checked_add(bound.clock_body_upper.checked_mul(2).unwrap())
+            .unwrap()
+            .checked_add(bound.entropy_body_upper.checked_mul(5).unwrap())
+            .unwrap()
+    });
+    assert_eq!(bound.including_services(&original), Ok(expected));
+    for changed in [
+        {
+            let mut sources = bound.services.clone();
+            sources.clock.function.push_str("::foreign");
+            sources
+        },
+        {
+            let mut sources = bound.services.clone();
+            sources.invocations.pop().unwrap();
+            sources
+        },
+        {
+            let mut sources = bound.services.clone();
+            sources.entropy.first_mut().unwrap().0.push_str("::foreign");
+            sources
+        },
+    ] {
+        assert_ne!(changed, bound.services);
+        assert_eq!(
+            bound.including_services(&ServiceFacts {
+                sources: &changed,
+                ..original
+            }),
+            Err(Refusal::Source)
+        );
+    }
+    assert_eq!(bound.including_services(&original), Ok(expected));
+}
+
+#[cfg(test)]
 mod tests {
     use super::admission::SourceAttemptEnvelope;
-    use super::{Costs, Counts, Refusal, counts, formal_work, paid_debits, quantify};
+    use super::{Costs, Counts, Refusal, counts, formal_work, paid_debits, quantify, service_work};
+
+    #[test]
+    fn whole_service_work_is_added_once_outside_the_paid_allowance() {
+        assert_eq!(
+            service_work([7; 14], 3, 2, &[Some(5); 14], &[Some(11); 14]),
+            Ok([44; 14]),
+        );
+        assert_eq!(
+            service_work([7; 14], 0, 0, &[Some(5); 14], &[Some(11); 14]),
+            Ok([7; 14]),
+        );
+        let mut clock = [Some(0); 14];
+        let mut entropy = [Some(0); 14];
+        for component in 0..14 {
+            clock[component] = Some(2);
+            entropy[component] = Some(3);
+            let mut expected = [7; 14];
+            expected[component] = 26;
+            assert_eq!(service_work([7; 14], 5, 3, &clock, &entropy), Ok(expected));
+            clock[component] = Some(0);
+            entropy[component] = Some(0);
+        }
+    }
+
+    #[test]
+    fn missing_service_units_refuse_even_with_no_service_entries() {
+        for component in 0..14 {
+            for (clocks, seeds) in [(0, 0), (3, 2)] {
+                let mut missing = [Some(0); 14];
+                missing[component] = None;
+                assert_eq!(
+                    service_work([0; 14], clocks, seeds, &missing, &[Some(0); 14]),
+                    Err(Refusal::Cost),
+                );
+                assert_eq!(
+                    service_work([0; 14], clocks, seeds, &[Some(0); 14], &missing),
+                    Err(Refusal::Cost),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn service_products_and_both_addition_boundaries_are_checked() {
+        for component in 0..14 {
+            let mut high = [Some(0); 14];
+            high[component] = Some(u64::MAX);
+            assert_eq!(
+                service_work([0; 14], 2, 0, &high, &[Some(0); 14]),
+                Err(Refusal::Overflow),
+            );
+            assert_eq!(
+                service_work([0; 14], 0, 2, &[Some(0); 14], &high),
+                Err(Refusal::Overflow),
+            );
+            let mut local = [0; 14];
+            local[component] = 1;
+            assert_eq!(
+                service_work(local, 1, 0, &high, &[Some(0); 14]),
+                Err(Refusal::Overflow),
+            );
+            assert_eq!(
+                service_work(local, 0, 1, &[Some(0); 14], &high),
+                Err(Refusal::Overflow),
+            );
+            assert_eq!(
+                service_work([0; 14], 1, 1, &high, &[Some(1); 14]),
+                Err(Refusal::Overflow),
+            );
+        }
+    }
 
     #[test]
     fn paid_callback_prefixes_respect_source_allowance_and_policy_floor() {
