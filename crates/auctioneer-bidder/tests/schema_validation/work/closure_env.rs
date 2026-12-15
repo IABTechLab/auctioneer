@@ -9,7 +9,7 @@ use super::context::{
     TransferPort, TransferScope,
 };
 use super::histories::SourceCallCensus;
-use super::source_events::{Population, Refusal as EventRefusal};
+use super::source_events::{Population, Refusal as EventRefusal, Rule};
 use crate::schema_validation::operations::{
     WorkLedger,
     source_syntax::{OriginalCall, tokens},
@@ -337,6 +337,65 @@ pub(in crate::schema_validation) struct NativeClosureWork {
 }
 
 impl NativeClosureWork {
+    // Read-only identity projection from the already checked Budget root.
+    // This own region is BudgetEntries; the Native admitted callback keeps
+    // its separate DebitEvents region and source-gate obligation.
+    pub(in crate::schema_validation) fn budget_validation_call<'a>(
+        &self,
+        calls: &'a SourceCallCensus,
+    ) -> Result<&'a OriginalCall, Refusal> {
+        let function = "Budget::SchemaWorkBudget::evaluate";
+        let expected: syn::Expr = syn::parse_quote!(validate());
+        let expression = tokens(&expected);
+        let originals = calls
+            .coordinator
+            .get(function)
+            .ok_or(Refusal::UnsupportedContext)?;
+        let mut selected = originals
+            .iter()
+            .filter(|call| call.expression == expression);
+        let original = selected.next().ok_or(Refusal::UnsupportedContext)?;
+        if selected.next().is_some()
+            || original.function != function
+            || original.callee != "validate"
+            || original.receiver.is_some()
+            || !original.arguments.is_empty()
+            || originals.get(original.ordinal) != Some(original)
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        let mut events = self.own.plan.events.iter().filter(|event| {
+            event.rule == Rule::Call
+                && event.site.function == function
+                && event.expression == original.expression
+        });
+        let event = events.next().ok_or(Refusal::UnsupportedContext)?;
+        let population = Population::Function(function.to_owned());
+        if events.next().is_some()
+            || event.population != population
+            || self
+                .own
+                .plan
+                .regions
+                .iter()
+                .filter(|region| region.population == population && region.parent.is_none())
+                .count()
+                != 1
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        let mut bindings = self
+            .own
+            .populations
+            .iter()
+            .filter(|binding| binding.population == population);
+        let binding = bindings.next().ok_or(Refusal::UnsupportedContext)?;
+        if bindings.next().is_some() || binding.bound != OwnPopulationBound::BudgetEntries {
+            return Err(Refusal::UnsupportedContext);
+        }
+        Ok(original)
+    }
+
     pub(in crate::schema_validation) fn own_work(
         &self,
         native_entries: u64,
@@ -1017,6 +1076,71 @@ pub(super) mod tests {
         assert_native_closure_drifts(source, calls);
     }
 
+    fn assert_budget_validation_call(
+        native: &mut super::NativeClosureWork,
+        calls: &SourceCallCensus,
+    ) {
+        enum Change {
+            Missing,
+            Duplicate,
+            Ordinal,
+            Expression,
+        }
+        let original = native.budget_validation_call(calls).unwrap().clone();
+        assert_eq!(original.callee, "validate");
+        assert!(original.receiver.is_none());
+        assert!(original.arguments.is_empty());
+        for change in [
+            Change::Missing,
+            Change::Duplicate,
+            Change::Ordinal,
+            Change::Expression,
+        ] {
+            let mut changed = SourceCallCensus {
+                coordinator: calls.coordinator.clone(),
+                ..SourceCallCensus::default()
+            };
+            let entries = changed.coordinator.get_mut(&original.function).unwrap();
+            assert_eq!(entries.get(original.ordinal), Some(&original));
+            match change {
+                Change::Missing => {
+                    assert_eq!(entries.remove(original.ordinal), original);
+                }
+                Change::Duplicate => entries.push(original.clone()),
+                Change::Ordinal => entries[original.ordinal].ordinal = usize::MAX,
+                Change::Expression => entries[original.ordinal]
+                    .expression
+                    .push_str(" wrong_expression"),
+            }
+            assert_eq!(
+                native.budget_validation_call(&changed),
+                Err(work::Refusal::UnsupportedContext)
+            );
+        }
+        let population = super::Population::Function(original.function.clone());
+        let binding = native
+            .own
+            .populations
+            .iter_mut()
+            .find(|binding| binding.population == population)
+            .unwrap();
+        let before = binding.bound;
+        assert_eq!(before, super::OwnPopulationBound::BudgetEntries);
+        binding.bound = super::OwnPopulationBound::NativeEntries;
+        assert_eq!(
+            native.budget_validation_call(calls),
+            Err(work::Refusal::UnsupportedContext)
+        );
+        native
+            .own
+            .populations
+            .iter_mut()
+            .find(|candidate| candidate.population == population)
+            .unwrap()
+            .bound = before;
+        assert_eq!(native.budget_validation_call(calls), Ok(&original));
+    }
+
     fn assert_native_closure_instance(
         source: &CoordinatorSources,
         calls: &SourceCallCensus,
@@ -1024,7 +1148,8 @@ pub(super) mod tests {
         h: u64,
     ) {
         let partial = work::native_budget_work(source, calls, entries).unwrap();
-        let full = inspect(&partial, source, calls, entries).unwrap();
+        let mut full = inspect(&partial, source, calls, entries).unwrap();
+        assert_budget_validation_call(&mut full, calls);
         assert_eq!(partial.effects.len(), 20);
         assert_eq!(full.environments.len(), 9);
         assert_eq!(full.transfers.len(), 51);

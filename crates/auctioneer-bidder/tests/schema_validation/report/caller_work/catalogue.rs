@@ -627,6 +627,52 @@ pub(in crate::schema_validation::report) struct NativeOwnerLookup<'a> {
 }
 
 impl CatalogueSourceWork {
+    // Join only calls whose retained Native body and own-call event are priced here.
+    pub(in crate::schema_validation::report) fn consumes_native_call(
+        &self,
+        call: &OriginalCall,
+    ) -> bool {
+        if !matches!(
+            call.function.as_str(),
+            "Native::native_schema_required" | "Native::native_schema_available"
+        ) {
+            return false;
+        }
+        let mut bodies = self
+            .bodies
+            .iter()
+            .filter(|row| row.identity == call.function);
+        let Some(row) = bodies.next() else {
+            return false;
+        };
+        if bodies.next().is_some() || row.calls.get(call.ordinal) != Some(call) {
+            return false;
+        }
+        let Ok(checked) = body(&row.identity, &row.original, &row.calls, true) else {
+            return false;
+        };
+        if checked != *row {
+            return false;
+        }
+        let mut events = row.own.events.iter().filter(|event| {
+            event.rule == source_events::Rule::Call
+                && event.site.function == row.identity
+                && event.expression == call.expression
+                && matches!(&event.population, Population::Function(owner) if owner == &row.identity)
+        });
+        let Some(event) = events.next() else {
+            return false;
+        };
+        events.next().is_none()
+            && row
+                .own
+                .opaque_entries
+                .iter()
+                .filter(|site| **site == event.site)
+                .count()
+                == 1
+    }
+
     pub(in crate::schema_validation::report) fn scope_receipt<'a>(
         &'a self,
         caller: &'a CallerWorkParts,
@@ -1143,6 +1189,7 @@ pub(in crate::schema_validation::report) fn assert_scope_controls(
     caller: &mut CallerWorkParts,
     numeric: &CurrentPremiseObservation,
 ) {
+    assert_native_call_controls(source);
     assert_scope_upper(source, caller, numeric);
     let ordinal = caller
         .bindings
@@ -1187,6 +1234,47 @@ pub(in crate::schema_validation::report) fn assert_scope_controls(
     input.port = "return";
     assert_scope_refusal(&changed_port, caller, numeric);
     assert_scope_upper(source, caller, numeric);
+}
+
+#[cfg(test)]
+fn assert_native_call_controls(source: &CatalogueSourceWork) {
+    for (identity, expected) in [
+        ("Native::native_schema_required", 1),
+        ("Native::native_schema_available", 2),
+    ] {
+        let row = source
+            .bodies
+            .iter()
+            .find(|row| row.identity == identity)
+            .unwrap();
+        assert_eq!(row.calls.len(), expected);
+        for call in &row.calls {
+            assert!(source.consumes_native_call(call));
+
+            let mut foreign = call.clone();
+            foreign.function.push_str("::foreign");
+            assert_ne!(foreign.function, call.function);
+            assert!(!source.consumes_native_call(&foreign));
+
+            let mut changed = call.clone();
+            changed.arguments.push("foreign_argument".into());
+            assert_ne!(changed.arguments, call.arguments);
+            assert!(!source.consumes_native_call(&changed));
+
+            let mut unpriced = source.clone();
+            let body = unpriced
+                .bodies
+                .iter_mut()
+                .find(|body| body.identity == identity)
+                .unwrap();
+            body.own.events.retain(|event| {
+                event.rule != source_events::Rule::Call || event.expression != call.expression
+            });
+            assert_eq!(body.calls, row.calls);
+            assert_ne!(body.own, row.own);
+            assert!(!unpriced.consumes_native_call(call));
+        }
+    }
 }
 
 #[cfg(test)]

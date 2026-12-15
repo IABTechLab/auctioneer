@@ -145,8 +145,9 @@ pub(super) fn derive(input: &Inputs<'_>) -> Result<Projection, Refusal> {
             partial.with_input_counter(input.sources, input.calls, input.numeric, scalar.attempts)
         })
         .map_err(|_error| Refusal::Source)?;
+    // Projection alone does not consume deferred roots. The owned formula's
+    // mandatory residual-consumer join closes them against actual owners.
     if source != input.coordinator.source
-        || !source.projection.unresolved_calls.is_empty()
         || source.preflight.as_ref().map(|preflight| &preflight.scalar) != Some(&scalar)
     {
         return Err(Refusal::Source);

@@ -13,7 +13,7 @@ use operations::{
         NodeOperands, Transfer,
         generated::{DeclarationKey, GeneratedWorkLayouts, symbolic},
     },
-    source_syntax::OriginalCall,
+    source_syntax::{OriginalCall, original_calls, tokens},
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -845,7 +845,203 @@ fn coverage(
     })
 }
 
+// Exact matched Rust syntax, not a dependency-body price or callee allowlist.
+fn residual_own_constructor(call: &OriginalCall, plan: &Plan) -> bool {
+    let arguments = call
+        .arguments
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let shape = matches!(
+        (
+            call.function.as_str(),
+            call.callee.as_str(),
+            arguments.as_slice()
+        ),
+        ("Native::validate_native_parameters", "Some", ["& true"])
+            | ("Native::validate_native_parameters", "Ok", ["()"])
+            | (
+                "Native::validate_native_parameters",
+                "Err",
+                ["NativeSchemaError :: Deadline"
+                    | "NativeSchemaError :: Unavailable"
+                    | "NativeSchemaError :: InvalidParameters"]
+            )
+            | ("Budget::SchemaWorkBudget::evaluate", "Ok", ["validate ()"])
+            | (
+                "Budget::SchemaWorkBudget::evaluate",
+                "Err",
+                ["SchemaEvaluationError :: Deadline"
+                    | "SchemaEvaluationError :: ZeroWork"
+                    | "SchemaEvaluationError :: SingleWork"
+                    | "SchemaEvaluationError :: Scratch"]
+            )
+    );
+    shape
+        && call.receiver.is_none()
+        && plan
+            .events
+            .iter()
+            .filter(|event| event.rule == EventRule::Call && event.site.function == call.function)
+            .nth(call.ordinal)
+            .is_some_and(|event| event.expression == call.expression)
+}
+
+fn residual_guest_exclusion(
+    native: &syn::ItemFn,
+    census: &[OriginalCall],
+) -> Result<OriginalCall, Refusal> {
+    let Some(syn::Stmt::Expr(syn::Expr::Block(guest), None)) = native.block.stmts.last() else {
+        return Err(Refusal::Source);
+    };
+    let [attribute] = guest.attrs.as_slice() else {
+        return Err(Refusal::Source);
+    };
+    let expected_attribute: syn::Attribute = syn::parse_quote!(#[cfg(target_arch = "wasm32")]);
+    let expected_body: syn::Block = syn::parse_quote!({
+        let _: (&str, &Value, &mut SchemaWorkBudget) = (name, value, budget);
+        Err(NativeSchemaError::Unavailable)
+    });
+    if tokens(attribute) != tokens(&expected_attribute)
+        || tokens(&guest.block) != tokens(&expected_body)
+        || original_calls("Native::validate_native_parameters", &native.block) != census
+    {
+        return Err(Refusal::Source);
+    }
+    let actual = census.last().ok_or(Refusal::Source)?;
+    let Some(syn::Stmt::Expr(tail, None)) = guest.block.stmts.last() else {
+        return Err(Refusal::Source);
+    };
+    if actual.ordinal.checked_add(1) != Some(census.len())
+        || actual.expression != tokens(tail)
+        || actual.callee != "Err"
+        || actual.receiver.is_some()
+        || actual.arguments.as_slice() != ["NativeSchemaError :: Unavailable"]
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(actual.clone())
+}
+
 impl SourceWork<'_> {
+    // Metadata counts only: own constructors, guest exclusion, catalogue
+    // roots and opaque core delegates. They do not supply work coefficients.
+    fn check_coordinator_residual_consumers(
+        &self,
+        residuals: &[OriginalCall],
+    ) -> Result<[usize; 4], Refusal> {
+        let source = self.preflight.source();
+        if residuals != source.projection.unresolved_calls.as_slice() {
+            return Err(Refusal::Source);
+        }
+        super::generated_work::check_generated_admission_gate(
+            &self.attempts.gate,
+            self.input.facts.calls,
+        )
+        .map_err(|_gate_error| Refusal::Source)?;
+        let native = source.native_closures.as_ref().ok_or(Refusal::Source)?;
+        let native_calls = self
+            .input
+            .facts
+            .calls
+            .coordinator
+            .get("Native::validate_native_parameters")
+            .ok_or(Refusal::Source)?;
+        let guest = residual_guest_exclusion(&self.attempts.native, native_calls)?;
+        let mut seen = BTreeSet::new();
+        let mut receipt = [0_usize; 4];
+        for call in residuals {
+            let originals = self
+                .input
+                .facts
+                .calls
+                .coordinator
+                .get(&call.function)
+                .ok_or(Refusal::Source)?;
+            if originals.get(call.ordinal) != Some(call)
+                || !seen.insert((&call.function, call.ordinal))
+            {
+                return Err(Refusal::Source);
+            }
+            let bucket = if call == &guest {
+                1
+            } else if self.caller.catalogue().consumes_native_call(call) {
+                2
+            } else if residual_own_constructor(call, &native.own.plan) {
+                0
+            } else {
+                if !matches!(
+                    call.function.as_str(),
+                    "Native::validate_native_parameters" | "Budget::SchemaWorkBudget::evaluate"
+                ) {
+                    return Err(Refusal::Source);
+                }
+                let event = native
+                    .own
+                    .plan
+                    .events
+                    .iter()
+                    .filter(|event| {
+                        event.rule == EventRule::Call && event.site.function == call.function
+                    })
+                    .nth(call.ordinal)
+                    .ok_or(Refusal::Source)?;
+                if event.expression != call.expression || !self.core_residual_delegate(call)? {
+                    work::source_refusal(
+                        "formula/residual_delegate",
+                        Some((&call.function, &call.expression)),
+                    );
+                    return Err(Refusal::Source);
+                }
+                3
+            };
+            let count = receipt.get_mut(bucket).ok_or(Refusal::Source)?;
+            *count = count.checked_add(1).ok_or(Refusal::Overflow)?;
+        }
+        Ok(receipt)
+    }
+
+    fn core_residual_delegate(&self, call: &OriginalCall) -> Result<bool, Refusal> {
+        let source = self.preflight.source();
+        let native = source.native_closures.as_ref().ok_or(Refusal::Source)?;
+        if self
+            .attempts
+            .clock_sites
+            .iter()
+            .filter(|entry| *entry == call)
+            .count()
+            == 1
+            || call == self.native_catalogue_lookup.entry()
+            || call == &native.fallback.call
+            || self.attempts.gate.consumes_source_call(call)
+        {
+            return Ok(true);
+        }
+        let budget_call = native
+            .budget_validation_call(self.input.facts.calls)
+            .map_err(|_budget_error| Refusal::Source)?;
+        if call == budget_call {
+            return Ok(true);
+        }
+        let input = source.preflight.as_ref().ok_or(Refusal::Source)?;
+        Ok(input
+            .own
+            .regions
+            .iter()
+            .filter(|region| {
+                region.population == Population::Function("Input::measure_schema_input".to_owned())
+            })
+            .count()
+            == 1
+            && source.projection.sites.iter().any(|site| {
+                site.call.function == call.function
+                    && site.helper == work::CoordinatorHelper::FixedShell
+                    && site.signature.receiver.rust_type
+                        == "Result<SchemaInputStats,SchemaInputError>"
+                    && site.call.receiver.as_ref() == Some(&call.expression)
+            }))
+    }
+
     fn checked_coverage(
         &self,
         parts: &source::CallerWorkParts,
@@ -954,6 +1150,10 @@ impl SourceWork<'_> {
         self.dispatcher
             .check_expression(&self.generated)
             .map_err(Refusal::Dispatcher)?;
+        self.check_coordinator_residual_consumers(
+            &self.preflight.source().projection.unresolved_calls,
+        )
+        .inspect_err(|_error| work::source_refusal("formula/residual_consumers", None))?;
         let coverage = self
             .checked_coverage(parts)
             .inspect_err(|_error| work::source_refusal("formula/consumption", None))?;
@@ -1464,6 +1664,7 @@ pub(super) fn assert_actual_source(inspection: &ReportInspection) {
     assert_eq!(formula.bind(input).map(|_| ()), Ok(()));
     assert_formula_controls(input, &formula);
     assert_coverage_controls(input);
+    assert_coordinator_residual_controls(input);
     assert_alias_assignment(&projection, &formula);
     assert_eq!(
         projection.native_catalogue_lookup.entry(),
@@ -1607,6 +1808,133 @@ fn assert_alias_assignment(projection: &SourceWork<'_>, formula: &OwnedFormula) 
         1
     );
     assert_eq!(data.generated_reads(), 1);
+}
+
+#[cfg(test)]
+fn assert_coordinator_residual_controls(input: Inputs<'_>) {
+    let projection = project(input).unwrap();
+    let residuals = &projection.preflight.source().projection.unresolved_calls;
+    assert_eq!(residuals.len(), 25);
+    assert_eq!(
+        projection.check_coordinator_residual_consumers(residuals),
+        Ok([12, 1, 3, 9])
+    );
+    for index in 0..residuals.len() {
+        let mut missing = residuals.clone();
+        missing.remove(index);
+        assert_eq!(
+            projection.check_coordinator_residual_consumers(&missing),
+            Err(Refusal::Source)
+        );
+        let mut duplicated = residuals.clone();
+        duplicated.push(residuals[index].clone());
+        assert_eq!(
+            projection.check_coordinator_residual_consumers(&duplicated),
+            Err(Refusal::Source)
+        );
+        let mut foreign = residuals.clone();
+        foreign[index].function.push_str("::fake_unmatched_root");
+        assert_eq!(
+            projection.check_coordinator_residual_consumers(&foreign),
+            Err(Refusal::Source)
+        );
+    }
+    let native = &input.facts.calls.coordinator["Native::validate_native_parameters"];
+    let guest = residual_guest_exclusion(&projection.attempts.native, native).unwrap();
+    let active = native
+        .iter()
+        .find(|call| call.ordinal != guest.ordinal && call.expression == guest.expression)
+        .unwrap();
+    assert_ne!(active, &guest);
+    assert!(residual_own_constructor(
+        active,
+        &projection
+            .preflight
+            .source()
+            .native_closures
+            .as_ref()
+            .unwrap()
+            .own
+            .plan
+    ));
+    assert!(!residual_own_constructor(
+        &guest,
+        &projection
+            .preflight
+            .source()
+            .native_closures
+            .as_ref()
+            .unwrap()
+            .own
+            .plan
+    ));
+    assert_missing_clock_consumers(input, residuals);
+    assert_eq!(
+        projection.check_coordinator_residual_consumers(residuals),
+        Ok([12, 1, 3, 9])
+    );
+}
+
+#[cfg(test)]
+fn assert_missing_clock_consumers(input: Inputs<'_>, residuals: &[OriginalCall]) {
+    let baseline = project(input).unwrap();
+    for index in 0..baseline.attempts.clock_sites.len() {
+        let mut missing = attempts::for_facts(
+            Some(input.facts),
+            input.coordinator,
+            &input.plans.caller,
+            &input.plans.generated,
+        )
+        .unwrap();
+        missing.clock_sites.remove(index);
+        let candidate = SourceWork {
+            attempts: &missing,
+            ..project(input).unwrap()
+        };
+        assert_eq!(
+            candidate.check_coordinator_residual_consumers(residuals),
+            Err(Refusal::Source)
+        );
+        assert_eq!(candidate.compile().map(|_| ()), Err(Refusal::Source));
+        let mut duplicated = attempts::for_facts(
+            Some(input.facts),
+            input.coordinator,
+            &input.plans.caller,
+            &input.plans.generated,
+        )
+        .unwrap();
+        duplicated
+            .clock_sites
+            .push(duplicated.clock_sites[index].clone());
+        let duplicate = SourceWork {
+            attempts: &duplicated,
+            ..project(input).unwrap()
+        };
+        assert_eq!(
+            duplicate.check_coordinator_residual_consumers(residuals),
+            Err(Refusal::Source)
+        );
+        assert_eq!(duplicate.compile().map(|_| ()), Err(Refusal::Source));
+        let mut substituted = attempts::for_facts(
+            Some(input.facts),
+            input.coordinator,
+            &input.plans.caller,
+            &input.plans.generated,
+        )
+        .unwrap();
+        substituted.clock_sites[index]
+            .expression
+            .push_str("_fake_unmatched_call");
+        let substitution = SourceWork {
+            attempts: &substituted,
+            ..project(input).unwrap()
+        };
+        assert_eq!(
+            substitution.check_coordinator_residual_consumers(residuals),
+            Err(Refusal::Source)
+        );
+        assert_eq!(substitution.compile().map(|_| ()), Err(Refusal::Source));
+    }
 }
 
 #[cfg(test)]

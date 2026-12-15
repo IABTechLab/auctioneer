@@ -301,6 +301,14 @@ pub(super) struct GeneratedAdmissionGate {
     fallback: OriginalCall,
 }
 
+impl GeneratedAdmissionGate {
+    // Call only after check_generated_admission_gate for the same source
+    // census. Membership alone is not source or work-completion authority.
+    pub(super) fn consumes_source_call(&self, original: &OriginalCall) -> bool {
+        [&self.evaluation, &self.dispatch, &self.fallback].contains(&original)
+    }
+}
+
 pub(super) fn generated_admission_gate(
     source: &CoordinatorSourceWork,
     calls: &work::SourceCallCensus,
@@ -463,6 +471,7 @@ pub(super) fn assert_generated_admission_quantification(inspection: &ReportInspe
         .as_ref()
         .unwrap();
     let gate = generated_admission_gate(coordinator, &inspection.calls).unwrap();
+    assert_gate_source_consumption(&gate, &inspection.calls);
     let mut changed_stage = gate.clone();
     changed_stage.evaluation.arguments[2] = "fake_other_callback".into();
     assert_eq!(
@@ -541,6 +550,41 @@ pub(super) fn assert_generated_admission_quantification(inspection: &ReportInspe
     );
     assert_shape_gate_origins(&gate, &expression, policy, coordinator);
     assert_literal_attempt_quantification();
+}
+
+#[cfg(test)]
+fn assert_gate_source_consumption(gate: &GeneratedAdmissionGate, calls: &work::SourceCallCensus) {
+    assert_eq!(check_generated_admission_gate(gate, calls), Ok(()));
+    for original in [&gate.evaluation, &gate.dispatch, &gate.fallback] {
+        assert!(gate.consumes_source_call(original));
+        let mut changed_function = original.clone();
+        changed_function.function.push_str("::wrong_owner");
+        let mut changed_ordinal = original.clone();
+        changed_ordinal.ordinal = usize::MAX;
+        let mut changed_expression = original.clone();
+        changed_expression.expression.push_str(" wrong_expression");
+        let mut changed_callee = original.clone();
+        changed_callee.callee.push_str("::wrong_callee");
+        let mut changed_receiver = original.clone();
+        changed_receiver.receiver = Some("wrong_receiver".to_owned());
+        let mut changed_arguments = original.clone();
+        changed_arguments
+            .arguments
+            .push("wrong_argument".to_owned());
+        for changed in [
+            changed_function,
+            changed_ordinal,
+            changed_expression,
+            changed_callee,
+            changed_receiver,
+            changed_arguments,
+        ] {
+            assert_ne!(&changed, original);
+            assert!(!gate.consumes_source_call(&changed));
+        }
+        assert!(gate.consumes_source_call(original));
+    }
+    assert_eq!(check_generated_admission_gate(gate, calls), Ok(()));
 }
 
 #[cfg(test)]
