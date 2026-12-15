@@ -4,7 +4,10 @@
 use super::{SourceCallCensus, source_events, source_refusal};
 use crate::schema_validation::{
     operations::source_syntax::{Ast, OriginalCall, tokens},
-    stack::{FormatFrame, FormatFunction, FormatSlot, FormatSlotKind, FormatStackData},
+    stack::{
+        FormatDependencyProfile, FormatFrame, FormatFunction, FormatSlot, FormatSlotKind,
+        FormatStackData,
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{BinOp, Expr, Stmt};
@@ -215,9 +218,9 @@ fn check_slot_calls(slots: &[FormatSlot], calls: &[OriginalCall]) -> Result<(), 
             if calls.get(call.ordinal) != Some(call) {
                 return Err(Refusal::Census);
             }
-            if let Some(prior) = covered.insert(call.ordinal, slot.kind) {
+            if let Some(prior) = covered.insert(call.ordinal, slot) {
                 let same_engine = matches!(
-                    (prior, slot.kind),
+                    (prior.kind, slot.kind),
                     (
                         FormatSlotKind::EngineCacheCreate,
                         FormatSlotKind::EngineCacheDrop
@@ -226,7 +229,10 @@ fn check_slot_calls(slots: &[FormatSlot], calls: &[OriginalCall]) -> Result<(), 
                         FormatSlotKind::EngineCacheCreate
                     )
                 );
-                if prior != slot.kind && !same_engine {
+                if prior.kind != slot.kind
+                    && !same_engine
+                    && !shared_hostname_read(prior, slot, call)
+                {
                     return Err(Refusal::Slots);
                 }
             }
@@ -236,6 +242,27 @@ fn check_slot_calls(slots: &[FormatSlot], calls: &[OriginalCall]) -> Result<(), 
         return Err(Refusal::Slots);
     }
     Ok(())
+}
+
+// One original call has distinct completed-readiness and borrowed-accessor effects.
+fn shared_hostname_read(prior: &FormatSlot, slot: &FormatSlot, call: &OriginalCall) -> bool {
+    let (readiness, borrow) = match (prior.kind, slot.kind) {
+        (FormatSlotKind::HostnameReadiness, FormatSlotKind::HostnameBorrow) => (prior, slot),
+        (FormatSlotKind::HostnameBorrow, FormatSlotKind::HostnameReadiness) => (slot, prior),
+        _ => return false,
+    };
+    readiness.function == FormatFunction::Hostname
+        && borrow.function == FormatFunction::Hostname
+        && readiness.profile == FormatDependencyProfile::CompletedReadH
+        && borrow.profile == FormatDependencyProfile::OptionAccessorA1
+        && readiness.expression == call.expression
+        && borrow.expression == call.expression
+        && matches!(readiness.calls.as_slice(), [original] if original == call)
+        && matches!(borrow.calls.as_slice(), [original] if original == call)
+        && call.function == FormatFunction::Hostname.source_function()
+        && call.callee == "as_ref"
+        && call.receiver.as_deref() == Some("HOSTNAME_PATTERN")
+        && call.arguments.is_empty()
 }
 
 fn source_populations(
@@ -300,4 +327,161 @@ fn callback_population(
         return Err(Refusal::Slots);
     }
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FormatDependencyProfile, FormatFunction, FormatSlot, FormatSlotKind, OriginalCall, Refusal,
+        check_own_call_slots, check_slot_calls, source_events, tokens,
+    };
+    use std::slice;
+
+    fn hostname_pair() -> (OriginalCall, [FormatSlot; 2]) {
+        let expression: syn::Expr = syn::parse_quote!(HOSTNAME_PATTERN.as_ref());
+        let call = OriginalCall {
+            function: "formats::hostname".into(),
+            ordinal: 0,
+            expression: tokens(&expression),
+            callee: "as_ref".into(),
+            receiver: Some("HOSTNAME_PATTERN".into()),
+            arguments: Vec::new(),
+        };
+        let slots = [
+            (
+                FormatSlotKind::HostnameReadiness,
+                FormatDependencyProfile::CompletedReadH,
+            ),
+            (
+                FormatSlotKind::HostnameBorrow,
+                FormatDependencyProfile::OptionAccessorA1,
+            ),
+        ]
+        .map(|(kind, profile)| FormatSlot {
+            function: FormatFunction::Hostname,
+            kind,
+            profile,
+            expression: call.expression.clone(),
+            calls: vec![call.clone()],
+            target_bytes: None,
+            target_binding: None,
+            exits: ["normal", "error", "unwind"],
+        });
+        (call, slots)
+    }
+
+    #[test]
+    fn hostname_readiness_and_borrow_share_only_the_original_call() {
+        let (call, slots) = hostname_pair();
+        assert_eq!(
+            slots.each_ref().map(|slot| slot.kind),
+            [
+                FormatSlotKind::HostnameReadiness,
+                FormatSlotKind::HostnameBorrow,
+            ]
+        );
+        assert_eq!(
+            slots.each_ref().map(|slot| slot.profile),
+            [
+                FormatDependencyProfile::CompletedReadH,
+                FormatDependencyProfile::OptionAccessorA1,
+            ]
+        );
+        assert_eq!(slots[0].calls.as_slice(), slice::from_ref(&call));
+        assert_eq!(slots[1].calls.as_slice(), slice::from_ref(&call));
+        assert_eq!(check_slot_calls(&slots, slice::from_ref(&call)), Ok(()));
+        assert_eq!(
+            check_slot_calls(
+                &[slots[1].clone(), slots[0].clone()],
+                slice::from_ref(&call)
+            ),
+            Ok(())
+        );
+
+        let body: syn::ItemFn = syn::parse_quote!(
+            fn hostname() {
+                HOSTNAME_PATTERN.as_ref()
+            }
+        );
+        let own = source_events::inspect(
+            "formats::hostname",
+            body.block.stmts.iter().enumerate(),
+            &source_events::Profiles::default(),
+        );
+        assert_eq!(
+            own.map(|plan| (
+                plan.events
+                    .iter()
+                    .filter(|event| event.rule == source_events::Rule::Call)
+                    .count(),
+                plan.opaque_entries.len(),
+                check_own_call_slots(&plan, slice::from_ref(&call)),
+            )),
+            Ok((1, 1, Ok(())))
+        );
+    }
+
+    #[test]
+    fn hostname_overlap_refuses_other_roles_owners_profiles_and_calls() {
+        let (call, slots) = hostname_pair();
+        let mut unrelated = slots.clone();
+        unrelated[1].kind = FormatSlotKind::HostnameResult;
+        assert_ne!(unrelated[1].kind, slots[1].kind);
+        assert_eq!(
+            check_slot_calls(&unrelated, slice::from_ref(&call)),
+            Err(Refusal::Slots)
+        );
+
+        let mut foreign_slot = slots.clone();
+        foreign_slot[1].function = FormatFunction::Uuid;
+        assert_ne!(foreign_slot[1].function, slots[1].function);
+        assert_eq!(
+            check_slot_calls(&foreign_slot, slice::from_ref(&call)),
+            Err(Refusal::Slots)
+        );
+
+        let mut wrong_profile = slots.clone();
+        wrong_profile[0].profile = FormatDependencyProfile::FixedH;
+        assert_ne!(wrong_profile[0].profile, slots[0].profile);
+        assert_eq!(
+            check_slot_calls(&wrong_profile, slice::from_ref(&call)),
+            Err(Refusal::Slots)
+        );
+
+        let mut foreign_call = call.clone();
+        foreign_call.function = "formats::uuid".into();
+        let foreign_calls = slots.clone().map(|mut slot| {
+            slot.calls = vec![foreign_call.clone()];
+            slot
+        });
+        assert_ne!(foreign_call.function, call.function);
+        assert_eq!(
+            check_slot_calls(&foreign_calls, slice::from_ref(&foreign_call)),
+            Err(Refusal::Slots)
+        );
+
+        let mut different_call = call.clone();
+        let different_expression: syn::Expr = syn::parse_quote!(OTHER_PATTERN.as_ref());
+        different_call.expression = tokens(&different_expression);
+        different_call.receiver = Some("OTHER_PATTERN".into());
+        let different_slots = slots.clone().map(|mut slot| {
+            slot.expression = different_call.expression.clone();
+            slot.calls = vec![different_call.clone()];
+            slot
+        });
+        assert_ne!(different_call.receiver, call.receiver);
+        assert_eq!(
+            check_slot_calls(&different_slots, slice::from_ref(&different_call)),
+            Err(Refusal::Slots)
+        );
+
+        let mut mismatched_call = slots.clone();
+        mismatched_call[1].calls = vec![different_call];
+        assert_ne!(mismatched_call[1].calls, slots[1].calls);
+        assert_eq!(
+            check_slot_calls(&mismatched_call, slice::from_ref(&call)),
+            Err(Refusal::Census)
+        );
+        assert_eq!(check_slot_calls(&slots, slice::from_ref(&call)), Ok(()));
+    }
 }
