@@ -497,8 +497,10 @@ fn order_histories(
 mod tests {
     use super::super::context::CoordinatorOwnWork;
     use super::*;
+    use crate::schema_validation::operations::source_syntax::OriginalCall;
     use serde_json::json;
     use std::iter::empty;
+    use std::mem;
     use std::str::from_utf8;
 
     fn sources() -> ContextSources<'static> {
@@ -1120,6 +1122,227 @@ mod tests {
         }
         super::super::source_events::tests::assert_finite_event_rules();
         assert_coordinator_effect_refusals(handoff);
+        assert_owner_adapter_refinement(handoff);
+        assert_native_budget_residual_integrity(handoff);
+    }
+
+    fn assert_native_budget_residual_integrity(handoff: &HistoryInspection) {
+        use super::super::Refusal;
+
+        for entries in [0, 1] {
+            let source = &handoff.coordinator_source;
+            let census = &handoff.calls.coordinator;
+            let mut observed = source.native_budget_profiles(census, entries).unwrap();
+            let additions = source.native_owner_sites(census, entries).unwrap();
+            let owner = &additions.first().unwrap().call;
+            observed.unresolved_calls.retain(|call| call != owner);
+            observed.sites.extend(additions);
+            assert!(!observed.unresolved_calls.is_empty());
+            assert_eq!(
+                source.check_native_budget_residual_integrity(census, &observed, entries),
+                Ok(())
+            );
+            for index in 0..observed.unresolved_calls.len() {
+                let removed = observed.unresolved_calls.remove(index);
+                assert_eq!(
+                    source.check_native_budget_residual_integrity(census, &observed, entries),
+                    Err(Refusal::UnsupportedContext)
+                );
+                observed.unresolved_calls.insert(index, removed.clone());
+                observed.unresolved_calls.push(removed.clone());
+                assert_eq!(
+                    source.check_native_budget_residual_integrity(census, &observed, entries),
+                    Err(Refusal::UnsupportedContext)
+                );
+                assert!(observed.unresolved_calls.pop().is_some());
+                observed.unresolved_calls[index].callee = "fake_unconsumed_call".to_owned();
+                assert_eq!(
+                    source.check_native_budget_residual_integrity(census, &observed, entries),
+                    Err(Refusal::UnsupportedContext)
+                );
+                observed.unresolved_calls[index] = removed;
+            }
+            assert_native_budget_census_drift(handoff, &observed, entries);
+            let retained = mem::take(&mut observed.unresolved_calls);
+            assert_eq!(
+                source.check_native_budget_residual_integrity(census, &observed, entries),
+                Err(Refusal::UnsupportedContext)
+            );
+            observed.unresolved_calls = retained;
+            assert_eq!(
+                source.check_native_budget_residual_integrity(census, &observed, entries),
+                Ok(())
+            );
+        }
+    }
+
+    fn assert_native_budget_census_drift(
+        handoff: &HistoryInspection,
+        observed: &super::super::CoordinatorProjection,
+        entries: u64,
+    ) {
+        use super::super::Refusal;
+
+        let source = &handoff.coordinator_source;
+        for original in &observed.unresolved_calls {
+            let mut census = handoff.calls.coordinator.clone();
+            let calls = census.get_mut(&original.function).unwrap();
+            let removed = calls.remove(original.ordinal);
+            assert_eq!(&removed, original);
+            assert_eq!(
+                source.check_native_budget_residual_integrity(&census, observed, entries),
+                Err(Refusal::UnsupportedContext)
+            );
+            census
+                .get_mut(&original.function)
+                .unwrap()
+                .insert(original.ordinal, removed.clone());
+            census
+                .get_mut(&original.function)
+                .unwrap()
+                .push(removed.clone());
+            assert_eq!(
+                source.check_native_budget_residual_integrity(&census, observed, entries),
+                Err(Refusal::UnsupportedContext)
+            );
+            assert!(census.get_mut(&original.function).unwrap().pop().is_some());
+            census.get_mut(&original.function).unwrap()[original.ordinal]
+                .arguments
+                .push("fake_unmatched_argument".to_owned());
+            assert_eq!(
+                source.check_native_budget_residual_integrity(&census, observed, entries),
+                Err(Refusal::UnsupportedContext)
+            );
+        }
+        let mut census = handoff.calls.coordinator.clone();
+        let row = observed.unresolved_calls.first().unwrap();
+        assert!(
+            census
+                .insert("Native::fake_unmatched_scope".to_owned(), vec![row.clone()])
+                .is_none()
+        );
+        assert_eq!(
+            source.check_native_budget_residual_integrity(&census, observed, entries),
+            Err(Refusal::UnsupportedContext)
+        );
+    }
+
+    fn assert_owner_adapter_refinement(handoff: &HistoryInspection) {
+        use super::super::{CoordinatorHelper, TransferPort, TransferScope};
+        use crate::schema_validation::operations::premises::Premise;
+
+        for entries in [0, 1] {
+            let sites = handoff
+                .coordinator_source
+                .native_owner_sites(&handoff.calls.coordinator, entries)
+                .unwrap();
+            assert_eq!(sites.len(), 2);
+            assert_eq!(
+                sites.iter().map(|site| site.helper).collect::<Vec<_>>(),
+                [
+                    CoordinatorHelper::FixedShell,
+                    CoordinatorHelper::IdentityResidual
+                ]
+            );
+            assert!(sites.iter().all(|site| site.population_upper == entries));
+            let adapter = sites.first().unwrap();
+            let residual = sites.last().unwrap();
+            assert_eq!(adapter.call, residual.call);
+            assert_eq!(adapter.call.callee, "ok_or");
+            assert_eq!(adapter.call.arguments, ["NativeSchemaError :: Unavailable"]);
+            assert_eq!(adapter.signature.receiver.rust_type, "Option<&'static str>");
+            assert_eq!(
+                adapter
+                    .signature
+                    .arguments
+                    .iter()
+                    .map(|ty| ty.rust_type)
+                    .collect::<Vec<_>>(),
+                ["NativeSchemaError"]
+            );
+            assert_eq!(
+                adapter.signature.result.rust_type,
+                "Result<&'static str,NativeSchemaError>"
+            );
+            assert_eq!(residual.signature.result.rust_type, "&'static str");
+            assert_eq!(
+                residual.residual.as_ref().unwrap().destination.rust_type,
+                "Result<(),NativeSchemaError>"
+            );
+            let projection = super::super::CoordinatorProjection {
+                sites: sites.clone(),
+                unresolved_calls: Vec::new(),
+            };
+            let (effects, transfers) =
+                super::super::context::coordinator_effects(&projection).unwrap();
+            assert_eq!(effects.len(), 2);
+            assert!(effects.iter().all(|effect| effect.premise == Premise::E));
+            assert_eq!(transfers.len(), 6);
+            assert!(
+                transfers
+                    .iter()
+                    .all(|transfer| transfer.scope == TransferScope::ApprovedFixedProtocol)
+            );
+            assert_eq!(
+                transfers
+                    .iter()
+                    .filter(|transfer| transfer.port == TransferPort::Result)
+                    .count(),
+                1
+            );
+            assert_owner_call_drifts(handoff, &adapter.call, entries);
+            assert_eq!(
+                handoff
+                    .coordinator_source
+                    .native_owner_sites(&handoff.calls.coordinator, entries),
+                Ok(sites)
+            );
+        }
+    }
+
+    fn assert_owner_call_drifts(
+        handoff: &HistoryInspection,
+        original: &OriginalCall,
+        entries: u64,
+    ) {
+        use super::super::Refusal;
+
+        enum Change {
+            Missing,
+            Duplicate,
+            Ordinal,
+            Arguments,
+            Receiver,
+        }
+        for change in [
+            Change::Missing,
+            Change::Duplicate,
+            Change::Ordinal,
+            Change::Arguments,
+            Change::Receiver,
+        ] {
+            let mut changed = handoff.calls.coordinator.clone();
+            let calls = changed.get_mut(&original.function).unwrap();
+            match change {
+                Change::Missing => {
+                    calls.remove(original.ordinal);
+                }
+                Change::Duplicate => calls.push(original.clone()),
+                Change::Ordinal => calls[original.ordinal].ordinal = usize::MAX,
+                Change::Arguments => calls[original.ordinal]
+                    .arguments
+                    .push("fake_extra_argument".to_owned()),
+                Change::Receiver => {
+                    calls[original.ordinal].receiver = Some("fake_other_receiver".to_owned());
+                }
+            }
+            assert_eq!(
+                handoff
+                    .coordinator_source
+                    .native_owner_sites(&changed, entries),
+                Err(Refusal::UnsupportedContext)
+            );
+        }
     }
 
     fn assert_native_budget_own_events(own: &CoordinatorOwnWork, entries: u64) {

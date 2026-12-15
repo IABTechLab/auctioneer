@@ -3,8 +3,8 @@
 //! Target inline layouts remain named operands, including inactive owning Err.
 
 use super::context::{
-    CoordinatorEffect, CoordinatorHelper, CoordinatorRole, CoordinatorSources, CoordinatorType,
-    CoordinatorWork, TransferScope,
+    CoordinatorEffect, CoordinatorHelper, CoordinatorProjection, CoordinatorRole,
+    CoordinatorSources, CoordinatorType, CoordinatorWork, TransferScope,
 };
 use super::histories::SourceCallCensus;
 use super::partition::IteratorCollection;
@@ -1180,11 +1180,78 @@ impl CoordinatorWork {
             return Err(Refusal::UnsupportedContext);
         }
         self.preflight = Some(inspect(source, calls, numeric, attempts)?);
-        let native = super::closure_env::inspect(&self, source, calls, attempts)?;
+        let mut native = super::closure_env::inspect(&self, source, calls, attempts)?;
         let preflight = self.preflight.as_mut().ok_or(Refusal::UnsupportedContext)?;
         resolve_callback_transfers(preflight, &native.environments)?;
+        self.refine_native_owner(source, calls, attempts, &mut native)?;
         self.native_closures = Some(native);
+        source.check_native_budget_residual_integrity(
+            &calls.coordinator,
+            &self.projection,
+            attempts,
+        )?;
         Ok(self)
+    }
+
+    fn refine_native_owner(
+        &mut self,
+        source: &CoordinatorSources,
+        calls: &SourceCallCensus,
+        entries: u64,
+        native: &mut super::closure_env::NativeClosureWork,
+    ) -> Result<(), Refusal> {
+        // The raw inspector and its characterizations remain unchanged. Add
+        // only the original owner adapter after that raw closure check.
+        let sites = source.native_owner_sites(&calls.coordinator, entries)?;
+        let owner = sites
+            .first()
+            .ok_or(Refusal::UnsupportedContext)?
+            .call
+            .clone();
+        if sites.iter().any(|site| site.call != owner)
+            || self
+                .projection
+                .unresolved_calls
+                .iter()
+                .filter(|call| **call == owner)
+                .count()
+                != 1
+            || sites.iter().any(|site| {
+                self.projection
+                    .sites
+                    .iter()
+                    .any(|prior| prior.call == site.call && prior.helper == site.helper)
+            })
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        let addition = CoordinatorProjection {
+            sites,
+            unresolved_calls: Vec::new(),
+        };
+        let (effects, transfers) = super::context::coordinator_effects(&addition)?;
+        if effects
+            .iter()
+            .any(|effect| self.effects.iter().any(|prior| prior.owner == effect.owner))
+            || transfers.iter().any(|transfer| {
+                transfer.scope != TransferScope::ApprovedFixedProtocol
+                    || self.transfers.iter().chain(&native.transfers).any(|prior| {
+                        prior.function == transfer.function
+                            && prior.ordinal == transfer.ordinal
+                            && prior.port == transfer.port
+                    })
+            })
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        self.projection
+            .unresolved_calls
+            .retain(|call| call != &owner);
+        self.projection.sites.extend(addition.sites);
+        self.effects.extend(effects);
+        native.transfers.extend(transfers.iter().cloned());
+        self.transfers.extend(transfers);
+        Ok(())
     }
 
     pub(in crate::schema_validation) fn helper_base_effects(

@@ -308,6 +308,77 @@ impl CoordinatorSources {
         })
     }
 
+    fn check_native_budget_census(
+        &self,
+        census: &BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+    ) -> Result<(), Refusal> {
+        // Reuse the original selected AST/call collector. Initializers retain
+        // their separate native_initialization/forwarding owner; they cannot
+        // be injected into this census and called an unpriced P operation.
+        let original = original_definition_calls(&self.definitions)?;
+        for (identity, calls) in &original {
+            if (identity.starts_with("Native::") || identity.starts_with("Budget::"))
+                && census.get(identity) != Some(calls)
+            {
+                return Err(Refusal::UnsupportedContext);
+            }
+        }
+        if census.keys().any(|identity| {
+            (identity.starts_with("Native::") || identity.starts_with("Budget::"))
+                && !original.contains_key(identity)
+        }) {
+            return Err(Refusal::UnsupportedContext);
+        }
+        Ok(())
+    }
+
+    // Source-integrity check ONLY. The remaining calls still need the normal
+    // own/kernel/delegate consumption join; equality here does not price them.
+    pub(super) fn check_native_budget_residual_integrity(
+        &self,
+        census: &BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+        observed: &CoordinatorProjection,
+        entries: u64,
+    ) -> Result<(), Refusal> {
+        self.check_native_budget_census(census)?;
+        let mut original = self.native_budget_profiles(census, entries)?;
+        let additions = self.native_owner_sites(census, entries)?;
+        let owner = &additions.first().ok_or(Refusal::UnsupportedContext)?.call;
+        if additions.iter().any(|site| &site.call != owner)
+            || original
+                .unresolved_calls
+                .iter()
+                .filter(|call| *call == owner)
+                .count()
+                != 1
+        {
+            return Err(Refusal::UnsupportedContext);
+        }
+        original.unresolved_calls.retain(|call| call != owner);
+        original.sites.extend(additions);
+        if observed != &original {
+            return Err(Refusal::UnsupportedContext);
+        }
+        Ok(())
+    }
+
+    pub(super) fn native_owner_sites(
+        &self,
+        census: &BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
+        entries: u64,
+    ) -> Result<Vec<CoordinatorHelperSite>, Refusal> {
+        let native = self.native_policy()?.function;
+        let block = coordinator_native_block(native)?;
+        let mut projection = CoordinatorProjector {
+            census,
+            function: "Native::validate_native_parameters",
+            sites: Vec::new(),
+            attempts: entries,
+        };
+        projection.native_owner(block)?;
+        Ok(projection.sites)
+    }
+
     pub(super) fn native_budget_work(
         &self,
         census: &BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
@@ -895,6 +966,32 @@ impl CoordinatorProjector<'_> {
             ("Option<&bool>", &["Option<&bool>"], "bool"),
         )?;
         self.site_mut(index)?.expression = tokens(decision);
+        Ok(())
+    }
+
+    fn native_owner(&mut self, block: &syn::Block) -> Result<(), Refusal> {
+        use CoordinatorStage::Attempt;
+
+        let owner = coordinator_local(block, "owner")?;
+        let adapter = coordinator_try(owner)?;
+        self.add(
+            adapter,
+            CoordinatorHelper::FixedShell,
+            Attempt,
+            (
+                "Option<&'static str>",
+                &["NativeSchemaError"],
+                "Result<&'static str,NativeSchemaError>",
+            ),
+        )?;
+        self.propagate(
+            owner,
+            Attempt,
+            "Result<&'static str,NativeSchemaError>",
+            "&'static str",
+            "Result<std::convert::Infallible,NativeSchemaError>",
+            "Result<(),NativeSchemaError>",
+        )?;
         Ok(())
     }
 

@@ -16053,7 +16053,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(selected.len(), 9);
-        assert_eq!(native.transfers.len(), 51);
+        assert_owner_adapter_port_roster(coordinator);
         assert_eq!(native.extra_transfers.len(), 5);
         assert!(
             native
@@ -16090,6 +16090,41 @@ mod tests {
         assert_eq!(
             native.own_work(1, 0, 1).err(),
             Some(work::source_events::Refusal::PopulationRoster)
+        );
+    }
+
+    fn assert_owner_adapter_port_roster(coordinator: &super::CoordinatorSourceWork) {
+        use work::{CoordinatorHelper, TransferPort};
+
+        let native = coordinator.source.native_closures.as_ref().unwrap();
+        let mut owners = coordinator.source.projection.sites.iter().filter(|site| {
+            site.helper == CoordinatorHelper::FixedShell
+                && site.call.callee == "ok_or"
+                && site.call.arguments == ["NativeSchemaError :: Unavailable"]
+        });
+        let owner = owners.next().unwrap();
+        assert!(owners.next().is_none());
+        assert_eq!(owner.signature.receiver.rust_type, "Option<&'static str>");
+        let (added, original): (Vec<_>, Vec<_>) = native.transfers.iter().partition(|transfer| {
+            transfer.function == owner.call.function && transfer.ordinal == owner.call.ordinal
+        });
+        assert_eq!(original.len(), 51);
+        assert_eq!(added.len(), 6);
+        assert_eq!(native.transfers.len(), 57);
+        assert_eq!(coordinator.source.projection.sites.len(), 22);
+        assert_eq!(
+            added
+                .iter()
+                .map(|transfer| transfer.port.clone())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                TransferPort::Receiver,
+                TransferPort::Argument(0),
+                TransferPort::Result,
+                TransferPort::PropagationOutput,
+                TransferPort::Residual,
+                TransferPort::ResidualDestination,
+            ])
         );
     }
 
