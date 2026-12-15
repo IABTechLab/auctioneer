@@ -1649,6 +1649,7 @@ pub(super) fn assert_actual_source(inspection: &ReportInspection) {
         scalar: &inspection.derivations.scalar_prefix_work,
     };
     let projection = project(input).unwrap();
+    assert_selector_occurrences(&projection);
     let missing_coordinator = Err(super::Refusal::HelperWork);
     assert_eq!(
         project(Inputs {
@@ -1786,6 +1787,43 @@ fn assert_numeric_case(
         result.priced.including_services(&services).unwrap()
     );
     assert_eq!(whole_data.generated_reads(), 1);
+}
+
+#[cfg(test)]
+fn assert_selector_occurrences(projection: &SourceWork<'_>) {
+    let parts = projection.caller.parts();
+    let views = parts
+        .delegates
+        .iter()
+        .filter(|row| row.owner == source::DelegatedOwner::NameView)
+        .map(|row| &row.source)
+        .collect::<Vec<_>>();
+    assert_eq!(views.len(), 3);
+    assert_eq!(
+        views.iter().map(|call| call.ordinal).collect::<Vec<_>>(),
+        [1, 3, 12]
+    );
+    assert!(
+        views
+            .iter()
+            .all(|call| call.expression == views[0].expression)
+    );
+    let receipt = projection.caller_catalogue_receipt().unwrap();
+    let bindings = projection.scope_bindings(&receipt).unwrap();
+    assert_eq!(
+        bindings
+            .catalogue_inputs
+            .iter()
+            .map(|(view, consumer)| (view.ordinal, consumer.ordinal))
+            .collect::<Vec<_>>(),
+        [(1, 0), (3, 2)]
+    );
+    for (view, consumer) in bindings.catalogue_inputs {
+        assert_eq!(view.function, consumer.function);
+        assert_eq!(consumer.arguments.first(), Some(&view.expression));
+        assert_eq!(parts.admission.calls.get(view.ordinal), Some(&view));
+        assert_eq!(parts.admission.calls.get(consumer.ordinal), Some(&consumer));
+    }
 }
 
 #[cfg(test)]
