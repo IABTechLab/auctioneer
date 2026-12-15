@@ -9080,7 +9080,9 @@ pub(super) mod tests {
             let mut file = syntax(&row.bytes);
             let original = function(&file, name);
             let mut replacement = original.clone();
+            let tail = replacement.stmts.pop().unwrap();
             replacement.stmts.push(statement);
+            replacement.stmts.push(tail);
             assert_ne!(tokens(&original), tokens(&replacement), "{label}");
             replace_function_body(&mut file, name, &replacement);
             row.bytes = file.to_token_stream().to_string().into_bytes();

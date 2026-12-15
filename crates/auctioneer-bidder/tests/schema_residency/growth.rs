@@ -115,6 +115,20 @@ const MEASUREMENT_MODEL_SOURCES: &[(&str, &[u8])] = measurement_sources!(
     "crates/auctioneer-bidder/src/types.rs",
 );
 
+const IMPRESSION_PRESERVATION_SOURCES: &[(&str, &[u8])] = measurement_sources!(
+    "crates/auctioneer-exchange/src/privacy_projection.rs",
+    "crates/auctioneer-exchange/src/scrub/mod.rs",
+    "crates/auctioneer-exchange/src/scrub/classified.rs",
+    "crates/auctioneer-exchange/src/scrub/fields.rs",
+    "crates/auctioneer-exchange/src/scrub/limits.rs",
+);
+
+fn measurement_model_sources() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
+    MEASUREMENT_MODEL_SOURCES
+        .iter()
+        .chain(IMPRESSION_PRESERVATION_SOURCES)
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 struct Delta {
     added: BTreeSet<String>,
@@ -724,7 +738,10 @@ fn source_files(
 
 fn compiled_sources(workspace: &Path) -> Result<Value, String> {
     let mut sources = Map::new();
-    for &(relative, compiled) in MEASUREMENT_SOURCES.iter().chain(MEASUREMENT_MODEL_SOURCES) {
+    for &(relative, compiled) in MEASUREMENT_SOURCES
+        .iter()
+        .chain(measurement_model_sources())
+    {
         if read_regular(&workspace.join(relative))? != compiled {
             return Err(format!(
                 "measurement source differs from compiled bytes: {relative}"
@@ -757,7 +774,7 @@ fn compiled_sources(workspace: &Path) -> Result<Value, String> {
 
 fn measurement_models(manifest: &Value, measurement: &Value) -> Result<Value, String> {
     let mut files = Map::new();
-    for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+    for &(relative, compiled) in measurement_model_sources() {
         let witness = file_witness(compiled);
         if value_at(measurement, &["measurement_sources", relative]) != &witness
             || files.insert(relative.into(), witness).is_some()
@@ -786,7 +803,7 @@ fn measurement_models(manifest: &Value, measurement: &Value) -> Result<Value, St
 }
 
 fn check_measurement_models(workspace: &Path) -> Result<(), String> {
-    for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+    for &(relative, compiled) in measurement_model_sources() {
         if read_regular(&workspace.join(relative))? != compiled {
             return Err(format!("measurement model bytes changed: {relative}"));
         }
@@ -801,14 +818,14 @@ fn materialize_measurement_models(destination: &Path) -> Result<(), String> {
     }
     // Preflight the entire disjoint addition. Even identical existing bytes
     // refuse: historical files and earlier partial materializations are immutable.
-    for &(relative, _compiled) in MEASUREMENT_MODEL_SOURCES {
+    for &(relative, _compiled) in measurement_model_sources() {
         match fs::symlink_metadata(destination.join(relative)) {
             Ok(_) => return Err("measurement model destination already exists".into()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.to_string()),
         }
     }
-    for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+    for &(relative, compiled) in measurement_model_sources() {
         let relative_path = Path::new(relative);
         let mut directory = destination.to_owned();
         for part in relative_path
@@ -2502,11 +2519,16 @@ mod tests {
 
     fn measurement_model_fixture_controls() {
         let manifest: Value = serde_json::from_slice(CURRENT_MANIFEST).unwrap();
-        let files = MEASUREMENT_MODEL_SOURCES
+        let mut files = MEASUREMENT_MODEL_SOURCES
             .iter()
             .map(|&(path, bytes)| (path.to_owned(), file_witness(bytes)))
             .collect::<Map<_, _>>();
         assert_eq!(files.len(), 19_usize);
+        assert_eq!(IMPRESSION_PRESERVATION_SOURCES.len(), 5);
+        for &(path, bytes) in IMPRESSION_PRESERVATION_SOURCES {
+            assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
+        }
+        assert_eq!(files.len(), 24);
         let identity = json!({"measurement_sources":files});
         let origin = measurement_models(&manifest, &identity).unwrap();
         assert_eq!(origin["origin"], "same-build-current-measurement");
@@ -2519,7 +2541,7 @@ mod tests {
         check_measurement_models(&destination).unwrap();
         assert!(materialize_measurement_models(&destination).is_err());
         check_measurement_models(&destination).unwrap();
-        for &(relative, compiled) in MEASUREMENT_MODEL_SOURCES {
+        for &(relative, compiled) in measurement_model_sources() {
             let path = destination.join(relative);
             assert_eq!(read_regular(&path).unwrap(), compiled);
             let mut changed = compiled.to_vec();
