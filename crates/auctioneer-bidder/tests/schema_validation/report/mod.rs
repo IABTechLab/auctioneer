@@ -8195,6 +8195,11 @@ fn checked_catalogue_forwarders(
         return Err(Refusal::MissingComponentStoragePremise);
     };
     let expected_module: syn::ItemMod = syn::parse_quote! {
+        #[cfg(any(not(target_arch = "wasm32"), feature = "schema-artifact-staging"))]
+        #[expect(
+            clippy::absolute_paths,
+            reason = "the schema converter requires absolute custom-format paths in its generated scopes"
+        )]
         mod generated {
             include!(concat!(env!("OUT_DIR"), "/schema-staging.rs"));
         }
@@ -12237,7 +12242,7 @@ mod tests {
         use crate::schema_selection_source::public_names::{
             Disposition, PublicName, PublicNameCensus,
         };
-        use operations::source_syntax::original_calls;
+        use operations::source_syntax::{original_calls, tokens};
         use serde_json::{Value, json};
         use std::collections::{BTreeMap, BTreeSet};
 
@@ -12257,6 +12262,11 @@ mod tests {
                 },
             ];
             let module: syn::ItemMod = syn::parse_quote! {
+                #[cfg(any(not(target_arch = "wasm32"), feature = "schema-artifact-staging"))]
+                #[expect(
+                    clippy::absolute_paths,
+                    reason = "the schema converter requires absolute custom-format paths in its generated scopes"
+                )]
                 mod generated {
                     include!(concat!(env!("OUT_DIR"), "/schema-staging.rs"));
                 }
@@ -12323,6 +12333,36 @@ mod tests {
             (graph, selection)
         }
 
+        fn assert_provider_scope(source: &operations::CatalogueSourceBindings) {
+            let census = calls(source);
+            let accepted = checked_catalogue_forwarders(source, &census).unwrap();
+            assert_eq!(source.functions.len(), 2);
+            let [provider] = source.generated.as_slice() else {
+                panic!("one retained generated provider");
+            };
+            let expected_cfg: syn::Attribute = syn::parse_quote! {
+                #[cfg(any(not(target_arch = "wasm32"), feature = "schema-artifact-staging"))]
+            };
+            assert_eq!(provider.attrs.len(), 2);
+            assert_eq!(tokens(&provider.attrs[0]), tokens(&expected_cfg));
+            let mut missing_cfg = source.clone();
+            missing_cfg.generated[0].attrs.remove(0);
+            let mut wrong_feature = source.clone();
+            wrong_feature.generated[0].attrs[0] = syn::parse_quote! {
+                #[cfg(any(not(target_arch = "wasm32"), feature = "fake-staging"))]
+            };
+            for candidate in [missing_cfg, wrong_feature] {
+                assert_eq!(candidate.functions, source.functions);
+                assert_eq!(calls(&candidate), census);
+                assert_ne!(candidate.generated, source.generated);
+                assert_eq!(
+                    checked_catalogue_forwarders(&candidate, &census).map(|_| ()),
+                    Err(Refusal::MissingComponentStoragePremise)
+                );
+            }
+            assert_eq!(checked_catalogue_forwarders(source, &census), Ok(accepted));
+        }
+
         #[test]
         fn catalogue_forwarders_require_original_borrowed_bodies_and_generated_provider() {
             let source = forwarding();
@@ -12345,6 +12385,7 @@ mod tests {
             );
             assert_eq!(selected.calls[0].arguments, ["name"]);
             assert_eq!(selected.calls[1].arguments, ["name"]);
+            assert_provider_scope(&source);
 
             let mut hidden_allocation = source.clone();
             *hidden_allocation.functions[0].block = syn::parse_quote!({
@@ -12370,14 +12411,14 @@ mod tests {
             let wrong_include: syn::ItemMod = syn::parse_quote! {
                 mod generated { include!(concat!(env!("OUT_DIR"), "/fake-other.rs")); }
             };
-            wrong_module.generated[0] = wrong_include.into();
+            wrong_module.generated[0].content = wrong_include.content;
             let mut shadow_provider = source.clone();
             let shadow_module: syn::ItemMod = syn::parse_quote! {
                 mod generated {
                     fn native_owner(_: &str) -> Option<&'static str> { Some("fake_owner") }
                 }
             };
-            shadow_provider.generated[0] = shadow_module.into();
+            shadow_provider.generated[0].content = shadow_module.content;
             let mut duplicate = source.clone();
             duplicate.functions.push(source.functions[0].clone());
             let mut missing = source.clone();
@@ -12510,6 +12551,11 @@ mod tests {
             let source = result
                 .as_ref()
                 .expect("actual sealed C/I catalogue storage join");
+            let bindings = operations::CatalogueSourceBindings {
+                functions: source.forwarding.functions.to_vec(),
+                generated: vec![source.forwarding.generated.clone()],
+            };
+            assert_provider_scope(&bindings);
             assert_eq!(
                 source
                     .forwarding
@@ -15257,6 +15303,75 @@ mod tests {
         assert_numeric_control_groups(numeric_controls, observation_controls);
         assert_current_scalar_sites(&scalar_sites, scalar_counter_prefix_upper);
         assert_current_report_complete(&report);
+    }
+
+    #[test]
+    fn current_source_closes_storage_stack_and_shape_independently_of_work() {
+        let rows = with_case(
+            |seed, view, _bodies, _forwarding, _hostname, census, _coverage, dependencies| {
+                let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                [
+                    (
+                        "storage",
+                        inspection.derivations.storage,
+                        inspection.document["derivations"]["storage"].clone(),
+                    ),
+                    (
+                        "structural_stack",
+                        inspection.derivations.structural_stack,
+                        inspection.document["derivations"]["structural_stack"].clone(),
+                    ),
+                    (
+                        "shape_correspondence",
+                        inspection.derivations.shape_correspondence,
+                        inspection.document["derivations"]["shape_correspondence"].clone(),
+                    ),
+                ]
+            },
+        );
+        // Assertions follow the source window's closing checks. This records
+        // the three actual source results without replacing either full gate.
+        for (name, result, document) in &rows {
+            assert_eq!(
+                *result,
+                super::DerivationResult::Complete,
+                "{name}; actual results={rows:?}"
+            );
+            assert_eq!(*document, json!({"status":"Complete"}), "{name}");
+        }
+    }
+
+    #[test]
+    fn current_dispatcher_rejoins_exact_roots_populations_and_required_consumers() {
+        with_case(
+            |seed, view, _bodies, _forwarding, _hostname, census, _coverage, dependencies| {
+                let inspection = inspect_current_report(seed, view, census, dependencies).unwrap();
+                let generated = inspection
+                    .derivations
+                    .work_plans
+                    .generated
+                    .as_ref()
+                    .unwrap();
+                let mut expression = operations::premises::generated::symbolic::fold(
+                    &inspection.numeric.generated(),
+                    generated,
+                    &inspection.histories,
+                    inspection.format_stack.as_ref().unwrap(),
+                    &inspection.calls,
+                )
+                .unwrap();
+                let dispatcher = inspection
+                    .derivations
+                    .work_plans
+                    .dispatcher
+                    .as_ref()
+                    .unwrap();
+                super::dispatcher_work::assert_source_expression_controls(
+                    dispatcher,
+                    &mut expression,
+                );
+            },
+        );
     }
 
     fn assert_storage_work_join_refusals(

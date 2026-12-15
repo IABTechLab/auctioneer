@@ -2,7 +2,10 @@
 //! All local own regions, including Clock callbacks, belong to P. Service
 //! bodies and common retirement remain separate named owners.
 
-use super::source::{CallerWorkParts, Count, Kernel, LayoutOperand, OwnBody, PopulationAxis};
+use super::source::{
+    CallerWorkParts, Count, Kernel, LayoutOperand, OwnBody, PopulationAxis, WrapperPort,
+    WrapperScope,
+};
 use crate::schema_validation::{
     operations::{
         WorkLedger,
@@ -105,6 +108,7 @@ struct Context<'a, L> {
     caps: SourceCaps,
     layouts: &'a L,
     node_bytes: u64,
+    wrappers: Option<&'a WrapperScope>,
 }
 
 const OWN: &[usize] = &[0, 1, 5];
@@ -189,7 +193,9 @@ impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
     }
 
     fn kernel(&self, kernel: &Kernel) -> Result<[u64; 14], Refusal> {
-        unapproved(kernel)?;
+        if self.wrappers.is_none() {
+            unapproved(kernel)?;
+        }
         match kernel {
             Kernel::Primitive { calls } => row(
                 &self
@@ -276,9 +282,24 @@ impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
                 ..
             } => self.json_field(calls, plan, return_covered_by),
             Kernel::TemporaryErrorDrop { .. } => Err(Refusal::RetirementDelegated),
-            Kernel::BorrowedView { .. } => Err(Refusal::UnapprovedBoxBorrow),
-            Kernel::CloneKey { .. } => Err(Refusal::UnretainedCloneBody),
+            Kernel::BorrowedView { calls } => self.borrowed_name(calls),
+            Kernel::CloneKey { calls } => self.cloned_key(calls),
         }
+    }
+
+    fn cloned_key(&self, calls: &Count) -> Result<[u64; 14], Refusal> {
+        let scope = self.wrappers.ok_or(Refusal::UnretainedCloneBody)?;
+        self.bytes(&scope.layout(WrapperPort::BoxChild))?;
+        self.bytes(&scope.layout(WrapperPort::KeyReturn))?;
+        count(calls, self.caps)?;
+        Err(Refusal::UnretainedCloneBody)
+    }
+
+    fn borrowed_name(&self, calls: &Count) -> Result<[u64; 14], Refusal> {
+        let scope = self.wrappers.ok_or(Refusal::UnapprovedBoxBorrow)?;
+        self.bytes(&scope.layout(WrapperPort::NameView))?;
+        count(calls, self.caps)?;
+        Err(Refusal::UnapprovedBoxBorrow)
     }
 
     fn error_transfers(
@@ -446,6 +467,55 @@ fn kernel_operands(kernel: &Kernel) -> Vec<LayoutOperand> {
     }
 }
 
+fn layout_requests(source: &CallerWorkParts) -> Vec<LayoutOperand> {
+    source
+        .representations
+        .iter()
+        .map(|binding| binding.operand.clone())
+        .chain(source.kernels.iter().flat_map(|application| {
+            let mut operands = kernel_operands(&application.kernel);
+            match &application.kernel {
+                Kernel::CloneKey { .. } => {
+                    operands.push(source.wrappers.layout(WrapperPort::BoxChild));
+                    operands.push(source.wrappers.layout(WrapperPort::KeyReturn));
+                }
+                Kernel::BorrowedView { .. } => {
+                    operands.push(source.wrappers.layout(WrapperPort::NameView));
+                }
+                Kernel::FixedTransfers { .. }
+                | Kernel::Primitive { .. }
+                | Kernel::OptionResult { .. }
+                | Kernel::VacantEntry { .. }
+                | Kernel::Message { .. }
+                | Kernel::Push { .. }
+                | Kernel::Retain { .. }
+                | Kernel::TemporaryErrorDrop { .. }
+                | Kernel::ErrorOwnTransfers { .. }
+                | Kernel::JsonFieldView { .. }
+                | Kernel::Environment { .. } => {}
+            }
+            operands
+        }))
+        .filter(|operand| *operand != LayoutOperand::ReportingNode)
+        .collect()
+}
+
+fn assign_layouts(
+    requests: &[LayoutOperand],
+    read: &impl Fn(&LayoutOperand) -> Option<u64>,
+) -> Result<Vec<(LayoutOperand, u64)>, Refusal> {
+    // Tests-first extraction of the current repeated-read behavior. The
+    // fixing implementation will resolve each canonical operand once.
+    requests
+        .iter()
+        .filter(|request| **request != LayoutOperand::ReportingNode)
+        .map(|request| {
+            let bytes = read(request).ok_or_else(|| Refusal::Layout(request.clone()))?;
+            Ok((request.clone(), bytes))
+        })
+        .collect()
+}
+
 pub(in crate::schema_validation::report) fn evaluate(
     source: &CallerWorkParts,
     numeric: &CurrentPremiseObservation,
@@ -462,11 +532,16 @@ pub(in crate::schema_validation::report) fn evaluate(
         caps,
         layouts,
         node_bytes: node.node_bytes,
+        wrappers: Some(&source.wrappers),
     };
     numeric
         .caller()
         .shell(Shell::Primitive, 0, &[])
         .map_err(|_error| Refusal::Numeric)?;
+    source
+        .wrappers
+        .check(source, numeric)
+        .map_err(|_error| Refusal::Source)?;
     for binding in &source.representations {
         context.bytes(&binding.operand)?;
     }
@@ -474,6 +549,9 @@ pub(in crate::schema_validation::report) fn evaluate(
         for operand in kernel_operands(&application.kernel) {
             context.bytes(&operand)?;
         }
+    }
+    for operand in layout_requests(source) {
+        context.bytes(&operand)?;
     }
     let mut result = PricedCaller {
         units: [0; 14],
@@ -509,6 +587,7 @@ pub(super) fn assert_numeric_controls(numeric: &CurrentPremiseObservation) {
         caps,
         layouts: &layouts,
         node_bytes: 37,
+        wrappers: None,
     };
     assert_message_and_push(&context);
     assert_retain_and_refusals(&context);
@@ -530,16 +609,20 @@ pub(super) fn assert_actual_source(source: &CallerWorkParts, numeric: &CurrentPr
         value: Some(field),
         edge: Some(field),
     };
+    assert_stable_layout_reads(source, numeric, nodes);
+    assert_wrapper_effects(source, numeric);
     for scopes in [0, 2] {
         let caps = SourceCaps {
             scopes,
             impressions: 3,
             key_bytes: 17,
         };
-        assert_eq!(
-            evaluate(source, numeric, caps, &|_operand| Some(7), nodes),
-            Err(Refusal::UnretainedCloneBody)
-        );
+        let priced = evaluate(source, numeric, caps, &|_operand| Some(7), nodes).unwrap();
+        if scopes == 0 {
+            assert_eq!(priced.units, [0; 14]);
+        } else {
+            assert!(priced.units[0] > 0);
+        }
         let operand = &source.representations.first().unwrap().operand;
         assert_eq!(
             evaluate(
@@ -581,6 +664,96 @@ fn assert_message_and_push<L: Fn(&LayoutOperand) -> Option<u64>>(context: &Conte
 }
 
 #[cfg(test)]
+fn assert_wrapper_effects(source: &CallerWorkParts, numeric: &CurrentPremiseObservation) {
+    assert_eq!(source.wrappers.check(source, numeric), Ok(()));
+    let layouts = |operand: &LayoutOperand| {
+        if *operand == source.wrappers.layout(WrapperPort::BoxChild) {
+            Some(5)
+        } else if *operand == source.wrappers.layout(WrapperPort::KeyReturn) {
+            Some(11)
+        } else if *operand == source.wrappers.layout(WrapperPort::NameView) {
+            Some(13)
+        } else {
+            Some(7)
+        }
+    };
+    let context = Context {
+        numeric,
+        caps: SourceCaps {
+            scopes: 2,
+            impressions: 3,
+            key_bytes: 17,
+        },
+        layouts: &layouts,
+        node_bytes: 37,
+        wrappers: Some(&source.wrappers),
+    };
+    assert_eq!(
+        context.kernel(&Kernel::CloneKey {
+            calls: Count::Literal(2)
+        }),
+        Ok([
+            2_432, 1_216, 0, 0, 0, 1_216, 0, 311_424, 0, 0, 38_928, 0, 38_912, 0
+        ]),
+    );
+    assert_eq!(
+        context.kernel(&Kernel::BorrowedView {
+            calls: Count::Literal(3)
+        }),
+        Ok([192, 96, 0, 0, 0, 96, 0, 24732, 0, 0, 3084, 0, 3072, 0]),
+    );
+    assert_wrapper_refusals(&context, source);
+}
+
+#[cfg(test)]
+fn assert_wrapper_refusals<L: Fn(&LayoutOperand) -> Option<u64>>(
+    context: &Context<'_, L>,
+    source: &CallerWorkParts,
+) {
+    for port in [
+        WrapperPort::BoxChild,
+        WrapperPort::KeyReturn,
+        WrapperPort::NameView,
+    ] {
+        let missing = source.wrappers.layout(port);
+        let data = |operand: &LayoutOperand| (*operand != missing).then_some(7);
+        let absent = Context {
+            layouts: &data,
+            numeric: context.numeric,
+            caps: context.caps,
+            node_bytes: context.node_bytes,
+            wrappers: context.wrappers,
+        };
+        let kernel = if port == WrapperPort::NameView {
+            Kernel::BorrowedView {
+                calls: Count::Literal(0),
+            }
+        } else {
+            Kernel::CloneKey {
+                calls: Count::Literal(0),
+            }
+        };
+        assert_eq!(absent.kernel(&kernel), Err(Refusal::Layout(missing)));
+    }
+    let overflow = Context {
+        caps: SourceCaps {
+            key_bytes: u64::MAX,
+            ..context.caps
+        },
+        numeric: context.numeric,
+        layouts: context.layouts,
+        node_bytes: context.node_bytes,
+        wrappers: context.wrappers,
+    };
+    assert_eq!(
+        overflow.kernel(&Kernel::CloneKey {
+            calls: Count::Literal(0)
+        }),
+        Err(Refusal::Numeric),
+    );
+}
+
+#[cfg(test)]
 fn assert_retain_and_refusals<L: Fn(&LayoutOperand) -> Option<u64>>(context: &Context<'_, L>) {
     let imp = Id {
         module: "fake_pricing".into(),
@@ -602,6 +775,7 @@ fn assert_retain_and_refusals<L: Fn(&LayoutOperand) -> Option<u64>>(context: &Co
         caps: context.caps,
         layouts: &missing,
         node_bytes: context.node_bytes,
+        wrappers: context.wrappers,
     };
     assert_eq!(
         absent.kernel(&Kernel::Retain {
@@ -616,6 +790,7 @@ fn assert_retain_and_refusals<L: Fn(&LayoutOperand) -> Option<u64>>(context: &Co
         caps: context.caps,
         layouts: &huge,
         node_bytes: context.node_bytes,
+        wrappers: context.wrappers,
     };
     assert_eq!(
         overflow.kernel(&Kernel::FixedTransfers {
@@ -627,8 +802,122 @@ fn assert_retain_and_refusals<L: Fn(&LayoutOperand) -> Option<u64>>(context: &Co
 }
 
 #[cfg(test)]
+fn assert_stable_layout_reads(
+    source: &CallerWorkParts,
+    numeric: &CurrentPremiseObservation,
+    nodes: NodeOperands,
+) {
+    use std::cell::RefCell;
+    let requests = layout_requests(source);
+    let mut distinct = Vec::new();
+    for request in &requests {
+        if !distinct.contains(request) {
+            distinct.push(request.clone());
+        }
+    }
+    assert!(
+        distinct.len() < requests.len(),
+        "actual source repeats a layout key"
+    );
+    let reads = RefCell::new(Vec::<(LayoutOperand, usize)>::new());
+    let data = |operand: &LayoutOperand| {
+        let mut entries = reads.borrow_mut();
+        if let Some((_, count)) = entries.iter_mut().find(|(key, _)| key == operand) {
+            *count = count.checked_add(1).unwrap();
+        } else {
+            entries.push((operand.clone(), 1));
+        }
+        Some(7)
+    };
+    let priced = evaluate(
+        source,
+        numeric,
+        SourceCaps {
+            scopes: 0,
+            impressions: 3,
+            key_bytes: 17,
+        },
+        &data,
+        nodes,
+    )
+    .unwrap();
+    assert_eq!(priced.units, [0; 14]);
+    let observed = reads.into_inner();
+    assert_eq!(observed.len(), distinct.len());
+    for (key, count) in observed {
+        assert!(distinct.contains(&key));
+        assert_eq!(count, 1, "canonical layout operand: {key:?}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::{Count, Kernel, PopulationAxis, Refusal, SourceCaps, count, scale, unapproved};
+    use super::{
+        Count, Id, Kernel, LayoutOperand, PopulationAxis, Refusal, SourceCaps, assign_layouts,
+        count, scale, unapproved,
+    };
+    use std::cell::Cell;
+
+    fn layout_pair() -> [LayoutOperand; 2] {
+        let owner = Id {
+            module: "fake_pricing".into(),
+            name: "fake_entry".into(),
+            arguments: vec![],
+        };
+        [
+            LayoutOperand::ErrorEntry(owner.clone()),
+            LayoutOperand::Impression(owner),
+        ]
+    }
+
+    #[test]
+    fn layout_assignments_read_each_canonical_operand_once() {
+        let [entry, impression] = layout_pair();
+        let reads = Cell::new(0_u64);
+        let data = |_request: &LayoutOperand| {
+            reads.set(reads.get().checked_add(1).unwrap());
+            Some(reads.get().checked_add(10).unwrap())
+        };
+        let requests = [
+            entry.clone(),
+            entry.clone(),
+            impression.clone(),
+            entry.clone(),
+        ];
+        assert_eq!(
+            assign_layouts(&requests, &data),
+            Ok(vec![(entry, 11), (impression, 12)]),
+        );
+        assert_eq!(reads.get(), 2);
+    }
+
+    #[test]
+    fn layout_assignment_keeps_missing_keys_and_node_ownership_distinct() {
+        let [entry, impression] = layout_pair();
+        let reads = Cell::new(0_u64);
+        let data = |request: &LayoutOperand| {
+            reads.set(reads.get().checked_add(1).unwrap());
+            (*request == entry).then_some(7)
+        };
+        assert_eq!(
+            assign_layouts(&[entry.clone(), entry.clone(), impression.clone()], &data),
+            Err(Refusal::Layout(impression)),
+        );
+        assert_eq!(reads.get(), 2);
+        reads.set(0);
+        assert_eq!(
+            assign_layouts(
+                &[
+                    LayoutOperand::ReportingNode,
+                    entry.clone(),
+                    LayoutOperand::ReportingNode
+                ],
+                &data
+            ),
+            Ok(vec![(entry.clone(), 7)]),
+        );
+        assert_eq!(reads.get(), 1);
+    }
 
     #[test]
     fn literal_axes_keep_zero_impressions_and_clock_populations_distinct() {

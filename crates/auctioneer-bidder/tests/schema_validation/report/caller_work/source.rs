@@ -51,6 +51,10 @@ pub(in crate::schema_validation) enum Count {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum LayoutOperand {
+    Wrapper {
+        owner: Id,
+        port: WrapperPort,
+    },
     ReportingNode,
     ErrorEntry(Id),
     ErrorChoicePair(Id),
@@ -67,6 +71,223 @@ pub(in crate::schema_validation) enum LayoutOperand {
         ordinal: usize,
         port: ProtocolPort,
     },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum WrapperPort {
+    BoxChild,
+    KeyReturn,
+    NameView,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct WrapperOperation {
+    calls: Count,
+    sources: Vec<OriginalCall>,
+}
+
+// Reviewed manual applicability, not a captured compiler expansion. Original
+// declarations, bodies and plans remain in the caller source owner.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct WrapperScope {
+    binding: serde_json::Value,
+    owner: Id,
+    declaration: String,
+    accessor: SourceAnchor,
+    signature: String,
+    body: String,
+    clone_operation: WrapperOperation,
+    view_operation: WrapperOperation,
+}
+
+fn wrapper_operations(
+    applications: &[KernelApplication],
+) -> Result<(WrapperOperation, WrapperOperation), Refusal> {
+    let mut clone = None;
+    let mut view = None;
+    for application in applications {
+        let selected = match &application.kernel {
+            Kernel::CloneKey { calls } => Some((&mut clone, calls)),
+            Kernel::BorrowedView { calls } => Some((&mut view, calls)),
+            Kernel::FixedTransfers { .. }
+            | Kernel::Primitive { .. }
+            | Kernel::OptionResult { .. }
+            | Kernel::VacantEntry { .. }
+            | Kernel::Message { .. }
+            | Kernel::Push { .. }
+            | Kernel::Retain { .. }
+            | Kernel::TemporaryErrorDrop { .. }
+            | Kernel::ErrorOwnTransfers { .. }
+            | Kernel::JsonFieldView { .. }
+            | Kernel::Environment { .. } => None,
+        };
+        if let Some((slot, calls)) = selected
+            && slot
+                .replace(WrapperOperation {
+                    calls: calls.clone(),
+                    sources: application.sources.clone(),
+                })
+                .is_some()
+        {
+            return Err(Refusal::Source);
+        }
+    }
+    Ok((clone.ok_or(Refusal::Source)?, view.ok_or(Refusal::Source)?))
+}
+
+impl WrapperScope {
+    fn new(
+        numeric: &CurrentPremiseObservation,
+        caller: &CallerInspection,
+        owner: &Id,
+        admission: &work::CallerAdmissionSource,
+        kernels: &[KernelApplication],
+    ) -> Result<Self, Refusal> {
+        // These existing checks include the exact non-Copy tuple declaration,
+        // unshadowed builtin Clone and Box/str/prelude/type-origin bindings.
+        let key = caller
+            .checked_work_key_declaration()
+            .map_err(|_error| Refusal::Source)?;
+        let signature = caller
+            .checked_work_signature(admission.accessor_source)
+            .map_err(|_error| Refusal::Source)?;
+        let (body, calls) = caller
+            .checked_work_body(admission.accessor_source)
+            .map_err(|_error| Refusal::Source)?;
+        let expected_signature: syn::Signature = syn::parse_quote!(fn as_str(&self) -> &str);
+        let expected_body: syn::Block = syn::parse_quote!({ &self.0 });
+        if !calls.is_empty()
+            || tokens(signature) != tokens(&expected_signature)
+            || tokens(body) != tokens(&expected_body)
+        {
+            return Err(Refusal::Source);
+        }
+        let (clone_operation, view_operation) = wrapper_operations(kernels)?;
+        if clone_operation.sources.len() != 1 || !view_operation.sources.is_empty() {
+            return Err(Refusal::Source);
+        }
+        Ok(Self {
+            binding: numeric.source_binding().clone(),
+            owner: owner.clone(),
+            declaration: tokens(key),
+            accessor: admission.accessor_source,
+            signature: tokens(signature),
+            body: tokens(body),
+            clone_operation,
+            view_operation,
+        })
+    }
+
+    pub(in crate::schema_validation) fn layout(&self, port: WrapperPort) -> LayoutOperand {
+        LayoutOperand::Wrapper {
+            owner: self.owner.clone(),
+            port,
+        }
+    }
+
+    pub(in crate::schema_validation) fn check(
+        &self,
+        parts: &CallerWorkParts,
+        numeric: &CurrentPremiseObservation,
+    ) -> Result<(), Refusal> {
+        if &self.binding != numeric.source_binding()
+            || tokens(&*parts.key_declaration) != self.declaration
+            || tokens(&*parts.admission.key) != self.declaration
+            || tokens(&*parts.derived_clone.declaration) != self.declaration
+            || parts.admission.accessor_source != self.accessor
+            || tokens(&*parts.admission.accessor_signature) != self.signature
+            || tokens(&*parts.admission.accessor_body) != self.body
+        {
+            return Err(Refusal::Source);
+        }
+        let (clone, view) = wrapper_operations(&parts.kernels)?;
+        if clone != self.clone_operation || view != self.view_operation {
+            return Err(Refusal::Source);
+        }
+        Self::check_manual_clone(&parts.derived_clone)?;
+        self.check_accessor(parts)?;
+        let mut roots = parts
+            .retirement
+            .applications()
+            .iter()
+            .filter(|application| application.root == retirement::Root::KeyTemporary);
+        let key = roots.next().ok_or(Refusal::Source)?;
+        if roots.next().is_some() || key.owner != self.owner {
+            return Err(Refusal::Source);
+        }
+        parts.retirement.check().map_err(|_error| Refusal::Source)
+    }
+
+    fn check_manual_clone(clone: &DerivedCloneBinding) -> Result<(), Refusal> {
+        let expected_type = ast_type(syn::parse_quote!(Box<str>));
+        let expected_manual: syn::Block = syn::parse_quote!({
+            Self {
+                0: ::core::clone::Clone::clone(&self.0),
+            }
+        });
+        // This checks manual-scope metadata only. It must never manufacture
+        // an own-body plan for compiler output which was not captured.
+        if clone.field != "0"
+            || clone.field_type != expected_type
+            || clone.own_plan != Err(DerivedCloneGap::CompilerElaborationNotRetained)
+            || tokens(&*clone.semantic_body) != tokens(&expected_manual)
+        {
+            return Err(Refusal::Source);
+        }
+        Ok(())
+    }
+
+    fn check_accessor(&self, parts: &CallerWorkParts) -> Result<(), Refusal> {
+        let [
+            ImplicitBoundary::BoxStrBorrow {
+                source,
+                owner,
+                signature,
+                receiver,
+                result,
+            },
+        ] = parts.implicit_boundaries.as_slice()
+        else {
+            return Err(Refusal::Source);
+        };
+        if *source != self.accessor
+            || *owner != self.owner
+            || tokens(&**signature) != self.signature
+            || *receiver != ast_type(syn::parse_quote!(&Box<str>))
+            || *result != ast_type(syn::parse_quote!(&str))
+        {
+            return Err(Refusal::Source);
+        }
+        let mut bodies = parts.own.iter().filter(|body| body.source == self.accessor);
+        let body = bodies.next().ok_or(Refusal::Source)?;
+        if bodies.next().is_some() || tokens(&*body.body) != self.body {
+            return Err(Refusal::Source);
+        }
+        let rebuilt = source_events::inspect(
+            &self.accessor.function_identity(),
+            body.body.stmts.iter().enumerate(),
+            &Profiles::default(),
+        )
+        .map_err(|_error| Refusal::Source)?;
+        if body.plan != rebuilt {
+            return Err(Refusal::Source);
+        }
+        let mut applications = parts
+            .kernels
+            .iter()
+            .filter(|application| matches!(application.kernel, Kernel::BorrowedView { .. }));
+        let view = applications.next().ok_or(Refusal::Source)?;
+        let Some((view_source, view_body)) = &view.body else {
+            return Err(Refusal::Source);
+        };
+        if applications.next().is_some()
+            || *view_source != self.accessor
+            || tokens(&**view_body) != self.body
+        {
+            return Err(Refusal::Source);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -256,6 +477,7 @@ pub(in crate::schema_validation) struct DerivedCloneBinding {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct CallerWorkParts {
+    pub wrappers: WrapperScope,
     pub coverage: type_support::CallerCoverageOperands,
     pub ownership: Vec<SourceLifeRule>,
     pub key_declaration: Ast<syn::ItemStruct>,
@@ -1763,7 +1985,15 @@ pub(in crate::schema_validation) fn inspect<'a>(
         .map_err(|_error| Refusal::Source)?;
     let (implicit, derived_clone) =
         key_boundaries(caller, admission.accessor_source, key_owner.id(), key)?;
-    Ok(CallerWorkParts {
+    let wrappers = WrapperScope::new(
+        numeric,
+        caller,
+        key_owner.id(),
+        &admission,
+        &projected.kernels,
+    )?;
+    let parts = CallerWorkParts {
+        wrappers,
         coverage,
         ownership: source.rules().to_vec(),
         key_declaration: key.clone().into(),
@@ -1777,7 +2007,9 @@ pub(in crate::schema_validation) fn inspect<'a>(
         derived_clone,
         admission,
         retirement: projected.retirement.ok_or(Refusal::PostScrubPopulation)?,
-    })
+    };
+    parts.wrappers.check(&parts, numeric)?;
+    Ok(parts)
 }
 
 #[cfg(test)]
@@ -1790,6 +2022,7 @@ pub(super) fn assert_current_retirement<'a>(
     let borrowed = retirement::derive(types, caller).unwrap();
     let fresh = borrowed.common_upper().unwrap();
     assert_eq!(parts.retirement, fresh);
+    assert_wrapper_scope(parts, numeric, caller);
     retirement::tests::assert_current_rows(numeric);
     retirement::tests::assert_common_source(&borrowed, numeric);
     assert_eq!(
@@ -1811,6 +2044,73 @@ pub(super) fn assert_current_retirement<'a>(
         .collect::<Vec<_>>();
     assert_eq!(parts.retirement.source().handoffs(), handoffs);
     assert_current_source(parts);
+}
+
+#[cfg(test)]
+fn assert_wrapper_scope(
+    parts: &CallerWorkParts,
+    numeric: &CurrentPremiseObservation,
+    caller: &CallerInspection,
+) {
+    assert_eq!(parts.wrappers.check(parts, numeric), Ok(()));
+    let fresh = || {
+        WrapperScope::new(
+            numeric,
+            caller,
+            &parts.wrappers.owner,
+            &parts.admission,
+            &parts.kernels,
+        )
+        .unwrap()
+    };
+    assert_eq!(fresh(), parts.wrappers);
+    for port in [
+        WrapperPort::BoxChild,
+        WrapperPort::KeyReturn,
+        WrapperPort::NameView,
+    ] {
+        assert_eq!(
+            parts.wrappers.layout(port),
+            LayoutOperand::Wrapper {
+                owner: parts.wrappers.owner.clone(),
+                port,
+            }
+        );
+    }
+    let mutations: [fn(&mut WrapperScope); 8] = [
+        |changed| {
+            changed.binding = serde_json::Value::Array(vec![changed.binding.clone()]);
+        },
+        |changed| changed.declaration.push(' '),
+        |changed| changed.signature.push(' '),
+        |changed| changed.body.push(' '),
+        |changed| {
+            changed.clone_operation.calls = Count::Add(vec![
+                changed.clone_operation.calls.clone(),
+                Count::Literal(1),
+            ]);
+        },
+        |changed| {
+            changed.view_operation.calls = Count::Add(vec![
+                changed.view_operation.calls.clone(),
+                Count::Literal(1),
+            ]);
+        },
+        |changed| {
+            changed.clone_operation.sources[0].ordinal = changed.clone_operation.sources[0]
+                .ordinal
+                .checked_add(1)
+                .unwrap();
+        },
+        |changed| changed.owner.name.push_str("::foreign"),
+    ];
+    for mutate in mutations {
+        let mut changed = fresh();
+        mutate(&mut changed);
+        assert_ne!(changed, parts.wrappers);
+        assert_eq!(changed.check(parts, numeric), Err(Refusal::Source));
+    }
+    assert_eq!(parts.wrappers.check(parts, numeric), Ok(()));
 }
 
 #[cfg(test)]

@@ -155,7 +155,7 @@ pub(in crate::schema_validation) struct SourceCapLift {
     pub representation_handoffs: u64,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 // These are source join KEYS, not prices or C/I-to-work conversions.
 // Carson must bind each to its actual priced source expression.
 pub(in crate::schema_validation) enum RequiredJoin<'a> {

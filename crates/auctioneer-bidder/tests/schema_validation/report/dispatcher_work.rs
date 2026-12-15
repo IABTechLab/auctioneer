@@ -623,6 +623,12 @@ fn transfer(
 }
 
 impl OwnedDispatcherWork {
+    pub(super) fn check_expression(&self, expression: &symbolic::Work<'_>) -> Result<(), Refusal> {
+        // Tests-first: construction's join roster must also be rechecked at
+        // consumption, rather than trusting a stored positive count.
+        self.check_structure(expression.source)
+    }
+
     // Closed dispatcher-only coefficient function over actual I_t operands.
     // This result belongs to P per native attempt; do not also add it to V.
     // Every request is checked before arithmetic, including unused/zero slots.
@@ -839,6 +845,223 @@ pub(super) fn assert_actual_source_controls(
         changed_call.evaluate(numeric, generated, &|_request| Some(1)),
         Err(Refusal::Delegation)
     );
+}
+
+#[cfg(test)]
+pub(super) fn assert_source_expression_controls(
+    work: &OwnedDispatcherWork,
+    expression: &mut symbolic::Work<'_>,
+) {
+    assert_eq!(work.check_expression(expression), Ok(()));
+    assert_root_population_bindings(work, expression);
+    let mut changed_entropy = work.clone();
+    changed_entropy.entropy_entries_upper = changed_entropy
+        .entropy_entries_upper
+        .checked_add(1)
+        .unwrap();
+    assert_ne!(
+        changed_entropy.entropy_entries_upper,
+        work.entropy_entries_upper
+    );
+    assert_eq!(
+        changed_entropy.check_expression(expression),
+        Err(Refusal::Join)
+    );
+    assert_expression_entropy_count(work, expression);
+    assert_required_join_membership(work, expression);
+    assert_eq!(work.check_expression(expression), Ok(()));
+}
+
+#[cfg(test)]
+fn assert_root_population_bindings(work: &OwnedDispatcherWork, expression: &symbolic::Work<'_>) {
+    assert!(
+        !work.delegates.is_empty(),
+        "actual delegated-root before-state"
+    );
+    for index in 0..work.delegates.len() {
+        let mut factory_root = work.clone();
+        factory_root.delegates[index].factory_root = usize::MAX;
+        assert_ne!(
+            factory_root.delegates[index].factory_root,
+            work.delegates[index].factory_root
+        );
+        assert_ne!(
+            factory_root.delegates[index].factory_root,
+            factory_root.delegates[index].validation_root
+        );
+        assert_eq!(
+            factory_root.check_expression(expression),
+            Err(Refusal::Delegation)
+        );
+        let mut validation_root = work.clone();
+        validation_root.delegates[index].validation_root = usize::MAX;
+        assert_ne!(
+            validation_root.delegates[index].validation_root,
+            work.delegates[index].validation_root
+        );
+        assert_ne!(
+            validation_root.delegates[index].validation_root,
+            validation_root.delegates[index].factory_root
+        );
+        assert_eq!(
+            validation_root.check_expression(expression),
+            Err(Refusal::Delegation)
+        );
+        let mut factories = work.clone();
+        factories.delegates[index].factories_upper = factories.delegates[index]
+            .factories_upper
+            .checked_add(1)
+            .unwrap();
+        assert!(factories.delegates[index].factories_upper > 0);
+        assert_ne!(
+            factories.delegates[index].factories_upper,
+            work.delegates[index].factories_upper
+        );
+        assert_eq!(
+            factories.check_expression(expression),
+            Err(Refusal::Delegation)
+        );
+        let mut validations = work.clone();
+        validations.delegates[index].validations_upper = validations.delegates[index]
+            .validations_upper
+            .checked_add(1)
+            .unwrap();
+        assert!(validations.delegates[index].validations_upper > 0);
+        assert_ne!(
+            validations.delegates[index].validations_upper,
+            work.delegates[index].validations_upper
+        );
+        assert_eq!(
+            validations.check_expression(expression),
+            Err(Refusal::Delegation)
+        );
+        assert_swapped_root_bindings(work, expression, index);
+    }
+}
+
+#[cfg(test)]
+fn assert_swapped_root_bindings(
+    work: &OwnedDispatcherWork,
+    expression: &symbolic::Work<'_>,
+    index: usize,
+) {
+    use std::mem;
+
+    let original = &work.delegates[index];
+    let [validation, factory] = &expression.source.declarations[&original.declaration].own;
+    assert_eq!(original.factory_root, factory.root);
+    assert_eq!(original.validation_root, validation.root);
+    assert_ne!(factory.root, validation.root);
+    let mut changed = work.clone();
+    let roots = &mut changed.delegates[index];
+    mem::swap(&mut roots.factory_root, &mut roots.validation_root);
+    assert_eq!(roots.factory_root, validation.root);
+    assert_eq!(roots.validation_root, factory.root);
+    assert_ne!(roots.factory_root, roots.validation_root);
+    assert_eq!(
+        changed.check_expression(expression),
+        Err(Refusal::Delegation),
+    );
+    assert_eq!(work.check_expression(expression), Ok(()));
+}
+
+#[cfg(test)]
+fn assert_required_join_membership(
+    work: &OwnedDispatcherWork,
+    expression: &mut symbolic::Work<'_>,
+) {
+    assert_eq!(
+        expression.required_joins.len(),
+        work.factory_outputs.len().checked_add(3).unwrap(),
+        "one join per original factory output plus dispatcher/forwarder/entropy",
+    );
+    assert!(
+        expression.required_joins.len() > 3,
+        "actual factory and service/forwarding joins"
+    );
+    for index in 0..expression.required_joins.len() {
+        let original = expression.required_joins.remove(index);
+        assert_eq!(work.check_expression(expression), Err(Refusal::Join));
+        expression.required_joins.insert(index, original);
+        assert_eq!(work.check_expression(expression), Ok(()));
+        let duplicate = expression.required_joins[index].clone();
+        expression.required_joins.push(duplicate);
+        assert_eq!(work.check_expression(expression), Err(Refusal::Join));
+        expression.required_joins.pop().unwrap();
+        assert_eq!(work.check_expression(expression), Ok(()));
+    }
+    assert_required_join_replacements(work, expression);
+}
+
+#[cfg(test)]
+fn assert_required_join_replacements(
+    work: &OwnedDispatcherWork,
+    expression: &mut symbolic::Work<'_>,
+) {
+    let originals = expression.required_joins.clone();
+    for (index, expected) in originals.iter().enumerate() {
+        // Prefer another factory key, so that row tests identity as well as
+        // cardinality. Singleton roles use another original variant as donor.
+        let factory_donor = if matches!(
+            expected,
+            symbolic::RequiredJoin::FactoryOutputConsumption { .. }
+        ) {
+            originals.iter().find(|candidate| {
+                matches!(
+                    candidate,
+                    symbolic::RequiredJoin::FactoryOutputConsumption { .. }
+                ) && *candidate != expected
+            })
+        } else {
+            None
+        };
+        let donor = factory_donor
+            .or_else(|| originals.iter().find(|candidate| *candidate != expected))
+            .unwrap();
+        expression.required_joins[index] = donor.clone();
+        assert_eq!(expression.required_joins.len(), originals.len());
+        assert_ne!(&expression.required_joins[index], expected);
+        assert_eq!(work.check_expression(expression), Err(Refusal::Join));
+        expression.required_joins[index] = expected.clone();
+        assert_eq!(work.check_expression(expression), Ok(()));
+    }
+    assert_eq!(expression.required_joins, originals);
+}
+
+#[cfg(test)]
+fn assert_expression_entropy_count(
+    work: &OwnedDispatcherWork,
+    expression: &mut symbolic::Work<'_>,
+) {
+    let (entropy_index, entries_upper) = expression
+        .required_joins
+        .iter()
+        .enumerate()
+        .find_map(|(ordinal, join)| {
+            if let symbolic::RequiredJoin::EntropyServiceBody {
+                entries_upper: entries,
+            } = join
+            {
+                Some((ordinal, *entries))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(entries_upper, expression.external_seed_entries_upper);
+    let original = expression.required_joins[entropy_index].clone();
+    let changed = entries_upper.checked_add(1).unwrap();
+    assert_ne!(changed, entries_upper);
+    expression.required_joins[entropy_index] = symbolic::RequiredJoin::EntropyServiceBody {
+        entries_upper: changed,
+    };
+    assert_eq!(
+        expression.required_joins.len(),
+        work.factory_outputs.len().checked_add(3).unwrap(),
+    );
+    assert_eq!(work.check_expression(expression), Err(Refusal::Join));
+    expression.required_joins[entropy_index] = original;
+    assert_eq!(work.check_expression(expression), Ok(()));
 }
 
 #[cfg(test)]

@@ -41,6 +41,7 @@ pub(super) enum Refusal {
     Source(source::Refusal),
     Cleanup(retirement::Refusal),
     Catalogue(catalogue::Refusal),
+    CatalogueSource(super::Refusal),
 }
 
 #[derive(Clone, Copy)]
@@ -65,7 +66,7 @@ pub(super) fn for_facts(
         catalogue: original
             .catalogue_storage
             .as_ref()
-            .map_err(|_error| Refusal::Catalogue(catalogue::Refusal::Source))?,
+            .map_err(|error| Refusal::CatalogueSource(*error))?,
         coordinator: retained,
         numeric: original.numeric,
         caller: original.caller.as_ref().map_err(|_error| Refusal::Caller)?,

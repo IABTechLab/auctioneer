@@ -479,14 +479,26 @@ impl FormalBound {
 }
 
 fn service_work(
-    _local: [u64; 14],
-    _clocks: u64,
-    _seeds: u64,
-    _clock: &[Option<u64>; 14],
-    _entropy: &[Option<u64>; 14],
+    local: [u64; 14],
+    clocks: u64,
+    seeds: u64,
+    clock: &[Option<u64>; 14],
+    entropy: &[Option<u64>; 14],
 ) -> Result<[u64; 14], Refusal> {
-    // Tests-first boundary; whole-body operands must not silently become zero.
-    Err(Refusal::Cost)
+    let mut result = [0_u64; 14];
+    for ((target, prefix), (clock_unit, entropy_unit)) in
+        result.iter_mut().zip(local).zip(clock.iter().zip(entropy))
+    {
+        // Resolve both facts even when their population is zero. These are
+        // whole host bodies, distinct from our already-priced call wrappers.
+        let clock_body = clock_unit.ok_or(Refusal::Cost)?;
+        let entropy_body = entropy_unit.ok_or(Refusal::Cost)?;
+        *target = prefix
+            .checked_add(clocks.checked_mul(clock_body).ok_or(Refusal::Overflow)?)
+            .and_then(|sum| sum.checked_add(seeds.checked_mul(entropy_body)?))
+            .ok_or(Refusal::Overflow)?;
+    }
+    Ok(result)
 }
 
 fn paid_debits(debits: &[u64], minimum: u64, allowance: u64) -> Result<u64, Refusal> {

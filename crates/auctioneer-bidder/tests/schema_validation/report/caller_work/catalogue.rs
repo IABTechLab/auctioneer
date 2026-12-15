@@ -866,11 +866,11 @@ mod tests {
         );
         let unsupported: syn::ItemFn = syn::parse_quote! {
             fn native_owner(name: &str) -> Option<&'static str> {
-                if name.is_empty() { None } else { Some("fake") }
+                loop { break None; }
             }
         };
         let unsupported_calls = original_calls("native_owner", &unsupported.block);
-        let original = source_events::Refusal::TestProfile(source_events::Site {
+        let original = source_events::Refusal::Syntax(source_events::Site {
             function: "generated::native_owner".to_owned(),
             lexical: vec![0],
         });

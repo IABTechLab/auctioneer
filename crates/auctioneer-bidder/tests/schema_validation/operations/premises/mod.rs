@@ -464,6 +464,12 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
 }
 
 impl CurrentPremiseObservation {
+    // Exact existing technical/source binding only; no approval metadata,
+    // source loading or numerical evaluation is performed by this accessor.
+    pub(in crate::schema_validation) fn source_binding(&self) -> &Value {
+        &self.binding
+    }
+
     /// The already reviewed default consuming/deallocating retirement profile.
     /// This is correspondence and an allocator/ABI obligation, not a new
     /// numerical row or a claim about allocator-internal physical storage.
