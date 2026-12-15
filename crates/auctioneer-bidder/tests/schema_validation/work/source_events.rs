@@ -4,6 +4,7 @@
 //! regions and are never executed once merely because their syntax is present.
 
 use super::super::operations::{self, model::Decisions, source_syntax::tokens};
+use crate::schema_residency::literal_required_source;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -181,6 +182,14 @@ fn literal_pattern_tests(pattern: &syn::Pat) -> Option<u64> {
         && matches!(literal.lit, syn::Lit::Str(_))
     {
         Some(1)
+    } else if let syn::Pat::Or(choices) = pattern
+        && choices.attrs.is_empty()
+        && choices.leading_vert.is_none()
+        && !choices.cases.is_empty()
+    {
+        choices.cases.iter().try_fold(0_u64, |total, choice| {
+            total.checked_add(literal_pattern_tests(choice)?)
+        })
     } else if let syn::Pat::Wild(wild) = pattern
         && wild.attrs.is_empty()
     {
@@ -188,6 +197,130 @@ fn literal_pattern_tests(pattern: &syn::Pat) -> Option<u64> {
     } else {
         None
     }
+}
+
+// Direct original-source rule, not an expansion or synthetic match arms.
+// S=4: entry, predicate, discriminant and selector value. C is the number
+// of literal alternatives, P=0 here; R1 owns their byte comparisons.
+pub(in crate::schema_validation) fn inspect_literal_required(
+    identity: &str,
+    function: &syn::ItemFn,
+    expected: &BTreeSet<String>,
+) -> Result<Plan, Refusal> {
+    let fail = || {
+        Refusal::Syntax(Site {
+            function: identity.to_owned(),
+            lexical: vec![0],
+        })
+    };
+    let (selector, pattern, names) = literal_required_source(function).map_err(|_error| fail())?;
+    let tests = literal_pattern_tests(&pattern).ok_or_else(fail)?;
+    if names.len() != expected.len()
+        || names.iter().cloned().collect::<BTreeSet<_>>() != *expected
+        || u64::try_from(names.len()).map_err(|_error| fail())? != tests
+    {
+        return Err(fail());
+    }
+    let [syn::Stmt::Expr(expression, None)] = function.block.stmts.as_slice() else {
+        return Err(fail());
+    };
+    let profiles = Profiles::default();
+    let root = Population::Function(identity.to_owned());
+    let mut walker = Walker {
+        profiles: &profiles,
+        function: identity,
+        plan: Plan {
+            events: Vec::new(),
+            regions: Vec::new(),
+            opaque_entries: Vec::new(),
+        },
+    };
+    walker.region(root.clone(), "function entry".into(), None)?;
+    walker.event(&[], &root, Rule::Entry, "", [1, 0, 0], None)?;
+    walker.event(
+        &[0],
+        &root,
+        Rule::Branch,
+        &tokens(expression),
+        [1, 0, 0],
+        None,
+    )?;
+    walker.event(
+        &[0, 0],
+        &root,
+        Rule::Discriminant,
+        &tokens(&selector),
+        [1, 0, 0],
+        None,
+    )?;
+    walker.event(
+        &[0, 0, 0],
+        &root,
+        Rule::Value,
+        &tokens(&selector),
+        [1, 0, 0],
+        None,
+    )?;
+    walker.event(
+        &[0, 1],
+        &root,
+        Rule::Pattern,
+        &tokens(&pattern),
+        [0, tests, 0],
+        None,
+    )?;
+    Ok(walker.plan)
+}
+
+#[cfg(test)]
+pub(in crate::schema_validation) fn assert_literal_required_controls() {
+    let original: syn::ItemFn = syn::parse_quote! {
+        pub(super) fn native_required(name: &str) -> bool { matches!(name, "a" | "\u{00e9}") }
+    };
+    let names = BTreeSet::from(["a".to_owned(), "\u{00e9}".to_owned()]);
+    let plan = inspect_literal_required("generated::native_required", &original, &names).unwrap();
+    assert_eq!(plan.regions.len(), 1);
+    assert_eq!(plan.regions.first().unwrap().own, [4, 2, 0]);
+    assert_eq!(plan.events.len(), 5);
+    assert!(plan.opaque_entries.is_empty());
+    let (_, _, decoded) = literal_required_source(&original).unwrap();
+    assert_eq!(decoded.iter().map(String::len).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(
+        plan.own_work(&BTreeMap::from([(
+            Population::Function("generated::native_required".to_owned()),
+            0,
+        )]))
+        .unwrap(),
+        operations::WorkLedger::own_source(0, 0, 0)
+    );
+    for expression in [
+        syn::parse_quote!(matches!(name, "a" if side_effect())),
+        syn::parse_quote!(matches!(other, "a" | "\u{00e9}")),
+        syn::parse_quote!(matches!(observe(), "a")),
+        syn::parse_quote!(matches!(name, Some("a"))),
+        syn::parse_quote!(matches!(name, "a", extra())),
+        syn::parse_quote!(matches!(name, "a" || "\u{00e9}")),
+        syn::parse_quote!(matches!(name, "a" | 7)),
+    ] {
+        let mut changed = original.clone();
+        changed.block.stmts = vec![syn::Stmt::Expr(expression, None)];
+        assert_ne!(tokens(&changed), tokens(&original));
+        assert_eq!(
+            inspect_literal_required("generated::native_required", &changed, &names),
+            Err(Refusal::Syntax(Site {
+                function: "generated::native_required".to_owned(),
+                lexical: vec![0],
+            }))
+        );
+    }
+    let wrong_names = BTreeSet::from(["wrong".to_owned()]);
+    assert_eq!(
+        inspect_literal_required("generated::native_required", &original, &wrong_names),
+        Err(Refusal::Syntax(Site {
+            function: "generated::native_required".to_owned(),
+            lexical: vec![0],
+        }))
+    );
 }
 
 impl Walker<'_> {

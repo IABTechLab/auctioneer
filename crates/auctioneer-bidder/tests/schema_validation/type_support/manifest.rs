@@ -266,9 +266,85 @@ pub(in crate::schema_validation) fn assert_controls_retained(result: &Inspection
 #[cfg(test)]
 mod tests {
     use super::{
-        CALLER_SUPPORT_PATHS, Inspection, MODEL_PATHS, assert_controls_retained, check, controls,
-        digest, fixture_manifest,
+        CALLER_SUPPORT_PATHS, Drift, Inspection, MODEL_PATHS, Refusal, assert_controls_retained,
+        check, controls, digest, fixture_manifest,
     };
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn caller_support_manifest_requires_five_exact_source_records() {
+        let paths = [
+            "crates/auctioneer-exchange/src/privacy_projection.rs",
+            "crates/auctioneer-exchange/src/scrub/classified.rs",
+            "crates/auctioneer-exchange/src/scrub/fields.rs",
+            "crates/auctioneer-exchange/src/scrub/mod.rs",
+            "crates/auctioneer-exchange/src/scrub/limits.rs",
+        ];
+        let records = MODEL_PATHS
+            .iter()
+            .chain(&paths)
+            .map(|path| (*path, digest(path.as_bytes())))
+            .collect::<BTreeMap<_, _>>();
+        let source = |path: &str| {
+            records
+                .get_key_value(path)
+                .map(|(original, sha256)| (original.as_bytes(), sha256.as_str()))
+        };
+        let baseline = fixture_manifest(&source).unwrap();
+        let (mut outcomes, mut bindings) = (0_usize, 0_usize);
+        for path in paths {
+            let expected_sha256 = records[path].as_str();
+            let index = baseline["identity"]["inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|row| row["id"] == path)
+                .unwrap();
+            assert_eq!(
+                baseline["identity"]["inputs"][index],
+                json!({"id": path, "kind": "ModelSource", "sha256": expected_sha256})
+            );
+            assert_eq!(check(&baseline, &source), Ok(()));
+            outcomes += 1;
+            for (drift, refusal) in [
+                (Drift::Missing, Refusal::Missing(path)),
+                (Drift::Duplicate, Refusal::Duplicate(path)),
+                (Drift::Kind, Refusal::Kind(path)),
+                (Drift::Digest, Refusal::Digest(path)),
+                (Drift::WrongPath, Refusal::Missing(path)),
+            ] {
+                let mut changed = baseline.clone();
+                let rows = changed["identity"]["inputs"].as_array_mut().unwrap();
+                match drift {
+                    Drift::Missing => {
+                        rows.remove(index);
+                    }
+                    Drift::Duplicate => {
+                        let duplicate = rows[index].clone();
+                        rows.push(duplicate);
+                    }
+                    Drift::Kind => {
+                        rows[index]["kind"] = json!("GeneratorSource");
+                    }
+                    Drift::Digest => {
+                        rows[index]["sha256"] = json!("0".repeat(64));
+                    }
+                    Drift::WrongPath => {
+                        rows[index]["id"] = json!(format!("./{path}"));
+                    }
+                }
+                assert_ne!(changed, baseline);
+                assert_eq!(check(&changed, &source), Err(refusal));
+                outcomes += 1;
+            }
+            assert_eq!(check(&baseline, &source), Ok(()));
+            outcomes += 1;
+            bindings += 1;
+        }
+        assert_eq!(outcomes, 35);
+        assert_eq!(bindings, 5);
+    }
 
     #[test]
     fn model_manifest_requires_exact_paths_kind_and_checked_source_digests() {

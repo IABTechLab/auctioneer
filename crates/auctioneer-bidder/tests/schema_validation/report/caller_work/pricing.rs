@@ -2,7 +2,7 @@
 //! All local own regions, including Clock callbacks, belong to P. Service
 //! bodies and common retirement remain separate named owners.
 
-use super::source::{Axis, CallerWorkParts, Count, Kernel, LayoutOperand, OwnBody};
+use super::source::{CallerWorkParts, Count, Kernel, LayoutOperand, OwnBody, PopulationAxis};
 use crate::schema_validation::{
     operations::{
         WorkLedger,
@@ -20,7 +20,7 @@ use crate::schema_validation::{
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum Refusal {
+pub(in crate::schema_validation::report) enum Refusal {
     Source,
     Population,
     Overflow,
@@ -33,7 +33,7 @@ pub(super) enum Refusal {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct SourceCaps {
+pub(in crate::schema_validation::report) struct SourceCaps {
     pub scopes: u64,
     pub impressions: u64,
     // Bound to the original full-root key-byte lineage, not schema B.
@@ -41,23 +41,23 @@ pub(super) struct SourceCaps {
 }
 
 impl SourceCaps {
-    fn axis(self, axis: Axis) -> Result<u64, Refusal> {
+    fn axis(self, axis: PopulationAxis) -> Result<u64, Refusal> {
         let native = || {
             self.scopes
                 .checked_mul(self.impressions.max(1))
                 .ok_or(Refusal::Overflow)
         };
         match axis {
-            Axis::Scopes => Ok(self.scopes),
-            Axis::Impressions => Ok(self.impressions),
-            Axis::Predicates => self
+            PopulationAxis::Scopes => Ok(self.scopes),
+            PopulationAxis::Impressions => Ok(self.impressions),
+            PopulationAxis::Predicates => self
                 .scopes
                 .checked_mul(self.impressions)
                 .ok_or(Refusal::Overflow),
-            Axis::Native | Axis::Errors => native(),
-            Axis::Clock => native()?.checked_mul(3).ok_or(Refusal::Overflow),
+            PopulationAxis::Native | PopulationAxis::Errors => native(),
+            PopulationAxis::Clock => native()?.checked_mul(3).ok_or(Refusal::Overflow),
             // source::inspect resolves the actual source view occurrences.
-            Axis::Views => Err(Refusal::Population),
+            PopulationAxis::Views => Err(Refusal::Population),
         }
     }
 }
@@ -65,7 +65,7 @@ impl SourceCaps {
 pub(super) fn count(expression: &Count, caps: SourceCaps) -> Result<u64, Refusal> {
     match expression {
         Count::Literal(literal) => Ok(*literal),
-        Count::Axis(axis) => caps.axis(*axis),
+        Count::PopulationAxis(axis) => caps.axis(*axis),
         Count::Add(children) | Count::Multiply(children) | Count::Maximum(children) => {
             // Resolve every operand before zero can suppress arithmetic.
             let terms = children
@@ -80,20 +80,20 @@ pub(super) fn count(expression: &Count, caps: SourceCaps) -> Result<u64, Refusal
                     product.checked_mul(term).ok_or(Refusal::Overflow)
                 }),
                 Count::Maximum(_) => terms.into_iter().max().ok_or(Refusal::Population),
-                Count::Literal(_) | Count::Axis(_) => Err(Refusal::Source),
+                Count::Literal(_) | Count::PopulationAxis(_) => Err(Refusal::Source),
             }
         }
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct DeferredRetirement {
+pub(in crate::schema_validation::report) struct DeferredRetirement {
     pub owner: Id,
     pub calls: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PricedCaller {
+pub(in crate::schema_validation::report) struct PricedCaller {
     pub units: [u64; 14],
     // Parent joins the existing common retirement composer once.
     pub temporary_retirements: Vec<DeferredRetirement>,
@@ -446,7 +446,7 @@ fn kernel_operands(kernel: &Kernel) -> Vec<LayoutOperand> {
     }
 }
 
-pub(super) fn evaluate(
+pub(in crate::schema_validation::report) fn evaluate(
     source: &CallerWorkParts,
     numeric: &CurrentPremiseObservation,
     caps: SourceCaps,
@@ -628,7 +628,7 @@ fn assert_retain_and_refusals<L: Fn(&LayoutOperand) -> Option<u64>>(context: &Co
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Count, Kernel, Refusal, SourceCaps, count, scale, unapproved};
+    use super::{Count, Kernel, PopulationAxis, Refusal, SourceCaps, count, scale, unapproved};
 
     #[test]
     fn literal_axes_keep_zero_impressions_and_clock_populations_distinct() {
@@ -638,25 +638,37 @@ mod tests {
             key_bytes: 17,
         };
         for (axis, expected) in [
-            (Axis::Scopes, 2),
-            (Axis::Impressions, 3),
-            (Axis::Predicates, 6),
-            (Axis::Native, 6),
-            (Axis::Clock, 18),
-            (Axis::Errors, 6),
+            (PopulationAxis::Scopes, 2),
+            (PopulationAxis::Impressions, 3),
+            (PopulationAxis::Predicates, 6),
+            (PopulationAxis::Native, 6),
+            (PopulationAxis::Clock, 18),
+            (PopulationAxis::Errors, 6),
         ] {
-            assert_eq!(count(&Count::Axis(axis), caps), Ok(expected));
+            assert_eq!(count(&Count::PopulationAxis(axis), caps), Ok(expected));
         }
         let empty = SourceCaps {
             impressions: 0,
             ..caps
         };
-        assert_eq!(count(&Count::Axis(Axis::Predicates), empty), Ok(0));
-        assert_eq!(count(&Count::Axis(Axis::Native), empty), Ok(2));
-        assert_eq!(count(&Count::Axis(Axis::Clock), empty), Ok(6));
-        assert_eq!(count(&Count::Axis(Axis::Errors), empty), Ok(2));
         assert_eq!(
-            count(&Count::Axis(Axis::Views), empty),
+            count(&Count::PopulationAxis(PopulationAxis::Predicates), empty),
+            Ok(0)
+        );
+        assert_eq!(
+            count(&Count::PopulationAxis(PopulationAxis::Native), empty),
+            Ok(2)
+        );
+        assert_eq!(
+            count(&Count::PopulationAxis(PopulationAxis::Clock), empty),
+            Ok(6)
+        );
+        assert_eq!(
+            count(&Count::PopulationAxis(PopulationAxis::Errors), empty),
+            Ok(2)
+        );
+        assert_eq!(
+            count(&Count::PopulationAxis(PopulationAxis::Views), empty),
             Err(Refusal::Population)
         );
     }
@@ -669,12 +681,15 @@ mod tests {
             key_bytes: 0,
         };
         assert_eq!(
-            count(&Count::Axis(Axis::Predicates), caps),
+            count(&Count::PopulationAxis(PopulationAxis::Predicates), caps),
             Err(Refusal::Overflow)
         );
         assert_eq!(
             count(
-                &Count::Multiply(vec![Count::Literal(0), Count::Axis(Axis::Views)]),
+                &Count::Multiply(vec![
+                    Count::Literal(0),
+                    Count::PopulationAxis(PopulationAxis::Views)
+                ]),
                 caps
             ),
             Err(Refusal::Population)

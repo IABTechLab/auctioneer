@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 use std::slice;
 
+mod attempts;
 mod caller_work;
+mod combined_work;
 mod correspondence;
 mod dispatcher_work;
 mod generated_work;
@@ -562,6 +564,7 @@ struct DerivationResults {
     coordinator_source_work: Result<CoordinatorSourceWork, Refusal>,
     preflight_work_source: Result<preflight_work::Projection, preflight_work::Refusal>,
     caller_work_source: Result<caller_work::Projection, caller_work::Refusal>,
+    attempt_service_source: Result<attempts::OwnedPlan, attempts::Refusal>,
     coordinator_scalar_storage: Result<CoordinatorScalarStorage, Refusal>,
     storage: DerivationResult,
     work: DerivationResult,
@@ -6292,8 +6295,30 @@ struct ReportInspection {
     scalar: Result<work::ScalarContract, work::ScalarRefusal>,
     scalar_sites: Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
     input_stack: Result<stack::InputStackData, work::CallerRefusal>,
+    format_stack: Result<stack::FormatStackData, stack::FormatStackRefusal>,
+    coordinator_stack: Result<stack::CoordinatorStackData, stack::CoordinatorStackRefusal>,
     histories: work::SourceHistories,
     seed_entries: Result<work::SeedEntryPopulation, work::SeedRefusal>,
+}
+
+impl ReportInspection {
+    fn facts(&self) -> StorageWorkFacts<'_> {
+        StorageWorkFacts {
+            catalogue_storage: &self.catalogue_storage,
+            calls: &self.calls,
+            format_stack: &self.format_stack,
+            coordinator_source: &self.coordinator_source,
+            own_types: &self.own_types,
+            declarations: &self.histories.declarations,
+            seed_entries: &self.seed_entries,
+            histories: &self.histories,
+            numeric: &self.numeric,
+            input_stack: &self.input_stack,
+            coordinator_stack: &self.coordinator_stack,
+            caller: &self.caller,
+            coordinator_calls: &self.calls.coordinator,
+        }
+    }
 }
 
 fn independent_program_search_upper(
@@ -7537,20 +7562,18 @@ fn derive_current_derivations(
         &storage_entropy_population,
         &storage_proof_inputs,
     );
-    let (generated_work_source, generated_shape_source, dispatcher_work_source) =
-        generated_work::source_projections(
-            bodies,
-            storage_work,
-            &source_policy,
-            &coordinator_source_work,
-        );
-    let preflight_work_source =
-        preflight_work::for_facts(storage_work, &coordinator_source_work, &scalar_prefix_work);
+    let work_plans = current_source_work_plans(
+        bodies,
+        storage_work,
+        &source_policy,
+        &coordinator_source_work,
+        &scalar_prefix_work,
+    );
     Ok(DerivationResults {
-        generated_work_source,
-        shape_correspondence: current_shape_status(&generated_shape_source),
-        generated_shape_source,
-        dispatcher_work_source,
+        generated_work_source: work_plans.generated,
+        shape_correspondence: current_shape_status(&work_plans.shape),
+        generated_shape_source: work_plans.shape,
+        dispatcher_work_source: work_plans.dispatcher,
         source_policy,
         owned_type_rules,
         caller_storage_source,
@@ -7559,9 +7582,10 @@ fn derive_current_derivations(
         generated_property_sources,
         scalar_prefix_work,
         format_stack_source,
-        caller_work_source: caller_work::for_facts(storage_work, &coordinator_source_work),
+        caller_work_source: work_plans.caller,
+        attempt_service_source: work_plans.attempts,
         coordinator_source_work,
-        preflight_work_source,
+        preflight_work_source: work_plans.preflight,
         coordinator_scalar_storage,
         storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
@@ -7578,6 +7602,37 @@ fn derive_current_derivations(
         storage_entropy_population,
         storage_proof_inputs,
     })
+}
+
+struct CurrentSourceWorkPlans {
+    generated: Result<operations::premises::generated::GeneratedWorkSource, Refusal>,
+    shape: Result<correspondence::SourceShape, Refusal>,
+    dispatcher: Result<dispatcher_work::OwnedDispatcherWork, Refusal>,
+    preflight: Result<preflight_work::Projection, preflight_work::Refusal>,
+    caller: Result<caller_work::Projection, caller_work::Refusal>,
+    attempts: Result<attempts::OwnedPlan, attempts::Refusal>,
+}
+
+fn current_source_work_plans(
+    bodies: &Bodies<'_>,
+    facts: Option<StorageWorkFacts<'_>>,
+    policy: &Result<[u64; 3], admission::SourceArithmeticRefusal>,
+    coordinator: &Result<CoordinatorSourceWork, Refusal>,
+    scalar: &Result<operations::premises::ScalarPrefixWork, Refusal>,
+) -> CurrentSourceWorkPlans {
+    let (generated, shape, dispatcher) =
+        generated_work::source_projections(bodies, facts, policy, coordinator);
+    let preflight = preflight_work::for_facts(facts, coordinator, scalar);
+    let caller = caller_work::for_facts(facts, coordinator);
+    let attempts = attempts::for_facts(facts, coordinator, &caller, &generated);
+    CurrentSourceWorkPlans {
+        generated,
+        shape,
+        dispatcher,
+        preflight,
+        caller,
+        attempts,
+    }
 }
 
 fn current_symbolic_storage(
@@ -10096,6 +10151,8 @@ fn inspect_current_report(
                 scalar: source.scalar,
                 scalar_sites: source.scalar_sites,
                 input_stack: source.input_stack,
+                format_stack: source.format_stack,
+                coordinator_stack: source.coordinator_stack,
                 histories: source.histories,
                 seed_entries: source.seed_entries,
             })
@@ -15434,6 +15491,7 @@ mod tests {
 
     fn assert_coordinator_source_work(inspection: &ReportInspection) {
         super::caller_work::assert_inspection(inspection);
+        super::combined_work::assert_actual_source(inspection);
         assert_symbolic_storage_source_algebra(inspection);
         assert_actual_symbolic_storage_parts(inspection);
         assert_actual_caller_storage_source(inspection);

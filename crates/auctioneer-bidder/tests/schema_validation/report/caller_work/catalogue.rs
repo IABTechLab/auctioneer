@@ -1,0 +1,802 @@
+//! Catalogue coordination per scope and source-bound per-attempt owner lookup.
+//! Original C/I selector bodies remain DATA. Literal `matches!` own events use
+//! the direct source rule, never an inferred compiler expansion.
+
+use super::super::{CatalogueStorageSource, CoordinatorSourceWork};
+use super::source::{CallerWorkParts, Count, DelegatedOwner, PopulationAxis};
+use crate::schema_validation::{
+    operations::{
+        WorkLedger,
+        premises::{CurrentPremiseObservation, Shell, Transfer},
+        source_syntax::{Ast, OriginalCall, original_calls, tokens},
+    },
+    work::{
+        self,
+        partition::StringHelper,
+        source_events::{self, Plan, Population, Profiles},
+    },
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation::report) enum Refusal {
+    Source,
+    Overlap,
+    Layout(Layout),
+    Numeric,
+    Overflow,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::schema_validation::report) struct Layout {
+    pub function: String,
+    pub port: &'static str,
+    pub rust_type: &'static str,
+    pub handoffs: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Body {
+    identity: String,
+    original: Ast<syn::ItemFn>,
+    own: Plan,
+    calls: Vec<OriginalCall>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation::report) struct CatalogueSourceWork {
+    source: CatalogueStorageSource,
+    bodies: Vec<Body>,
+    callers: Vec<OriginalCall>,
+    literals: Vec<StringHelper>,
+    layouts: Vec<Layout>,
+}
+
+fn selected<'a>(
+    source: &'a work::CoordinatorSources,
+    name: &str,
+) -> Result<&'a syn::ItemFn, Refusal> {
+    let mut found = source.definitions().iter().filter_map(|(role, item)| {
+        if *role == work::SourceRole::Native
+            && let syn::Item::Fn(function) = item
+            && function.sig.ident == name
+        {
+            Some(function)
+        } else {
+            None
+        }
+    });
+    let function = found.next().ok_or(Refusal::Source)?;
+    if found.next().is_some() {
+        return Err(Refusal::Source);
+    }
+    Ok(function)
+}
+
+fn body(
+    identity: &str,
+    function: &syn::ItemFn,
+    census: &[OriginalCall],
+    public: bool,
+) -> Result<Body, Refusal> {
+    let original_identity = if public {
+        identity.to_owned()
+    } else {
+        function.sig.ident.to_string()
+    };
+    if original_calls(&original_identity, &function.block) != census {
+        return Err(Refusal::Source);
+    }
+    let mut profiles = Profiles::default();
+    if public {
+        // The checked Native recipe fixes both cfg blocks. Summing both
+        // source regions is conservative for either compiled branch.
+        for statement in &function.block.stmts {
+            if !matches!(statement, syn::Stmt::Expr(syn::Expr::Block(_), None)) {
+                return Err(Refusal::Source);
+            }
+            profiles.selected_blocks.insert(tokens(statement));
+        }
+    }
+    if !public
+        && let [syn::Stmt::Expr(syn::Expr::Match(choice), None)] = function.block.stmts.as_slice()
+    {
+        profiles.literal_matches.insert(tokens(choice));
+    }
+    let own = source_events::inspect(identity, function.block.stmts.iter().enumerate(), &profiles)
+        .map_err(|_error| Refusal::Source)?;
+    if own.regions.len() != 1
+        || own
+            .regions
+            .iter()
+            .any(|region| !matches!(&region.population, Population::Function(_)))
+    {
+        return Err(Refusal::Source);
+    }
+    Ok(Body {
+        identity: identity.to_owned(),
+        original: function.clone().into(),
+        own,
+        calls: census.to_vec(),
+    })
+}
+
+fn layout(function: &str, port: &'static str, rust_type: &'static str, handoffs: u64) -> Layout {
+    Layout {
+        function: function.to_owned(),
+        port,
+        rust_type,
+        handoffs,
+    }
+}
+
+fn disjoint(coordinator: &CoordinatorSourceWork) -> Result<(), Refusal> {
+    let owns_wrapper = |name: &str| {
+        matches!(
+            name,
+            "Native::native_schema_required" | "Native::native_schema_available"
+        )
+    };
+    let own = coordinator
+        .source
+        .own
+        .as_ref()
+        .map_err(|_error| Refusal::Source)?;
+    let refined = coordinator
+        .source
+        .native_closures
+        .as_ref()
+        .ok_or(Refusal::Source)?;
+    if own
+        .plan
+        .regions
+        .iter()
+        .chain(&refined.own.plan.regions)
+        .any(|region| match &region.population {
+            Population::Function(name) => owns_wrapper(name),
+            Population::Callback(site)
+            | Population::LoopBody(site)
+            | Population::LoopTest(site) => owns_wrapper(&site.function),
+        })
+        || coordinator
+            .source
+            .effects
+            .iter()
+            .any(|effect| owns_wrapper(&effect.owner.function))
+        || coordinator
+            .source
+            .transfers
+            .iter()
+            .any(|transfer| owns_wrapper(&transfer.function))
+    {
+        return Err(Refusal::Overlap);
+    }
+    Ok(())
+}
+
+pub(in crate::schema_validation::report) fn derive(
+    source: &CatalogueStorageSource,
+    sources: &work::CoordinatorSources,
+    calls: &work::SourceCallCensus,
+    coordinator: &CoordinatorSourceWork,
+    caller: &CallerWorkParts,
+) -> Result<CatalogueSourceWork, Refusal> {
+    disjoint(coordinator)?;
+    // Reuse the exact existing source/type matcher, including at zero. Its
+    // zero here is a checking population, not this projection's scope bound.
+    work::native_budget_profiles(sources, calls, 0).map_err(|_error| Refusal::Source)?;
+    let mut bodies = Vec::new();
+    let mut callers = Vec::new();
+    let mut layouts = Vec::new();
+    append_public(
+        sources,
+        calls,
+        caller,
+        &mut callers,
+        &mut bodies,
+        &mut layouts,
+    )?;
+    append_catalogue(source, calls, &mut bodies, &mut layouts)?;
+    let literals = source
+        .selection
+        .public_owners
+        .keys()
+        .chain(&source.selection.required_names)
+        .map(|name| {
+            u64::try_from(name.len())
+                .map(|bytes| StringHelper::LiteralComparison { bytes })
+                .map_err(|_error| Refusal::Overflow)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let identities = bodies
+        .iter()
+        .map(|row| &row.identity)
+        .collect::<BTreeSet<_>>();
+    if identities.len() != 6 {
+        return Err(Refusal::Source);
+    }
+    Ok(CatalogueSourceWork {
+        source: source.clone(),
+        bodies,
+        callers,
+        literals,
+        layouts,
+    })
+}
+
+fn append_public(
+    sources: &work::CoordinatorSources,
+    calls: &work::SourceCallCensus,
+    caller: &CallerWorkParts,
+    callers: &mut Vec<OriginalCall>,
+    bodies: &mut Vec<Body>,
+    layouts: &mut Vec<Layout>,
+) -> Result<(), Refusal> {
+    for (owner, name) in [
+        (DelegatedOwner::CatalogueRequired, "native_schema_required"),
+        (
+            DelegatedOwner::CatalogueAvailable,
+            "native_schema_available",
+        ),
+    ] {
+        let mut delegates = caller.delegates.iter().filter(|row| row.owner == owner);
+        let actual = delegates.next().ok_or(Refusal::Source)?;
+        if delegates.next().is_some()
+            || actual.source.callee != name
+            || actual.population != Count::PopulationAxis(PopulationAxis::Scopes)
+        {
+            return Err(Refusal::Source);
+        }
+        callers.push(actual.source.clone());
+        let identity = format!("Native::{name}");
+        bodies.push(body(
+            &identity,
+            selected(sources, name)?,
+            calls.coordinator.get(&identity).ok_or(Refusal::Source)?,
+            true,
+        )?);
+        layouts.push(layout(&identity, "input", "&str", 1));
+        if owner == DelegatedOwner::CatalogueRequired {
+            layouts.push(layout(&identity, "return", "bool", 1));
+        } else {
+            layouts.push(layout(
+                &identity,
+                "is_some receiver",
+                "&Option<&'static str>",
+                4,
+            ));
+            layouts.push(layout(&identity, "is_some result / return", "bool", 4));
+        }
+    }
+    Ok(())
+}
+
+fn append_catalogue(
+    source: &CatalogueStorageSource,
+    calls: &work::SourceCallCensus,
+    bodies: &mut Vec<Body>,
+    layouts: &mut Vec<Layout>,
+) -> Result<(), Refusal> {
+    append_forwarders(source, calls, bodies, layouts)?;
+    append_selectors(source, calls, bodies, layouts)
+}
+
+fn append_forwarders(
+    source: &CatalogueStorageSource,
+    calls: &work::SourceCallCensus,
+    bodies: &mut Vec<Body>,
+    layouts: &mut Vec<Layout>,
+) -> Result<(), Refusal> {
+    for function in &source.forwarding.functions {
+        let name = function.sig.ident.to_string();
+        let census = calls.formats.get(&name).ok_or(Refusal::Source)?;
+        if source
+            .forwarding
+            .calls
+            .iter()
+            .filter(|row| row.function == name)
+            .count()
+            != 1
+        {
+            return Err(Refusal::Source);
+        }
+        bodies.push(body(&format!("staging::{name}"), function, census, false)?);
+        layouts.push(layout(&format!("staging::{name}"), "input", "&str", 1));
+        layouts.push(layout(
+            &format!("staging::{name}"),
+            "return",
+            if name == "native_owner" {
+                "Option<&'static str>"
+            } else {
+                "bool"
+            },
+            1,
+        ));
+    }
+    Ok(())
+}
+
+fn append_selectors(
+    source: &CatalogueStorageSource,
+    calls: &work::SourceCallCensus,
+    bodies: &mut Vec<Body>,
+    layouts: &mut Vec<Layout>,
+) -> Result<(), Refusal> {
+    for function in &source.generated {
+        let source_function: &syn::ItemFn = function;
+        let name = function.sig.ident.to_string();
+        let census = calls.dispatch.get(&name).ok_or(Refusal::Source)?;
+        if name != "native_owner" && name != "native_required" {
+            return Err(Refusal::Source);
+        }
+        let is_macro = matches!(function.block.stmts.as_slice(),
+            [syn::Stmt::Expr(syn::Expr::Macro(value), None)]
+            if value.attrs.is_empty() && value.mac.path.is_ident("matches")
+                && matches!(value.mac.delimiter, syn::MacroDelimiter::Paren(_)));
+        let row = if is_macro && name == "native_required" {
+            if !census.is_empty() {
+                return Err(Refusal::Source);
+            }
+            let identity = format!("generated::{name}");
+            let own = source_events::inspect_literal_required(
+                &identity,
+                function,
+                &source.selection.required_names,
+            )
+            .map_err(|_error| Refusal::Source)?;
+            Body {
+                identity,
+                original: source_function.clone().into(),
+                own,
+                calls: census.clone(),
+            }
+        } else {
+            body(&format!("generated::{name}"), function, census, false)?
+        };
+        bodies.push(row);
+        layouts.push(layout(&format!("generated::{name}"), "input", "&str", 1));
+        layouts.push(layout(
+            &format!("generated::{name}"),
+            "return",
+            if name == "native_owner" {
+                "Option<&'static str>"
+            } else {
+                "bool"
+            },
+            if name == "native_owner" { 4 } else { 1 },
+        ));
+    }
+    Ok(())
+}
+
+fn zero(numeric: &CurrentPremiseObservation) -> Result<WorkLedger, Refusal> {
+    numeric
+        .caller()
+        .shell(Shell::Primitive, 0, &[])
+        .map_err(|_error| Refusal::Numeric)
+}
+
+fn repeat(
+    numeric: &CurrentPremiseObservation,
+    mut row: WorkLedger,
+    mut scopes: u64,
+) -> Result<WorkLedger, Refusal> {
+    let mut total = zero(numeric)?;
+    while scopes != 0 {
+        if scopes & 1 != 0 {
+            total = total
+                .with_disjoint_helper_work(&row)
+                .ok_or(Refusal::Overflow)?;
+        }
+        scopes >>= 1_u32;
+        if scopes != 0 {
+            row = row
+                .clone()
+                .with_disjoint_helper_work(&row)
+                .ok_or(Refusal::Overflow)?;
+        }
+    }
+    Ok(total)
+}
+
+// Per-attempt Native -> staging -> generated owner lookup only. Native
+// wrapper inputs and its consuming adapter retain their existing owners.
+pub(in crate::schema_validation::report) struct NativeOwnerLookup<'a> {
+    owner: &'a CatalogueSourceWork,
+    census: &'a work::SourceCallCensus,
+    entry: OriginalCall,
+    bodies: [&'a Body; 2],
+    layouts: [&'a Layout; 4],
+    literals: Vec<StringHelper>,
+    constructors: u64,
+}
+
+impl CatalogueSourceWork {
+    pub(in crate::schema_validation::report) fn layouts(&self) -> &[Layout] {
+        &self.layouts
+    }
+
+    pub(in crate::schema_validation::report) fn upper(
+        &self,
+        numeric: &CurrentPremiseObservation,
+        scopes: u64,
+        values: &impl Fn(&Layout) -> Option<u64>,
+    ) -> Result<WorkLedger, Refusal> {
+        let transfers = self
+            .layouts
+            .iter()
+            .map(|request| {
+                let bytes = values(request).ok_or_else(|| Refusal::Layout(request.clone()))?;
+                if bytes == 0 {
+                    return Err(Refusal::Layout(request.clone()));
+                }
+                Ok(Transfer {
+                    stride: Some(bytes),
+                    handoffs: request.handoffs,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let moved = numeric
+            .caller()
+            .representation_transfers(&transfers)
+            .map_err(|_error| Refusal::Numeric)?;
+        // Constructor/consuming Option protocols only; no H for own wrappers.
+        let shells = numeric
+            .coordinator_base_effects(0, scopes.checked_mul(2).ok_or(Refusal::Overflow)?)
+            .map_err(|_error| Refusal::Numeric)?;
+        let mut total = repeat(numeric, moved, scopes)?
+            .with_disjoint_helper_work(&shells)
+            .ok_or(Refusal::Overflow)?;
+        for row in &self.bodies {
+            let populations: BTreeMap<_, _> = row
+                .own
+                .regions
+                .iter()
+                .map(|region| (region.population.clone(), scopes))
+                .collect();
+            let effect = row
+                .own
+                .own_work(&populations)
+                .map_err(|_error| Refusal::Source)?;
+            total = total
+                .with_disjoint_own_source_work(&effect)
+                .ok_or(Refusal::Overflow)?;
+        }
+        let literal = numeric
+            .r1_source_effects(&[(self.literals.as_slice(), scopes)])
+            .map_err(|_error| Refusal::Numeric)?;
+        total = total
+            .with_disjoint_helper_work(&literal)
+            .ok_or(Refusal::Overflow)?;
+        Ok(total)
+    }
+
+    pub(in crate::schema_validation::report) fn native_owner_lookup<'a>(
+        &'a self,
+        entry: &OriginalCall,
+        census: &'a work::SourceCallCensus,
+    ) -> Result<NativeOwnerLookup<'a>, Refusal> {
+        let mut actual = census
+            .coordinator
+            .get("Native::validate_native_parameters")
+            .ok_or(Refusal::Source)?
+            .iter()
+            .filter(|call| call.callee == "super :: staging :: native_owner");
+        if actual.next() != Some(entry)
+            || actual.next().is_some()
+            || entry.receiver.is_some()
+            || entry.arguments.as_slice() != ["name"]
+        {
+            return Err(Refusal::Source);
+        }
+        let bodies = [
+            self.lookup_body("staging::native_owner", census, true)?,
+            self.lookup_body("generated::native_owner", census, false)?,
+        ];
+        let layouts = self.lookup_layouts()?;
+        let literals = self
+            .source
+            .selection
+            .public_owners
+            .keys()
+            .map(|name| {
+                u64::try_from(name.len())
+                    .map(|bytes| StringHelper::LiteralComparison { bytes })
+                    .map_err(|_error| Refusal::Overflow)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let constructors = lookup_constructors(&bodies[1].original)?;
+        Ok(NativeOwnerLookup {
+            owner: self,
+            census,
+            entry: entry.clone(),
+            bodies,
+            layouts,
+            literals,
+            constructors,
+        })
+    }
+
+    fn lookup_body(
+        &self,
+        identity: &str,
+        census: &work::SourceCallCensus,
+        staging: bool,
+    ) -> Result<&Body, Refusal> {
+        let mut rows = self.bodies.iter().filter(|body| body.identity == identity);
+        let row = rows.next().ok_or(Refusal::Source)?;
+        if rows.next().is_some() {
+            return Err(Refusal::Source);
+        }
+        let functions = if staging {
+            self.source.forwarding.functions.as_slice()
+        } else {
+            self.source.generated.as_slice()
+        };
+        let mut originals = functions
+            .iter()
+            .filter(|function| function.sig.ident == "native_owner");
+        let original = originals.next().ok_or(Refusal::Source)?;
+        if originals.next().is_some() {
+            return Err(Refusal::Source);
+        }
+        let calls = if staging {
+            &census.formats
+        } else {
+            &census.dispatch
+        };
+        let rebuilt = body(
+            identity,
+            original,
+            calls.get("native_owner").ok_or(Refusal::Source)?,
+            false,
+        )?;
+        if row != &rebuilt {
+            return Err(Refusal::Source);
+        }
+        Ok(row)
+    }
+
+    fn lookup_layouts(&self) -> Result<[&Layout; 4], Refusal> {
+        let selected = self
+            .layouts
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request.function.as_str(),
+                    "staging::native_owner" | "generated::native_owner"
+                )
+            })
+            .collect::<Vec<_>>();
+        let expected = [
+            layout("staging::native_owner", "input", "&str", 1),
+            layout("staging::native_owner", "return", "Option<&'static str>", 1),
+            layout("generated::native_owner", "input", "&str", 1),
+            layout(
+                "generated::native_owner",
+                "return",
+                "Option<&'static str>",
+                4,
+            ),
+        ];
+        if selected.len() != expected.len()
+            || selected
+                .iter()
+                .zip(&expected)
+                .any(|(actual, expected_port)| *actual != expected_port)
+        {
+            return Err(Refusal::Source);
+        }
+        selected.try_into().map_err(|_rows| Refusal::Source)
+    }
+}
+
+// Sum all source alternatives, including the None fallback. This deliberately
+// avoids a new numeric assumption about a selected branch: each actual match
+// chooses at most one of these constructor alternatives.
+fn lookup_constructors(function: &syn::ItemFn) -> Result<u64, Refusal> {
+    let [syn::Stmt::Expr(syn::Expr::Match(choice), None)] = function.block.stmts.as_slice() else {
+        return Err(Refusal::Source);
+    };
+    if choice.arms.is_empty() {
+        return Err(Refusal::Source);
+    }
+    for arm in &choice.arms {
+        if matches!(&arm.pat, syn::Pat::Guard(_)) || !arm.attrs.is_empty() {
+            return Err(Refusal::Source);
+        }
+        let constructor = if let syn::Expr::Call(call) = arm.body.as_ref() {
+            matches!(call.func.as_ref(),
+                syn::Expr::Path(path) if path.qself.is_none() && path.path.is_ident("Some"))
+                && call.args.len() == 1
+                && matches!(call.args.first(), Some(syn::Expr::Lit(literal))
+                    if matches!(&literal.lit, syn::Lit::Str(_)))
+        } else if let syn::Expr::Path(path) = arm.body.as_ref() {
+            path.qself.is_none() && path.path.is_ident("None")
+        } else {
+            false
+        };
+        if !constructor {
+            return Err(Refusal::Source);
+        }
+    }
+    u64::try_from(choice.arms.len()).map_err(|_error| Refusal::Overflow)
+}
+
+impl NativeOwnerLookup<'_> {
+    pub(in crate::schema_validation::report) fn entry(&self) -> &OriginalCall {
+        &self.entry
+    }
+
+    fn check(&self) -> Result<(), Refusal> {
+        let fresh = self.owner.native_owner_lookup(&self.entry, self.census)?;
+        if self.bodies != fresh.bodies
+            || self.layouts != fresh.layouts
+            || self.literals != fresh.literals
+            || self.constructors != fresh.constructors
+        {
+            return Err(Refusal::Source);
+        }
+        Ok(())
+    }
+
+    pub(in crate::schema_validation::report) fn upper(
+        &self,
+        numeric: &CurrentPremiseObservation,
+        entries: u64,
+        values: &impl Fn(&Layout) -> Option<u64>,
+    ) -> Result<WorkLedger, Refusal> {
+        self.check()?;
+        // Validate every original port before a zero entry population.
+        let transfers = self
+            .layouts
+            .iter()
+            .map(|request| {
+                let bytes = values(request).ok_or_else(|| Refusal::Layout((*request).clone()))?;
+                if bytes == 0 {
+                    return Err(Refusal::Layout((*request).clone()));
+                }
+                Ok(Transfer {
+                    stride: Some(bytes),
+                    handoffs: request.handoffs,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let moved = numeric
+            .caller()
+            .representation_transfers(&transfers)
+            .map_err(|_error| Refusal::Numeric)?;
+        let mut total = repeat(numeric, moved, entries)?;
+        let shells = numeric
+            .coordinator_base_effects(
+                0,
+                self.constructors
+                    .checked_mul(entries)
+                    .ok_or(Refusal::Overflow)?,
+            )
+            .map_err(|_error| Refusal::Numeric)?;
+        total = total
+            .with_disjoint_helper_work(&shells)
+            .ok_or(Refusal::Overflow)?;
+        for row in self.bodies {
+            let populations = row
+                .own
+                .regions
+                .iter()
+                .map(|region| (region.population.clone(), entries))
+                .collect();
+            let effect = row
+                .own
+                .own_work(&populations)
+                .map_err(|_error| Refusal::Source)?;
+            total = total
+                .with_disjoint_own_source_work(&effect)
+                .ok_or(Refusal::Overflow)?;
+        }
+        let literal = numeric
+            .r1_source_effects(&[(self.literals.as_slice(), entries)])
+            .map_err(|_error| Refusal::Numeric)?;
+        total
+            .with_disjoint_helper_work(&literal)
+            .ok_or(Refusal::Overflow)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn assert_native_lookup(
+    source: &CatalogueSourceWork,
+    numeric: &CurrentPremiseObservation,
+    census: &work::SourceCallCensus,
+) {
+    let entry = census.coordinator["Native::validate_native_parameters"]
+        .iter()
+        .find(|call| call.callee == "super :: staging :: native_owner")
+        .unwrap();
+    let mut lookup = source.native_owner_lookup(entry, census).unwrap();
+    assert_eq!(lookup.entry(), entry);
+    assert_eq!(
+        lookup.bodies.map(|body| body.identity.as_str()),
+        ["staging::native_owner", "generated::native_owner"]
+    );
+    assert_eq!(lookup.layouts.len(), 4);
+    let missing = lookup.layouts[0].clone();
+    assert_eq!(
+        lookup.upper(numeric, 0, &|_| None),
+        Err(Refusal::Layout(missing))
+    );
+    assert_eq!(lookup.upper(numeric, 0, &|_| Some(8)), zero(numeric));
+    let first = lookup.upper(numeric, 1, &|_| Some(8)).unwrap();
+    assert_eq!(
+        lookup.upper(numeric, 2, &|_| Some(8)),
+        Ok(first.clone().with_disjoint_helper_work(&first).unwrap())
+    );
+    assert_eq!(
+        lookup.upper(numeric, u64::MAX, &|_| Some(8)),
+        Err(Refusal::Overflow)
+    );
+    let saved = lookup.constructors;
+    lookup.constructors = 0;
+    assert_eq!(lookup.upper(numeric, 0, &|_| Some(8)), Err(Refusal::Source));
+    lookup.constructors = saved;
+    lookup.literals.clear();
+    assert_eq!(lookup.upper(numeric, 0, &|_| Some(8)), Err(Refusal::Source));
+    let mut aliased_ports = source.native_owner_lookup(entry, census).unwrap();
+    aliased_ports.layouts[1] = aliased_ports.layouts[0];
+    assert_eq!(
+        aliased_ports.upper(numeric, 0, &|_| Some(8)),
+        Err(Refusal::Source)
+    );
+    let mut wrong_body = source.native_owner_lookup(entry, census).unwrap();
+    wrong_body.bodies[1] = wrong_body.bodies[0];
+    assert_eq!(
+        wrong_body.upper(numeric, 0, &|_| Some(8)),
+        Err(Refusal::Source)
+    );
+    let mut changed_body = source
+        .lookup_body("generated::native_owner", census, false)
+        .unwrap()
+        .clone();
+    changed_body.own.events.first_mut().unwrap().units[0] = u64::MAX;
+    let mut changed_own = source.native_owner_lookup(entry, census).unwrap();
+    changed_own.bodies[1] = &changed_body;
+    assert_eq!(
+        changed_own.upper(numeric, 0, &|_| Some(8)),
+        Err(Refusal::Source)
+    );
+    let mut changed = entry.clone();
+    changed.arguments = vec!["other_name".to_owned()];
+    assert!(matches!(
+        source.native_owner_lookup(&changed, census),
+        Err(Refusal::Source)
+    ));
+}
+
+#[cfg(test)]
+pub(super) fn assert_current(source: &CatalogueSourceWork, numeric: &CurrentPremiseObservation) {
+    assert_eq!(source.bodies.len(), 6);
+    assert_eq!(source.callers.len(), 2);
+    assert_eq!(source.source.generated.len(), 2);
+    for row in &source.bodies {
+        let identity = if row.identity.starts_with("Native::") {
+            row.identity.clone()
+        } else {
+            row.original.sig.ident.to_string()
+        };
+        assert_eq!(row.calls, original_calls(&identity, &row.original.block));
+    }
+    assert_eq!(source.layouts().len(), 13);
+    let missing = source.layouts().first().unwrap().clone();
+    assert_eq!(
+        source.upper(numeric, 0, &|_| None),
+        Err(Refusal::Layout(missing))
+    );
+    let empty = source.upper(numeric, 0, &|_| Some(8)).unwrap();
+    assert_eq!(empty, zero(numeric).unwrap());
+    let first = source.upper(numeric, 1, &|_| Some(8)).unwrap();
+    let second = source.upper(numeric, 2, &|_| Some(8)).unwrap();
+    assert_eq!(
+        second,
+        first.clone().with_disjoint_helper_work(&first).unwrap()
+    );
+    source_events::assert_literal_required_controls();
+}

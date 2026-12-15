@@ -25,8 +25,8 @@ mod caller;
 pub(super) mod closure_env;
 mod context;
 pub(super) use context::{
-    CoordinatorHelper, CoordinatorProjection, CoordinatorSources, CoordinatorStage,
-    CoordinatorWork, OwnPopulationBound, TransferPort, TransferScope,
+    BudgetSetupSource, CoordinatorHelper, CoordinatorProjection, CoordinatorSources,
+    CoordinatorStage, CoordinatorWork, OwnPopulationBound, TransferPort, TransferScope,
 };
 mod entropy;
 mod generated_formats;

@@ -344,6 +344,10 @@ fn child_signatures(
         (
             "device",
             syn::parse_quote! {
+                #[expect(
+                    clippy::too_many_lines,
+                    reason = "one exhaustive Device adapter keeps every typed slot and sparse field compile-checked"
+                )]
                 pub(crate) fn device(device: &mut Device, mutation: &mut Mutation<'_>) -> Result<(), AuctionError> {}
             },
         ),
@@ -621,7 +625,7 @@ fn caller_handoffs(ast: &CallerAst) -> Result<CallerHandoffs, Refusal> {
             keep_bits,
             audit,
             scope_limits.max_nodes,
-            MAX_CONSTRUCTION_DEPTH
+            MAX_CONSTRUCTION_DEPTH,
         )))?,
         selected(&syn::parse_quote!(apply_classified(
             &mut pbr.request,

@@ -8,7 +8,7 @@
 
 use super::{ContextBinding, ContextSources, Refusal, SourceRole};
 use crate::schema_validation::operations::source_syntax::{
-    literal_doc, literal_root_doc, parse_file, tokens, without_docs,
+    Ast, literal_doc, literal_root_doc, parse_file, tokens, without_docs,
 };
 use auctioneer_bidder::schema::SchemaInputLimits;
 use serde_json::Value;
@@ -91,6 +91,16 @@ pub(super) fn checked_definitions(
 pub(in crate::schema_validation) struct CoordinatorSources {
     definitions: Vec<(SourceRole, syn::Item)>,
     native_initialization: Vec<(SourceRole, syn::Item)>,
+    // Setup evidence only; excluded from definitions/calls/forwarding.
+    native_budget_setup: Option<syn::ItemFn>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct BudgetSetupSource {
+    pub factory: Ast<syn::ItemFn>,
+    pub constructor: Ast<syn::ImplItemFn>,
+    // The actual constructor field expression, never a substituted constant.
+    pub allowance: Ast<syn::Expr>,
 }
 
 impl Debug for CoordinatorSources {
@@ -98,6 +108,7 @@ impl Debug for CoordinatorSources {
         f.debug_struct("CoordinatorSources")
             .field("definitions", &self.definitions.len())
             .field("native_initialization", &self.native_initialization.len())
+            .field("native_budget_setup", &self.native_budget_setup.is_some())
             .finish()
     }
 }
@@ -189,15 +200,44 @@ impl CoordinatorSources {
     pub(super) fn retain(
         definitions: Vec<(SourceRole, syn::Item)>,
         native_initialization: Vec<(SourceRole, syn::Item)>,
+        native_budget_setup: Option<syn::ItemFn>,
     ) -> Self {
         Self {
             definitions,
             native_initialization,
+            native_budget_setup,
         }
     }
 
     pub(in crate::schema_validation) fn definitions(&self) -> &[(SourceRole, syn::Item)] {
         &self.definitions
+    }
+
+    // Setup/source evidence only. This adds no execution-body or call census.
+    pub(in crate::schema_validation) fn budget_setup_source(
+        &self,
+    ) -> Result<BudgetSetupSource, Refusal> {
+        checked_retained_items(&self.definitions, SourceRole::Budget, budget_recipe())?;
+        let factory = self
+            .native_budget_setup
+            .as_ref()
+            .ok_or(Refusal::SourceShape(SourceRole::Native))?;
+        let supported = native_budget_setup_recipe();
+        let actual = syn::Item::Fn(factory.clone());
+        if !supported
+            .items
+            .iter()
+            .any(|item| recipe_item_matches(&actual, item))
+        {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        }
+        let constructor = retained_budget_constructor(&self.definitions)?;
+        let allowance = budget_constructor_allowance(constructor)?;
+        Ok(BudgetSetupSource {
+            factory: factory.clone().into(),
+            constructor: constructor.clone().into(),
+            allowance: allowance.clone().into(),
+        })
     }
 
     // The parent reuses its existing policy matcher on this actual definition
@@ -475,6 +515,158 @@ fn checked_retained_items(
         }
     }
     Ok(())
+}
+
+fn retained_budget_constructor(
+    definitions: &[(SourceRole, syn::Item)],
+) -> Result<&syn::ImplItemFn, Refusal> {
+    let mut selected = None;
+    for (role, item) in definitions {
+        if *role == SourceRole::Budget
+            && let syn::Item::Impl(implementation) = item
+            && tokens(&implementation.self_ty) == "SchemaWorkBudget"
+        {
+            for member in &implementation.items {
+                if let syn::ImplItem::Fn(function) = member
+                    && function.sig.ident == "new"
+                    && selected.replace(function).is_some()
+                {
+                    return Err(Refusal::SourceShape(SourceRole::Budget));
+                }
+            }
+        }
+    }
+    selected.ok_or(Refusal::SourceShape(SourceRole::Budget))
+}
+
+fn budget_constructor_allowance(constructor: &syn::ImplItemFn) -> Result<&syn::Expr, Refusal> {
+    let [syn::Stmt::Expr(syn::Expr::Struct(value), None)] = constructor.block.stmts.as_slice()
+    else {
+        return Err(Refusal::SourceShape(SourceRole::Budget));
+    };
+    let mut remaining = value
+        .fields
+        .iter()
+        .filter(|field| matches!(&field.member, syn::Member::Named(name) if name == "remaining"));
+    let field = remaining
+        .next()
+        .ok_or(Refusal::SourceShape(SourceRole::Budget))?;
+    if remaining.next().is_some() {
+        return Err(Refusal::SourceShape(SourceRole::Budget));
+    }
+    Ok(&field.expr)
+}
+
+fn select_native_budget_setup(parsed: &syn::File) -> Result<Option<syn::ItemFn>, Refusal> {
+    let mut selected = parsed.items.iter().filter(|item| {
+        matches!(item, syn::Item::Fn(function)
+            if function.sig.ident == "native_schema_work_budget")
+    });
+    let Some(actual) = selected.next() else {
+        return Ok(None);
+    };
+    if selected.next().is_some() {
+        return Err(Refusal::SourceShape(SourceRole::Native));
+    }
+    let supported = native_budget_setup_recipe();
+    if !supported
+        .items
+        .iter()
+        .any(|item| recipe_item_matches(actual, item))
+    {
+        return Err(Refusal::SourceShape(SourceRole::Native));
+    }
+    let syn::Item::Fn(function) = actual else {
+        return Err(Refusal::SourceShape(SourceRole::Native));
+    };
+    Ok(Some(function.clone()))
+}
+
+fn native_budget_setup_recipe() -> syn::File {
+    syn::parse_quote! {
+        #[must_use]
+        pub const fn native_schema_work_budget(funded_scratch: u64) -> SchemaWorkBudget {
+            SchemaWorkBudget::new(SchemaWorkLimits::new(
+                SINGLE_WORK,
+                AUCTION_WORK,
+                funded_scratch,
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn assert_budget_setup_source(source: &CoordinatorSources) {
+    let actual = source.budget_setup_source().unwrap();
+    assert_eq!(actual.factory.sig.ident, "native_schema_work_budget");
+    assert_eq!(actual.constructor.sig.ident, "new");
+    let expected: syn::Expr = syn::parse_quote!(limits.auction_work_units);
+    assert_eq!(tokens(&*actual.allowance), tokens(&expected));
+    assert!(!source.definitions.iter().any(|(role, item)| {
+        *role == SourceRole::Native
+            && matches!(item, syn::Item::Fn(function)
+                if function.sig.ident == "native_schema_work_budget")
+    }));
+
+    let mut missing = CoordinatorSources::retain(
+        source.definitions.clone(),
+        source.native_initialization.clone(),
+        None,
+    );
+    assert_eq!(
+        missing.budget_setup_source(),
+        Err(Refusal::SourceShape(SourceRole::Native))
+    );
+    missing.native_budget_setup = Some((*actual.factory).clone());
+    assert_eq!(missing.budget_setup_source(), Ok(actual.clone()));
+    let factory = missing.native_budget_setup.as_mut().unwrap();
+    factory.sig.ident = syn::Ident::new("wrong_budget", factory.sig.ident.span());
+    assert_eq!(
+        missing.budget_setup_source(),
+        Err(Refusal::SourceShape(SourceRole::Native))
+    );
+
+    let mut wrong_allowance = CoordinatorSources::retain(
+        source.definitions.clone(),
+        source.native_initialization.clone(),
+        source.native_budget_setup.clone(),
+    );
+    let changed_constructor = wrong_allowance
+        .definitions
+        .iter_mut()
+        .filter(|(role, _)| *role == SourceRole::Budget)
+        .filter_map(|(_, item)| {
+            if let syn::Item::Impl(implementation) = item {
+                Some(implementation)
+            } else {
+                None
+            }
+        })
+        .flat_map(|implementation| &mut implementation.items)
+        .find_map(|member| {
+            if let syn::ImplItem::Fn(function) = member
+                && function.sig.ident == "new"
+            {
+                Some(function)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let syn::Stmt::Expr(syn::Expr::Struct(value), None) =
+        changed_constructor.block.stmts.first_mut().unwrap()
+    else {
+        panic!("actual budget constructor before-state");
+    };
+    for field in &mut value.fields {
+        if matches!(&field.member, syn::Member::Named(name) if name == "remaining") {
+            field.expr = syn::parse_quote!(limits.single_evaluation_work_units);
+        }
+    }
+    assert_eq!(
+        wrong_allowance.budget_setup_source(),
+        Err(Refusal::SourceShape(SourceRole::Budget))
+    );
 }
 
 pub(super) fn retained_budget_evaluate(
@@ -1413,6 +1605,7 @@ pub(super) struct MatchedDefinitions {
     pub limits: SchemaInputLimits,
     pub definitions: Vec<(SourceRole, syn::Item)>,
     pub native_initialization: Vec<(SourceRole, syn::Item)>,
+    pub native_budget_setup: Option<syn::ItemFn>,
     pub calls: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
     pub forwarding: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
 }
@@ -1426,6 +1619,7 @@ pub(super) fn matched_definitions(
     let mut definitions = Vec::new();
     let mut forwarding = BTreeMap::new();
     let mut native_initialization = Vec::new();
+    let mut native_budget_setup = None;
     for (role, bytes, supported) in [
         (SourceRole::Native, sources.native, native_recipe()),
         (SourceRole::Budget, sources.budget, budget_recipe()),
@@ -1447,6 +1641,7 @@ pub(super) fn matched_definitions(
             checked_json_field_scope(&parsed, &supported)?;
         }
         if role == SourceRole::Native {
+            native_budget_setup = select_native_budget_setup(&parsed)?;
             let selected = require_recipe(&parsed, native_initialization_recipe(), role)?
                 .into_iter()
                 .map(|item| (role, item))
@@ -1487,6 +1682,7 @@ pub(super) fn matched_definitions(
         limits,
         definitions,
         native_initialization,
+        native_budget_setup,
         calls,
         forwarding,
     })

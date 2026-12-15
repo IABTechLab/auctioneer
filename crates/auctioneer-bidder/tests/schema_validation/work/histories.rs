@@ -159,6 +159,7 @@ fn fresh_schedule(sources: &ContextSources<'_>) -> Result<FreshSchedule, Refusal
         coordinator_source: context::CoordinatorSources::retain(
             matched.definitions,
             matched.native_initialization,
+            matched.native_budget_setup,
         ),
     })
 }
@@ -643,6 +644,7 @@ mod tests {
                 "Native::validate_native_parameters",
             ]
         );
+        context::assert_budget_setup_source(&handoff.coordinator_source);
         assert_retained_native_policy(&handoff);
         assert_native_budget_profiles(&handoff);
         assert_native_budget_work(&handoff);
@@ -750,8 +752,11 @@ mod tests {
             matches!(removed, (SourceRole::Native, syn::Item::Fn(function))
             if function.sig.ident == "validate_native_parameters")
         );
-        let missing =
-            context::CoordinatorSources::retain(definitions, matched.native_initialization);
+        let missing = context::CoordinatorSources::retain(
+            definitions,
+            matched.native_initialization,
+            matched.native_budget_setup,
+        );
         assert_eq!(
             missing.native_policy().err(),
             Some(super::super::Refusal::SourceShape(SourceRole::Native))
@@ -1047,7 +1052,11 @@ mod tests {
             matches!(removed, (SourceRole::Native, syn::Item::Static(value))
             if value.ident == "INITIALIZED")
         );
-        let missing = context::CoordinatorSources::retain(matched.definitions, initialization);
+        let missing = context::CoordinatorSources::retain(
+            matched.definitions,
+            initialization,
+            matched.native_budget_setup,
+        );
         assert_eq!(
             missing.native_budget_profiles(&matched.calls, 0).err(),
             Some(super::super::Refusal::SourceShape(SourceRole::Native))

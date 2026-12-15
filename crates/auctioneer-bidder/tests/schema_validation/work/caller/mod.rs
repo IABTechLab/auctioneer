@@ -611,6 +611,33 @@ pub(in crate::schema_validation) struct CallerAdmissionSource {
 }
 
 impl CallerInspection {
+    // Reuse the checked whole caller prefix: this initialization precedes the
+    // per-bidder loop, which borrows the same output through schema admission.
+    pub(in crate::schema_validation) fn shared_schema_budget_source(
+        &self,
+    ) -> Result<OriginalCall, CallerStorageRefusal> {
+        self.storage_source()?;
+        checked_storage_recipe(&self.ast).map_err(|_error| CallerStorageRefusal::CallerRecipe)?;
+        let source = context_anchor(SourceRole::ExchangeRun, "run_auction");
+        let site = byte_source_site(
+            &self.ast,
+            source,
+            &quote!(native_schema_work_budget(ctx.schema_scratch_bytes)),
+        )?;
+        let calls = self
+            .functions
+            .get(&source.function_identity())
+            .ok_or(CallerStorageRefusal::OwnershipSite)?;
+        let mut selected = calls
+            .iter()
+            .filter(|call| call.expression == site.expression());
+        let original = selected.next().ok_or(CallerStorageRefusal::OwnershipSite)?;
+        if selected.next().is_some() || original.receiver.is_some() {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
+        Ok(original.clone())
+    }
+
     pub(in crate::schema_validation) fn checked_work_body(
         &self,
         source: SourceAnchor,
@@ -9192,6 +9219,105 @@ pub(super) mod tests {
             row.sha256 = digest(&row.bytes);
             assert_imp_support_refusal(context, &changed);
         }
+    }
+
+    #[test]
+    fn imp_preservation_device_header_keeps_exact_source_attributes() {
+        let context = context();
+        let rows = sources();
+        let inspected =
+            super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap();
+        let admission = inspected.admission_stack_source().unwrap();
+        assert_eq!(
+            inspected.imp_preservation_source(&admission).map(|_| ()),
+            Ok(())
+        );
+        for conditional in [false, true] {
+            let mut changed = rows.clone();
+            let row = changed
+                .iter_mut()
+                .find(|row| row.unit == CallerUnit::ScrubFields)
+                .unwrap();
+            let mut parsed = syntax(&row.bytes);
+            let adapter = parsed
+                .items
+                .iter_mut()
+                .find_map(|item| {
+                    if let syn::Item::Fn(function) = item
+                        && function.sig.ident == "device"
+                    {
+                        Some(function)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            assert_eq!(adapter.attrs.len(), 1);
+            assert!(
+                adapter
+                    .attrs
+                    .iter()
+                    .all(|attribute| attribute.path().is_ident("expect"))
+            );
+            let original = tokens(adapter);
+            if conditional {
+                adapter
+                    .attrs
+                    .push(syn::parse_quote!(#[cfg(feature = "unreviewed")]));
+            } else {
+                adapter.attrs.clear();
+            }
+            assert_ne!(tokens(adapter), original);
+            row.bytes = parsed.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            assert_imp_support_refusal(&context, &changed);
+        }
+    }
+
+    #[test]
+    fn imp_preservation_handoff_keeps_original_call_punctuation() {
+        let context = context();
+        let rows = sources();
+        let inspected =
+            super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap();
+        let admission = inspected.admission_stack_source().unwrap();
+        let receipt = inspected.imp_preservation_source(&admission).unwrap();
+        let source = super::context_anchor(SourceRole::ExchangeRun, "scrub_bidder_requests");
+        let call = admission
+            .unexpanded_imp_mutations
+            .iter()
+            .find(|call| call.callee == "apply_classified_with_limits")
+            .unwrap();
+        let original: syn::Expr = syn::parse_quote!(apply_classified_with_limits(
+            &mut pbr.request,
+            disclosure,
+            keep_bits,
+            audit,
+            scope_limits.max_nodes,
+            MAX_CONSTRUCTION_DEPTH,
+        ));
+        let missing_comma: syn::Expr = syn::parse_quote!(apply_classified_with_limits(
+            &mut pbr.request,
+            disclosure,
+            keep_bits,
+            audit,
+            scope_limits.max_nodes,
+            MAX_CONSTRUCTION_DEPTH
+        ));
+        assert_eq!(call.expression, tokens(&original));
+        assert_ne!(call.expression, tokens(&missing_comma));
+        let expressions =
+            super::CallerStackExpressions::new(source, inspected.checked_body(source).unwrap());
+        assert_eq!(
+            expressions.site(&missing_comma).err(),
+            Some(CallerStackRefusal::NotDerived)
+        );
+        assert!(
+            receipt
+                .handoffs()
+                .iter()
+                .any(|site| site.source() == source && site.expression() == call.expression)
+        );
     }
 
     fn assert_imp_support_refusal(context: &ContextSources<'_>, rows: &[CallerSource]) {

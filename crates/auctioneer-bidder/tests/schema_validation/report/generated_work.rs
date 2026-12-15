@@ -143,6 +143,7 @@ pub(super) fn assert_numeric_consistency(inspection: &super::ReportInspection) {
         cache_inline_bytes: Some(super::component_cache_inline_bytes()),
         transfers,
     };
+    super::attempts::assert_inspection(inspection, &layouts);
     let complete = inspection
         .numeric
         .generated()

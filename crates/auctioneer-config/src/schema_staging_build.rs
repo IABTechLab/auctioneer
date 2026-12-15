@@ -1428,6 +1428,11 @@ fn record_source_inputs(
         "crates/auctioneer-exchange/src/response.rs",
         "crates/auctioneer-bidder/src/lib.rs",
         "crates/auctioneer-bidder/src/types.rs",
+        "crates/auctioneer-exchange/src/privacy_projection.rs",
+        "crates/auctioneer-exchange/src/scrub/classified.rs",
+        "crates/auctioneer-exchange/src/scrub/fields.rs",
+        "crates/auctioneer-exchange/src/scrub/mod.rs",
+        "crates/auctioneer-exchange/src/scrub/limits.rs",
     ] {
         add_file(
             inputs,

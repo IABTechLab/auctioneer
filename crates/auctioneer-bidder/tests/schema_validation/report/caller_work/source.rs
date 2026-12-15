@@ -30,7 +30,7 @@ pub(in crate::schema_validation) enum Refusal {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(in crate::schema_validation) enum Axis {
+pub(in crate::schema_validation) enum PopulationAxis {
     Scopes,
     Impressions,
     Predicates,
@@ -43,7 +43,7 @@ pub(in crate::schema_validation) enum Axis {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Count {
     Literal(u64),
-    Axis(Axis),
+    PopulationAxis(PopulationAxis),
     Add(Vec<Self>),
     Multiply(Vec<Self>),
     Maximum(Vec<Self>),
@@ -493,17 +493,17 @@ fn populations(body: &CheckedBody, plan: &Plan) -> Result<BTreeMap<Population, C
     let mut populations = BTreeMap::new();
     for region in &plan.regions {
         let count = match &region.population {
-            Population::Function(_) => Count::Axis(match body.role {
-                BodyRole::Admit | BodyRole::Retain => Axis::Scopes,
-                BodyRole::Error => Axis::Errors,
-                BodyRole::View => Axis::Views,
-                BodyRole::JsonField => Axis::Predicates,
+            Population::Function(_) => Count::PopulationAxis(match body.role {
+                BodyRole::Admit | BodyRole::Retain => PopulationAxis::Scopes,
+                BodyRole::Error => PopulationAxis::Errors,
+                BodyRole::View => PopulationAxis::Views,
+                BodyRole::JsonField => PopulationAxis::Predicates,
             }),
             Population::Callback(_) => {
-                Count::Axis(match callback_role(body, &region.expression)? {
-                    CallbackRole::Validation => Axis::Native,
-                    CallbackRole::Clock => Axis::Clock,
-                    CallbackRole::Predicate | CallbackRole::Extension => Axis::Predicates,
+                Count::PopulationAxis(match callback_role(body, &region.expression)? {
+                    CallbackRole::Validation => PopulationAxis::Native,
+                    CallbackRole::Clock => PopulationAxis::Clock,
+                    CallbackRole::Predicate | CallbackRole::Extension => PopulationAxis::Predicates,
                 })
             }
             Population::LoopBody(_) | Population::LoopTest(_) => return Err(Refusal::Population),
@@ -837,8 +837,11 @@ fn application(
         (BodyRole::Admit, 5) => Kernel::VacantEntry { calls: population },
         (BodyRole::Admit, 6) => Kernel::CloneKey { calls: population },
         (BodyRole::Admit, 8) | (BodyRole::Retain, 6) => Kernel::Push {
-            per_scope: Count::Maximum(vec![Count::Literal(1), Count::Axis(Axis::Impressions)]),
-            scopes: Count::Axis(Axis::Scopes),
+            per_scope: Count::Maximum(vec![
+                Count::Literal(1),
+                Count::PopulationAxis(PopulationAxis::Impressions),
+            ]),
+            scopes: Count::PopulationAxis(PopulationAxis::Scopes),
             entry: owners.entry.clone(),
         },
         (BodyRole::Retain, 0) => Kernel::Retain {
@@ -1255,7 +1258,7 @@ fn bind_body(
         projected.delegates.push(DelegatedCall {
             source: body.calls.get(11).ok_or(Refusal::Source)?.clone(),
             owner: DelegatedOwner::NativeExpiryEnvironment,
-            population: Count::Axis(Axis::Native),
+            population: Count::PopulationAxis(PopulationAxis::Native),
         });
     }
     bind_original_calls(
@@ -1282,7 +1285,7 @@ fn bind_body(
             kernel: Kernel::ErrorOwnTransfers {
                 owner: entry.clone(),
                 source: body.source,
-                calls: Count::Axis(Axis::Errors),
+                calls: Count::PopulationAxis(PopulationAxis::Errors),
             },
         });
     }
@@ -1291,7 +1294,7 @@ fn bind_body(
             sources: Vec::new(),
             body: Some((body.source, body.body.clone())),
             kernel: Kernel::BorrowedView {
-                calls: Count::Axis(Axis::Views),
+                calls: Count::PopulationAxis(PopulationAxis::Views),
             },
         });
     }
@@ -1394,7 +1397,7 @@ fn bind_forwarding(projected: &mut Projection) -> Result<(), Refusal> {
         argument: 0,
         expression: "& mut validate".into(),
         creation: adapter.population.clone(),
-        entries: Count::Axis(Axis::Native),
+        entries: Count::PopulationAxis(PopulationAxis::Native),
         inputs: vec![ast_type(syn::parse_quote!(&Value))],
         output: ast_type(syn::parse_quote!(Result<(), NativeSchemaError>)),
         forwards_to: Some((validation.source, validation.argument)),
@@ -1483,7 +1486,7 @@ fn bind_error_population(projected: &mut Projection) -> Result<(), Refusal> {
     let errors = Count::Add(error_calls);
     for body in &mut projected.own {
         for count in body.populations.values_mut() {
-            if *count == Count::Axis(Axis::Errors) {
+            if *count == Count::PopulationAxis(PopulationAxis::Errors) {
                 *count = errors.clone();
             }
         }
@@ -1522,7 +1525,7 @@ fn bind_view_population(projected: &mut Projection) -> Result<(), Refusal> {
     let mut found = false;
     for body in &mut projected.own {
         for count in body.populations.values_mut() {
-            if *count == Count::Axis(Axis::Views) {
+            if *count == Count::PopulationAxis(PopulationAxis::Views) {
                 *count = views.clone();
                 found = true;
             }
@@ -1649,8 +1652,11 @@ fn bind_reporting_kernels(projected: &mut Projection, entry: &Id) -> Result<(), 
         sources: mem::take(&mut projected.pushes),
         body: None,
         kernel: Kernel::Push {
-            per_scope: Count::Maximum(vec![Count::Literal(1), Count::Axis(Axis::Impressions)]),
-            scopes: Count::Axis(Axis::Scopes),
+            per_scope: Count::Maximum(vec![
+                Count::Literal(1),
+                Count::PopulationAxis(PopulationAxis::Impressions),
+            ]),
+            scopes: Count::PopulationAxis(PopulationAxis::Scopes),
             entry: entry.clone(),
         },
     });
@@ -1659,7 +1665,7 @@ fn bind_reporting_kernels(projected: &mut Projection, entry: &Id) -> Result<(), 
         body: None,
         kernel: Kernel::TemporaryErrorDrop {
             owner: entry.clone(),
-            calls: Count::Axis(Axis::Errors),
+            calls: Count::PopulationAxis(PopulationAxis::Errors),
         },
     });
     bind_error_population(projected)?;
@@ -1829,7 +1835,10 @@ pub(super) fn assert_current_source(parts: &CallerWorkParts) {
         .collect::<Vec<_>>();
     assert_eq!(clock.len(), 1);
     assert_eq!(clock[0].source.callee, "now_monotonic");
-    assert_eq!(clock[0].population, Count::Axis(Axis::Clock));
+    assert_eq!(
+        clock[0].population,
+        Count::PopulationAxis(PopulationAxis::Clock)
+    );
     assert_eq!(
         parts
             .delegates

@@ -9643,17 +9643,19 @@ mod coupled_tests {
                 case
             }
 
+            // Delimiter placement is part of the source-cost fixture.
+            #[rustfmt::skip]
             fn property_object_body(two: bool) -> syn::Block {
                 if two {
                     syn::parse_quote!({
                         __cache.reset();
                         match instance {
-                            serde_json::Value::Object(items) => {
-                                items.iter().all(|(key, value)| match key.as_str() {
+                            serde_json::Value::Object(items) => items.iter().all(|(key, value)| {
+                                match key.as_str() {
                                     "a" | "b" => value.is_boolean(),
                                     _ => true,
-                                })
-                            }
+                                }
+                            }),
                             _ => true,
                         }
                     })
@@ -9661,12 +9663,12 @@ mod coupled_tests {
                     syn::parse_quote!({
                         __cache.reset();
                         match instance {
-                            serde_json::Value::Object(items) => {
-                                items.iter().all(|(key, value)| match key.as_str() {
+                            serde_json::Value::Object(items) => items.iter().all(|(key, value)| {
+                                match key.as_str() {
                                     "a" => value.is_boolean(),
                                     _ => true,
-                                })
-                            }
+                                }
+                            }),
                             _ => true,
                         }
                     })

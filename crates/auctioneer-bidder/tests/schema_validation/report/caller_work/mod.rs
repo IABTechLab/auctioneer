@@ -2,9 +2,12 @@
 //! Pricing and the two explicitly unresolved wrapper boundaries stay separate.
 //! The existing outer source window owns the closing identity check.
 
-use super::{CoordinatorSourceWork, StorageWorkFacts, operations, type_support, work};
+use super::{
+    CatalogueStorageSource, CoordinatorSourceWork, StorageWorkFacts, operations, type_support, work,
+};
 
-mod pricing;
+pub(super) mod catalogue;
+pub(super) mod pricing;
 pub(super) mod retirement;
 pub(super) mod source;
 
@@ -12,11 +15,20 @@ pub(super) mod source;
 pub(super) struct Projection {
     // The single checked, owned CommonUpper lives at parts.retirement.
     parts: source::CallerWorkParts,
+    catalogue: catalogue::CatalogueSourceWork,
 }
 
 impl Projection {
+    pub(super) fn catalogue(&self) -> &catalogue::CatalogueSourceWork {
+        &self.catalogue
+    }
+
     pub(super) fn parts(&self) -> &source::CallerWorkParts {
         &self.parts
+    }
+
+    pub(super) fn into_parts(self) -> source::CallerWorkParts {
+        self.parts
     }
 }
 
@@ -28,10 +40,13 @@ pub(super) enum Refusal {
     Native,
     Source(source::Refusal),
     Cleanup(retirement::Refusal),
+    Catalogue(catalogue::Refusal),
 }
 
 #[derive(Clone, Copy)]
 struct Inputs<'a> {
+    catalogue: &'a CatalogueStorageSource,
+    coordinator: &'a CoordinatorSourceWork,
     numeric: &'a operations::premises::CurrentPremiseObservation,
     caller: &'a work::CallerInspection,
     types: &'a type_support::Inspection,
@@ -47,6 +62,11 @@ pub(super) fn for_facts(
     let original = facts.ok_or(Refusal::Facts)?;
     let retained = coordinator.as_ref().map_err(|_error| Refusal::Native)?;
     derive(&Inputs {
+        catalogue: original
+            .catalogue_storage
+            .as_ref()
+            .map_err(|_error| Refusal::Catalogue(catalogue::Refusal::Source))?,
+        coordinator: retained,
         numeric: original.numeric,
         caller: original.caller.as_ref().map_err(|_error| Refusal::Caller)?,
         types: original.own_types,
@@ -74,7 +94,15 @@ fn derive(input: &Inputs<'_>) -> Result<Projection, Refusal> {
     // inspect joins derive/common_upper to the exact caller kernels, so this
     // retains one owned cleanup expression rather than recomputing a sibling.
     parts.retirement.check().map_err(Refusal::Cleanup)?;
-    Ok(Projection { parts })
+    let catalogue = catalogue::derive(
+        input.catalogue,
+        input.sources,
+        input.calls,
+        input.coordinator,
+        &parts,
+    )
+    .map_err(Refusal::Catalogue)?;
+    Ok(Projection { parts, catalogue })
 }
 
 #[cfg(test)]
@@ -90,6 +118,8 @@ pub(super) fn assert_inspection(inspection: &super::ReportInspection) {
         .as_ref()
         .unwrap();
     let input = Inputs {
+        catalogue: inspection.catalogue_storage.as_ref().unwrap(),
+        coordinator,
         numeric: &inspection.numeric,
         caller: inspection.caller.as_ref().unwrap(),
         types: &inspection.own_types,
@@ -104,6 +134,8 @@ pub(super) fn assert_inspection(inspection: &super::ReportInspection) {
     pricing::assert_numeric_controls(input.numeric);
     pricing::assert_actual_source(parts, input.numeric);
     assert_eq!(parts.retirement.check(), Ok(()));
+    catalogue::assert_current(retained.catalogue(), input.numeric);
+    catalogue::assert_native_lookup(retained.catalogue(), input.numeric, input.calls);
     assert_eq!(
         for_facts(None, &inspection.derivations.coordinator_source_work),
         Err(Refusal::Facts),

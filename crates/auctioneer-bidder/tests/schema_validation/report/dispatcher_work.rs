@@ -667,7 +667,7 @@ impl OwnedDispatcherWork {
         Ok(total)
     }
 
-    fn check_structure(&self, generated: &GeneratedWorkSource) -> Result<(), Refusal> {
+    pub(super) fn check_structure(&self, generated: &GeneratedWorkSource) -> Result<(), Refusal> {
         let roster = self
             .delegates
             .iter()
