@@ -644,6 +644,14 @@ mod tests {
         assert_retained_native_policy(&handoff);
         assert_native_budget_profiles(&handoff);
         assert_native_budget_work(&handoff);
+        super::super::closure_env::tests::assert_native_closures(
+            &handoff.coordinator_source,
+            &handoff.calls,
+        );
+        super::super::preflight::tests::assert_preflight_site_roster(
+            &handoff.coordinator_source,
+            &handoff.calls,
+        );
     }
 
     fn assert_retained_native_policy(handoff: &HistoryInspection) {
@@ -794,6 +802,9 @@ mod tests {
             let helper: usize = match site.helper {
                 CoordinatorHelper::CheckedU64 => 0,
                 CoordinatorHelper::FixedShell => 1,
+                CoordinatorHelper::FixedPrimitive => {
+                    panic!("preflight role in native-only projection")
+                }
                 CoordinatorHelper::IdentityResidual => 2,
                 CoordinatorHelper::ReadinessRead => 3,
                 CoordinatorHelper::ReadinessDecision => 4,

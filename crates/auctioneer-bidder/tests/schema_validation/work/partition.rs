@@ -445,6 +445,87 @@ impl PropertySourceBound {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum GeneratedWorkRole {
+    A1(AccessorHelper),
+    R1(Vec<StringHelper>),
+    I1 {
+        driver: Site,
+        collection: IteratorCollection,
+        traversals: u64,
+        successful_advances: u64,
+        is_driver: bool,
+    },
+    J1 {
+        query_bytes: u64,
+    },
+    N1(NumericHelper),
+    Readiness,
+    InputNew {
+        lineage: Binding,
+    },
+    InputEarliest {
+        lineage: Binding,
+    },
+    EngineSearch {
+        input: Binding,
+    },
+    EngineConstruction,
+    FactoryMap {
+        inner: String,
+        outer: String,
+    },
+    Format(PropertyNonJson),
+}
+
+// Exact original boundary plus its already-source-derived invocation ceiling.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedBoundaryWorkInput {
+    pub profile: BoundaryProfile,
+    pub site: Site,
+    pub role: GeneratedWorkRole,
+    pub invocations_upper: u64,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedOwnWorkInput {
+    pub root: usize,
+    pub population: u64,
+    pub rows: [(u64, u64); 3],
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedEnvironmentWork {
+    pub site: Site,
+    pub uses: Vec<(Site, Binding)>,
+    pub fields_upper: u64,
+    pub creations_upper: u64,
+    pub bodies_upper: u64,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum GeneratedFactoryOwnerRole {
+    Struct { fields: u64 },
+    OptionInput { map: Site },
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedFactoryOwner {
+    pub site: Site,
+    pub role: GeneratedFactoryOwnerRole,
+}
+
+// Disjoint original source-root slots; no anonymous helper/site population.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct GeneratedBodyWorkInputs {
+    pub property: PropertySourceBound,
+    pub own: [GeneratedOwnWorkInput; 2],
+    pub absence: (u64, u64),
+    pub environments: Vec<GeneratedEnvironmentWork>,
+    pub factory_owners: Vec<GeneratedFactoryOwner>,
+    pub boundaries: Vec<GeneratedBoundaryWorkInput>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PropertyRuleRole {
     EntryOrRegion,
@@ -652,6 +733,63 @@ impl CoupledSearchBounds {
             primitives,
             equality_visits: 0,
             uniqueness_visits: 0,
+        })
+    }
+
+    pub(in crate::schema_validation) fn generated_work_inputs(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<GeneratedBodyWorkInputs, CoupledRefusal> {
+        let property = self.property_source_bound(recipe)?;
+        property.property_visits_upper()?;
+        let factory_profiles = self.factory_boundary_profiles(recipe)?;
+        let mut strings = self.string_site_bounds(recipe)?.into_iter();
+        let mut boundaries = Vec::new();
+        for row in property.boundary_frontier() {
+            let in_factory = factory_profiles
+                .iter()
+                .filter(|profile| *profile == row.source_profile())
+                .count();
+            let invocations_upper = match in_factory {
+                0 => {
+                    self.matched_population(row.source_profile())?
+                        .invocations_upper
+                }
+                1 => self.input.factory.entries_upper,
+                _ => return Err(CoupledRefusal::BoundaryCoverage),
+            };
+            boundaries.push(GeneratedBoundaryWorkInput {
+                profile: row.source_profile().clone(),
+                site: row.source_profile().site.clone(),
+                role: generated_work_role(row, invocations_upper, &mut strings)?,
+                invocations_upper,
+            });
+        }
+        if strings.next().is_some() {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        let own = [
+            GeneratedOwnWorkInput {
+                root: self.input.validation_root,
+                population: self.input.population.validations,
+                rows: self.checked_own_source_populations()?,
+            },
+            GeneratedOwnWorkInput {
+                root: self.input.factory.root,
+                population: self.input.population.factories,
+                rows: self.factory_own_source_work(recipe)?,
+            },
+        ];
+        let absence = property.absence.effect_input();
+        let environments = generated_environments(&boundaries)?;
+        let factory_owners = generated_factory_owners(recipe, &self.input, &factory_profiles)?;
+        Ok(GeneratedBodyWorkInputs {
+            property,
+            own,
+            absence,
+            environments,
+            factory_owners,
+            boundaries,
         })
     }
 
@@ -2166,6 +2304,240 @@ fn property_scope_requirements() -> BTreeSet<PropertySourceRequirement> {
         PropertySourceRequirement::ApprovedBoundaryRows,
         PropertySourceRequirement::OwnedCacheTransferAndRelease,
     ])
+}
+
+fn generated_work_role(
+    row: &PropertyBoundaryCoverage,
+    invocations: u64,
+    strings: &mut impl Iterator<Item = StringSiteBound>,
+) -> Result<GeneratedWorkRole, CoupledRefusal> {
+    match row.covered_by() {
+        PropertyCoveredBy::Accessor(helper) => Ok(GeneratedWorkRole::A1(*helper)),
+        PropertyCoveredBy::StringRoute => {
+            let source = strings.next().ok_or(CoupledRefusal::BoundaryCoverage)?;
+            if source.site != row.profile.site || source.population.invocations_upper != invocations
+            {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            Ok(GeneratedWorkRole::R1(source.helpers))
+        }
+        PropertyCoveredBy::Iterator {
+            driver,
+            traversals_upper,
+            successful_advances_upper,
+            members,
+        } => generated_iterator_work_role(
+            row,
+            driver,
+            *traversals_upper,
+            *successful_advances_upper,
+            members,
+        ),
+        PropertyCoveredBy::Lookup {
+            query_bytes,
+            invocations_upper,
+            ..
+        } => {
+            if *invocations_upper != invocations {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            }
+            Ok(GeneratedWorkRole::J1 {
+                query_bytes: *query_bytes,
+            })
+        }
+        PropertyCoveredBy::Numeric(helper) => Ok(GeneratedWorkRole::N1(*helper)),
+        PropertyCoveredBy::OwnedFactoryTransfer => generated_factory_map_role(&row.profile),
+        PropertyCoveredBy::Unresolved => Err(CoupledRefusal::BoundaryCoverage),
+        PropertyCoveredBy::NonJson(kind) => generated_non_json_work_role(row, *kind),
+    }
+}
+
+fn generated_iterator_work_role(
+    row: &PropertyBoundaryCoverage,
+    driver: &Site,
+    traversals: u64,
+    successful_advances: u64,
+    members: &PropertyMemberCoverage,
+) -> Result<GeneratedWorkRole, CoupledRefusal> {
+    let collection = match members {
+        PropertyMemberCoverage::ObjectMembers { .. } => IteratorCollection::Map,
+        PropertyMemberCoverage::ArrayItems => IteratorCollection::Array,
+    };
+    let is_driver = match &row.profile.role {
+        BoundaryRole::Iteration(Primitive::IteratorProtocol, _) => true,
+        BoundaryRole::Direct(Primitive::IteratorProtocol, _) => false,
+        BoundaryRole::Direct(_, _)
+        | BoundaryRole::Callback(_, _)
+        | BoundaryRole::Iteration(_, _) => {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+    };
+    Ok(GeneratedWorkRole::I1 {
+        driver: driver.clone(),
+        collection,
+        traversals,
+        successful_advances,
+        is_driver,
+    })
+}
+
+fn generated_non_json_work_role(
+    row: &PropertyBoundaryCoverage,
+    kind: PropertyNonJson,
+) -> Result<GeneratedWorkRole, CoupledRefusal> {
+    if property_non_json_profile(&row.profile) != Some(kind) {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    match kind {
+        PropertyNonJson::Readiness => Ok(GeneratedWorkRole::Readiness),
+        PropertyNonJson::CacheConstruction => Ok(GeneratedWorkRole::EngineConstruction),
+        PropertyNonJson::RegexInput => {
+            if let Some(receiver) = &row.profile.receiver {
+                Ok(GeneratedWorkRole::InputEarliest {
+                    lineage: receiver.clone(),
+                })
+            } else {
+                Ok(GeneratedWorkRole::InputNew {
+                    lineage: row.profile.result.clone(),
+                })
+            }
+        }
+        PropertyNonJson::RegexHalfSearch => {
+            let [_, _, (input, None)] = row.profile.arguments.as_slice() else {
+                return Err(CoupledRefusal::BoundaryCoverage);
+            };
+            let mut lineage = input.clone();
+            lineage.borrowed = false;
+            Ok(GeneratedWorkRole::EngineSearch { input: lineage })
+        }
+        PropertyNonJson::UuidBytes | PropertyNonJson::HostnameBytes => {
+            Ok(GeneratedWorkRole::Format(kind))
+        }
+    }
+}
+
+fn generated_factory_map_role(
+    profile: &BoundaryProfile,
+) -> Result<GeneratedWorkRole, CoupledRefusal> {
+    if !property_owned_transfer_domain(profile) {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    }
+    let Some(receiver) = &profile.receiver else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let (Ty::Option(inner), Ty::Option(outer)) = (&receiver.ty, &profile.result.ty) else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    let (Ty::Cache(inner_name), Ty::Cache(outer_name)) = (inner.as_ref(), outer.as_ref()) else {
+        return Err(CoupledRefusal::BoundaryCoverage);
+    };
+    Ok(GeneratedWorkRole::FactoryMap {
+        inner: inner_name.clone(),
+        outer: outer_name.clone(),
+    })
+}
+
+fn generated_environments(
+    boundaries: &[GeneratedBoundaryWorkInput],
+) -> Result<Vec<GeneratedEnvironmentWork>, CoupledRefusal> {
+    let mut environments = Vec::new();
+    for row in boundaries {
+        let Some(uses) = &row.profile.callback_uses else {
+            continue;
+        };
+        if uses.iter().any(|(_, binding)| {
+            !binding.borrowed && !matches!(binding.ty, Ty::Bool | Ty::Scalar | Ty::Unit)
+        }) {
+            return Err(CoupledRefusal::BoundaryCoverage);
+        }
+        let (creations_upper, bodies_upper) = if let GeneratedWorkRole::I1 {
+            traversals,
+            successful_advances,
+            is_driver: true,
+            ..
+        } = row.role
+        {
+            (traversals, successful_advances)
+        } else {
+            (row.invocations_upper, row.invocations_upper)
+        };
+        let fields_upper = u64::try_from(uses.len()).map_err(|_error| CoupledRefusal::Overflow)?;
+        fields_upper
+            .checked_add(1)
+            .and_then(|shell| shell.checked_add(fields_upper))
+            .ok_or(CoupledRefusal::Overflow)?;
+        environments.push(GeneratedEnvironmentWork {
+            site: row.site.clone(),
+            uses: uses.clone(),
+            fields_upper,
+            creations_upper,
+            bodies_upper,
+        });
+    }
+    Ok(environments)
+}
+
+fn generated_factory_owners(
+    recipe: &Recipe,
+    input: &CoupledFactoryBounds,
+    profiles: &[BoundaryProfile],
+) -> Result<Vec<GeneratedFactoryOwner>, CoupledRefusal> {
+    let wrapper = profiles.iter().find(|row| row.site == input.factory.wrapper_map.site
+        && matches!(&row.role, BoundaryRole::Callback(Primitive::ValueAccess, name) if name == "Option::map"))
+        .ok_or(CoupledRefusal::BoundaryCoverage)?;
+    let receiver = wrapper
+        .receiver
+        .as_ref()
+        .ok_or(CoupledRefusal::BoundaryCoverage)?;
+    let mut owners = Vec::new();
+    let entries =
+        once(input.factory.root).chain(input.factory.helpers.iter().map(|row| row.target));
+    for id in entries {
+        let function = recipe
+            .functions
+            .get(&id)
+            .ok_or(CoupledRefusal::BoundaryCoverage)?;
+        operations::model::walk(&function.body, &mut |op| {
+            if let Kind::Construct { fields, .. } = &op.kind {
+                let role = match &op.value.ty {
+                    Ty::Cache(_) => GeneratedFactoryOwnerRole::Struct {
+                        fields: u64::try_from(fields.len())
+                            .map_err(|_error| operations::Refusal::Overflow)?,
+                    },
+                    Ty::Option(_) if op.value.ty == receiver.ty => {
+                        GeneratedFactoryOwnerRole::OptionInput {
+                            map: wrapper.site.clone(),
+                        }
+                    }
+                    Ty::Option(_)
+                    | Ty::Value
+                    | Ty::String
+                    | Ty::Number
+                    | Ty::Bool
+                    | Ty::Scalar
+                    | Ty::Map
+                    | Ty::Array
+                    | Ty::Regex
+                    | Ty::Input
+                    | Ty::LazyRegex(_)
+                    | Ty::Iterator(_)
+                    | Ty::Tuple(_)
+                    | Ty::Callback(_)
+                    | Ty::Named(_)
+                    | Ty::Unit => {
+                        return Err(operations::Refusal::UnsupportedSource);
+                    }
+                };
+                owners.push(GeneratedFactoryOwner {
+                    site: op.site.clone(),
+                    role,
+                });
+            }
+            Ok(())
+        })
+        .map_err(|_error| CoupledRefusal::BoundaryCoverage)?;
+    }
+    Ok(owners)
 }
 
 fn property_check_retained_scope(data: &PropertySourceBound) -> Result<(), CoupledRefusal> {
@@ -7883,15 +8255,15 @@ mod coupled_tests {
         mod search_tests {
             use super::super::super::{
                 AccessorHelper, AccessorPopulation, AccessorSiteBound, BoundaryProfile,
-                BoundaryRole, CoupledSearchBounds, IteratorCollection, JsonLookupSiteBound,
-                NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds, ProgramSearchBound,
-                PropertyCoveredBy, PropertyMemberCoverage, PropertyNonJson, PropertyOwnCounter,
-                PropertyRuleRole, PropertySourceRequirement, Refusal, SourceBoundCoeff,
-                StringHelper, accessor_helper, check_boundary_inventory, checked_bound,
-                coupled_partition, coupled_search_bounds, numeric_helper, partition_analysis,
-                property_checked_sum, property_finish_frontier, property_non_json_profile,
-                property_own_upper, property_record_coverage, record_structural_absence,
-                search_projection,
+                BoundaryRole, CoupledSearchBounds, GeneratedWorkRole, IteratorCollection,
+                JsonLookupSiteBound, NodeCapData, NumericHelper, NumericSiteBound, OwnSourceBounds,
+                ProgramSearchBound, PropertyCoveredBy, PropertyMemberCoverage, PropertyNonJson,
+                PropertyOwnCounter, PropertyRuleRole, PropertySourceRequirement, Refusal,
+                SourceBoundCoeff, StringHelper, accessor_helper, check_boundary_inventory,
+                checked_bound, coupled_partition, coupled_search_bounds, numeric_helper,
+                partition_analysis, property_checked_sum, property_finish_frontier,
+                property_non_json_profile, property_own_upper, property_record_coverage,
+                record_structural_absence, search_projection,
             };
             use super::super::{
                 FACTORY, INITIALIZER, PUBLIC_FACTORY, helper, program_bounds, site,
@@ -9302,10 +9674,151 @@ mod coupled_tests {
             }
 
             fn assert_property_numeric_controls() {
+                assert_generated_work_source_controls();
                 assert_property_numeric_literals();
                 assert_property_numeric_unresolved();
                 assert_property_numeric_iterator_refusals();
                 assert_property_numeric_scope_and_overflow();
+            }
+
+            fn assert_generated_work_source_controls() {
+                assert_generated_factory_work_inputs();
+                assert_generated_borrowed_input_populations();
+                let case = factory_fixture(true);
+                let mut bounds = searches(
+                    &case,
+                    7,
+                    CoupledPopulation {
+                        factories: 0,
+                        validations: 0,
+                    },
+                )
+                .unwrap();
+                bounds.own_source = Err(Refusal::Source(operations::Refusal::UnsupportedSource));
+                assert_eq!(
+                    bounds.generated_work_inputs(&case.recipe),
+                    Err(CoupledRefusal::OwnSourceCoverage)
+                );
+            }
+
+            fn assert_generated_factory_work_inputs() {
+                for (factories, validations, expected) in [
+                    (0, 0, [0, 0, 0]),
+                    (3, 0, [111, 9, 6]),
+                    (0, 2, [0, 0, 0]),
+                    (3, 2, [111, 9, 6]),
+                ] {
+                    let case = factory_fixture(true);
+                    let bounds = searches(
+                        &case,
+                        7,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let body = bounds.generated_work_inputs(&case.recipe).unwrap();
+                    let factory = body.own.last().unwrap();
+                    assert_eq!(factory.root, function(&case.recipe, PUBLIC_FACTORY));
+                    assert_eq!(factory.population, factories);
+                    let [source_total, control_total, scalar_total] = expected;
+                    assert_eq!(
+                        factory.rows,
+                        [(37, source_total), (3, control_total), (2, scalar_total)]
+                    );
+                    let validation = body.own.first().unwrap();
+                    assert_eq!(validation.root, function(&case.recipe, PUBLIC_VALIDATION));
+                    assert_eq!(validation.population, validations);
+                    assert_eq!(
+                        body.boundaries.len(),
+                        body.property.boundary_frontier().len()
+                    );
+                    let readiness = body
+                        .boundaries
+                        .iter()
+                        .filter(|row| matches!(&row.role, GeneratedWorkRole::Readiness))
+                        .map(|row| row.invocations_upper)
+                        .collect::<Vec<_>>();
+                    let constructors = body
+                        .boundaries
+                        .iter()
+                        .filter(|row| matches!(&row.role, GeneratedWorkRole::EngineConstruction))
+                        .map(|row| row.invocations_upper)
+                        .collect::<Vec<_>>();
+                    let wrappers = body
+                        .boundaries
+                        .iter()
+                        .filter(|row| matches!(&row.role, GeneratedWorkRole::FactoryMap { .. }))
+                        .map(|row| row.invocations_upper)
+                        .collect::<Vec<_>>();
+                    assert_eq!(readiness, vec![factories; 4]);
+                    assert_eq!(constructors, vec![factories; 2]);
+                    assert_eq!(wrappers, vec![factories]);
+                    assert_eq!(body.absence, (0, 0));
+                }
+            }
+
+            fn assert_generated_borrowed_input_populations() {
+                for (rescan, cap, factories, validations, expected) in [
+                    (false, 7, 3, 2, 14),
+                    (false, 11, 3, 2, 22),
+                    (true, 7, 3, 2, 42),
+                    (true, 11, 3, 2, 110),
+                    (false, 7, 9, 2, 14),
+                    (true, 11, 3, 0, 0),
+                ] {
+                    let case = protocol_fixture(rescan);
+                    let bounds = searches(
+                        &case,
+                        cap,
+                        CoupledPopulation {
+                            factories,
+                            validations,
+                        },
+                    )
+                    .unwrap();
+                    let body = bounds.generated_work_inputs(&case.recipe).unwrap();
+                    let starts = body
+                        .boundaries
+                        .iter()
+                        .filter_map(|row| {
+                            if let GeneratedWorkRole::InputNew { lineage } = &row.role {
+                                Some((lineage, row.invocations_upper))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let flags = body
+                        .boundaries
+                        .iter()
+                        .filter_map(|row| {
+                            if let GeneratedWorkRole::InputEarliest { lineage } = &row.role {
+                                Some((lineage, row.invocations_upper))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let entered_searches = body
+                        .boundaries
+                        .iter()
+                        .filter_map(|row| {
+                            if let GeneratedWorkRole::EngineSearch { input: lineage } = &row.role {
+                                Some((lineage, row.invocations_upper))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let [(lineage, calls)] = starts.as_slice() else {
+                        panic!("one borrowed setup");
+                    };
+                    assert_eq!(*calls, expected);
+                    assert_eq!(flags, vec![(*lineage, expected)]);
+                    assert_eq!(entered_searches, vec![(*lineage, expected)]);
+                }
             }
 
             fn assert_property_numeric_literals() {

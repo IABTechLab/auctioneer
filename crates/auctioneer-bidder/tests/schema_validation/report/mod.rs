@@ -1,4 +1,4 @@
-//! Canonical CURRENT report, not a completeness or serving receipt.
+//! Canonical current source results, never a target qualification or serving receipt.
 //!
 //! Only the sealed view and same-capture checked bodies supply source authority.
 //! Coverage candidates, caller-duty labels and rendered JSON remain DATA. Caller
@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 use std::slice;
+
+mod generated_work;
 
 type Bodies<'a> = handoff::CheckedBodies<
     'a,
@@ -544,16 +546,20 @@ fn check_option_map_transfer(
 struct DerivationResults {
     source_policy: Result<[u64; 3], admission::SourceArithmeticRefusal>,
     owned_type_rules: Result<OwnedTypeRuleData, Refusal>,
+    caller_storage_source: Result<CallerStorageSourceComposition, Refusal>,
     generated_structural_absence: Result<GeneratedAbsenceRows, Refusal>,
     generated_property_sources: Result<GeneratedPropertyRows, Refusal>,
+    generated_work_source: Result<operations::premises::generated::GeneratedWorkSource, Refusal>,
     scalar_prefix_work: Result<operations::premises::ScalarPrefixWork, Refusal>,
     format_stack_source: Result<FormatStackSourceComposition, Refusal>,
     coordinator_source_work: Result<CoordinatorSourceWork, Refusal>,
+    coordinator_scalar_storage: Result<CoordinatorScalarStorage, Refusal>,
     storage: DerivationResult,
     work: DerivationResult,
     partial_source_work: Result<operations::WorkLedger, Refusal>,
     engine_source_work: Result<operations::WorkLedger, Refusal>,
     structural_stack: DerivationResult,
+    complete_structural_stack_source: Result<StructuralStackSourceClosure, Refusal>,
     partial_structural_stack_source: Result<StructuralStackSourceComposition, Refusal>,
     shape_correspondence: DerivationResult,
     attempted_work: DerivationResult,
@@ -574,6 +580,10 @@ struct CoordinatorSourceWork {
     // H/E bases only. Symbolic representation movements and our own callback
     // events stay in source; this is deliberately not a complete P_i.
     base_effects: operations::WorkLedger,
+    // Native plus Input/Counter H/E and I1 bases and Input/Counter own events.
+    // S1/S2, symbolic transfers and native callback events remain separate.
+    preflight_helpers_and_own: operations::WorkLedger,
+    input_counter_own: operations::WorkLedger,
 }
 
 // The original generated marker is replaced, not added as a second opaque
@@ -606,6 +616,26 @@ struct OwnedTypeRuleData {
     roots: Vec<type_support::Id>,
     nodes: BTreeMap<type_support::Id, type_support::NominalRule>,
     last_release: type_support::LastRelease,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CallerStorageProtocol {
+    source: work::SourceLifeRule,
+    owners: Vec<type_support::Id>,
+    effect: type_support::SchemaLifeEffect,
+}
+
+// An owned projection of the paired source/type join, not a lifetime grant.
+// The original source/rule owners remain in the same inspected capture.
+#[derive(Debug, Eq, PartialEq)]
+struct CallerStorageSourceComposition {
+    fields: [(type_support::Id, type_support::NominalRule); 5],
+    request_fields: [type_support::Rule; 2],
+    request_limits: Vec<work::SourceAnchor>,
+    protocols: Vec<CallerStorageProtocol>,
+    requested_bytes_upper: type_support::CallerStorageBound,
+    requirements: Vec<type_support::CallerStorageRequirement>,
+    coverage: type_support::CallerCoverageOperands,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -774,6 +804,2271 @@ fn uncovered_generated_cleanup(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+type AdmissionBefore = Vec<(
+    operations::source_syntax::OriginalCall,
+    operations::source_syntax::OriginalCall,
+)>;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AdmissionBoundCall {
+    source: operations::source_syntax::OriginalCall,
+    expression: operations::source_syntax::Ast<syn::Expr>,
+    parent: Option<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum AdmissionOwnFrame {
+    Accessor {
+        source: work::SourceAnchor,
+        signature: operations::source_syntax::Ast<syn::Signature>,
+        body: operations::source_syntax::Ast<syn::Block>,
+    },
+    Native(operations::source_syntax::Ast<syn::ItemFn>),
+    Forwarder(operations::source_syntax::Ast<syn::ItemFn>),
+    Generated(operations::source_syntax::Ast<syn::ItemFn>),
+    DerivedKey {
+        declaration: operations::source_syntax::Ast<syn::ItemStruct>,
+        operation: &'static str,
+        key: type_support::Id,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum AdmissionOperation {
+    BoxStrBorrow,
+    BoxStrClone,
+    BoxStrCompare,
+    ReportingEntry,
+    EntryDefault,
+    BorrowedAccessor,
+    LiteralMatch,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum AdmissionOperationSource {
+    Call(operations::source_syntax::OriginalCall),
+    KeyField(operations::source_syntax::Ast<syn::ItemStruct>),
+    CatalogueBody(operations::source_syntax::Ast<syn::ItemFn>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AdmissionTargetSlot {
+    operation: AdmissionOperation,
+    source: AdmissionOperationSource,
+    // The original owned/borrowed operands of the existing A1 or C/I
+    // whole-operation requirement, not a new target price or helper.
+    key: type_support::Id,
+    caps: FullRequestStackCaps,
+    exits: [&'static str; 3],
+    target_bytes: Option<u64>,
+    target_binding: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AdmissionNativeSource {
+    entry: operations::source_syntax::OriginalCall,
+    function: operations::source_syntax::Ast<syn::ItemFn>,
+    calls: Vec<operations::source_syntax::OriginalCall>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AdmissionStackSource {
+    caller: work::CallerAdmissionSource,
+    native: Vec<AdmissionNativeSource>,
+    catalogue: CatalogueStorageSource,
+    key: type_support::Id,
+    caps: FullRequestStackCaps,
+    native_prefix: Vec<StackSourceFrame>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AdmissionStackPath {
+    entry: operations::source_syntax::OriginalCall,
+    at: operations::source_syntax::OriginalCall,
+    phase: &'static str,
+    // These are candidate normal/error/unwind envelopes, not three releases.
+    exit: &'static str,
+    expression: StructuralStackExpression,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AdmissionStackData {
+    source: AdmissionStackSource,
+    paths: Vec<AdmissionStackPath>,
+    // Proper receiver/argument evaluations have returned before the callee.
+    before: AdmissionBefore,
+}
+
+// Source default-drop nesting only. This is independent of how many values
+// retire or when the outer caller releases its final owner.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct NominalStackSource {
+    roots: Vec<type_support::Id>,
+    nodes: BTreeMap<type_support::Id, NominalStackNode>,
+    last_release: type_support::LastRelease,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct NominalStackNode {
+    source: type_support::NominalRule,
+    target_bytes: Option<u64>,
+    branches: Vec<NominalStackBranch>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct NominalStackBranch {
+    // Struct fields are serial alternatives. Enum payloads retain their
+    // original tag; no path combines two variants or two serial field drops.
+    variant: Option<String>,
+    fields: Vec<(String, NominalStackRule)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum NominalStackRule {
+    InlineScalar,
+    Own(type_support::Id),
+    Dependency {
+        slot: NominalStackTargetSlot,
+        children: Vec<NominalStackChild>,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct NominalStackChild {
+    member: &'static str,
+    // Owned child recipe operands for the whole-operation target contract.
+    // Dependency-internal recursion, order and frame multiplicity are not derived.
+    rule: NominalStackRule,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct NominalStackTargetSlot {
+    source_rule: type_support::Rule,
+    operation: &'static str,
+    exits: [&'static str; 3],
+    target_bytes: Option<u64>,
+    target_binding: Option<String>,
+}
+
+fn nominal_stack_slot(
+    source: &type_support::Rule,
+    operation: &'static str,
+    children: Vec<NominalStackChild>,
+) -> NominalStackRule {
+    NominalStackRule::Dependency {
+        slot: NominalStackTargetSlot {
+            source_rule: source.clone(),
+            operation,
+            exits: ["normal", "returned_error", "unwind"],
+            target_bytes: None,
+            target_binding: None,
+        },
+        children,
+    }
+}
+
+fn nominal_stack_rule(source: &type_support::Rule) -> NominalStackRule {
+    use type_support::Rule;
+
+    match source {
+        Rule::Scalar => NominalStackRule::InlineScalar,
+        Rule::Own(id) => NominalStackRule::Own(id.clone()),
+        Rule::String => nominal_stack_slot(source, "String whole-drop operation", Vec::new()),
+        Rule::RawString => nominal_stack_slot(
+            source,
+            "boxed str/RawValue whole-drop operation",
+            Vec::new(),
+        ),
+        Rule::Value => {
+            nominal_stack_slot(source, "serde_json::Value whole-drop operation", Vec::new())
+        }
+        Rule::Number => nominal_stack_slot(
+            source,
+            "serde_json::Number whole-drop operation",
+            Vec::new(),
+        ),
+        Rule::Option(payload) => nominal_stack_slot(
+            source,
+            "Option whole-drop operation",
+            vec![NominalStackChild {
+                member: "Some",
+                rule: nominal_stack_rule(payload),
+            }],
+        ),
+        Rule::Vector(element) => nominal_stack_slot(
+            source,
+            "Vec whole-drop operation",
+            vec![NominalStackChild {
+                member: "element",
+                rule: nominal_stack_rule(element),
+            }],
+        ),
+        Rule::SizedBox(pointee) => nominal_stack_slot(
+            source,
+            "Box whole-drop operation",
+            vec![NominalStackChild {
+                member: "pointee",
+                rule: nominal_stack_rule(pointee),
+            }],
+        ),
+        Rule::TreeMap { key, value } => nominal_stack_slot(
+            source,
+            "BTreeMap whole-drop operation",
+            vec![
+                NominalStackChild {
+                    member: "key",
+                    rule: nominal_stack_rule(key),
+                },
+                NominalStackChild {
+                    member: "value",
+                    rule: nominal_stack_rule(value),
+                },
+            ],
+        ),
+    }
+}
+
+fn nominal_stack_branches(source: &type_support::NominalRule) -> Vec<NominalStackBranch> {
+    use type_support::NominalRule;
+
+    match source {
+        NominalRule::Struct(fields) => vec![NominalStackBranch {
+            variant: None,
+            fields: fields
+                .iter()
+                .map(|(field, rule)| (field.clone(), nominal_stack_rule(rule)))
+                .collect(),
+        }],
+        NominalRule::ScalarEnum => Vec::new(),
+        NominalRule::FixedPayloadEnum(variants) => variants
+            .iter()
+            .map(|variant| NominalStackBranch {
+                variant: Some(variant.name().to_owned()),
+                fields: variant
+                    .fields()
+                    .iter()
+                    .map(|(field, _ty, rule)| (field.clone(), nominal_stack_rule(rule)))
+                    .collect(),
+            })
+            .collect(),
+        NominalRule::JsonField { payload } => vec![
+            NominalStackBranch {
+                variant: Some("Missing".to_owned()),
+                fields: Vec::new(),
+            },
+            NominalStackBranch {
+                variant: Some("Null".to_owned()),
+                fields: Vec::new(),
+            },
+            NominalStackBranch {
+                variant: Some("Value".to_owned()),
+                fields: vec![("0".to_owned(), nominal_stack_rule(payload))],
+            },
+        ],
+    }
+}
+
+fn retain_nominal_stack_source(
+    paired: &type_support::NormalRetirement<'_>,
+) -> Result<NominalStackSource, Refusal> {
+    let nodes = paired
+        .nodes()
+        .iter()
+        .map(|(id, source)| {
+            (
+                id.clone(),
+                NominalStackNode {
+                    source: source.clone(),
+                    target_bytes: None,
+                    branches: nominal_stack_branches(source),
+                },
+            )
+        })
+        .collect();
+    let retained = NominalStackSource {
+        roots: paired.roots().to_vec(),
+        nodes,
+        last_release: paired.last_release(),
+    };
+    check_nominal_stack_source(&retained)?;
+    Ok(retained)
+}
+
+fn nominal_stack_child_ids(rule: &NominalStackRule, ids: &mut BTreeSet<type_support::Id>) {
+    match rule {
+        NominalStackRule::InlineScalar => {}
+        NominalStackRule::Own(id) => {
+            ids.insert(id.clone());
+        }
+        NominalStackRule::Dependency { children, .. } => {
+            for child in children {
+                nominal_stack_child_ids(&child.rule, ids);
+            }
+        }
+    }
+}
+
+fn check_nominal_stack_node(
+    id: &type_support::Id,
+    source: &NominalStackSource,
+    active: &mut BTreeSet<type_support::Id>,
+    visited: &mut BTreeSet<type_support::Id>,
+) -> Result<(), Refusal> {
+    if active.contains(id) {
+        return Err(Refusal::IncompleteSource);
+    }
+    if visited.contains(id) {
+        return Ok(());
+    }
+    let node = source.nodes.get(id).ok_or(Refusal::IncompleteSource)?;
+    if node.target_bytes.is_some() || node.branches != nominal_stack_branches(&node.source) {
+        return Err(Refusal::IncompleteSource);
+    }
+    active.insert(id.clone());
+    let mut children = BTreeSet::new();
+    for branch in &node.branches {
+        let mut fields = BTreeSet::new();
+        for (field, rule) in &branch.fields {
+            if !fields.insert(field) {
+                return Err(Refusal::IncompleteSource);
+            }
+            nominal_stack_child_ids(rule, &mut children);
+        }
+    }
+    for child in children {
+        check_nominal_stack_node(&child, source, active, visited)?;
+    }
+    active.remove(id);
+    visited.insert(id.clone());
+    Ok(())
+}
+
+fn check_nominal_stack_source(source: &NominalStackSource) -> Result<(), Refusal> {
+    let unique_roots = source.roots.iter().collect::<BTreeSet<_>>();
+    if source.roots.is_empty() || unique_roots.len() != source.roots.len() {
+        return Err(Refusal::IncompleteSource);
+    }
+    let mut active = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for root in &source.roots {
+        check_nominal_stack_node(root, source, &mut active, &mut visited)?;
+    }
+    if !visited.iter().eq(source.nodes.keys()) {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FullRequestStackCaps {
+    request: type_support::Id,
+    // The checked caller expressions, not schema-parameter S1/S2 caps.
+    nodes: work::CapExpression,
+    // Every JSON container level contains a node. This conservative depth
+    // operand is the same checked full-request node cap, not a new limit.
+    depth: work::CapExpression,
+    impressions: work::CapExpression,
+    key_bytes: work::CallerKeyBytes,
+    request_limits: Vec<work::SourceAnchor>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CallerNominalCleanupPath {
+    phase: &'static str,
+    source: StackSourcePath,
+    owner: type_support::Id,
+    requirement: StackSourceRequirement,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CallerScalarCleanup {
+    source: operations::source_syntax::Ast<syn::ItemEnum>,
+    path: StackSourcePath,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct NominalCallerStackBinding {
+    role: work::SourceRole,
+    function: &'static str,
+    signature: operations::source_syntax::Ast<syn::Signature>,
+    local: &'static str,
+    canonical: &'static str,
+    root: type_support::Id,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CallerNominalStackSource {
+    request: NominalCallerStackBinding,
+    report: NominalCallerStackBinding,
+    admission: NominalCallerStackBinding,
+    rejected_impression: type_support::Id,
+    reporting_key: type_support::Id,
+    // Actual retained caller requirements; these are not last-release claims.
+    caps: FullRequestStackCaps,
+    paths: Vec<CallerNominalCleanupPath>,
+    predicate: CallerScalarCleanup,
+    // Existing paired ownership protocols; no storage-coverage grant follows.
+    storage_source: work::CallerStorageSource,
+    protocols: Vec<CallerStorageProtocol>,
+}
+
+fn retain_caller_nominal_binding(
+    caller: &work::CallerInspection,
+    source: &NominalStackSource,
+    function: &'static str,
+    local: &'static str,
+) -> Result<NominalCallerStackBinding, Refusal> {
+    let signatures = caller
+        .checked_signatures()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let mut selected = signatures.iter().filter(|signature| {
+        signature.source().context_source() == Some((work::SourceRole::ExchangeSchema, function))
+    });
+    let signature = selected.next().ok_or(Refusal::IncompleteSource)?;
+    if selected.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    let canonical = signature
+        .canonical_import(local)
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let (module, name) = canonical
+        .rsplit_once("::")
+        .ok_or(Refusal::IncompleteSource)?;
+    let mut roots = source
+        .roots
+        .iter()
+        .filter(|id| id.module == module && id.name == name && id.arguments.is_empty());
+    let root = roots.next().ok_or(Refusal::IncompleteSource)?;
+    if roots.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(NominalCallerStackBinding {
+        role: work::SourceRole::ExchangeSchema,
+        function,
+        signature: signature.signature().clone().into(),
+        local,
+        canonical,
+        root: root.clone(),
+    })
+}
+
+fn mutable_nominal_parameter(signature: &syn::Signature, parameter: &str, nominal: &str) -> bool {
+    let mut parameters = signature.inputs.iter().filter(|argument| {
+        matches!(argument, syn::FnArg::Typed(typed_argument)
+            if matches!(typed_argument.pat.as_ref(), syn::Pat::Ident(binding)
+                if binding.ident == parameter && binding.subpat.is_none()))
+    });
+    let Some(syn::FnArg::Typed(argument)) = parameters.next() else {
+        return false;
+    };
+    parameters.next().is_none()
+        && matches!(argument.ty.as_ref(), syn::Type::Reference(reference)
+        if reference.mutability.is_some() && matches!(reference.elem.as_ref(), syn::Type::Path(path)
+            if path.qself.is_none() && path.path.is_ident(nominal)))
+}
+
+fn nominal_stack_field<'a>(
+    source: &'a NominalStackSource,
+    id: &type_support::Id,
+    field: &str,
+) -> Result<&'a type_support::Rule, Refusal> {
+    let node = source.nodes.get(id).ok_or(Refusal::IncompleteSource)?;
+    let type_support::NominalRule::Struct(fields) = &node.source else {
+        return Err(Refusal::IncompleteSource);
+    };
+    let mut selected = fields.iter().filter(|(name, _)| name == field);
+    let (_, rule) = selected.next().ok_or(Refusal::IncompleteSource)?;
+    if selected.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(rule)
+}
+
+fn caller_nominal_requirement(
+    source: &CallerStackRetention,
+    function: &str,
+    phase: &str,
+) -> Result<StackSourceRequirement, Refusal> {
+    let mut selected = source.requirements.iter().filter(|slot| {
+        slot.site.role == work::SourceRole::ExchangeSchema
+            && slot.site.function == function
+            && slot.phase == phase
+    });
+    let requirement = selected.next().ok_or(Refusal::IncompleteSource)?;
+    if selected.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    checked_stack_requirement(requirement.clone())
+}
+
+fn retain_caller_nominal_stack_source(
+    caller: &work::CallerInspection,
+    source: &NominalStackSource,
+    outer: &StructuralStackSourceComposition,
+    ownership: &type_support::CallerStorageClosure<'_>,
+    definitions: &[(work::SourceRole, syn::Item)],
+) -> Result<CallerNominalStackSource, Refusal> {
+    let request = retain_caller_nominal_binding(caller, source, "retain_valid", "BidRequest")?;
+    let report = retain_caller_nominal_binding(caller, source, "error", "ErrorEntry")?;
+    let admission = retain_caller_nominal_binding(caller, source, "admit", "PerBidderRequest")?;
+    if !mutable_nominal_parameter(&request.signature, "request", "BidRequest")
+        || !mutable_nominal_parameter(&admission.signature, "pbr", "PerBidderRequest")
+        || !matches!(&report.signature.output, syn::ReturnType::Type(_, ty)
+            if matches!(ty.as_ref(), syn::Type::Path(path)
+                if path.qself.is_none() && path.path.is_ident("ErrorEntry")))
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let type_support::Rule::Own(admitted_request) =
+        nominal_stack_field(source, &admission.root, "request")?
+    else {
+        return Err(Refusal::IncompleteSource);
+    };
+    if *admitted_request != request.root {
+        return Err(Refusal::IncompleteSource);
+    }
+    let type_support::Rule::Vector(element) = nominal_stack_field(source, &request.root, "imp")?
+    else {
+        return Err(Refusal::IncompleteSource);
+    };
+    let type_support::Rule::Own(impression) = element.as_ref() else {
+        return Err(Refusal::IncompleteSource);
+    };
+    if !source.nodes.contains_key(impression) {
+        return Err(Refusal::IncompleteSource);
+    }
+    let fields = ownership.fields();
+    if fields.request().id() != &request.root
+        || fields.report().id() != &report.root
+        || fields.scoped().id() != &admission.root
+        || fields.impression().id() != impression
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let storage_source = ownership.source().clone();
+    let caps = FullRequestStackCaps {
+        request: request.root.clone(),
+        nodes: storage_source.scoped_nodes().clone(),
+        depth: storage_source.scoped_nodes().clone(),
+        impressions: storage_source.impressions().clone(),
+        key_bytes: storage_source.key_bytes().clone(),
+        request_limits: storage_source.request_limits().to_vec(),
+    };
+    let protocols = ownership
+        .protocols()
+        .iter()
+        .map(|protocol| CallerStorageProtocol {
+            source: protocol.source().clone(),
+            owners: protocol
+                .owners()
+                .iter()
+                .map(|owner| owner.id().clone())
+                .collect(),
+            effect: protocol.effect(),
+        })
+        .collect();
+    let paths = caller_nominal_cleanup_paths(&outer.caller_stack_source, impression, &report.root)?;
+    let predicate = retain_predicate_scalar_cleanup(&outer.caller_stack_source, definitions)?;
+    Ok(CallerNominalStackSource {
+        rejected_impression: impression.clone(),
+        reporting_key: fields.key().id().clone(),
+        request,
+        report,
+        admission,
+        caps,
+        paths,
+        predicate,
+        storage_source,
+        protocols,
+    })
+}
+
+fn retain_nominal_cleanup_path(
+    caller: &CallerStackRetention,
+    function: &str,
+    phase: &'static str,
+    owner: &type_support::Id,
+) -> Result<CallerNominalCleanupPath, Refusal> {
+    let requirement = caller_nominal_requirement(caller, function, phase)?;
+    let mut paths = caller.paths.iter().filter(|path| {
+        path.site == requirement.site
+            && matches!(path.active.last(), Some(StackSourceFrame::Operation(slot)) if *slot == requirement)
+    });
+    let path = paths.next().ok_or(Refusal::IncompleteSource)?;
+    if paths.next().is_some()
+        || !matches!(path.active.last(), Some(StackSourceFrame::Operation(slot)) if *slot == requirement)
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(CallerNominalCleanupPath {
+        phase,
+        source: path.clone(),
+        owner: owner.clone(),
+        requirement,
+    })
+}
+
+fn retain_predicate_scalar_cleanup(
+    caller: &CallerStackRetention,
+    definitions: &[(work::SourceRole, syn::Item)],
+) -> Result<CallerScalarCleanup, Refusal> {
+    let mut enums = definitions.iter().filter_map(|(role, item)| {
+        if *role == work::SourceRole::Native
+            && let syn::Item::Enum(source) = item
+            && source.ident == "NativeSchemaError"
+        {
+            Some(source)
+        } else {
+            None
+        }
+    });
+    let source = enums.next().ok_or(Refusal::IncompleteSource)?;
+    // The existing Native profile checks the complete declaration, including
+    // Copy. No payload field or custom drop can hide an owned child here.
+    if enums.next().is_some()
+        || source
+            .variants
+            .iter()
+            .any(|variant| !variant.fields.is_empty())
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let slot = caller_nominal_requirement(caller, "retain_valid", "predicate cleanup")?;
+    let mut paths = caller
+        .paths
+        .iter()
+        .filter(|path| path.phase == Some("predicate cleanup") && path.site == slot.site);
+    let path = paths.next().ok_or(Refusal::IncompleteSource)?;
+    if paths.next().is_some()
+        || !matches!(path.active.last(), Some(StackSourceFrame::Operation(requirement)) if *requirement == slot)
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(CallerScalarCleanup {
+        source: source.clone().into(),
+        path: path.clone(),
+    })
+}
+
+fn caller_nominal_cleanup_paths(
+    caller: &CallerStackRetention,
+    impression: &type_support::Id,
+    error_entry: &type_support::Id,
+) -> Result<Vec<CallerNominalCleanupPath>, Refusal> {
+    [
+        ("retain_valid", "rejected impression cleanup", impression),
+        ("retain_valid", "report transfer", error_entry),
+        ("retain_valid", "report cleanup", error_entry),
+        ("admit", "unavailable transfer", error_entry),
+        ("admit", "unavailable report cleanup", error_entry),
+    ]
+    .into_iter()
+    .map(|(function, phase, owner)| retain_nominal_cleanup_path(caller, function, phase, owner))
+    .collect()
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CompleteGeneratedStackPath {
+    owner: String,
+    marker: String,
+    source: GeneratedStackSourcePath,
+    duties: Vec<CompleteGeneratedStackDuty>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum CompleteGeneratedStackDuty {
+    Dependency {
+        source: stack::SourceDependencyStackBoundary,
+        exits: [&'static str; 3],
+        target_bytes: Option<u64>,
+        target_binding: Option<String>,
+    },
+    OwnFormat {
+        site: Site,
+        function: stack::FormatFunction,
+    },
+    Cleanup(GeneratedCleanupSiteCoverage),
+}
+
+// A conservative sum of these real source paths and recipes is a symbolic
+// upper bound. Only Input's existing D+1 term repeats a runtime recursive frame.
+// No target bytes, cleanup population or final-release timing is invented.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StructuralStackSourceOperands {
+    entry: StackSourceSite,
+    caller_paths: Vec<StackSourcePath>,
+    caller_contract: work::CallerContract,
+    coordinator_paths: Vec<StackSourcePath>,
+    generated_paths: Vec<CompleteGeneratedStackPath>,
+    generated_cleanup: Vec<(String, String, GeneratedCleanupStackPath)>,
+    generated_cleanup_required: Vec<(String, String, GeneratedCleanupTargetSlot)>,
+    formats: Vec<GeneratedFormatStackPath>,
+    readiness: BTreeMap<(String, String), stack::GeneratedReadinessSource>,
+    input_formula: stack::InputSymbolicFormula,
+    input_prefix: Vec<StackSourceFrame>,
+    expiry: StackExpiryBinding,
+    nominal: NominalStackSource,
+    caller_nominal: CallerNominalStackSource,
+    admission: AdmissionStackData,
+    format_source: stack::FormatStackData,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct StructuralStackSourceClosure {
+    source: StructuralStackSourceOperands,
+    expression: StructuralStackExpression,
+    // The caller's checked N precedes &mut scrub/projection helpers. The
+    // expression is only a candidate bound until this separate source join.
+    post_scrub_imp_cap: Result<(), Refusal>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum StructuralStackExpression {
+    // Addition is deliberately conservative for serial/alternative paths.
+    Sum(Vec<Self>),
+    Frame(StructuralStackFrameSlot),
+    Dependency {
+        source: Box<StructuralStackDependency>,
+        // Explicit own-child stack operands, never hidden in an opaque slot.
+        children: Vec<Self>,
+    },
+    // Own no-Drop cleanup is expanded here, never an opaque target slot.
+    CallerCleanup {
+        source: StackSourceRequirement,
+        owner: CallerCleanupOwner,
+        body: Vec<Self>,
+    },
+    Input(stack::InputSymbolicFormula),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum CallerCleanupOwner {
+    Nominal(type_support::Id),
+    Predicate(operations::source_syntax::Ast<syn::ItemEnum>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StructuralStackFrameSlot {
+    source: StructuralStackFrameSource,
+    target_bytes: Option<u64>,
+    target_binding: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum StructuralStackFrameSource {
+    Admission(Box<AdmissionOwnFrame>),
+    Caller(StackSourceFrame),
+    Generated {
+        owner: String,
+        marker: String,
+        frame: stack::SourceStackFrame,
+    },
+    GeneratedDrop {
+        owner: String,
+        marker: String,
+        aggregate: String,
+    },
+    Format(stack::FormatFrame),
+    Nominal(type_support::Id),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum StructuralStackDependency {
+    Admission(Box<AdmissionTargetSlot>),
+    Caller(StackSourceRequirement),
+    Generated {
+        owner: String,
+        marker: String,
+        source: stack::SourceDependencyStackBoundary,
+        exits: [&'static str; 3],
+        target_bytes: Option<u64>,
+        target_binding: Option<String>,
+    },
+    GeneratedCleanup {
+        owner: String,
+        marker: String,
+        slot: GeneratedCleanupTargetSlot,
+    },
+    Format(stack::FormatSlot),
+    Nominal {
+        owner: type_support::Id,
+        field: Vec<String>,
+        slot: NominalStackTargetSlot,
+        caps: FullRequestStackCaps,
+    },
+}
+
+fn complete_generated_dependency(
+    owner: &StructuralStackOwnerSource,
+    site: &Site,
+    operation: &stack::SourceDependencyOperation,
+) -> Result<CompleteGeneratedStackDuty, Refusal> {
+    let mut selected = owner
+        .source_dependency_boundaries
+        .iter()
+        .filter(|boundary| {
+            boundary.site == *site
+                && boundary.phase == stack::SourceDependencyPhase::Operation
+                && boundary.operation == *operation
+        });
+    let boundary = selected.next().ok_or(Refusal::IncompleteSource)?;
+    if selected.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(CompleteGeneratedStackDuty::Dependency {
+        source: boundary.clone(),
+        exits: ["normal", "returned_error", "unwind"],
+        target_bytes: None,
+        target_binding: None,
+    })
+}
+
+fn complete_generated_duty(
+    owner: &StructuralStackOwnerSource,
+    site: &Site,
+    kind: &stack::SourceStackDutyKind,
+    formats: &FormatStackSourceComposition,
+) -> Result<CompleteGeneratedStackDuty, Refusal> {
+    use stack::{SourceDependencyOperation, SourceStackDutyKind};
+
+    match kind {
+        SourceStackDutyKind::Primitive { primitive, callee } => {
+            if let Some(function) = generated_format_function(kind)? {
+                if !formats.covered_sites.contains(&(
+                    owner.owner.clone(),
+                    owner.marker.clone(),
+                    site.clone(),
+                )) {
+                    return Err(Refusal::IncompleteSource);
+                }
+                return Ok(CompleteGeneratedStackDuty::OwnFormat {
+                    site: site.clone(),
+                    function,
+                });
+            }
+            complete_generated_dependency(
+                owner,
+                site,
+                &SourceDependencyOperation::Primitive {
+                    primitive: *primitive,
+                    callee: callee.clone(),
+                },
+            )
+        }
+        SourceStackDutyKind::Service(binding) => complete_generated_dependency(
+            owner,
+            site,
+            &SourceDependencyOperation::Service(binding.clone()),
+        ),
+        SourceStackDutyKind::CacheDrop { field, program } => complete_generated_dependency(
+            owner,
+            site,
+            &SourceDependencyOperation::CacheDrop {
+                field: field.clone(),
+                program: program.clone(),
+            },
+        ),
+        SourceStackDutyKind::Cleanup => {
+            let mut selected = owner
+                .cleanup_join
+                .source_sites
+                .iter()
+                .filter(|coverage| coverage.source.site() == site);
+            let coverage = selected.next().ok_or(Refusal::IncompleteSource)?;
+            if selected.next().is_some()
+                || coverage.disposition == GeneratedCleanupDisposition::Uncovered
+            {
+                return Err(Refusal::IncompleteSource);
+            }
+            Ok(CompleteGeneratedStackDuty::Cleanup(coverage.clone()))
+        }
+    }
+}
+
+fn complete_generated_stack_paths(
+    outer: &StructuralStackSourceComposition,
+    formats: &FormatStackSourceComposition,
+) -> Result<Vec<CompleteGeneratedStackPath>, Refusal> {
+    let mut paths = Vec::new();
+    for owner in &outer.owners {
+        for source in &owner.composed_paths {
+            let duties = source
+                .generated_path
+                .duties
+                .iter()
+                .map(|duty| complete_generated_duty(owner, &duty.site, &duty.kind, formats))
+                .collect::<Result<Vec<_>, _>>()?;
+            paths.push(CompleteGeneratedStackPath {
+                owner: owner.owner.clone(),
+                marker: owner.marker.clone(),
+                source: source.clone(),
+                duties,
+            });
+        }
+    }
+    Ok(paths)
+}
+
+fn complete_coordinator_stack_paths(
+    outer: &StructuralStackSourceComposition,
+) -> Vec<StackSourcePath> {
+    outer
+        .callback_stack_source
+        .paths
+        .iter()
+        .map(|source| {
+            let mut path = source.clone();
+            let mut active = outer.caller_native_prefix.clone();
+            active.extend(path.active);
+            path.active = active;
+            path
+        })
+        .collect()
+}
+
+fn check_caller_nominal_phase_paths(
+    caller: &CallerStackRetention,
+    binding: &CallerNominalStackSource,
+) -> Result<(), Refusal> {
+    let expected =
+        caller_nominal_cleanup_paths(caller, &binding.rejected_impression, &binding.report.root)?;
+    if expected != binding.paths
+        || binding
+            .predicate
+            .source
+            .variants
+            .iter()
+            .any(|variant| !variant.fields.is_empty())
+        || !caller.paths.contains(&binding.predicate.path)
+        || binding.predicate.path.phase != Some("predicate cleanup")
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(())
+}
+
+fn check_caller_stack_life_protocols(
+    caller: &CallerStackRetention,
+    binding: &CallerNominalStackSource,
+) -> Result<(), Refusal> {
+    use type_support::SchemaLifeEffect;
+    use work::SourceLifeRule;
+
+    for protocol in &binding.protocols {
+        let (owners, effect) = match &protocol.source {
+            SourceLifeRule::VacantReportingEntry { .. } => (
+                vec![binding.reporting_key.clone(), binding.report.root.clone()],
+                SchemaLifeEffect::VacantEntryAndEagerKey,
+            ),
+            SourceLifeRule::ErrorTransfer { .. } => (
+                vec![binding.report.root.clone()],
+                SchemaLifeEffect::PushTransfersOrRetiresItsInitializedArgumentOnUnwind,
+            ),
+            SourceLifeRule::RetainDriver { .. } => (
+                vec![
+                    binding.request.root.clone(),
+                    binding.rejected_impression.clone(),
+                ],
+                SchemaLifeEffect::RetainDriverRetiresRejectedImpAndGuardPreservesSuffix,
+            ),
+            SourceLifeRule::RequestBorrow { .. } => (
+                vec![binding.admission.root.clone(), binding.request.root.clone()],
+                SchemaLifeEffect::BorrowReturnDoesNotRetireRequest,
+            ),
+            SourceLifeRule::ScopedRequestOwner { .. } => (
+                vec![
+                    binding.admission.root.clone(),
+                    binding.request.root.clone(),
+                    binding.rejected_impression.clone(),
+                ],
+                SchemaLifeEffect::EnclosingScopedVectorOwnsSchemaUnwind,
+            ),
+            SourceLifeRule::ReportingHandoff { .. } => (
+                vec![binding.reporting_key.clone(), binding.report.root.clone()],
+                SchemaLifeEffect::MixedReportingTransferNotRetirement,
+            ),
+            SourceLifeRule::NativeExpiryBorrow { closure, clock, .. } => {
+                if closure.source().context_source()
+                    != Some((
+                        caller.expiry_closure.role,
+                        caller.expiry_closure.function.as_str(),
+                    ))
+                    || closure.expression() != caller.expiry_closure.expression
+                    || clock.source().context_source()
+                        != Some((
+                            caller.expiry_clock_call.role,
+                            caller.expiry_clock_call.function.as_str(),
+                        ))
+                    || clock.expression() != caller.expiry_clock_call.expression
+                {
+                    return Err(Refusal::IncompleteSource);
+                }
+                (
+                    Vec::new(),
+                    SchemaLifeEffect::ExpiryEnvironmentBorrowsCallerOwners,
+                )
+            }
+        };
+        if protocol.owners != owners || protocol.effect != effect {
+            return Err(Refusal::IncompleteSource);
+        }
+    }
+    for path in &binding.paths {
+        check_caller_phase_life_rule(caller, binding, path)?;
+    }
+    Ok(())
+}
+
+fn check_caller_phase_life_rule(
+    caller: &CallerStackRetention,
+    binding: &CallerNominalStackSource,
+    path: &CallerNominalCleanupPath,
+) -> Result<(), Refusal> {
+    use work::SourceLifeRule;
+
+    let matches = binding
+        .protocols
+        .iter()
+        .filter(|protocol| match &protocol.source {
+            SourceLifeRule::ErrorTransfer {
+                message,
+                constructor,
+                push,
+            } => {
+                path.owner == binding.report.root
+                    && push.source().context_source()
+                        == Some((path.source.site.role, path.source.site.function.as_str()))
+                    && push.expression() == path.source.site.expression
+                    && caller.requirements.iter().any(|slot| {
+                        slot.phase == "report message"
+                            && message.source().context_source()
+                                == Some((slot.site.role, slot.site.function.as_str()))
+                            && message.expression() == slot.site.expression
+                    })
+                    && caller.paths.iter().any(|evaluation| {
+                        constructor.source().context_source()
+                            == Some((evaluation.site.role, evaluation.site.function.as_str()))
+                            && constructor.expression() == evaluation.site.expression
+                            && matches!(
+                                evaluation.phase,
+                                Some("schema error evaluation" | "unavailable error evaluation")
+                            )
+                    })
+            }
+            SourceLifeRule::RetainDriver {
+                call, cleanup_path, ..
+            } => {
+                path.owner == binding.rejected_impression
+                    && call.source().context_source()
+                        == Some((path.source.site.role, path.source.site.function.as_str()))
+                    && call.expression() == path.source.site.expression
+                    && cleanup_path.phase() == path.phase
+                    && cleanup_path.at() == call
+            }
+            SourceLifeRule::VacantReportingEntry { .. }
+            | SourceLifeRule::RequestBorrow { .. }
+            | SourceLifeRule::ScopedRequestOwner { .. }
+            | SourceLifeRule::ReportingHandoff { .. }
+            | SourceLifeRule::NativeExpiryBorrow { .. } => false,
+        })
+        .count();
+    if matches != 1 {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(())
+}
+
+fn check_complete_generated_stack_operands(
+    source: &StructuralStackSourceOperands,
+) -> Result<(), Refusal> {
+    for (owner, marker, slot) in &source.generated_cleanup_required {
+        if !source
+            .generated_cleanup
+            .iter()
+            .any(|(path_owner, path_marker, path)| {
+                owner == path_owner && marker == path_marker && *slot == path.slot
+            })
+        {
+            return Err(Refusal::IncompleteSource);
+        }
+    }
+    for generated in &source.generated_paths {
+        if generated.duties.len() != generated.source.generated_path.duties.len() {
+            return Err(Refusal::IncompleteSource);
+        }
+        for duty in &generated.duties {
+            match duty {
+                CompleteGeneratedStackDuty::OwnFormat { site, function } => {
+                    if !source.formats.iter().any(|path| {
+                        path.owner == generated.owner
+                            && path.marker == generated.marker
+                            && path.site == *site
+                            && path.function == *function
+                            && path.generated_path == generated.source.generated_path
+                            && path.source_prefix == generated.source.source_prefix
+                    }) {
+                        return Err(Refusal::IncompleteSource);
+                    }
+                }
+                CompleteGeneratedStackDuty::Cleanup(coverage) => match &coverage.disposition {
+                    GeneratedCleanupDisposition::DependencyDrops(slots) => {
+                        for slot in slots {
+                            if !source
+                                .generated_cleanup
+                                .iter()
+                                .any(|(owner, marker, path)| {
+                                    *owner == generated.owner
+                                        && *marker == generated.marker
+                                        && path.generated_frames
+                                            == generated.source.generated_path.frames
+                                        && path.slot == *slot
+                                })
+                            {
+                                return Err(Refusal::IncompleteSource);
+                            }
+                        }
+                    }
+                    GeneratedCleanupDisposition::Uncovered => {
+                        return Err(Refusal::IncompleteSource);
+                    }
+                    GeneratedCleanupDisposition::InlineMetadata
+                    | GeneratedCleanupDisposition::CacheTransfer => {}
+                },
+                CompleteGeneratedStackDuty::Dependency {
+                    exits,
+                    target_bytes,
+                    target_binding,
+                    ..
+                } => {
+                    if *exits != ["normal", "returned_error", "unwind"]
+                        || target_bytes.is_some()
+                        || target_binding.is_some()
+                    {
+                        return Err(Refusal::IncompleteSource);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// The narrow eleven-path caller projection is not an admission-wide stack
+// proof. These original setup calls precede both funding refusal and retain.
+// Their storage lifecycle labels cannot replace stack/whole-operation paths.
+fn check_caller_admission_entry_stack(
+    source: &StructuralStackSourceOperands,
+    binding: &CallerNominalStackSource,
+) -> Result<(), Refusal> {
+    check_admission_stack(&source.admission, binding, &source.nominal)
+}
+
+fn admission_bound_calls(
+    body: &syn::Block,
+    original: &[operations::source_syntax::OriginalCall],
+) -> Result<Vec<AdmissionBoundCall>, Refusal> {
+    use operations::source_syntax::tokens;
+    use std::mem;
+    use syn::visit_mut::{self, VisitMut};
+
+    struct Calls<'a> {
+        original: &'a [operations::source_syntax::OriginalCall],
+        bound: Vec<AdmissionBoundCall>,
+        parents: Vec<usize>,
+        valid: bool,
+    }
+    impl VisitMut for Calls<'_> {
+        fn visit_expr_mut(&mut self, i: &mut syn::Expr) {
+            if matches!(i, syn::Expr::Closure(_)) {
+                let parents = mem::take(&mut self.parents);
+                visit_mut::visit_expr_mut(self, i);
+                self.parents = parents;
+                return;
+            }
+            if matches!(i, syn::Expr::Call(_) | syn::Expr::MethodCall(_)) {
+                let ordinal = self.bound.len();
+                if let Some(source) = self.original.get(ordinal) {
+                    let metadata = if let syn::Expr::Call(call) = &*i {
+                        source.callee == tokens(&call.func)
+                            && source.receiver.is_none()
+                            && source.arguments == call.args.iter().map(tokens).collect::<Vec<_>>()
+                    } else if let syn::Expr::MethodCall(call) = &*i {
+                        call.method == source.callee.as_str()
+                            && source.receiver.as_deref() == Some(tokens(&call.receiver).as_str())
+                            && source.arguments == call.args.iter().map(tokens).collect::<Vec<_>>()
+                    } else {
+                        false
+                    };
+                    self.valid &=
+                        metadata && source.ordinal == ordinal && source.expression == tokens(i);
+                    self.bound.push(AdmissionBoundCall {
+                        source: source.clone(),
+                        expression: i.clone().into(),
+                        parent: self.parents.last().copied(),
+                    });
+                } else {
+                    self.valid = false;
+                }
+                self.parents.push(ordinal);
+                visit_mut::visit_expr_mut(self, i);
+                self.parents.pop();
+            } else {
+                visit_mut::visit_expr_mut(self, i);
+            }
+        }
+    }
+    let mut calls = Calls {
+        original,
+        bound: Vec::new(),
+        parents: Vec::new(),
+        valid: true,
+    };
+    calls.visit_block_mut(&mut body.clone());
+    if !calls.valid || calls.bound.len() != original.len() {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(calls.bound)
+}
+
+fn admission_own_frame(source: AdmissionOwnFrame) -> StructuralStackExpression {
+    stack_frame_expression(StructuralStackFrameSource::Admission(Box::new(source)))
+}
+
+fn admission_slot(
+    source: &AdmissionStackSource,
+    operation: AdmissionOperation,
+    origin: AdmissionOperationSource,
+    children: Vec<StructuralStackExpression>,
+) -> StructuralStackExpression {
+    StructuralStackExpression::Dependency {
+        source: Box::new(StructuralStackDependency::Admission(Box::new(
+            AdmissionTargetSlot {
+                operation,
+                source: origin,
+                key: source.key.clone(),
+                caps: source.caps.clone(),
+                exits: ["normal", "returned_error", "unwind"],
+                target_bytes: None,
+                target_binding: None,
+            },
+        ))),
+        children,
+    }
+}
+
+fn admission_key_frame(
+    source: &AdmissionStackSource,
+    operation: &'static str,
+) -> StructuralStackExpression {
+    admission_own_frame(AdmissionOwnFrame::DerivedKey {
+        declaration: source.caller.key.clone(),
+        operation,
+        key: source.key.clone(),
+    })
+}
+
+fn admission_path_exits(
+    entry: &operations::source_syntax::OriginalCall,
+    at: &operations::source_syntax::OriginalCall,
+    phase: &'static str,
+    expression: &StructuralStackExpression,
+    paths: &mut Vec<AdmissionStackPath>,
+) {
+    for exit in ["normal", "returned_error", "unwind"] {
+        paths.push(AdmissionStackPath {
+            entry: entry.clone(),
+            at: at.clone(),
+            phase,
+            exit,
+            expression: expression.clone(),
+        });
+    }
+}
+
+fn admission_setup_expression(
+    source: &AdmissionStackSource,
+    call: &AdmissionBoundCall,
+    calls: &[AdmissionBoundCall],
+    nominal: &NominalStackSource,
+) -> Result<Option<(&'static str, StructuralStackExpression)>, Refusal> {
+    let origin = AdmissionOperationSource::Call(call.source.clone());
+    let parent = call.parent.and_then(|ordinal| calls.get(ordinal));
+    let prefix = if parent
+        .is_some_and(|parent_call| parent_call.source.callee == "validate_native_parameters")
+    {
+        source.native_prefix.clone()
+    } else {
+        vec![StackSourceFrame::Function {
+            role: work::SourceRole::ExchangeSchema,
+            function: "admit".to_owned(),
+            target_bytes: None,
+        }]
+    };
+    let mut active = vec![caller_stack_expression(&prefix)?];
+    let phase = match call.source.callee.as_str() {
+        "as_str" => {
+            active.push(admission_own_frame(AdmissionOwnFrame::Accessor {
+                source: source.caller.accessor_source,
+                signature: source.caller.accessor_signature.clone(),
+                body: source.caller.accessor_body.clone(),
+            }));
+            active.push(admission_slot(
+                source,
+                AdmissionOperation::BoxStrBorrow,
+                origin,
+                Vec::new(),
+            ));
+            "borrowed bidder accessor"
+        }
+        "clone" => {
+            active.push(admission_key_frame(source, "Clone::clone"));
+            active.push(admission_slot(
+                source,
+                AdmissionOperation::BoxStrClone,
+                AdmissionOperationSource::KeyField(source.caller.key.clone()),
+                Vec::new(),
+            ));
+            "reporting key clone"
+        }
+        "entry" => {
+            let comparison = StructuralStackExpression::Sum(vec![
+                admission_key_frame(source, "Ord::cmp"),
+                admission_slot(
+                    source,
+                    AdmissionOperation::BoxStrCompare,
+                    AdmissionOperationSource::KeyField(source.caller.key.clone()),
+                    Vec::new(),
+                ),
+            ]);
+            active.push(admission_slot(
+                source,
+                AdmissionOperation::ReportingEntry,
+                origin,
+                vec![
+                    comparison,
+                    nominal_owner_expression(&source.key, nominal, &source.caps)?,
+                ],
+            ));
+            "reporting map entry"
+        }
+        "or_default" => {
+            active.push(admission_slot(
+                source,
+                AdmissionOperation::EntryDefault,
+                origin,
+                vec![nominal_owner_expression(
+                    &source.key,
+                    nominal,
+                    &source.caps,
+                )?],
+            ));
+            "reporting vector default"
+        }
+        "is_none" | "is_empty" => {
+            active.push(admission_slot(
+                source,
+                AdmissionOperation::BorrowedAccessor,
+                origin,
+                Vec::new(),
+            ));
+            "borrowed admission accessor"
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some((phase, StructuralStackExpression::Sum(active))))
+}
+
+fn admission_before(calls: &[AdmissionBoundCall]) -> Result<AdmissionBefore, Refusal> {
+    let mut before = Vec::new();
+    for child in calls {
+        let Some(parent) = child.parent else {
+            continue;
+        };
+        let parent_call = calls.get(parent).ok_or(Refusal::IncompleteSource)?;
+        // The exact original admit profile pins these direct operands.
+        // Closure bodies were detached by the AST walk, not evaluated eagerly.
+        if matches!(
+            parent_call.source.callee.as_str(),
+            "native_schema_required"
+                | "native_schema_available"
+                | "validate_native_parameters"
+                | "entry"
+                | "or_default"
+        ) && matches!(child.source.callee.as_str(), "as_str" | "clone" | "entry")
+        {
+            before.push((child.source.clone(), parent_call.source.clone()));
+        }
+    }
+    Ok(before)
+}
+
+fn admission_lookup_path(
+    source: &AdmissionStackSource,
+    native: &AdmissionNativeSource,
+    lookup: &AdmissionBoundCall,
+) -> Result<StructuralStackExpression, Refusal> {
+    let helper = match lookup.source.callee.as_str() {
+        "super :: staging :: native_required" => "native_required",
+        "super :: staging :: native_owner" => "native_owner",
+        _ => return Err(Refusal::IncompleteSource),
+    };
+    let mut forwarders = source
+        .catalogue
+        .forwarding
+        .functions
+        .iter()
+        .filter(|function| function.sig.ident == helper);
+    let forwarder = forwarders.next().ok_or(Refusal::IncompleteSource)?;
+    if forwarders.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    let mut generated = source
+        .catalogue
+        .generated
+        .iter()
+        .filter(|function| function.sig.ident == helper);
+    let body = generated.next().ok_or(Refusal::IncompleteSource)?;
+    if generated.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    let mut edges = source
+        .catalogue
+        .forwarding
+        .calls
+        .iter()
+        .filter(|call| call.function == helper);
+    let edge = edges.next().ok_or(Refusal::IncompleteSource)?;
+    if edges.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    let bound = admission_bound_calls(&forwarder.block, slice::from_ref(edge))?;
+    if bound.len() != 1 || edge.callee != format!("generated :: {helper}") {
+        return Err(Refusal::IncompleteSource);
+    }
+    let prefix = admission_native_prefix(source, native)?;
+    Ok(StructuralStackExpression::Sum(vec![
+        prefix,
+        admission_own_frame(AdmissionOwnFrame::Forwarder(forwarder.clone())),
+        admission_own_frame(AdmissionOwnFrame::Generated(body.clone())),
+        admission_slot(
+            source,
+            AdmissionOperation::LiteralMatch,
+            AdmissionOperationSource::CatalogueBody(body.clone()),
+            Vec::new(),
+        ),
+    ]))
+}
+
+fn admission_native_prefix(
+    source: &AdmissionStackSource,
+    native: &AdmissionNativeSource,
+) -> Result<StructuralStackExpression, Refusal> {
+    let frames = if native.function.sig.ident == "validate_native_parameters" {
+        source.native_prefix.clone()
+    } else {
+        vec![StackSourceFrame::Function {
+            role: work::SourceRole::ExchangeSchema,
+            function: "admit".to_owned(),
+            target_bytes: None,
+        }]
+    };
+    Ok(StructuralStackExpression::Sum(vec![
+        caller_stack_expression(&frames)?,
+        admission_own_frame(AdmissionOwnFrame::Native(native.function.clone())),
+    ]))
+}
+
+fn admission_native_paths(
+    source: &AdmissionStackSource,
+    paths: &mut Vec<AdmissionStackPath>,
+    before: &mut AdmissionBefore,
+) -> Result<(), Refusal> {
+    for native in &source.native {
+        let calls = admission_bound_calls(&native.function.block, &native.calls)?;
+        let mut lookups = calls.iter().filter(|call| {
+            matches!(
+                call.source.callee.as_str(),
+                "super :: staging :: native_required" | "super :: staging :: native_owner"
+            )
+        });
+        let lookup = lookups.next().ok_or(Refusal::IncompleteSource)?;
+        if lookups.next().is_some() {
+            return Err(Refusal::IncompleteSource);
+        }
+        admission_path_exits(
+            &native.entry,
+            &lookup.source,
+            "catalogue literal lookup",
+            &admission_lookup_path(source, native, lookup)?,
+            paths,
+        );
+        if let Some(parent) = lookup.parent {
+            let adapter = calls.get(parent).ok_or(Refusal::IncompleteSource)?;
+            if !matches!(adapter.source.callee.as_str(), "is_some" | "ok_or") {
+                return Err(Refusal::IncompleteSource);
+            }
+            before.push((lookup.source.clone(), adapter.source.clone()));
+            let expression = StructuralStackExpression::Sum(vec![
+                admission_native_prefix(source, native)?,
+                admission_slot(
+                    source,
+                    AdmissionOperation::BorrowedAccessor,
+                    AdmissionOperationSource::Call(adapter.source.clone()),
+                    Vec::new(),
+                ),
+            ]);
+            admission_path_exits(
+                &native.entry,
+                &adapter.source,
+                "catalogue returned adapter",
+                &expression,
+                paths,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn derive_admission_stack_paths(
+    source: &AdmissionStackSource,
+    nominal: &NominalStackSource,
+) -> Result<(Vec<AdmissionStackPath>, AdmissionBefore), Refusal> {
+    let calls = admission_bound_calls(&source.caller.body, &source.caller.calls)?;
+    let mut paths = Vec::new();
+    for call in &calls {
+        if let Some((phase, expression)) =
+            admission_setup_expression(source, call, &calls, nominal)?
+        {
+            admission_path_exits(&call.source, &call.source, phase, &expression, &mut paths);
+        }
+    }
+    let mut before = admission_before(&calls)?;
+    admission_native_paths(source, &mut paths, &mut before)?;
+    Ok((paths, before))
+}
+
+fn retain_admission_native_sources(
+    caller: &work::CallerAdmissionSource,
+    definitions: &[(work::SourceRole, syn::Item)],
+    census: &BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+) -> Result<Vec<AdmissionNativeSource>, Refusal> {
+    let mut source = Vec::new();
+    for name in [
+        "native_schema_required",
+        "native_schema_available",
+        "validate_native_parameters",
+    ] {
+        let mut functions = definitions.iter().filter_map(|(role, item)| {
+            if *role == work::SourceRole::Native
+                && let syn::Item::Fn(function) = item
+                && function.sig.ident == name
+            {
+                Some(function)
+            } else {
+                None
+            }
+        });
+        let function = functions.next().ok_or(Refusal::IncompleteSource)?;
+        if functions.next().is_some() {
+            return Err(Refusal::IncompleteSource);
+        }
+        let identity = format!("Native::{name}");
+        let calls = census.get(&identity).ok_or(Refusal::IncompleteSource)?;
+        admission_bound_calls(&function.block, calls)?;
+        let mut entries = caller.calls.iter().filter(|call| call.callee == name);
+        let entry = entries.next().ok_or(Refusal::IncompleteSource)?;
+        if entries.next().is_some() || entry.receiver.is_some() {
+            return Err(Refusal::IncompleteSource);
+        }
+        source.push(AdmissionNativeSource {
+            entry: entry.clone(),
+            function: function.clone().into(),
+            calls: calls.clone(),
+        });
+    }
+    Ok(source)
+}
+
+fn retain_admission_stack(
+    outer: &StructuralStackSourceComposition,
+    caller: &work::CallerInspection,
+    nominal: &NominalStackSource,
+    binding: &CallerNominalStackSource,
+    facts: StorageWorkFacts<'_>,
+) -> Result<AdmissionStackData, Refusal> {
+    let catalogue = facts
+        .catalogue_storage
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    if !catalogue.inline_sizes_unavailable {
+        return Err(Refusal::IncompleteSource);
+    }
+    let caller_source = caller
+        .admission_stack_source()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let native = retain_admission_native_sources(
+        &caller_source,
+        facts.coordinator_source.definitions(),
+        facts.coordinator_calls,
+    )?;
+    let source = AdmissionStackSource {
+        caller: caller_source,
+        native,
+        catalogue: catalogue.clone(),
+        key: binding.reporting_key.clone(),
+        caps: binding.caps.clone(),
+        native_prefix: outer.caller_native_prefix.clone(),
+    };
+    let (paths, before) = derive_admission_stack_paths(&source, nominal)?;
+    let data = AdmissionStackData {
+        source,
+        paths,
+        before,
+    };
+    check_admission_stack(&data, binding, nominal)?;
+    Ok(data)
+}
+
+fn check_admission_stack(
+    data: &AdmissionStackData,
+    binding: &CallerNominalStackSource,
+    nominal: &NominalStackSource,
+) -> Result<(), Refusal> {
+    let key = nominal
+        .nodes
+        .get(&binding.reporting_key)
+        .ok_or(Refusal::IncompleteSource)?;
+    if key.source
+        != type_support::NominalRule::Struct(vec![("0".to_owned(), type_support::Rule::RawString)])
+        || data.source.key != binding.reporting_key
+        || data.source.caps != binding.caps
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let names = data
+        .source
+        .native
+        .iter()
+        .map(|source| source.function.sig.ident.to_string())
+        .collect::<Vec<_>>();
+    if names
+        != [
+            "native_schema_required",
+            "native_schema_available",
+            "validate_native_parameters",
+        ]
+        || data.source.caller.source.context_source()
+            != Some((work::SourceRole::ExchangeSchema, "admit"))
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    for native in &data.source.native {
+        let mut entries = data
+            .source
+            .caller
+            .calls
+            .iter()
+            .filter(|entry| native.function.sig.ident == entry.callee.as_str());
+        if entries.next() != Some(&native.entry) || entries.next().is_some() {
+            return Err(Refusal::IncompleteSource);
+        }
+    }
+    let mutations = admission_bound_calls(
+        &data.source.caller.imp_mutation_body,
+        &data.source.caller.imp_mutation_calls,
+    )?;
+    let unexpanded = mutations
+        .iter()
+        .filter(|call| {
+            matches!(
+                call.source.callee.as_str(),
+                "apply_classified" | "apply_classified_with_limits"
+            )
+        })
+        .map(|call| call.source.clone())
+        .collect::<Vec<_>>();
+    if data.source.caller.imp_mutation_source.context_source()
+        != Some((work::SourceRole::ExchangeRun, "scrub_bidder_requests"))
+        || data.source.caller.unexpanded_imp_mutations != unexpanded
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let (paths, before) = derive_admission_stack_paths(&data.source, nominal)?;
+    if data.paths != paths || data.before != before {
+        return Err(Refusal::IncompleteSource);
+    }
+    // Keep the existing source-entry guard, extended to the actual additional
+    // operation inventory; storage labels alone still discharge nothing.
+    for protocol in &binding.protocols {
+        if let work::SourceLifeRule::VacantReportingEntry {
+            clone,
+            entry,
+            default,
+            ..
+        } = &protocol.source
+        {
+            for site in [clone, entry, default] {
+                if !data.paths.iter().any(|path| {
+                    path.at.expression == site.expression()
+                        && data.source.caller.source == site.source()
+                }) {
+                    return Err(Refusal::IncompleteSource);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_complete_format_stack_roster(
+    source: &StructuralStackSourceOperands,
+) -> Result<(), Refusal> {
+    let mut paths = Vec::new();
+    for generated in &source.generated_paths {
+        for duty in &generated.duties {
+            if let CompleteGeneratedStackDuty::OwnFormat { site, function } = duty {
+                let mut found = false;
+                for path in &source.format_source.paths {
+                    if path.function != *function {
+                        continue;
+                    }
+                    found = true;
+                    check_format_path_shape(path)?;
+                    paths.push(GeneratedFormatStackPath {
+                        owner: generated.owner.clone(),
+                        marker: generated.marker.clone(),
+                        site: site.clone(),
+                        function: *function,
+                        source_prefix: generated.source.source_prefix.clone(),
+                        generated_path: generated.source.generated_path.clone(),
+                        format_path: path.clone(),
+                    });
+                }
+                if !found {
+                    return Err(Refusal::IncompleteSource);
+                }
+            }
+        }
+    }
+    if paths != source.formats {
+        return Err(Refusal::IncompleteSource);
+    }
+    Ok(())
+}
+
+fn check_complete_stack_operands(source: &StructuralStackSourceOperands) -> Result<(), Refusal> {
+    check_nominal_stack_source(&source.nominal)?;
+    let caller = retain_caller_stack(&source.caller_contract)?;
+    let binding = &source.caller_nominal;
+    if source.caller_paths != caller.paths
+        || source.entry != caller.entry
+        || binding.caps.request != binding.request.root
+        || &binding.caps.nodes != binding.storage_source.scoped_nodes()
+        || binding.caps.depth != binding.caps.nodes
+        || &binding.caps.impressions != binding.storage_source.impressions()
+        || &binding.caps.key_bytes != binding.storage_source.key_bytes()
+        || binding.caps.request_limits != binding.storage_source.request_limits()
+        || !binding
+            .protocols
+            .iter()
+            .map(|protocol| &protocol.source)
+            .eq(binding.storage_source.rules())
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    check_caller_admission_entry_stack(source, binding)?;
+    check_caller_nominal_phase_paths(&caller, binding)?;
+    check_caller_stack_life_protocols(&caller, binding)?;
+    check_complete_generated_stack_operands(source)?;
+    check_complete_format_stack_roster(source)?;
+    Ok(())
+}
+
+fn nominal_rule_is_inline(
+    rule: &NominalStackRule,
+    source: &NominalStackSource,
+) -> Result<bool, Refusal> {
+    match rule {
+        NominalStackRule::InlineScalar => Ok(true),
+        NominalStackRule::Own(id) => nominal_owner_is_inline(id, source),
+        NominalStackRule::Dependency { slot, children } => {
+            if !matches!(&slot.source_rule, type_support::Rule::Option(_)) {
+                return Ok(false);
+            }
+            for child in children {
+                if !nominal_rule_is_inline(&child.rule, source)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+    }
+}
+
+fn nominal_owner_is_inline(
+    id: &type_support::Id,
+    source: &NominalStackSource,
+) -> Result<bool, Refusal> {
+    let node = source.nodes.get(id).ok_or(Refusal::IncompleteSource)?;
+    for branch in &node.branches {
+        for (_field, rule) in &branch.fields {
+            if !nominal_rule_is_inline(rule, source)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn caller_path_expression(
+    path: &StackSourcePath,
+    source: &StructuralStackSourceOperands,
+) -> Result<StructuralStackExpression, Refusal> {
+    let binding = &source.caller_nominal;
+    if let Some(cleanup) = binding.paths.iter().find(|cleanup| cleanup.source == *path) {
+        let (last, prefix) = path.active.split_last().ok_or(Refusal::IncompleteSource)?;
+        if !matches!(last, StackSourceFrame::Operation(slot) if *slot == cleanup.requirement) {
+            return Err(Refusal::IncompleteSource);
+        }
+        let body = vec![nominal_owner_expression(
+            &cleanup.owner,
+            &source.nominal,
+            &binding.caps,
+        )?];
+        let terminal = match cleanup.phase {
+            "report cleanup" | "unavailable report cleanup" => {
+                StructuralStackExpression::CallerCleanup {
+                    source: cleanup.requirement.clone(),
+                    owner: CallerCleanupOwner::Nominal(cleanup.owner.clone()),
+                    body,
+                }
+            }
+            "rejected impression cleanup" | "report transfer" | "unavailable transfer" => {
+                // The std driver owns its complete protocol. The paired own
+                // child recipe is explicit, including initialized-argument unwind.
+                StructuralStackExpression::Dependency {
+                    source: Box::new(StructuralStackDependency::Caller(
+                        cleanup.requirement.clone(),
+                    )),
+                    children: body,
+                }
+            }
+            _ => return Err(Refusal::IncompleteSource),
+        };
+        return Ok(StructuralStackExpression::Sum(vec![
+            caller_stack_expression(prefix)?,
+            terminal,
+        ]));
+    }
+    if *path == binding.predicate.path {
+        let (last, prefix) = path.active.split_last().ok_or(Refusal::IncompleteSource)?;
+        let StackSourceFrame::Operation(slot) = last else {
+            return Err(Refusal::IncompleteSource);
+        };
+        checked_stack_requirement(slot.clone())?;
+        return Ok(StructuralStackExpression::Sum(vec![
+            caller_stack_expression(prefix)?,
+            StructuralStackExpression::CallerCleanup {
+                source: slot.clone(),
+                owner: CallerCleanupOwner::Predicate(binding.predicate.source.clone()),
+                // The exact Copy enum is fieldless; there is no child owner.
+                body: Vec::new(),
+            },
+        ]));
+    }
+    caller_stack_expression(&path.active)
+}
+
+fn stack_frame_expression(source: StructuralStackFrameSource) -> StructuralStackExpression {
+    StructuralStackExpression::Frame(StructuralStackFrameSlot {
+        source,
+        target_bytes: None,
+        target_binding: None,
+    })
+}
+
+fn caller_stack_expression(
+    frames: &[StackSourceFrame],
+) -> Result<StructuralStackExpression, Refusal> {
+    frames
+        .iter()
+        .map(|frame| match frame {
+            StackSourceFrame::Operation(slot) => {
+                if matches!(
+                    slot.phase,
+                    "predicate cleanup" | "report cleanup" | "unavailable report cleanup"
+                ) {
+                    return Err(Refusal::IncompleteSource);
+                }
+                checked_stack_requirement(slot.clone())?;
+                Ok(StructuralStackExpression::Dependency {
+                    source: Box::new(StructuralStackDependency::Caller(slot.clone())),
+                    children: Vec::new(),
+                })
+            }
+            StackSourceFrame::RequiredCallerExpiry { .. }
+            | StackSourceFrame::Function {
+                target_bytes: Some(_),
+                ..
+            }
+            | StackSourceFrame::Callback {
+                target_bytes: Some(_),
+                ..
+            } => Err(Refusal::IncompleteSource),
+            StackSourceFrame::Function {
+                target_bytes: None, ..
+            }
+            | StackSourceFrame::Callback {
+                target_bytes: None, ..
+            }
+            | StackSourceFrame::GeneratedDispatcher { .. } => Ok(stack_frame_expression(
+                StructuralStackFrameSource::Caller(frame.clone()),
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(StructuralStackExpression::Sum)
+}
+
+fn generated_frame_expressions(
+    owner: &str,
+    marker: &str,
+    frames: &[stack::SourceStackFrame],
+) -> Vec<StructuralStackExpression> {
+    frames
+        .iter()
+        .map(|frame| {
+            stack_frame_expression(StructuralStackFrameSource::Generated {
+                owner: owner.to_owned(),
+                marker: marker.to_owned(),
+                frame: frame.clone(),
+            })
+        })
+        .collect()
+}
+
+fn generated_path_expression(
+    path: &CompleteGeneratedStackPath,
+) -> Result<StructuralStackExpression, Refusal> {
+    let mut terms = vec![caller_stack_expression(&path.source.source_prefix)?];
+    terms.extend(generated_frame_expressions(
+        &path.owner,
+        &path.marker,
+        &path.source.generated_path.frames,
+    ));
+    for duty in &path.duties {
+        match duty {
+            CompleteGeneratedStackDuty::Dependency {
+                source,
+                exits,
+                target_bytes,
+                target_binding,
+            } => {
+                if *exits != ["normal", "returned_error", "unwind"]
+                    || target_bytes.is_some()
+                    || target_binding.is_some()
+                {
+                    return Err(Refusal::IncompleteSource);
+                }
+                terms.push(StructuralStackExpression::Dependency {
+                    source: Box::new(StructuralStackDependency::Generated {
+                        owner: path.owner.clone(),
+                        marker: path.marker.clone(),
+                        source: source.clone(),
+                        exits: *exits,
+                        target_bytes: *target_bytes,
+                        target_binding: target_binding.clone(),
+                    }),
+                    children: Vec::new(),
+                });
+            }
+            // Their real inner paths and release paths are separate operands.
+            CompleteGeneratedStackDuty::OwnFormat { .. }
+            | CompleteGeneratedStackDuty::Cleanup(_) => {}
+        }
+    }
+    Ok(StructuralStackExpression::Sum(terms))
+}
+
+fn generated_cleanup_expression(
+    owner: &str,
+    marker: &str,
+    path: &GeneratedCleanupStackPath,
+) -> Result<StructuralStackExpression, Refusal> {
+    let mut terms = vec![caller_stack_expression(&path.source_prefix)?];
+    terms.extend(generated_frame_expressions(
+        owner,
+        marker,
+        &path.generated_frames,
+    ));
+    for (aggregate, target_bytes) in &path.aggregate_owners {
+        if target_bytes.is_some() {
+            return Err(Refusal::IncompleteSource);
+        }
+        terms.push(stack_frame_expression(
+            StructuralStackFrameSource::GeneratedDrop {
+                owner: owner.to_owned(),
+                marker: marker.to_owned(),
+                aggregate: aggregate.clone(),
+            },
+        ));
+    }
+    if path.slot.exits != ["normal", "returned_error", "unwind"]
+        || path.slot.target_bytes.is_some()
+        || path.slot.target_binding.is_some()
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    terms.push(StructuralStackExpression::Dependency {
+        source: Box::new(StructuralStackDependency::GeneratedCleanup {
+            owner: owner.to_owned(),
+            marker: marker.to_owned(),
+            slot: path.slot.clone(),
+        }),
+        children: Vec::new(),
+    });
+    Ok(StructuralStackExpression::Sum(terms))
+}
+
+fn format_path_expression(
+    path: &GeneratedFormatStackPath,
+) -> Result<StructuralStackExpression, Refusal> {
+    check_format_path_shape(&path.format_path)?;
+    let mut terms = vec![caller_stack_expression(&path.source_prefix)?];
+    terms.extend(generated_frame_expressions(
+        &path.owner,
+        &path.marker,
+        &path.generated_path.frames,
+    ));
+    for frame in &path.format_path.active {
+        match frame {
+            stack::FormatFrame::Function(_) | stack::FormatFrame::Callback { .. } => {
+                terms.push(stack_frame_expression(StructuralStackFrameSource::Format(
+                    frame.clone(),
+                )));
+            }
+            stack::FormatFrame::Operation(slot) => {
+                terms.push(StructuralStackExpression::Dependency {
+                    source: Box::new(StructuralStackDependency::Format(slot.clone())),
+                    children: Vec::new(),
+                });
+            }
+        }
+    }
+    Ok(StructuralStackExpression::Sum(terms))
+}
+
+fn nominal_rule_expression(
+    owner: &type_support::Id,
+    field: &[String],
+    rule: &NominalStackRule,
+    source: &NominalStackSource,
+    caps: &FullRequestStackCaps,
+) -> Result<StructuralStackExpression, Refusal> {
+    match rule {
+        NominalStackRule::InlineScalar => Ok(StructuralStackExpression::Sum(Vec::new())),
+        NominalStackRule::Own(child) => nominal_owner_expression(child, source, caps),
+        NominalStackRule::Dependency { slot, children } => {
+            let mut operands = Vec::new();
+            for child in children {
+                let mut member = field.to_vec();
+                member.push(child.member.to_owned());
+                operands.push(nominal_rule_expression(
+                    owner,
+                    &member,
+                    &child.rule,
+                    source,
+                    caps,
+                )?);
+            }
+            Ok(StructuralStackExpression::Dependency {
+                source: Box::new(StructuralStackDependency::Nominal {
+                    owner: owner.clone(),
+                    field: field.to_vec(),
+                    slot: slot.clone(),
+                    caps: caps.clone(),
+                }),
+                children: operands,
+            })
+        }
+    }
+}
+
+fn nominal_owner_expression(
+    owner: &type_support::Id,
+    source: &NominalStackSource,
+    caps: &FullRequestStackCaps,
+) -> Result<StructuralStackExpression, Refusal> {
+    let node = source.nodes.get(owner).ok_or(Refusal::IncompleteSource)?;
+    if nominal_owner_is_inline(owner, source)? {
+        return Ok(StructuralStackExpression::Sum(Vec::new()));
+    }
+    let mut terms = vec![stack_frame_expression(StructuralStackFrameSource::Nominal(
+        owner.clone(),
+    ))];
+    for branch in &node.branches {
+        for (field, rule) in &branch.fields {
+            let mut path = branch.variant.iter().cloned().collect::<Vec<_>>();
+            path.push(field.clone());
+            terms.push(nominal_rule_expression(owner, &path, rule, source, caps)?);
+        }
+    }
+    Ok(StructuralStackExpression::Sum(terms))
+}
+
+fn compose_complete_stack_expression(
+    source: &StructuralStackSourceOperands,
+) -> Result<StructuralStackExpression, Refusal> {
+    check_complete_stack_operands(source)?;
+    let mut terms = Vec::new();
+    for path in &source.caller_paths {
+        terms.push(caller_path_expression(path, source)?);
+    }
+    for path in &source.coordinator_paths {
+        terms.push(caller_stack_expression(&path.active)?);
+    }
+    terms.push(StructuralStackExpression::Sum(vec![
+        caller_stack_expression(&source.input_prefix)?,
+        StructuralStackExpression::Input(source.input_formula.clone()),
+    ]));
+    for path in &source.generated_paths {
+        terms.push(generated_path_expression(path)?);
+    }
+    for (owner, marker, path) in &source.generated_cleanup {
+        terms.push(generated_cleanup_expression(owner, marker, path)?);
+    }
+    for path in &source.formats {
+        terms.push(format_path_expression(path)?);
+    }
+    for path in &source.admission.paths {
+        terms.push(path.expression.clone());
+    }
+    Ok(StructuralStackExpression::Sum(terms))
+}
+
+fn retain_complete_stack_operands(
+    outer: &StructuralStackSourceComposition,
+    formats: &FormatStackSourceComposition,
+    caller: &work::CallerInspection,
+    nominal: NominalStackSource,
+    caller_nominal: CallerNominalStackSource,
+    facts: StorageWorkFacts<'_>,
+) -> Result<StructuralStackSourceOperands, Refusal> {
+    let generated_paths = complete_generated_stack_paths(outer, formats)?;
+    let generated_cleanup = outer
+        .owners
+        .iter()
+        .flat_map(|owner| {
+            owner
+                .cleanup_stack_paths
+                .iter()
+                .cloned()
+                .map(|path| (owner.owner.clone(), owner.marker.clone(), path))
+        })
+        .collect();
+    let generated_cleanup_required = outer
+        .owners
+        .iter()
+        .flat_map(|owner| {
+            owner
+                .cleanup_join
+                .cache_target_slots
+                .iter()
+                .cloned()
+                .map(|slot| (owner.owner.clone(), owner.marker.clone(), slot))
+        })
+        .collect();
+    let admission = retain_admission_stack(outer, caller, &nominal, &caller_nominal, facts)?;
+    Ok(StructuralStackSourceOperands {
+        entry: outer.caller_stack_source.entry.clone(),
+        caller_paths: outer.caller_stack_source.paths.clone(),
+        caller_contract: outer.caller_contract.clone(),
+        coordinator_paths: complete_coordinator_stack_paths(outer),
+        generated_paths,
+        generated_cleanup,
+        generated_cleanup_required,
+        formats: formats.paths.clone(),
+        readiness: formats.readiness.clone(),
+        input_formula: outer.input_formula.clone(),
+        input_prefix: outer.input_native_prefix.clone(),
+        expiry: outer.expiry_stack_binding.clone(),
+        nominal,
+        caller_nominal,
+        admission,
+        format_source: formats.source.clone(),
+    })
+}
+
+fn derive_complete_structural_stack_source(
+    partial: &Result<StructuralStackSourceComposition, Refusal>,
+    format_result: &Result<FormatStackSourceComposition, Refusal>,
+    schedules: &[GeneratedStorageSchedule],
+    bodies: &Bodies<'_>,
+    facts: StorageWorkFacts<'_>,
+) -> Result<StructuralStackSourceClosure, Refusal> {
+    let outer = partial
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let formats = format_result
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let caller = facts
+        .caller
+        .as_ref()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    check_structural_stack_source_composition(outer)?;
+    check_exchange_caller_source(outer, caller)?;
+    check_source_generated_stack_rosters(outer, schedules, facts.histories)?;
+    if *formats != derive_format_stack_for_facts(partial, bodies, facts)?
+        || !outer.unresolved_expiry_bodies.is_empty()
+        || !outer.generated_cleanup_uncovered.is_empty()
+    {
+        return Err(Refusal::IncompleteSource);
+    }
+    let paired = facts
+        .own_types
+        .retirement()
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let ownership = paired
+        .bind_caller_storage(caller)
+        .map_err(|_error| Refusal::IncompleteSource)?;
+    let nominal = retain_nominal_stack_source(ownership.retirement())?;
+    let caller_nominal = retain_caller_nominal_stack_source(
+        caller,
+        &nominal,
+        outer,
+        &ownership,
+        facts.coordinator_source.definitions(),
+    )?;
+    let source =
+        retain_complete_stack_operands(outer, formats, caller, nominal, caller_nominal, facts)?;
+    let expression = compose_complete_stack_expression(&source)?;
+    let post_scrub_imp_cap = if source
+        .admission
+        .source
+        .caller
+        .unexpanded_imp_mutations
+        .is_empty()
+    {
+        Ok(())
+    } else {
+        Err(Refusal::PostScrubImpressionCap)
+    };
+    Ok(StructuralStackSourceClosure {
+        source,
+        expression,
+        post_scrub_imp_cap,
+    })
+}
+
+fn structural_stack_result(
+    source: &Result<StructuralStackSourceClosure, Refusal>,
+) -> DerivationResult {
+    match source {
+        Ok(closed) if closed.post_scrub_imp_cap.is_ok() => DerivationResult::Complete,
+        Ok(_) | Err(_) => DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
+    }
 }
 
 fn derive_partial_structural_stack_source(
@@ -3706,6 +6001,7 @@ impl DerivationResults {
 
 // Owned diagnostic DATA, consumed only after the existing closing checks.
 struct ReportInspection {
+    catalogue_storage: Result<CatalogueStorageSource, Refusal>,
     document: Value,
     derivations: DerivationResults,
     own_types: type_support::Inspection,
@@ -3754,6 +6050,7 @@ pub(super) enum Refusal {
     StorageEntropyPopulation,
     HelperWork,
     MissingComponentStoragePremise,
+    PostScrubImpressionCap,
     MissingCallerStorageComposition,
     MissingEntropyLifetimeComposition,
     DependencyProfile(operations::premises::Refusal),
@@ -3894,13 +6191,15 @@ fn render_current_document(
 ) -> Result<Value, Refusal> {
     let derivations = results.document();
     let status = derivation_report_status(&derivations)?;
+    let mut source_coverage = coverage.clone();
+    source_coverage
+        .as_object_mut()
+        .ok_or(Refusal::ContextCoverage)?
+        .insert("contexts".to_owned(), source_context_document(results));
+    let premises = source_premise_document(results);
     Ok(json!({
         "schema_version":1_u8, "kind":"schema_validation_resources", "binding":binding,
-        "status":status, "coverage":coverage,
-        "premises":{
-            "input_caps":"caller_source_join_required", "fresh_serial_lifetime":"source_proof_required",
-            "allocation_success":"matched_allocator_and_artifact_fact_required"
-        },
+        "status":status, "coverage":source_coverage, "premises":premises,
         "source_exclusions":[{"kind":"terminal_allocation_failure_diagnostics",
             "conditional_on":"allocation_success", "ordinary_error_unwind_cleanup_excluded":false}],
         "derivations":derivations,
@@ -3914,6 +6213,43 @@ fn render_current_document(
         "target_status":"TargetIncomplete", "resource_qualification":false,
         "physical_fit":false, "serving_permission":false
     }))
+}
+
+fn source_premise_document(results: &DerivationResults) -> Value {
+    json!({
+        "input_caps": if results.caller_storage_source.is_ok() {
+            "caller_source_joined"
+        } else {
+            "caller_source_join_required"
+        },
+        "fresh_serial_lifetime": if results.storage == DerivationResult::Complete {
+            "source_proved"
+        } else {
+            "source_proof_required"
+        },
+        "allocation_success":"matched_allocator_and_artifact_fact_required"
+    })
+}
+
+fn source_context_document(results: &DerivationResults) -> Value {
+    // Do not claim a context's entire duty set from one successful subjoin.
+    let closed = results
+        .rows()
+        .iter()
+        .all(|(_, result)| *result == DerivationResult::Complete);
+    Value::Array(
+        required_contexts()
+            .into_iter()
+            .map(|context| {
+                let duties: Vec<_> = context.duties.into_iter().map(Duty::name).collect();
+                json!({
+                    "role":context.role.name(), "source_owner":context.source_owner,
+                    "duties":duties,
+                    "source_proof": if closed { "source_proved" } else { "not_established" }
+                })
+            })
+            .collect(),
+    )
 }
 
 fn recheck(
@@ -4801,16 +7137,18 @@ fn derive_current_derivations(
         Ok(work) => (Ok(work.helper_and_search), work.with_engine),
         Err(error) => (Err(error), Err(error)),
     };
-    let partial_structural_stack_source = storage_work
-        .map_or(Err(Refusal::IncompleteSource), |facts| {
-            derive_source_stack_for_facts(&generated_storage, facts)
-        });
-    let source_policy = storage_work.map_or(
-        Err(admission::SourceArithmeticRefusal::SourcePolicy),
-        |facts| admission::native_source_policy(facts.coordinator_source),
-    );
+    let CurrentStructuralStackSources {
+        partial: partial_structural_stack_source,
+        formats: format_stack_source,
+        closed: complete_structural_stack_source,
+    } = derive_current_structural_stack_sources(&generated_storage, bodies, storage_work);
+    let source_policy = source_policy_for_facts(storage_work);
     let owned_type_rules =
         storage_work.map_or(Err(Refusal::IncompleteSource), retain_owned_type_rules);
+    let caller_storage_source = storage_work.map_or(
+        Err(Refusal::MissingCallerStorageComposition),
+        derive_caller_storage_source,
+    );
     let generated_structural_absence = helper_inputs
         .as_ref()
         .map_err(|_error| Refusal::HelperWork)
@@ -4821,30 +7159,33 @@ fn derive_current_derivations(
         .and_then(retain_generated_property_sources);
     // One P_i includes a complete, possibly refusing measurement prefix.
     // This conditional operand is not V_i or a claim about total attempts.
-    let scalar_prefix_work = storage_work.map_or(Err(Refusal::HelperWork), |facts| {
-        facts
-            .numeric
-            .scalar_prefix_work(1)
-            .map_err(|_error| Refusal::HelperWork)
-    });
-    let format_stack_source = storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
-        derive_format_stack_for_facts(&partial_structural_stack_source, bodies, facts)
-    });
+    let scalar_prefix_work =
+        storage_work.map_or(Err(Refusal::HelperWork), derive_scalar_prefix_work);
     let coordinator_source_work =
         storage_work.map_or(Err(Refusal::HelperWork), derive_coordinator_source_work);
+    let coordinator_scalar_storage = storage_work.map_or(
+        Err(Refusal::MissingComponentStoragePremise),
+        derive_coordinator_scalar_storage,
+    );
     Ok(DerivationResults {
+        generated_work_source: storage_work.map_or(Err(Refusal::HelperWork), |facts| {
+            generated_work::source_projection(bodies, facts)
+        }),
         source_policy,
         owned_type_rules,
+        caller_storage_source,
         generated_structural_absence,
         generated_property_sources,
         scalar_prefix_work,
         format_stack_source,
         coordinator_source_work,
+        coordinator_scalar_storage,
         storage,
         work: DerivationResult::Incomplete(DerivationGap::PrimitiveWork),
         partial_source_work,
         engine_source_work,
-        structural_stack: DerivationResult::Incomplete(DerivationGap::PrimitiveStack),
+        structural_stack: structural_stack_result(&complete_structural_stack_source),
+        complete_structural_stack_source,
         partial_structural_stack_source,
         shape_correspondence: DerivationResult::Incomplete(DerivationGap::AffineCoefficients),
         attempted_work: DerivationResult::Incomplete(DerivationGap::CallerAttempts),
@@ -4855,6 +7196,15 @@ fn derive_current_derivations(
         storage_entropy_population,
         storage_proof_inputs,
     })
+}
+
+fn source_policy_for_facts(
+    facts: Option<StorageWorkFacts<'_>>,
+) -> Result<[u64; 3], admission::SourceArithmeticRefusal> {
+    facts.map_or(
+        Err(admission::SourceArithmeticRefusal::SourcePolicy),
+        |source| admission::native_source_policy(source.coordinator_source),
+    )
 }
 
 fn derive_storage_entropy_for_facts(
@@ -4872,6 +7222,41 @@ fn derive_storage_entropy_for_facts(
     derive_storage_entropy_population(storage, seeds.counts())
 }
 
+struct CurrentStructuralStackSources {
+    partial: Result<StructuralStackSourceComposition, Refusal>,
+    formats: Result<FormatStackSourceComposition, Refusal>,
+    closed: Result<StructuralStackSourceClosure, Refusal>,
+}
+
+fn derive_current_structural_stack_sources(
+    schedules: &[GeneratedStorageSchedule],
+    bodies: &Bodies<'_>,
+    storage_work: Option<StorageWorkFacts<'_>>,
+) -> CurrentStructuralStackSources {
+    let partial_structural_stack_source = storage_work
+        .map_or(Err(Refusal::IncompleteSource), |facts| {
+            derive_source_stack_for_facts(schedules, facts)
+        });
+    let format_stack_source = storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
+        derive_format_stack_for_facts(&partial_structural_stack_source, bodies, facts)
+    });
+    let complete_structural_stack_source =
+        storage_work.map_or(Err(Refusal::IncompleteSource), |facts| {
+            derive_complete_structural_stack_source(
+                &partial_structural_stack_source,
+                &format_stack_source,
+                schedules,
+                bodies,
+                facts,
+            )
+        });
+    CurrentStructuralStackSources {
+        partial: partial_structural_stack_source,
+        formats: format_stack_source,
+        closed: complete_structural_stack_source,
+    }
+}
+
 fn derive_source_stack_for_facts(
     schedules: &[GeneratedStorageSchedule],
     facts: StorageWorkFacts<'_>,
@@ -4884,6 +7269,69 @@ fn derive_source_stack_for_facts(
         facts.coordinator_calls,
         facts.histories,
     )
+}
+
+fn derive_caller_storage_source(
+    facts: StorageWorkFacts<'_>,
+) -> Result<CallerStorageSourceComposition, Refusal> {
+    let caller = facts
+        .caller
+        .as_ref()
+        .map_err(|_error| Refusal::MissingCallerStorageComposition)?;
+    let paired = facts
+        .own_types
+        .retirement()
+        .map_err(|_error| Refusal::MissingCallerStorageComposition)?;
+    let joined = paired
+        .bind_caller_storage(caller)
+        .map_err(|_error| Refusal::MissingCallerStorageComposition)?;
+    let inputs = caller
+        .storage_coverage_inputs()
+        .map_err(|_error| Refusal::MissingCallerStorageComposition)?;
+    let coverage = joined
+        .common_coverage(&inputs, facts.numeric)
+        .map_err(|_error| Refusal::MissingCallerStorageComposition)?;
+    let fields = joined.fields();
+    Ok(CallerStorageSourceComposition {
+        fields: [
+            fields.request(),
+            fields.impression(),
+            fields.report(),
+            fields.scoped(),
+            fields.key(),
+        ]
+        .map(|owner| (owner.id().clone(), owner.rule().clone())),
+        request_fields: [
+            fields.impression_vector().clone(),
+            fields.request_field().clone(),
+        ],
+        request_limits: joined.source().request_limits().to_vec(),
+        protocols: joined
+            .protocols()
+            .iter()
+            .map(|protocol| CallerStorageProtocol {
+                source: protocol.source().clone(),
+                owners: protocol
+                    .owners()
+                    .iter()
+                    .map(|owner| owner.id().clone())
+                    .collect(),
+                effect: protocol.effect(),
+            })
+            .collect(),
+        requested_bytes_upper: joined.requested_bytes_upper().clone(),
+        requirements: joined.requirements().to_vec(),
+        coverage,
+    })
+}
+
+fn derive_scalar_prefix_work(
+    facts: StorageWorkFacts<'_>,
+) -> Result<operations::premises::ScalarPrefixWork, Refusal> {
+    facts
+        .numeric
+        .scalar_prefix_work(1)
+        .map_err(|_error| Refusal::HelperWork)
 }
 
 fn retain_owned_type_rules(facts: StorageWorkFacts<'_>) -> Result<OwnedTypeRuleData, Refusal> {
@@ -4923,6 +7371,9 @@ fn derive_coordinator_source_work(
 ) -> Result<CoordinatorSourceWork, Refusal> {
     use operations::premises::Premise;
     let source = work::native_budget_work(facts.coordinator_source, facts.calls, 1)
+        .and_then(|source| {
+            source.with_input_counter(facts.coordinator_source, facts.calls, facts.numeric, 1)
+        })
         .map_err(|_error| Refusal::HelperWork)?;
     let mut h_calls = 0_u64;
     let mut e_calls = 0_u64;
@@ -4953,11 +7404,645 @@ fn derive_coordinator_source_work(
         .coordinator_base_effects(h_calls, e_calls)
         .map_err(|_error| Refusal::HelperWork)?;
     Ok(CoordinatorSourceWork {
+        preflight_helpers_and_own: source
+            .helper_base_effects(facts.numeric)
+            .map_err(|_error| Refusal::HelperWork)?,
+        input_counter_own: source
+            .input_counter_own_work()
+            .map_err(|_error| Refusal::HelperWork)?,
         source,
         base_effects,
     })
 }
 
+// C/I's closed auxiliary grammar proves the generated literal match/matches!
+// bodies. The sealed body recheck below reuses that proof; this is not another
+// dispatch parser or a heap claim inferred from callee/method spelling.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CatalogueForwardingSource {
+    functions: [operations::source_syntax::Ast<syn::ItemFn>; 2],
+    generated: operations::source_syntax::Ast<syn::ItemMod>,
+    calls: [operations::source_syntax::OriginalCall; 2],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CatalogueSelectionStorage {
+    public_owners: BTreeMap<String, String>,
+    required_names: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CatalogueStorageSource {
+    forwarding: CatalogueForwardingSource,
+    generated: [operations::source_syntax::Ast<syn::ItemFn>; 2],
+    selection: CatalogueSelectionStorage,
+    // Borrowed input/output and bool have no requested heap. Their inline
+    // representation is still an independent target fact, not zero bytes.
+    inline_sizes_unavailable: bool,
+}
+
+fn checked_catalogue_forwarders(
+    source: &operations::CatalogueSourceBindings,
+    census: &BTreeMap<String, Vec<operations::source_syntax::OriginalCall>>,
+) -> Result<CatalogueForwardingSource, Refusal> {
+    use operations::source_syntax::{original_calls, tokens};
+    let [module] = source.generated.as_slice() else {
+        return Err(Refusal::MissingComponentStoragePremise);
+    };
+    let expected_module: syn::ItemMod = syn::parse_quote! {
+        mod generated {
+            include!(concat!(env!("OUT_DIR"), "/schema-staging.rs"));
+        }
+    };
+    if tokens(module) != tokens(&expected_module) || source.functions.len() != 2 {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+    let expected: [syn::ItemFn; 2] = [
+        syn::parse_quote! {
+            #[cfg(not(target_arch = "wasm32"))]
+            pub(super) fn native_owner(name: &str) -> Option<&'static str> {
+                generated::native_owner(name)
+            }
+        },
+        syn::parse_quote! {
+            #[cfg(not(target_arch = "wasm32"))]
+            pub(super) fn native_required(name: &str) -> bool {
+                generated::native_required(name)
+            }
+        },
+    ];
+    let mut functions = Vec::new();
+    let mut calls = Vec::new();
+    for profile in expected {
+        let name = profile.sig.ident.to_string();
+        let mut candidates = source
+            .functions
+            .iter()
+            .filter(|function| function.sig.ident == profile.sig.ident);
+        let actual = candidates
+            .next()
+            .ok_or(Refusal::MissingComponentStoragePremise)?;
+        if candidates.next().is_some() || tokens(actual) != tokens(&profile) {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+        let original = original_calls(&name, &actual.block);
+        let [call] = original.as_slice() else {
+            return Err(Refusal::MissingComponentStoragePremise);
+        };
+        if census.get(&name) != Some(&original) {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+        functions.push(actual.clone());
+        calls.push(call.clone());
+    }
+    Ok(CatalogueForwardingSource {
+        functions: functions
+            .try_into()
+            .map_err(|_items| Refusal::MissingComponentStoragePremise)?,
+        generated: module.clone(),
+        calls: calls
+            .try_into()
+            .map_err(|_items| Refusal::MissingComponentStoragePremise)?,
+    })
+}
+
+fn checked_catalogue_edges(
+    graph: &Value,
+    selection: &Value,
+    census: &PublicNameCensus,
+) -> Result<CatalogueSelectionStorage, Refusal> {
+    let refusal = Refusal::MissingComponentStoragePremise;
+    let auxiliary = graph.get("auxiliary").ok_or(refusal)?;
+    if auxiliary.get("status").and_then(Value::as_str) != Some("Complete") {
+        return Err(refusal);
+    }
+    let mut members = BTreeSet::new();
+    for member in selection
+        .get("members")
+        .and_then(Value::as_array)
+        .ok_or(refusal)?
+    {
+        let name = member.get("name").and_then(Value::as_str).ok_or(refusal)?;
+        if name.is_empty() || !members.insert(name) {
+            return Err(refusal);
+        }
+    }
+    if census.names.is_empty() {
+        return Err(refusal);
+    }
+    let mut expected = BTreeMap::new();
+    let mut public_names = BTreeSet::new();
+    for public in &census.names {
+        if public.name.is_empty()
+            || !members.contains(public.name.as_str())
+            || !public_names.insert(public.name.as_str())
+        {
+            return Err(refusal);
+        }
+        if let Disposition::SchemaOwner(owner) = &public.disposition {
+            if owner.is_empty() {
+                return Err(refusal);
+            }
+            expected.insert(public.name.clone(), owner.clone());
+        }
+    }
+    let mut owners = BTreeMap::new();
+    let mut required_names = BTreeSet::new();
+    for edge in auxiliary
+        .get("dispatch_edges")
+        .and_then(Value::as_array)
+        .ok_or(refusal)?
+    {
+        match edge.get("from").and_then(Value::as_str) {
+            Some("native_owner") => {
+                let name = edge.get("member").and_then(Value::as_str).ok_or(refusal)?;
+                let owner = edge.get("owner").and_then(Value::as_str).ok_or(refusal)?;
+                if edge.get("role").and_then(Value::as_str) != Some("native-owner-lookup")
+                    || edge.get("ownership").and_then(Value::as_str) != Some("literal-only")
+                    || expected.get(name).map(String::as_str) != Some(owner)
+                    || owners.insert(name.to_owned(), owner.to_owned()).is_some()
+                {
+                    return Err(refusal);
+                }
+            }
+            Some("native_required") => {
+                let name = edge.get("member").and_then(Value::as_str).ok_or(refusal)?;
+                if edge.get("role").and_then(Value::as_str) != Some("native-required-predicate")
+                    || edge.get("ownership").and_then(Value::as_str) != Some("literal-only")
+                    || edge.get("policy_correspondence").and_then(Value::as_str)
+                        != Some("accepted-source-owner")
+                    || !members.contains(name)
+                    || !required_names.insert(name.to_owned())
+                {
+                    return Err(refusal);
+                }
+            }
+            _ => {}
+        }
+    }
+    if owners != expected {
+        return Err(refusal);
+    }
+    Ok(CatalogueSelectionStorage {
+        public_owners: owners,
+        required_names,
+    })
+}
+
+fn captured_catalogue_functions(
+    auxiliary: &[syn::Item],
+) -> Result<[operations::source_syntax::Ast<syn::ItemFn>; 2], Refusal> {
+    let mut functions = Vec::new();
+    for name in ["native_owner", "native_required"] {
+        let mut candidates = auxiliary.iter().filter_map(|item| {
+            if let syn::Item::Fn(function) = item
+                && function.sig.ident == name
+            {
+                Some(function)
+            } else {
+                None
+            }
+        });
+        let actual = candidates
+            .next()
+            .ok_or(Refusal::MissingComponentStoragePremise)?;
+        if candidates.next().is_some() {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+        functions.push(actual.clone().into());
+    }
+    functions
+        .try_into()
+        .map_err(|_items| Refusal::MissingComponentStoragePremise)
+}
+
+fn derive_catalogue_storage_source(
+    seed: &CapturedSeed,
+    view: ValidationView<'_>,
+    bodies: &Bodies<'_>,
+    census: &PublicNameCensus,
+    hostname: &operations::HostnameCacheLifecycle,
+    calls: &work::SourceCallCensus,
+) -> Result<CatalogueStorageSource, Refusal> {
+    recheck(seed, view, Some(bodies))?;
+    let result = (|| {
+        public_names::check_public_dispositions(seed, view, census)
+            .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+        let source = operations::current_catalogue_source_bindings(hostname)
+            .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+        let forwarding = checked_catalogue_forwarders(source, &calls.formats)?;
+        let generated = captured_catalogue_functions(bodies.auxiliary())?;
+        let selection = checked_catalogue_edges(view.graph(), view.selection(), census)?;
+        Ok(CatalogueStorageSource {
+            forwarding,
+            generated,
+            selection,
+            inline_sizes_unavailable: true,
+        })
+    })();
+    recheck(seed, view, Some(bodies))?;
+    result
+}
+
+// Storage dispositions only for the existing schema coordinator/scalar path.
+// Ok records this scoped projection, not whole Storage: delegated caller,
+// catalogue and generated-engine owners still require their existing joins.
+// Source matching precedes these reviewed profiles. No heap claim applies to
+// generic Serialize/Counter callers, caller expiry bodies or generated engines.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CoordinatorStorageProfile {
+    FixedH,
+    FixedShellE,
+    BorrowedAccessorA1,
+    BorrowedScalarS1S2,
+    ScalarOkAdapter,
+    ExcludedCounterError,
+    OwnInputCall,
+    OwnBudgetCall,
+    CallerExpiry,
+    CatalogLookup,
+    GeneratedValidation,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CoordinatorStorageSite {
+    call: operations::source_syntax::OriginalCall,
+    profile: CoordinatorStorageProfile,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct CoordinatorScalarStorage {
+    definitions: Vec<(work::SourceRole, operations::source_syntax::Ast<syn::Item>)>,
+    functions: Vec<String>,
+    sites: Vec<CoordinatorStorageSite>,
+    native_helpers: work::CoordinatorProjection,
+    scalar_exclusion: ScalarStorageExclusion,
+    // These are original scopes, not a blanket Counter/serializer theorem.
+    scalar_ok_only_functions: [&'static str; 2],
+    // No-new-heap never assigns zero inline/frame bytes. Those keep their
+    // existing per-target representation/stack owners.
+    inline_sizes_unavailable: bool,
+    // F is owned by the native entry, while evaluate borrows &mut F. Its
+    // actual environment and release must be joined to the caller, not zeroed.
+    caller_expiry_payload_required: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ScalarStorageExclusion {
+    sites: Vec<work::ScalarSourceDisposition>,
+    counter_prefix_upper: u64,
+    input_caps: [u64; 2],
+}
+
+type CoordinatorStorageFunction = (
+    work::SourceRole,
+    Option<&'static str>,
+    &'static str,
+    &'static str,
+);
+
+const COORDINATOR_STORAGE_FUNCTIONS: [CoordinatorStorageFunction; 16] = [
+    (
+        work::SourceRole::Native,
+        None,
+        "native_schema_required",
+        "Native::native_schema_required",
+    ),
+    (
+        work::SourceRole::Native,
+        None,
+        "native_schema_available",
+        "Native::native_schema_available",
+    ),
+    (
+        work::SourceRole::Native,
+        None,
+        "validate_native_parameters",
+        "Native::validate_native_parameters",
+    ),
+    (
+        work::SourceRole::Budget,
+        Some("SchemaWorkBudget"),
+        "new",
+        "Budget::SchemaWorkBudget::new",
+    ),
+    (
+        work::SourceRole::Budget,
+        Some("SchemaWorkBudget"),
+        "remaining",
+        "Budget::SchemaWorkBudget::remaining",
+    ),
+    (
+        work::SourceRole::Budget,
+        Some("SchemaWorkBudget"),
+        "evaluate",
+        "Budget::SchemaWorkBudget::evaluate",
+    ),
+    (
+        work::SourceRole::Input,
+        None,
+        "measure_schema_input",
+        "Input::measure_schema_input",
+    ),
+    (
+        work::SourceRole::Input,
+        Some("InputMeasurement"),
+        "charge_bytes",
+        "Input::InputMeasurement::charge_bytes",
+    ),
+    (
+        work::SourceRole::Input,
+        Some("InputMeasurement"),
+        "charge_node",
+        "Input::InputMeasurement::charge_node",
+    ),
+    (
+        work::SourceRole::Input,
+        Some("InputMeasurement"),
+        "check_string_len",
+        "Input::InputMeasurement::check_string_len",
+    ),
+    (
+        work::SourceRole::Input,
+        Some("InputMeasurement"),
+        "charge_string",
+        "Input::InputMeasurement::charge_string",
+    ),
+    (
+        work::SourceRole::Input,
+        Some("InputMeasurement"),
+        "enter_container",
+        "Input::InputMeasurement::enter_container",
+    ),
+    (
+        work::SourceRole::Input,
+        Some("InputMeasurement"),
+        "visit",
+        "Input::InputMeasurement::visit",
+    ),
+    (
+        work::SourceRole::JsonSize,
+        Some("Counter"),
+        "write",
+        "JsonSize::Counter::write",
+    ),
+    (
+        work::SourceRole::JsonSize,
+        Some("Counter"),
+        "flush",
+        "JsonSize::Counter::flush",
+    ),
+    (
+        work::SourceRole::JsonSize,
+        None,
+        "serialized_json_bytes",
+        "JsonSize::serialized_json_bytes",
+    ),
+];
+
+fn coordinator_storage_scope(function: &str) -> bool {
+    ["Native::", "Budget::", "Input::", "JsonSize::"]
+        .into_iter()
+        .any(|prefix| function.starts_with(prefix))
+}
+
+fn coordinator_storage_functions(
+    source: &work::CoordinatorSources,
+    calls: &work::SourceCallCensus,
+) -> Result<Vec<String>, Refusal> {
+    for role in [
+        work::SourceRole::Native,
+        work::SourceRole::Budget,
+        work::SourceRole::Input,
+        work::SourceRole::JsonSize,
+    ] {
+        if !work::stack_profile_matches(source.definitions(), role) {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+    }
+    let mut expected = BTreeSet::new();
+    for &(role, owner, name, function) in &COORDINATOR_STORAGE_FUNCTIONS {
+        let selected = work::stack_function(source.definitions(), role, owner, name)
+            .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+        let rows = calls
+            .coordinator
+            .get(function)
+            .ok_or(Refusal::MissingComponentStoragePremise)?;
+        if !selected.matches_profile()
+            || *rows != operations::source_syntax::original_calls(function, selected.body())
+            || !expected.insert(function.to_owned())
+        {
+            return Err(Refusal::MissingComponentStoragePremise);
+        }
+    }
+    let actual = calls
+        .coordinator
+        .keys()
+        .filter(|name| coordinator_storage_scope(name))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if actual != expected {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+    Ok(expected.into_iter().collect())
+}
+
+fn scalar_storage_exclusion(
+    calls: &work::SourceCallCensus,
+    numeric: &operations::premises::CurrentPremiseObservation,
+    caps: [u64; 2],
+) -> Result<ScalarStorageExclusion, Refusal> {
+    let sites = work::scalar_source_dispositions(&calls.coordinator)
+        .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+    let prefix = numeric
+        .scalar_prefix_work(1)
+        .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+    if sites.as_slice() != numeric.scalar_sites()
+        || prefix.input_caps != caps
+        || prefix.attempts != 1
+        || numeric.scalar_counter_prefix_upper() != Some(prefix.counter_prefix_upper)
+        || prefix.counter_prefix_upper == 0
+        || prefix.counter_prefix_upper == u64::MAX
+    {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+    // scalar_prefix_work checked both approved usize32/64 conversion profiles,
+    // the frozen S1/S2 ceilings and the actual retained scalar protocol.
+    let result = ScalarStorageExclusion {
+        sites,
+        counter_prefix_upper: prefix.counter_prefix_upper,
+        input_caps: caps,
+    };
+    check_scalar_storage_scope(&result)?;
+    Ok(result)
+}
+
+fn check_scalar_storage_scope(exclusion: &ScalarStorageExclusion) -> Result<(), Refusal> {
+    let [
+        work::ScalarSourceDisposition::PrecheckedStringOrKey(text),
+        work::ScalarSourceDisposition::NullBoolNumber(value),
+    ] = exclusion.sites.as_slice()
+    else {
+        return Err(Refusal::MissingComponentStoragePremise);
+    };
+    if exclusion.counter_prefix_upper == 0
+        || exclusion.counter_prefix_upper == u64::MAX
+        || exclusion.input_caps.contains(&0)
+        || text.function != "Input::InputMeasurement::charge_string"
+        || value.function != "Input::InputMeasurement::visit"
+        || text.callee != "serialized_json_bytes"
+        || value.callee != "serialized_json_bytes"
+        || text.receiver.is_some()
+        || value.receiver.is_some()
+        || text.arguments.as_slice() != ["text"]
+        || value.arguments.as_slice() != ["value"]
+        || text.expression != "serialized_json_bytes (text)"
+        || value.expression != "serialized_json_bytes (value)"
+    {
+        return Err(Refusal::MissingComponentStoragePremise);
+    }
+    Ok(())
+}
+
+fn scalar_storage_call(
+    site: &work::ScalarSourceDisposition,
+) -> &operations::source_syntax::OriginalCall {
+    match site {
+        work::ScalarSourceDisposition::PrecheckedStringOrKey(call)
+        | work::ScalarSourceDisposition::NullBoolNumber(call) => call,
+    }
+}
+
+fn coordinator_scalar_storage_site(
+    call: &operations::source_syntax::OriginalCall,
+    exclusion: &ScalarStorageExclusion,
+) -> Result<CoordinatorStorageSite, Refusal> {
+    use CoordinatorStorageProfile as Profile;
+    check_scalar_storage_scope(exclusion)?;
+    let scalar_sites = &exclusion.sites;
+    let scalar = scalar_sites
+        .iter()
+        .map(scalar_storage_call)
+        .any(|site| *site == *call);
+    let scalar_adapter = call.callee == "map_err"
+        && scalar_sites.iter().map(scalar_storage_call).any(|site| {
+            site.function == call.function
+                && call.receiver.as_deref() == Some(site.expression.as_str())
+        });
+    let profile = if scalar {
+        Profile::BorrowedScalarS1S2
+    } else if scalar_adapter {
+        // The method runs on Ok; only its owning-error callback is excluded.
+        Profile::ScalarOkAdapter
+    } else if call.function == "JsonSize::Counter::write" && call.callee == "io :: Error :: other" {
+        Profile::ExcludedCounterError
+    } else if call.function == "JsonSize::Counter::write" && call.callee == "ok_or_else" {
+        Profile::ScalarOkAdapter
+    } else if call.function == "JsonSize::serialized_json_bytes"
+        && call.callee == "serde_json :: to_writer"
+    {
+        Profile::BorrowedScalarS1S2
+    } else {
+        coordinator_storage_profile(call)?
+    };
+    Ok(CoordinatorStorageSite {
+        call: call.clone(),
+        profile,
+    })
+}
+
+fn coordinator_storage_profile(
+    call: &operations::source_syntax::OriginalCall,
+) -> Result<CoordinatorStorageProfile, Refusal> {
+    use CoordinatorStorageProfile as Profile;
+    let profile = match call.callee.as_str() {
+        "u64 :: try_from" | "checked_add" | "checked_sub" | "checked_mul" | "max" | "len"
+        | "Counter :: default" | "get" => Profile::FixedH,
+        "Ok" | "Err" | "Some" | "ok" | "and_then" | "map" | "map_err" | "ok_or" | "ok_or_else"
+        | "unwrap_or_else" => Profile::FixedShellE,
+        "is_some" => Profile::BorrowedAccessorA1,
+        "charge_bytes"
+        | "charge_node"
+        | "check_string_len"
+        | "charge_string"
+        | "enter_container"
+        | "visit"
+        | "measure_schema_input" => Profile::OwnInputCall,
+        "evaluate" => Profile::OwnBudgetCall,
+        "expired" | "is_expired" => Profile::CallerExpiry,
+        "validate" | "super :: staging :: validate_native" => Profile::GeneratedValidation,
+        "super :: staging :: native_owner" | "super :: staging :: native_required" => {
+            Profile::CatalogLookup
+        }
+        _ => return Err(Refusal::MissingComponentStoragePremise),
+    };
+    Ok(profile)
+}
+
+fn derive_coordinator_scalar_storage(
+    facts: StorageWorkFacts<'_>,
+) -> Result<CoordinatorScalarStorage, Refusal> {
+    facts
+        .catalogue_storage
+        .as_ref()
+        .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+    // This also matches the native publication/OnceLock profile. Readiness
+    // initializers themselves remain with C/I, not this runtime receipt.
+    let native_helpers = work::native_budget_profiles(facts.coordinator_source, facts.calls, 1)
+        .map_err(|_error| Refusal::MissingComponentStoragePremise)?;
+    let functions = coordinator_storage_functions(facts.coordinator_source, facts.calls)?;
+    let scalar_exclusion = scalar_storage_exclusion(
+        facts.calls,
+        facts.numeric,
+        [
+            facts.histories.input_limits.serialized_bytes,
+            facts.histories.input_limits.nodes,
+        ],
+    )?;
+    let mut sites = Vec::new();
+    for function in &functions {
+        for call in facts
+            .calls
+            .coordinator
+            .get(function)
+            .ok_or(Refusal::MissingComponentStoragePremise)?
+        {
+            sites.push(coordinator_scalar_storage_site(call, &scalar_exclusion)?);
+        }
+    }
+    // Input recursion/implicit for protocols are borrowed, as pinned by the
+    // complete Input profile and I1. Fixed owned locals/errors are exactly the
+    // scalar declarations in those retained definitions. Caller expiry and
+    // catalogue/engine bodies remain explicit delegated owners in sites.
+    let definitions = facts
+        .coordinator_source
+        .definitions()
+        .iter()
+        .filter(|(role, _)| {
+            matches!(
+                role,
+                work::SourceRole::Native
+                    | work::SourceRole::Budget
+                    | work::SourceRole::Input
+                    | work::SourceRole::JsonSize
+            )
+        })
+        .map(|(role, item)| (*role, item.clone().into()))
+        .collect();
+    Ok(CoordinatorScalarStorage {
+        definitions,
+        functions,
+        sites,
+        native_helpers,
+        scalar_exclusion,
+        scalar_ok_only_functions: [
+            "JsonSize::Counter::write",
+            "JsonSize::serialized_json_bytes",
+        ],
+        inline_sizes_unavailable: true,
+        caller_expiry_payload_required: true,
+    })
+}
 #[derive(Default)]
 struct GeneratedHelperInputs {
     property_sources: Vec<(
@@ -6001,6 +9086,7 @@ struct ValidationSourceFacts<'a> {
 
 #[derive(Clone, Copy)]
 struct StorageWorkFacts<'a> {
+    catalogue_storage: &'a Result<CatalogueStorageSource, Refusal>,
     calls: &'a work::SourceCallCensus,
     format_stack: &'a Result<stack::FormatStackData, stack::FormatStackRefusal>,
     coordinator_source: &'a work::CoordinatorSources,
@@ -6251,6 +9337,14 @@ fn inspect_current_report(
                 children: view.assignments().to_vec(),
                 contexts: required_contexts(),
             };
+            let catalogue_storage = derive_catalogue_storage_source(
+                seed,
+                view,
+                &bodies,
+                census,
+                &source.hostname_cache_lifecycle,
+                &source.calls,
+            );
             let current = describe_validation(
                 seed,
                 view,
@@ -6259,6 +9353,7 @@ fn inspect_current_report(
                     forwarding: Some(&source.validation_forwarding),
                     hostname_lifecycle: &source.hostname_cache_lifecycle,
                     storage_work: Some(StorageWorkFacts {
+                        catalogue_storage: &catalogue_storage,
                         calls: &source.calls,
                         format_stack: &source.format_stack,
                         coordinator_source: &source.coordinator_source,
@@ -6277,6 +9372,7 @@ fn inspect_current_report(
                 &coverage,
             )?;
             Ok(ReportInspection {
+                catalogue_storage,
                 document: current.document,
                 derivations: current.derivations,
                 own_types: source.own_types,
@@ -6436,6 +9532,14 @@ pub(super) fn check_current_report(document: &Value) -> Result<(), Refusal> {
 // or coverage DATA. The enclosing producer owns those source/closing checks.
 fn check_current_output(report: &CurrentReport, document: &Value) -> Result<(), Refusal> {
     check_current_report(document)?;
+    if document.get("premises") != Some(&source_premise_document(&report.derivations))
+        || document
+            .get("coverage")
+            .and_then(|coverage| coverage.get("contexts"))
+            != Some(&source_context_document(&report.derivations))
+    {
+        return Err(Refusal::DerivationOutput);
+    }
     // The format check already derives aggregate status from these exact rows.
     if report.derivations.rows().into_iter().any(|(name, result)| {
         document
@@ -6449,17 +9553,10 @@ fn check_current_output(report: &CurrentReport, document: &Value) -> Result<(), 
 }
 
 fn check_report_policy(document: &Value) -> Result<(), Refusal> {
+    check_source_claim_shape(document.get("premises").ok_or(Refusal::NonCanonicalField)?)?;
     for (field, expected) in [
         ("schema_version", json!(1_u8)),
         ("kind", json!("schema_validation_resources")),
-        (
-            "premises",
-            json!({
-                "input_caps":"caller_source_join_required",
-                "fresh_serial_lifetime":"source_proof_required",
-                "allocation_success":"matched_allocator_and_artifact_fact_required"
-            }),
-        ),
         (
             "source_exclusions",
             json!([{
@@ -6501,6 +9598,28 @@ fn check_report_policy(document: &Value) -> Result<(), Refusal> {
         if document.get(field) != Some(&expected) {
             return Err(Refusal::NonCanonicalField);
         }
+    }
+    Ok(())
+}
+
+// Shape alone grants no proof. The producer separately binds these finite
+// states to the actual source results, just as it binds derivation rows.
+fn check_source_claim_shape(value: &Value) -> Result<(), Refusal> {
+    exact_fields(
+        value,
+        &["input_caps", "fresh_serial_lifetime", "allocation_success"],
+        Refusal::NonCanonicalField,
+    )?;
+    if !matches!(
+        value.get("input_caps").and_then(Value::as_str),
+        Some("caller_source_join_required" | "caller_source_joined")
+    ) || !matches!(
+        value.get("fresh_serial_lifetime").and_then(Value::as_str),
+        Some("source_proof_required" | "source_proved")
+    ) || value.get("allocation_success").and_then(Value::as_str)
+        != Some("matched_allocator_and_artifact_fact_required")
+    {
+        return Err(Refusal::NonCanonicalField);
     }
     Ok(())
 }
@@ -6633,7 +9752,10 @@ fn check_context_document(value: &Value) -> Result<(), Refusal> {
             "validation_coordination" => ContextRole::ValidationCoordination,
             _ => return Err(Refusal::ContextCoverage),
         };
-        if row.get("source_proof").and_then(Value::as_str) != Some("not_established") {
+        if !matches!(
+            row.get("source_proof").and_then(Value::as_str),
+            Some("not_established" | "source_proved")
+        ) {
             return Err(Refusal::NonCanonicalField);
         }
         let duty_values = row
@@ -8176,6 +11298,500 @@ mod tests {
         )
     }
 
+    fn coordinator_scalar_storage_fixture() -> super::ScalarStorageExclusion {
+        let call =
+            |function: &str, ordinal, argument: &str| operations::source_syntax::OriginalCall {
+                function: function.to_owned(),
+                ordinal,
+                expression: format!("serialized_json_bytes ({argument})"),
+                callee: "serialized_json_bytes".to_owned(),
+                receiver: None,
+                arguments: vec![argument.to_owned()],
+            };
+        super::ScalarStorageExclusion {
+            sites: vec![
+                work::ScalarSourceDisposition::PrecheckedStringOrKey(call(
+                    "Input::InputMeasurement::charge_string",
+                    3,
+                    "text",
+                )),
+                work::ScalarSourceDisposition::NullBoolNumber(call(
+                    "Input::InputMeasurement::visit",
+                    14,
+                    "value",
+                )),
+            ],
+            counter_prefix_upper: 458_741,
+            input_caps: [0x0001_0000, 4_096],
+        }
+    }
+
+    #[test]
+    fn scalar_storage_exclusion_rejects_missing_or_different_scopes() {
+        let original = coordinator_scalar_storage_fixture();
+        assert_eq!(super::check_scalar_storage_scope(&original), Ok(()));
+        let mut missing = original.clone();
+        missing.sites.pop().unwrap();
+        let mut wrong_subject = original.clone();
+        let work::ScalarSourceDisposition::PrecheckedStringOrKey(text) =
+            &mut wrong_subject.sites[0]
+        else {
+            panic!("literal scalar string site");
+        };
+        text.arguments = vec!["fake_container".to_owned()];
+        let mut wrong_owner = original.clone();
+        let work::ScalarSourceDisposition::NullBoolNumber(value) = &mut wrong_owner.sites[1] else {
+            panic!("literal scalar value site");
+        };
+        "Input::fake_generic_serializer".clone_into(&mut value.function);
+        let mut unbounded = original.clone();
+        unbounded.counter_prefix_upper = u64::MAX;
+        let mut absent = original.clone();
+        absent.counter_prefix_upper = 0;
+        let mut no_caps = original.clone();
+        no_caps.input_caps = [0, 0];
+        let controls = [
+            missing,
+            wrong_subject,
+            wrong_owner,
+            unbounded,
+            absent,
+            no_caps,
+        ];
+        assert_eq!(controls.len(), 6);
+        for changed in controls {
+            assert_ne!(changed, original);
+            assert_eq!(
+                super::check_scalar_storage_scope(&changed),
+                Err(Refusal::MissingComponentStoragePremise)
+            );
+        }
+    }
+
+    #[test]
+    fn coordinator_scalar_storage_keeps_error_exclusion_and_delegation_distinct() {
+        use super::CoordinatorStorageProfile as Profile;
+        let exclusion = coordinator_scalar_storage_fixture();
+        let mut call = operations::source_syntax::OriginalCall {
+            function: "JsonSize::Counter::write".to_owned(),
+            ordinal: 6,
+            expression: "io :: Error :: other (\"JSON size overflow\")".to_owned(),
+            callee: "io :: Error :: other".to_owned(),
+            receiver: None,
+            arguments: vec!["\"JSON size overflow\"".to_owned()],
+        };
+        assert_eq!(
+            super::coordinator_scalar_storage_site(&call, &exclusion).map(|site| site.profile),
+            Ok(Profile::ExcludedCounterError)
+        );
+        "JsonSize::fake_generic_counter".clone_into(&mut call.function);
+        assert_eq!(
+            super::coordinator_scalar_storage_site(&call, &exclusion),
+            Err(Refusal::MissingComponentStoragePremise)
+        );
+        let mut scalar_adapter = super::scalar_storage_call(&exclusion.sites[0]).clone();
+        scalar_adapter.receiver = Some(scalar_adapter.expression.clone());
+        "map_err".clone_into(&mut scalar_adapter.callee);
+        assert_eq!(
+            super::coordinator_scalar_storage_site(&scalar_adapter, &exclusion)
+                .map(|site| site.profile),
+            Ok(Profile::ScalarOkAdapter)
+        );
+        let fixed = operations::source_syntax::OriginalCall {
+            function: "Budget::SchemaWorkBudget::evaluate".to_owned(),
+            ordinal: 0,
+            expression: "is_expired ()".to_owned(),
+            callee: "is_expired".to_owned(),
+            receiver: None,
+            arguments: Vec::new(),
+        };
+        assert_eq!(
+            super::coordinator_scalar_storage_site(&fixed, &exclusion).map(|site| site.profile),
+            Ok(Profile::CallerExpiry)
+        );
+        let mut unknown = fixed;
+        "fake_allocating_helper".clone_into(&mut unknown.callee);
+        assert_eq!(
+            super::coordinator_scalar_storage_site(&unknown, &exclusion),
+            Err(Refusal::MissingComponentStoragePremise)
+        );
+    }
+
+    fn assert_actual_coordinator_scalar_storage(source: &super::CoordinatorScalarStorage) {
+        use super::CoordinatorStorageProfile as Profile;
+        assert_eq!(source.functions.len(), 16);
+        assert_eq!(source.scalar_exclusion.counter_prefix_upper, 458_741);
+        assert_eq!(source.scalar_exclusion.input_caps, [0x0001_0000, 4_096]);
+        assert_eq!(
+            source.scalar_exclusion.sites,
+            expected_current_scalar_sites()
+        );
+        assert_eq!(
+            source.scalar_ok_only_functions,
+            [
+                "JsonSize::Counter::write",
+                "JsonSize::serialized_json_bytes"
+            ]
+        );
+        assert!(source.inline_sizes_unavailable);
+        assert!(source.caller_expiry_payload_required);
+        let excluded = source
+            .sites
+            .iter()
+            .filter(|row| row.profile == Profile::ExcludedCounterError)
+            .map(|row| (row.call.function.as_str(), row.call.ordinal))
+            .collect::<Vec<_>>();
+        assert_eq!(excluded, [("JsonSize::Counter::write", 6)]);
+        assert_eq!(
+            source
+                .sites
+                .iter()
+                .filter(|row| row.profile == Profile::CallerExpiry)
+                .count(),
+            2
+        );
+        assert_eq!(
+            source
+                .sites
+                .iter()
+                .filter(|row| row.profile == Profile::GeneratedValidation)
+                .count(),
+            2
+        );
+        assert_eq!(
+            source
+                .sites
+                .iter()
+                .filter(|row| row.profile == Profile::CatalogLookup)
+                .count(),
+            3
+        );
+    }
+
+    mod catalogue_storage_tests {
+        use super::super::{
+            CatalogueSelectionStorage, CatalogueStorageSource, Refusal,
+            captured_catalogue_functions, checked_catalogue_edges, checked_catalogue_forwarders,
+            operations,
+        };
+        use crate::schema_selection_source::public_names::{
+            Disposition, PublicName, PublicNameCensus,
+        };
+        use operations::source_syntax::original_calls;
+        use serde_json::{Value, json};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        fn forwarding() -> operations::CatalogueSourceBindings {
+            let functions: [syn::ItemFn; 2] = [
+                syn::parse_quote! {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    pub(super) fn native_owner(name: &str) -> Option<&'static str> {
+                        generated::native_owner(name)
+                    }
+                },
+                syn::parse_quote! {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    pub(super) fn native_required(name: &str) -> bool {
+                        generated::native_required(name)
+                    }
+                },
+            ];
+            let module: syn::ItemMod = syn::parse_quote! {
+                mod generated {
+                    include!(concat!(env!("OUT_DIR"), "/schema-staging.rs"));
+                }
+            };
+            operations::CatalogueSourceBindings {
+                functions: functions.into_iter().map(Into::into).collect(),
+                generated: vec![module.into()],
+            }
+        }
+
+        fn calls(
+            source: &operations::CatalogueSourceBindings,
+        ) -> BTreeMap<String, Vec<operations::source_syntax::OriginalCall>> {
+            source
+                .functions
+                .iter()
+                .map(|function| {
+                    let name = function.sig.ident.to_string();
+                    let calls = original_calls(&name, &function.block);
+                    (name, calls)
+                })
+                .collect()
+        }
+
+        fn census() -> PublicNameCensus {
+            PublicNameCensus {
+                names: vec![
+                    PublicName {
+                        name: "fake_base".into(),
+                        implementation: "fake_impl".into(),
+                        parent: None,
+                        disposition: Disposition::SchemaOwner("fake_owner".into()),
+                    },
+                    PublicName {
+                        name: "fake_alias".into(),
+                        implementation: "fake_impl".into(),
+                        parent: Some("fake_base".into()),
+                        disposition: Disposition::SchemaOwner("fake_owner".into()),
+                    },
+                    PublicName {
+                        name: "fake_local".into(),
+                        implementation: "fake_local_impl".into(),
+                        parent: None,
+                        disposition: Disposition::LocalSchemaFree,
+                    },
+                ],
+                imported_aliases: Vec::new(),
+            }
+        }
+
+        fn rows() -> (Value, Value) {
+            let graph = json!({"auxiliary":{"status":"Complete","dispatch_edges":[
+                {"from":"native_owner","member":"fake_base","owner":"fake_owner",
+                 "role":"native-owner-lookup","ownership":"literal-only"},
+                {"from":"native_owner","member":"fake_alias","owner":"fake_owner",
+                 "role":"native-owner-lookup","ownership":"literal-only"},
+                {"from":"native_required","member":"fake_alias",
+                 "role":"native-required-predicate","ownership":"literal-only",
+                 "policy_correspondence":"accepted-source-owner"}
+            ]}});
+            let selection = json!({"members":[
+                {"name":"fake_base"},{"name":"fake_alias"},{"name":"fake_local"}
+            ]});
+            (graph, selection)
+        }
+
+        #[test]
+        fn catalogue_forwarders_require_original_borrowed_bodies_and_generated_provider() {
+            let source = forwarding();
+            let selected = checked_catalogue_forwarders(&source, &calls(&source)).unwrap();
+            assert_eq!(
+                selected
+                    .calls
+                    .iter()
+                    .map(|call| (
+                        call.function.as_str(),
+                        call.ordinal,
+                        call.callee.as_str(),
+                        call.receiver.as_deref(),
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    ("native_owner", 0, "generated :: native_owner", None),
+                    ("native_required", 0, "generated :: native_required", None),
+                ]
+            );
+            assert_eq!(selected.calls[0].arguments, ["name"]);
+            assert_eq!(selected.calls[1].arguments, ["name"]);
+
+            let mut hidden_allocation = source.clone();
+            *hidden_allocation.functions[0].block = syn::parse_quote!({
+                let _owned = name.to_owned();
+                generated::native_owner(name)
+            });
+            let mut wrong_callee = source.clone();
+            *wrong_callee.functions[0].block =
+                syn::parse_quote!({ generated::native_required(name) });
+            let mut wrong_argument = source.clone();
+            *wrong_argument.functions[0].block =
+                syn::parse_quote!({ generated::native_owner("fake_other") });
+            let mut unreachable = source.clone();
+            *unreachable.functions[0].block = syn::parse_quote!({
+                if false {
+                    generated::native_owner(name);
+                }
+                None
+            });
+            let mut wrong_return = source.clone();
+            wrong_return.functions[0].sig.output = syn::parse_quote!(-> Option<String>);
+            let mut wrong_module = source.clone();
+            let wrong_include: syn::ItemMod = syn::parse_quote! {
+                mod generated { include!(concat!(env!("OUT_DIR"), "/fake-other.rs")); }
+            };
+            wrong_module.generated[0] = wrong_include.into();
+            let mut shadow_provider = source.clone();
+            let shadow_module: syn::ItemMod = syn::parse_quote! {
+                mod generated {
+                    fn native_owner(_: &str) -> Option<&'static str> { Some("fake_owner") }
+                }
+            };
+            shadow_provider.generated[0] = shadow_module.into();
+            let mut duplicate = source.clone();
+            duplicate.functions.push(source.functions[0].clone());
+            let mut missing = source.clone();
+            missing.functions.pop();
+            for candidate in [
+                hidden_allocation,
+                wrong_callee,
+                wrong_argument,
+                unreachable,
+                wrong_return,
+                wrong_module,
+                shadow_provider,
+                duplicate,
+                missing,
+            ] {
+                // Recompute the candidate census: these controls must refuse the
+                // body/provider, not merely an out-of-date call-row projection.
+                assert_eq!(
+                    checked_catalogue_forwarders(&candidate, &calls(&candidate)).map(|_| ()),
+                    Err(Refusal::MissingComponentStoragePremise)
+                );
+            }
+        }
+
+        #[test]
+        fn catalogue_forwarders_reject_changed_or_missing_original_call_rows() {
+            let source = forwarding();
+            let mut changed = calls(&source);
+            changed.get_mut("native_owner").unwrap()[0].ordinal = 1;
+            assert_eq!(
+                checked_catalogue_forwarders(&source, &changed).map(|_| ()),
+                Err(Refusal::MissingComponentStoragePremise)
+            );
+            changed = calls(&source);
+            changed.remove("native_required");
+            assert_eq!(
+                checked_catalogue_forwarders(&source, &changed).map(|_| ()),
+                Err(Refusal::MissingComponentStoragePremise)
+            );
+        }
+
+        #[test]
+        fn catalogue_ci_projection_keeps_aliases_and_schema_free_dispositions_separate() {
+            let (graph, selection) = rows();
+            assert_eq!(
+                checked_catalogue_edges(&graph, &selection, &census()),
+                Ok(CatalogueSelectionStorage {
+                    public_owners: BTreeMap::from([
+                        ("fake_base".into(), "fake_owner".into()),
+                        ("fake_alias".into(), "fake_owner".into()),
+                    ]),
+                    required_names: BTreeSet::from(["fake_alias".into()]),
+                })
+            );
+            for (pointer, value) in [
+                ("/auxiliary/status", json!("Absent")),
+                (
+                    "/auxiliary/dispatch_edges/0/ownership",
+                    json!("callee-owned"),
+                ),
+                (
+                    "/auxiliary/dispatch_edges/0/owner",
+                    json!("fake_other_owner"),
+                ),
+                ("/auxiliary/dispatch_edges/0/member", json!("fake_local")),
+                ("/auxiliary/dispatch_edges/1/role", json!("fake_other_role")),
+                ("/auxiliary/dispatch_edges/2/ownership", json!("unknown")),
+                ("/auxiliary/dispatch_edges/2/member", json!("fake_unknown")),
+                (
+                    "/auxiliary/dispatch_edges/2/policy_correspondence",
+                    json!("unknown"),
+                ),
+            ] {
+                let mut candidate = graph.clone();
+                *candidate.pointer_mut(pointer).unwrap() = value;
+                assert_eq!(
+                    checked_catalogue_edges(&candidate, &selection, &census()),
+                    Err(Refusal::MissingComponentStoragePremise)
+                );
+            }
+            let mut duplicate_owner = graph.clone();
+            let owner = duplicate_owner["auxiliary"]["dispatch_edges"][0].clone();
+            duplicate_owner["auxiliary"]["dispatch_edges"]
+                .as_array_mut()
+                .unwrap()
+                .push(owner);
+            let mut duplicate_required = graph.clone();
+            let required = duplicate_required["auxiliary"]["dispatch_edges"][2].clone();
+            duplicate_required["auxiliary"]["dispatch_edges"]
+                .as_array_mut()
+                .unwrap()
+                .push(required);
+            let mut missing_owner = graph.clone();
+            missing_owner["auxiliary"]["dispatch_edges"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0);
+            for candidate in [duplicate_owner, duplicate_required, missing_owner] {
+                assert_eq!(
+                    checked_catalogue_edges(&candidate, &selection, &census()),
+                    Err(Refusal::MissingComponentStoragePremise)
+                );
+            }
+        }
+
+        #[test]
+        fn catalogue_generated_ast_selection_requires_both_unique_original_functions() {
+            let source = forwarding();
+            let original = source
+                .functions
+                .iter()
+                .map(|function| syn::Item::Fn((**function).clone()))
+                .collect::<Vec<_>>();
+            let selected = captured_catalogue_functions(&original).unwrap();
+            assert_eq!(selected.as_slice(), source.functions.as_slice());
+            let mut duplicate = original.clone();
+            duplicate.push(original[0].clone());
+            for candidate in [&original[..1], duplicate.as_slice()] {
+                assert_eq!(
+                    captured_catalogue_functions(candidate).map(|_| ()),
+                    Err(Refusal::MissingComponentStoragePremise)
+                );
+            }
+        }
+
+        pub(super) fn assert_actual_catalogue_storage_source(
+            result: &Result<CatalogueStorageSource, Refusal>,
+            census: &PublicNameCensus,
+        ) {
+            let source = result
+                .as_ref()
+                .expect("actual sealed C/I catalogue storage join");
+            assert_eq!(
+                source
+                    .forwarding
+                    .calls
+                    .iter()
+                    .map(|call| (
+                        call.function.as_str(),
+                        call.ordinal,
+                        call.callee.as_str(),
+                        call.receiver.as_deref(),
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    ("native_owner", 0, "generated :: native_owner", None),
+                    ("native_required", 0, "generated :: native_required", None),
+                ]
+            );
+            assert_eq!(
+                source
+                    .generated
+                    .iter()
+                    .map(|function| function.sig.ident.to_string())
+                    .collect::<Vec<_>>(),
+                ["native_owner", "native_required"]
+            );
+            let expected = census
+                .names
+                .iter()
+                .filter_map(|public| {
+                    if let Disposition::SchemaOwner(owner) = &public.disposition {
+                        Some((public.name.clone(), owner.clone()))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<BTreeMap<_, _>>();
+            assert!(!expected.is_empty());
+            assert_eq!(source.selection.public_owners, expected);
+            assert!(source.inline_sizes_unavailable);
+        }
+    }
+
     fn assert_current_scalar_sites(
         sites: &Result<Vec<work::ScalarSourceDisposition>, work::ScalarRefusal>,
         scalar_counter_prefix_upper: Option<u64>,
@@ -8728,6 +12344,7 @@ mod tests {
     }
 
     fn assert_structural_stack_source(inspection: &ReportInspection) {
+        assert_complete_symbolic_stack(inspection);
         let composition = match &inspection.derivations.partial_structural_stack_source {
             Ok(composition) => composition,
             Err(error) => panic!("actual structural-stack source join: {error:?}"),
@@ -8763,6 +12380,320 @@ mod tests {
             &inspection.derivations.generated_storage,
             exchange_caller,
             &inspection.histories,
+        );
+    }
+
+    fn assert_complete_symbolic_stack(inspection: &ReportInspection) {
+        let result = &inspection.derivations.complete_structural_stack_source;
+        let closed = result
+            .as_ref()
+            .expect("actual source stack formula and all cleanup phases");
+        assert_admission_stack_receipt(&closed.source);
+        assert_eq!(
+            super::structural_stack_result(result),
+            super::DerivationResult::Complete
+        );
+        assert_eq!(
+            inspection.derivations.structural_stack,
+            super::DerivationResult::Complete
+        );
+        assert_eq!(
+            super::compose_complete_stack_expression(&closed.source),
+            Ok(closed.expression.clone())
+        );
+        assert_eq!(
+            closed.source.nominal.last_release,
+            type_support::LastRelease::Unresolved
+        );
+        assert_eq!(closed.source.caller_nominal.paths.len(), 5);
+        let phases = closed
+            .source
+            .caller_nominal
+            .paths
+            .iter()
+            .map(|path| path.phase)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            phases,
+            [
+                "rejected impression cleanup",
+                "report transfer",
+                "report cleanup",
+                "unavailable transfer",
+                "unavailable report cleanup",
+            ]
+        );
+        assert_eq!(
+            closed.source.caller_nominal.request.canonical,
+            "auctioneer_openrtb::types::bid_request::BidRequest"
+        );
+        assert_eq!(
+            closed.source.caller_nominal.report.canonical,
+            "auctioneer_exchange::response::ErrorEntry"
+        );
+        assert_complete_stack_expression_targets(&closed.expression);
+        assert_nominal_stack_literal_controls(&closed.source.nominal);
+        assert_complete_stack_phase_refusals(&closed.source);
+        assert_complete_stack_join_refusals(&closed.source);
+    }
+
+    fn assert_admission_stack_receipt(source: &super::StructuralStackSourceOperands) {
+        let data = &source.admission;
+        assert_eq!(
+            super::check_admission_stack(data, &source.caller_nominal, &source.nominal),
+            Ok(())
+        );
+        assert_eq!(
+            data.source
+                .native
+                .iter()
+                .map(|native| native.function.sig.ident.to_string())
+                .collect::<Vec<_>>(),
+            [
+                "native_schema_required",
+                "native_schema_available",
+                "validate_native_parameters",
+            ]
+        );
+        assert_eq!(
+            data.before
+                .iter()
+                .map(|(operand, callee)| (operand.callee.as_str(), callee.callee.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("as_str", "native_schema_required"),
+                ("as_str", "native_schema_available"),
+                ("entry", "or_default"),
+                ("clone", "entry"),
+                ("as_str", "validate_native_parameters"),
+                ("super :: staging :: native_owner", "is_some"),
+                ("super :: staging :: native_owner", "ok_or"),
+            ]
+        );
+        for phase in [
+            "borrowed bidder accessor",
+            "reporting key clone",
+            "reporting map entry",
+            "reporting vector default",
+            "borrowed admission accessor",
+            "catalogue literal lookup",
+            "catalogue returned adapter",
+        ] {
+            let paths = data
+                .paths
+                .iter()
+                .filter(|path| path.phase == phase)
+                .collect::<Vec<_>>();
+            assert!(!paths.is_empty(), "source setup phase: {phase}");
+            for path in paths {
+                assert_complete_stack_expression_targets(&path.expression);
+                assert_eq!(
+                    data.paths
+                        .iter()
+                        .filter(|candidate| candidate.phase == phase
+                            && candidate.at == path.at
+                            && candidate.entry == path.entry)
+                        .map(|candidate| candidate.exit)
+                        .collect::<Vec<_>>(),
+                    ["normal", "returned_error", "unwind"]
+                );
+            }
+        }
+        assert!(!data.source.caller.unexpanded_imp_mutations.is_empty());
+        assert_admission_stack_refusals(source);
+    }
+
+    fn assert_admission_stack_refusals(source: &super::StructuralStackSourceOperands) {
+        for exit in ["normal", "returned_error", "unwind"] {
+            let mut changed = source.admission.clone();
+            let position = changed
+                .paths
+                .iter()
+                .position(|path| path.phase == "catalogue literal lookup" && path.exit == exit)
+                .expect("each source lookup exit exists before removal");
+            changed.paths.remove(position);
+            assert_eq!(
+                super::check_admission_stack(&changed, &source.caller_nominal, &source.nominal,),
+                Err(Refusal::IncompleteSource)
+            );
+        }
+        let mut changed = source.admission.clone();
+        assert!(!changed.before.is_empty());
+        changed.before.pop();
+        assert_eq!(
+            super::check_admission_stack(&changed, &source.caller_nominal, &source.nominal,),
+            Err(Refusal::IncompleteSource)
+        );
+        let mut changed_call = source.admission.clone();
+        let call = changed_call.source.caller.calls.first_mut().unwrap();
+        assert_eq!(call.callee, "native_schema_required");
+        assert!(!call.arguments.is_empty());
+        call.arguments.clear();
+        assert_eq!(
+            super::check_admission_stack(&changed_call, &source.caller_nominal, &source.nominal,),
+            Err(Refusal::IncompleteSource)
+        );
+        let mut missing_phase = source.clone();
+        assert!(!missing_phase.formats.is_empty());
+        missing_phase.formats.pop();
+        assert_eq!(
+            super::check_complete_format_stack_roster(&missing_phase),
+            Err(Refusal::IncompleteSource)
+        );
+    }
+
+    fn assert_complete_stack_expression_targets(expression: &super::StructuralStackExpression) {
+        use super::{StructuralStackDependency, StructuralStackExpression};
+
+        let mut pending = vec![expression];
+        while let Some(term) = pending.pop() {
+            match term {
+                StructuralStackExpression::Sum(children) => pending.extend(children),
+                StructuralStackExpression::Frame(slot) => {
+                    assert_eq!(slot.target_bytes, None);
+                    assert_eq!(slot.target_binding, None);
+                }
+                StructuralStackExpression::CallerCleanup { source, body, .. } => {
+                    assert_eq!(source.exits, ["normal", "returned_error", "unwind"]);
+                    assert_eq!(source.target_bytes, None);
+                    assert_eq!(source.target_binding, None);
+                    pending.extend(body);
+                }
+                StructuralStackExpression::Input(formula) => {
+                    assert_eq!(formula.root_function(), Some("measure_schema_input"));
+                }
+                StructuralStackExpression::Dependency { source, children } => {
+                    pending.extend(children);
+                    match source.as_ref() {
+                        StructuralStackDependency::Admission(slot) => {
+                            assert_eq!(slot.exits, ["normal", "returned_error", "unwind"]);
+                            assert_eq!(slot.target_bytes, None);
+                            assert_eq!(slot.target_binding, None);
+                        }
+                        StructuralStackDependency::Nominal { slot, .. } => {
+                            assert_eq!(slot.exits, ["normal", "returned_error", "unwind"]);
+                            assert_eq!(slot.target_bytes, None);
+                            assert_eq!(slot.target_binding, None);
+                        }
+                        StructuralStackDependency::Generated {
+                            exits,
+                            target_bytes,
+                            target_binding,
+                            ..
+                        } => {
+                            assert_eq!(*exits, ["normal", "returned_error", "unwind"]);
+                            assert_eq!(*target_bytes, None);
+                            assert_eq!(*target_binding, None);
+                        }
+                        StructuralStackDependency::Caller(_)
+                        | StructuralStackDependency::GeneratedCleanup { .. }
+                        | StructuralStackDependency::Format(_) => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn assert_nominal_stack_literal_controls(source: &super::NominalStackSource) {
+        use super::{NominalStackChild, NominalStackRule, NominalStackTargetSlot};
+        let child = type_support::Id {
+            module: "fake::types".to_owned(),
+            name: "Child".to_owned(),
+            arguments: vec![],
+        };
+        let rule = type_support::Rule::Vector(Box::new(type_support::Rule::Own(child.clone())));
+        assert_eq!(
+            super::nominal_stack_rule(&rule),
+            NominalStackRule::Dependency {
+                slot: NominalStackTargetSlot {
+                    source_rule: rule.clone(),
+                    operation: "Vec whole-drop operation",
+                    exits: ["normal", "returned_error", "unwind"],
+                    target_bytes: None,
+                    target_binding: None,
+                },
+                children: vec![NominalStackChild {
+                    member: "element",
+                    rule: NominalStackRule::Own(child),
+                }],
+            }
+        );
+        let mut missing = source.clone();
+        let root = missing.roots.first().unwrap().clone();
+        assert!(missing.nodes.remove(&root).is_some());
+        assert_eq!(
+            super::check_nominal_stack_source(&missing),
+            Err(Refusal::IncompleteSource)
+        );
+        let mut wrong_frame = source.clone();
+        wrong_frame.nodes.values_mut().next().unwrap().target_bytes = Some(0);
+        assert_eq!(
+            super::check_nominal_stack_source(&wrong_frame),
+            Err(Refusal::IncompleteSource)
+        );
+    }
+
+    fn assert_complete_stack_phase_refusals(source: &super::StructuralStackSourceOperands) {
+        for omitted in 0..5 {
+            let mut changed = source.caller_nominal.clone();
+            assert_eq!(changed.paths.len(), 5);
+            changed.paths.remove(omitted);
+            let caller = super::retain_caller_stack(&source.caller_contract).unwrap();
+            assert_eq!(
+                super::check_caller_nominal_phase_paths(&caller, &changed),
+                Err(Refusal::IncompleteSource),
+                "each concrete caller cleanup phase is required"
+            );
+        }
+        for changed_phase in ["normal", "returned_error", "unwind"] {
+            let mut paths = source.caller_nominal.paths.clone();
+            let first = paths.first_mut().unwrap();
+            assert_eq!(
+                first.requirement.exits,
+                ["normal", "returned_error", "unwind"]
+            );
+            first
+                .requirement
+                .exits
+                .retain(|exit| *exit != changed_phase);
+            assert_eq!(
+                super::checked_stack_requirement(first.requirement.clone()),
+                Err(Refusal::IncompleteSource),
+                "each ordinary/error/unwind stack requirement remains mandatory: {changed_phase}"
+            );
+        }
+    }
+
+    fn assert_complete_stack_join_refusals(source: &super::StructuralStackSourceOperands) {
+        let mut missing_formats = source.clone();
+        assert!(!missing_formats.formats.is_empty());
+        missing_formats.formats.clear();
+        assert_eq!(
+            super::compose_complete_stack_expression(&missing_formats),
+            Err(Refusal::IncompleteSource)
+        );
+        let mut missing_cleanup = source.clone();
+        assert!(!missing_cleanup.generated_cleanup_required.is_empty());
+        assert!(!missing_cleanup.generated_cleanup.is_empty());
+        missing_cleanup.generated_cleanup.clear();
+        assert_eq!(
+            super::compose_complete_stack_expression(&missing_cleanup),
+            Err(Refusal::IncompleteSource)
+        );
+        let mut missing_protocol = source.clone();
+        assert!(!missing_protocol.caller_nominal.protocols.is_empty());
+        missing_protocol.caller_nominal.protocols.pop();
+        assert_eq!(
+            super::compose_complete_stack_expression(&missing_protocol),
+            Err(Refusal::IncompleteSource)
+        );
+        let mut changed_cap = source.clone();
+        let nodes = changed_cap.caller_nominal.caps.nodes.clone();
+        changed_cap.caller_nominal.caps.nodes =
+            super::work::CapExpression::Add(Box::new(nodes.clone()), Box::new(nodes));
+        assert_eq!(
+            super::compose_complete_stack_expression(&changed_cap),
+            Err(Refusal::IncompleteSource)
         );
     }
 
@@ -9543,6 +13474,7 @@ mod tests {
     }
 
     fn assert_actual_iterator_storage_effects(inspection: &ReportInspection) {
+        assert_generated_work_source_projection(inspection);
         let mut has_iterator_site = false;
         for schedule in &inspection.derivations.generated_storage {
             for (_, helper, callee, effect) in schedule.schedule.primitive_storage() {
@@ -9636,6 +13568,56 @@ mod tests {
                 "non-engine unit {index} remains unproved"
             );
         }
+    }
+
+    fn assert_generated_work_source_projection(inspection: &ReportInspection) {
+        use super::operations::premises::generated::{
+            GeneratedLayoutKey, GeneratedWorkLayouts, GeneratedWorkRefusal,
+        };
+
+        let projection = inspection
+            .derivations
+            .generated_work_source
+            .as_ref()
+            .unwrap_or_else(|error| panic!("generated symbolic Work source: {error:?}"));
+        assert_eq!(
+            projection.declarations.len(),
+            inspection.histories.profiles.len()
+        );
+        assert!(
+            projection
+                .engine
+                .keys()
+                .eq(inspection.numeric.programs().keys())
+        );
+        let requirements = projection.layout_requirements().unwrap();
+        assert!(requirements.contains(&GeneratedLayoutKey::MetaCache));
+        for source in projection.declarations.values() {
+            assert_eq!(
+                source.boundaries.len(),
+                source.property.boundary_frontier().len()
+            );
+            assert_eq!(source.absence, (0, 0));
+            assert_eq!(source.own.len(), 2);
+        }
+        let missing_layouts = GeneratedWorkLayouts {
+            cache_inline_bytes: None,
+            transfers: BTreeMap::new(),
+        };
+        assert_eq!(
+            inspection
+                .numeric
+                .generated()
+                .generated_boundary_work(
+                    &inspection.histories,
+                    &missing_layouts,
+                    &projection.formats,
+                )
+                .map(|_work| ()),
+            Err(GeneratedWorkRefusal::MissingLayout(
+                GeneratedLayoutKey::MetaCache
+            )),
+        );
     }
 
     fn assert_source_storage_peak_join_refusals(inspection: &ReportInspection) {
@@ -10245,6 +14227,7 @@ mod tests {
     #[test]
     fn current_source_covers_every_discovered_owner() {
         let (
+            catalogue_storage,
             report,
             scalar,
             (scalar_sites, scalar_counter_prefix_upper),
@@ -10299,6 +14282,13 @@ mod tests {
                 assert_eq!(report["binding"], *view.binding());
                 assert_eq!(check_current_report(&report), Ok(()));
                 (
+                    (
+                        inspection.catalogue_storage,
+                        PublicNameCensus {
+                            names: census.names.clone(),
+                            imported_aliases: census.imported_aliases.clone(),
+                        },
+                    ),
                     report,
                     inspection.scalar,
                     (
@@ -10316,6 +14306,10 @@ mod tests {
         );
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
+        catalogue_storage_tests::assert_actual_catalogue_storage_source(
+            &catalogue_storage.0,
+            &catalogue_storage.1,
+        );
         type_support::assert_current(&own_types);
         assert_current_input_stack(input_stack_result);
         assert_retained_work_bounds(&work_bounds);
@@ -10550,6 +14544,14 @@ mod tests {
     }
 
     fn assert_coordinator_source_work(inspection: &ReportInspection) {
+        assert_actual_caller_storage_source(inspection);
+        assert_actual_coordinator_scalar_storage(
+            inspection
+                .derivations
+                .coordinator_scalar_storage
+                .as_ref()
+                .expect("matched coordinator/scalar sources carry scoped storage dispositions"),
+        );
         let coordinator = inspection
             .derivations
             .coordinator_source_work
@@ -10564,6 +14566,7 @@ mod tests {
             coordinator.source.own
         );
         let base = coordinator.base_effects.components();
+        assert_actual_preflight_join(coordinator);
         for (index, expected) in [
             (0, 656),
             (1, 250),
@@ -10575,6 +14578,179 @@ mod tests {
         ] {
             assert_eq!(base[index], Some(expected));
         }
+    }
+
+    fn assert_actual_caller_storage_source(inspection: &ReportInspection) {
+        let source = inspection
+            .derivations
+            .caller_storage_source
+            .as_ref()
+            .expect("actual caller source binds to original paired type owners");
+        let names = source
+            .fields
+            .iter()
+            .map(|(id, _)| id.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "BidRequest",
+                "Imp",
+                "ErrorEntry",
+                "PerBidderRequest",
+                "BidderName"
+            ]
+        );
+        assert_eq!(source.protocols.len(), 8);
+        assert_eq!(source.requirements.len(), 5);
+        assert_eq!(
+            source.request_fields,
+            [
+                type_support::Rule::Vector(Box::new(type_support::Rule::Own(
+                    source.fields[1].0.clone()
+                ))),
+                type_support::Rule::Own(source.fields[0].0.clone()),
+            ]
+        );
+        assert!(!source.request_limits.is_empty());
+        let borrowed = source.coverage.borrowed_storage();
+        assert_eq!(
+            borrowed.owners().map(|id| id.name.as_str()),
+            [
+                "NormalizedBidRequest",
+                "BidRequest",
+                "PerBidderRequest",
+                "Imp"
+            ]
+        );
+        assert_eq!(
+            source.coverage.reporting_requested_bytes(),
+            &source.requested_bytes_upper
+        );
+        assert_eq!(
+            source
+                .protocols
+                .iter()
+                .filter(|protocol| {
+                    protocol.effect ==
+            type_support::SchemaLifeEffect::PushTransfersOrRetiresItsInitializedArgumentOnUnwind
+                })
+                .count(),
+            2
+        );
+        let rules = inspection.derivations.owned_type_rules.as_ref().unwrap();
+        for (owner, rule) in &source.fields {
+            assert_eq!(rules.nodes.get(owner), Some(rule));
+        }
+        for protocol in &source.protocols {
+            for owner in &protocol.owners {
+                assert!(rules.nodes.contains_key(owner));
+            }
+        }
+        assert!(matches!(
+            source.requested_bytes_upper,
+            type_support::CallerStorageBound::Multiply(_)
+        ));
+    }
+
+    fn assert_actual_preflight_join(coordinator: &super::CoordinatorSourceWork) {
+        assert_actual_native_closure_join(coordinator);
+        let preflight = coordinator
+            .source
+            .preflight
+            .as_ref()
+            .expect("actual source owns Input/Counter prefixes");
+        assert_eq!(preflight.sites.len(), 47);
+        let h = preflight
+            .sites
+            .iter()
+            .filter(|site| site.effect.premise == operations::premises::Premise::H)
+            .count();
+        let e = preflight
+            .sites
+            .iter()
+            .filter(|site| site.effect.premise == operations::premises::Premise::E)
+            .count();
+        assert_eq!((h, e), (13, 34));
+        assert_eq!(preflight.scalar.input_caps, [0x0001_0000, 4_096]);
+        assert_eq!(preflight.scalar.counter_prefix_upper, 458_741);
+        assert_eq!(preflight.scalar.attempts, 1);
+        assert!(!preflight.iterators.is_empty());
+        assert!(!preflight.transfers.is_empty());
+        let combined = coordinator.preflight_helpers_and_own.components();
+        for index in [0, 1, 2, 3, 5, 6, 7, 10, 12] {
+            assert!(combined.get(index).is_some_and(Option::is_some));
+        }
+        let own = coordinator.input_counter_own.components();
+        for index in [0, 1, 5] {
+            assert!(own.get(index).is_some_and(Option::is_some));
+        }
+        for index in [4, 8, 9, 11, 13] {
+            assert_eq!(
+                combined.get(index),
+                Some(&None),
+                "scope does not grant other work owners"
+            );
+        }
+    }
+
+    fn assert_actual_native_closure_join(coordinator: &super::CoordinatorSourceWork) {
+        let native = coordinator
+            .source
+            .native_closures
+            .as_ref()
+            .expect("actual Native/Budget work retains source-bound captures and fallback");
+        let selected = native
+            .environments
+            .iter()
+            .filter(|environment| {
+                matches!(
+                    environment.environment.identity.function.as_str(),
+                    "Native::validate_native_parameters"
+                        | "Budget::SchemaWorkBudget::evaluate"
+                        | "ExchangeSchema::admit"
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(selected.len(), 9);
+        assert_eq!(native.transfers.len(), 51);
+        assert_eq!(native.extra_transfers.len(), 5);
+        assert!(
+            native
+                .transfers
+                .iter()
+                .all(|transfer| transfer.scope == work::TransferScope::ApprovedFixedProtocol)
+        );
+        assert_eq!(
+            native
+                .own
+                .populations
+                .iter()
+                .filter(|population| population.bound == work::OwnPopulationBound::Unresolved)
+                .count(),
+            0
+        );
+        assert_eq!(native.fallback_e_upper, 1);
+        assert_eq!(native.fallback.stage, work::CoordinatorStage::Admitted);
+        assert_eq!(native.expiry_environment.capture_occurrences_upper, 2);
+        assert!(
+            selected
+                .iter()
+                .all(|environment| environment.environment.captures.iter().all(
+                    |capture| matches!(
+                        capture.access,
+                        work::closure_env::CaptureAccess::SharedBorrow
+                            | work::closure_env::CaptureAccess::MutableBorrow
+                    )
+                ))
+        );
+        native
+            .own_work(1, 1, 1)
+            .expect("actual normal path resolves every source population");
+        assert_eq!(
+            native.own_work(1, 0, 1).err(),
+            Some(work::source_events::Refusal::PopulationRoster)
+        );
     }
 
     fn assert_scalar_prefix_work(inspection: &ReportInspection) {
@@ -12932,6 +17108,7 @@ mod tests {
 
     fn assert_source_derivation_output(report: &CurrentReport) {
         assert_eq!(check_current_output(report, &report.document), Ok(()));
+        assert_source_claim_output(report);
         let mut noncanonical = report.document.clone();
         assert_eq!(noncanonical["serving_permission"], false);
         noncanonical["serving_permission"] = json!(true);
@@ -12983,6 +17160,48 @@ mod tests {
             vec![Err(Refusal::DerivationOutput); 31],
             "format-valid completion rows must agree with actual producer results"
         );
+    }
+
+    // Source flags are output claims, not user-supplied completion switches.
+    // Keep the original 31 derivation-row forgery controls independently.
+    fn assert_source_claim_output(report: &CurrentReport) {
+        for field in ["input_caps", "fresh_serial_lifetime"] {
+            let mut changed = report.document.clone();
+            let current = changed["premises"][field].as_str().unwrap();
+            changed["premises"][field] = json!(match current {
+                "caller_source_join_required" => "caller_source_joined",
+                "caller_source_joined" => "caller_source_join_required",
+                "source_proof_required" => "source_proved",
+                "source_proved" => "source_proof_required",
+                _ => panic!("unexpected source claim"),
+            });
+            assert_eq!(check_current_report(&changed), Ok(()));
+            assert_eq!(
+                check_current_output(report, &changed),
+                Err(Refusal::DerivationOutput)
+            );
+        }
+        let mut changed = report.document.clone();
+        for row in changed["coverage"]["contexts"].as_array_mut().unwrap() {
+            row["source_proof"] = json!(if row["source_proof"] == "source_proved" {
+                "not_established"
+            } else {
+                "source_proved"
+            });
+        }
+        assert_eq!(check_current_report(&changed), Ok(()));
+        assert_eq!(
+            check_current_output(report, &changed),
+            Err(Refusal::DerivationOutput)
+        );
+        for field in ["input_caps", "fresh_serial_lifetime", "allocation_success"] {
+            let mut invalid = report.document.clone();
+            invalid["premises"][field] = json!("unverified_claim");
+            assert_eq!(
+                check_current_report(&invalid),
+                Err(Refusal::NonCanonicalField)
+            );
+        }
     }
 
     #[derive(Debug, Default, Eq, PartialEq)]
@@ -13147,7 +17366,7 @@ mod tests {
 
     fn fixture_owner(path: &Path) -> FixtureOwner {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/schema_validation");
-        if path == directory.join("report.rs") {
+        if path == directory.join("report/mod.rs") {
             FixtureOwner::Report
         } else if path == directory.join("admission.rs") {
             FixtureOwner::Admission
@@ -13460,7 +17679,7 @@ mod tests {
     fn assert_fixture_owner_controls() {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/schema_validation");
         assert_eq!(
-            fixture_owner(&directory.join("report.rs")),
+            fixture_owner(&directory.join("report/mod.rs")),
             FixtureOwner::Report
         );
         assert_eq!(
@@ -13757,7 +17976,7 @@ mod tests {
         )
         .expect("complete ordinary module graph, never an omitted unreadable owner");
         for required in [
-            "schema_validation/report.rs",
+            "schema_validation/report/mod.rs",
             "schema_validation/storage/mod.rs",
             "schema_validation/storage/source.rs",
         ] {

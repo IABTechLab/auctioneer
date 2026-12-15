@@ -108,6 +108,50 @@ pub(in crate::schema_validation) struct NativePolicySource<'a> {
 }
 
 impl CoordinatorSources {
+    pub(super) fn checked_exchange_admit(&self) -> Result<&syn::ItemFn, Refusal> {
+        checked_retained_items(
+            &self.definitions,
+            SourceRole::ExchangeSchema,
+            exchange_recipe(),
+        )?;
+        let mut candidates = self.definitions.iter().filter_map(|(role, item)| {
+            if *role == SourceRole::ExchangeSchema
+                && let syn::Item::Fn(function) = item
+                && function.sig.ident == "admit"
+            {
+                Some(function)
+            } else {
+                None
+            }
+        });
+        let function = candidates.next().ok_or(Refusal::UnsupportedContext)?;
+        if candidates.next().is_some() {
+            return Err(Refusal::UnsupportedContext);
+        }
+        Ok(function)
+    }
+
+    pub(super) fn checked_preflight_definitions(
+        &self,
+        caps: [u64; 2],
+    ) -> Result<&[(SourceRole, syn::Item)], Refusal> {
+        checked_retained_items(&self.definitions, SourceRole::Native, native_recipe())?;
+        checked_retained_items(&self.definitions, SourceRole::Input, input_recipe())?;
+        checked_retained_items(&self.definitions, SourceRole::JsonSize, json_size_recipe())?;
+        let mut extraction = NativeLimits {
+            hits: Some(0),
+            limits: None,
+        };
+        let native = self.native_policy()?;
+        extraction.visit_block_mut(&mut native.function.block.clone());
+        let limits = extraction
+            .limits
+            .ok_or(Refusal::SourceShape(SourceRole::Native))?;
+        if extraction.hits != Some(1) || [limits.serialized_bytes, limits.nodes] != caps {
+            return Err(Refusal::SourceShape(SourceRole::Native));
+        }
+        Ok(&self.definitions)
+    }
     pub(super) fn retain(
         definitions: Vec<(SourceRole, syn::Item)>,
         native_initialization: Vec<(SourceRole, syn::Item)>,
@@ -241,6 +285,8 @@ impl CoordinatorSources {
             effects,
             transfers,
             own,
+            preflight: None,
+            native_closures: None,
         })
     }
 }
@@ -288,6 +334,7 @@ pub(in crate::schema_validation) enum CoordinatorStage {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::schema_validation) enum CoordinatorHelper {
     CheckedU64,
+    FixedPrimitive,
     FixedShell,
     IdentityResidual,
     ReadinessRead,
@@ -301,7 +348,7 @@ pub(in crate::schema_validation) struct CoordinatorType {
 }
 
 impl CoordinatorType {
-    fn named(rust_type: &'static str) -> Self {
+    pub(super) fn named(rust_type: &'static str) -> Self {
         Self {
             rust_type,
             inline_operand: format!("I_t({rust_type})"),
@@ -396,7 +443,7 @@ fn checked_retained_items(
     Ok(())
 }
 
-fn retained_budget_evaluate(
+pub(super) fn retained_budget_evaluate(
     definitions: &[(SourceRole, syn::Item)],
 ) -> Result<&syn::Block, Refusal> {
     for (role, item) in definitions {
@@ -418,7 +465,10 @@ fn retained_budget_evaluate(
     Err(Refusal::SourceShape(SourceRole::Budget))
 }
 
-fn coordinator_local<'a>(block: &'a syn::Block, name: &str) -> Result<&'a syn::Expr, Refusal> {
+pub(super) fn coordinator_local<'a>(
+    block: &'a syn::Block,
+    name: &str,
+) -> Result<&'a syn::Expr, Refusal> {
     let mut found = None;
     for statement in &block.stmts {
         if let syn::Stmt::Local(local) = statement
@@ -434,7 +484,7 @@ fn coordinator_local<'a>(block: &'a syn::Block, name: &str) -> Result<&'a syn::E
     found.ok_or(Refusal::UnsupportedContext)
 }
 
-fn coordinator_native_block(function: &syn::ItemFn) -> Result<&syn::Block, Refusal> {
+pub(super) fn coordinator_native_block(function: &syn::ItemFn) -> Result<&syn::Block, Refusal> {
     let mut found = None;
     for statement in &function.block.stmts {
         if let syn::Stmt::Expr(syn::Expr::Block(scope), _) = statement
@@ -447,21 +497,23 @@ fn coordinator_native_block(function: &syn::ItemFn) -> Result<&syn::Block, Refus
     found.ok_or(Refusal::SourceShape(SourceRole::Native))
 }
 
-fn coordinator_method(expression: &syn::Expr) -> Result<&syn::ExprMethodCall, Refusal> {
+pub(super) fn coordinator_method(expression: &syn::Expr) -> Result<&syn::ExprMethodCall, Refusal> {
     if let syn::Expr::MethodCall(method) = expression {
         return Ok(method);
     }
     Err(Refusal::UnsupportedContext)
 }
 
-fn coordinator_try(expression: &syn::Expr) -> Result<&syn::Expr, Refusal> {
+pub(super) fn coordinator_try(expression: &syn::Expr) -> Result<&syn::Expr, Refusal> {
     if let syn::Expr::Try(propagation) = expression {
         return Ok(&propagation.expr);
     }
     Err(Refusal::UnsupportedContext)
 }
 
-fn coordinator_callback(method: &syn::ExprMethodCall) -> Result<&syn::ExprClosure, Refusal> {
+pub(super) fn coordinator_callback(
+    method: &syn::ExprMethodCall,
+) -> Result<&syn::ExprClosure, Refusal> {
     if method.args.len() == 1
         && let Some(syn::Expr::Closure(callback)) = method.args.first()
     {
@@ -912,6 +964,8 @@ pub(in crate::schema_validation) struct CoordinatorWork {
     pub effects: Vec<CoordinatorEffect>,
     pub transfers: Vec<CoordinatorTransfer>,
     pub own: Result<CoordinatorOwnWork, super::source_events::Refusal>,
+    pub preflight: Option<super::preflight::PreflightWork>,
+    pub native_closures: Option<super::closure_env::NativeClosureWork>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -934,6 +988,7 @@ pub(super) fn coordinator_effects(
         }
         let premise = match site.helper {
             CoordinatorHelper::CheckedU64
+            | CoordinatorHelper::FixedPrimitive
             | CoordinatorHelper::ReadinessRead
             | CoordinatorHelper::ReadinessDecision => Premise::H,
             CoordinatorHelper::FixedShell | CoordinatorHelper::IdentityResidual => Premise::E,
@@ -950,6 +1005,7 @@ pub(super) fn coordinator_effects(
                 residual_transfers(&mut transfers, site, &projection.sites)?;
             }
             CoordinatorHelper::CheckedU64
+            | CoordinatorHelper::FixedPrimitive
             | CoordinatorHelper::ReadinessRead
             | CoordinatorHelper::ReadinessDecision => {}
         }
@@ -960,7 +1016,7 @@ pub(super) fn coordinator_effects(
 
 fn check_coordinator_role_pairs(effects: &[CoordinatorEffect]) -> Result<(), Refusal> {
     use CoordinatorHelper::{
-        CheckedU64, FixedShell, IdentityResidual, ReadinessDecision, ReadinessRead,
+        CheckedU64, FixedPrimitive, FixedShell, IdentityResidual, ReadinessDecision, ReadinessRead,
     };
     let mut groups = BTreeMap::<(&str, usize), Vec<CoordinatorHelper>>::new();
     for effect in effects {
@@ -973,8 +1029,8 @@ fn check_coordinator_role_pairs(effects: &[CoordinatorEffect]) -> Result<(), Ref
         roles.sort_unstable();
         if !matches!(
             roles.as_slice(),
-            [CheckedU64 | FixedShell]
-                | [CheckedU64 | FixedShell, IdentityResidual]
+            [CheckedU64 | FixedPrimitive | FixedShell]
+                | [CheckedU64 | FixedPrimitive | FixedShell, IdentityResidual]
                 | [ReadinessRead, ReadinessDecision]
         ) {
             return Err(Refusal::UnsupportedContext);

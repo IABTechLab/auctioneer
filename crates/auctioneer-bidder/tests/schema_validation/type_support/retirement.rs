@@ -7,7 +7,14 @@
 //! Exact types remain in the paired `Graph`; `Closure` alone is not source proof.
 
 use super::graph::{Body, Field, Graph, Id, Ty, Variant};
+use crate::schema_validation::operations::premises::CurrentPremiseObservation;
+use crate::schema_validation::work::{
+    BorrowDuty, CallerCoverageInputs, CallerInspection, CallerKeyBytes, CallerPopulationLineage,
+    CallerStorageSource, CapExpression, CheckedCallerSignature, SourceAnchor, SourceLifeRule,
+    SourceRole,
+};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ptr::eq;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) enum Rule {
@@ -115,6 +122,663 @@ impl<'a> NormalRetirement<'a> {
     pub(in crate::schema_validation) const fn last_release(&self) -> LastRelease {
         self.last_release
     }
+
+    pub(in crate::schema_validation) fn bind_caller_storage(
+        &self,
+        caller: &'a CallerInspection,
+    ) -> Result<CallerStorageClosure<'a>, SchemaFieldBindingRefusal> {
+        let source = caller
+            .storage_source()
+            .map_err(|_error| SchemaFieldBindingRefusal::SourceOwnership)?;
+        let fields = self.bind_schema_fields(caller)?;
+        // The source is produced only by the exact uninterrupted recipe.
+        // Bind the original owner-return signature too, rather than treating
+        // the enclosing vector as inferred from a loop label.
+        let materialize =
+            schema_signature(caller, SourceRole::ExchangeSplit, "materialize_per_bidder")?;
+        if self.signature_root(materialize, "PerBidderRequest")?.id != fields.scoped.id {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        let requested_bytes_upper = reporting_requested_bytes_upper(source, &fields)?;
+        let protocols = bind_source_life_rules(source, &fields);
+        Ok(CallerStorageClosure {
+            retirement: NormalRetirement {
+                graph: self.graph,
+                closure: self.closure,
+                last_release: self.last_release,
+            },
+            fields,
+            source,
+            protocols,
+            requested_bytes_upper,
+            requirements: vec![
+                CallerStorageRequirement::CompilerStdBackendAbiChecksPanicAndFeatures,
+                CallerStorageRequirement::BorrowedAndScopedRequestStorageCharge,
+                CallerStorageRequirement::RequestedKeyBytesAndImpressionCapBinding,
+                CallerStorageRequirement::CoordinatorAndScalarOperandStorage,
+                CallerStorageRequirement::GeneratedTemporarySerialRelease,
+            ],
+        })
+    }
+
+    fn bind_schema_fields(
+        &self,
+        caller: &CallerInspection,
+    ) -> Result<SchemaFieldBindings<'a>, SchemaFieldBindingRefusal> {
+        let retain = schema_signature(caller, SourceRole::ExchangeSchema, "retain_valid")?;
+        let admission = schema_signature(caller, SourceRole::ExchangeSchema, "admit")?;
+        let error = schema_signature(caller, SourceRole::ExchangeSchema, "error")?;
+        mutable_nominal_parameter(retain.signature(), "request", "BidRequest")?;
+        mutable_nominal_parameter(admission.signature(), "pbr", "PerBidderRequest")?;
+        let syn::ReturnType::Type(_, return_type) = &error.signature().output else {
+            return Err(SchemaFieldBindingRefusal::SignatureShape);
+        };
+        if !matches!(return_type.as_ref(), syn::Type::Path(path)
+            if path.qself.is_none() && path.path.is_ident("ErrorEntry"))
+        {
+            return Err(SchemaFieldBindingRefusal::SignatureShape);
+        }
+        let request = self.signature_root(retain, "BidRequest")?;
+        let report = self.signature_root(error, "ErrorEntry")?;
+        let scoped = self.signature_root(admission, "PerBidderRequest")?;
+        if self.signature_root(retain, "ErrorEntry")?.id != report.id {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        let (impression, impression_vector) = self.bind_impression_vector(request.id)?;
+        let request_field = self.bind_own_field(scoped.id, "request", request.id)?;
+        let message_field = self.bind_message_field(report.id)?;
+        let key = self.bind_bidder_key(scoped.id)?;
+        Ok(SchemaFieldBindings {
+            request,
+            impression,
+            report,
+            scoped,
+            key,
+            impression_vector,
+            request_field,
+            message_field,
+        })
+    }
+
+    fn signature_root(
+        &self,
+        signature: &CheckedCallerSignature,
+        local: &str,
+    ) -> Result<BoundRetirementOwner<'a>, SchemaFieldBindingRefusal> {
+        self.imported_root(
+            signature
+                .canonical_import(local)
+                .map_err(|_error| SchemaFieldBindingRefusal::CanonicalImport)?,
+        )
+    }
+
+    fn imported_root(
+        &self,
+        canonical: &str,
+    ) -> Result<BoundRetirementOwner<'a>, SchemaFieldBindingRefusal> {
+        let (module, name) = canonical
+            .rsplit_once("::")
+            .ok_or(SchemaFieldBindingRefusal::CanonicalImport)?;
+        let mut matching = self
+            .graph
+            .roots
+            .iter()
+            .filter(|id| id.module == module && id.name == name && id.arguments.is_empty());
+        let id = matching
+            .next()
+            .ok_or(SchemaFieldBindingRefusal::MissingRoot)?;
+        if matching.next().is_some() {
+            return Err(SchemaFieldBindingRefusal::AmbiguousRoot);
+        }
+        self.bound_owner(id)
+    }
+
+    fn bound_owner(
+        &self,
+        id: &'a Id,
+    ) -> Result<BoundRetirementOwner<'a>, SchemaFieldBindingRefusal> {
+        if !self.graph.nodes.contains_key(id) {
+            return Err(SchemaFieldBindingRefusal::MissingNode);
+        }
+        let rule = self
+            .closure
+            .nodes
+            .get(id)
+            .ok_or(SchemaFieldBindingRefusal::MissingNode)?;
+        Ok(BoundRetirementOwner { id, rule })
+    }
+
+    fn bind_impression_vector(
+        &self,
+        request: &Id,
+    ) -> Result<(BoundRetirementOwner<'a>, &'a Rule), SchemaFieldBindingRefusal> {
+        let (ty, rule) = self.paired_field(request, "imp")?;
+        let (Ty::External("std::vec::Vec", arguments), Rule::Vector(element_rule)) = (ty, rule)
+        else {
+            return Err(SchemaFieldBindingRefusal::FieldShape);
+        };
+        let [Ty::Own(element_id)] = arguments.as_slice() else {
+            return Err(SchemaFieldBindingRefusal::FieldShape);
+        };
+        if !matches!(element_rule.as_ref(), Rule::Own(rule_id) if rule_id == element_id) {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        let impression = self.imported_root("auctioneer_openrtb::types::bid_request::Imp")?;
+        if impression.id != element_id {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        Ok((impression, rule))
+    }
+
+    fn bind_message_field(&self, report: &Id) -> Result<&'a Rule, SchemaFieldBindingRefusal> {
+        let (ty, rule) = self.paired_field(report, "message")?;
+        if !matches!((ty, rule),
+            (Ty::External("std::string::String", arguments), Rule::String) if arguments.is_empty())
+        {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        Ok(rule)
+    }
+
+    fn bind_own_field(
+        &self,
+        owner: &Id,
+        field: &str,
+        expected: &Id,
+    ) -> Result<&'a Rule, SchemaFieldBindingRefusal> {
+        let (ty, rule) = self.paired_field(owner, field)?;
+        if !matches!((ty, rule), (Ty::Own(source_id), Rule::Own(rule_id))
+            if source_id == expected && rule_id == expected)
+        {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        Ok(rule)
+    }
+
+    fn bind_bidder_key(
+        &self,
+        scoped: &Id,
+    ) -> Result<BoundRetirementOwner<'a>, SchemaFieldBindingRefusal> {
+        let (ty, rule) = self.paired_field(scoped, "bidder")?;
+        let (Ty::Own(id), Rule::Own(rule_id)) = (ty, rule) else {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        };
+        if id != rule_id
+            || id.module != "auctioneer_bidder::types"
+            || id.name != "BidderName"
+            || !id.arguments.is_empty()
+        {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        let (payload, payload_rule) = self.paired_field(id, "0")?;
+        if !matches!((payload, payload_rule),
+            (Ty::External("std::boxed::Box", arguments), Rule::RawString)
+            if matches!(arguments.as_slice(),
+                [Ty::External("core::primitive::str", nested)] if nested.is_empty()))
+        {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        self.bound_owner(id)
+    }
+
+    fn paired_field(
+        &self,
+        owner: &Id,
+        name: &str,
+    ) -> Result<(&'a Ty, &'a Rule), SchemaFieldBindingRefusal> {
+        let Some(Body::Struct(fields)) = self.graph.nodes.get(owner) else {
+            return Err(SchemaFieldBindingRefusal::FieldShape);
+        };
+        let Some(NominalRule::Struct(rules)) = self.closure.nodes.get(owner) else {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        };
+        let mut source_fields = fields.iter().filter(|field| field.name == name);
+        let field = source_fields
+            .next()
+            .ok_or(SchemaFieldBindingRefusal::FieldShape)?;
+        if source_fields.next().is_some() {
+            return Err(SchemaFieldBindingRefusal::FieldShape);
+        }
+        let mut field_rules = rules.iter().filter(|(field_name, _)| field_name == name);
+        let (_, rule) = field_rules
+            .next()
+            .ok_or(SchemaFieldBindingRefusal::SourceRuleMismatch)?;
+        if field_rules.next().is_some() {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        Ok((&field.ty, rule))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SchemaFieldBindingRefusal {
+    CallerContract,
+    MissingSignature,
+    AmbiguousSignature,
+    SignatureShape,
+    CanonicalImport,
+    MissingRoot,
+    AmbiguousRoot,
+    MissingNode,
+    FieldShape,
+    SourceRuleMismatch,
+    SourceOwnership,
+    PopulationCorrespondence,
+    NumericPremise,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::schema_validation) struct BoundRetirementOwner<'a> {
+    id: &'a Id,
+    rule: &'a NominalRule,
+}
+
+impl BoundRetirementOwner<'_> {
+    pub(in crate::schema_validation) fn id(&self) -> &Id {
+        self.id
+    }
+    pub(in crate::schema_validation) fn rule(&self) -> &NominalRule {
+        self.rule
+    }
+}
+
+#[derive(Debug)]
+pub(in crate::schema_validation) struct SchemaFieldBindings<'a> {
+    request: BoundRetirementOwner<'a>,
+    impression: BoundRetirementOwner<'a>,
+    report: BoundRetirementOwner<'a>,
+    scoped: BoundRetirementOwner<'a>,
+    key: BoundRetirementOwner<'a>,
+    impression_vector: &'a Rule,
+    request_field: &'a Rule,
+    message_field: &'a Rule,
+}
+
+impl SchemaFieldBindings<'_> {
+    pub(in crate::schema_validation) fn request(&self) -> BoundRetirementOwner<'_> {
+        self.request
+    }
+    pub(in crate::schema_validation) fn impression(&self) -> BoundRetirementOwner<'_> {
+        self.impression
+    }
+    pub(in crate::schema_validation) fn report(&self) -> BoundRetirementOwner<'_> {
+        self.report
+    }
+    pub(in crate::schema_validation) fn scoped(&self) -> BoundRetirementOwner<'_> {
+        self.scoped
+    }
+    pub(in crate::schema_validation) fn key(&self) -> BoundRetirementOwner<'_> {
+        self.key
+    }
+    pub(in crate::schema_validation) fn impression_vector(&self) -> &Rule {
+        self.impression_vector
+    }
+    pub(in crate::schema_validation) fn request_field(&self) -> &Rule {
+        self.request_field
+    }
+    pub(in crate::schema_validation) fn message_field(&self) -> &Rule {
+        self.message_field
+    }
+}
+
+/// Conditional common formula operands, not installed target sizes.
+/// `ReportingNode` is the approved Leaf/Internal `private_struct_slot_bound`
+/// recipe: parent, `MaybeUninit<u16>`, `u16`, eleven K/V slots; then twelve
+/// edge slots. K and `Vec<ErrorEntry>` V retain their actual bound identities.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CallerStorageBound {
+    Literal(u64),
+    PreparedRootKeyBytes(CallerKeyBytes),
+    CallerCap(CapExpression),
+    Inline(Id),
+    ReportingNode { key: Id, entry: Id },
+    Add(Vec<Self>),
+    Multiply(Vec<Self>),
+    Maximum(Vec<Self>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SchemaLifeEffect {
+    VacantEntryAndEagerKey,
+    PushTransfersOrRetiresItsInitializedArgumentOnUnwind,
+    RetainDriverRetiresRejectedImpAndGuardPreservesSuffix,
+    BorrowReturnDoesNotRetireRequest,
+    EnclosingScopedVectorOwnsSchemaUnwind,
+    ExpiryEnvironmentBorrowsCallerOwners,
+    MixedReportingTransferNotRetirement,
+}
+
+#[derive(Debug)]
+pub(in crate::schema_validation) struct BoundSourceLifeRule<'a> {
+    source: &'a SourceLifeRule,
+    owners: Vec<BoundRetirementOwner<'a>>,
+    effect: SchemaLifeEffect,
+}
+
+impl BoundSourceLifeRule<'_> {
+    pub(in crate::schema_validation) fn source(&self) -> &SourceLifeRule {
+        self.source
+    }
+    pub(in crate::schema_validation) fn owners(&self) -> &[BoundRetirementOwner<'_>] {
+        &self.owners
+    }
+    pub(in crate::schema_validation) fn effect(&self) -> SchemaLifeEffect {
+        self.effect
+    }
+}
+
+/// These are composition inputs still owed by their existing report owners,
+/// not passed flags or assumptions fabricated by the source/type projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CallerStorageRequirement {
+    CompilerStdBackendAbiChecksPanicAndFeatures,
+    BorrowedAndScopedRequestStorageCharge,
+    RequestedKeyBytesAndImpressionCapBinding,
+    CoordinatorAndScalarOperandStorage,
+    GeneratedTemporarySerialRelease,
+}
+
+/// Concrete parent-composition operands, not target layout or memory fit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerBorrowedStorageOperands {
+    prepared: Id,
+    request: Id,
+    scoped: Id,
+    impression: Id,
+    prepared_request_field: Rule,
+    scoped_request_field: Rule,
+    impression_vector: Rule,
+    nodes_upper: CapExpression,
+    key_bytes: CallerKeyBytes,
+    source_limits: Vec<SourceAnchor>,
+    borrow: BorrowDuty,
+}
+
+impl CallerBorrowedStorageOperands {
+    pub(in crate::schema_validation) fn owners(&self) -> [&Id; 4] {
+        [
+            &self.prepared,
+            &self.request,
+            &self.scoped,
+            &self.impression,
+        ]
+    }
+    pub(in crate::schema_validation) fn owner_fields(&self) -> [&Rule; 3] {
+        [
+            &self.prepared_request_field,
+            &self.scoped_request_field,
+            &self.impression_vector,
+        ]
+    }
+    pub(in crate::schema_validation) fn nodes_upper(&self) -> &CapExpression {
+        &self.nodes_upper
+    }
+    pub(in crate::schema_validation) fn key_bytes(&self) -> &CallerKeyBytes {
+        &self.key_bytes
+    }
+    pub(in crate::schema_validation) fn source_limits(&self) -> &[SourceAnchor] {
+        &self.source_limits
+    }
+    pub(in crate::schema_validation) fn borrow(&self) -> BorrowDuty {
+        self.borrow
+    }
+}
+
+/// Successful caller coverage supplies actual owned operands to the report.
+/// Coordinator/scalar/catalogue receipts and generated serial-release receipts
+/// must still be composed there; success is not a whole-Storage marker.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerCoverageOperands {
+    populations: CallerPopulationLineage,
+    reporting_requested_bytes: CallerStorageBound,
+    borrowed_storage: CallerBorrowedStorageOperands,
+}
+
+impl CallerCoverageOperands {
+    pub(in crate::schema_validation) fn populations(&self) -> &CallerPopulationLineage {
+        &self.populations
+    }
+    pub(in crate::schema_validation) fn reporting_requested_bytes(&self) -> &CallerStorageBound {
+        &self.reporting_requested_bytes
+    }
+    pub(in crate::schema_validation) fn borrowed_storage(&self) -> &CallerBorrowedStorageOperands {
+        &self.borrowed_storage
+    }
+}
+
+/// A source/type ownership join with a schema-created requested-byte envelope.
+/// Its presence is not `CommonSourceComplete`: every requirement below still
+/// needs its actual producer/covered-by join. No normalized `Closure` is used
+/// without the paired original `Graph`.
+#[derive(Debug)]
+pub(in crate::schema_validation) struct CallerStorageClosure<'a> {
+    retirement: NormalRetirement<'a>,
+    fields: SchemaFieldBindings<'a>,
+    source: &'a CallerStorageSource,
+    protocols: Vec<BoundSourceLifeRule<'a>>,
+    requested_bytes_upper: CallerStorageBound,
+    requirements: Vec<CallerStorageRequirement>,
+}
+
+impl CallerStorageClosure<'_> {
+    pub(in crate::schema_validation) fn retirement(&self) -> &NormalRetirement<'_> {
+        &self.retirement
+    }
+    pub(in crate::schema_validation) fn fields(&self) -> &SchemaFieldBindings<'_> {
+        &self.fields
+    }
+    pub(in crate::schema_validation) fn source(&self) -> &CallerStorageSource {
+        self.source
+    }
+    pub(in crate::schema_validation) fn protocols(&self) -> &[BoundSourceLifeRule<'_>] {
+        &self.protocols
+    }
+    pub(in crate::schema_validation) fn requested_bytes_upper(&self) -> &CallerStorageBound {
+        &self.requested_bytes_upper
+    }
+    pub(in crate::schema_validation) fn requirements(&self) -> &[CallerStorageRequirement] {
+        &self.requirements
+    }
+    pub(in crate::schema_validation) fn common_coverage(
+        &self,
+        inputs: &CallerCoverageInputs<'_>,
+        numeric: &CurrentPremiseObservation,
+    ) -> Result<CallerCoverageOperands, SchemaFieldBindingRefusal> {
+        // Validate the existing bound observation even at zero. This is no
+        // source occurrence/population assertion or additional numeric row.
+        numeric
+            .coordinator_base_effects(0, 0)
+            .map_err(|_error| SchemaFieldBindingRefusal::NumericPremise)?;
+        self.source_coverage(inputs)
+    }
+
+    fn source_coverage(
+        &self,
+        inputs: &CallerCoverageInputs<'_>,
+    ) -> Result<CallerCoverageOperands, SchemaFieldBindingRefusal> {
+        if !eq(inputs.storage(), self.source)
+            || inputs.lineage().impressions() != self.source.impressions()
+            || inputs.lineage().bidders() != self.source.bidders()
+            || inputs.lineage().scoped_nodes() != self.source.scoped_nodes()
+        {
+            return Err(SchemaFieldBindingRefusal::PopulationCorrespondence);
+        }
+        let fields = self.retirement.bind_schema_fields(inputs.caller())?;
+        if fields.request.id != self.fields.request.id
+            || fields.scoped.id != self.fields.scoped.id
+            || fields.impression.id != self.fields.impression.id
+            || fields.report.id != self.fields.report.id
+            || fields.key.id != self.fields.key.id
+        {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        let entry = schema_signature(inputs.caller(), SourceRole::ExchangeRun, "run_auction")?;
+        let prepared = self
+            .retirement
+            .signature_root(entry, "NormalizedBidRequest")?;
+        let prepared_field =
+            self.retirement
+                .bind_own_field(prepared.id, "inner", fields.request.id)?;
+        let reporting_requested_bytes = reporting_requested_bytes_upper(inputs.storage(), &fields)?;
+        if reporting_requested_bytes != self.requested_bytes_upper {
+            return Err(SchemaFieldBindingRefusal::SourceRuleMismatch);
+        }
+        Ok(CallerCoverageOperands {
+            populations: inputs.lineage().clone(),
+            reporting_requested_bytes,
+            borrowed_storage: CallerBorrowedStorageOperands {
+                prepared: prepared.id.clone(),
+                request: fields.request.id.clone(),
+                scoped: fields.scoped.id.clone(),
+                impression: fields.impression.id.clone(),
+                prepared_request_field: prepared_field.clone(),
+                scoped_request_field: fields.request_field.clone(),
+                impression_vector: fields.impression_vector.clone(),
+                nodes_upper: inputs.lineage().scoped_nodes().clone(),
+                key_bytes: inputs.storage().key_bytes().clone(),
+                source_limits: inputs.storage().request_limits().to_vec(),
+                borrow: inputs.lineage().borrow(),
+            },
+        })
+    }
+}
+
+fn bind_source_life_rules<'a>(
+    source: &'a CallerStorageSource,
+    fields: &SchemaFieldBindings<'a>,
+) -> Vec<BoundSourceLifeRule<'a>> {
+    source
+        .rules()
+        .iter()
+        .map(|rule| {
+            let (owners, effect) = match rule {
+                SourceLifeRule::VacantReportingEntry { .. } => (
+                    vec![fields.key, fields.report],
+                    SchemaLifeEffect::VacantEntryAndEagerKey,
+                ),
+                SourceLifeRule::ErrorTransfer { .. } => (
+                    vec![fields.report],
+                    SchemaLifeEffect::PushTransfersOrRetiresItsInitializedArgumentOnUnwind,
+                ),
+                SourceLifeRule::RetainDriver { .. } => (
+                    vec![fields.request, fields.impression],
+                    SchemaLifeEffect::RetainDriverRetiresRejectedImpAndGuardPreservesSuffix,
+                ),
+                SourceLifeRule::RequestBorrow { .. } => (
+                    vec![fields.scoped, fields.request],
+                    SchemaLifeEffect::BorrowReturnDoesNotRetireRequest,
+                ),
+                SourceLifeRule::ScopedRequestOwner { .. } => (
+                    vec![fields.scoped, fields.request, fields.impression],
+                    SchemaLifeEffect::EnclosingScopedVectorOwnsSchemaUnwind,
+                ),
+                SourceLifeRule::ReportingHandoff { .. } => (
+                    vec![fields.key, fields.report],
+                    SchemaLifeEffect::MixedReportingTransferNotRetirement,
+                ),
+                SourceLifeRule::NativeExpiryBorrow { .. } => (
+                    Vec::new(),
+                    SchemaLifeEffect::ExpiryEnvironmentBorrowsCallerOwners,
+                ),
+            };
+            BoundSourceLifeRule {
+                source: rule,
+                owners,
+                effect,
+            }
+        })
+        .collect()
+}
+
+fn reporting_requested_bytes_upper(
+    source: &CallerStorageSource,
+    fields: &SchemaFieldBindings<'_>,
+) -> Result<CallerStorageBound, SchemaFieldBindingRefusal> {
+    use CallerStorageBound::{
+        Add, CallerCap, Inline, Literal, Maximum, Multiply, PreparedRootKeyBytes, ReportingNode,
+    };
+    let max_message = source
+        .fixed_messages()
+        .iter()
+        .map(|(_, bytes)| *bytes)
+        .max()
+        .ok_or(SchemaFieldBindingRefusal::SourceOwnership)?;
+    // Either one funding error, or at most one error per reached impression.
+    let pushes = Maximum(vec![Literal(1), CallerCap(source.impressions().clone())]);
+    // The fresh vacant Entry proves l0=c0=0. This is the approved whole
+    // geometric capacity history, not an assumption of two allocations total.
+    let capacity = Maximum(vec![Literal(8), Multiply(vec![Literal(2), pushes.clone()])]);
+    let vector = Multiply(vec![Literal(2), capacity, Inline(fields.report.id.clone())]);
+    let per_bidder = Add(vec![
+        PreparedRootKeyBytes(source.key_bytes().clone()),
+        Multiply(vec![
+            Literal(66),
+            ReportingNode {
+                key: fields.key.id.clone(),
+                entry: fields.report.id.clone(),
+            },
+        ]),
+        Multiply(vec![pushes, Literal(max_message)]),
+        vector,
+    ]);
+    // Cumulative schema-created requests conservatively bound their live
+    // overlap; existing request/mixed-list storage is not set to zero here.
+    Ok(Multiply(vec![
+        CallerCap(source.bidders().clone()),
+        per_bidder,
+    ]))
+}
+
+// Original retained signatures and canonical import chains, never a local
+// nominal spelling alone, select an existing Graph root.
+fn schema_signature<'a>(
+    caller: &'a CallerInspection,
+    role: SourceRole,
+    item: &str,
+) -> Result<&'a CheckedCallerSignature, SchemaFieldBindingRefusal> {
+    let signatures = caller
+        .checked_signatures()
+        .map_err(|_error| SchemaFieldBindingRefusal::CallerContract)?;
+    let mut matching = signatures
+        .iter()
+        .filter(|signature| signature.source().context_source() == Some((role, item)));
+    let signature = matching
+        .next()
+        .ok_or(SchemaFieldBindingRefusal::MissingSignature)?;
+    if matching.next().is_some() {
+        return Err(SchemaFieldBindingRefusal::AmbiguousSignature);
+    }
+    Ok(signature)
+}
+
+fn mutable_nominal_parameter(
+    signature: &syn::Signature,
+    parameter: &str,
+    nominal: &str,
+) -> Result<(), SchemaFieldBindingRefusal> {
+    let mut matching = signature.inputs.iter().filter_map(|input| {
+        let syn::FnArg::Typed(typed_parameter) = input else {
+            return None;
+        };
+        matches!(typed_parameter.pat.as_ref(), syn::Pat::Ident(name) if name.ident == parameter)
+            .then_some(typed_parameter)
+    });
+    let typed_parameter = matching
+        .next()
+        .ok_or(SchemaFieldBindingRefusal::SignatureShape)?;
+    if matching.next().is_some() {
+        return Err(SchemaFieldBindingRefusal::SignatureShape);
+    }
+    let syn::Type::Reference(reference) = typed_parameter.ty.as_ref() else {
+        return Err(SchemaFieldBindingRefusal::SignatureShape);
+    };
+    if reference.mutability.is_none()
+        || !matches!(reference.elem.as_ref(), syn::Type::Path(path)
+            if path.qself.is_none() && path.path.is_ident(nominal))
+    {
+        return Err(SchemaFieldBindingRefusal::SignatureShape);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -393,7 +1057,9 @@ mod tests {
     use crate::schema_validation::type_support::{
         LastRelease, NominalRule, NormalRetirement, NormalRetirementRefusal, Rule,
     };
+    use crate::schema_validation::work::storage_source_fixture;
     use std::collections::BTreeMap;
+    use std::ptr::{eq, from_ref};
 
     fn owner(name: &str) -> Id {
         Id {
@@ -445,6 +1111,257 @@ mod tests {
                 ),
             ]),
         }
+    }
+
+    fn schema_owner(module: &str, name: &str) -> Id {
+        Id {
+            module: module.into(),
+            name: name.into(),
+            arguments: Vec::new(),
+        }
+    }
+
+    fn caller_storage_graph() -> Graph {
+        let imp = schema_owner("auctioneer_openrtb::types::bid_request", "Imp");
+        let request = schema_owner("auctioneer_openrtb::types::bid_request", "BidRequest");
+        let report = schema_owner("auctioneer_exchange::response", "ErrorEntry");
+        let scoped = schema_owner("auctioneer_exchange::split", "PerBidderRequest");
+        let key = schema_owner("auctioneer_bidder::types", "BidderName");
+        let prepared = schema_owner("auctioneer_openrtb::normalized", "NormalizedBidRequest");
+        Graph {
+            roots: vec![
+                imp.clone(),
+                request.clone(),
+                report.clone(),
+                scoped.clone(),
+                prepared.clone(),
+            ],
+            nodes: BTreeMap::from([
+                (
+                    prepared,
+                    Body::Struct(vec![field("inner", Ty::Own(request.clone()))]),
+                ),
+                (imp.clone(), Body::Struct(Vec::new())),
+                (
+                    request.clone(),
+                    Body::Struct(vec![field(
+                        "imp",
+                        external("std::vec::Vec", vec![Ty::Own(imp)]),
+                    )]),
+                ),
+                (
+                    report,
+                    Body::Struct(vec![
+                        field("code", external("core::primitive::i32", vec![])),
+                        field("message", external("std::string::String", vec![])),
+                    ]),
+                ),
+                (
+                    scoped,
+                    Body::Struct(vec![
+                        field("bidder", Ty::Own(key.clone())),
+                        field("request", Ty::Own(request)),
+                    ]),
+                ),
+                (
+                    key,
+                    Body::Struct(vec![field(
+                        "0",
+                        external(
+                            "std::boxed::Box",
+                            vec![external("core::primitive::str", vec![])],
+                        ),
+                    )]),
+                ),
+            ]),
+        }
+    }
+
+    #[test]
+    fn caller_storage_joins_original_sites_to_paired_owners_without_closing_other_duties() {
+        use crate::schema_validation::type_support::{
+            CallerStorageBound, CallerStorageClosure, CallerStorageRequirement, SchemaLifeEffect,
+        };
+        let caller = storage_source_fixture();
+        let graph = caller_storage_graph();
+        let closure = derive(&graph).unwrap();
+        let normal = NormalRetirement::new(&graph, &closure).unwrap();
+        let joined: CallerStorageClosure<'_> = normal.bind_caller_storage(&caller).unwrap();
+        assert!(eq(from_ref(joined.retirement().graph), from_ref(&graph)));
+        assert!(eq(
+            from_ref(joined.retirement().closure),
+            from_ref(&closure)
+        ));
+        assert_eq!(joined.retirement().last_release(), LastRelease::Unresolved);
+        assert_eq!(
+            joined.fields().request().id(),
+            &schema_owner("auctioneer_openrtb::types::bid_request", "BidRequest")
+        );
+        assert_eq!(
+            joined.fields().impression().id(),
+            &schema_owner("auctioneer_openrtb::types::bid_request", "Imp")
+        );
+        assert_eq!(joined.fields().message_field(), &Rule::String);
+        assert_eq!(joined.source(), caller.storage_source().unwrap());
+        assert_eq!(
+            joined
+                .protocols()
+                .iter()
+                .map(super::BoundSourceLifeRule::effect)
+                .collect::<Vec<_>>(),
+            [
+                SchemaLifeEffect::VacantEntryAndEagerKey,
+                SchemaLifeEffect::PushTransfersOrRetiresItsInitializedArgumentOnUnwind,
+                SchemaLifeEffect::PushTransfersOrRetiresItsInitializedArgumentOnUnwind,
+                SchemaLifeEffect::RetainDriverRetiresRejectedImpAndGuardPreservesSuffix,
+                SchemaLifeEffect::BorrowReturnDoesNotRetireRequest,
+                SchemaLifeEffect::ExpiryEnvironmentBorrowsCallerOwners,
+                SchemaLifeEffect::EnclosingScopedVectorOwnsSchemaUnwind,
+                SchemaLifeEffect::MixedReportingTransferNotRetirement,
+            ]
+        );
+        assert_eq!(
+            joined.requirements(),
+            [
+                CallerStorageRequirement::CompilerStdBackendAbiChecksPanicAndFeatures,
+                CallerStorageRequirement::BorrowedAndScopedRequestStorageCharge,
+                CallerStorageRequirement::RequestedKeyBytesAndImpressionCapBinding,
+                CallerStorageRequirement::CoordinatorAndScalarOperandStorage,
+                CallerStorageRequirement::GeneratedTemporarySerialRelease,
+            ]
+        );
+        assert_caller_coverage_operands(&joined, &caller);
+        assert!(
+            matches!(joined.requested_bytes_upper(), CallerStorageBound::Multiply(parts)
+            if matches!(parts.as_slice(), [CallerStorageBound::CallerCap(cap), CallerStorageBound::Add(owned)]
+                if cap == joined.source().bidders()
+                && matches!(owned.first(), Some(CallerStorageBound::PreparedRootKeyBytes(bytes))
+                    if bytes == joined.source().key_bytes())))
+        );
+    }
+
+    fn assert_caller_coverage_operands(
+        joined: &super::CallerStorageClosure<'_>,
+        caller: &super::CallerInspection,
+    ) {
+        use crate::schema_validation::type_support::CallerCoverageOperands;
+        let inputs = caller.storage_coverage_inputs().unwrap();
+        let coverage: CallerCoverageOperands = joined.source_coverage(&inputs).unwrap();
+        let borrowed = coverage.borrowed_storage();
+        assert_eq!(
+            coverage.populations().impressions(),
+            joined.source().impressions()
+        );
+        assert_eq!(coverage.populations().bidders(), joined.source().bidders());
+        assert_eq!(
+            coverage.reporting_requested_bytes(),
+            joined.requested_bytes_upper()
+        );
+        assert_eq!(borrowed.nodes_upper(), joined.source().scoped_nodes());
+        assert_eq!(borrowed.key_bytes(), joined.source().key_bytes());
+        assert_eq!(borrowed.borrow(), inputs.lineage().borrow());
+        assert_eq!(borrowed.source_limits(), joined.source().request_limits());
+        assert_eq!(
+            borrowed.owners()[0],
+            &schema_owner("auctioneer_openrtb::normalized", "NormalizedBidRequest")
+        );
+        assert_eq!(
+            borrowed.owner_fields()[0],
+            &Rule::Own(joined.fields().request().id().clone())
+        );
+        let other = storage_source_fixture();
+        let other_inputs = other.storage_coverage_inputs().unwrap();
+        assert_eq!(
+            joined.source_coverage(&other_inputs).map(|_| ()),
+            Err(super::SchemaFieldBindingRefusal::PopulationCorrespondence)
+        );
+    }
+
+    #[test]
+    fn caller_storage_refuses_changed_concrete_message_or_key_payload() {
+        use crate::schema_validation::type_support::SchemaFieldBindingRefusal;
+        let caller = storage_source_fixture();
+        for (id, field_name, replacement) in [
+            (
+                schema_owner("auctioneer_exchange::response", "ErrorEntry"),
+                "message",
+                external("core::primitive::u32", vec![]),
+            ),
+            (
+                schema_owner("auctioneer_bidder::types", "BidderName"),
+                "0",
+                external(
+                    "std::boxed::Box",
+                    vec![external("serde_json::value::RawValue", vec![])],
+                ),
+            ),
+        ] {
+            let mut graph = caller_storage_graph();
+            let Body::Struct(fields) = graph.nodes.get_mut(&id).unwrap() else {
+                panic!("caller graph fixture");
+            };
+            fields
+                .iter_mut()
+                .find(|field| field.name == field_name)
+                .unwrap()
+                .ty = replacement;
+            let closure = derive(&graph).unwrap();
+            let normal = NormalRetirement::new(&graph, &closure).unwrap();
+            assert_eq!(
+                normal.bind_caller_storage(&caller).map(|_| ()),
+                Err(SchemaFieldBindingRefusal::SourceRuleMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn caller_field_join_rejects_rule_only_and_source_only_field_changes() {
+        let graph = fixture();
+        let closure = derive(&graph).unwrap();
+        let normal = NormalRetirement::new(&graph, &closure).unwrap();
+        assert_eq!(
+            normal.bind_message_field(&owner("FakeParent")),
+            Ok(&Rule::String)
+        );
+        let mut changed_rules = closure.clone();
+        let NominalRule::Struct(rule_fields) =
+            changed_rules.nodes.get_mut(&owner("FakeParent")).unwrap()
+        else {
+            panic!("fixture struct");
+        };
+        rule_fields
+            .iter_mut()
+            .find(|(name, _)| name == "message")
+            .unwrap()
+            .1 = Rule::Scalar;
+        let changed_rules_view = NormalRetirement::new(&graph, &changed_rules).unwrap();
+        assert_eq!(
+            changed_rules_view.bind_message_field(&owner("FakeParent")),
+            Err(super::SchemaFieldBindingRefusal::SourceRuleMismatch)
+        );
+        // Retrieving a pair is not acceptance. The caller-specific join must
+        // require String on both sides, including a changed source with a
+        // stale normalized String rule.
+        let mut changed_source = graph.clone();
+        let Body::Struct(source_fields) =
+            changed_source.nodes.get_mut(&owner("FakeParent")).unwrap()
+        else {
+            panic!("fixture struct");
+        };
+        source_fields
+            .iter_mut()
+            .find(|field| field.name == "message")
+            .unwrap()
+            .ty = external("core::primitive::u32", vec![]);
+        let changed_source_view = NormalRetirement::new(&changed_source, &closure).unwrap();
+        assert_eq!(
+            changed_source_view.bind_message_field(&owner("FakeParent")),
+            Err(super::SchemaFieldBindingRefusal::SourceRuleMismatch)
+        );
+        assert_eq!(
+            changed_source_view.paired_field(&owner("FakeParent"), "missing"),
+            Err(super::SchemaFieldBindingRefusal::FieldShape)
+        );
     }
 
     #[test]

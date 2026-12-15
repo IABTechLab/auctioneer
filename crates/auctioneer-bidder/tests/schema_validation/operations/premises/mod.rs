@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::slice;
 
 mod effects;
+pub(in crate::schema_validation) mod generated;
 mod helpers;
 pub(in crate::schema_validation) mod programs;
 
@@ -459,6 +460,10 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
 }
 
 impl CurrentPremiseObservation {
+    pub(in crate::schema_validation) fn generated(&self) -> generated::Observation<'_> {
+        generated::Observation::new(self)
+    }
+
     /// Reviewed `RandomState` seed entries for one cache construction.
     /// This is per-construction work data, not a process/thread population.
     pub(in crate::schema_validation) fn seed_entries_per_cache(&self) -> Option<u64> {

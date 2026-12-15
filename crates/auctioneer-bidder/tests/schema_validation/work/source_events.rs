@@ -34,6 +34,7 @@ pub(super) struct Profiles {
     pub compile_time_booleans: BTreeSet<String>,
     pub selected_blocks: BTreeSet<String>,
     pub fixed_parameters: BTreeSet<String>,
+    pub literal_byte_buffers: BTreeSet<String>,
     pub loop_dispatch_coverage: BTreeMap<String, String>,
 }
 
@@ -279,6 +280,14 @@ impl Walker<'_> {
             syn::Expr::Match(value) if value.attrs.is_empty() => self.choice(value, path, region),
             syn::Expr::Closure(value) if value.attrs.is_empty() => {
                 self.callback(value, path, region)
+            }
+            syn::Expr::Repeat(value)
+                if value.attrs.is_empty()
+                    && self.profiles.literal_byte_buffers.contains(&source) =>
+            {
+                self.event(path, region, Rule::Construction, &source, [1, 0, 0], None)?;
+                self.expression(&value.expr, &child(path, 0), region)?;
+                self.expression(&value.len, &child(path, 1), region)
             }
             syn::Expr::Try(value) if value.attrs.is_empty() => {
                 self.propagation(value, path, region)

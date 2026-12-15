@@ -18,7 +18,8 @@ pub(in crate::schema_validation) use source::{
     CoordinatorCallbackSlot,
 };
 pub(in crate::schema_validation) use source::{
-    FormatFrame, FormatFunction, FormatPath, FormatStackData, FormatStackRefusal, format_stack_data,
+    FormatDependencyProfile, FormatFrame, FormatFunction, FormatPath, FormatSlot, FormatSlotKind,
+    FormatStackData, FormatStackRefusal, format_stack_data,
 };
 pub(in crate::schema_validation) use source::{
     GeneratedReadinessSource, generated_cell_readiness_source,

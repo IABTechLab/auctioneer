@@ -22,16 +22,20 @@
 //! never ordinary returned-error, partial-construction or unwind cleanup.
 
 mod caller;
+pub(super) mod closure_env;
 mod context;
 pub(super) use context::{
     CoordinatorHelper, CoordinatorProjection, CoordinatorSources, CoordinatorStage,
     CoordinatorWork, OwnPopulationBound, TransferPort, TransferScope,
 };
 mod entropy;
+mod generated_formats;
+pub(super) use generated_formats::{FormatWorkProjection, format_work_projection};
 mod histories;
 pub(super) use histories::SearchHistory;
 pub(super) mod partition;
 mod prefix;
+pub(super) mod preflight;
 pub(super) mod source_events;
 use super::operations::{self, Primitive, model::Recipe};
 #[cfg(test)]
@@ -45,17 +49,23 @@ use auctioneer_bidder::schema::{
 pub(super) use caller::inspect_consumed_sources as inspect_caller_sources;
 pub(super) use caller::source_paths as caller_source_paths;
 #[cfg(test)]
-pub(super) use caller::tests::{assert_consumed_projection, consumed_source_setup};
+pub(super) use caller::tests::{
+    assert_consumed_projection, consumed_source_setup, storage_source_fixture,
+};
 pub(super) use caller::{
-    CallerContract, CallerInspection, CallerUnit as CallerSourceUnit, Refusal as CallerRefusal,
+    BorrowDuty, CallerAdmissionSource, CallerContract, CallerCoverageInputs, CallerInspection,
+    CallerKeyByteSource, CallerKeyBytes, CallerPopulationLineage, CallerStorageSource,
+    CallerUnit as CallerSourceUnit, CapExpression, CheckedCallerSignature,
+    Refusal as CallerRefusal, SourceAnchor, SourceLifeRule,
     join_consumed_sources as join_caller_sources,
 };
 #[cfg(test)]
 pub(super) use context::{StackSelectionRefusal, stack_function, stack_profile_matches};
 pub(super) use entropy::{Refusal as SeedRefusal, SeedEntryPopulation, seed_entry_population};
 pub(super) use histories::{
-    DeclarationHistory, Refusal as HistoryRefusal, SourceCallCensus, SourceHistories,
-    inspect_source_histories, native_budget_profiles, native_budget_work, source_search_histories,
+    DeclarationHistory, DeclarationProfiles, ProgramPopulation, Refusal as HistoryRefusal,
+    SourceCallCensus, SourceHistories, inspect_source_histories, native_budget_profiles,
+    native_budget_work, source_search_histories,
 };
 pub(super) use prefix::{ScalarContract, ScalarRefusal, scalar_source_dispositions};
 use serde_json::Value;

@@ -20,7 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
 pub(in crate::schema_validation) use format_bodies::{
-    FormatFrame, FormatFunction, FormatPath, FormatStackData, FormatStackRefusal, format_stack_data,
+    FormatDependencyProfile, FormatFrame, FormatFunction, FormatPath, FormatSlot, FormatSlotKind,
+    FormatStackData, FormatStackRefusal, format_stack_data,
 };
 
 // Original format AST/census joins only. These paths add no work charges:

@@ -14,7 +14,7 @@ use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_validation::operations::source_syntax::{
-    literal_doc, parse_file, tokens, without_docs,
+    Ast, OriginalCall, literal_doc, parse_file, tokens, without_docs,
 };
 use quote::{ToTokens, quote};
 use serde_json::Value;
@@ -63,7 +63,7 @@ pub(in crate::schema_validation) struct SourceAnchor {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CapField {
+pub(in crate::schema_validation) enum CapField {
     ResourceImpressions,
     RequestedHostBidders,
     FundedBidders,
@@ -72,7 +72,7 @@ enum CapField {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum CapExpression {
+pub(in crate::schema_validation) enum CapExpression {
     Field(CapField),
     Literal { source: SourceAnchor, value: u64 },
     Min(Box<Self>, Box<Self>),
@@ -106,7 +106,7 @@ enum CleanupDuty {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BorrowDuty {
+pub(in crate::schema_validation) enum BorrowDuty {
     UnchangedBidderParametersFromScopedEnsure,
 }
 
@@ -327,6 +327,197 @@ pub(in crate::schema_validation) struct CallerInspection {
     pub functions: BTreeMap<String, Vec<super::operations::source_syntax::OriginalCall>>,
     pub contract: Result<CallerContract, Refusal>,
     pub signatures: Vec<CheckedCallerSignature>,
+    pub ast: CallerAst,
+    pub storage_source: Result<CallerStorageSource, CallerStorageRefusal>,
+}
+
+pub(in crate::schema_validation) struct CallerAst {
+    sources: ParsedSources,
+    matched: Vec<Matched>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CallerStorageRefusal {
+    CallerRecipe,
+    StandardVectorBinding,
+    ReportingMapType,
+    OwnershipSite,
+    MessageLiteral,
+    KeyByteSource,
+    PopulationSource,
+    CapCorrespondence,
+}
+
+/// Original population recipes and their exact actual caller operands.
+/// No numeric cap is substituted for an input/profile field.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerPopulationLineage {
+    run_prefix: Ast<syn::Block>,
+    bodies: Vec<(SourceAnchor, Ast<syn::Block>)>,
+    impressions: CapExpression,
+    bidders: CapExpression,
+    scoped_nodes: CapExpression,
+    borrow: BorrowDuty,
+}
+
+impl CallerPopulationLineage {
+    pub(in crate::schema_validation) fn run_prefix(&self) -> &Ast<syn::Block> {
+        &self.run_prefix
+    }
+    pub(in crate::schema_validation) fn bodies(&self) -> &[(SourceAnchor, Ast<syn::Block>)] {
+        &self.bodies
+    }
+    pub(in crate::schema_validation) fn impressions(&self) -> &CapExpression {
+        &self.impressions
+    }
+    pub(in crate::schema_validation) fn bidders(&self) -> &CapExpression {
+        &self.bidders
+    }
+    pub(in crate::schema_validation) fn scoped_nodes(&self) -> &CapExpression {
+        &self.scoped_nodes
+    }
+    pub(in crate::schema_validation) fn borrow(&self) -> BorrowDuty {
+        self.borrow
+    }
+}
+
+/// Private construction ties the population/storage operands to this actual
+/// retained caller, not a supplied cap tuple or a cleared requirement flag.
+pub(in crate::schema_validation) struct CallerCoverageInputs<'a> {
+    caller: &'a CallerInspection,
+    storage: &'a CallerStorageSource,
+    lineage: CallerPopulationLineage,
+}
+
+impl CallerCoverageInputs<'_> {
+    pub(in crate::schema_validation) fn caller(&self) -> &CallerInspection {
+        self.caller
+    }
+    pub(in crate::schema_validation) fn storage(&self) -> &CallerStorageSource {
+        self.storage
+    }
+    pub(in crate::schema_validation) fn lineage(&self) -> &CallerPopulationLineage {
+        &self.lineage
+    }
+}
+
+/// Byte provenance for the full prepared root, independently of schema B/J.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum CallerKeyByteSource {
+    FundedInput(CallerStackSite),
+    FullInputLimit(CallerStackSite),
+    NormalizedRootAllowance(CallerStackSite),
+    PreparedConstruction(CallerStackSite),
+    InstalledLimit(CallerStackSite),
+    PreparedRootBorrow(CallerStackSite),
+    PreparedRootEnsure(CallerStackSite),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerKeyBytes {
+    root_limit: CallerStackSite,
+    admission_cap: CallerStackSite,
+    json_admission: Ast<syn::Block>,
+    typed_admission: Ast<syn::Block>,
+    sources: Vec<CallerKeyByteSource>,
+}
+
+impl CallerKeyBytes {
+    pub(in crate::schema_validation) fn root_limit(&self) -> &CallerStackSite {
+        &self.root_limit
+    }
+    pub(in crate::schema_validation) fn admission_cap(&self) -> &CallerStackSite {
+        &self.admission_cap
+    }
+    pub(in crate::schema_validation) fn json_admission(&self) -> &Ast<syn::Block> {
+        &self.json_admission
+    }
+    pub(in crate::schema_validation) fn typed_admission(&self) -> &Ast<syn::Block> {
+        &self.typed_admission
+    }
+    pub(in crate::schema_validation) fn sources(&self) -> &[CallerKeyByteSource] {
+        &self.sources
+    }
+}
+
+/// Original expression sites, not release claims inferred from their labels.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) enum SourceLifeRule {
+    VacantReportingEntry {
+        clone: CallerStackSite,
+        entry: CallerStackSite,
+        default: CallerStackSite,
+        fresh_map: CallerStackSite,
+    },
+    ErrorTransfer {
+        message: CallerStackSite,
+        constructor: CallerStackSite,
+        push: CallerStackSite,
+    },
+    RetainDriver {
+        call: CallerStackSite,
+        rejected: CallerStackSite,
+        cleanup_path: CallerStackPath,
+    },
+    RequestBorrow {
+        call: CallerStackSite,
+        returned: Vec<CallerStackSite>,
+    },
+    ScopedRequestOwner {
+        materialized: CallerStackSite,
+        borrow_loop: CallerStackSite,
+    },
+    NativeExpiryBorrow {
+        closure: CallerStackSite,
+        clock: CallerStackSite,
+        captures: Vec<(&'static str, Ast<syn::Type>)>,
+    },
+    ReportingHandoff {
+        fold: CallerStackSite,
+        bundles: CallerStackSite,
+    },
+}
+
+/// Schema-only allocation provenance, before any type/layout/dependency join.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerStorageSource {
+    rules: Vec<SourceLifeRule>,
+    fixed_messages: Vec<(String, u64)>,
+    key_bytes: CallerKeyBytes,
+    impressions: CapExpression,
+    bidders: CapExpression,
+    scoped_nodes: CapExpression,
+    request_limits: Vec<SourceAnchor>,
+}
+
+impl CallerStorageSource {
+    pub(in crate::schema_validation) fn rules(&self) -> &[SourceLifeRule] {
+        &self.rules
+    }
+
+    pub(in crate::schema_validation) fn fixed_messages(&self) -> &[(String, u64)] {
+        &self.fixed_messages
+    }
+
+    pub(in crate::schema_validation) fn key_bytes(&self) -> &CallerKeyBytes {
+        &self.key_bytes
+    }
+
+    pub(in crate::schema_validation) fn impressions(&self) -> &CapExpression {
+        &self.impressions
+    }
+
+    pub(in crate::schema_validation) fn bidders(&self) -> &CapExpression {
+        &self.bidders
+    }
+
+    pub(in crate::schema_validation) fn scoped_nodes(&self) -> &CapExpression {
+        &self.scoped_nodes
+    }
+
+    pub(in crate::schema_validation) fn request_limits(&self) -> &[SourceAnchor] {
+        &self.request_limits
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -368,7 +559,127 @@ impl CheckedCallerSignature {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CallerAdmissionSource {
+    pub source: SourceAnchor,
+    pub body: Ast<syn::Block>,
+    pub calls: Vec<OriginalCall>,
+    pub accessor_source: SourceAnchor,
+    pub accessor_signature: Ast<syn::Signature>,
+    pub accessor_body: Ast<syn::Block>,
+    pub key: Ast<syn::ItemStruct>,
+    pub imp_mutation_source: SourceAnchor,
+    pub imp_mutation_body: Ast<syn::Block>,
+    pub imp_mutation_calls: Vec<OriginalCall>,
+    pub unexpanded_imp_mutations: Vec<OriginalCall>,
+}
+
 impl CallerInspection {
+    pub(in crate::schema_validation) fn admission_stack_source(
+        &self,
+    ) -> Result<CallerAdmissionSource, CallerStorageRefusal> {
+        self.storage_source()?;
+        let source = context_anchor(SourceRole::ExchangeSchema, "admit");
+        let accessor_source = caller_anchor(CallerUnit::BidderTypes, "BidderName::as_str");
+        let signature = only(
+            self.ast
+                .matched
+                .iter()
+                .filter(|function| function.anchor == accessor_source),
+            accessor_source.owner,
+        )
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+        let key = identity_structure_source(
+            &self.ast.sources,
+            Owner::Caller(CallerUnit::BidderTypes),
+            &syn::parse_quote! {
+                #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+                pub struct BidderName(Box<str>);
+            },
+        )
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+        let identity = format!("{:?}::{}", source.owner, source.item);
+        let imp_mutation_source = context_anchor(SourceRole::ExchangeRun, "scrub_bidder_requests");
+        let mutation_identity = format!(
+            "{:?}::{}",
+            imp_mutation_source.owner, imp_mutation_source.item
+        );
+        let imp_mutation_calls = self
+            .functions
+            .get(&mutation_identity)
+            .ok_or(CallerStorageRefusal::OwnershipSite)?
+            .clone();
+        let unexpanded_imp_mutations = imp_mutation_calls
+            .iter()
+            .filter(|call| {
+                matches!(
+                    call.callee.as_str(),
+                    "apply_classified" | "apply_classified_with_limits"
+                )
+            })
+            .cloned()
+            .collect();
+        Ok(CallerAdmissionSource {
+            source,
+            body: self.checked_body(source)?.clone().into(),
+            calls: self
+                .functions
+                .get(&identity)
+                .ok_or(CallerStorageRefusal::OwnershipSite)?
+                .clone(),
+            accessor_source,
+            accessor_signature: signature.signature.clone().into(),
+            accessor_body: self.checked_body(accessor_source)?.clone().into(),
+            key: key.clone().into(),
+            // The original caller passes &mut BidRequest to these helpers.
+            // Their field-level mutation bodies are outside this source window.
+            imp_mutation_source,
+            imp_mutation_body: self.checked_body(imp_mutation_source)?.clone().into(),
+            imp_mutation_calls,
+            unexpanded_imp_mutations,
+        })
+    }
+
+    pub(in crate::schema_validation) fn storage_coverage_inputs(
+        &self,
+    ) -> Result<CallerCoverageInputs<'_>, CallerStorageRefusal> {
+        let storage = self.storage_source()?;
+        let contract = self
+            .contract
+            .as_ref()
+            .map_err(|_error| CallerStorageRefusal::CallerRecipe)?;
+        if storage.impressions != contract.original_impressions_upper
+            || storage.bidders != contract.effective_bidder_cap
+            || storage.scoped_nodes != contract.scoped_nodes_upper
+        {
+            return Err(CallerStorageRefusal::CapCorrespondence);
+        }
+        let lineage = retain_population_lineage(&self.ast, contract)?;
+        Ok(CallerCoverageInputs {
+            caller: self,
+            storage,
+            lineage,
+        })
+    }
+
+    pub(in crate::schema_validation) fn storage_source(
+        &self,
+    ) -> Result<&CallerStorageSource, CallerStorageRefusal> {
+        self.contract
+            .as_ref()
+            .map_err(|_error| CallerStorageRefusal::CallerRecipe)?;
+        self.storage_source.as_ref().map_err(|error| *error)
+    }
+
+    pub(in crate::schema_validation) fn checked_body(
+        &self,
+        source: SourceAnchor,
+    ) -> Result<&syn::Block, CallerStorageRefusal> {
+        self.storage_source()?;
+        schema_stack_body(&self.ast.matched, source)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)
+    }
+
     /// Existing caller checks must succeed before this metadata is consumed.
     pub(in crate::schema_validation) fn checked_signatures(
         &self,
@@ -1609,6 +1920,14 @@ fn identity_structure(
     owner: Owner,
     expected: &syn::ItemStruct,
 ) -> Result<(), Refusal> {
+    identity_structure_source(sources, owner, expected).map(|_| ())
+}
+
+fn identity_structure_source<'a>(
+    sources: &'a ParsedSources,
+    owner: Owner,
+    expected: &syn::ItemStruct,
+) -> Result<&'a syn::ItemStruct, Refusal> {
     let actual = only(
         sources.file(owner)?.items.iter().filter_map(|item| {
             if let syn::Item::Struct(structure) = item
@@ -1625,7 +1944,8 @@ fn identity_structure(
         owner,
         &without_docs(syn::Item::Struct(actual.clone())),
         expected,
-    )
+    )?;
+    Ok(actual)
 }
 
 fn bidder_identity_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
@@ -2864,11 +3184,756 @@ fn inspect_caller_sources(
     }
     let signatures = retain_checked_signatures(&parsed, &matched);
     let contract = derive_matched_caller(&parsed, &matched);
+    let ast = CallerAst {
+        sources: parsed,
+        matched,
+    };
+    let storage_source = retain_storage_source(&ast);
     Ok(CallerInspection {
         functions,
         contract,
         signatures,
+        ast,
+        storage_source,
     })
+}
+
+// Reuse the uninterrupted original recipes, including all intervening writes.
+// No source read, new parser, function selector or dependency interpretation.
+fn retain_storage_source(ast: &CallerAst) -> Result<CallerStorageSource, CallerStorageRefusal> {
+    checked_storage_recipe(ast).map_err(|_error| CallerStorageRefusal::CallerRecipe)?;
+    checked_reporting_sink(&ast.sources)?;
+    let admit = context_anchor(SourceRole::ExchangeSchema, "admit");
+    let retain = context_anchor(SourceRole::ExchangeSchema, "retain_valid");
+    let error = context_anchor(SourceRole::ExchangeSchema, "error");
+    let admission = schema_stack_admission(schema_storage_body(ast, admit)?, admit)
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let predicate = schema_stack_predicate(schema_storage_body(ast, retain)?, retain)
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let message = schema_stack_message(schema_storage_body(ast, error)?, error)
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let basis = SchemaCallerStackBasis {
+        admit,
+        retain,
+        error,
+        native: context_anchor(SourceRole::Native, "validate_native_parameters"),
+        admission,
+        predicate,
+        message,
+    };
+    let mut rules = reporting_entry_rule(ast, admit)?;
+    rules.extend(reporting_life_rules(&basis)?);
+    rules.push(schema_request_borrow_rule(ast, &basis.admission)?);
+    rules.push(schema_expiry_borrow_rule(ast, &basis.admission)?);
+    rules.push(scoped_request_owner_rule(ast)?);
+    rules.push(reporting_handoff_rule(ast)?);
+    let (impressions, bidders, scoped_nodes) = expressions(&ast.sources, &ast.matched)
+        .map_err(|_error| CallerStorageRefusal::CallerRecipe)?;
+    Ok(CallerStorageSource {
+        rules,
+        fixed_messages: reporting_messages(schema_storage_body(ast, error)?)?,
+        key_bytes: retain_key_byte_sources(ast)?,
+        impressions,
+        bidders,
+        scoped_nodes,
+        request_limits: vec![
+            caller_anchor(
+                CallerUnit::CoreServices,
+                "AuctionResourceProfile::construction_limits",
+            ),
+            caller_anchor(CallerUnit::CoreServices, "normalized_construction_limits"),
+            caller_anchor(
+                CallerUnit::ExchangeContext,
+                "RequestConstructionLimits::with_supplement",
+            ),
+            caller_anchor(
+                CallerUnit::ExchangeContext,
+                "RequestConstructionLimits::ensure",
+            ),
+            context_anchor(SourceRole::ExchangeRun, "scrub_bidder_requests"),
+        ],
+    })
+}
+
+fn retain_key_byte_sources(ast: &CallerAst) -> Result<CallerKeyBytes, CallerStorageRefusal> {
+    let admission = caller_anchor(CallerUnit::CorePrepare, "admit_input");
+    let block = schema_storage_body(ast, admission)?;
+    let (_, cap) = local(block, admission, "body_cap")
+        .map_err(|_error| CallerStorageRefusal::KeyByteSource)?;
+    let initial = cap
+        .init
+        .as_ref()
+        .ok_or(CallerStorageRefusal::KeyByteSource)?;
+    let admission_cap = byte_source_site(ast, admission, initial.expr.as_ref())?;
+    let [_, _, syn::Stmt::Expr(syn::Expr::Match(input), None)] = block.stmts.as_slice() else {
+        return Err(CallerStorageRefusal::KeyByteSource);
+    };
+    // The existing full admission recipe pins both variants, their ordering,
+    // and their actual byte checks. Typed embedding is not an HTTP shortcut.
+    let [json, typed] = input.arms.as_slice() else {
+        return Err(CallerStorageRefusal::KeyByteSource);
+    };
+    let (syn::Expr::Block(json_body), syn::Expr::Block(typed_body)) =
+        (json.body.as_ref(), typed.body.as_ref())
+    else {
+        return Err(CallerStorageRefusal::KeyByteSource);
+    };
+    let root_limit = byte_source_site(
+        ast,
+        caller_anchor(
+            CallerUnit::ExchangeContext,
+            "RequestConstructionLimits::ensure",
+        ),
+        &quote!(self.max_serialized_bytes),
+    )?;
+    let mut sources = root_byte_funding_sources(ast)?;
+    sources.extend(root_byte_execution_sources(ast)?);
+    Ok(CallerKeyBytes {
+        root_limit,
+        admission_cap,
+        json_admission: json_body.block.clone().into(),
+        typed_admission: typed_body.block.clone().into(),
+        sources,
+    })
+}
+
+fn root_byte_funding_sources(
+    ast: &CallerAst,
+) -> Result<Vec<CallerKeyByteSource>, CallerStorageRefusal> {
+    Ok(vec![
+        CallerKeyByteSource::FundedInput(byte_source_site(
+            ast,
+            caller_anchor(CallerUnit::CorePrepare, "prepare_state"),
+            &quote!(funding.ensure(services.resources)),
+        )?),
+        CallerKeyByteSource::FullInputLimit(byte_source_site(
+            ast,
+            caller_anchor(
+                CallerUnit::CoreServices,
+                "AuctionResourceProfile::construction_limits",
+            ),
+            &quote!(limits.inbound_request_bytes),
+        )?),
+        CallerKeyByteSource::NormalizedRootAllowance(byte_source_site(
+            ast,
+            caller_anchor(CallerUnit::CoreServices, "normalized_construction_limits"),
+            &quote!(normalization_wire_allowance(
+                inbound_bytes,
+                copied_header_bytes,
+                input_nodes
+            )),
+        )?),
+    ])
+}
+
+fn root_byte_execution_sources(
+    ast: &CallerAst,
+) -> Result<Vec<CallerKeyByteSource>, CallerStorageRefusal> {
+    let prepared = caller_anchor(CallerUnit::CoreOperation, "PreparedAuction::run");
+    Ok(vec![
+        CallerKeyByteSource::PreparedConstruction(byte_source_site(
+            ast,
+            prepared,
+            &quote!(services.resources.construction_limits()),
+        )?),
+        CallerKeyByteSource::InstalledLimit(byte_source_site(
+            ast,
+            prepared,
+            &quote!(context.construction_limits = Some(construction)),
+        )?),
+        CallerKeyByteSource::PreparedRootBorrow(byte_source_site(
+            ast,
+            prepared,
+            &quote!(&state.request),
+        )?),
+        CallerKeyByteSource::PreparedRootEnsure(byte_source_site(
+            ast,
+            context_anchor(SourceRole::ExchangeRun, "run_auction"),
+            &quote!(limits.ensure(underlying)),
+        )?),
+    ])
+}
+
+fn byte_source_site(
+    ast: &CallerAst,
+    source: SourceAnchor,
+    expression: &impl ToTokens,
+) -> Result<CallerStackSite, CallerStorageRefusal> {
+    let block = schema_storage_body(ast, source)?;
+    // Selection requires one occurrence in the original retained AST, after
+    // its existing exact recipe gate; no phase label establishes identity.
+    CallerStackExpressions::new(source, block)
+        .site(expression)
+        .map_err(|_error| CallerStorageRefusal::KeyByteSource)
+}
+
+fn retain_population_lineage(
+    ast: &CallerAst,
+    contract: &CallerContract,
+) -> Result<CallerPopulationLineage, CallerStorageRefusal> {
+    checked_storage_recipe(ast).map_err(|_error| CallerStorageRefusal::PopulationSource)?;
+    exact_body(
+        &ast.matched,
+        context_anchor(SourceRole::ExchangeSplit, "group_by_bidder"),
+        &grouped_root_population_gate(),
+    )
+    .map_err(|_error| CallerStorageRefusal::PopulationSource)?;
+    exact_body(
+        &ast.matched,
+        context_anchor(SourceRole::ExchangeSplit, "group_one_imp"),
+        &grouped_imp_population_gate(),
+    )
+    .map_err(|_error| CallerStorageRefusal::PopulationSource)?;
+    let run_prefix = retained_population_prefix(ast)?;
+    let anchors = [
+        context_anchor(SourceRole::ExchangeSplit, "group_by_bidder"),
+        context_anchor(SourceRole::ExchangeSplit, "group_one_imp"),
+        context_anchor(SourceRole::ExchangeSplit, "GroupedBidders::bidder_imps"),
+        context_anchor(SourceRole::ExchangeRun, "apply_sampling"),
+        context_anchor(SourceRole::ExchangeLimits, "cap_entries"),
+        context_anchor(SourceRole::ExchangeLimits, "apply_max_bidder_names"),
+        context_anchor(SourceRole::ExchangeSplit, "materialize_per_bidder"),
+        context_anchor(SourceRole::ExchangeRun, "run_make_requests"),
+        context_anchor(SourceRole::ExchangeRun, "record_construction_outcome"),
+        context_anchor(SourceRole::ExchangeSchema, "admit"),
+        context_anchor(SourceRole::ExchangeSchema, "retain_valid"),
+    ];
+    let bodies = anchors
+        .into_iter()
+        .map(|source| Ok((source, schema_storage_body(ast, source)?.clone().into())))
+        .collect::<Result<Vec<_>, CallerStorageRefusal>>()?;
+    Ok(CallerPopulationLineage {
+        run_prefix: run_prefix.into(),
+        bodies,
+        impressions: contract.original_impressions_upper.clone(),
+        bidders: contract.effective_bidder_cap.clone(),
+        scoped_nodes: contract.scoped_nodes_upper.clone(),
+        borrow: match contract.required_borrow {
+            BorrowDuty::UnchangedBidderParametersFromScopedEnsure => {
+                schema_error_reporting_gates(&ast.matched)
+                    .map_err(|_error| CallerStorageRefusal::PopulationSource)?;
+                BorrowDuty::UnchangedBidderParametersFromScopedEnsure
+            }
+        },
+    })
+}
+
+fn retained_population_prefix(ast: &CallerAst) -> Result<syn::Block, CallerStorageRefusal> {
+    let run = context_anchor(SourceRole::ExchangeRun, "run_auction");
+    let block = schema_storage_body(ast, run)?;
+    let ends = block
+        .stmts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement)| {
+            if let syn::Stmt::Expr(syn::Expr::Call(call), Some(_)) = statement
+                && matches!(call.func.as_ref(), syn::Expr::Path(path)
+                if path.path.is_ident("fold_prefanout_bookkeeping"))
+            {
+                Some(index)
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    let [end] = ends.as_slice() else {
+        return Err(CallerStorageRefusal::PopulationSource);
+    };
+    let prefix = block
+        .stmts
+        .get(..=*end)
+        .ok_or(CallerStorageRefusal::PopulationSource)?;
+    let mut retained = block.clone();
+    retained.stmts = prefix.to_vec();
+    Ok(retained)
+}
+
+// These complete the already-selected grouping recipes. Requested names come
+// only from prepared-root keys, and each distinct requested name receives an
+// impression index at most once per original impression. The explicit name
+// check below is retained source, NOT a numeric bound used by the composer.
+#[rustfmt::skip]
+fn grouped_root_population_gate() -> syn::Block {
+    syn::parse_quote! {{
+        preflight(req, u64::MAX, MAX_CONSTRUCTION_DEPTH)
+            .map_err(|_error| AuctionError::Internal("request construction limit exceeded".into()))?;
+        for imp in &req.imp {
+            if let Some(ext) = &imp.ext
+                && (ext.bidder.as_ref().and_then(Value::as_object)
+                    .is_some_and(|bidders| bidders.keys().any(|key| key.len() > MAX_BIDDER_NAME_BYTES))
+                    || ext.prebid.as_ref().is_some_and(|prebid| {
+                        prebid.bidder.keys().any(|key| key.len() > MAX_BIDDER_NAME_BYTES)
+                    }))
+            {
+                return Err(AuctionError::BadInput(format!(
+                    "imp bidder name exceeds the {MAX_BIDDER_NAME_BYTES}-byte bidder identity limit"
+                )));
+            }
+        }
+        let request_value: Value = serde_json::to_value(req)
+            .map_err(|err| AuctionError::Internal(format!("split serialize: {err}")))?;
+        let inputs = SplitInputs { aliases, registry, dropped_alias_names, };
+        let mut per_bidder_imps = BTreeMap::new();
+        let mut disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)> = Vec::new();
+        let imps = request_value.get("imp").and_then(Value::as_array)
+            .ok_or_else(|| AuctionError::Internal("serialized request has no imp array".into()))?;
+        for (imp_idx, imp) in imps.iter().enumerate() {
+            group_one_imp(imp_idx, imp, &inputs, disabled,
+                &mut per_bidder_imps, &mut disabled_bidder_warnings,)?;
+        }
+        Ok(GroupedBidders { request_value, per_bidder_imps, disabled_bidder_warnings, })
+    }}
+}
+
+#[rustfmt::skip]
+fn grouped_imp_population_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let imp_ext = imp.get("ext").unwrap_or(&Value::Null);
+        let mut bidders_on_imp: BTreeSet<&str> = BTreeSet::new();
+        if let Some(obj) = imp_ext.pointer("/bidder").and_then(Value::as_object) {
+            bidders_on_imp.extend(obj.keys().map(String::as_str));
+        }
+        if let Some(obj) = imp_ext.pointer("/prebid/bidder").and_then(Value::as_object) {
+            bidders_on_imp.extend(obj.keys().map(String::as_str));
+        }
+        if let Some(obj) = imp_ext.as_object() {
+            for key in obj.keys() {
+                if matches!(key.as_str(), "tid" | "prebid" | "bidder") { continue; }
+                if !is_known_bidder(key, inputs) { continue; }
+                bidders_on_imp.insert(key.as_str());
+            }
+        }
+        let mut imp_landed_with_any_bidder = false;
+        for name in bidders_on_imp {
+            let bidder_name = BidderName::new(name);
+            if inputs.dropped_alias_names.contains(&bidder_name) { continue; }
+            let base = inputs.aliases.bases.get(&bidder_name).unwrap_or(&bidder_name);
+            let Some((info, _adapter)) = inputs.registry.get(base.as_str()) else { continue; };
+            if disabled.contains(&bidder_name) {
+                disabled_bidder_warnings.push((
+                    bidder_name.clone(),
+                    ErrorEntry { code: 6, message: format!(
+                        "bidder {} disabled by overlay (imp[{imp_idx}])", bidder_name.as_str()
+                    ), },
+                ));
+                continue;
+            }
+            if info.disabled {
+                disabled_bidder_warnings.push((
+                    bidder_name.clone(),
+                    ErrorEntry { code: 6, message: format!(
+                        "bidder {} is disabled (imp[{imp_idx}])", bidder_name.as_str()
+                    ), },
+                ));
+                continue;
+            }
+            imp_landed_with_any_bidder = true;
+            per_bidder_imps.entry(bidder_name).or_insert_with(|| Vec::with_capacity(1)).push(imp_idx);
+        }
+        if !imp_landed_with_any_bidder {
+            return Err(AuctionError::BadInput(format!(
+                "imp {imp_id} has no valid bidders",
+                imp_id = imp.get("id").and_then(Value::as_str).unwrap_or_default(),
+            )));
+        }
+        Ok(())
+    }}
+}
+
+fn checked_storage_recipe(ast: &CallerAst) -> Result<(), Refusal> {
+    core_gates(&ast.matched)?;
+    policy_gates(&ast.matched)?;
+    storage_gates(&ast.matched)?;
+    operation_gates(&ast.matched)?;
+    identity_helper_gates(&ast.matched)?;
+    requested_key_writes(&ast.matched)?;
+    split_gates(&ast.matched)?;
+    run_locals(&ast.matched)?;
+    schema_scope_gates(&ast.matched)?;
+    schema_error_reporting_gates(&ast.matched)?;
+    Ok(())
+}
+
+fn schema_storage_body(
+    ast: &CallerAst,
+    source: SourceAnchor,
+) -> Result<&syn::Block, CallerStorageRefusal> {
+    schema_stack_body(&ast.matched, source).map_err(|_error| CallerStorageRefusal::OwnershipSite)
+}
+
+fn reporting_entry_rule(
+    ast: &CallerAst,
+    admit: SourceAnchor,
+) -> Result<Vec<SourceLifeRule>, CallerStorageRefusal> {
+    let block = schema_storage_body(ast, admit)?;
+    let (_, errors) =
+        local(block, admit, "errors").map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let Some(initial) = &errors.init else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let syn::Expr::MethodCall(default) = initial.expr.as_ref() else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let syn::Expr::MethodCall(entry) = default.receiver.as_ref() else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let Some(syn::Expr::MethodCall(clone)) = entry.args.first() else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let run = context_anchor(SourceRole::ExchangeRun, "run_auction");
+    let run_body = schema_storage_body(ast, run)?;
+    let (_, output) = local(run_body, run, "make_requests_output")
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let Some(output_initial) = &output.init else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let syn::Expr::Struct(output_value) = output_initial.expr.as_ref() else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    only(output_value.fields.iter().filter(|field|
+        matches!(&field.member, syn::Member::Named(name) if name == "bidder_pre_errors")), run.owner)
+        .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let sites = CallerStackExpressions::new(admit, block);
+    let run_sites = CallerStackExpressions::new(run, run_body);
+    // The exact recipe above proves source-unique keys, the initially empty
+    // map and configuration failure returning before this current-key entry.
+    Ok(vec![SourceLifeRule::VacantReportingEntry {
+        clone: sites
+            .site(clone)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+        entry: sites
+            .site(entry)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+        default: sites
+            .site(default)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+        fresh_map: run_sites
+            .site(output_value)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+    }])
+}
+
+fn reporting_life_rules(
+    basis: &SchemaCallerStackBasis,
+) -> Result<Vec<SourceLifeRule>, CallerStorageRefusal> {
+    let mut paths = schema_stack_cleanup_paths(basis)
+        .into_iter()
+        .filter(|path| path.at == basis.predicate.retain_call);
+    let cleanup_path = paths.next().ok_or(CallerStorageRefusal::OwnershipSite)?;
+    if paths.next().is_some() {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    }
+    Ok(vec![
+        SourceLifeRule::ErrorTransfer {
+            message: basis.message.clone(),
+            constructor: basis.admission.unavailable_error.clone(),
+            push: basis.admission.unavailable_push.clone(),
+        },
+        SourceLifeRule::ErrorTransfer {
+            message: basis.message.clone(),
+            constructor: basis.predicate.invalid_error.clone(),
+            push: basis.predicate.invalid_push.clone(),
+        },
+        SourceLifeRule::RetainDriver {
+            call: basis.predicate.retain_call.clone(),
+            rejected: basis.predicate.rejected.clone(),
+            cleanup_path,
+        },
+    ])
+}
+
+fn schema_request_borrow_rule(
+    ast: &CallerAst,
+    admission: &SchemaAdmissionSites,
+) -> Result<SourceLifeRule, CallerStorageRefusal> {
+    let run = context_anchor(SourceRole::ExchangeRun, "run_make_requests");
+    let run_body = schema_storage_body(ast, run)?;
+    let call = only(
+        run_body.stmts.iter().filter_map(|statement| {
+            if let syn::Stmt::Expr(syn::Expr::If(conditional), None) = statement
+                && let syn::Expr::Unary(negation) = conditional.cond.as_ref()
+                && let syn::Expr::Call(call) = negation.expr.as_ref()
+                && matches!(call.func.as_ref(), syn::Expr::Path(path)
+                if tokens(&path.path) == tokens(&quote!(schema::admit)))
+            {
+                Some(call)
+            } else {
+                None
+            }
+        }),
+        run.owner,
+    )
+    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let admit = context_anchor(SourceRole::ExchangeSchema, "admit");
+    let admit_body = schema_storage_body(ast, admit)?;
+    let [_, _, syn::Stmt::Expr(syn::Expr::If(bypass), None), ..] = admit_body.stmts.as_slice()
+    else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let [syn::Stmt::Expr(returned, Some(_))] = bypass.then_branch.stmts.as_slice() else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let run_sites = CallerStackExpressions::new(run, run_body);
+    let admit_sites = CallerStackExpressions::new(admit, admit_body);
+    Ok(SourceLifeRule::RequestBorrow {
+        call: run_sites
+            .site(call)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+        returned: vec![
+            admit_sites
+                .site(returned)
+                .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+            admission.unavailable_return.clone(),
+            admission.final_result.clone(),
+        ],
+    })
+}
+
+fn schema_expiry_borrow_rule(
+    ast: &CallerAst,
+    admission: &SchemaAdmissionSites,
+) -> Result<SourceLifeRule, CallerStorageRefusal> {
+    let anchor = context_anchor(SourceRole::ExchangeSchema, "admit");
+    let function = only(
+        ast.matched
+            .iter()
+            .filter(|function| function.anchor == anchor),
+        anchor.owner,
+    )
+    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let mut captures = Vec::new();
+    for parameter_name in ["ctx", "tmax"] {
+        let parameter = only(function.signature.inputs.iter().filter_map(|input| {
+            if let syn::FnArg::Typed(parameter) = input
+                && matches!(parameter.pat.as_ref(), syn::Pat::Ident(name) if name.ident == parameter_name)
+            { Some(parameter) } else { None }
+        }), anchor.owner).map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+        if !matches!(parameter.ty.as_ref(), syn::Type::Reference(reference)
+            if reference.mutability.is_none())
+        {
+            return Err(CallerStorageRefusal::OwnershipSite);
+        }
+        captures.push((parameter_name, parameter.ty.as_ref().clone().into()));
+    }
+    // The existing exact admission statement pins the non-move closure to
+    // ctx.clock.now_monotonic() >= tmax.deadline.deadline_at. Its only free
+    // roots are these shared-reference parameters. The clock body remains
+    // its existing external whole-operation obligation.
+    Ok(SourceLifeRule::NativeExpiryBorrow {
+        closure: admission.expiry_closure.clone(),
+        clock: admission.expiry_clock_call.clone(),
+        captures,
+    })
+}
+
+fn scoped_request_owner_rule(ast: &CallerAst) -> Result<SourceLifeRule, CallerStorageRefusal> {
+    let run = context_anchor(SourceRole::ExchangeRun, "run_auction");
+    let block = schema_storage_body(ast, run)?;
+    let (_, capped) =
+        local(block, run, "capped").map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let Some(initial) = &capped.init else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let borrowed = only(
+        block.stmts.iter().filter_map(|statement| {
+            if let syn::Stmt::Expr(syn::Expr::ForLoop(loop_), None) = statement
+                && tokens(&loop_.expr) == tokens(&quote!(&mut capped))
+            {
+                Some(loop_)
+            } else {
+                None
+            }
+        }),
+        run.owner,
+    )
+    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let sites = CallerStackExpressions::new(run, block);
+    Ok(SourceLifeRule::ScopedRequestOwner {
+        materialized: sites
+            .site(initial.expr.as_ref())
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+        borrow_loop: sites
+            .site(borrowed)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+    })
+}
+
+fn reporting_handoff_rule(ast: &CallerAst) -> Result<SourceLifeRule, CallerStorageRefusal> {
+    let run = context_anchor(SourceRole::ExchangeRun, "run_auction");
+    let fold = context_anchor(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
+    let block = schema_storage_body(ast, fold)?;
+    statement(
+        block,
+        fold,
+        0,
+        &syn::parse_quote! {
+            for (bidder, errs) in bidder_pre_errors {
+                bundles.entry(bidder).or_default().errors.extend(errs);
+            }
+        },
+    )
+    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let run_body = schema_storage_body(ast, run)?;
+    let fold_call = only(
+        run_body.stmts.iter().filter_map(|statement| {
+            if let syn::Stmt::Expr(syn::Expr::Call(call), Some(_)) = statement
+                && matches!(call.func.as_ref(), syn::Expr::Path(path)
+                if path.path.is_ident("fold_prefanout_bookkeeping"))
+            {
+                Some(call)
+            } else {
+                None
+            }
+        }),
+        run.owner,
+    )
+    .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
+    let Some(syn::Stmt::Expr(syn::Expr::ForLoop(transfer), None)) = block.stmts.first() else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let [syn::Stmt::Expr(bundles, Some(_))] = transfer.body.stmts.as_slice() else {
+        return Err(CallerStorageRefusal::OwnershipSite);
+    };
+    let run_sites = CallerStackExpressions::new(run, run_body);
+    let fold_sites = CallerStackExpressions::new(fold, block);
+    Ok(SourceLifeRule::ReportingHandoff {
+        fold: run_sites
+            .site(fold_call)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+        bundles: fold_sites
+            .site(bundles)
+            .map_err(|_error| CallerStorageRefusal::OwnershipSite)?,
+    })
+}
+
+fn reporting_messages(block: &syn::Block) -> Result<Vec<(String, u64)>, CallerStorageRefusal> {
+    let Some(syn::Stmt::Local(binding)) = block.stmts.first() else {
+        return Err(CallerStorageRefusal::MessageLiteral);
+    };
+    let Some(initial) = &binding.init else {
+        return Err(CallerStorageRefusal::MessageLiteral);
+    };
+    let syn::Expr::Match(reasons) = initial.expr.as_ref() else {
+        return Err(CallerStorageRefusal::MessageLiteral);
+    };
+    reasons
+        .arms
+        .iter()
+        .map(|arm| {
+            let syn::Expr::Tuple(pair) = arm.body.as_ref() else {
+                return Err(CallerStorageRefusal::MessageLiteral);
+            };
+            let elements = pair.elems.iter().collect::<Vec<_>>();
+            let [_, syn::Expr::Lit(message)] = elements.as_slice() else {
+                return Err(CallerStorageRefusal::MessageLiteral);
+            };
+            let syn::Lit::Str(literal) = &message.lit else {
+                return Err(CallerStorageRefusal::MessageLiteral);
+            };
+            let bytes = u64::try_from(literal.value().len())
+                .map_err(|_error| CallerStorageRefusal::MessageLiteral)?;
+            Ok((tokens(&arm.pat), bytes))
+        })
+        .collect()
+}
+
+fn checked_reporting_sink(sources: &ParsedSources) -> Result<(), CallerStorageRefusal> {
+    let run_owner = Owner::Context(SourceRole::ExchangeRun);
+    let file = sources
+        .file(run_owner)
+        .map_err(|_error| CallerStorageRefusal::ReportingMapType)?;
+    let output = only(
+        file.items.iter().filter_map(|item| {
+            if let syn::Item::Struct(structure) = item
+                && structure.ident == "MakeRequestsOutput"
+            {
+                Some(structure)
+            } else {
+                None
+            }
+        }),
+        run_owner,
+    )
+    .map_err(|_error| CallerStorageRefusal::ReportingMapType)?;
+    if !output.generics.params.is_empty() || output.generics.where_clause.is_some() {
+        return Err(CallerStorageRefusal::ReportingMapType);
+    }
+    let errors = only(
+        output.fields.iter().filter(|field| {
+            field
+                .ident
+                .as_ref()
+                .is_some_and(|name| name == "bidder_pre_errors")
+        }),
+        run_owner,
+    )
+    .map_err(|_error| CallerStorageRefusal::ReportingMapType)?;
+    let expected: syn::Type = syn::parse_quote!(BTreeMap<BidderName, Vec<ErrorEntry>>);
+    same(run_owner, &errors.ty, &expected)
+        .map_err(|_error| CallerStorageRefusal::ReportingMapType)?;
+    if !errors.attrs.is_empty() {
+        return Err(CallerStorageRefusal::ReportingMapType);
+    }
+    imports(
+        sources,
+        Owner::Context(SourceRole::ExchangeSchema),
+        &[("MakeRequestsOutput", "super::MakeRequestsOutput")],
+    )
+    .map_err(|_error| CallerStorageRefusal::ReportingMapType)?;
+    for local in ["std", "Vec"] {
+        for owner in [
+            Owner::Caller(CallerUnit::ExchangeRoot),
+            Owner::Context(SourceRole::ExchangeRun),
+            Owner::Context(SourceRole::ExchangeSchema),
+        ] {
+            checked_prelude_name(sources, owner, local)?;
+        }
+    }
+    Ok(())
+}
+
+fn checked_prelude_name(
+    sources: &ParsedSources,
+    owner: Owner,
+    name: &str,
+) -> Result<(), CallerStorageRefusal> {
+    let gap = CallerStorageRefusal::StandardVectorBinding;
+    let file = sources.file(owner).map_err(|_error| gap)?;
+    if !root_attributes(file) {
+        return Err(gap);
+    }
+    for item in &file.items {
+        let shadow = if let syn::Item::Use(import) = item {
+            let mut leaves = Vec::new();
+            import_leaves(&import.tree, "", &mut leaves);
+            leaves
+                .iter()
+                .any(|(local, _)| local == name || local == "*")
+        } else if let syn::Item::Struct(definition) = item {
+            definition.ident == name
+        } else if let syn::Item::Enum(definition) = item {
+            definition.ident == name
+        } else if let syn::Item::Type(definition) = item {
+            definition.ident == name
+        } else if let syn::Item::Union(definition) = item {
+            definition.ident == name
+        } else if let syn::Item::Trait(definition) = item {
+            definition.ident == name
+        } else if let syn::Item::TraitAlias(definition) = item {
+            definition.ident == name
+        } else if let syn::Item::Mod(definition) = item {
+            definition.ident == name
+        } else {
+            !matches!(
+                item,
+                syn::Item::Const(_) | syn::Item::Static(_) | syn::Item::Fn(_) | syn::Item::Impl(_)
+            )
+        };
+        if shadow {
+            return Err(gap);
+        }
+    }
+    Ok(())
 }
 
 // Retain the already selected signatures; no source bytes are read or parsed.
@@ -2924,7 +3989,12 @@ fn retain_signature_imports(
             retain_signature_imports(sources, owner, &reference.elem, bindings)
         }
         syn::Type::Path(path) if path.qself.is_none() => {
-            for local in ["BidRequest", "ErrorEntry", "PerBidderRequest"] {
+            for local in [
+                "BidRequest",
+                "ErrorEntry",
+                "PerBidderRequest",
+                "NormalizedBidRequest",
+            ] {
                 if path.path.is_ident(local) && !bindings.contains_key(local) {
                     bindings.insert(local, checked_nominal_import(sources, owner, local));
                 }
@@ -2971,9 +4041,13 @@ fn checked_nominal_import(
         "BidRequest" => "auctioneer_openrtb::types::bid_request::BidRequest",
         "ErrorEntry" => "auctioneer_exchange::response::ErrorEntry",
         "PerBidderRequest" => "auctioneer_exchange::split::PerBidderRequest",
+        "NormalizedBidRequest" => "auctioneer_openrtb::normalized::NormalizedBidRequest",
         _ => return Err(CallerTypeBindingGap::NotProjected),
     };
     let hops: &[(SourceRole, &str)] = match (owner, local) {
+        (Owner::Context(ExchangeRun), "NormalizedBidRequest") => {
+            &[(ExchangeRun, "auctioneer_openrtb::NormalizedBidRequest")]
+        }
         (Owner::Context(ExchangeSchema), "BidRequest") => &[(
             ExchangeSchema,
             "auctioneer_openrtb::types::bid_request::BidRequest",
@@ -3754,8 +4828,457 @@ pub(super) mod tests {
     use quote::{ToTokens as _, quote};
     use serde_json::{Value, json};
     use sha2::{Digest as _, Sha256};
+    use std::ptr::eq;
     use std::str::from_utf8;
     use syn::visit_mut::{self, VisitMut};
+
+    #[test]
+    fn schema_storage_source_retains_freshness_messages_and_ownership_sites() {
+        let context = context();
+        let rows = sources();
+        let inspection =
+            super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap();
+        let source = inspection.storage_source().unwrap();
+        assert_eq!(
+            source
+                .fixed_messages()
+                .iter()
+                .map(|(_, bytes)| *bytes)
+                .collect::<Vec<_>>(),
+            [25, 25, 42, 30]
+        );
+        assert_eq!(source.impressions(), &expected().original_impressions_upper);
+        assert_eq!(source.bidders(), &expected().effective_bidder_cap);
+        assert_eq!(source.scoped_nodes(), &expected().scoped_nodes_upper);
+        let effects = source
+            .rules()
+            .iter()
+            .map(assert_storage_rule)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            effects,
+            [
+                "vacant", "push", "push", "retain", "borrow", "expiry", "scope", "handoff"
+            ]
+        );
+        assert_full_root_key_byte_sources(source.key_bytes());
+        assert_eq!(
+            inspection
+                .checked_body(source.key_bytes().root_limit().source())
+                .map(|_| ()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn population_inputs_bind_actual_caps_and_original_grouping_recipes() {
+        let inspection = storage_source_fixture();
+        let inputs = inspection.storage_coverage_inputs().unwrap();
+        let expected = expected();
+        assert_eq!(
+            inputs.lineage().impressions(),
+            &expected.original_impressions_upper
+        );
+        assert_eq!(inputs.lineage().bidders(), &expected.effective_bidder_cap);
+        assert_eq!(
+            inputs.lineage().scoped_nodes(),
+            &expected.scoped_nodes_upper
+        );
+        assert_eq!(inputs.lineage().borrow(), expected.required_borrow);
+        assert!(eq(inputs.storage(), inspection.storage_source().unwrap()));
+        assert!(
+            inputs
+                .lineage()
+                .bodies()
+                .iter()
+                .any(|(source, _)| source.context_source()
+                    == Some((SourceRole::ExchangeSplit, "group_one_imp")))
+        );
+        assert!(
+            inputs
+                .lineage()
+                .bodies()
+                .iter()
+                .any(|(source, _)| source.context_source()
+                    == Some((SourceRole::ExchangeRun, "run_make_requests")))
+        );
+        assert_eq!(
+            tokens(inputs.lineage().run_prefix()),
+            tokens(&super::retained_population_prefix(&inspection.ast).unwrap())
+        );
+    }
+
+    #[test]
+    fn population_inputs_refuse_a_different_cap_dimension() {
+        let mut inspection = storage_source_fixture();
+        let contract = inspection.contract.as_mut().unwrap();
+        contract.original_impressions_upper = contract.scoped_nodes_upper.clone();
+        assert_eq!(
+            inspection.storage_coverage_inputs().map(|_| ()),
+            Err(super::CallerStorageRefusal::CapCorrespondence)
+        );
+    }
+
+    #[test]
+    fn population_inputs_refuse_nonroot_keys_and_duplicate_impression_membership() {
+        for duplicate in [false, true] {
+            let mut inspection = storage_source_fixture();
+            let group = inspection
+                .ast
+                .matched
+                .iter_mut()
+                .find(|function| {
+                    function.anchor
+                        == super::context_anchor(SourceRole::ExchangeSplit, "group_one_imp")
+                })
+                .unwrap();
+            let names = group
+                .body
+                .stmts
+                .iter_mut()
+                .find_map(|statement| {
+                    if let syn::Stmt::Expr(syn::Expr::ForLoop(names), None) = statement
+                        && tokens(&names.expr) == tokens(&quote!(bidders_on_imp))
+                    {
+                        Some(names)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            if duplicate {
+                let repeated = names.body.stmts.last().unwrap().clone();
+                let end = names.body.stmts.len();
+                names.body.stmts.insert(end - 1, repeated);
+            } else {
+                names.body.stmts[0] = syn::parse_quote! {
+                    let bidder_name = BidderName::new("not-a-prepared-root-key");
+                };
+            }
+            assert_eq!(
+                inspection.storage_coverage_inputs().map(|_| ()),
+                Err(super::CallerStorageRefusal::PopulationSource)
+            );
+        }
+    }
+
+    fn assert_full_root_key_byte_sources(bytes: &super::CallerKeyBytes) {
+        assert_eq!(
+            bytes.root_limit().expression(),
+            tokens(&quote!(self.max_serialized_bytes))
+        );
+        assert_eq!(
+            bytes.root_limit().source(),
+            super::caller_anchor(
+                CallerUnit::ExchangeContext,
+                "RequestConstructionLimits::ensure"
+            )
+        );
+        assert_eq!(
+            bytes.admission_cap().source(),
+            super::caller_anchor(CallerUnit::CorePrepare, "admit_input")
+        );
+        assert_eq!(
+            tokens(&bytes.json_admission().stmts[0]),
+            tokens(&quote! {
+                if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > body_cap {
+                    return Err(AuctionFailureReason::invalid(&"request body too large"));
+                }
+            })
+        );
+        assert_eq!(
+            tokens(&bytes.typed_admission().stmts[1]),
+            tokens(&quote! {
+                let bytes = serialized_json_bytes(request)
+                    .map_err(|error| AuctionFailureReason::invalid(&error))?;
+            })
+        );
+        assert_eq!(
+            tokens(&bytes.typed_admission().stmts[2]),
+            tokens(&quote! {
+                if bytes > body_cap {
+                    return Err(AuctionFailureReason::invalid(&"request body too large"));
+                }
+            })
+        );
+        assert_root_byte_source_links(bytes.sources());
+    }
+
+    fn assert_root_byte_source_links(sources: &[super::CallerKeyByteSource]) {
+        use crate::schema_validation::work::CallerKeyByteSource;
+        let expressions = sources
+            .iter()
+            .map(|source| match source {
+                CallerKeyByteSource::FundedInput(site)
+                | CallerKeyByteSource::FullInputLimit(site)
+                | CallerKeyByteSource::NormalizedRootAllowance(site)
+                | CallerKeyByteSource::PreparedConstruction(site)
+                | CallerKeyByteSource::InstalledLimit(site)
+                | CallerKeyByteSource::PreparedRootBorrow(site)
+                | CallerKeyByteSource::PreparedRootEnsure(site) => site.expression().to_owned(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            expressions,
+            [
+                tokens(&quote!(funding.ensure(services.resources))),
+                tokens(&quote!(limits.inbound_request_bytes)),
+                tokens(&quote!(normalization_wire_allowance(
+                    inbound_bytes,
+                    copied_header_bytes,
+                    input_nodes
+                ))),
+                tokens(&quote!(services.resources.construction_limits())),
+                tokens(&quote!(context.construction_limits = Some(construction))),
+                tokens(&quote!(&state.request)),
+                tokens(&quote!(limits.ensure(underlying))),
+            ]
+        );
+    }
+
+    #[test]
+    fn long_requested_key_is_not_bounded_by_tiny_schema_parameters() {
+        let piece = "request-declared-alias-";
+        let alias = piece.repeat(piece.len());
+        let parameters = json!({});
+        let mut bidders = serde_json::Map::new();
+        bidders.insert(alias.clone(), parameters.clone());
+        let root = json!({"imp": [{"ext": {"bidder": bidders}}]});
+        let parameter_bytes = serde_json::to_vec(&parameters).unwrap();
+        let root_bytes = serde_json::to_vec(&root).unwrap();
+        assert!(alias.len() > parameter_bytes.len());
+        assert!(root_bytes.len() > alias.len());
+        let inspection = storage_source_fixture();
+        let source = inspection.storage_source().unwrap();
+        assert_full_root_key_byte_sources(source.key_bytes());
+    }
+
+    fn assert_storage_rule(rule: &super::SourceLifeRule) -> &'static str {
+        match rule {
+            super::SourceLifeRule::VacantReportingEntry { .. } => {
+                assert_vacant_reporting_rule(rule);
+                "vacant"
+            }
+            super::SourceLifeRule::ErrorTransfer {
+                message,
+                constructor,
+                push,
+            } => {
+                assert_eq!(message.expression(), tokens(&quote!(message.into())));
+                assert_eq!(
+                    constructor.source().context_source().map(|(role, _)| role),
+                    Some(SourceRole::ExchangeSchema)
+                );
+                assert_eq!(
+                    push.source().context_source().map(|(role, _)| role),
+                    Some(SourceRole::ExchangeSchema)
+                );
+                "push"
+            }
+            super::SourceLifeRule::RetainDriver {
+                call,
+                rejected,
+                cleanup_path,
+            } => {
+                assert_eq!(rejected.expression(), tokens(&quote!(false)));
+                assert_eq!(call, cleanup_path.at());
+                "retain"
+            }
+            super::SourceLifeRule::RequestBorrow { .. } => {
+                assert_request_borrow_rule(rule);
+                "borrow"
+            }
+            super::SourceLifeRule::ScopedRequestOwner {
+                materialized,
+                borrow_loop,
+            } => {
+                assert_eq!(materialized.source(), borrow_loop.source());
+                "scope"
+            }
+            super::SourceLifeRule::ReportingHandoff { fold, bundles } => {
+                assert_eq!(
+                    fold.source().context_source(),
+                    Some((SourceRole::ExchangeRun, "run_auction"))
+                );
+                assert_eq!(
+                    bundles.expression(),
+                    tokens(&quote!(
+                        bundles.entry(bidder).or_default().errors.extend(errs)
+                    ))
+                );
+                "handoff"
+            }
+            super::SourceLifeRule::NativeExpiryBorrow { .. } => {
+                assert_expiry_borrow_rule(rule);
+                "expiry"
+            }
+        }
+    }
+
+    fn assert_vacant_reporting_rule(rule: &super::SourceLifeRule) {
+        let super::SourceLifeRule::VacantReportingEntry {
+            clone,
+            entry,
+            default,
+            fresh_map,
+        } = rule
+        else {
+            panic!("vacant reporting fixture");
+        };
+        assert_eq!(clone.expression(), tokens(&quote!(pbr.bidder.clone())));
+        assert_eq!(
+            entry.expression(),
+            tokens(&quote!(out.bidder_pre_errors.entry(pbr.bidder.clone())))
+        );
+        assert_eq!(
+            default.expression(),
+            tokens(&quote!(
+                out.bidder_pre_errors.entry(pbr.bidder.clone()).or_default()
+            ))
+        );
+        assert_eq!(
+            fresh_map.source().context_source(),
+            Some((SourceRole::ExchangeRun, "run_auction"))
+        );
+    }
+
+    fn assert_request_borrow_rule(rule: &super::SourceLifeRule) {
+        let super::SourceLifeRule::RequestBorrow { call, returned } = rule else {
+            panic!("request borrow fixture");
+        };
+        assert_eq!(
+            call.expression(),
+            tokens(&quote!(schema::admit(ctx, pbr, tmax, out)))
+        );
+        assert_eq!(
+            returned
+                .iter()
+                .map(|site| site.expression().to_owned())
+                .collect::<Vec<_>>(),
+            [
+                tokens(&quote!(return true)),
+                tokens(&quote!(return false)),
+                tokens(&quote!(!pbr.request.imp.is_empty()))
+            ]
+        );
+    }
+
+    fn assert_expiry_borrow_rule(rule: &super::SourceLifeRule) {
+        let super::SourceLifeRule::NativeExpiryBorrow {
+            closure,
+            clock,
+            captures,
+        } = rule
+        else {
+            panic!("expiry borrow fixture");
+        };
+        assert_eq!(
+            closure.expression(),
+            tokens(&quote!(|| {
+                ctx.clock.now_monotonic() >= tmax.deadline.deadline_at
+            }))
+        );
+        assert_eq!(
+            clock.expression(),
+            tokens(&quote!(ctx.clock.now_monotonic()))
+        );
+        assert_eq!(
+            captures
+                .iter()
+                .map(|(name, ty)| (*name, tokens(ty)))
+                .collect::<Vec<_>>(),
+            [
+                ("ctx", tokens(&quote!(&AuctionContext<'_>))),
+                ("tmax", tokens(&quote!(&TmaxResolution)))
+            ]
+        );
+    }
+    #[test]
+    fn schema_storage_source_refuses_allocated_empty_or_cross_key_provenance() {
+        let context = context();
+        let rows = sources();
+        for replacement in [
+            syn::parse_quote! {
+                let errors = out.bidder_pre_errors.entry(pbr.base.clone()).or_default();
+            },
+            syn::parse_quote! {
+                let errors = &mut Vec::with_capacity(1);
+            },
+        ] {
+            let mut inspection =
+                super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap();
+            let admission = inspection
+                .ast
+                .matched
+                .iter_mut()
+                .find(|function| {
+                    function.anchor == super::context_anchor(SourceRole::ExchangeSchema, "admit")
+                })
+                .unwrap();
+            admission.body.stmts[3] = replacement;
+            assert_eq!(
+                super::retain_storage_source(&inspection.ast).map(|_| ()),
+                Err(super::CallerStorageRefusal::CallerRecipe)
+            );
+        }
+    }
+
+    #[test]
+    fn schema_storage_source_refuses_changed_rejection_or_lost_handoff() {
+        let context = context();
+        let rows = sources();
+        for (item, replacement, refusal) in [
+            (
+                "retain_valid",
+                syn::parse_quote!({
+                    request.imp.retain(|imp| {
+                        let result = imp
+                            .ext
+                            .as_ref()
+                            .and_then(|ext| ext.bidder.as_ref())
+                            .ok_or(NativeSchemaError::InvalidParameters)
+                            .and_then(&mut validate);
+                        match result {
+                            Ok(()) => true,
+                            Err(reason) => {
+                                errors.push(error(reason));
+                                true
+                            }
+                        }
+                    });
+                }),
+                super::CallerStorageRefusal::CallerRecipe,
+            ),
+            (
+                "fold_prefanout_bookkeeping",
+                syn::parse_quote!({
+                    for (bidder, errs) in bidder_pre_errors {
+                        drop((bidder, errs));
+                    }
+                }),
+                super::CallerStorageRefusal::OwnershipSite,
+            ),
+        ] {
+            let mut inspection =
+                super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap();
+            let role = if item == "retain_valid" {
+                SourceRole::ExchangeSchema
+            } else {
+                SourceRole::ExchangeRun
+            };
+            let function = inspection
+                .ast
+                .matched
+                .iter_mut()
+                .find(|function| function.anchor.context_source() == Some((role, item)))
+                .unwrap();
+            function.body = replacement;
+            assert_eq!(
+                super::retain_storage_source(&inspection.ast).map(|_| ()),
+                Err(refusal)
+            );
+        }
+    }
 
     #[test]
     fn checked_signatures_retain_original_schema_types_and_canonical_import_hops() {
@@ -4037,6 +5560,12 @@ pub(super) mod tests {
 
     fn digest(bytes: &[u8]) -> String {
         hex::encode(Sha256::digest(bytes))
+    }
+
+    pub(in crate::schema_validation) fn storage_source_fixture() -> super::CallerInspection {
+        let context = context();
+        let rows = sources();
+        super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap()
     }
 
     fn sources() -> Vec<CallerSource> {

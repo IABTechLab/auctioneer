@@ -490,8 +490,49 @@ struct FormatSourceBindings {
     imports: Vec<source_syntax::Ast<syn::ItemUse>>,
     uuid: source_syntax::Ast<syn::ItemFn>,
     initializers: [source_syntax::Ast<syn::ItemFn>; 2],
+    catalogue: CatalogueSourceBindings,
     hostname_pattern: source_syntax::Ast<syn::ItemStatic>,
     hostname_source: source_syntax::Ast<syn::ItemConst>,
+}
+
+// Retain from the existing staging parse. Missing/duplicate entries remain
+// DATA here; the catalogue storage join must check them before using them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::schema_validation) struct CatalogueSourceBindings {
+    pub functions: Vec<source_syntax::Ast<syn::ItemFn>>,
+    pub generated: Vec<source_syntax::Ast<syn::ItemMod>>,
+}
+
+pub(in crate::schema_validation) fn current_catalogue_source_bindings(
+    hostname: &HostnameCacheLifecycle,
+) -> Result<&CatalogueSourceBindings, FormatSourceBindingRefusal> {
+    hostname
+        .source_bindings
+        .as_ref()
+        .map(|bindings| &bindings.catalogue)
+        .map_err(|error| *error)
+}
+
+fn retained_catalogue_source_bindings(root: &[syn::Item]) -> CatalogueSourceBindings {
+    let mut functions = Vec::new();
+    let mut generated = Vec::new();
+    for item in root {
+        if let syn::Item::Fn(function) = item
+            && ["native_owner", "native_required"]
+                .contains(&function.sig.ident.to_string().as_str())
+        {
+            functions.push(function.clone().into());
+        }
+        if let syn::Item::Mod(module) = item
+            && module.ident == "generated"
+        {
+            generated.push(module.clone().into());
+        }
+    }
+    CatalogueSourceBindings {
+        functions,
+        generated,
+    }
 }
 
 pub(in crate::schema_validation) struct FormatSourceFunctions<'a> {
@@ -575,6 +616,7 @@ fn format_source_bindings(
             retained_format_function(root, "initialize_native")?.into(),
             retained_format_function(formats, "initialize")?.into(),
         ],
+        catalogue: retained_catalogue_source_bindings(root),
         hostname_pattern: hostname_pattern.into(),
         hostname_source: hostname_source.into(),
     })
@@ -642,7 +684,8 @@ fn check_format_declarations(
         let allowed = if matches!(item, syn::Item::Use(_)) {
             true
         } else if let syn::Item::Fn(function) = item {
-            !["std", "regex_automata", "uuid_simd"].contains(&function.sig.ident.to_string().as_str())
+            !["std", "regex_automata", "uuid_simd"]
+                .contains(&function.sig.ident.to_string().as_str())
         } else if let syn::Item::Mod(module) = item {
             module.ident == "formats" || module.ident == "generated"
         } else {
@@ -663,8 +706,13 @@ fn check_format_declarations(
             pattern.ident == "HOSTNAME_PATTERN"
         } else if let syn::Item::Mod(module) = item {
             let expected: syn::Attribute = syn::parse_quote!(#[cfg(test)]);
-            module.ident == "tests" && module.attrs.iter().map(source_syntax::tokens)
-                .collect::<Vec<_>>() == [source_syntax::tokens(&expected)]
+            module.ident == "tests"
+                && module
+                    .attrs
+                    .iter()
+                    .map(source_syntax::tokens)
+                    .collect::<Vec<_>>()
+                    == [source_syntax::tokens(&expected)]
         } else {
             false
         };
