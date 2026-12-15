@@ -2156,6 +2156,9 @@ mod tests {
     impl LiteralData {
         pub(super) fn with_generated(mut self, keys: &BTreeSet<GeneratedLayoutKey>) -> Self {
             for key in keys {
+                if *key == GeneratedLayoutKey::MetaCache {
+                    continue;
+                }
                 self.generated.transfers.insert(
                     key.clone(),
                     GeneratedTransferOperand {
@@ -2261,6 +2264,25 @@ mod tests {
             right[component] = 1;
             assert_eq!(add(left, right), Err(Refusal::Overflow));
         }
+    }
+
+    #[test]
+    fn generated_fixture_keeps_cache_storage_separate_from_transfers() {
+        let keys = BTreeSet::from([
+            GeneratedLayoutKey::MetaCache,
+            GeneratedLayoutKey::Input,
+            GeneratedLayoutKey::UuidSlice,
+        ]);
+        let data = LiteralData::new(2).with_generated(&keys);
+        assert_eq!(data.generated.cache_inline_bytes, Some(8));
+        assert_eq!(
+            data.generated.transfers.keys().cloned().collect::<Vec<_>>(),
+            [GeneratedLayoutKey::Input, GeneratedLayoutKey::UuidSlice]
+        );
+        let empty =
+            LiteralData::new(0).with_generated(&BTreeSet::from([GeneratedLayoutKey::MetaCache]));
+        assert_eq!(empty.generated.cache_inline_bytes, Some(8));
+        assert!(empty.generated.transfers.is_empty());
     }
 
     #[test]

@@ -1537,3 +1537,52 @@ The correction removes the temporary body, checks the exact supplied program set
 Static self-review additionally finds that success/population checks alone would not pin the actual source lookup's cost lineage. The correcting checkpoint therefore retains those assertions and adds an independent descriptor-ID join, separate from initializer-symbol selection and `program_peak`. Both routes reuse the same bundle arithmetic owner; independent literal unit rows remain the numerical oracle. Exact owner sets and all four resulting fields are compared after both closing checks, using only owned transport records. This is an additive correspondence control, not a separately executed mutation result, new build/capture, new case, artifact-layout fact or source-completion claim. Its execution remains pending correcting-head CI.
 
 The tests-first [full matrix](https://github.com/IABTechLab/auctioneer/actions/runs/46117639286) subsequently completes all twenty-five checks at `7e179d0`: twenty pass and five fail, none cancelled or waived. Formatting, strict default/insecure workspace Clippy, fanout Clippy, all three full native test lanes, packaging/WASM checks, CLI, fresh producers and independent probes pass. The source owner has the assertion results above. All four application-owner logs are fetched and checked: each fails only the unchanged `Incomplete` versus `CommonSourceComplete` attachment assertion at `schema_source_conformance.rs:848`, with zero passed, one failed, zero ignored and 982 filtered. Axum `140894924216` takes `267.13s`, Cloudflare `140894924226` `197.47s`, Fastly `140894924222` `212.40s` and Spin `140894924330` `226.99s`. These are real unfinished common-proof failures, not SDK/build errors or acceptable final CI. Scoped SPEC and quality reviews identify no remaining issue after borrowing the read-only expected map; their static findings and the additive lineage observer still require correcting-head execution.
+
+### Final Consumer Join And Selector Refusal (2026-12-15 UTC)
+
+Completed source owner [152420560004](https://github.com/IABTechLab/auctioneer/actions/runs/49509538964/job/152420560004) at `3a11dba90f0d20745f835549a41a8442f26d825d` records:
+
+```text
+test result: FAILED. 1160 passed; 2 failed; 0 ignored; 0 measured; 6 filtered out; finished in 971.74s
+schema-source exit: 101
+test result: ok. 349 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 146.85s
+schema-controls exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 310 passed; 2 failed; 0 ignored; 0 measured; 856 filtered out; finished in 232.48s
+validation-test exit: 101
+validation-dispatch exit: 1
+```
+
+All25 checks complete20successful/five failing. The independent actual-source case retains Storage, StructuralStack and ShapeCorrespondence Complete after closing checks. The two normal-source/development failures still include the preflight/common-formula construction and unchanged final gate; the four application gates fail. This is three common source derivations, not full acceptance or physical qualification.
+
+After raw Native closure recognition, `e1eecce` adds only the existing E/T obligations for `native_owner(name).ok_or(Unavailable)?`, keeping the original20-site/51-transfer oracles and checking the refined22-site/57-transfer result. `319fa5b` joins every canonical residual to its actual consuming owner before formula construction. Its25 lexical residuals are12 own constructors, one exact guest-only exclusion, three catalogue calls and nine existing core delegates. Metadata integrity is not substituted for pricing; clock-consumer omission, duplication and substitution refuse both direct joining and the actual formula constructor. The intermediate source runs were superseded, not credited as complete matrix passes.
+
+At `430b6651e8edebe6b4bed57a795f7653e1d8eb13`, completed [Fastly application owner152464623045](https://github.com/IABTechLab/auctioneer/actions/runs/49522220466/job/152464623045) passes that residual join and reaches the next actual failure:
+
+```text
+schema-source-refusal phase=formula/consumption_scopes owner=- marker=-
+schema-source-refusal phase=formula/consumption owner=- marker=-
+schema-source-refusal phase=formula/compile owner=- marker=-
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1167 filtered out; finished in 196.21s
+```
+
+The retained source has three identical `pbr.base.as_str()` expressions at different original ordinals. Selecting a catalogue argument by text alone therefore rejects the two legitimate scope callers. Tests-only commit `a6f366c` pins the three equal-text occurrences and independent selector pairs `(1,0)`/`(3,2)`. The correction also requires the exact function and adjacent first-argument occurrence in the already-checked single-argument preorder census. It preserves expression equality, receipt/type/ownership checks, uniqueness and the third Native occurrence. This is an occurrence join, not a callee allowlist, exclusion or new cost row.
+
+The existing final attachment assertion supplies the hosted failure above; the newly added occurrence controls have not yet executed and are not claimed as a separate hosted RED. They and every coupled/formula/final assertion require fixing-head execution. Local validation uses only the expressly authorized strict-Clippy command, finishing in8.45s with exit0, and whitespace inspection. No local tests, proofs, mutations, other Cargo targets or CI scripts run. Pinned rustfmt remains editing-only. Runtime behavior, numerical premises, limits, reservations, token policy, source roster45/32, dependencies, patches, jobs, targets and timeouts stay unchanged. PR #268 remains draft and #47 open.
+
+### All Four Common Application Gates Pass
+
+At `e31c80aded8e5bbf6280169fc76bf9ac908861a1`, the existing attachment cases execute both secure and development feature lanes. Each retains the exact CommonSourceComplete assertion and fixed-false qualification, physical-fit and serving-permission assertions. Completed [Run Tests49523748321](https://github.com/IABTechLab/auctioneer/actions/runs/49523748321) jobs record:
+
+```text
+Axum 152469969325:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1167 filtered out; finished in 347.66s
+Fastly 152469969480:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1167 filtered out; finished in 279.99s
+Cloudflare 152469969515:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1167 filtered out; finished in 357.84s
+Spin 152469969408:
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1167 filtered out; finished in 285.31s
+```
+
+This is executed common-source closure in the attached applications, not physical/guest qualification or a full-matrix pass. The source/control/development selection remains pending at this recording. Static advisory review also identifies that the synthetic combined-formula fixture inserts MetaCache into transfers despite already supplying cache_inline_bytes. The strict generated roster deliberately counts the separate cache slot once. Repair only fixture population, add an independent exact-key control and keep every evaluator/assertion unchanged; the fixing-head hosted result is still required. The authorized local strict-Clippy command finishes in8.73s with exit0; no local tests run. No runtime, premise, workload, limit, reservation, token, roster, dependency, patch, job or target changes follow.
