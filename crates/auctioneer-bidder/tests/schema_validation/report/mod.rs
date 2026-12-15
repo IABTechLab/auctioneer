@@ -12290,8 +12290,13 @@ mod tests {
                 .sites
                 .iter()
                 .filter(|row| row.profile == Profile::CallerExpiry)
-                .count(),
-            2
+                .map(|row| (row.call.function.as_str(), row.call.ordinal))
+                .collect::<Vec<_>>(),
+            [
+                ("Budget::SchemaWorkBudget::evaluate", 0),
+                ("Native::validate_native_parameters", 0),
+                ("Native::validate_native_parameters", 21),
+            ]
         );
         assert_eq!(
             source
@@ -15725,8 +15730,8 @@ mod tests {
             .coordinator_source_work
             .as_ref()
             .expect("actual source coordinator roles retain approved H/E bases");
-        assert_eq!(coordinator.source.effects.len(), 20);
-        assert_eq!(coordinator.source.transfers.len(), 51);
+        assert_eq!(coordinator.source.effects.len(), 22);
+        assert_eq!(coordinator.source.transfers.len(), 57);
         assert_eq!(
             coordinator.source.own.as_ref().map(|_| ()),
             Ok(()),
@@ -15736,13 +15741,13 @@ mod tests {
         let base = coordinator.base_effects.components();
         assert_actual_preflight_join(coordinator);
         for (index, expected) in [
-            (0, 656),
-            (1, 250),
-            (5, 250),
+            (0, 688),
+            (1, 254),
+            (5, 254),
             (6, 0),
-            (7, 83_968),
-            (10, 10_496),
-            (12, 10_496),
+            (7, 88_064),
+            (10, 11_008),
+            (12, 11_008),
         ] {
             assert_eq!(base[index], Some(expected));
         }
