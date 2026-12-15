@@ -11939,6 +11939,41 @@ mod tests {
         );
     }
 
+    fn original_call_census_data(inspection: &ReportInspection, view: ValidationView<'_>) -> Value {
+        let declarations = inspection
+            .calls
+            .declarations
+            .iter()
+            .map(|declaration| {
+                json!({
+                    "owner": &declaration.owner,
+                    "marker": &declaration.marker,
+                    "expansion_sha256": &declaration.expansion_sha256,
+                    "functions": declaration.functions.as_ref().unwrap(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let caller = inspection.caller.as_ref().unwrap();
+        // Each OriginalCall retains its function, ordinal and complete operands.
+        // validation_forwarding aliases its format row; do not emit it twice.
+        json!({
+            "lane": if cfg!(feature = "insecure-bidders") { "development" } else { "secure" },
+            "binding": view.binding(),
+            "declarations": declarations,
+            "coordinator": &inspection.calls.coordinator,
+            "formats": &inspection.calls.formats,
+            "dispatch": &inspection.calls.dispatch,
+            "forwarding": &inspection.calls.forwarding,
+            "caller": &caller.functions,
+        })
+    }
+
+    fn publish_original_call_census(data: &Value) {
+        use io::Write as _;
+
+        writeln!(io::stderr().lock(), "schema-original-call-data: {data}").unwrap();
+    }
+
     fn assert_report_call_inventory(inspection: &ReportInspection, view: ValidationView<'_>) {
         let expected = view.graph()["declarations"].as_array().unwrap();
         assert!(!expected.is_empty());
@@ -15293,7 +15328,7 @@ mod tests {
             identity_support,
             numeric_controls,
             observation_controls,
-            own_types,
+            (own_types, call_census),
         ) = with_case(
             |seed, view, bodies, forwarding, hostname_lifecycle, census, coverage, dependencies| {
                 let mut numeric_controls =
@@ -15335,6 +15370,7 @@ mod tests {
                     "Caller(BidderTypes)::BidderName::as_str",
                 ]
                 .map(|name| (name, caller.functions.contains_key(name)));
+                let call_census = original_call_census_data(&inspection, view);
                 let report = inspection.document;
                 assert_eq!(report["binding"], *view.binding());
                 assert_eq!(check_current_report(&report), Ok(()));
@@ -15357,12 +15393,13 @@ mod tests {
                     identity_support,
                     numeric_controls,
                     observation_controls,
-                    inspection.own_types,
+                    (inspection.own_types, call_census),
                 )
             },
         );
         // Outer capture closing checks precede diagnostic publication too.
         // The inventory is not delivery or a substitute for any derivation.
+        publish_original_call_census(&call_census);
         catalogue_storage_tests::assert_actual_catalogue_storage_source(
             &catalogue_storage.0,
             &catalogue_storage.1,
