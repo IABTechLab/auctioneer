@@ -294,7 +294,10 @@ pub(super) struct WholePartition {
 }
 
 pub(super) fn compile(input: Inputs<'_>) -> Result<OwnedFormula, Refusal> {
-    project(input)?.compile()
+    project(input)
+        .inspect_err(|_error| work::source_refusal("formula/project", None))?
+        .compile()
+        .inspect_err(|_error| work::source_refusal("formula/compile", None))
 }
 
 impl OwnedFormula {
@@ -357,8 +360,11 @@ pub(super) fn project(input: Inputs<'_>) -> Result<SourceWork<'_>, Refusal> {
         formats,
         facts.calls,
     )
+    .inspect_err(|_error| work::source_refusal("formula/symbolic_fold", None))
     .map_err(|_error| Refusal::Source)?;
-    symbolic::common_domain(generated_source, &generated).map_err(|_error| Refusal::Source)?;
+    symbolic::common_domain(generated_source, &generated)
+        .inspect_err(|_error| work::source_refusal("formula/common_domain", None))
+        .map_err(|_error| Refusal::Source)?;
     let preflight = retained
         .preflight
         .as_ref()
@@ -372,7 +378,11 @@ pub(super) fn project(input: Inputs<'_>) -> Result<SourceWork<'_>, Refusal> {
         .coordinator
         .as_ref()
         .map_err(|_error| Refusal::Source)?;
-    let shape = retained.shape.as_ref().map_err(|_error| Refusal::Source)?;
+    let shape = retained
+        .shape
+        .as_ref()
+        .inspect_err(|_error| work::source_refusal("formula/shape_input", None))
+        .map_err(|_error| Refusal::Source)?;
     let dispatcher = retained
         .dispatcher
         .as_ref()
@@ -380,7 +390,8 @@ pub(super) fn project(input: Inputs<'_>) -> Result<SourceWork<'_>, Refusal> {
     dispatcher
         .check_expression(&generated)
         .map_err(Refusal::Dispatcher)?;
-    check_owned_plans(input, preflight, caller)?;
+    check_owned_plans(input, preflight, caller)
+        .inspect_err(|_error| work::source_refusal("formula/owned_plans", None))?;
     attempts
         .check(&attempts::Inputs {
             facts,
@@ -388,6 +399,7 @@ pub(super) fn project(input: Inputs<'_>) -> Result<SourceWork<'_>, Refusal> {
             caller: caller.parts(),
             generated: &generated,
         })
+        .inspect_err(|_error| work::source_refusal("formula/attempts_join", None))
         .map_err(Refusal::Attempts)?;
     let fresh_shape = correspondence::derive(
         &generated,
@@ -395,6 +407,7 @@ pub(super) fn project(input: Inputs<'_>) -> Result<SourceWork<'_>, Refusal> {
         attempts.gate.clone(),
         coordinator,
     )
+    .inspect_err(|_error| work::source_refusal("formula/shape_join", None))
     .map_err(|_error| Refusal::Source)?;
     if shape != &fresh_shape {
         return Err(Refusal::Source);
@@ -936,13 +949,20 @@ impl SourceWork<'_> {
         parts
             .wrappers
             .check(parts, self.input.facts.numeric)
+            .inspect_err(|_error| work::source_refusal("formula/wrapper_scope", None))
             .map_err(|_error| Refusal::Source)?;
         self.dispatcher
             .check_expression(&self.generated)
             .map_err(Refusal::Dispatcher)?;
-        let coverage = self.checked_coverage(parts)?;
-        let receipt = self.caller_catalogue_receipt()?;
-        let scopes = self.scope_bindings(&receipt)?;
+        let coverage = self
+            .checked_coverage(parts)
+            .inspect_err(|_error| work::source_refusal("formula/consumption", None))?;
+        let receipt = self
+            .caller_catalogue_receipt()
+            .inspect_err(|_error| work::source_refusal("formula/catalogue_receipt", None))?;
+        let scopes = self
+            .scope_bindings(&receipt)
+            .inspect_err(|_error| work::source_refusal("formula/scope_bindings", None))?;
         let lineage = parts.coverage.populations();
         let plans = SourcePlans {
             applications: parts

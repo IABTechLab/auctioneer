@@ -7626,12 +7626,12 @@ fn current_source_work_plans(
     let caller = caller_work::for_facts(facts, coordinator);
     let attempts = attempts::for_facts(facts, coordinator, &caller, &generated);
     CurrentSourceWorkPlans {
-        generated,
-        shape,
-        dispatcher,
-        preflight,
-        caller,
-        attempts,
+        generated: generated.inspect_err(|_error| work::source_refusal("plans/generated", None)),
+        shape: shape.inspect_err(|_error| work::source_refusal("plans/shape", None)),
+        dispatcher: dispatcher.inspect_err(|_error| work::source_refusal("plans/dispatcher", None)),
+        preflight: preflight.inspect_err(|_error| work::source_refusal("plans/preflight", None)),
+        caller: caller.inspect_err(|_error| work::source_refusal("plans/caller", None)),
+        attempts: attempts.inspect_err(|_error| work::source_refusal("plans/attempts", None)),
     }
 }
 

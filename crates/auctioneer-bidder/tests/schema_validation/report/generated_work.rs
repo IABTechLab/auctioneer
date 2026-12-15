@@ -27,6 +27,7 @@ pub(super) fn source_projections(
     });
     let shape = facts.map_or(Err(Refusal::HelperWork), |inputs| {
         shape_projection(&source, policy, coordinator, inputs)
+            .inspect_err(|_error| work::source_refusal("shape/projection", None))
     });
     let dispatch = facts.map_or(Err(Refusal::HelperWork), |inputs| {
         let generated = source.as_ref().map_err(|error| *error)?;
@@ -49,7 +50,8 @@ pub(super) fn source_projection(
     facts: StorageWorkFacts<'_>,
 ) -> Result<GeneratedWorkSource, Refusal> {
     // Reuse the existing sealed-body/Recipe/cap/population correspondence.
-    collect_generated_helper_inputs(bodies, facts)?;
+    collect_generated_helper_inputs(bodies, facts)
+        .inspect_err(|_error| work::source_refusal("generated/helper_inputs", None))?;
     let formats = facts
         .format_stack
         .as_ref()
@@ -58,6 +60,7 @@ pub(super) fn source_projection(
         .numeric
         .generated()
         .generated_work_source(facts.histories, formats, facts.calls)
+        .inspect_err(|_error| work::source_refusal("generated/source_builder", None))
         .map_err(|_error| Refusal::HelperWork)?;
     let expression = symbolic::fold(
         &facts.numeric.generated(),
@@ -66,8 +69,11 @@ pub(super) fn source_projection(
         formats,
         facts.calls,
     )
+    .inspect_err(|_error| work::source_refusal("generated/symbolic_fold", None))
     .map_err(|_error| Refusal::HelperWork)?;
-    symbolic::common_domain(&source, &expression).map_err(|_error| Refusal::HelperWork)?;
+    symbolic::common_domain(&source, &expression)
+        .inspect_err(|_error| work::source_refusal("generated/common_domain", None))
+        .map_err(|_error| Refusal::HelperWork)?;
     Ok(source)
 }
 
@@ -89,14 +95,17 @@ pub(super) fn shape_projection(
         formats,
         facts.calls,
     )
+    .inspect_err(|_error| work::source_refusal("shape/symbolic_fold", None))
     .map_err(|_error| Refusal::HelperWork)?;
     let origin = coordinator.as_ref().map_err(|error| *error)?;
     correspondence::derive(
         &expression,
         *policy.as_ref().map_err(|_error| Refusal::HelperWork)?,
-        generated_admission_gate(origin, facts.calls)?,
+        generated_admission_gate(origin, facts.calls)
+            .inspect_err(|_error| work::source_refusal("shape/admission_gate", None))?,
         origin,
     )
+    .inspect_err(|_error| work::source_refusal("shape/derive", None))
     .map_err(|_error| Refusal::HelperWork)
 }
 
