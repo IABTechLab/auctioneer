@@ -1462,6 +1462,10 @@ impl SourceWork<'_> {
             }
             let mut views = parts.delegates.iter().filter(|row| {
                 row.owner == source::DelegatedOwner::NameView
+                    // The checked single-argument call places this exact
+                    // occurrence next in the retained preorder census.
+                    && row.source.function == consumer.source.function
+                    && consumer.source.ordinal.checked_add(1) == Some(row.source.ordinal)
                     && consumer.source.arguments.first() == Some(&row.source.expression)
             });
             let view = views.next().ok_or(Refusal::Source)?;
