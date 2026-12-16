@@ -17,7 +17,7 @@ use crate::schema_build::application::CapturedSeed;
 use crate::schema_residency::descriptor::ValidationView;
 use crate::schema_validation::handoff::SourceInputs;
 use crate::schema_validation::operations::source_syntax::{
-    Ast, OriginalCall, literal_doc, parse_file, tokens, without_docs,
+    Ast, OriginalCall, literal_doc, original_calls, parse_file, tokens, without_docs,
 };
 use quote::{ToTokens, quote};
 use serde_json::Value;
@@ -4527,12 +4527,62 @@ struct SchemaPredicateSites {
     retain_call: CallerStackSite,
     predicate: CallerStackSite,
     result_call: CallerStackSite,
+    receiver: SchemaReceiverSites,
     invalid_error: CallerStackSite,
     invalid_push: CallerStackSite,
     success: CallerStackSite,
     accepted_value: String,
     rejected: CallerStackSite,
     missing_error: String,
+}
+
+struct SchemaReceiverSites {
+    option_view: CallerStackSite,
+    option_then: CallerStackSite,
+    callback: CallerStackSite,
+    json_field_view: CallerStackSite,
+    missing: CallerStackSite,
+}
+
+fn schema_stack_receiver_sites(
+    source: SourceAnchor,
+    block: &syn::Block,
+    result: &syn::ExprMethodCall,
+) -> Result<SchemaReceiverSites, CallerStackRefusal> {
+    let syn::Expr::MethodCall(missing) = result.receiver.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::MethodCall(option_then) = missing.receiver.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::MethodCall(option_view) = option_then.receiver.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let Some(syn::Expr::Closure(callback)) = option_then.args.first() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    let syn::Expr::MethodCall(json_field_view) = callback.body.as_ref() else {
+        return Err(CallerStackRefusal::NotDerived);
+    };
+    if missing.method != "ok_or"
+        || option_then.method != "and_then"
+        || option_view.method != "as_ref"
+        || json_field_view.method != "as_ref"
+        || option_then.args.len() != 1
+        || callback.inputs.len() != 1
+        || !option_view.args.is_empty()
+        || !json_field_view.args.is_empty()
+    {
+        return Err(CallerStackRefusal::NotDerived);
+    }
+    let expressions = CallerStackExpressions::new(source, block);
+    Ok(SchemaReceiverSites {
+        option_view: expressions.site(option_view)?,
+        option_then: expressions.site(option_then)?,
+        callback: expressions.site(callback)?,
+        json_field_view: expressions.site(json_field_view)?,
+        missing: expressions.site(missing)?,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -4771,6 +4821,7 @@ fn schema_stack_predicate_result(
         retain_call: expressions.site(retain_call)?,
         predicate: expressions.site(predicate)?,
         result_call: expressions.site(result_call)?,
+        receiver: schema_stack_receiver_sites(source, block, result_call)?,
         invalid_error: expressions.site(invalid_error)?,
         invalid_push: expressions.site(invalid_push)?,
         success: expressions.site(&returned)?,
@@ -4857,6 +4908,42 @@ fn schema_stack_validation_paths(basis: &SchemaCallerStackBasis) -> Vec<CallerSt
             &basis.predicate.result_call,
             &adapter,
             Vec::new(),
+        ),
+    ]
+}
+
+fn schema_stack_receiver_paths(basis: &SchemaCallerStackBasis) -> Vec<CallerStackPath> {
+    use CallerStackFrame::{Callback, Own};
+    let receiver = &basis.predicate.receiver;
+    let predicate = basis.predicate_frames();
+    vec![
+        caller_stack_path(
+            "optional extension view",
+            &receiver.option_view,
+            &predicate,
+            vec![caller_stack_whole(
+                &receiver.option_view,
+                "optional extension view",
+            )],
+        ),
+        caller_stack_path(
+            "optional parameter adapter",
+            &receiver.json_field_view,
+            &predicate,
+            vec![
+                caller_stack_whole(&receiver.option_then, "optional parameter adapter"),
+                Callback(receiver.callback.clone()),
+                Own(SourceAnchor::json_field_view()),
+            ],
+        ),
+        caller_stack_path(
+            "missing parameter conversion",
+            &receiver.missing,
+            &predicate,
+            vec![caller_stack_whole(
+                &receiver.missing,
+                "missing parameter conversion",
+            )],
         ),
     ]
 }
@@ -4976,7 +5063,7 @@ fn schema_stack_requirement(
 }
 
 fn schema_stack_requirements(basis: &SchemaCallerStackBasis) -> Vec<CallerStackRequirement> {
-    vec![
+    let mut requirements = vec![
         schema_stack_requirement(
             &basis.predicate.retain_call,
             "retain",
@@ -5022,7 +5109,93 @@ fn schema_stack_requirements(basis: &SchemaCallerStackBasis) -> Vec<CallerStackR
             "rejected impression cleanup",
             "Vec::retain rejected Imp ordinary/error/unwind cleanup whole operation",
         ),
-    ]
+    ];
+    requirements.extend([
+        schema_stack_requirement(
+            &basis.predicate.receiver.option_view,
+            "optional extension view",
+            "Option::as_ref whole operation",
+        ),
+        schema_stack_requirement(
+            &basis.predicate.receiver.option_then,
+            "optional parameter adapter",
+            "Option::and_then whole operation including callback protocol and cleanup",
+        ),
+        schema_stack_requirement(
+            &basis.predicate.receiver.missing,
+            "missing parameter conversion",
+            "Option::ok_or whole operation",
+        ),
+    ]);
+    requirements
+}
+
+fn schema_stack_receiver_coverage(
+    stack: &CallerStackContract,
+    block: &syn::Block,
+    retain: SourceAnchor,
+) -> Result<(), CallerStackRefusal> {
+    use CallerStackFrame::{Callback, Own};
+    let calls = original_calls(&retain.function_identity(), block);
+    if calls.len() != 8 {
+        return Err(CallerStackRefusal::NotDerived);
+    }
+    for (ordinal, phase) in [
+        (0, "retain"),
+        (1, "validation adapter"),
+        (2, "missing parameter conversion"),
+        (3, "optional parameter adapter"),
+        (4, "optional extension view"),
+        (6, "report transfer"),
+    ] {
+        let call = calls.get(ordinal).ok_or(CallerStackRefusal::NotDerived)?;
+        if call.ordinal != ordinal
+            || stack
+                .requirements
+                .iter()
+                .filter(|row| {
+                    row.site.source == retain
+                        && row.site.expression == call.expression
+                        && row.phase == phase
+                })
+                .count()
+                != 1
+        {
+            return Err(CallerStackRefusal::NotDerived);
+        }
+    }
+    for (ordinal, owner) in [
+        (5, SourceAnchor::json_field_view()),
+        (7, context_anchor(SourceRole::ExchangeSchema, "error")),
+    ] {
+        let frame = Own(owner);
+        let call = calls.get(ordinal).ok_or(CallerStackRefusal::NotDerived)?;
+        if !stack.own_frames.iter().any(|(entry, _)| entry == &frame)
+            || !stack.paths.iter().any(|path| {
+                path.at.source == retain
+                    && path.at.expression == call.expression
+                    && path.active.contains(&frame)
+            })
+        {
+            return Err(CallerStackRefusal::NotDerived);
+        }
+    }
+    let expected_callback: syn::Expr = syn::parse_quote!(|ext| ext.bidder.as_ref());
+    let callback = stack
+        .paths
+        .iter()
+        .find(|path| path.phase == "optional parameter adapter")
+        .and_then(|path| {
+            path.active.iter().find(|frame| {
+                matches!(frame, Callback(site)
+            if site.expression == tokens(&expected_callback))
+            })
+        })
+        .ok_or(CallerStackRefusal::NotDerived)?;
+    if !stack.own_frames.iter().any(|(frame, _)| frame == callback) {
+        return Err(CallerStackRefusal::NotDerived);
+    }
+    Ok(())
 }
 
 fn schema_stack_before(basis: &SchemaCallerStackBasis) -> Vec<(CallerStackSite, CallerStackSite)> {
@@ -5101,7 +5274,8 @@ fn schema_caller_stack(matched: &[Matched]) -> Result<CallerStackContract, Calle
     let mut paths = schema_stack_validation_paths(&basis);
     paths.extend(schema_stack_reporting_paths(&basis));
     paths.extend(schema_stack_cleanup_paths(&basis));
-    Ok(CallerStackContract {
+    paths.extend(schema_stack_receiver_paths(&basis));
+    let stack = CallerStackContract {
         entry: basis.admission.entry.clone(),
         expiry_closure: basis.admission.expiry_closure.clone(),
         expiry_clock_call: basis.admission.expiry_clock_call.clone(),
@@ -5112,12 +5286,16 @@ fn schema_caller_stack(matched: &[Matched]) -> Result<CallerStackContract, Calle
             (Own(basis.native), None),
             (Callback(basis.predicate.predicate.clone()), None),
             (Callback(basis.admission.validation.clone()), None),
+            (Callback(basis.predicate.receiver.callback.clone()), None),
+            (Own(SourceAnchor::json_field_view()), None),
         ],
         paths,
         before: schema_stack_before(&basis),
         returns: schema_stack_returns(&basis),
         requirements: schema_stack_requirements(&basis),
-    })
+    };
+    schema_stack_receiver_coverage(&stack, predicate_body, retain)?;
+    Ok(stack)
 }
 
 fn derive_matched_caller(
@@ -7394,6 +7572,53 @@ pub(super) mod tests {
         ]
     }
 
+    fn expected_complete_caller_requirements(
+        fixture: &SchemaCallerStackFixture,
+    ) -> Vec<CallerStackRequirement> {
+        let retain = fixture.retain;
+        let mut requirements = expected_schema_caller_requirements(fixture);
+        for (expression_tokens, phase, operation) in [
+            (
+                quote!(imp.ext.as_ref()),
+                "optional extension view",
+                "Option::as_ref whole operation",
+            ),
+            (
+                quote!(imp.ext.as_ref().and_then(|ext| ext.bidder.as_ref())),
+                "optional parameter adapter",
+                "Option::and_then whole operation including callback protocol and cleanup",
+            ),
+            (
+                quote!(
+                    imp.ext
+                        .as_ref()
+                        .and_then(|ext| ext.bidder.as_ref())
+                        .ok_or(NativeSchemaError::InvalidParameters)
+                ),
+                "missing parameter conversion",
+                "Option::ok_or whole operation",
+            ),
+        ] {
+            let expression: syn::Expr = syn::parse2(expression_tokens).unwrap();
+            requirements.push(CallerStackRequirement {
+                site: CallerStackSite {
+                    source: retain,
+                    expression: tokens(&expression),
+                },
+                phase,
+                operation,
+                exits: vec![
+                    CallerStackExit::Normal,
+                    CallerStackExit::ReturnedError,
+                    CallerStackExit::Unwind,
+                ],
+                target_bytes: None,
+                target_binding: None,
+            });
+        }
+        requirements
+    }
+
     fn expected_schema_caller_stack(fixture: &SchemaCallerStackFixture) -> CallerStackContract {
         use CallerStackFrame::{Callback, Own};
 
@@ -7419,6 +7644,8 @@ pub(super) mod tests {
         let mut paths = expected_schema_validation_paths(fixture);
         paths.extend(expected_schema_reporting_paths(fixture));
         paths.extend(expected_schema_cleanup_paths(fixture));
+        paths.extend(expected_schema_receiver_paths(fixture));
+        let requirements = expected_complete_caller_requirements(fixture);
         CallerStackContract {
             entry,
             expiry_closure: CallerStackSite {
@@ -7436,6 +7663,11 @@ pub(super) mod tests {
                 (Own(native), None),
                 (Callback(predicate.clone()), None),
                 (Callback(validation.clone()), None),
+                (
+                    Callback(make_site(retain, quote!(|ext| ext.bidder.as_ref()))),
+                    None,
+                ),
+                (Own(SourceAnchor::json_field_view()), None),
             ],
             paths,
             before: vec![
@@ -7467,8 +7699,75 @@ pub(super) mod tests {
                     quote!(!pbr.request.imp.is_empty()).to_string(),
                 ),
             ],
-            requirements: expected_schema_caller_requirements(fixture),
+            requirements,
         }
+    }
+
+    fn expected_schema_receiver_paths(fixture: &SchemaCallerStackFixture) -> Vec<CallerStackPath> {
+        use CallerStackFrame::{Callback, Own, WholeOperation};
+        let site = |expression_tokens: proc_macro2::TokenStream| {
+            let expression: syn::Expr = syn::parse2(expression_tokens).unwrap();
+            CallerStackSite {
+                source: fixture.retain,
+                expression: tokens(&expression),
+            }
+        };
+        let view = site(quote!(imp.ext.as_ref()));
+        let adapter = site(quote!(imp.ext.as_ref().and_then(|ext| ext.bidder.as_ref())));
+        let missing = site(quote!(
+            imp.ext
+                .as_ref()
+                .and_then(|ext| ext.bidder.as_ref())
+                .ok_or(NativeSchemaError::InvalidParameters)
+        ));
+        let callback = site(quote!(|ext| ext.bidder.as_ref()));
+        let json_field = site(quote!(ext.bidder.as_ref()));
+        let prefix = [
+            Own(fixture.admit),
+            Own(fixture.retain),
+            WholeOperation {
+                site: fixture.retain_call.clone(),
+                phase: "retain",
+            },
+            Callback(fixture.predicate.clone()),
+        ];
+        [
+            (
+                "optional extension view",
+                view.clone(),
+                vec![WholeOperation {
+                    site: view,
+                    phase: "optional extension view",
+                }],
+            ),
+            (
+                "optional parameter adapter",
+                json_field,
+                vec![
+                    WholeOperation {
+                        site: adapter,
+                        phase: "optional parameter adapter",
+                    },
+                    Callback(callback),
+                    Own(SourceAnchor::json_field_view()),
+                ],
+            ),
+            (
+                "missing parameter conversion",
+                missing.clone(),
+                vec![WholeOperation {
+                    site: missing,
+                    phase: "missing parameter conversion",
+                }],
+            ),
+        ]
+        .into_iter()
+        .map(|(phase, at, suffix)| CallerStackPath {
+            phase,
+            at,
+            active: prefix.iter().cloned().chain(suffix).collect(),
+        })
+        .collect()
     }
 
     fn assert_schema_caller_path_exclusions(
@@ -7550,7 +7849,14 @@ pub(super) mod tests {
                 Callback(site) | WholeOperation { site, .. } => &site.source,
             };
             assert!(
-                [admit, retain, error, native].contains(source),
+                [
+                    admit,
+                    retain,
+                    error,
+                    native,
+                    SourceAnchor::json_field_view()
+                ]
+                .contains(source),
                 "no broader auction, fanout or request-building frame: {source:?}"
             );
         }
@@ -7586,8 +7892,8 @@ pub(super) mod tests {
             .schema_stack_data()
             .as_ref()
             .expect("source-derived admission topology");
-        assert_eq!(stack.paths.len(), 11);
-        assert_eq!(stack.requirements.len(), 9);
+        assert_eq!(stack.paths.len(), 14);
+        assert_eq!(stack.requirements.len(), 12);
         for path in &stack.paths {
             assert_schema_caller_path_exclusions(path, &fixture);
             assert_schema_caller_path_sources(path, stack, &fixture);
@@ -7638,6 +7944,37 @@ pub(super) mod tests {
         assert_eq!(stack.requirements.len(), 12);
         assert_eq!(stack.own_frames.len(), 8);
         assert_schema_caller_requirements(&stack);
+        let retain_body = super::schema_stack_body(&matched, retain).unwrap();
+        assert_eq!(
+            super::schema_stack_receiver_coverage(&stack, retain_body, retain),
+            Ok(())
+        );
+        for ordinal in 0..8 {
+            let mut changed = stack.clone();
+            let call =
+                super::original_calls(&retain.function_identity(), retain_body)[ordinal].clone();
+            if let Some(index) = changed
+                .requirements
+                .iter()
+                .position(|row| row.site.source == retain && row.site.expression == call.expression)
+            {
+                changed.requirements.remove(index);
+            } else {
+                let owner = if ordinal == 5 {
+                    SourceAnchor::json_field_view()
+                } else {
+                    existing(SourceRole::ExchangeSchema, "error")
+                };
+                changed
+                    .own_frames
+                    .retain(|(frame, _)| frame != &CallerStackFrame::Own(owner));
+            }
+            assert_eq!(
+                super::schema_stack_receiver_coverage(&changed, retain_body, retain),
+                Err(CallerStackRefusal::NotDerived),
+                "call ordinal {ordinal}"
+            );
+        }
     }
 
     fn schema_stack_test_matches(

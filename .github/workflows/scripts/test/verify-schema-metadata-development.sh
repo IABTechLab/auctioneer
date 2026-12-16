@@ -84,6 +84,9 @@ validation_required=(
   schema_validation::work::caller::tests::bidder_cap_records_clamp_then_nonzero_effective_cap
   schema_validation::work::caller::tests::scope_gates_do_not_discharge_retention_or_cleanup
   schema_validation::work::caller::tests::schema_receiver_chain_keeps_option_callback_and_json_field_frames
+  schema_validation::report::tests::current_work_completion_refuses_a_missing_premise_without_target_layout_data
+  schema_validation::report::tests::current_storage_refuses_a_missing_real_primitive_effect_and_draft4_work_owner
+  schema_validation::report::correspondence::tests::fake_declaration_coefficients_and_q_have_an_independent_literal_oracle
   schema_validation::work::caller::tests::missing_and_rehashed_caller_sources_refuse_at_zero_attempts
   schema_validation::work::partition::tests::disjoint_children_across_helpers_have_linear_coefficients
   schema_validation::work::partition::tests::ancestor_rescans_require_source_bound_cap_lifting

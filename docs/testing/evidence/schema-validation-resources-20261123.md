@@ -1713,3 +1713,33 @@ The generic response-read panic identifies neither which request failed nor the 
 The next diagnostic checkpoint changes only that existing panic payload to retain method, target, address, child PID and its synthetic-fixture log before cleanup. It adds no retry, sleep, weakened assertion, status tolerance, timeout/cap change, serialization, test/job/target or production change. It is evidence gathering, **not a reset fix**. The original requests, body/head write behavior, strict zero-byte refusal, response assertions and child cleanup remain intact. Pinned rustfmt is editing-only and whitespace inspection passes; no local Cargo/test/proof/CI-script execution is performed. Preserve the failed attempt and obtain fresh hosted execution with diagnostics. Current-head full acceptance and independent review remain blocking; no later source result is inferred from this transport failure or from f096cf2.
 
 The completed9b5050f matrix finishes24successful/one failed, with no pending or cancelled check. [Schema owner153074739289](https://github.com/IABTechLab/auctioneer/actions/runs/49694055476/job/153074739289) records source `1163 passed;0 failed;0 ignored;0 measured;6 filtered out;finished in1236.72s`, compiler controls `349 passed;0 failed;0 ignored;0 measured;0 filtered out;finished in181.13s` and development validation `313 passed;0 failed;0 ignored;0 measured;856 filtered out;finished in395.99s`. Both source/control summaries, both strict-Clippy selections and development dispatch exit0. The all-five common-completion gates and every other hosted owner pass; the sole failed check remains the zero-byte reset above. This preserves the whole attempt rather than superseding its unfinished jobs. Advisory source review finds no evidenced reset mechanism; the default256 SDK connection cap does not justify a two-connection saturation theory, and neither a child PID nor its pre-bind startup log proves listener ownership. The diagnostic-only change remains the next evidence-gathering step, not a behavioral remedy or waiver.
+
+### Independent Review Repair RED, 2026-12-16
+
+Tests-first checkpoint `0cce35b952c6450925e9ef86a4b3164cceb7e806` ran in [schema owner 153735065620](https://github.com/IABTechLab/auctioneer/actions/runs/49886300606/job/153735065620). GitHub Actions executed the unchanged source/control and development commands:
+
+```sh
+bash .github/workflows/scripts/test/verify-schema-compiler-conformance.sh schema
+bash .github/workflows/scripts/test/verify-schema-metadata-development.sh
+```
+
+Actual result lines, not expected output:
+
+```text
+test result: FAILED. 1163 passed; 3 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1029.24s
+schema-source exit: 101
+test result: FAILED. 349 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 153.24s
+schema-controls exit: 101
+conformance-clippy exit: 0
+test result: FAILED. 313 passed; 2 failed; 0 ignored; 0 measured; 857 filtered out; finished in 278.03s
+validation-test exit: 101
+validation-summary exit: 1
+validation-dispatch exit: 1
+```
+
+The three distinct new source failures are the intended missing facts: the scalar registry returns five packages against seven, the frozen scalar fixture lacks `serde`, and the receiver-chain stack lacks the expected callback/JsonField own frames. Compiler controls repeat the registry failure; development repeats the latter two. The existing 1163 source cases, 349 compiler controls and 313 development cases still pass. No compile error substitutes for assertion RED, no failure is waived, and the full candidate must obtain fresh hosted GREEN.
+
+The following repair batch freezes both Serde providers and their resolved edges; retains all eight receiver-chain call dispositions, twelve dependency slots and eight own frames; consumes the source-derived clock count; strengthens independent cap/admitted-work, layout/Q, residual-consumer, primitive-storage and Draft-4 ownership controls; restores the initializer failure-return oracle; and removes the unreachable optional-wrapper fixture mode. Its one synthetic None-mode test is retired with that deleted mode, while every actual source-wrapper drift and zero-population layout/refusal control remains. No runtime behavior, workload, limit, reservation, token policy, numeric premise, engine/compiler patch, job or test target changes.
+
+The maintainer approved symbolic common Q plus explicit actual evaluation/adequacy criteria in #72-#75 and the whole mixed-error-channel follow-up [#280](https://github.com/IABTechLab/auctioneer/issues/280) under epic #9. The common report still denies target qualification, physical fit and serving permission. The narrowly authorized local strict-Clippy preflight, `cargo clippy --locked -p auctioneer-bidder --test schema_build_controls --test schema_source_conformance -- -D warnings`, finishes with exit 0 (`Finished dev profile [unoptimized + debuginfo] target(s) in 16.50s`) after the recorded lint repairs. Pinned rustfmt was editing-only and whitespace inspection is clean. No local tests, proofs, mutations or workflow scripts ran. Hosted verification of the fixing commit and independent review remain pending.
+

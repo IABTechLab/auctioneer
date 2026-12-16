@@ -17,6 +17,7 @@ use crate::schema_validation::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::schema_validation) struct FieldInitializer {
@@ -431,6 +432,15 @@ impl OwnerSchedule {
         self.primitive_storage
             .iter()
             .any(|row| row.effect == Some(PrimitiveStorageEffect::Draft4StringTemporary))
+    }
+
+    #[cfg(test)]
+    pub(in crate::schema_validation) fn replace_primitive_effect_for_control(
+        &mut self,
+        ordinal: usize,
+        effect: Option<PrimitiveStorageEffect>,
+    ) -> Option<PrimitiveStorageEffect> {
+        mem::replace(&mut self.primitive_storage.get_mut(ordinal)?.effect, effect)
     }
 
     pub(in crate::schema_validation) fn failed_initializers(

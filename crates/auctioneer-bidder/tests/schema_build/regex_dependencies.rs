@@ -89,8 +89,18 @@ impl ResolvedRegexDependencies {
     pub fn registry(&self, manifest: &Value) -> Result<RegistryProjection, RegistryRefusal> {
         self.project_registry(
             manifest,
-            &["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"],
             &[
+                "serde",
+                "serde_core",
+                "serde_json",
+                "itoa",
+                "zmij",
+                "uuid-simd",
+                "vsimd",
+            ],
+            &[
+                ("serde", "serde_core"),
+                ("serde_json", "serde_core"),
                 ("serde_json", "itoa"),
                 ("serde_json", "zmij"),
                 ("uuid-simd", "vsimd"),
@@ -539,6 +549,8 @@ mod tests {
     fn registry_fixture() -> (Value, Value) {
         let mut metadata = fixture();
         let packages = json!([
+            {"name":"serde","id":"fake-serde-id","version":"1.0.229"},
+            {"name":"serde_core","id":"fake-serde_core-id","version":"1.0.229"},
             {"name":"serde_json","id":"serde-json-id","version":"1.0.150"},
             {"name":"itoa","id":"itoa-id","version":"1.0.19"},
             {"name":"zmij","id":"zmij-id","version":"1.0.23"},
@@ -551,9 +563,13 @@ mod tests {
             metadata["packages"].as_array_mut().unwrap().push(package);
         }
         let nodes = json!([
+            {"id":"fake-serde-id","features":["std"],"deps":[
+                {"name":"serde_core","pkg":"fake-serde_core-id","dep_kinds":[{"kind":null,"target":null}]}]},
+            {"id":"fake-serde_core-id","features":["std"],"deps":[]},
             {"id":"vsimd-id","features":["std","detect","alloc"],"deps":[]},
             {"id":"zmij-id","features":[],"deps":[]},
             {"id":"serde-json-id","features":["std","arbitrary_precision"],"deps":[
+                {"name":"serde_core","pkg":"fake-serde_core-id","dep_kinds":[{"kind":null,"target":null}]},
                 {"name":"itoa","pkg":"itoa-id","dep_kinds":[{"kind":null,"target":null}]},
                 {"name":"zmij","pkg":"zmij-id","dep_kinds":[{"kind":null,"target":null}]}]},
             {"id":"uuid-id","features":["std","default","detect"],"deps":[
@@ -567,6 +583,8 @@ mod tests {
             .extend(nodes.as_array().unwrap().iter().cloned());
         let mut lock = lock_fixture();
         let locked_packages = json!([
+            {"name":"serde","version":"1.0.229","checksum":"1111111111111111111111111111111111111111111111111111111111111111"},
+            {"name":"serde_core","version":"1.0.229","checksum":"2222222222222222222222222222222222222222222222222222222222222222"},
             {"name":"vsimd","version":"0.8.0","checksum":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
             {"name":"itoa","version":"1.0.19","checksum":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
             {"name":"uuid-simd","version":"0.8.0","checksum":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
@@ -600,6 +618,14 @@ mod tests {
         let (mut metadata, mut lock_document) = registry_fixture();
         for name in ["serde", "serde_core"] {
             let id = format!("fake-{name}-id");
+            if metadata["packages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["name"] == name)
+            {
+                continue;
+            }
             metadata["packages"].as_array_mut().unwrap().push(json!({
                 "name":name,"id":id,"version":"1.0.229",
                 "source":"registry+https://github.com/rust-lang/crates.io-index"
@@ -620,13 +646,14 @@ mod tests {
                 }));
         }
         for parent in ["serde-json-id", "fake-serde-id"] {
-            fixture_row_mut(&mut metadata["resolve"]["nodes"], "id", parent)["deps"]
+            let edges = fixture_row_mut(&mut metadata["resolve"]["nodes"], "id", parent)["deps"]
                 .as_array_mut()
-                .unwrap()
-                .push(json!({
-                    "name":"serde_core","pkg":"fake-serde_core-id",
-                    "dep_kinds":[{"kind":null,"target":null}]
-                }));
+                .unwrap();
+            edges.retain(|edge| edge["name"] != "serde_core");
+            edges.push(json!({
+                "name":"serde_core","pkg":"fake-serde_core-id",
+                "dep_kinds":[{"kind":null,"target":null}]
+            }));
         }
         let lock = toml::to_string(&lock_document).unwrap();
         let manifest = registry_manifest(&lock);
@@ -659,6 +686,20 @@ mod tests {
     fn expected_registry_packages() -> BTreeMap<String, RegistryPackage> {
         // Deliberately independent of the fixture builders and registry().
         [
+            (
+                "serde",
+                "fake-serde-id",
+                "1.0.229",
+                "1111111111111111111111111111111111111111111111111111111111111111",
+                &["std"][..],
+            ),
+            (
+                "serde_core",
+                "fake-serde_core-id",
+                "1.0.229",
+                "2222222222222222222222222222222222222222222222222222222222222222",
+                &["std"][..],
+            ),
             (
                 "serde_json",
                 "serde-json-id",
@@ -897,6 +938,8 @@ mod tests {
     fn registry_data_identity_drift_distinguishes_facts_binding_and_package_refusals() {
         let (metadata, lock) = registry_fixture();
         for (name, id) in [
+            ("serde", "fake-serde-id"),
+            ("serde_core", "fake-serde_core-id"),
             ("serde_json", "serde-json-id"),
             ("itoa", "itoa-id"),
             ("zmij", "zmij-id"),
@@ -1093,6 +1136,8 @@ mod tests {
             assert_registry_features(&metadata, &lock, name, id);
         }
         for (parent, parent_id, helper) in [
+            ("serde", "fake-serde-id", "serde_core"),
+            ("serde_json", "serde-json-id", "serde_core"),
             ("serde_json", "serde-json-id", "itoa"),
             ("serde_json", "serde-json-id", "zmij"),
             ("uuid-simd", "uuid-id", "vsimd"),

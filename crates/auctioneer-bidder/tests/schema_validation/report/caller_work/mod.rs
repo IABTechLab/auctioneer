@@ -1,5 +1,6 @@
 //! Retained caller own-work and cleanup source data, not a completion gate.
-//! Pricing and the two explicitly unresolved wrapper boundaries stay separate.
+//! Pricing consumes a mandatory, source-checked wrapper scope. The original
+//! declaration/body/operand drift controls own applicability, not a None fixture.
 //! The existing outer source window owns the closing identity check.
 
 use super::{
@@ -133,7 +134,7 @@ pub(super) fn assert_inspection(inspection: &super::ReportInspection) {
     let paired = input.types.retirement().unwrap();
     let parts = retained.parts();
     source::assert_current_retirement(parts, input.numeric, input.caller, &paired);
-    pricing::assert_numeric_controls(input.numeric);
+    pricing::assert_numeric_controls(parts, input.numeric);
     pricing::assert_actual_source(parts, input.numeric);
     assert_eq!(parts.retirement.check(), Ok(()));
     catalogue::assert_current(retained.catalogue(), input.numeric);

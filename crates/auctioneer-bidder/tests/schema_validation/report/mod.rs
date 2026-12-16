@@ -193,6 +193,42 @@ struct StorageProofInputs {
 }
 
 impl StorageProofInputs {
+    fn join_work_draft4_owners(
+        &mut self,
+        generated: &Result<operations::premises::generated::GeneratedWorkSource, Refusal>,
+    ) -> &Self {
+        let expected = generated.as_ref().map(|source| {
+            source
+                .declarations
+                .iter()
+                .filter(|(_, declaration)| {
+                    declaration.boundaries.iter().any(|row| {
+                        row.role
+                            == work::partition::GeneratedWorkRole::N1(
+                                work::partition::NumericHelper::Draft4Integer,
+                            )
+                    })
+                })
+                .map(|(key, _)| key.clone())
+                .collect::<BTreeSet<_>>()
+        });
+        let matches = match (&self.draft4_composition, expected) {
+            (Ok(storage), Ok(work_owners)) => {
+                storage
+                    .owners
+                    .iter()
+                    .map(|owner| (owner.owner.clone(), owner.marker.clone()))
+                    .collect::<BTreeSet<_>>()
+                    == work_owners
+            }
+            _ => false,
+        };
+        if !matches {
+            self.draft4_composition = Err(Refusal::MissingComponentStoragePremise);
+        }
+        self
+    }
+
     fn from_source_schedules(
         schedules: &[GeneratedStorageSchedule],
         single_dispatch_storage: &Result<SingleDispatchStorage, Refusal>,
@@ -7552,18 +7588,18 @@ fn derive_current_derivations(
         .as_ref()
         .map(|_| ())
         .map_err(|error| *error);
-    let storage = derive_storage_result(
-        &storage_work_join,
-        &callback_storage_peak_bytes,
-        &storage_entropy_population,
-        &storage_proof_inputs,
-    );
     let work_plans = current_source_work_plans(
         bodies,
         storage_work,
         &source_policy,
         &coordinator_source_work,
         &scalar_prefix_work,
+    );
+    let storage = derive_storage_result(
+        &storage_work_join,
+        &callback_storage_peak_bytes,
+        &storage_entropy_population,
+        storage_proof_inputs.join_work_draft4_owners(&work_plans.generated),
     );
     let work_formula = current_work_formula(
         storage_work,
@@ -14805,6 +14841,34 @@ mod tests {
         expected_draft4_owners
             .sort_by(|left, right| (&left.owner, &left.marker).cmp(&(&right.owner, &right.marker)));
         assert!(!expected_draft4_owners.is_empty());
+        let generated = inspection
+            .derivations
+            .work_plans
+            .generated
+            .as_ref()
+            .unwrap();
+        let work_draft4_owners = generated
+            .declarations
+            .iter()
+            .filter(|(_, declaration)| {
+                declaration.boundaries.iter().any(|row| {
+                    matches!(
+                        row.role,
+                        work::partition::GeneratedWorkRole::N1(
+                            work::partition::NumericHelper::Draft4Integer
+                        )
+                    )
+                })
+            })
+            .map(|(key, _)| super::Draft4TemporaryOwner {
+                owner: key.0.clone(),
+                marker: key.1.clone(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            expected_draft4_owners, work_draft4_owners,
+            "independent Work classification owns the complete Draft-4 temporary roster"
+        );
         let composition = match &inspection
             .derivations
             .storage_proof_inputs
@@ -15455,6 +15519,117 @@ mod tests {
             );
             assert_eq!(*document, json!({"status":"Complete"}), "{name}");
         }
+    }
+
+    #[test]
+    fn current_work_completion_refuses_a_missing_premise_without_target_layout_data() {
+        with_case(
+            |seed, view, _bodies, _forwarding, _hostname, census, _coverage, dependencies| {
+                let mut inspection =
+                    inspect_current_report(seed, view, census, dependencies).unwrap();
+                let formula = |candidate: &ReportInspection| {
+                    super::current_work_formula(
+                        Some(candidate.facts()),
+                        &candidate.derivations.work_plans,
+                        &candidate.derivations.coordinator_source_work,
+                        &candidate.derivations.scalar_prefix_work,
+                    )
+                };
+                assert_eq!(formula(&inspection).map(|_| ()), Ok(()));
+                inspection.numeric.clear_r1_for_control();
+                let missing = formula(&inspection);
+                assert_eq!(missing, Err(super::combined_work::Refusal::Source));
+                assert_eq!(
+                    super::current_work_results(&missing),
+                    [
+                        super::DerivationResult::Incomplete(super::DerivationGap::PrimitiveWork),
+                        super::DerivationResult::Incomplete(super::DerivationGap::CallerAttempts),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn current_storage_refuses_a_missing_real_primitive_effect_and_draft4_work_owner() {
+        with_case(
+            |seed, view, _bodies, _forwarding, _hostname, census, _coverage, dependencies| {
+                let mut inspection =
+                    inspect_current_report(seed, view, census, dependencies).unwrap();
+                let original = &inspection.derivations.storage_proof_inputs;
+                assert_eq!(original.primitive_storage_coverage, Ok(()));
+                assert_eq!(original.draft4_composition.as_ref().map(|_| ()), Ok(()));
+                let mut cases = 0_usize;
+                for owner in 0..inspection.derivations.generated_storage.len() {
+                    let primitives = inspection.derivations.generated_storage[owner]
+                        .schedule
+                        .primitive_storage()
+                        .count();
+                    for ordinal in 0..primitives {
+                        let effect = inspection.derivations.generated_storage[owner]
+                            .schedule
+                            .replace_primitive_effect_for_control(ordinal, None)
+                            .unwrap();
+                        let changed = super::StorageProofInputs::from_source_schedules(
+                            &inspection.derivations.generated_storage,
+                            &inspection.derivations.single_dispatch_storage,
+                            &inspection.derivations.storage_work_join,
+                            &inspection.derivations.storage_entropy_population,
+                            Ok(()),
+                            Ok(()),
+                        );
+                        assert_eq!(
+                            changed.primitive_storage_coverage,
+                            Err(super::Refusal::MissingComponentStoragePremise)
+                        );
+                        assert_eq!(
+                            inspection.derivations.generated_storage[owner]
+                                .schedule
+                                .replace_primitive_effect_for_control(ordinal, Some(effect)),
+                            None
+                        );
+                        cases = cases.checked_add(1).unwrap();
+                    }
+                }
+                assert!(cases > 0);
+                let key = inspection
+                    .derivations
+                    .storage_proof_inputs
+                    .draft4_composition
+                    .as_ref()
+                    .unwrap()
+                    .owners
+                    .first()
+                    .map(|owner| (owner.owner.clone(), owner.marker.clone()))
+                    .unwrap();
+                let removed = inspection
+                    .derivations
+                    .work_plans
+                    .generated
+                    .as_mut()
+                    .unwrap()
+                    .declarations
+                    .remove(&key)
+                    .unwrap();
+                let mut changed = inspection.derivations.storage_proof_inputs.clone();
+                changed.join_work_draft4_owners(&inspection.derivations.work_plans.generated);
+                assert_eq!(
+                    changed.draft4_composition,
+                    Err(super::Refusal::MissingComponentStoragePremise)
+                );
+                inspection
+                    .derivations
+                    .work_plans
+                    .generated
+                    .as_mut()
+                    .unwrap()
+                    .declarations
+                    .insert(key, removed);
+                let mut restored = inspection.derivations.storage_proof_inputs.clone();
+                restored.join_work_draft4_owners(&inspection.derivations.work_plans.generated);
+                assert_eq!(restored, inspection.derivations.storage_proof_inputs);
+            },
+        );
     }
 
     #[test]

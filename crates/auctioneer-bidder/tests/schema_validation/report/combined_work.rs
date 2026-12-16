@@ -941,6 +941,15 @@ impl SourceWork<'_> {
         if residuals != source.projection.unresolved_calls.as_slice() {
             return Err(Refusal::Source);
         }
+        self.classify_coordinator_residuals(residuals, &|call| self.core_residual_delegate(call))
+    }
+
+    fn classify_coordinator_residuals(
+        &self,
+        residuals: &[OriginalCall],
+        delegate: &impl Fn(&OriginalCall) -> Result<bool, Refusal>,
+    ) -> Result<[usize; 4], Refusal> {
+        let source = self.preflight.source();
         super::generated_work::check_generated_admission_gate(
             &self.attempts.gate,
             self.input.facts.calls,
@@ -993,7 +1002,7 @@ impl SourceWork<'_> {
                     })
                     .nth(call.ordinal)
                     .ok_or(Refusal::Source)?;
-                if event.expression != call.expression || !self.core_residual_delegate(call)? {
+                if event.expression != call.expression || !delegate(call)? {
                     work::source_refusal(
                         "formula/residual_delegate",
                         Some((&call.function, &call.expression)),
@@ -1510,6 +1519,7 @@ impl SourceWork<'_> {
             scopes: counts.scopes,
             impressions: counts.impressions,
             key_bytes,
+            clock_upper: counts.clock_upper,
         };
         // Validate named layouts and the source-owned wrapper scope even for
         // zero populations. Target DATA never supplies applicability.
@@ -1710,8 +1720,8 @@ pub(super) fn assert_actual_source(inspection: &ReportInspection) {
         &mut caller,
         input.facts.numeric,
     );
-    for cap in [0, 2] {
-        assert_numeric_case(input, &projection, &formula, cap);
+    for caps in [[0, 0, 0], [2, 3, 5]] {
+        assert_numeric_case(input, &projection, &formula, caps);
     }
     assert_eq!(inspection.derivations.work_formula.as_ref(), Ok(&formula));
 }
@@ -1721,7 +1731,7 @@ fn assert_numeric_case(
     input: Inputs<'_>,
     projection: &SourceWork<'_>,
     formula: &OwnedFormula,
-    cap: u64,
+    caps: [u64; 3],
 ) {
     let scope = projection.caller_catalogue_receipt().unwrap();
     let aliases = projection
@@ -1732,15 +1742,24 @@ fn assert_numeric_case(
         .filter(|request| scope.covers_input(request))
         .cloned()
         .collect::<Vec<_>>();
-    let operands = tests::LiteralData::new(cap)
+    let operands = tests::LiteralData::new(0)
+        .with_caps(&formula.plans.caps, caps)
         .with_generated(&projection.generated.layouts)
         .reject_catalogue_inputs(&aliases);
-    let result = projection.evaluate(&operands, &[]).unwrap();
-    assert_eq!(result.priced.counts.scopes, cap);
-    assert_eq!(result.priced.counts.impressions, cap);
-    if cap == 0 {
+    let admitted = if caps[0] == 0 {
+        Vec::new()
+    } else {
+        let declaration = formula.plans.declarations.first().unwrap();
+        vec![(declaration.clone(), 1024), (declaration.clone(), 2048)]
+    };
+    let result = projection.evaluate(&operands, &admitted).unwrap();
+    assert_eq!(result.priced.counts.scopes, caps[0]);
+    assert_eq!(result.priced.counts.impressions, caps[1]);
+    if caps[0] == 0 {
         assert_eq!(result.priced.work.local_work, [0; 14]);
         assert_eq!(result.priced.work.preflight_work, [0; 14]);
+        assert_eq!(result.priced.work.admitted_work, [0; 14]);
+        assert_eq!(result.priced.paid_debit, 0);
     } else {
         assert!(result.priced.work.local_work.iter().any(|unit| *unit > 0));
         assert!(
@@ -1750,6 +1769,16 @@ fn assert_numeric_case(
                 .preflight_work
                 .iter()
                 .any(|unit| *unit > 0)
+        );
+        assert_eq!(result.priced.counts.predicates, 6);
+        assert_eq!(result.priced.counts.attempts, 6);
+        assert_eq!(result.priced.clock_body_upper, 18);
+        assert_paid_partition(
+            input,
+            projection,
+            operands.oracle_generated(),
+            &admitted,
+            &result,
         );
     }
     assert_eq!(operands.generated_reads(), 1);
@@ -1772,7 +1801,8 @@ fn assert_numeric_case(
             .count(),
         1
     );
-    let whole_data = tests::LiteralData::new(cap)
+    let whole_data = tests::LiteralData::new(0)
+        .with_caps(&formula.plans.caps, caps)
         .with_generated(&projection.generated.layouts)
         .reject_catalogue_inputs(&aliases);
     let clock = [Some(2); 14];
@@ -1783,7 +1813,7 @@ fn assert_numeric_case(
         entropy: &entropy,
     };
     let whole = formula
-        .evaluate(input, &whole_data, &[], &services)
+        .evaluate(input, &whole_data, &admitted, &services)
         .unwrap();
     assert_eq!(whole.local, result);
     assert_eq!(
@@ -1827,6 +1857,65 @@ fn assert_selector_occurrences(projection: &SourceWork<'_>) {
         assert_eq!(consumer.arguments.first(), Some(&view.expression));
         assert_eq!(parts.admission.calls.get(view.ordinal), Some(&view));
         assert_eq!(parts.admission.calls.get(consumer.ordinal), Some(&consumer));
+    }
+}
+
+#[cfg(test)]
+fn assert_paid_partition(
+    input: Inputs<'_>,
+    projection: &SourceWork<'_>,
+    layouts: &GeneratedWorkLayouts,
+    admitted: &[(DeclarationKey, u64)],
+    result: &ConditionalPartition,
+) {
+    assert_eq!(result.priced.paid_debit, 3072);
+    let generated = projection.generated.evaluate(layouts).unwrap();
+    let declaration = &admitted[0].0;
+    let expected_admitted = generated.declarations[declaration]
+        .components()
+        .map(|value| value.unwrap().checked_mul(2).unwrap());
+    assert_eq!(result.priced.work.admitted_work, expected_admitted);
+    let ratios = projection
+        .shape
+        .evaluate(
+            &projection.generated,
+            layouts,
+            input.coordinator.as_ref().unwrap(),
+        )
+        .unwrap()
+        .component_maxima;
+    for unit in 0..14 {
+        let prefix = result.preflight_per_attempt[unit]
+            .checked_add(result.dispatcher_per_attempt[unit])
+            .unwrap()
+            .checked_mul(6)
+            .unwrap();
+        let expected_p = [
+            result.caller_and_retirement[unit],
+            result.catalogue_per_scope[unit],
+            result.native_catalogue_attempts[unit],
+            prefix,
+        ]
+        .into_iter()
+        .try_fold(0_u64, u64::checked_add)
+        .unwrap();
+        assert_eq!(result.priced.work.preflight_work[unit], expected_p);
+        assert_eq!(
+            result.priced.work.local_work[unit],
+            expected_p.checked_add(expected_admitted[unit]).unwrap()
+        );
+        assert_eq!(
+            result.priced.work.token_comparison[unit],
+            expected_p
+                .checked_add(3072_u64.checked_mul(ratios[unit]).unwrap())
+                .unwrap()
+        );
+        assert_eq!(
+            result.priced.auction_upper[unit],
+            expected_p
+                .checked_add(4096_u64.checked_mul(ratios[unit]).unwrap())
+                .unwrap()
+        );
     }
 }
 
@@ -1895,11 +1984,45 @@ fn assert_coordinator_residual_controls(input: Inputs<'_>) {
             projection.check_coordinator_residual_consumers(&duplicated),
             Err(Refusal::Source)
         );
+        assert_eq!(
+            projection.classify_coordinator_residuals(&duplicated, &|call| projection
+                .core_residual_delegate(call)),
+            Err(Refusal::Source),
+            "duplicate reaches the bucket's occurrence guard, not the input-list guard"
+        );
         let mut foreign = residuals.clone();
         foreign[index].function.push_str("::fake_unmatched_root");
         assert_eq!(
             projection.check_coordinator_residual_consumers(&foreign),
             Err(Refusal::Source)
+        );
+        assert_eq!(
+            projection.classify_coordinator_residuals(&foreign, &|call| projection
+                .core_residual_delegate(call)),
+            Err(Refusal::Source)
+        );
+        let mut ordinal = residuals.clone();
+        ordinal[index].ordinal = usize::MAX;
+        assert_eq!(
+            projection.classify_coordinator_residuals(&ordinal, &|call| projection
+                .core_residual_delegate(call)),
+            Err(Refusal::Source)
+        );
+    }
+    let delegates = residuals
+        .iter()
+        .filter(|call| projection.core_residual_delegate(call).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(delegates.len(), 9);
+    for missing in delegates {
+        assert_eq!(
+            projection.classify_coordinator_residuals(residuals, &|call| if call == missing {
+                Ok(false)
+            } else {
+                projection.core_residual_delegate(call)
+            }),
+            Err(Refusal::Source),
+            "missing actual delegate {missing:?}"
         );
     }
     let native = &input.facts.calls.coordinator["Native::validate_native_parameters"];
@@ -2146,6 +2269,7 @@ mod tests {
     // Conditional toy DATA only; never a target size/alignment witness.
     pub(super) struct LiteralData {
         cap: u64,
+        cap_values: Vec<(work::CapExpression, u64)>,
         generated: GeneratedWorkLayouts,
         generated_reads: Cell<usize>,
         rejected_catalogue: Vec<catalogue::Layout>,
@@ -2154,6 +2278,19 @@ mod tests {
     }
 
     impl LiteralData {
+        pub(super) fn oracle_generated(&self) -> &GeneratedWorkLayouts {
+            &self.generated
+        }
+
+        pub(super) fn with_caps(
+            mut self,
+            keys: &[work::CapExpression; 3],
+            values: [u64; 3],
+        ) -> Self {
+            self.cap_values = keys.iter().cloned().zip(values).collect();
+            self
+        }
+
         pub(super) fn with_generated(mut self, keys: &BTreeSet<GeneratedLayoutKey>) -> Self {
             for key in keys {
                 if *key == GeneratedLayoutKey::MetaCache {
@@ -2190,6 +2327,7 @@ mod tests {
         pub(super) fn new(cap: u64) -> Self {
             Self {
                 cap,
+                cap_values: Vec::new(),
                 generated: GeneratedWorkLayouts {
                     cache_inline_bytes: Some(8),
                     transfers: BTreeMap::new(),
@@ -2203,8 +2341,13 @@ mod tests {
     }
 
     impl Operands for LiteralData {
-        fn cap(&self, _expression: &work::CapExpression) -> Option<u64> {
-            Some(self.cap)
+        fn cap(&self, expression: &work::CapExpression) -> Option<u64> {
+            Some(
+                self.cap_values
+                    .iter()
+                    .find_map(|(key, value)| (key == expression).then_some(*value))
+                    .unwrap_or(self.cap),
+            )
         }
         fn root_key_bytes(&self, _source: &work::CallerKeyBytes) -> Option<u64> {
             Some(17)

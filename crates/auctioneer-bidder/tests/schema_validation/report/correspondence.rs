@@ -123,25 +123,40 @@ impl SourceShape {
         if !self.declarations.keys().eq(evaluated.declarations.keys()) {
             return Err(Refusal::Source);
         }
-        let mut coefficients = BTreeMap::new();
-        let mut declaration_ratios = BTreeMap::new();
-        for (key, work) in &evaluated.declarations {
-            // The complete kernel supplies a_k(I_t), not a guessed or fitted
-            // K/A/D value. Fixed-cap lifting is inside that kernel before any
-            // occurrence multiplication; b=c=0 does not omit byte/node work.
-            let rows = fixed_cap_coefficients(work.components())?;
-            let ratios = admission::componentwise_source_ratios(&rows, self.policy)
-                .map_err(|_error| Refusal::Arithmetic)?;
-            coefficients.insert(key.clone(), rows);
-            declaration_ratios.insert(key.clone(), ratios);
-        }
-        let component_maxima = maximum_ratios(declaration_ratios.values().copied())?;
-        Ok(EvaluatedShape {
-            coefficients,
-            declaration_ratios,
-            component_maxima,
-        })
+        coefficient_functions(
+            evaluated
+                .declarations
+                .iter()
+                .map(|(key, work)| (key.clone(), work.components())),
+            self.policy,
+        )
     }
+}
+
+fn coefficient_functions(
+    declarations: impl IntoIterator<Item = (Declaration, [Option<u64>; 14])>,
+    policy: [u64; 3],
+) -> Result<EvaluatedShape, Refusal> {
+    let mut coefficients = BTreeMap::new();
+    let mut declaration_ratios = BTreeMap::new();
+    for (key, components) in declarations {
+        // Fixed-cap lifting is inside the complete kernel. b=c=0 does not
+        // omit byte/node work or select a target layout.
+        let rows = fixed_cap_coefficients(components)?;
+        let ratios = admission::componentwise_source_ratios(&rows, policy)
+            .map_err(|_error| Refusal::Arithmetic)?;
+        if coefficients.insert(key.clone(), rows).is_some()
+            || declaration_ratios.insert(key, ratios).is_some()
+        {
+            return Err(Refusal::Source);
+        }
+    }
+    let component_maxima = maximum_ratios(declaration_ratios.values().copied())?;
+    Ok(EvaluatedShape {
+        coefficients,
+        declaration_ratios,
+        component_maxima,
+    })
 }
 
 fn fixed_cap_coefficients(
@@ -176,6 +191,10 @@ mod tests {
         admission, derive, fixed_cap_coefficients, maximum_ratios, symbolic,
     };
     use crate::schema_validation::operations::premises::generated::GeneratedBoundaryWork;
+    use crate::schema_validation::stack::FormatFunction;
+    use crate::schema_validation::work::partition::{
+        GeneratedBodyWorkInputs, GeneratedWorkRole as Role, PropertyNonJson,
+    };
 
     pub(in crate::schema_validation::report) fn assert_actual_source_shape(
         shape: &SourceShape,
@@ -191,6 +210,181 @@ mod tests {
         assert_shape_declarations(shape, expression, layouts, origin);
         assert_shape_coefficients(shape, expression, layouts, origin);
         assert_shape_layouts(shape, expression, layouts, origin);
+        assert_positive_layout_deltas(shape, expression, layouts, origin);
+    }
+
+    fn transfer_copies(
+        key: &GeneratedLayoutKey,
+        declaration: &(String, String),
+        body: &GeneratedBodyWorkInputs,
+    ) -> u64 {
+        let format_calls = |function| {
+            body.boundaries
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        (function, &row.role),
+                        (
+                            FormatFunction::Uuid,
+                            Role::Format(PropertyNonJson::UuidBytes)
+                        ) | (
+                            FormatFunction::Hostname,
+                            Role::Format(PropertyNonJson::HostnameBytes)
+                        )
+                    )
+                })
+                .map(|row| row.invocations_upper)
+                .sum::<u64>()
+        };
+        let (calls, multiplier) = match key {
+            GeneratedLayoutKey::Input => (
+                body.boundaries
+                    .iter()
+                    .filter_map(|row| {
+                        matches!(row.role, Role::InputNew { .. }).then_some(row.invocations_upper)
+                    })
+                    .sum::<u64>()
+                    .checked_add(format_calls(FormatFunction::Hostname))
+                    .unwrap(),
+                4,
+            ),
+            GeneratedLayoutKey::UuidSlice
+            | GeneratedLayoutKey::UuidOut
+            | GeneratedLayoutKey::UuidResult => (format_calls(FormatFunction::Uuid), 4),
+            GeneratedLayoutKey::Environment {
+                owner,
+                marker,
+                site,
+            } => {
+                if (owner, marker) != (&declaration.0, &declaration.1) {
+                    return 0;
+                }
+                (
+                    body.environments
+                        .iter()
+                        .filter(|environment| &environment.site == site)
+                        .map(|environment| environment.creations_upper)
+                        .sum::<u64>(),
+                    5,
+                )
+            }
+            GeneratedLayoutKey::FormatEnvironment { function, .. } => (format_calls(*function), 5),
+            GeneratedLayoutKey::FactoryCache { owner, marker, .. } => {
+                if (owner, marker) != (&declaration.0, &declaration.1) {
+                    return 0;
+                }
+                (
+                    body.boundaries
+                        .iter()
+                        .filter_map(|row| {
+                            matches!(row.role, Role::FactoryMap { .. })
+                                .then_some(row.invocations_upper)
+                        })
+                        .sum::<u64>(),
+                    4,
+                )
+            }
+            GeneratedLayoutKey::MetaCache => {
+                panic!("cache backing is not a representation transfer")
+            }
+        };
+        calls.checked_mul(multiplier).unwrap()
+    }
+
+    fn assert_positive_layout_deltas(
+        shape: &SourceShape,
+        expression: &symbolic::Work<'_>,
+        layouts: &GeneratedWorkLayouts,
+        origin: &CoordinatorSourceWork,
+    ) {
+        let baseline = shape.evaluate(expression, layouts, origin).unwrap();
+        assert!(!layouts.transfers.is_empty());
+        for (key, operand) in &layouts.transfers {
+            for delta in [7, 19] {
+                let mut changed = GeneratedWorkLayouts {
+                    cache_inline_bytes: layouts.cache_inline_bytes,
+                    transfers: layouts.transfers.clone(),
+                };
+                changed.transfers.get_mut(key).unwrap().inline_bytes =
+                    Some(operand.inline_bytes.unwrap().checked_add(delta).unwrap());
+                let evaluated = shape.evaluate(expression, &changed, origin).unwrap();
+                let mut expected_max = [0_u64; 14];
+                let mut changed_declarations = 0_usize;
+                for (declaration, body) in &expression.source.declarations {
+                    let copied = transfer_copies(key, declaration, body)
+                        .checked_mul(delta)
+                        .unwrap();
+                    changed_declarations = changed_declarations
+                        .checked_add(usize::from(copied > 0))
+                        .unwrap();
+                    for (unit, maximum) in expected_max.iter_mut().enumerate() {
+                        let expected = baseline.coefficients[declaration][unit][0]
+                            .unwrap()
+                            .checked_add(if unit == 7 { copied } else { 0 })
+                            .unwrap();
+                        assert_eq!(
+                            evaluated.coefficients[declaration][unit],
+                            [Some(expected), Some(0), Some(0)],
+                            "{key:?}/{declaration:?}/unit {unit}"
+                        );
+                        let ratio = expected
+                            .checked_div(1024)
+                            .unwrap()
+                            .checked_add(u64::from(expected.checked_rem(1024).unwrap() != 0))
+                            .unwrap();
+                        assert_eq!(evaluated.declaration_ratios[declaration][unit], ratio);
+                        *maximum = (*maximum).max(ratio);
+                    }
+                }
+                assert!(
+                    changed_declarations > 0,
+                    "every transfer has an actual declaration consumer: {key:?}"
+                );
+                assert_eq!(evaluated.component_maxima, expected_max);
+            }
+        }
+    }
+
+    #[test]
+    fn fake_declaration_coefficients_and_q_have_an_independent_literal_oracle() {
+        let first = ("fake_schema".into(), "FakeParameters".into());
+        let second = ("fake_other".into(), "OtherParameters".into());
+        // Toy declaration: 2 own visits, one scalar, and four 3-byte
+        // representation handoffs. No generated-kernel evaluator is the oracle.
+        let actual = super::coefficient_functions(
+            [
+                (
+                    first.clone(),
+                    [2, 0, 0, 0, 0, 1, 0, 12, 0, 0, 4, 0, 0, 0].map(Some),
+                ),
+                (
+                    second.clone(),
+                    [0, 1025, 0, 0, 0, 0, 0, 2049, 0, 0, 0, 0, 0, 0].map(Some),
+                ),
+            ],
+            [1024, 16, 128],
+        )
+        .unwrap();
+        assert_eq!(
+            actual.coefficients[&first],
+            [2, 0, 0, 0, 0, 1, 0, 12, 0, 0, 4, 0, 0, 0].map(|value| [
+                Some(value),
+                Some(0),
+                Some(0)
+            ])
+        );
+        assert_eq!(
+            actual.declaration_ratios[&first],
+            [1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0]
+        );
+        assert_eq!(
+            actual.declaration_ratios[&second],
+            [0, 2, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            actual.component_maxima,
+            [1, 2, 0, 0, 0, 1, 0, 3, 0, 0, 1, 0, 0, 0]
+        );
     }
 
     fn fresh_shape(

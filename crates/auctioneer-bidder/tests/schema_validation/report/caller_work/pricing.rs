@@ -30,8 +30,6 @@ pub(in crate::schema_validation::report) enum Refusal {
     Layout(LayoutOperand),
     NodeLayout,
     Numeric,
-    UnapprovedBoxBorrow,
-    UnretainedCloneBody,
     RetirementDelegated,
 }
 
@@ -41,6 +39,8 @@ pub(in crate::schema_validation::report) struct SourceCaps {
     pub impressions: u64,
     // Bound to the original full-root key-byte lineage, not schema B.
     pub key_bytes: u64,
+    // The coordinator's source-derived callback invocation population.
+    pub clock_upper: u64,
 }
 
 impl SourceCaps {
@@ -58,7 +58,7 @@ impl SourceCaps {
                 .checked_mul(self.impressions)
                 .ok_or(Refusal::Overflow),
             PopulationAxis::Native | PopulationAxis::Errors => native(),
-            PopulationAxis::Clock => native()?.checked_mul(3).ok_or(Refusal::Overflow),
+            PopulationAxis::Clock => Ok(self.clock_upper),
             // source::inspect resolves the actual source view occurrences.
             PopulationAxis::Views => Err(Refusal::Population),
         }
@@ -108,7 +108,7 @@ struct Context<'a, L> {
     caps: SourceCaps,
     layouts: &'a L,
     node_bytes: u64,
-    wrappers: Option<&'a WrapperScope>,
+    wrappers: &'a WrapperScope,
 }
 
 const OWN: &[usize] = &[0, 1, 5];
@@ -148,16 +148,6 @@ fn retain_row(ledger: &WorkLedger) -> Result<[u64; 14], Refusal> {
         return Err(Refusal::Numeric);
     }
     row(ledger, PUSH)
-}
-
-fn unapproved(kernel: &Kernel) -> Result<(), Refusal> {
-    if matches!(kernel, Kernel::BorrowedView { .. }) {
-        Err(Refusal::UnapprovedBoxBorrow)
-    } else if matches!(kernel, Kernel::CloneKey { .. }) {
-        Err(Refusal::UnretainedCloneBody)
-    } else {
-        Ok(())
-    }
 }
 
 impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
@@ -202,9 +192,6 @@ impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
     }
 
     fn kernel(&self, kernel: &Kernel) -> Result<[u64; 14], Refusal> {
-        if self.wrappers.is_none() {
-            unapproved(kernel)?;
-        }
         match kernel {
             Kernel::Primitive { calls } => row(
                 &self
@@ -297,7 +284,7 @@ impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
     }
 
     fn cloned_key(&self, calls: &Count) -> Result<[u64; 14], Refusal> {
-        let scope = self.wrappers.ok_or(Refusal::UnretainedCloneBody)?;
+        let scope = self.wrappers;
         let moved = [
             self.transfer(&scope.layout(WrapperPort::BoxChild), 4)?,
             self.transfer(&scope.layout(WrapperPort::KeyReturn), 4)?,
@@ -327,7 +314,7 @@ impl<L: Fn(&LayoutOperand) -> Option<u64>> Context<'_, L> {
     }
 
     fn borrowed_name(&self, calls: &Count) -> Result<[u64; 14], Refusal> {
-        let scope = self.wrappers.ok_or(Refusal::UnapprovedBoxBorrow)?;
+        let scope = self.wrappers;
         let moved = [self.transfer(&scope.layout(WrapperPort::NameView), 4)?];
         let wrapper = self
             .numeric
@@ -589,7 +576,7 @@ pub(in crate::schema_validation::report) fn evaluate(
         caps,
         layouts: &immutable,
         node_bytes: node.node_bytes,
-        wrappers: Some(&source.wrappers),
+        wrappers: &source.wrappers,
     };
     let mut result = PricedCaller {
         units: [0; 14],
@@ -613,11 +600,15 @@ pub(in crate::schema_validation::report) fn evaluate(
 }
 
 #[cfg(test)]
-pub(super) fn assert_numeric_controls(numeric: &CurrentPremiseObservation) {
+pub(super) fn assert_numeric_controls(
+    source: &CallerWorkParts,
+    numeric: &CurrentPremiseObservation,
+) {
     let caps = SourceCaps {
         scopes: 2,
         impressions: 3,
         key_bytes: 17,
+        clock_upper: 18,
     };
     let layouts = |_operand: &LayoutOperand| Some(7);
     let context = Context {
@@ -625,7 +616,7 @@ pub(super) fn assert_numeric_controls(numeric: &CurrentPremiseObservation) {
         caps,
         layouts: &layouts,
         node_bytes: 37,
-        wrappers: None,
+        wrappers: &source.wrappers,
     };
     assert_message_and_push(&context);
     assert_retain_and_refusals(&context);
@@ -681,6 +672,7 @@ pub(super) fn assert_actual_source(source: &CallerWorkParts, numeric: &CurrentPr
             scopes,
             impressions: 3,
             key_bytes: 17,
+            clock_upper: scopes.checked_mul(9).unwrap(),
         };
         let priced = evaluate(source, numeric, caps, &|_operand| Some(7), nodes).unwrap();
         if scopes == 0 {
@@ -748,10 +740,11 @@ fn assert_wrapper_effects(source: &CallerWorkParts, numeric: &CurrentPremiseObse
             scopes: 2,
             impressions: 3,
             key_bytes: 17,
+            clock_upper: 18,
         },
         layouts: &layouts,
         node_bytes: 37,
-        wrappers: Some(&source.wrappers),
+        wrappers: &source.wrappers,
     };
     assert_eq!(
         context.kernel(&Kernel::CloneKey {
@@ -901,6 +894,7 @@ fn assert_stable_layout_reads(
             scopes: 0,
             impressions: 3,
             key_bytes: 17,
+            clock_upper: 0,
         },
         &data,
         nodes,
@@ -918,8 +912,7 @@ fn assert_stable_layout_reads(
 #[cfg(test)]
 mod tests {
     use super::{
-        Count, Id, Kernel, LayoutOperand, PopulationAxis, Refusal, SourceCaps, assign_layouts,
-        count, scale, unapproved,
+        Count, Id, LayoutOperand, PopulationAxis, Refusal, SourceCaps, assign_layouts, count, scale,
     };
     use std::cell::Cell;
 
@@ -990,19 +983,21 @@ mod tests {
             scopes: 2,
             impressions: 3,
             key_bytes: 17,
+            clock_upper: 47,
         };
         for (axis, expected) in [
             (PopulationAxis::Scopes, 2),
             (PopulationAxis::Impressions, 3),
             (PopulationAxis::Predicates, 6),
             (PopulationAxis::Native, 6),
-            (PopulationAxis::Clock, 18),
+            (PopulationAxis::Clock, 47),
             (PopulationAxis::Errors, 6),
         ] {
             assert_eq!(count(&Count::PopulationAxis(axis), caps), Ok(expected));
         }
         let empty = SourceCaps {
             impressions: 0,
+            clock_upper: 11,
             ..caps
         };
         assert_eq!(
@@ -1015,7 +1010,7 @@ mod tests {
         );
         assert_eq!(
             count(&Count::PopulationAxis(PopulationAxis::Clock), empty),
-            Ok(6)
+            Ok(11)
         );
         assert_eq!(
             count(&Count::PopulationAxis(PopulationAxis::Errors), empty),
@@ -1033,6 +1028,7 @@ mod tests {
             scopes: u64::MAX,
             impressions: 2,
             key_bytes: 0,
+            clock_upper: 7,
         };
         assert_eq!(
             count(&Count::PopulationAxis(PopulationAxis::Predicates), caps),
@@ -1052,22 +1048,6 @@ mod tests {
         assert_eq!(
             count(&Count::Maximum(Vec::new()), caps),
             Err(Refusal::Population)
-        );
-    }
-
-    #[test]
-    fn unapproved_implicit_operations_refuse_even_at_zero() {
-        assert_eq!(
-            unapproved(&Kernel::BorrowedView {
-                calls: Count::Literal(0)
-            }),
-            Err(Refusal::UnapprovedBoxBorrow)
-        );
-        assert_eq!(
-            unapproved(&Kernel::CloneKey {
-                calls: Count::Literal(0)
-            }),
-            Err(Refusal::UnretainedCloneBody)
         );
     }
 }

@@ -8,8 +8,8 @@
 //! The arithmetic fixture's remaining bindings still compare supplied DATA.
 //! Registry identity alone does not prove operation applicability. Approval records
 //! belong to documentation, not executable data or validation conditions.
-//! Effect arithmetic remains unqualified DATA. Full operation applicability,
-//! lifetime/covered-by composition and all five derivations remain incomplete.
+//! Effect arithmetic remains unqualified DATA. The report separately requires
+//! complete applicability, lifetime/covered-by composition and all five derivations.
 
 use super::{PrimitiveSource, WorkLedger, source_syntax::OriginalCall};
 use crate::schema_build::{
@@ -464,6 +464,11 @@ pub(in crate::schema_validation) struct CurrentPremiseObservation {
 }
 
 impl CurrentPremiseObservation {
+    #[cfg(test)]
+    pub(in crate::schema_validation) fn clear_r1_for_control(&mut self) {
+        self.constants.helpers.r1_compare_base[0] = None;
+    }
+
     // Exact existing technical/source binding only; no approval metadata,
     // source loading or numerical evaluation is performed by this accessor.
     pub(in crate::schema_validation) fn source_binding(&self) -> &Value {
@@ -1092,6 +1097,18 @@ pub(in crate::schema_validation) fn validate_dependencies(
 ) -> Result<Qualification, Refusal> {
     validate_engine(engine, engine_features)?;
     let reviewed = [
+        (
+            "serde",
+            "1.0.229",
+            "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+            &["alloc", "default", "derive", "rc", "serde_derive", "std"][..],
+        ),
+        (
+            "serde_core",
+            "1.0.229",
+            "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+            &["alloc", "rc", "result", "std"][..],
+        ),
         (
             "serde_json",
             "1.0.150",
@@ -3123,6 +3140,18 @@ pub(in crate::schema_validation) mod tests {
     pub(in crate::schema_validation) fn registry_fixture() -> RegistryProjection {
         let rows = [
             (
+                "serde",
+                "1.0.229",
+                "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+                &["alloc", "default", "derive", "rc", "serde_derive", "std"][..],
+            ),
+            (
+                "serde_core",
+                "1.0.229",
+                "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+                &["alloc", "rc", "result", "std"][..],
+            ),
+            (
                 "serde_json",
                 "1.0.150",
                 "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
@@ -3344,7 +3373,15 @@ pub(in crate::schema_validation) mod tests {
             check_registry_fixture(&registry_fixture()),
             Ok(Qualification::Unqualified)
         );
-        let names = ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"];
+        let names = [
+            "serde",
+            "serde_core",
+            "serde_json",
+            "itoa",
+            "zmij",
+            "uuid-simd",
+            "vsimd",
+        ];
         let fields: [(&str, &str, RegistryIdentitySlot); 3] = [
             ("version", "99.0.0", |package| &mut package.version),
             (
@@ -3388,7 +3425,7 @@ pub(in crate::schema_validation) mod tests {
                     .insert("fake_other_dependency".into(), original)
                     .is_none()
             );
-            assert_eq!(renamed.packages.len(), 5);
+            assert_eq!(renamed.packages.len(), 7);
             assert_eq!(
                 check_registry_fixture(&renamed),
                 Err(Refusal::RegistryCoverage)
@@ -3413,7 +3450,15 @@ pub(in crate::schema_validation) mod tests {
             check_registry_fixture(&registry_fixture()),
             Ok(Qualification::Unqualified)
         );
-        for name in ["serde_json", "itoa", "zmij", "uuid-simd", "vsimd"] {
+        for name in [
+            "serde",
+            "serde_core",
+            "serde_json",
+            "itoa",
+            "zmij",
+            "uuid-simd",
+            "vsimd",
+        ] {
             let original = registry_fixture();
             for feature in &original.packages[name].features {
                 let mut missing = registry_fixture();
