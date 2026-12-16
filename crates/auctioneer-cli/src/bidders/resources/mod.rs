@@ -852,6 +852,7 @@ fn source_identity_at(root: &Path) -> Result<Identity, Error> {
     )
 }
 
+#[derive(Clone, Copy)]
 enum SdkIdentityMode {
     Current,
     Historical,
