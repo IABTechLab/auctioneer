@@ -50,6 +50,32 @@ mod tests {
                 .any(|flag| flag.as_str() == Some("enable_weak_ref"))
         }));
     }
+
+    #[test]
+    fn deployment_enables_request_cancellation_signals() {
+        let config: toml::Value = toml::from_str(include_str!("../wrangler.toml")).unwrap();
+        let flags = config
+            .get("compatibility_flags")
+            .and_then(toml::Value::as_array);
+        assert!(flags.is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|flag| flag.as_str() == Some("enable_request_signal"))
+        }));
+    }
+
+    #[test]
+    fn deployment_enables_outbound_cache_options() {
+        let config: toml::Value = toml::from_str(include_str!("../wrangler.toml")).unwrap();
+        let flags = config
+            .get("compatibility_flags")
+            .and_then(toml::Value::as_array);
+        assert!(flags.is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|flag| flag.as_str() == Some("cache_option_enabled"))
+        }));
+    }
 }
 
 // EdgeZero feature/extensible-cli (post-2277072): `run_app` loads the

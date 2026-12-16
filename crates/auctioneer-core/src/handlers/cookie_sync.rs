@@ -1080,6 +1080,73 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn cookie_sync_account_and_uid_merge_errors_precede_later_faults() {
+        let app: AuctioneerAppConfig =
+            toml::from_str("schema_version = 1\n[accounts.disabled]\ndisabled = true\n").unwrap();
+        let mut host = configured_sync_host();
+        host.user_sync.as_mut().unwrap().allowed_origins = vec!["https://publisher.example".into()];
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "origin",
+            HeaderValue::from_static("https://publisher.example"),
+        );
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_str(&format!("auctioneer_uid={}", "x".repeat(25_000))).unwrap(),
+        );
+        // These application stages follow ingress acceptance. The registered
+        // App separately checks that this original workload is refused there.
+        for (account, gdpr, expected) in [
+            (
+                Some("disabled"),
+                0_i32,
+                b"account is disabled, please reach out to the prebid server host\n".as_slice(),
+            ),
+            (
+                Some(""),
+                0_i32,
+                b"cookie resource limit exceeded\n".as_slice(),
+            ),
+            (None, 2_i32, b"cookie resource limit exceeded\n".as_slice()),
+        ] {
+            let mut payload = json!({"bidders": ["fake_aaa"], "gdpr": gdpr});
+            if let Some(account_value) = account {
+                payload["account"] = json!(account_value);
+            }
+            let raw = serde_json::to_vec(&payload).unwrap();
+            let request = wire::parse_cookie_sync_body(&raw, 64).unwrap();
+            let response = decorate_response(
+                respond(&request, &headers, &app, &host, now(), &SeededRng::new(1)),
+                &headers,
+                &host,
+            );
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(body(&response), expected);
+            assert_eq!(
+                response.headers()["content-type"],
+                "text/plain; charset=utf-8"
+            );
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            assert!(!response.headers().contains_key("set-cookie"));
+            assert_eq!(
+                response.headers()["access-control-allow-origin"],
+                "https://publisher.example"
+            );
+            assert_eq!(
+                response.headers()["access-control-allow-credentials"],
+                "true"
+            );
+            assert!(
+                response.headers()["vary"]
+                    .to_str()
+                    .unwrap()
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("origin"))
+            );
+        }
+    }
+
+    #[test]
     fn cookie_sync_request_false_overrides_account_cooperative_true() {
         let mut host = configured_sync_host();
         host.user_sync

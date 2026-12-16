@@ -26,29 +26,46 @@ The field-metadata compiler tests require `rust-src` with the pinned toolchain:
 their diagnostics include standard-library source excerpts. CI installs the same
 component; do not regenerate snapshots to compensate for missing Rust sources.
 
-The current EdgeZero dependency is the immutable PR #275 integration revision
-`0e2a58ae54860842c3490ff2ad2d79897bb06b37`, not a moving branch selector.
-Acquisition requires that upstream Git object to remain available. A missing
-object is a source-availability failure, not a failed runtime test; do not
-silently select another revision. Resolve the actual fetched checkout for
+The current EdgeZero dependency selects the official `v1.0.0` tag at
+`https://github.com/IABTechLab/edgezero`, resolved to
+`cfcbfd2f41934176bef8f1c48b5a91a927a42e28`. The tag and resolved commit must both
+match the [approved source contract](../superpowers/specs/2026-12-12-edgezero-v1-alignment-design.md#2-frozen-inputs-and-source-selection).
+A missing object or moved tag blocks acquisition; do not silently select
+another revision. Resolve the actual fetched checkout for
 SDK-dependent tests rather than guessing Cargo's cache directory:
 
 ```sh
 set -euo pipefail
-pin=0e2a58ae54860842c3490ff2ad2d79897bb06b37
+pin=cfcbfd2f41934176bef8f1c48b5a91a927a42e28
 metadata=$(mktemp)
 cargo metadata --locked --offline --format-version 1 > "$metadata"
-manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero.git?rev=$pin#$pin" '
+manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#$pin" '
   [.packages[] | select(.name == "edgezero-cli")]
   | if length == 1 and .[0].source == $source
+      and (.[0].manifest_path | type == "string")
+      and (.[0].manifest_path | startswith("/"))
+      and (.[0].manifest_path | test("[\\r\\n]") | not)
     then .[0].manifest_path
     else error("expected exactly one pinned edgezero-cli dependency") end
 ' "$metadata")
 rm "$metadata"
 export EDGEZERO_SDK_ROOT
-EDGEZERO_SDK_ROOT=$(/usr/bin/git --no-replace-objects -C "$(dirname -- "$manifest")" rev-parse --show-toplevel)
+sdk_root_file=$(mktemp)
+/usr/bin/git --no-replace-objects -C "$(dirname -- "$manifest")" rev-parse --show-toplevel > "$sdk_root_file"
+EDGEZERO_SDK_ROOT=$(jq -erRs '
+  if endswith("\n") then .[:-1] else . end
+  | if startswith("/") and (test("[\\r\\n]") | not)
+    then . else error("invalid SDK checkout path") end
+' "$sdk_root_file")
+rm "$sdk_root_file"
 test "$(/usr/bin/git --no-replace-objects -C "$EDGEZERO_SDK_ROOT" rev-parse HEAD)" = "$pin"
 ```
+
+CI uses [the same locator](../../.github/workflows/scripts/test/locate-pinned-sdk.sh)
+and writes one `EDGEZERO_SDK_ROOT=/absolute/path` record to a fresh private
+regular `GITHUB_ENV` file. Import that record as literal data using the
+[reviewed single-record loop](../superpowers/plans/2026-12-12-edgezero-v1-alignment.md#task-5-update-active-identities-acquisition-and-current-proof-claims),
+never by sourcing or evaluating the environment-file contents.
 
 Archive tests also require the pinned yq/jq tools described in
 [provider-handler preparation](provider-handlers.md). Git provenance tests

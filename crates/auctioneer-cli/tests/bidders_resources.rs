@@ -195,8 +195,10 @@ mod tests {
         assert_eq!(row["effective_limits"]["max_config_json_nodes"], 8_192_u32);
         assert_eq!(
             row["construction_costs"]["fixed_per_auction_bytes"],
-            // Audit/scope, wire shape, and measured native bridge owners.
-            800_u64 + 32 + (19_160 + 96)
+            // Audit/scope, wire shape, and independently measured native owners.
+            // Keep the old baseline; DWARF adds 448 SDK + 40 HTTP frame bytes.
+            // See docs/testing/evidence/edgezero-v1-implementation-20261214.md.
+            800_u64 + 32 + (19_160 + 96 + 448 + 40)
         );
         assert_eq!(
             row["construction_costs"]["reusable_scratch_bytes"],

@@ -198,16 +198,11 @@ async fn check_baseline_identity(
     let lock = git.blob(base, "Cargo.lock").await?;
     let manifest_bytes = git.blob(base, "Cargo.toml").await?;
     let versions_bytes = git.blob(base, ".tool-versions").await?;
-    let manifest: toml::Value =
-        toml::from_str(from_utf8(&manifest_bytes).map_err(|_error| Error::ResourceInput)?)
-            .map_err(|_error| Error::ResourceInput)?;
-    let pinned_sdk = manifest
-        .get("workspace")
-        .and_then(|value| value.get("dependencies"))
-        .and_then(|value| value.get("edgezero-core"))
-        .and_then(|value| value.get("rev"))
-        .and_then(toml::Value::as_str)
-        .ok_or(Error::ResourceInput)?;
+    let pinned_sdk = super::resolved_sdk_revision(
+        from_utf8(&manifest_bytes).map_err(|_error| Error::ResourceInput)?,
+        from_utf8(&lock).map_err(|_error| Error::ResourceInput)?,
+        super::SdkIdentityMode::Historical,
+    )?;
     let versions = from_utf8(&versions_bytes).map_err(|_error| Error::ResourceInput)?;
     let rust: Vec<_> = versions
         .lines()
@@ -846,14 +841,26 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../Cargo.lock"
         ))));
-        let manifest: toml::Value = toml::from_str(include_str!(concat!(
+        let locked: toml::Value = toml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../Cargo.toml"
+            "/../../Cargo.lock"
         )))
         .unwrap();
-        let sdk = manifest["workspace"]["dependencies"]["edgezero-core"]["rev"]
-            .as_str()
-            .unwrap();
+        let sdk_sources: Vec<_> = locked["package"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|package| package["name"].as_str() == Some("edgezero-core"))
+            .map(|package| package["source"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            sdk_sources,
+            [
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            ]
+        );
+        let sdk = sdk_sources[0].rsplit_once('#').unwrap().1;
+        assert_eq!(sdk, "cfcbfd2f41934176bef8f1c48b5a91a927a42e28");
         let compiler = build.compiler_verbose;
         check_baseline_identity(&git, &repository.base, &lock, sdk, &compiler)
             .await
@@ -893,6 +900,96 @@ mod tests {
                 Err(Error::ResourceInput),
                 "{versions:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn baseline_sdk_pairs_remain_bound_to_both_frozen_blobs() {
+        let repository = Repository::new();
+        let git = Git::open(repository.root()).await.unwrap();
+        for (selector, revision, source) in [
+            (
+                serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0"}),
+                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+            ),
+            (
+                serde_json::json!({"git": "https://github.com/IABTechLab/edgezero.git", "rev": "ea2549fb13728debf5afc34da2e70593061aa05f"}),
+                "ea2549fb13728debf5afc34da2e70593061aa05f",
+                "git+https://github.com/IABTechLab/edgezero.git?rev=ea2549fb13728debf5afc34da2e70593061aa05f#ea2549fb13728debf5afc34da2e70593061aa05f",
+            ),
+        ] {
+            let manifest_fixture =
+                serde_json::json!({"workspace": {"dependencies": {"edgezero-core": selector}}});
+            let manifest = toml::to_string(&manifest_fixture).unwrap();
+            let lock = toml::to_string(&serde_json::json!({"version": 4_u32, "package": [{"name": "edgezero-core", "version": "0.1.0", "source": source}]})).unwrap();
+            repository.stage("Cargo.toml", &manifest);
+            repository.stage("Cargo.lock", &lock);
+            // The compiler claim and declaration are synthetic and independently matched.
+            repository.stage(".tool-versions", "rust 1.2.3\n");
+            let valid = repository.commit();
+            let digest = hex::encode(sha2::Sha256::digest(lock.as_bytes()));
+            check_baseline_identity(&git, &valid, &digest, revision, "rustc 1.2.3 (fixture)\n")
+                .await
+                .unwrap();
+            // A later mutable manifest/lock cannot invalidate the valid frozen pair.
+            fs::write(repository.root().join("Cargo.toml"), "later manifest\n").unwrap();
+            fs::write(repository.root().join("Cargo.lock"), "later lock\n").unwrap();
+            check_baseline_identity(&git, &valid, &digest, revision, "rustc 1.2.3 (fixture)\n")
+                .await
+                .unwrap();
+            for path in ["Cargo.toml", "Cargo.lock"] {
+                repository.stage("Cargo.toml", &manifest);
+                repository.stage("Cargo.lock", &lock);
+                let mismatched = if path == "Cargo.toml" {
+                    let mut changed_manifest = manifest_fixture.clone();
+                    assert!(
+                        changed_manifest["workspace"]["dependencies"]["edgezero-core"]
+                            .get("git")
+                            .is_some()
+                    );
+                    changed_manifest["workspace"]["dependencies"]["edgezero-core"]["git"] =
+                        serde_json::json!("https://github.com/unrelated/edgezero");
+                    toml::to_string(&changed_manifest).unwrap()
+                } else {
+                    let (prefix, original_revision) = source.rsplit_once('#').unwrap();
+                    assert_eq!(original_revision, revision);
+                    toml::to_string(&serde_json::json!({"version": 4_u32, "package": [{"name": "edgezero-core", "version": "0.1.0",
+                        "source": format!("{prefix}#0123456789abcdef0123456789abcdef01234567")
+                    }]})).unwrap()
+                };
+                repository.stage(path, &mismatched);
+                let frozen = repository.commit();
+                let frozen_digest = hex::encode(sha2::Sha256::digest(if path == "Cargo.lock" {
+                    mismatched.as_bytes()
+                } else {
+                    lock.as_bytes()
+                }));
+                assert_eq!(
+                    check_baseline_identity(
+                        &git,
+                        &frozen,
+                        &frozen_digest,
+                        revision,
+                        "rustc 1.2.3 (fixture)\n"
+                    )
+                    .await,
+                    Err(Error::ResourceInput)
+                );
+                fs::write(repository.root().join("Cargo.toml"), &manifest).unwrap();
+                fs::write(repository.root().join("Cargo.lock"), &lock).unwrap();
+                assert_eq!(
+                    check_baseline_identity(
+                        &git,
+                        &frozen,
+                        &frozen_digest,
+                        revision,
+                        "rustc 1.2.3 (fixture)\n"
+                    )
+                    .await,
+                    Err(Error::ResourceInput)
+                );
+            }
         }
     }
 

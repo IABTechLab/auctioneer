@@ -39,8 +39,10 @@ The SDK archive tests are ordinary Rust unit tests, including in workspace
 `--all-targets` and standalone CLI runs, not optional JS tests. They use an
 explicit `EDGEZERO_SDK_ROOT`, or discover the dependency checkout through locked,
 offline Cargo metadata. A missing or invalid root fails rather than skips.
-The checkout must come from [IABTechLab/edgezero PR #275](https://github.com/IABTechLab/edgezero/pull/275)
-at exactly `0e2a58ae54860842c3490ff2ad2d79897bb06b37`. Follow the
+The checkout must come from the official
+[IABTechLab/edgezero `v1.0.0` release](https://github.com/IABTechLab/edgezero/tree/cfcbfd2f41934176bef8f1c48b5a91a927a42e28)
+at exactly `cfcbfd2f41934176bef8f1c48b5a91a927a42e28`, with lock source
+`git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28`. Follow the
 [fresh-checkout bootstrap](development.md#fresh-checkout) before offline runs;
 an empty cache cannot fetch a Git revision in offline mode.
 Historical evidence retains the SDK revision it actually exercised; this
@@ -50,12 +52,26 @@ pinned yq, and uses structured metadata JSON plus jq to select exactly one
 pinned `edgezero-cli` dependency. `/usr/bin/git --no-replace-objects` verifies
 the checkout revision before a newline-checked private path is appended to
 `GITHUB_ENV`. No YAML environment declaration may shadow that SDK selection.
+Read the single expected assignment as literal data; never source or evaluate
+the CI environment-file format. Missing, duplicate, unexpected, relative or
+CR/newline-bearing records refuse the handoff.
 All setup precedes every Rust test command that executes the archive controls.
 The verifier checks the SDK script/common helper against Git with replacement
 refs disabled before executing either. It runs
 only the SDK's offline `prepare-release.sh`, never deploy or provider CLIs.
 Node 24 remains for browser controls; external provider CLI runtimes remain
 provider-owned. Neither is an implementation dependency of these two harnesses.
+
+At Auctioneer's HTTP handler boundary, implicit device-IP filling accepts only
+SDK metadata classified as `Fastly`, `Cloudflare`, `AuthenticatedHeader`,
+`TrustedForwarded` or `TrustedXForwardedFor`. Fastly uses its runtime visitor
+address; Cloudflare requires the SDK's `direct_ingress` declaration; Spin
+accepts only an SDK-admitted authenticated header; Axum retains its configured
+trusted-chain behavior. Raw IP headers, direct peers and every peer fallback
+remain rejected. Absent or unsupported metadata leaves the implicit IP unset.
+This is the December 16 maintainer-confirmed
+[approved trust amendment](../superpowers/specs/2026-12-12-edgezero-v1-alignment-design.md#approved-client-ip-amendment);
+the raw-model `RequestHeaders` API remains available to its explicit callers.
 
 ## Evidence Boundary
 
@@ -152,7 +168,7 @@ untracked Rust modules/build inputs and ignored files under those input roots.
 It does not use Git's tracked-file list as the build-input inventory. Traversal
 excludes only generated `target` directories at actual Cargo package/workspace
 roots, identified from structured Cargo manifests; this includes the nested
-`crates/auctioneer-config/target/build_failure_harness` cache. Workspace-root build
+`crates/auctioneer-config-data/target/build_failure_harness` cache. Workspace-root build
 output is outside the declared source roots. This is not a blanket exclusion of
 all directories named `target`: `src/target.rs`, `src/target/mod.rs` and ignored
 Rust source files remain inputs. Cache creation, changes and removal must not
@@ -170,23 +186,23 @@ The generated build command is, with the selected provider/target substituted:
 ```sh
 cargo build --offline --locked --no-default-features --message-format=json \
   --target wasm32-wasip2 --profile release \
-  -p auctioneer-adapter-spin -p auctioneer-config \
-  --features auctioneer-config/test-harness-override \
+  -p auctioneer-adapter-spin -p auctioneer-config-data \
+  --features auctioneer-config-data/test-harness-override \
   --features auctioneer-adapter-spin/spin
 ```
 
 Run from the source root in a credential-free build environment with
 `CARGO_TARGET_DIR=WORK/cargo-target` and
-`AUCTIONEER__BIDDER_INFO__DIR=WORK/bidder-info`. Other Auctioneer overrides must be absent,
-especially defaults, insecure bidder-info and disclosure directories. Do not
+`AUCTIONEER__BIDDERS__DIR=WORK/bidders`. Other Auctioneer overrides must be absent,
+especially defaults, insecure bidders and disclosure directories. Do not
 inherit `RUSTFLAGS`, alternate Cargo profiles/configs or runtime endpoint overlays.
 Use only the approved toolchain/cache environment. Do not enable `insecure-bidders`.
 
 | Provider   | Actual WASM Target       | Profile   | Required Features                                       |
 | ---------- | ------------------------ | --------- | ------------------------------------------------------- |
-| Cloudflare | `wasm32-unknown-unknown` | `release` | `cloudflare`, `auctioneer-config/test-harness-override` |
-| Fastly     | `wasm32-wasip1`          | `release` | `fastly`, `auctioneer-config/test-harness-override`     |
-| Spin       | `wasm32-wasip2`          | `release` | `spin`, `auctioneer-config/test-harness-override`       |
+| Cloudflare | `wasm32-unknown-unknown` | `release` | `cloudflare`, `auctioneer-config-data/test-harness-override` |
+| Fastly     | `wasm32-wasip1`          | `release` | `fastly`, `auctioneer-config-data/test-harness-override`     |
+| Spin       | `wasm32-wasip2`          | `release` | `spin`, `auctioneer-config-data/test-harness-override`       |
 
 Capture the start epoch in milliseconds **before** the command and private Cargo
 JSON stdout separately from stderr. Compose the closed capture request with the
@@ -197,15 +213,35 @@ Only after a zero build exit, run:
 auctioneer-cli qualify providers capture-build --input "$PRIVATE/capture-build.json"
 ```
 
-It requires a successful Cargo completion,
-actual `auctioneer_config` feature observation, a release-profile adapter artifact,
-and the emitted WASM filename inside the isolated target/profile. It computes the
-artifact digest, checks freshness and rejects repository-target fallback.
+It requires a successful Cargo completion, an `auctioneer_config_data` guest
+library with exactly `test-harness-override`, a release-profile adapter artifact,
+and the emitted WASM filename inside the isolated target/profile. Config-library
+source identity and every emitted library/metadata filename must match the frozen
+preparation. A separate host build-dependency library may have no features or
+exactly `test-harness-override`; it cannot supply the required guest proof. Unknown,
+mixed, or noncanonical library paths and extra host features are rejected. It
+computes the artifact digest, checks freshness and rejects repository-target fallback.
+On Unix, a fresh Fastly bin may be Cargo's two-link promotion: the emitted
+`auctioneer-adapter-fastly.wasm` and one same-inode
+`deps/auctioneer_adapter_fastly-<16 lowercase hex>.wasm` inside that exact
+isolated target/profile. Capture validates the original path, bin/source proof,
+header, size and original modification time before transferring its bytes into
+an exclusive single-link file at the emitted primary path. It preserves the
+observed modification time and keeps the Cargo `deps` alias. Other hardlink
+shapes refuse; Cloudflare and Spin receive no new hardlink allowance. Receipts
+and handoffs retain the strict single-link checks.
+
+Finish Cargo and close every writer before capture, and keep the private output
+directory exclusive throughout capture. Stable metadata checks detect observed
+changes; they cannot revoke preexisting write handles or make the final check
+and atomic replacement an inode compare-and-swap. Source, configuration and
+fixture inputs must remain frozen throughout this transfer and handoff.
+
 The receipt also binds `fixture_metadata_sha256`; a receipt for another isolated
 fixture cannot be reused merely because its source revision/features match.
 Synthetic eight-byte WASMs in unit tests are control inputs, not compiled Apps.
 
-The existing `crates/auctioneer-config/build.rs` reads the override only when
+The existing `crates/auctioneer-config-data/build.rs` reads the override only when
 `CARGO_FEATURE_TEST_HARNESS_OVERRIDE` is enabled. Production/default builds ignore
 it. This harness does not change that gate, add it to any production manifest,
 or rebuild a production artifact. Production builds must omit the override
