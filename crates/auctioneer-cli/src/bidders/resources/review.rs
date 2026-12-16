@@ -201,6 +201,7 @@ async fn check_baseline_identity(
     let pinned_sdk = super::resolved_sdk_revision(
         from_utf8(&manifest_bytes).map_err(|_error| Error::ResourceInput)?,
         from_utf8(&lock).map_err(|_error| Error::ResourceInput)?,
+        super::SdkIdentityMode::Historical,
     )?;
     let versions = from_utf8(&versions_bytes).map_err(|_error| Error::ResourceInput)?;
     let rust: Vec<_> = versions

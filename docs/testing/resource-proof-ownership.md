@@ -24,8 +24,12 @@ The historical 2026-11-21 selection advanced 20 official PR #275 commits from th
 
 The 2026-12-13 alignment selects the official release and records the complete
 [endpoint source audit](evidence/edgezero-v1-alignment-20261213.md). The approved
-HTTP trust amendment accepts only SDK-verified trusted Forwarded/XFF facts for
-implicit device-IP filling. Its bounded temporary IP text and the SDK's new
+HTTP trust amendment, as confirmed by the maintainer on December 16, accepts
+only the SDK's `Fastly`, `Cloudflare`, `AuthenticatedHeader`,
+`TrustedForwarded` and `TrustedXForwardedFor` source classes for implicit
+device-IP filling. Raw headers, direct peers and peer fallbacks remain
+rejected; Cloudflare's direct-ingress and Spin's authenticated-header admission
+remain SDK-owned prerequisites. Its bounded temporary IP text and the SDK's new
 retained fields are correspondence inputs, not allocator certificates. Current
 source links below identify the release; historical captures and numeric
 thresholds remain unchanged. Actual linked Trusted Server execution and combined

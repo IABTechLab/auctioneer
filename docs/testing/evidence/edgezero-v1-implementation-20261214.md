@@ -1190,3 +1190,27 @@ published before complete authentic managed success. All four `required_fit`
 verdicts remain false; #51/#76 own linked-host execution and combined fit. No
 readiness, formal approval, merge, finding resolution or physical-fit claim is
 made. The preceding 71,804 bytes and December 13 audit remain unchanged.
+
+## Review Correction: Consumer Verification Order
+
+The approved Task 8 order remains in force: the actual Trusted Server consumer
+rerun must name the final supplied Auctioneer head before implementation
+acceptance/readiness or merge. The PR body and earlier CREATOR conversation
+comments incorrectly claimed that the user reversed that order. Those claims
+are withdrawn, not amendments to the approved plan.
+
+The statement above that no replacement request was published is historical,
+not current status. The [December 15 request](https://github.com/IABTechLab/trusted-server/pull/1651#issuecomment-7724156507)
+supplied `71df1b65d647c8f029946d6ff6d03e7829bd8883`; the subsequent
+[consumer adoption receipt](https://github.com/IABTechLab/trusted-server/pull/1651#issuecomment-7759087416)
+names that Auctioneer source and Trusted Server
+`66d02afef8b6954d53ad2cfcc2c572a1396e2799`. Its results apply only to those
+recorded identities. Review repairs change the supplied source and therefore
+require a replacement handoff and affected consumer rerun. A disposable graph
+does not replace the actual consumer receipt.
+
+The [correction on Trusted Server](https://github.com/IABTechLab/trusted-server/pull/1651#issuecomment-7759258729)
+withdraws the inaccurate delivery-order comment. Issue #265 stays open while
+the findings, fresh hosted matrix and final-head consumer receipt are pending.
+Earlier evidence bytes and comments remain unchanged. This append claims no
+new test result, approval, thread acceptance, physical fit or merge.

@@ -124,20 +124,29 @@ store and native provider capabilities are not enabled by this issue.
 ### Approved Client-IP Amendment
 
 During implementation, the endpoint audit established that managed Axum strips
-raw forwarding headers before Auctioneer's handler. The maintainer approved a
-stricter trust rule on 2026-12-13: SDK-verified forwarding metadata is the only
-HTTP-derived source for implicit device-IP filling. This supersedes the earlier
+raw forwarding headers before Auctioneer's handler. **Maintainer amendment,
+2026-12-16:** the user directly confirmed accepting all five SDK-verified edge
+and proxy source classes while rejecting direct peers, peer fallbacks and raw
+IP-header authorities. This replaces the earlier chain-only rule and the
+unattributed December 13 approval claim. It also supersedes the earlier
 compatibility proposal recorded as pending in the immutable
 [source-audit checkpoint](../../testing/evidence/edgezero-v1-alignment-20261213.md).
 
-At the HTTP handler boundary, accept only the SDK's configured trusted proxy
-chain sources, `ClientIpSource::TrustedForwarded` and
-`ClientIpSource::TrustedXForwardedFor`, from
-`RequestContext::client_info()`. Ignore raw `True-Client-IP`, `X-Real-IP` and
-`X-Forwarded-For` as independent authorities, even when they contain a valid
-public address. Do not use direct-peer, peer-fallback, provider network-peer or
-other source classes as a visitor-address fallback. With absent, unavailable
-or unsupported metadata, leave the implicit device IP unset.
+At the HTTP handler boundary, accept only `ClientIpSource::Fastly`,
+`Cloudflare`, `AuthenticatedHeader`, `TrustedForwarded` and
+`TrustedXForwardedFor` from `RequestContext::client_info()`. Use a positive
+source allowlist so future non-exhaustive variants remain rejected. Ignore raw
+`True-Client-IP`, `X-Real-IP` and `X-Forwarded-For` as independent authorities,
+even when they contain a valid public address. Reject `DirectPeer`, every
+`PeerFallback` and all unsupported source classes. With absent or unavailable
+metadata, leave the implicit device IP unset.
+
+Fastly supplies the runtime visitor address. Cloudflare supplies its verified
+`CF-Connecting-IP` fact only when the SDK's `direct_ingress` requirement is met.
+Spin may supply an SDK-admitted authenticated header, never its direct peer.
+Axum continues to accept only its configured trusted proxy-chain facts; it
+does not produce the three added edge/authenticated source classes. Auctioneer
+does not implement another provider-header decoder or authentication path.
 
 Capture only the accepted `Option<IpAddr>` before body reading consumes the
 context; format that bounded address locally for the existing borrowed
@@ -149,7 +158,7 @@ callers; this amendment governs signals obtained from an HTTP request. Preserve
 existing bid-request IP validation, privacy restrictions and explicit payload
 IP handling.
 
-Controls must independently vary trusted/untrusted source class and IPv4/IPv6
+Controls must independently vary accepted/rejected source class and IPv4/IPv6
 address, show that conflicting raw headers cannot override the verified fact,
 and prove that absent/unavailable metadata never supplies a fallback. Exercise
 the real managed Axum path with configured trusted and untrusted peers in

@@ -719,6 +719,7 @@ mod tests {
             "bidder={}&f=b&gdpr=2&account=denied",
             live_catalog::iframe().name()
         );
+        let syncer_fault = format!("bidder={}&f=b&gdpr=2", live_catalog::unsyncable().name);
         let cases = [
             (
                 "query before optout",
@@ -756,6 +757,13 @@ mod tests {
                 b"account is disabled, please reach out to the prebid server host".as_slice(),
             ),
             (
+                "syncer before UID decode and privacy",
+                syncer_fault.as_str(),
+                "uids=invalid",
+                StatusCode::BAD_REQUEST,
+                b"The bidder name provided is not supported by Prebid Server".as_slice(),
+            ),
+            (
                 "privacy before activity",
                 privacy_fault.as_str(),
                 "",
@@ -776,8 +784,27 @@ mod tests {
             );
             assert_wire(&response, status, expected, None, true);
             assert_eq!(response.headers().get("content-type"), None, "{label}");
+            if query == syncer_fault {
+                assert_eq!(app.secrets().reads(), 0, "{label}");
+            }
         }
         assert_eq!(app.store().reads(), cases.len());
+        assert_eq!(app.secrets().reads(), 1);
+        let decode_control = app.dispatch(
+            Method::GET,
+            &live_catalog::redirect().setuid("f=b&gdpr=2"),
+            &[("origin", ORIGIN), ("cookie", "uids=invalid")],
+            Body::empty(),
+        );
+        assert_wire(
+            &decode_control,
+            StatusCode::BAD_REQUEST,
+            b"invalid UID cookie",
+            None,
+            true,
+        );
+        assert_eq!(app.store().reads(), cases.len() + 1);
+        assert_eq!(app.secrets().reads(), 2);
     }
 
     #[test]

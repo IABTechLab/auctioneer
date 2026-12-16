@@ -63,10 +63,13 @@ Node 24 remains for browser controls; external provider CLI runtimes remain
 provider-owned. Neither is an implementation dependency of these two harnesses.
 
 At Auctioneer's HTTP handler boundary, implicit device-IP filling accepts only
-SDK metadata classified as trusted Forwarded or trusted X-Forwarded-For. Raw
-IP headers, direct peers, peer fallbacks and provider network peers do not
-supply a visitor-address fallback. Absent or unsupported metadata leaves the
-implicit IP unset. This is the
+SDK metadata classified as `Fastly`, `Cloudflare`, `AuthenticatedHeader`,
+`TrustedForwarded` or `TrustedXForwardedFor`. Fastly uses its runtime visitor
+address; Cloudflare requires the SDK's `direct_ingress` declaration; Spin
+accepts only an SDK-admitted authenticated header; Axum retains its configured
+trusted-chain behavior. Raw IP headers, direct peers and every peer fallback
+remain rejected. Absent or unsupported metadata leaves the implicit IP unset.
+This is the December 16 maintainer-confirmed
 [approved trust amendment](../superpowers/specs/2026-12-12-edgezero-v1-alignment-design.md#approved-client-ip-amendment);
 the raw-model `RequestHeaders` API remains available to its explicit callers.
 

@@ -1155,8 +1155,11 @@ mod tests {
         }
 
         #[test]
-        fn trusted_chain_sources_accept_both_address_families() {
+        fn verified_edge_and_proxy_sources_accept_both_address_families() {
             for source in [
+                ClientIpSource::Fastly,
+                ClientIpSource::Cloudflare,
+                ClientIpSource::AuthenticatedHeader,
                 ClientIpSource::TrustedForwarded,
                 ClientIpSource::TrustedXForwardedFor,
             ] {
@@ -1179,7 +1182,9 @@ mod tests {
                         Some(parsed_address),
                         "{source:?}"
                     );
-                    assert_http_headers(&raw_headers(None), Some(parsed_address));
+                    for spoofed in [None, Some("9.9.9.9"), Some("2606:4700:4700::1111")] {
+                        assert_http_headers(&raw_headers(spoofed), Some(parsed_address));
+                    }
                 }
             }
         }
@@ -1200,12 +1205,9 @@ mod tests {
         }
 
         #[test]
-        fn non_chain_sources_never_supply_an_implicit_address() {
+        fn direct_peer_and_fallback_sources_never_supply_an_implicit_address() {
             for source in [
-                ClientIpSource::AuthenticatedHeader,
-                ClientIpSource::Cloudflare,
                 ClientIpSource::DirectPeer,
-                ClientIpSource::Fastly,
                 ClientIpSource::PeerFallback(UnavailableReason::Missing),
                 ClientIpSource::PeerFallback(UnavailableReason::NotExposed),
                 ClientIpSource::PeerFallback(UnavailableReason::Rejected),
