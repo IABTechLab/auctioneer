@@ -1638,3 +1638,27 @@ The complete `schema-original-call-data` JSON parses in each source/development 
 These are source lexical counts, not dynamic invocation, cost or target facts. Forwarding's separate alias is deliberately not duplicated. Historical295/1472 figures remain their earlier receipt. Parsing/counting hosted DATA is not local proof/test execution, a replacement source reader or authority for an unapproved row; no uncomputed unpriced-occurrence count is reported as zero. The later numeric-group assertion still fails, so no final source/control GREEN or full acceptance is claimed.
 
 The correcting implementation retains the same already-bound format bytes in SourceHistories and invokes the existing own-source hostname recognizer at the inner population checker, unconditionally including zero callback populations. It checks the candidate tuple, not another numeric history copy, and does not multiply per-cache search counts by the callback population twice. Original expected refusals stay unchanged. The existing unit case adds retained-source semantic mutations and restoration; both negative SourceHistories fixtures preserve original source bytes. No source path, reader, capture, coefficient, runtime/input limit, reservation, job, target or case changes. The sole authorized local strict-Clippy command exits0 in17.10s and whitespace checking exits0. No local tests/proofs/mutations run; the next fixing-head full hosted matrix remains mandatory.
+
+### All Source Derivations Pass; Diagnostic Transport Still Refused
+
+At `b0cb0bf69dd2a8d5dd0ce1eaa58d22535a6628f8`, completed [Run Tests49676674573](https://github.com/IABTechLab/auctioneer/actions/runs/49676674573), [schema owner153014797080](https://github.com/IABTechLab/auctioneer/actions/runs/49676674573/job/153014797080), records:
+
+```text
+test result: ok. 1163 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1030.77s
+schema-source exit: 0
+schema-source-summary exit: 0
+test result: ok. 349 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 148.50s
+schema-controls exit: 0
+schema-controls-summary exit: 0
+conformance-clippy exit: 0
+test result: ok. 313 passed; 0 failed; 0 ignored; 0 measured; 856 filtered out; finished in 277.32s
+validation-test exit: 0
+validation-summary exit: 0
+validation-dispatch exit: 1
+```
+
+Both strict-Clippy selections exit0. The actual source, current-body and all four application attachment gates retain and pass their original `CommonSourceComplete` assertions, including all five derivations; qualification, physical fit and serving permission stay false. The hostname tuple controls and every later coupled numeric assertion now pass. All25 hosted checks complete24successful/one failed, without cancellation: the schema job's remaining failure is development's exact dispatch checker, not a Rust test. This is not a full-matrix pass or review-ready declaration.
+
+The captured log proves the transport defect: `test schema_validation::handoff::source::tests::actual_sources_are_consumed_inside_the_bound_window ... schema-helper-declaration/...` is followed by diagnostic lines and a separate `ok`. Direct `stderr().lock()` writes bypass libtest capture, interrupting result lines. Source-refusal and original-call census writes use the same bypass. The strict dispatch checker correctly refuses this unsupported zero-growth-frame output; its parser, exact roster, filtered count, summary, growth framing and refusal assertions remain unchanged.
+
+The correction routes these three diagnostic owners through `eprintln!` and libtest capture. Development already uses `--show-output`; the normal source owner now uses it too, preserving successful-test source/refusal/census data after the result lines. Function-local `clippy::print_stderr` expectations document only this test diagnostic transport; the workspace warning policy is unchanged. The existing workflow-fixture owner gains a captured-output positive and a direct-stderr-interleaving refusal. No test or assertion is removed, no parser is loosened, and no job, target, timeout, source roster, numeric premise, runtime behavior or limit changes. The exact authorized local Clippy command exits0 in9.41s; no local test, proof, mutation or workflow script runs. Fixing-head full hosted execution remains mandatory.

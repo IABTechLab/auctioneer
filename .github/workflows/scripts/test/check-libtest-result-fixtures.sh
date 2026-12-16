@@ -98,6 +98,9 @@ check_dispatch blank-name refuse "$complete" $'fake_growth\n\nfake_regular\n'
 plain=$'test fake_first ... ok\ntest fake_second ... ok'
 plain_names=$'fake_first\nfake_second\n'
 check_dispatch plain pass "$plain" "$plain_names" 0
+shown="$plain"$'\nsuccesses:\n\n---- fake_first stdout ----\nschema-original-call-data: {"functions":["fake_first"]}\n\nsuccesses:\n    fake_first\n    fake_second'
+check_dispatch plain-captured-output pass "$shown" "$plain_names" 0
+check_dispatch direct-stderr-interleaving refuse $'test fake_first ... schema-source-refusal phase=fake\nok\ntest fake_second ... ok' "$plain_names" 0
 check_dispatch plain-required-subset pass "$plain" "$plain_names" 0 $'fake_first\n'
 check_dispatch plain-wrong-frame refuse "$plain" "$plain_names" 1
 check_dispatch framed-wrong-frame refuse "$complete" $'fake_growth\nfake_regular\n' 0

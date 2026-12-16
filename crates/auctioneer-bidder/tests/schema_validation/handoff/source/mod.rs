@@ -402,7 +402,7 @@ mod tests {
     use sha2::{Digest as _, Sha256};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs::{self, File, OpenOptions};
-    use std::io::{self, Seek as _, Write as _, stderr};
+    use std::io::{self, Seek as _, Write as _};
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
     use std::{cell::RefCell, path::Path, rc::Rc};
 
@@ -1343,6 +1343,10 @@ mod tests {
         assert!(caller.contains_key("Context(ExchangeRun)::fold_prefanout_bookkeeping"));
     }
 
+    #[expect(
+        clippy::print_stderr,
+        reason = "libtest must capture source census data"
+    )]
     fn assert_profiles(histories: &work::SourceHistories) {
         let profiles = &histories.profiles;
         let declarations = &histories.declarations;
@@ -1363,33 +1367,27 @@ mod tests {
                 !profile.factory_sites.is_empty(),
                 "zero-regex factories still map their owned wrapper"
             );
-            writeln!(
-                stderr().lock(),
+            eprintln!(
                 "schema-helper-declaration/{}/{}: {} validation sites",
                 profile.owner,
                 profile.marker,
                 profile.sites.len()
-            )
-            .unwrap();
+            );
             for site in &profile.sites {
-                writeln!(
-                    stderr().lock(),
+                eprintln!(
                     "schema-helper-site/{}/{}: {}",
                     profile.owner,
                     profile.marker,
                     serde_json::to_string(site).unwrap()
-                )
-                .unwrap();
+                );
             }
             for site in &profile.factory_sites {
-                writeln!(
-                    stderr().lock(),
+                eprintln!(
                     "schema-factory-site/{}/{}: {}",
                     profile.owner,
                     profile.marker,
                     serde_json::to_string(site).unwrap()
-                )
-                .unwrap();
+                );
             }
         }
         let retained = profiles

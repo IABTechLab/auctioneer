@@ -11968,10 +11968,12 @@ mod tests {
         })
     }
 
+    #[expect(
+        clippy::print_stderr,
+        reason = "libtest must capture source census data"
+    )]
     fn publish_original_call_census(data: &Value) {
-        use io::Write as _;
-
-        writeln!(io::stderr().lock(), "schema-original-call-data: {data}").unwrap();
+        eprintln!("schema-original-call-data: {data}");
     }
 
     fn assert_report_call_inventory(inspection: &ReportInspection, view: ValidationView<'_>) {

@@ -63,7 +63,7 @@ if [[ "$lane" == all || "$lane" == schema ]]; then
   # Preserve the source failure while still executing controls and strict lint.
   source_status=0
   cargo test --locked -p auctioneer-bidder --test schema_source_conformance -- \
-    --test-threads=1 \
+    --test-threads=1 --show-output \
     --skip tests::actual_application_artifacts_axum_retain_every_selected_validator_in_both_feature_lanes \
     --skip tests::actual_application_artifacts_cloudflare_retain_every_selected_validator_in_both_feature_lanes \
     --skip tests::actual_application_artifacts_fastly_retain_every_selected_validator_in_both_feature_lanes \
