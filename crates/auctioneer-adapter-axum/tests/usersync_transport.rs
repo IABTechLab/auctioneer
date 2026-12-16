@@ -280,7 +280,13 @@ mod tests {
                     Err(error)
                         if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                     Err(error) => {
-                        panic!("read HTTP response: {error}; received {} bytes", raw.len())
+                        panic!(
+                            "read HTTP response for {method} {target} from Axum child at {} (pid {:?}): {error}; received {} bytes; child log: {}",
+                            self.addr,
+                            self.child.as_ref().map(Child::id),
+                            raw.len(),
+                            self.log()
+                        )
                     }
                 }
             }
