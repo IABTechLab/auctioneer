@@ -496,6 +496,7 @@ fn classify_store_extraction(
         Reason::BackendFailure
         | Reason::Deserialization
         | Reason::IntegrityMismatch
+        | Reason::InvalidSecretKey
         | Reason::InvalidSecretValue
         | Reason::MalformedEnvelope
         | Reason::MissingRegistry
@@ -930,10 +931,11 @@ mod tests {
         StoreExtractionReason::SecretBackendUnavailable,
         StoreExtractionReason::DeadlineExceeded,
     ];
-    const MALFORMED: [StoreExtractionReason; 12] = [
+    const MALFORMED: [StoreExtractionReason; 13] = [
         StoreExtractionReason::BackendFailure,
         StoreExtractionReason::Deserialization,
         StoreExtractionReason::IntegrityMismatch,
+        StoreExtractionReason::InvalidSecretKey,
         StoreExtractionReason::InvalidSecretValue,
         StoreExtractionReason::MalformedEnvelope,
         StoreExtractionReason::MissingRegistry,

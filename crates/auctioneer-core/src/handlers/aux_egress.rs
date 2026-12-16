@@ -51,6 +51,7 @@ use std::future::Future;
 /// `body` receives the original context after its grant is taken and
 /// its inbound body is drained and cached under the default byte cap
 /// and admitted read deadline. Both precede handler and config work.
+/// Work begins when the returned future is polled.
 ///
 /// # Errors
 /// Propagates SDK body-read errors (413 on overflow, 408 on read timeout)
@@ -59,34 +60,35 @@ use std::future::Future;
 /// this wrapper forwards that 413 with only the `payload_too_large` category,
 /// not the SDK message. Cookie-sync's protocol-specific 400 is handled separately.
 /// A missing lease is not an error.
-pub async fn with_aux_egress<Body, Fut>(
+pub fn with_aux_egress<Body, Fut>(
     ctx: RequestContext,
     body: Body,
-) -> Result<Response, EdgeError>
+) -> impl Future<Output = Result<Response, EdgeError>>
 where
     Body: FnOnce(RequestContext) -> Fut,
     Fut: Future<Output = Result<Response, EdgeError>>,
 {
-    with_aux_egress_inner(ctx, body, true).await
+    with_aux_egress_inner(ctx, body, true)
 }
 
 /// Run an aux protocol handler without reading its request body first.
 ///
 /// The handler owns its config-first checks and dedicated body cap. Admission
 /// markers and response write deadlines are handled exactly as for non-body routes.
+/// Work begins when the returned future is polled.
 ///
 /// # Errors
 /// Propagates wrapped-handler errors to the host's bounded error renderer.
 /// A missing lease is not an error.
-pub async fn with_aux_egress_preserving_body<Body, Fut>(
+pub fn with_aux_egress_preserving_body<Body, Fut>(
     ctx: RequestContext,
     body: Body,
-) -> Result<Response, EdgeError>
+) -> impl Future<Output = Result<Response, EdgeError>>
 where
     Body: FnOnce(RequestContext) -> Fut,
     Fut: Future<Output = Result<Response, EdgeError>>,
 {
-    with_aux_egress_inner(ctx, body, false).await
+    with_aux_egress_inner(ctx, body, false)
 }
 
 async fn with_aux_egress_inner<Body, Fut>(
@@ -172,7 +174,8 @@ mod tests {
     use futures::executor::block_on;
     use futures::stream::{self, Stream};
     use futures::task::noop_waker;
-    use std::future::Future as _;
+    use std::cell::Cell;
+    use std::future::{Future, poll_fn};
     use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -233,6 +236,86 @@ mod tests {
         Ok(Body::from_bytes(vec![b'x'; size])
             .into_bytes()
             .expect("a buffered chunk"))
+    }
+
+    #[test]
+    fn unpolled_wrappers_release_the_request_and_borrowed_handler_without_running_them() {
+        struct CapturedOwner<'a>(&'a Cell<usize>);
+
+        #[expect(
+            clippy::missing_trait_methods,
+            reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
+        )]
+        impl Drop for CapturedOwner<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get().saturating_add(1));
+            }
+        }
+
+        fn drop_unpolled<F: Future>(
+            future: F,
+            source_drops: &AtomicUsize,
+            source_polls: &AtomicUsize,
+            handler_calls: &Cell<usize>,
+            handler_polls: &Cell<usize>,
+            owner_drops: &Cell<usize>,
+        ) {
+            assert_eq!(source_drops.load(Ordering::Relaxed), 0);
+            assert_eq!(source_polls.load(Ordering::Relaxed), 0);
+            assert_eq!(handler_calls.get(), 0);
+            assert_eq!(handler_polls.get(), 0);
+            assert_eq!(owner_drops.get(), 0);
+            drop(future);
+            assert_eq!(source_drops.load(Ordering::Relaxed), 1);
+            assert_eq!(source_polls.load(Ordering::Relaxed), 0);
+            assert_eq!(handler_calls.get(), 0);
+            assert_eq!(handler_polls.get(), 0);
+            assert_eq!(owner_drops.get(), 1);
+        }
+
+        for preserving_body in [false, true] {
+            let source_drops = Arc::new(AtomicUsize::new(0));
+            let source_polls = Arc::new(AtomicUsize::new(0));
+            let handler_calls = Cell::new(0_usize);
+            let handler_polls = Cell::new(0_usize);
+            let owner_drops = Cell::new(0_usize);
+            let owner = CapturedOwner(&owner_drops);
+            let calls = &handler_calls;
+            let polls = &handler_polls;
+            let body = move |ctx: RequestContext| {
+                calls.set(calls.get().saturating_add(1));
+                poll_fn(move |_cx| {
+                    let _retained = (&ctx, &owner);
+                    polls.set(polls.get().saturating_add(1));
+                    Poll::<Result<Response, EdgeError>>::Pending
+                })
+            };
+            let ctx = context_with_body(tracked_body(
+                Body::from_stream(stream::pending()),
+                &source_drops,
+                &source_polls,
+            ));
+            assert_eq!(ctx.body_kind(), BodyKind::Initial);
+            if preserving_body {
+                drop_unpolled(
+                    with_aux_egress_preserving_body(ctx, body),
+                    &source_drops,
+                    &source_polls,
+                    &handler_calls,
+                    &handler_polls,
+                    &owner_drops,
+                );
+            } else {
+                drop_unpolled(
+                    with_aux_egress(ctx, body),
+                    &source_drops,
+                    &source_polls,
+                    &handler_calls,
+                    &handler_polls,
+                    &owner_drops,
+                );
+            }
+        }
     }
 
     #[test]

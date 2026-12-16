@@ -839,6 +839,66 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn setuid_syncer_and_uid_merge_errors_precede_invalid_privacy() {
+        let mut host = configured_sync_host();
+        host.user_sync.as_mut().unwrap().allowed_origins = vec!["https://publisher.example".into()];
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "origin",
+            HeaderValue::from_static("https://publisher.example"),
+        );
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_str(&format!("auctioneer_uid={}", "x".repeat(25_000))).unwrap(),
+        );
+        for (query, expected) in [
+            (
+                "bidder=fake_pp&f=b&gdpr=2",
+                b"The bidder name provided is not supported by Prebid Server".as_slice(),
+            ),
+            (
+                "bidder=fake_bbb&f=b&gdpr=2",
+                b"cookie resource limit exceeded".as_slice(),
+            ),
+        ] {
+            let application_response = respond(
+                Some(query),
+                &headers,
+                &AuctioneerAppConfig::default(),
+                &host,
+                now(),
+            );
+            let response = sync_http::SyncBrowserPolicy::new(host.user_sync.as_ref().unwrap())
+                .decorate_setuid(
+                    application_response,
+                    &headers,
+                    sync_http::response_header_cap(),
+                )
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(body(&response), expected);
+            assert!(!response.headers().contains_key("content-type"));
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            assert!(!response.headers().contains_key("set-cookie"));
+            assert_eq!(
+                response.headers()["access-control-allow-origin"],
+                "https://publisher.example"
+            );
+            assert_eq!(
+                response.headers()["access-control-allow-credentials"],
+                "true"
+            );
+            assert!(
+                response.headers()["vary"]
+                    .to_str()
+                    .unwrap()
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("origin"))
+            );
+        }
+    }
+
+    #[test]
     fn setuid_format_and_account_errors_precede_unsyncable_syncer_resolution() {
         let app: AuctioneerAppConfig =
             toml::from_str("schema_version = 1\n[accounts.disabled]\ndisabled = true\n").unwrap();

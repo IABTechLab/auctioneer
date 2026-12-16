@@ -566,11 +566,12 @@ mod tests {
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         assert_eq!(
             additional,
-            // Preserve the prior owner-layout baseline. The optional GVL policy
-            // adds 96 measured bytes to the native execution frame; no other
-            // prepared/failure/ledger owner changes in this migration.
-            19_160 + 96,
-            "reviewed native owner layout plus GVL policy frame growth"
+            // Preserve the prior baseline and its 96-byte GVL policy growth.
+            // Independent DWARF receipts add 448 bytes at the SDK checkpoint
+            // and 40 at the approved HTTP trust amendment; other owners match.
+            // See docs/testing/evidence/edgezero-v1-implementation-20261214.md.
+            19_160 + 96 + 448 + 40,
+            "reviewed native owner layout plus measured SDK and HTTP frame growth"
         );
     }
 

@@ -7,6 +7,7 @@ mod tests {
     use auctioneer_core::{
         auction::audit::construction_costs as core_construction_costs,
         host_primitives::{boot_gates, install_boot_envelope},
+        test_support::config_store,
         usersync::{
             cookie::MAX_SET_COOKIE_FIELD_BYTES,
             limits::CookieLimits,
@@ -134,7 +135,9 @@ mod tests {
             let (parts, body) = request.into_parts();
             validate_normalized_ingress_parts(&parts, app.ingress_head_limits())
                 .expect("admitted normalized head");
-            let admitted_request = Request::from_parts(parts, body);
+            let admitted_request = config_store::context(Request::from_parts(parts, body))
+                .into_request()
+                .expect("captured request");
             let outcome = block_on(app.dispatch_ingress(
                 admitted_request,
                 MonotonicInstant::now(),
@@ -156,9 +159,26 @@ mod tests {
             .uri(format!("/status?{}", "x".repeat(33 * 1_024)))
             .body(Body::empty())
             .expect("over-cap target");
-        let (parts, _) = over.into_parts();
+        let (parts, body) = over.into_parts();
         let error = validate_normalized_ingress_parts(&parts, app.ingress_head_limits())
             .expect_err("over-cap target must be rejected before App dispatch");
         assert_eq!(error.status(), StatusCode::URI_TOO_LONG);
+        let outcome = block_on(app.dispatch_ingress(
+            Request::from_parts(parts, body),
+            MonotonicInstant::now(),
+            IngressHeadAccounting::HostManaged,
+            IngressFraming::HostManaged,
+        ))
+        .expect("over-cap ingress result");
+        let IngressDispatchOutcome::Response(mut response) = outcome else {
+            panic!("over-cap target must receive a refusal response");
+        };
+        let refused_response = response.response_mut();
+        assert_eq!(refused_response.status(), StatusCode::URI_TOO_LONG);
+        assert_eq!(
+            refused_response.body().as_bytes().unwrap(),
+            b"uri too long\n"
+        );
+        assert_eq!(refused_response.headers()["cache-control"], "no-store");
     }
 }
