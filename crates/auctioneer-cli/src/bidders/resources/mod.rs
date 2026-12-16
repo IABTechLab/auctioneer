@@ -860,7 +860,7 @@ enum SdkIdentityMode {
 fn resolved_sdk_revision(
     manifest_text: &str,
     lock_text: &str,
-    _mode: SdkIdentityMode,
+    mode: SdkIdentityMode,
 ) -> Result<String, Error> {
     let manifest: toml::Value =
         toml::from_str(manifest_text).map_err(|_error| Error::ResourceInput)?;
@@ -884,10 +884,13 @@ fn resolved_sdk_revision(
     }
     let (selector, selector_value, revision) = if let Some(revision_value) = dependency.get("rev") {
         let declared_revision = revision_value.as_str().ok_or(Error::ResourceInput)?;
-        if !matches!(
-            repository,
-            "https://github.com/IABTechLab/edgezero" | "https://github.com/IABTechLab/edgezero.git"
-        ) || declared_revision.len() != 40
+        if !matches!(mode, SdkIdentityMode::Historical)
+            || !matches!(
+                repository,
+                "https://github.com/IABTechLab/edgezero"
+                    | "https://github.com/IABTechLab/edgezero.git"
+            )
+            || declared_revision.len() != 40
             || !declared_revision
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -1252,6 +1255,28 @@ mod tests {
         assert_eq!(
             resolve_pair_for(&manifest, &lock, SdkIdentityMode::Historical).unwrap(),
             "ea2549fb13728debf5afc34da2e70593061aa05f"
+        );
+        assert_eq!(
+            resolve_pair(&manifest, &lock),
+            Err(super::Error::ResourceInput)
+        );
+    }
+
+    #[test]
+    fn current_sdk_identity_refuses_revision_selector_at_the_release_commit() {
+        let (mut manifest, mut lock) = sdk_pair();
+        manifest["workspace"]["dependencies"]["edgezero-core"] = serde_json::json!({
+            "git": "https://github.com/IABTechLab/edgezero",
+            "rev": "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+        });
+        for package in lock["package"].as_array_mut().unwrap().iter_mut().take(2) {
+            package["source"] = serde_json::json!(
+                "git+https://github.com/IABTechLab/edgezero?rev=cfcbfd2f41934176bef8f1c48b5a91a927a42e28#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            );
+        }
+        assert_eq!(
+            resolve_pair_for(&manifest, &lock, SdkIdentityMode::Historical).unwrap(),
+            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
         );
         assert_eq!(
             resolve_pair(&manifest, &lock),

@@ -1074,7 +1074,11 @@ fn trusted_client_ip(info: Option<&ClientInfo>) -> Option<IpAddr> {
     let address = info?.effective_client().captured()?;
     matches!(
         address.source(),
-        ClientIpSource::TrustedForwarded | ClientIpSource::TrustedXForwardedFor
+        ClientIpSource::Fastly
+            | ClientIpSource::Cloudflare
+            | ClientIpSource::AuthenticatedHeader
+            | ClientIpSource::TrustedForwarded
+            | ClientIpSource::TrustedXForwardedFor
     )
     .then_some(address.ip())
 }

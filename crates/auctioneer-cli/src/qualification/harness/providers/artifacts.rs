@@ -1023,9 +1023,18 @@ fn package_entry_types(
 ) -> Result<()> {
     let text = from_utf8(bytes).map_err(|_error| HarnessError::new("release_invalid"))?;
     // Fastly TAR directory headers can omit the trailing slash. Type comes
-    // from the verbose listing; both selected payloads must remain regular.
+    // from the verbose listing. Selected payloads must be regular leaves:
+    // tar -xO can also emit descendant entries when selecting a member.
     if names.is_empty()
         || text.lines().count() != names.len()
+        || names.iter().any(|name| {
+            [artifact_member, manifest_member]
+                .into_iter()
+                .any(|selected| {
+                    name.strip_prefix(selected)
+                        .is_some_and(|suffix| suffix.starts_with('/'))
+                })
+        })
         || !text
             .lines()
             .zip(names)
@@ -2676,6 +2685,26 @@ pub(super) mod tests {
             "fictional-fastly/bin/main.wasm",
             "fictional-fastly/fastly.toml",
         ] {
+            for suffix in [".backup", "-extra"] {
+                let names = vec![
+                    "fictional-fastly/bin/main.wasm".to_owned(),
+                    "fictional-fastly/fastly.toml".to_owned(),
+                    format!("{selected}{suffix}"),
+                ];
+                let (parsed, artifact, manifest) =
+                    package_members(names.join("\n").as_bytes()).unwrap();
+                assert_eq!(parsed, names);
+                assert_eq!(
+                    package_entry_types(
+                        b"- artifact\n- manifest\n- sibling\n",
+                        &parsed,
+                        &artifact,
+                        &manifest,
+                    ),
+                    Ok(()),
+                    "{selected}{suffix}"
+                );
+            }
             for (suffix, verbose) in [
                 ("payload", b"- artifact\n- manifest\n- child\n".as_slice()),
                 ("payload", b"- artifact\n- manifest\nd child\n".as_slice()),
@@ -2740,13 +2769,14 @@ pub(super) mod tests {
     #[tokio::test]
     async fn fastly_package_refuses_split_regular_payloads_with_matching_combined_digests() {
         let supervisor = process::Supervisor::new();
-        for (selected, first, second, regular, regular_body) in [
+        for (selected, first, second, regular, regular_body, expected) in [
             (
                 "fictional-fastly/bin/main.wasm",
                 b"\0asm".as_slice(),
                 b"\x01\0\0\0".as_slice(),
                 "fictional-fastly/fastly.toml",
                 b"name = 'fictional-fastly'\n".as_slice(),
+                "93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476",
             ),
             (
                 "fictional-fastly/fastly.toml",
@@ -2754,6 +2784,7 @@ pub(super) mod tests {
                 b"fictional-fastly'\n".as_slice(),
                 "fictional-fastly/bin/main.wasm",
                 b"\0asm\x01\0\0\0".as_slice(),
+                "df725bf31dc304c1b9112a0a0e35f26eee26abaabda49bffe155433aa7c4b7ef",
             ),
         ] {
             let child = format!("{selected}/payload");
@@ -2762,11 +2793,6 @@ pub(super) mod tests {
                 (&child, EntryType::Regular, second),
                 (regular, EntryType::Regular, regular_body),
             ]);
-            let expected = if selected.ends_with(".wasm") {
-                "93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476"
-            } else {
-                "df725bf31dc304c1b9112a0a0e35f26eee26abaabda49bffe155433aa7c4b7ef"
-            };
             assert_ne!(io::sha256(first), expected);
             assert_eq!(io::sha256(&[first, second].concat()), expected);
             assert_eq!(

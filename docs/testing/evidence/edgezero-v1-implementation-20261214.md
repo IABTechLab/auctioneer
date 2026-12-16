@@ -1214,3 +1214,72 @@ withdraws the inaccurate delivery-order comment. Issue #265 stays open while
 the findings, fresh hosted matrix and final-head consumer receipt are pending.
 Earlier evidence bytes and comments remain unchanged. This append claims no
 new test result, approval, thread acceptance, physical fit or merge.
+
+## Review Repair: Hosted Regression Checkpoint
+
+The maintainer directly confirmed the five-source IP rule on December 16
+("yes on 1"). The existing specification and plan now state the five accepted
+SDK classes and preserve direct-peer, peer-fallback and raw-header refusal.
+Historical captures are unchanged. Only the existing `target/` build-artifact
+tree is excluded from this no-local-build repair's ownership inventory; it is
+untouched and receives no cleanup eligibility from that exception.
+
+Checkpoint `7c5402ccc561089e7569f8770ac3c834cc8e2e07` added the regression
+controls before correcting the guards. GitHub Actions, not a local Cargo run,
+executed the [CLI owner](https://github.com/IABTechLab/auctioneer/actions/runs/49720386428/job/153162271366)
+with the unchanged command below and exited 101:
+
+```text
+$ bash .github/workflows/scripts/test/verify-cli-socket-isolation.sh full-cli
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.01s
+test result: FAILED. 826 passed; 4 failed; 3 ignored; 0 measured; 0 filtered out; finished in 36.85s
+```
+
+The four failures were the intended current-mode historical-revision refusal,
+selected-regular-member descendant listing refusal, directory descendants
+with intact payload digests, and split regular payloads with matching combined
+digests. Current identity incorrectly returned the original revision instead
+of `Err(ResourceInput)`; listing validation returned `Ok(())` instead of
+`release_invalid`. Both constructed archives produced successful receipts
+where refusal was expected. This confirms the extraction defect in the Linux
+CI environment as well as the reviewer's separately reported BSD-tar probe.
+The historical SDK positive and four consistent malformed manifest/lock pairs
+passed at this checkpoint. These are RED observations, not qualification.
+
+The correction limits Current mode to the existing exact release URL/tag,
+retains original full-revision support only in Historical mode, and rejects
+every listed descendant of either selected package payload before extraction,
+regardless of entry type. A further literal control distinguishes `rev=` from
+`tag=` even at the same release commit, so a hash-only check is insufficient.
+It does not change the SDK selector, pins, limits, response formats, workload,
+reservations, compiler/engine patches or CI owners. GREEN execution and the
+actual final-head consumer rerun remain pending; this append makes no new
+passing-suite, review-acceptance or merge claim.
+
+The same checkpoint's hosted `cargo clippy --workspace --all-targets -- -D
+warnings` separately exited 101 for `case_sensitive_file_extension_comparisons`
+in the new test's `selected.ends_with(".wasm")` oracle selector. This was not
+an intended RED control. The correction states each unchanged expected digest
+literally in its fixture row instead of selecting it with a filename heuristic.
+Every assertion and the strict lint command remain unchanged; no allowance or
+case-insensitive package-name policy is introduced.
+
+The [secure owner](https://github.com/IABTechLab/auctioneer/actions/runs/49720386428/job/153162271178)
+then executed the client-IP control at the same checkpoint and exited 101:
+
+```text
+$ cargo test --locked -p auctioneer-bidder -p auctioneer-exchange -p auctioneer-core --all-targets
+test handlers::auction::tests::http_client_ip::direct_peer_and_fallback_sources_never_supply_an_implicit_address ... ok
+test handlers::auction::tests::http_client_ip::verified_edge_and_proxy_sources_accept_both_address_families ... FAILED
+test result: FAILED. 691 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+```
+
+The assertion identified `Fastly`, with `left: None` and `right:
+Some(8.8.4.123)`. This is an executed failure under the old two-source predicate,
+not compilation-only or a predicted mutation result. The correction adds the
+three approved variants to that synchronous positive match. It changes no
+function signature, captured type, retained field, temporary type, await point,
+allocation call or layout oracle; the bounded `Option<IpAddr>` and formatting
+path already exist. The previous native `+40` frame witnesses remain unchanged;
+no new Mac measurement or physical-fit result is claimed. The complete hosted
+GREEN matrix and final-head consumer receipt must still be checked.
