@@ -1662,3 +1662,36 @@ Both strict-Clippy selections exit0. The actual source, current-body and all fou
 The captured log proves the transport defect: `test schema_validation::handoff::source::tests::actual_sources_are_consumed_inside_the_bound_window ... schema-helper-declaration/...` is followed by diagnostic lines and a separate `ok`. Direct `stderr().lock()` writes bypass libtest capture, interrupting result lines. Source-refusal and original-call census writes use the same bypass. The strict dispatch checker correctly refuses this unsupported zero-growth-frame output; its parser, exact roster, filtered count, summary, growth framing and refusal assertions remain unchanged.
 
 The correction routes these three diagnostic owners through `eprintln!` and libtest capture. Development already uses `--show-output`; the normal source owner now uses it too, preserving successful-test source/refusal/census data after the result lines. Function-local `clippy::print_stderr` expectations document only this test diagnostic transport; the workspace warning policy is unchanged. The existing workflow-fixture owner gains a captured-output positive and a direct-stderr-interleaving refusal. No test or assertion is removed, no parser is loosened, and no job, target, timeout, source roster, numeric premise, runtime behavior or limit changes. The exact authorized local Clippy command exits0 in9.41s; no local test, proof, mutation or workflow script runs. Fixing-head full hosted execution remains mandatory.
+
+### Complete Capture-Fixing Matrix
+
+At `f096cf2d3de2b10e4b3f029958a46bed360e03cd`, all25 hosted checks complete successfully, without cancellation, omission or waiver. The [completed schema owner153040164146](https://github.com/IABTechLab/auctioneer/actions/runs/49683907044/job/153040164146) records the existing source/compiler and development selections:
+
+```text
+test result: ok. 1163 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1425.67s
+schema-source exit: 0
+schema-source-summary exit: 0
+test result: ok. 349 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 203.08s
+schema-controls exit: 0
+schema-controls-summary exit: 0
+conformance-clippy exit: 0
+test result: ok. 127 passed; 0 failed; 0 ignored; 0 measured; 1042 filtered out; finished in 78.48s
+residency-dispatch exit: 0
+test result: ok. 313 passed; 0 failed; 0 ignored; 0 measured; 856 filtered out; finished in 412.09s
+validation-test exit: 0
+validation-summary exit: 0
+validation-dispatch exit: 0
+```
+
+Development strict Clippy also exits0. Both normal/staged metadata selections pass2/0. The complete source and development original-call JSON each parses after capture transport, preserving16 declarations/296 functions/1473 calls. The [secure workflow-fixture owner153040164027](https://github.com/IABTechLab/auctioneer/actions/runs/49683907044/job/153040164027) reports:
+
+```text
+libtest summary controls: 18 passed
+schema residency dispatch controls: 44 passed
+schema compiler continuation controls: 6 passed
+schema development continuation controls: 13 passed
+```
+
+All four unchanged application attachment gates pass in both feature lanes: [Axum153040164199](https://github.com/IABTechLab/auctioneer/actions/runs/49683907044/job/153040164199)1/0 in328.30s, [Fastly153040164225](https://github.com/IABTechLab/auctioneer/actions/runs/49683907044/job/153040164225)1/0 in279.34s, [Cloudflare153040164054](https://github.com/IABTechLab/auctioneer/actions/runs/49683907044/job/153040164054)1/0 in271.75s and [Spin153040164399](https://github.com/IABTechLab/auctioneer/actions/runs/49683907044/job/153040164399)1/0 in239.48s, each1168filtered. The unchanged CommonSourceComplete and fixed-false qualification/fit/serving assertions all execute. The full default/secure/development, compiler, provider/WASM, format/lint, CLI and fresh-producer owners pass, not merely the touched cases.
+
+This closes the diagnostic transport regression and executes all five common derivations at the real attached source. The exact routing bridge is published in the existing spec, the cutover assertion classification is [recorded](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7754763264), and actual target requirements are delivered to the existing #72-#75 owners. Whole-census unapproved/API aggregates remain explicitly uncalculated, not silently zero. Target policy adequacy, attempted-work funding, allocator/physical fit, host facts and serving permission are not established. Independent implementation review and #47's reviewed delivery remain open; no thread is resolved or merge authorized. The final publication commit contains documentation only and must receive its own hosted checks; it changes no proof implementation, test, runtime behavior or limit. No local tests, proofs, mutations or workflow scripts run to obtain this record.
