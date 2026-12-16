@@ -1574,6 +1574,14 @@ mod tests {
         }
         for (name, features) in [
             (
+                "serde",
+                &["alloc", "default", "derive", "rc", "serde_derive", "std"][..],
+            ),
+            (
+                "serde_core",
+                &["alloc", "default", "rc", "result", "std"][..],
+            ),
+            (
                 "serde_json",
                 &["default", "float_roundtrip", "raw_value", "std"][..],
             ),

@@ -1107,7 +1107,8 @@ pub(in crate::schema_validation) fn validate_dependencies(
             "serde_core",
             "1.0.229",
             "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
-            &["alloc", "rc", "result", "std"][..],
+            // Workspace metadata includes Axum's default serde_core dependency.
+            &["alloc", "default", "rc", "result", "std"][..],
         ),
         (
             "serde_json",
@@ -3087,6 +3088,34 @@ pub(in crate::schema_validation) mod tests {
     }
 
     #[test]
+    fn scalar_provider_profile_refuses_missing_workspace_default_activation() {
+        let mut registry = registry_fixture();
+        assert_eq!(
+            registry.packages["serde_core"].features,
+            BTreeSet::from([
+                "alloc".to_owned(),
+                "default".to_owned(),
+                "rc".to_owned(),
+                "result".to_owned(),
+                "std".to_owned(),
+            ])
+        );
+        assert_eq!(
+            check_registry_fixture(&registry),
+            Ok(Qualification::Unqualified)
+        );
+        assert!(
+            registry
+                .packages
+                .get_mut("serde_core")
+                .unwrap()
+                .features
+                .remove("default")
+        );
+        assert_eq!(check_registry_fixture(&registry), Err(Refusal::Features));
+    }
+
+    #[test]
     fn captured_engine_identity_and_features_require_the_frozen_dependency_profile() {
         let registry = registry_fixture();
         assert_eq!(
@@ -3153,7 +3182,7 @@ pub(in crate::schema_validation) mod tests {
                 "serde_core",
                 "1.0.229",
                 "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
-                &["alloc", "rc", "result", "std"][..],
+                &["alloc", "default", "rc", "result", "std"][..],
             ),
             (
                 "serde_json",
