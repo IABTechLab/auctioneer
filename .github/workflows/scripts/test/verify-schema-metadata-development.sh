@@ -47,6 +47,7 @@ validation_required=(
   schema_validation::operations::tests::cold_entropy_has_exact_identity_lifetime_and_nonfree_obligations
   schema_validation::operations::premises::tests::complete_synthetic_packet_is_accepted_but_unqualified
   schema_validation::operations::premises::tests::captured_engine_identity_and_features_require_the_frozen_dependency_profile
+  schema_validation::operations::premises::tests::scalar_serializer_providers_are_frozen_before_population_arithmetic
   schema_validation::operations::premises::tests::packet_and_bound_identity_drift_refuse_without_workload_input
   schema_validation::operations::premises::tests::dependency_versions_and_checksums_refuse_independently
   schema_validation::operations::premises::tests::regex_and_compiler_patch_drift_refuse_independently
@@ -82,6 +83,7 @@ validation_required=(
   schema_validation::work::caller::tests::original_impressions_follow_both_core_admission_representations
   schema_validation::work::caller::tests::bidder_cap_records_clamp_then_nonzero_effective_cap
   schema_validation::work::caller::tests::scope_gates_do_not_discharge_retention_or_cleanup
+  schema_validation::work::caller::tests::schema_receiver_chain_keeps_option_callback_and_json_field_frames
   schema_validation::work::caller::tests::missing_and_rehashed_caller_sources_refuse_at_zero_attempts
   schema_validation::work::partition::tests::disjoint_children_across_helpers_have_linear_coefficients
   schema_validation::work::partition::tests::ancestor_rescans_require_source_bound_cap_lifting

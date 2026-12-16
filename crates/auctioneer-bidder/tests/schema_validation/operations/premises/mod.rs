@@ -3030,6 +3030,42 @@ pub(in crate::schema_validation) mod tests {
     }
 
     #[test]
+    fn scalar_serializer_providers_are_frozen_before_population_arithmetic() {
+        let registry = registry_fixture();
+        assert_eq!(
+            check_registry_fixture(&registry),
+            Ok(Qualification::Unqualified)
+        );
+        for name in ["serde", "serde_core"] {
+            assert!(
+                registry.packages.contains_key(name),
+                "missing scalar provider {name}"
+            );
+            for field in ["version", "checksum", "source", "features"] {
+                let mut changed = registry_fixture();
+                let package = changed.packages.get_mut(name).unwrap();
+                let expected = if field == "features" {
+                    package.features.insert("fake_unreviewed".into());
+                    Refusal::Features
+                } else {
+                    match field {
+                        "version" => package.version.push_str("-fake_changed"),
+                        "checksum" => package.checksum.replace_range(..1, "f"),
+                        _ => package.source.push_str("/fake_changed"),
+                    }
+                    Refusal::Identity
+                };
+                assert_ne!(changed, registry);
+                assert_eq!(
+                    check_registry_fixture(&changed),
+                    Err(expected),
+                    "{name}/{field}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn captured_engine_identity_and_features_require_the_frozen_dependency_profile() {
         let registry = registry_fixture();
         assert_eq!(

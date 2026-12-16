@@ -595,6 +595,67 @@ mod tests {
         ]}})
     }
 
+    #[test]
+    fn scalar_registry_requires_the_resolved_serde_core_provider_edges() {
+        let (mut metadata, mut lock_document) = registry_fixture();
+        for name in ["serde", "serde_core"] {
+            let id = format!("fake-{name}-id");
+            metadata["packages"].as_array_mut().unwrap().push(json!({
+                "name":name,"id":id,"version":"1.0.229",
+                "source":"registry+https://github.com/rust-lang/crates.io-index"
+            }));
+            metadata["resolve"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id":id,"features":["std"],"deps":[]
+                }));
+            lock_document["package"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "name":name,"version":"1.0.229",
+                    "source":"registry+https://github.com/rust-lang/crates.io-index",
+                    "checksum":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+                }));
+        }
+        for parent in ["serde-json-id", "fake-serde-id"] {
+            fixture_row_mut(&mut metadata["resolve"]["nodes"], "id", parent)["deps"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "name":"serde_core","pkg":"fake-serde_core-id",
+                    "dep_kinds":[{"kind":null,"target":null}]
+                }));
+        }
+        let lock = toml::to_string(&lock_document).unwrap();
+        let manifest = registry_manifest(&lock);
+        let projection = inspect_with_lock(&metadata, &lock)
+            .unwrap()
+            .registry(&manifest)
+            .unwrap();
+        assert_eq!(projection.packages.len(), 7);
+        assert!(projection.packages.contains_key("serde"));
+        assert!(projection.packages.contains_key("serde_core"));
+        for (parent, name) in [("serde-json-id", "serde_json"), ("fake-serde-id", "serde")] {
+            let mut changed = metadata.clone();
+            let edges = fixture_row_mut(&mut changed["resolve"]["nodes"], "id", parent)["deps"]
+                .as_array_mut()
+                .unwrap();
+            let edge = edges
+                .iter_mut()
+                .find(|edge| edge["name"] == "serde_core")
+                .unwrap();
+            edge["pkg"] = json!("unrelated-id");
+            assert_eq!(
+                inspect_with_lock(&changed, &lock)
+                    .unwrap()
+                    .registry(&manifest),
+                Err(RegistryRefusal::Edge(name, "serde_core")),
+            );
+        }
+    }
+
     fn expected_registry_packages() -> BTreeMap<String, RegistryPackage> {
         // Deliberately independent of the fixture builders and registry().
         [

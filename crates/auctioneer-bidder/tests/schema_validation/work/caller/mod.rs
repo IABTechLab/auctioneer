@@ -7601,6 +7601,45 @@ pub(super) mod tests {
         assert_schema_stack_unique_expressions(context, rows);
     }
 
+    #[test]
+    fn schema_receiver_chain_keeps_option_callback_and_json_field_frames() {
+        let matched = schema_stack_test_matches(&context(), &sources());
+        let stack = super::schema_caller_stack(&matched).unwrap();
+        let retain = existing(SourceRole::ExchangeSchema, "retain_valid");
+        let closure: syn::Expr = syn::parse_quote!(|ext| ext.bidder.as_ref());
+        let callback = CallerStackFrame::Callback(CallerStackSite {
+            source: retain,
+            expression: tokens(&closure),
+        });
+        let own = CallerStackFrame::Own(super::SourceAnchor::json_field_view());
+        for frame in [&callback, &own] {
+            assert!(stack.own_frames.iter().any(|(actual, _)| actual == frame));
+            assert!(stack.paths.iter().any(|path| path.active.contains(frame)));
+        }
+        let expressions: [syn::Expr; 3] = [
+            syn::parse_quote!(imp.ext.as_ref()),
+            syn::parse_quote!(imp.ext.as_ref().and_then(|ext| ext.bidder.as_ref())),
+            syn::parse_quote!(
+                imp.ext
+                    .as_ref()
+                    .and_then(|ext| ext.bidder.as_ref())
+                    .ok_or(NativeSchemaError::InvalidParameters)
+            ),
+        ];
+        for expression in expressions {
+            assert!(
+                stack
+                    .requirements
+                    .iter()
+                    .any(|row| row.site.source == retain
+                        && row.site.expression == tokens(&expression))
+            );
+        }
+        assert_eq!(stack.requirements.len(), 12);
+        assert_eq!(stack.own_frames.len(), 8);
+        assert_schema_caller_requirements(&stack);
+    }
+
     fn schema_stack_test_matches(
         context: &ContextSources<'_>,
         rows: &[CallerSource],

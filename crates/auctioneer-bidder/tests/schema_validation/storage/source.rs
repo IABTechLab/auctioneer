@@ -2513,6 +2513,7 @@ mod tests {
             assert_eq!(actual.program, expected.program);
             assert_eq!(actual.site, expected.site);
             assert_eq!(actual.completed_siblings, expected.completed_siblings);
+            assert_eq!(actual.early_return, expected.early_return);
         }
         let callbacks = callbacks(recipe)
             .into_iter()
