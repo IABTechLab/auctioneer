@@ -1159,6 +1159,10 @@ pub(in crate::schema_validation) fn validate_dependencies(
             .map(|feature| (*feature).to_owned())
             .collect::<BTreeSet<_>>();
         if actual.features != expected {
+            eprintln!(
+                "schema dependency feature mismatch: package={name} expected={expected:?} actual={:?}",
+                actual.features
+            );
             return Err(Refusal::Features);
         }
     }

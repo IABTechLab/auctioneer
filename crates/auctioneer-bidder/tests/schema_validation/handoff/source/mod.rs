@@ -1525,8 +1525,18 @@ mod tests {
     }
 
     fn assert_registry_projection(registry_projection: &RegistryProjection, lock_witness: &str) {
-        assert_eq!(registry_projection.packages.len(), 5);
+        assert_eq!(registry_projection.packages.len(), 7);
         for (name, version, checksum) in [
+            (
+                "serde",
+                "1.0.229",
+                "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+            ),
+            (
+                "serde_core",
+                "1.0.229",
+                "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+            ),
             (
                 "serde_json",
                 "1.0.150",
