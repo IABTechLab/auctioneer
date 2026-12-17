@@ -1772,7 +1772,7 @@ validation-summary exit: 1
 validation-dispatch exit: 1
 ```
 
-The two failing cases are `current_source_covers_every_discovered_owner` and `actual_stack_roots_and_call_sites_match_the_capture`, with the same intended assertions in both lanes. The real caller-protocol and new receiver count/path/callback controls pass; the earlier input-slot failure prevents this RED attempt from reaching the later positive Native/Budget slot assertions. This is assertion RED, not a compiler/setup failure. No local test or proof supplied these results.
+The two failing cases are `current_source_covers_every_discovered_owner` and `actual_stack_roots_and_call_sites_match_the_capture`, with the same intended assertions in both lanes. The new receiver count/path/callback case passes. The dispatcher failure prevents this RED attempt from reaching the later real caller-protocol controls, and the input-slot failure prevents it from reaching the positive Native/Budget slot assertions. Those unexecuted assertions are not passing evidence. This is assertion RED, not a compiler/setup failure. No local test or proof supplied these results.
 
 The repair adds an arm-bound dispatcher literal-match dependency with explicit unavailable target facts and an independent expected row/removal control. It names readiness, cost `ok_or`, remaining `checked_sub` and its `ok_or`, retains both length-call occurrences, and joins each owner's original explicit call census to named own calls or whole-operation slots. Controls remove slots/owners, distinguish repeated occurrences and reject unknown calls; real owner/effect mutations also reach the direct lifecycle guard. The development dispatch owner now requires the three new named cases. Only the unrelated temporary Serde feature print is removed from SDK location. All prior assertions, final CommonSourceComplete gates, source members, jobs, targets, limits, reservations, numeric premises and runtime behavior remain unchanged.
 
@@ -1800,4 +1800,30 @@ The three common-report failures and all four real application attachments also 
 At this record, nineteen other hosted checks have passed and the fresh evidence-producer owner has not completed; that unfinished execution is not passing evidence or a waived requirement. Source/control/development logs were captured in full before the consolidated correction. The next head still requires the complete unchanged hosted matrix, including the producer. No current-head approval is inferred.
 
 The consolidated source correction passes the exact authorized local strict-Clippy command with exit 0: `Finished dev profile [unoptimized + debuginfo] target(s) in 12.58s`. This remains compilation/lint only. No local test, proof, mutation or workflow script ran. No assertion, completion gate, job, target, source member, numeric premise, runtime behavior, limit or reservation is removed or relaxed.
+
+### Round-20 Correcting-Code GREEN, 2026-12-16
+
+At `7ca1c74aa53ecb3ffe1f28d5f4e9a6df9e9ca852`, all 25 hosted checks complete successfully, without cancellation, skipped checks or waiver. GitHub Actions, not a local test process, executes the unchanged full matrix. [Schema owner 153966568452](https://github.com/IABTechLab/auctioneer/actions/runs/49952149766/job/153966568452) records the existing compiler/source and development commands with exit 0:
+
+```text
+test result: ok. 1172 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1061.45s
+schema-source exit: 0
+schema-source-summary exit: 0
+test result: ok. 350 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 150.33s
+schema-controls exit: 0
+schema-controls-summary exit: 0
+conformance-clippy exit: 0
+test result: ok. 127 passed; 0 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 64.69s
+residency-dispatch exit: 0
+test result: ok. 321 passed; 0 failed; 0 ignored; 0 measured; 857 filtered out; finished in 315.01s
+validation-test exit: 0
+validation-summary exit: 0
+validation-dispatch exit: 0
+```
+
+Development strict Clippy also exits 0. Both lanes explicitly execute `current_source_covers_every_discovered_owner`, `actual_stack_roots_and_call_sites_match_the_capture`, `dispatcher_literal_match_has_an_independent_whole_operation_row`, `explicit_stack_call_census_requires_each_named_owner_and_dependency`, and `schema_receiver_coverage_reaches_count_path_and_callback_refusals`. The real lifecycle/dispatcher/coordinator controls now execute after their positive whole-source joins. This corrects the earlier overstatement of lifecycle-control execution at RED; no historical result line or capture is changed.
+
+All four real application-attachment gates pass with the unchanged CommonSourceComplete assertions, exercising both feature lanes: [Axum 153966568506](https://github.com/IABTechLab/auctioneer/actions/runs/49952149766/job/153966568506) reports `1 passed; 0 failed; 0 ignored; 0 measured; 1177 filtered out; finished in 350.59s`; [Cloudflare 153966568292](https://github.com/IABTechLab/auctioneer/actions/runs/49952149766/job/153966568292), the same population in 371.60s; [Fastly 153966568435](https://github.com/IABTechLab/auctioneer/actions/runs/49952149766/job/153966568435), 281.71s; and [Spin 153966568271](https://github.com/IABTechLab/auctioneer/actions/runs/49952149766/job/153966568271), 264.00s. The other two source-suite selections run in their existing mandatory probe owners; none of the six selected-out cases is dropped from CI.
+
+The complete default/secure/development workspace, CLI, fresh producer, compiler, provider/WASM, formatting and lint owners pass. No local Cargo test, proof, mutation or workflow script supplies this GREEN. All five common derivations close; target numerical adequacy, physical fit, qualification and serving permission remain unestablished. Independent review and acceptance of the five open threads still block merge. The publication of this factual correction/receipt changes documentation only, but its own unchanged hosted matrix must still pass before current-head handoff.
 
