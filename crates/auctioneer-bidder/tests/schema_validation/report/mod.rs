@@ -13969,17 +13969,7 @@ mod tests {
     fn assert_coordinator_stack_census_controls(source: &super::StructuralStackSourceOperands) {
         use operations::source_syntax::tokens;
         assert_eq!(super::check_coordinator_stack_call_coverage(source), Ok(()));
-        assert_eq!(source.expiry.invocations.len(), 3);
-        let mut missing_expiry = source.clone();
-        missing_expiry.expiry.invocations.pop().unwrap();
-        assert_eq!(
-            super::check_coordinator_stack_call_coverage(&missing_expiry),
-            Err(Refusal::IncompleteSource)
-        );
-        assert_eq!(
-            super::compose_complete_stack_expression(&missing_expiry),
-            Err(Refusal::IncompleteSource)
-        );
+        assert_coordinator_expiry_census_refusals(source);
         let expressions: [syn::Expr; 4] = [
             syn::parse_quote!(INITIALIZED.get()),
             syn::parse_quote!(
@@ -14028,6 +14018,49 @@ mod tests {
             .insert(0, syn::parse_quote!(fake_uncovered_stack_call();));
         assert_eq!(
             super::check_coordinator_stack_call_coverage(&unknown),
+            Err(Refusal::IncompleteSource)
+        );
+    }
+
+    fn assert_coordinator_expiry_census_refusals(source: &super::StructuralStackSourceOperands) {
+        assert_eq!(source.expiry.invocations.len(), 3);
+        let mut missing_expiry = source.clone();
+        let invocation = missing_expiry.expiry.invocations.pop().unwrap();
+        assert_eq!(
+            super::check_coordinator_stack_call_coverage(&missing_expiry),
+            Err(Refusal::IncompleteSource)
+        );
+        assert_eq!(
+            super::compose_complete_stack_expression(&missing_expiry),
+            Err(Refusal::IncompleteSource)
+        );
+        assert!(missing_expiry.coordinator_paths.iter().any(|path| {
+            path.site == invocation
+                && matches!(path.active.last(),
+                    Some(super::StackSourceFrame::Operation(slot)) if slot.phase == "expiry_clock")
+        }));
+        let before = missing_expiry.coordinator_paths.len();
+        missing_expiry
+            .coordinator_paths
+            .retain(|path| path.site != invocation);
+        assert_eq!(
+            missing_expiry.coordinator_paths.len().checked_add(1),
+            Some(before)
+        );
+        assert_eq!(
+            super::check_expiry_stack_requirements(
+                &missing_expiry.coordinator_paths,
+                &missing_expiry.expiry
+            ),
+            Ok(()),
+            "balanced clock paths must pass before the census refusal"
+        );
+        assert_eq!(
+            super::check_coordinator_stack_call_coverage(&missing_expiry),
+            Err(Refusal::IncompleteSource)
+        );
+        assert_eq!(
+            super::compose_complete_stack_expression(&missing_expiry),
             Err(Refusal::IncompleteSource)
         );
     }
