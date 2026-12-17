@@ -3824,6 +3824,11 @@ fn checked_work_context_types(sources: &ParsedSources) -> Result<(), CallerStora
         &[
             ("Clock", "auctioneer_runtime::Clock"),
             ("Reservation", "auctioneer_runtime::Reservation"),
+            ("preflight", "auctioneer_runtime::json_preflight::preflight"),
+            (
+                "MAX_CONSTRUCTION_DEPTH",
+                "auctioneer_runtime::json_preflight::MAX_CONSTRUCTION_DEPTH",
+            ),
         ],
     )
     .map_err(|_error| CallerStorageRefusal::OwnershipSite)?;
@@ -9430,7 +9435,19 @@ pub(super) mod tests {
         );
         assert_eq!(receipt.imp_nodes_upper(), &expected().scoped_nodes_upper);
         assert_eq!(receipt.sources().len(), 8);
-        assert_eq!(receipt.child_signatures().len(), 2);
+        assert_eq!(receipt.child_signatures().len(), 3);
+        assert_eq!(
+            receipt
+                .child_signatures()
+                .iter()
+                .map(|(source, _)| *source)
+                .collect::<Vec<_>>(),
+            [
+                super::caller_anchor(CallerUnit::ScrubFields, "user"),
+                super::caller_anchor(CallerUnit::ScrubFields, "device"),
+                super::context_anchor(SourceRole::ExchangeRun, "bind_bidder_configuration"),
+            ]
+        );
         assert_eq!(receipt.identities().len(), 5);
         assert_eq!(
             receipt.covered_scrub_calls(),

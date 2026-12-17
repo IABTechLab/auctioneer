@@ -360,6 +360,32 @@ fn child_signatures(
         let (signature, _) = match_free(parsed.file(anchor.owner)?, &rule, header)?;
         selected.push((anchor, signature.into()));
     }
+    // The exact run body already pins this call. Bind its shared request
+    // parameter too: an implicit reborrow would leave the call unchanged if
+    // the callee became mutable inside the admitted Imp nonexpansion window.
+    let anchor = context_anchor(SourceRole::ExchangeRun, "bind_bidder_configuration");
+    imports(
+        parsed,
+        anchor.owner,
+        &[
+            ("AuctionContext", "crate::context::AuctionContext"),
+            ("PerBidderRequest", "crate::split::PerBidderRequest"),
+            ("Bidder", "auctioneer_bidder::Bidder"),
+            ("BidderRequestInfo", "auctioneer_bidder::BidderRequestInfo"),
+        ],
+    )?;
+    unshadowed_result(parsed.file(anchor.owner)?, anchor.owner)?;
+    let header: syn::ItemFn = syn::parse_quote! {
+        fn bind_bidder_configuration<'a>(
+            ctx: &'a AuctionContext<'_>,
+            pbr: &PerBidderRequest,
+            adapter: &'a dyn Bidder,
+            info: &mut BidderRequestInfo<'a>,
+        ) -> Result<bool, auctioneer_bidder::BidderError> {}
+    };
+    let rule = free_rule(anchor, header.clone());
+    let (signature, _) = match_free(parsed.file(anchor.owner)?, &rule, &header)?;
+    selected.push((anchor, signature.into()));
     Ok(selected)
 }
 
