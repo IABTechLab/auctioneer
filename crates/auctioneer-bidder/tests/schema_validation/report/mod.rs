@@ -13360,6 +13360,7 @@ mod tests {
             "auctioneer_exchange::response::ErrorEntry"
         );
         assert_complete_stack_expression_targets(&closed.expression);
+        assert_dispatcher_literal_stack_slot(&closed.source);
         assert_nominal_stack_literal_controls(&closed.source.nominal);
         assert_complete_stack_phase_refusals(&closed.source);
         assert_complete_stack_join_refusals(&closed.source);
@@ -13681,7 +13682,73 @@ mod tests {
         }
     }
 
+    fn assert_dispatcher_literal_stack_slot(source: &super::StructuralStackSourceOperands) {
+        assert!(!source.generated_paths.is_empty());
+        for path in &source.generated_paths {
+            let prefix = &path.source.source_prefix;
+            let super::StructuralStackExpression::Sum(terms) =
+                super::caller_stack_expression(prefix).unwrap()
+            else {
+                panic!("generated dispatcher has a composed source prefix");
+            };
+            let last = terms.len().checked_sub(2).unwrap();
+            assert!(
+                matches!(
+                    &terms[last],
+                    super::StructuralStackExpression::Dependency { .. }
+                ),
+                "generated dispatcher literal match requires a whole-operation slot"
+            );
+        }
+    }
+
     fn assert_complete_stack_join_refusals(source: &super::StructuralStackSourceOperands) {
+        use type_support::SchemaLifeEffect;
+        assert_eq!(
+            super::compose_complete_stack_expression(source).map(|_| ()),
+            Ok(())
+        );
+        assert!(!source.caller_nominal.protocols.is_empty());
+        let caller = super::retain_caller_stack(&source.caller_contract).unwrap();
+        for ordinal in 0..source.caller_nominal.protocols.len() {
+            let mut wrong_effect = source.clone();
+            let protocol = &mut wrong_effect.caller_nominal.protocols[ordinal];
+            let original_effect = protocol.effect;
+            protocol.effect = if original_effect == SchemaLifeEffect::VacantEntryAndEagerKey {
+                SchemaLifeEffect::BorrowReturnDoesNotRetireRequest
+            } else {
+                SchemaLifeEffect::VacantEntryAndEagerKey
+            };
+            assert_ne!(protocol.effect, original_effect);
+            assert_eq!(
+                super::check_caller_stack_life_protocols(&caller, &wrong_effect.caller_nominal),
+                Err(Refusal::IncompleteSource)
+            );
+            assert_eq!(
+                super::compose_complete_stack_expression(&wrong_effect),
+                Err(Refusal::IncompleteSource),
+                "life-protocol effect {ordinal}"
+            );
+            if let Some(first) = source.caller_nominal.protocols[ordinal].owners.first() {
+                let replacement = if *first == source.caller_nominal.request.root {
+                    source.caller_nominal.report.root.clone()
+                } else {
+                    source.caller_nominal.request.root.clone()
+                };
+                assert_ne!(*first, replacement);
+                let mut wrong_owner = source.clone();
+                wrong_owner.caller_nominal.protocols[ordinal].owners[0] = replacement;
+                assert_eq!(
+                    super::check_caller_stack_life_protocols(&caller, &wrong_owner.caller_nominal),
+                    Err(Refusal::IncompleteSource)
+                );
+                assert_eq!(
+                    super::compose_complete_stack_expression(&wrong_owner),
+                    Err(Refusal::IncompleteSource),
+                    "life-protocol owner {ordinal}"
+                );
+            }
+        }
         let mut missing_formats = source.clone();
         assert!(!missing_formats.formats.is_empty());
         missing_formats.formats.clear();

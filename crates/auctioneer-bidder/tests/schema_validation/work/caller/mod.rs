@@ -7977,6 +7977,74 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn schema_receiver_coverage_reaches_count_path_and_callback_refusals() {
+        let matched = schema_stack_test_matches(&context(), &sources());
+        let stack = super::schema_caller_stack(&matched).unwrap();
+        let retain = existing(SourceRole::ExchangeSchema, "retain_valid");
+        let body = super::schema_stack_body(&matched, retain).unwrap();
+        assert_eq!(
+            super::schema_stack_receiver_coverage(&stack, body, retain),
+            Ok(())
+        );
+        let mut extra_call = body.clone();
+        extra_call
+            .stmts
+            .push(syn::parse_quote!(fake_uncovered_call();));
+        assert_eq!(
+            super::original_calls(&retain.function_identity(), &extra_call).len(),
+            9
+        );
+        assert_eq!(
+            super::schema_stack_receiver_coverage(&stack, &extra_call, retain),
+            Err(CallerStackRefusal::NotDerived)
+        );
+        for (ordinal, owner) in [
+            (5, SourceAnchor::json_field_view()),
+            (7, existing(SourceRole::ExchangeSchema, "error")),
+        ] {
+            let frame = CallerStackFrame::Own(owner);
+            let mut changed = stack.clone();
+            let calls = super::original_calls(&retain.function_identity(), body);
+            let mut removed = 0;
+            for path in &mut changed.paths {
+                if path.at.source == retain && path.at.expression == calls[ordinal].expression {
+                    let before = path.active.len();
+                    path.active.retain(|entry| entry != &frame);
+                    removed += before.checked_sub(path.active.len()).unwrap();
+                }
+            }
+            assert!(removed > 0);
+            assert!(changed.own_frames.iter().any(|(entry, _)| entry == &frame));
+            assert_eq!(
+                super::schema_stack_receiver_coverage(&changed, body, retain),
+                Err(CallerStackRefusal::NotDerived)
+            );
+        }
+        let callback: syn::Expr = syn::parse_quote!(|ext| ext.bidder.as_ref());
+        let mut changed = stack.clone();
+        let path = changed
+            .paths
+            .iter_mut()
+            .find(|path| path.phase == "optional parameter adapter")
+            .unwrap();
+        let frame = path
+            .active
+            .iter()
+            .find(|frame| {
+                matches!(frame,
+            CallerStackFrame::Callback(site) if site.expression == tokens(&callback))
+            })
+            .cloned()
+            .unwrap();
+        path.active.retain(|entry| entry != &frame);
+        assert!(changed.own_frames.iter().any(|(entry, _)| entry == &frame));
+        assert_eq!(
+            super::schema_stack_receiver_coverage(&changed, body, retain),
+            Err(CallerStackRefusal::NotDerived)
+        );
+    }
+
     fn schema_stack_test_matches(
         context: &ContextSources<'_>,
         rows: &[CallerSource],

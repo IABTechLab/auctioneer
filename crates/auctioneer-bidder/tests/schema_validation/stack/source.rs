@@ -6649,6 +6649,52 @@ mod native_budget {
     ) {
         let expected = expected_callback_stack();
         assert_callback_literal_paths(&expected);
+        let actual = normal.result.as_ref().unwrap();
+        for (function, expression, operation) in [
+            (
+                Function::Native,
+                quote::quote!(INITIALIZED.get()),
+                "OnceLock::get",
+            ),
+            (
+                Function::Native,
+                quote::quote!(
+                    work.map(|work_units| SchemaEvaluationCost {
+                        work_units,
+                        scratch_bytes: NATIVE_SCHEMA_SCRATCH_BYTES,
+                    })
+                    .ok_or(SchemaCostError::Overflow)
+                ),
+                "Option::ok_or",
+            ),
+            (
+                Function::Budget,
+                quote::quote!(self.remaining.checked_sub(cost.work_units)),
+                "u64::checked_sub",
+            ),
+            (
+                Function::Budget,
+                quote::quote!(
+                    self.remaining
+                        .checked_sub(cost.work_units)
+                        .ok_or(SchemaEvaluationError::AggregateWork)
+                ),
+                "Option::ok_or",
+            ),
+        ] {
+            let site = callback_site(function, expression);
+            assert!(
+                actual.paths.iter().any(|path| {
+                    path.active
+                        .iter()
+                        .filter_map(CallbackFrame::dependency)
+                        .chain(path.nested.iter())
+                        .any(|slot| slot.site == site && slot.operation == operation)
+                }),
+                "native/budget dependency: {}",
+                site.expression
+            );
+        }
         let controls = callback_drift_specs(&expected);
         assert_eq!(controls.len(), 11);
         let original = syntax(definitions);
@@ -8079,6 +8125,16 @@ mod tests {
         let Some(slots) = original.source_dependency_stack_slots() else {
             panic!("the retained input contract has dependency stack slots");
         };
+        let expression: syn::Expr = syn::parse_quote!(buf.len());
+        for occurrence in [0, 1] {
+            assert!(
+                slots.iter().any(|slot| slot.function == "write"
+                    && slot.expression == super::operations::source_syntax::tokens(&expression)
+                    && slot.occurrence == occurrence
+                    && slot.operation == "slice::len"),
+                "each Counter::write length call has a stack slot: {occurrence}"
+            );
+        }
         assert_input_phase_counts(&slots, expected);
         assert_input_operation_inventory(&slots);
         assert_input_stack_refusal_controls(definitions, expected, &original);
