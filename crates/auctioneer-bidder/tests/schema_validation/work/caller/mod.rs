@@ -9678,36 +9678,53 @@ pub(super) mod tests {
 
     fn assert_bidder_configuration_read_only(context: &ContextSources<'_>, rows: &[CallerSource]) {
         use syn::token::Mut;
-        let mut file = syntax(context.exchange_run);
-        let mut touched = 0_usize;
-        for item in &mut file.items {
-            if let syn::Item::Fn(function) = item
-                && function.sig.ident == "bind_bidder_configuration"
-            {
-                let syn::FnArg::Typed(argument) = &mut function.sig.inputs[1] else {
-                    panic!("typed per-bidder request");
-                };
-                assert_eq!(tokens(&argument.pat), "pbr");
-                let syn::Type::Reference(reference) = argument.ty.as_mut() else {
-                    panic!("shared per-bidder request");
-                };
-                assert_eq!(tokens(&reference.elem), "PerBidderRequest");
-                assert!(reference.mutability.is_none());
-                reference.mutability = Some(Mut::default());
-                touched = touched.checked_add(1).unwrap();
-            }
-        }
-        assert_eq!(touched, 1);
-        let bytes = file.to_token_stream().to_string().into_bytes();
-        assert_ne!(bytes, context.exchange_run);
-        let changed = ContextSources {
-            exchange_run: &bytes,
-            ..*context
-        };
         for attempts in [0, 1] {
-            let inspected =
-                super::inspect_caller_sources(&changed, &borrowed_sources(rows), attempts).unwrap();
+            let mut inspected =
+                super::inspect_caller_sources(context, &borrowed_sources(rows), attempts).unwrap();
             let admission = inspected.admission_stack_source().unwrap();
+            assert_eq!(
+                super::imp_preservation::project(
+                    &inspected.ast,
+                    inspected.contract.as_ref().unwrap(),
+                    &admission
+                )
+                .map(|_| ()),
+                Ok(())
+            );
+            assert_eq!(
+                inspected.imp_preservation_source(&admission).map(|_| ()),
+                Ok(())
+            );
+            // Pristine bytes have passed the source gate. Mutate only the
+            // retained AST so that digest refusal cannot mask this binding.
+            let (_, file) = inspected
+                .ast
+                .sources
+                .files
+                .iter_mut()
+                .find(|(owner, _)| *owner == Owner::Context(SourceRole::ExchangeRun))
+                .unwrap();
+            let mut touched = 0_usize;
+            for item in &mut file.items {
+                if let syn::Item::Fn(function) = item
+                    && function.sig.ident == "bind_bidder_configuration"
+                {
+                    let original = tokens(&function.sig);
+                    let syn::FnArg::Typed(argument) = &mut function.sig.inputs[1] else {
+                        panic!("typed per-bidder request");
+                    };
+                    assert_eq!(tokens(&argument.pat), "pbr");
+                    let syn::Type::Reference(reference) = argument.ty.as_mut() else {
+                        panic!("shared per-bidder request");
+                    };
+                    assert_eq!(tokens(&reference.elem), "PerBidderRequest");
+                    assert!(reference.mutability.is_none());
+                    reference.mutability = Some(Mut::default());
+                    assert_ne!(tokens(&function.sig), original);
+                    touched = touched.checked_add(1).unwrap();
+                }
+            }
+            assert_eq!(touched, 1);
             assert_eq!(
                 super::imp_preservation::project(
                     &inspected.ast,
