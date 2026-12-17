@@ -1126,9 +1126,10 @@ fn check_closed_expression(expression: &Expr, owned: &Owned) -> Result<(), Refus
 #[cfg(test)]
 pub(in crate::schema_validation) mod tests {
     use super::{
-        BTreeMap, BTreeSet, Count, CurrentPremiseObservation, DropProgram, Expr, Id, LastRelease,
-        NominalRule, Operand, Place, Refusal, RetirementShell, Root, Rule, ShellExpr, Source,
-        drop_program, map_nodes_upper, operand, repeated, shell,
+        BTreeMap, BTreeSet, CommonUpper, Count, CurrentPremiseObservation, DropProgram, Expr, Id,
+        LastRelease, NominalRule, Operand, Place, Refusal, RetirementShell, Root, Rule, ShellExpr,
+        Source, WorkLedger, drop_expression, drop_program, map_nodes_upper, operand, repeated,
+        shell,
     };
 
     fn owner(name: &str) -> Id {
@@ -1320,7 +1321,8 @@ pub(in crate::schema_validation) mod tests {
                 panic!("runtime container/layout operand escaped cap lifting: {symbol:?}")
             }
         };
-        let [_, error, key] = common.evaluate(numeric, &values).unwrap();
+        let [rejected, error, key] = common.evaluate(numeric, &values).unwrap();
+        assert_rejected_imp_row(&rejected);
         assert_eq!(
             error.components(),
             [
@@ -1359,6 +1361,7 @@ pub(in crate::schema_validation) mod tests {
                 None,
             ]
         );
+        assert_empty_impression_rows(&common, numeric, &values);
         let mut drift = common.clone();
         assert!(matches!(
             drift.applications.first().unwrap().expression,
@@ -1381,9 +1384,100 @@ pub(in crate::schema_validation) mod tests {
         ));
     }
 
+    fn assert_rejected_imp_row(rejected: &WorkLedger) {
+        // Spec 7.2.5 K table, N=4, all totals in H:
+        // Value=4*(1+1+2+2+7+25)=152; Map<String, Value>=25+4*(2+152)=641;
+        // Format=4+1+1+641=647; Banner=7+(7+4*647)+3*2+3+641=3252;
+        // Video=8+(1+7+4*2)+4*2+3+641=676; Native=5+3*3+641=655;
+        // Audio=6+(1+7+4*2)+2*2+3+641=670; ExtImpPrebid=5+3*641+153=2081;
+        // ImpExt=5+3+2082+153+641=2884;
+        // Imp=11+2+3253+677+656+671+2+3+2+2885+641=8803.
+        // Six rejected Imps cost 52818H; no drop-composer result is the oracle.
+        assert_eq!(
+            rejected.components(),
+            [
+                Some(3_380_352),
+                Some(1_690_176),
+                None,
+                None,
+                None,
+                Some(1_690_176),
+                Some(0),
+                Some(432_685_056),
+                None,
+                None,
+                Some(54_085_632),
+                None,
+                Some(54_085_632),
+                None,
+            ]
+        );
+    }
+
+    fn assert_empty_impression_rows(
+        common: &CommonUpper,
+        numeric: &CurrentPremiseObservation,
+        values: &impl Fn(&Operand) -> Option<u64>,
+    ) {
+        let zero_impressions = |symbol: &Operand| {
+            if matches!(symbol, Operand::Cap(value)
+                if value == common.source.source.impressions())
+            {
+                Some(0)
+            } else {
+                values(symbol)
+            }
+        };
+        let [empty_rejected, empty_errors, _] =
+            common.evaluate(numeric, &zero_impressions).unwrap();
+        assert_eq!(
+            empty_rejected.components(),
+            [
+                Some(0),
+                Some(0),
+                None,
+                None,
+                None,
+                Some(0),
+                Some(0),
+                Some(0),
+                None,
+                None,
+                Some(0),
+                None,
+                Some(0),
+                None,
+            ]
+        );
+        // ErrorEntry costs (3 struct + 1 code + 2 String)H. With two
+        // bidders and no impressions, the per-bidder error floor costs 12H.
+        assert_eq!(
+            empty_errors.components(),
+            [
+                Some(768),
+                Some(384),
+                None,
+                None,
+                None,
+                Some(384),
+                Some(0),
+                Some(98_304),
+                None,
+                None,
+                Some(12_288),
+                None,
+                Some(12_288),
+                None,
+            ]
+        );
+    }
+
     // Called by the parent's existing actual-observation controls. No new
     // fixture reader or numeric table is introduced by this sidecar.
     pub(in crate::schema_validation) fn assert_current_rows(numeric: &CurrentPremiseObservation) {
+        assert_vector_drop_row(numeric);
+        assert_map_drop_row(numeric);
+        assert_json_drop_row(numeric);
         let scalar = shell(ShellExpr::Scalar, Vec::new());
         assert_eq!(
             scalar.evaluate(numeric, &|_| None),
@@ -1431,6 +1525,137 @@ pub(in crate::schema_validation) mod tests {
                 .clone()
                 .with_disjoint_helper_work(&expected)
                 .ok_or(Refusal::Overflow)
+        );
+    }
+
+    fn assert_vector_drop_row(numeric: &CurrentPremiseObservation) {
+        let place = Place {
+            owner: owner("Vector"),
+            path: Vec::new(),
+        };
+        // Three String children: (2 + 3 + 1)H + 3*2H = 12H.
+        let vector =
+            drop_expression(&DropProgram::Vector(Box::new(DropProgram::String)), &place).unwrap();
+        let values = [
+            (Operand::Length(place.clone()), 3),
+            (Operand::Capacity(place.clone()), 7),
+            (Operand::Capacity(place.child(super::Step::Element)), 11),
+        ];
+        assert_eq!(
+            vector
+                .evaluate(numeric, &|symbol| {
+                    values
+                        .iter()
+                        .find_map(|(expected, value)| (symbol == expected).then_some(*value))
+                })
+                .unwrap()
+                .components(),
+            [
+                Some(768),
+                Some(384),
+                None,
+                None,
+                None,
+                Some(384),
+                Some(0),
+                Some(98_304),
+                None,
+                None,
+                Some(12_288),
+                None,
+                Some(12_288),
+                None,
+            ]
+        );
+    }
+
+    fn assert_map_drop_row(numeric: &CurrentPremiseObservation) {
+        let place = Place {
+            owner: owner("Map"),
+            path: Vec::new(),
+        };
+        // Five String/scalar pairs, two map nodes:
+        // (2 + 2*5 + 3*2)H + 5*(2 + 1)H = 33H.
+        let map = drop_expression(
+            &DropProgram::Map {
+                key: Box::new(DropProgram::String),
+                value: Box::new(DropProgram::Scalar),
+            },
+            &place,
+        )
+        .unwrap();
+        let values = [
+            (Operand::Length(place.clone()), 5),
+            (Operand::MapNodes(place.clone()), 2),
+            (Operand::Capacity(place.child(super::Step::Key)), 11),
+        ];
+        assert_eq!(
+            map.evaluate(numeric, &|symbol| {
+                values
+                    .iter()
+                    .find_map(|(expected, value)| (symbol == expected).then_some(*value))
+            })
+            .unwrap()
+            .components(),
+            [
+                Some(2112),
+                Some(1056),
+                None,
+                None,
+                None,
+                Some(1056),
+                Some(0),
+                Some(270_336),
+                None,
+                None,
+                Some(33_792),
+                None,
+                Some(33_792),
+                None,
+            ]
+        );
+    }
+
+    fn assert_json_drop_row(numeric: &CurrentPremiseObservation) {
+        let place = Place {
+            owner: owner("Json"),
+            path: Vec::new(),
+        };
+        // Three JSON nodes: 3*(1 + 1 + 2 + 2 + (2 + 2 + 1)
+        // + (2 + 2*5 + 3*2))H = 87H, independent of the typed Imp tree.
+        let json = drop_expression(&DropProgram::JsonValue, &place).unwrap();
+        let values = [
+            (Operand::JsonNodes(place.clone()), 3),
+            (Operand::JsonStringCapacity(place.clone()), 11),
+            (Operand::JsonVectorLength(place.clone()), 2),
+            (Operand::JsonVectorCapacity(place.clone()), 7),
+            (Operand::JsonMapLength(place.clone()), 5),
+            (Operand::JsonMapNodes(place), 2),
+        ];
+        assert_eq!(
+            json.evaluate(numeric, &|symbol| {
+                values
+                    .iter()
+                    .find_map(|(expected, value)| (symbol == expected).then_some(*value))
+            })
+            .unwrap()
+            .components(),
+            [
+                Some(5568),
+                Some(2784),
+                None,
+                None,
+                None,
+                Some(2784),
+                Some(0),
+                Some(712_704),
+                None,
+                None,
+                Some(89_088),
+                None,
+                Some(89_088),
+                None,
+            ]
         );
     }
 }
