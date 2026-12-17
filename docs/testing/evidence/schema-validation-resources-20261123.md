@@ -1743,3 +1743,38 @@ The following repair batch freezes both Serde providers and their resolved edges
 
 The maintainer approved symbolic common Q plus explicit actual evaluation/adequacy criteria in #72-#75 and the whole mixed-error-channel follow-up [#280](https://github.com/IABTechLab/auctioneer/issues/280) under epic #9. The common report still denies target qualification, physical fit and serving permission. The narrowly authorized local strict-Clippy preflight, `cargo clippy --locked -p auctioneer-bidder --test schema_build_controls --test schema_source_conformance -- -D warnings`, finishes with exit 0 (`Finished dev profile [unoptimized + debuginfo] target(s) in 16.50s`) after the recorded lint repairs. Pinned rustfmt was editing-only and whitespace inspection is clean. No local tests, proofs, mutations or workflow scripts ran. Hosted verification of the fixing commit and independent review remain pending.
 
+### Round-20 Stack Coverage RED, 2026-12-16
+
+At reviewed baseline `450169e516f6194a6171f2849e115874da5ff83f`, all 25 hosted checks passed. [Schema owner 153875694922](https://github.com/IABTechLab/auctioneer/actions/runs/49925659411/job/153875694922) recorded source `1169 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1045.79s`, compiler controls `350 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 142.74s`, and development validation `318 passed; 0 failed; 0 ignored; 0 measured; 857 filtered out; finished in 309.27s`. Their test, summary and dispatch checks and both strict-Clippy selections exited 0. REVIEWER accepted the thirteen preceding findings and raised five new stack-coverage/control/diagnostic findings; baseline success is not acceptance of the new repair.
+
+Tests-first `2878ed21755a7fbf94134255d641c53692ccdd1d` completed all 25 hosted checks, 24 successful and the schema owner failing, without cancellation or waiver. [Schema owner 153928756366](https://github.com/IABTechLab/auctioneer/actions/runs/49941011597/job/153928756366) executed the unchanged compiler/source and development commands:
+
+```sh
+bash .github/workflows/scripts/test/verify-schema-compiler-conformance.sh schema
+bash .github/workflows/scripts/test/verify-schema-metadata-development.sh
+```
+
+Actual result lines:
+
+```text
+generated dispatcher literal match requires a whole-operation slot
+each Counter::write length call has a stack slot: 0
+test result: FAILED. 1168 passed; 2 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1039.15s
+schema-source exit: 101
+schema-source-summary exit: 1
+test result: ok. 350 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 146.58s
+schema-controls exit: 0
+schema-controls-summary exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 317 passed; 2 failed; 0 ignored; 0 measured; 857 filtered out; finished in 286.44s
+validation-test exit: 101
+validation-summary exit: 1
+validation-dispatch exit: 1
+```
+
+The two failing cases are `current_source_covers_every_discovered_owner` and `actual_stack_roots_and_call_sites_match_the_capture`, with the same intended assertions in both lanes. The real caller-protocol and new receiver count/path/callback controls pass; the earlier input-slot failure prevents this RED attempt from reaching the later positive Native/Budget slot assertions. This is assertion RED, not a compiler/setup failure. No local test or proof supplied these results.
+
+The repair adds an arm-bound dispatcher literal-match dependency with explicit unavailable target facts and an independent expected row/removal control. It names readiness, cost `ok_or`, remaining `checked_sub` and its `ok_or`, retains both length-call occurrences, and joins each owner's original explicit call census to named own calls or whole-operation slots. Controls remove slots/owners, distinguish repeated occurrences and reject unknown calls; real owner/effect mutations also reach the direct lifecycle guard. The development dispatch owner now requires the three new named cases. Only the unrelated temporary Serde feature print is removed from SDK location. All prior assertions, final CommonSourceComplete gates, source members, jobs, targets, limits, reservations, numeric premises and runtime behavior remain unchanged.
+
+Under the approved sequencing exception, the repair was prepared locally while this RED run continued and was not pushed before these failures were confirmed. The final authorized local preflight, `cargo clippy --locked -p auctioneer-bidder --test schema_build_controls --test schema_source_conformance -- -D warnings`, exits 0 with `Finished dev profile [unoptimized + debuginfo] target(s) in 10.87s`. Pinned rustfmt is editing-only; whitespace inspection is clean. No local Cargo test/build, proof, mutation or workflow script ran. Fixing-head full hosted GREEN and independent review are still required; no thread is resolved and no merge is authorized by this record.
+

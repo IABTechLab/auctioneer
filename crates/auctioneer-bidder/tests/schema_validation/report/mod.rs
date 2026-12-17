@@ -1632,6 +1632,7 @@ struct StructuralStackSourceOperands {
     caller_paths: Vec<StackSourcePath>,
     caller_contract: work::CallerContract,
     coordinator_paths: Vec<StackSourcePath>,
+    budget_body: operations::source_syntax::Ast<syn::Block>,
     generated_paths: Vec<CompleteGeneratedStackPath>,
     generated_cleanup: Vec<(String, String, GeneratedCleanupStackPath)>,
     generated_cleanup_required: Vec<(String, String, GeneratedCleanupTargetSlot)>,
@@ -1707,6 +1708,12 @@ enum StructuralStackFrameSource {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum StructuralStackDependency {
+    DispatcherLiteralMatch {
+        source: DispatcherLiteralStackSlot,
+        exits: [&'static str; 3],
+        target_bytes: Option<u64>,
+        target_binding: Option<String>,
+    },
     Admission(Box<AdmissionTargetSlot>),
     Caller(StackSourceRequirement),
     Generated {
@@ -2014,6 +2021,7 @@ fn check_caller_phase_life_rule(
 fn check_complete_generated_stack_operands(
     source: &StructuralStackSourceOperands,
 ) -> Result<(), Refusal> {
+    check_dispatcher_match_slots(source)?;
     for (owner, marker, slot) in &source.generated_cleanup_required {
         if !source
             .generated_cleanup
@@ -2081,6 +2089,51 @@ fn check_complete_generated_stack_operands(
                     }
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn check_dispatcher_match_slots(source: &StructuralStackSourceOperands) -> Result<(), Refusal> {
+    let expected = source
+        .generated_paths
+        .iter()
+        .map(|path| (path.owner.clone(), path.marker.clone()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let prefixes = source
+        .generated_paths
+        .iter()
+        .map(|path| &path.source.source_prefix)
+        .chain(
+            source
+                .generated_cleanup
+                .iter()
+                .map(|(_, _, path)| &path.source_prefix),
+        )
+        .chain(source.formats.iter().map(|path| &path.source_prefix));
+    for prefix in prefixes {
+        let mut slots = prefix.iter().filter_map(|frame| match frame {
+            StackSourceFrame::DispatcherLiteralMatch(slot) => Some(slot),
+            StackSourceFrame::Function { .. }
+            | StackSourceFrame::Callback { .. }
+            | StackSourceFrame::Operation(_)
+            | StackSourceFrame::RequiredCallerExpiry { .. }
+            | StackSourceFrame::GeneratedDispatcher { .. } => None,
+        });
+        let slot = slots.next().ok_or(Refusal::IncompleteSource)?;
+        let index = prefix
+            .len()
+            .checked_sub(2)
+            .ok_or(Refusal::IncompleteSource)?;
+        if slots.next().is_some()
+            || slot.arms != expected
+            || prefix.get(index) != Some(&StackSourceFrame::DispatcherLiteralMatch(slot.clone()))
+            || !matches!(prefix.last(), Some(StackSourceFrame::GeneratedDispatcher { function })
+                if *function == slot.function)
+        {
+            return Err(Refusal::IncompleteSource);
         }
     }
     Ok(())
@@ -2712,8 +2765,99 @@ fn check_complete_stack_operands(source: &StructuralStackSourceOperands) -> Resu
     check_caller_admission_entry_stack(source, binding)?;
     check_caller_nominal_phase_paths(&caller, binding)?;
     check_caller_stack_life_protocols(&caller, binding)?;
+    check_coordinator_stack_call_coverage(source)?;
     check_complete_generated_stack_operands(source)?;
     check_complete_format_stack_roster(source)?;
+    Ok(())
+}
+
+fn check_coordinator_stack_call_coverage(
+    source: &StructuralStackSourceOperands,
+) -> Result<(), Refusal> {
+    let mut natives = source
+        .admission
+        .source
+        .native
+        .iter()
+        .filter(|native| native.function.sig.ident == "validate_native_parameters");
+    let native = natives.next().ok_or(Refusal::IncompleteSource)?;
+    if natives.next().is_some() {
+        return Err(Refusal::IncompleteSource);
+    }
+    for (role, function, body) in [
+        (
+            work::SourceRole::Native,
+            "validate_native_parameters",
+            native.function.block.as_ref(),
+        ),
+        (
+            work::SourceRole::Budget,
+            "SchemaWorkBudget::evaluate",
+            &*source.budget_body,
+        ),
+    ] {
+        let key = format!("{role:?}::{function}");
+        let calls = operations::source_syntax::original_calls(&key, body);
+        let mut other_owners = Vec::new();
+        // Catalogue setup and returned adapters already have exact admission
+        // paths. Generated forwarding, Budget and the input root have their
+        // own source/frame joins rather than being hidden inside a helper slot.
+        let retained = source.admission.paths.iter().map(|path| &path.at).chain(
+            source.generated_paths.iter().flat_map(|path| {
+                [
+                    &path.source.coordinator_budget_call,
+                    &path.source.budget_validation_call,
+                    &path.source.coordinator_dispatch_call,
+                ]
+            }),
+        );
+        for call in retained.filter(|call| call.function == key) {
+            if calls.get(call.ordinal) != Some(call) {
+                return Err(Refusal::IncompleteSource);
+            }
+            let occurrence = calls
+                .iter()
+                .take(call.ordinal)
+                .filter(|prior| prior.expression == call.expression)
+                .count();
+            other_owners.push((call.expression.clone(), occurrence));
+        }
+        if role == work::SourceRole::Native {
+            for call in &calls {
+                if Some(call.callee.as_str()) == source.input_formula.root_function() {
+                    if !source.input_prefix.iter().any(stack_is_native) {
+                        return Err(Refusal::IncompleteSource);
+                    }
+                    other_owners.push((call.expression.clone(), 0));
+                }
+            }
+        }
+        let slots = source
+            .coordinator_paths
+            .iter()
+            .flat_map(|path| &path.active)
+            .filter_map(|frame| match frame {
+                StackSourceFrame::Operation(slot)
+                    if slot.site.role == role && slot.site.function == function =>
+                {
+                    Some((
+                        slot.site.expression.clone(),
+                        slot.site.occurrence,
+                        slot.operation.as_str(),
+                    ))
+                }
+                StackSourceFrame::Function { .. }
+                | StackSourceFrame::Callback { .. }
+                | StackSourceFrame::Operation(_)
+                | StackSourceFrame::RequiredCallerExpiry { .. }
+                | StackSourceFrame::GeneratedDispatcher { .. }
+                | StackSourceFrame::DispatcherLiteralMatch(_) => None,
+            })
+            .collect::<Vec<_>>();
+        if !stack::calls_have_stack_coverage(&calls, &other_owners, &slots) {
+            return Err(Refusal::IncompleteSource);
+        }
+    }
     Ok(())
 }
 
@@ -2836,6 +2980,20 @@ fn caller_stack_expression(
                 checked_stack_requirement(slot.clone())?;
                 Ok(StructuralStackExpression::Dependency {
                     source: Box::new(StructuralStackDependency::Caller(slot.clone())),
+                    children: Vec::new(),
+                })
+            }
+            StackSourceFrame::DispatcherLiteralMatch(slot) => {
+                if slot.function.is_empty() || slot.arms.is_empty() {
+                    return Err(Refusal::IncompleteSource);
+                }
+                Ok(StructuralStackExpression::Dependency {
+                    source: Box::new(StructuralStackDependency::DispatcherLiteralMatch {
+                        source: slot.clone(),
+                        exits: ["normal", "returned_error", "unwind"],
+                        target_bytes: None,
+                        target_binding: None,
+                    }),
                     children: Vec::new(),
                 })
             }
@@ -3111,11 +3269,22 @@ fn retain_complete_stack_operands(
         })
         .collect();
     let admission = retain_admission_stack(outer, caller, &nominal, &caller_nominal, facts)?;
+    let budget = work::stack_function(
+        facts.coordinator_source.definitions(),
+        work::SourceRole::Budget,
+        Some("SchemaWorkBudget"),
+        "evaluate",
+    )
+    .map_err(|_error| Refusal::IncompleteSource)?;
+    if !budget.matches_profile() {
+        return Err(Refusal::IncompleteSource);
+    }
     Ok(StructuralStackSourceOperands {
         entry: outer.caller_stack_source.entry.clone(),
         caller_paths: outer.caller_stack_source.paths.clone(),
         caller_contract: outer.caller_contract.clone(),
         coordinator_paths: complete_coordinator_stack_paths(outer),
+        budget_body: budget.body().clone().into(),
         generated_paths,
         generated_cleanup,
         generated_cleanup_required,
@@ -4286,6 +4455,7 @@ fn compose_generated_cleanup_paths(
         context,
         &owner.dispatch_function,
         &owner.dispatch_forwarding_call,
+        &owner.dispatch_release_roster,
     )?;
     let join = &owner.cleanup_join;
     let mut paths = Vec::new();
@@ -4534,6 +4704,7 @@ fn derive_structural_stack_owner_source(
         &dispatch_root_calls,
         &generated_active_paths,
         dispatch.caller_forwarding(),
+        &dispatch_release_roster,
     )?;
     let cleanup_join = derive_generated_cleanup_stack_join(row, recipe)?;
     let mut source = StructuralStackOwnerSource {
@@ -4572,6 +4743,7 @@ fn compose_generated_stack_paths(
     dispatch_calls: &[operations::source_syntax::OriginalCall; 2],
     generated_paths: &[stack::SourceStackActivePath],
     forwarding: &operations::source_syntax::OriginalCall,
+    arms: &[(String, String)],
 ) -> Result<Vec<GeneratedStackSourcePath>, Refusal> {
     let mut callbacks = context
         .coordinator
@@ -4586,7 +4758,7 @@ fn compose_generated_stack_paths(
         return Err(Refusal::IncompleteSource);
     }
 
-    let source_prefix = compose_generated_source_prefix(context, dispatcher, forwarding)?;
+    let source_prefix = compose_generated_source_prefix(context, dispatcher, forwarding, arms)?;
     context
         .caller_admission_calls
         .iter()
@@ -4807,6 +4979,11 @@ fn check_source_generated_stack_owner(
     let recipe = generated_cleanup_recipe(&owner.owner, &owner.marker, histories)?;
     let expected_cleanup = derive_generated_cleanup_stack_join(schedule, recipe)?;
     let expected_cleanup_paths = compose_generated_cleanup_paths(owner, &path_context)?;
+    let mut expected_release_roster = dispatch
+        .release_roster()
+        .map(|(release_owner, marker)| (release_owner.to_owned(), marker.to_owned()))
+        .collect::<Vec<_>>();
+    expected_release_roster.sort();
     let expected_composed_paths = compose_generated_stack_paths(
         &path_context,
         dispatch.dispatcher_identity(),
@@ -4814,12 +4991,8 @@ fn check_source_generated_stack_owner(
         &dispatch_root_calls,
         &expected_active_paths,
         dispatch.caller_forwarding(),
+        &expected_release_roster,
     )?;
-    let mut expected_release_roster = dispatch
-        .release_roster()
-        .map(|(release_owner, marker)| (release_owner.to_owned(), marker.to_owned()))
-        .collect::<Vec<_>>();
-    expected_release_roster.sort();
     if expected.is_empty()
         || owner.source_dependency_boundaries != expected
         || expected_active_paths.is_empty()
@@ -4904,6 +5077,7 @@ fn check_generated_owner_stack_rosters(
             &context,
             &owner.dispatch_function,
             &owner.dispatch_forwarding_call,
+            &owner.dispatch_release_roster,
         )?;
         if owner.cleanup_stack_paths != compose_generated_cleanup_paths(owner, &context)?
             || owner.composed_paths.iter().any(|path| {
@@ -5233,6 +5407,12 @@ struct StackSourceRequirement {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct DispatcherLiteralStackSlot {
+    function: String,
+    arms: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum StackSourceFrame {
     Function {
         role: work::SourceRole,
@@ -5253,6 +5433,7 @@ enum StackSourceFrame {
     GeneratedDispatcher {
         function: String,
     },
+    DispatcherLiteralMatch(DispatcherLiteralStackSlot),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -5893,6 +6074,7 @@ fn compose_generated_source_prefix(
     context: &GeneratedStackPathContext<'_>,
     dispatcher: &str,
     forwarding: &operations::source_syntax::OriginalCall,
+    arms: &[(String, String)],
 ) -> Result<Vec<StackSourceFrame>, Refusal> {
     if forwarding.function != "validate_native"
         || forwarding.callee != "generated :: validate_native"
@@ -5914,6 +6096,17 @@ fn compose_generated_source_prefix(
     prefix.push(StackSourceFrame::GeneratedDispatcher {
         function: dispatcher.to_owned(),
     });
+    let before_dispatcher = prefix
+        .len()
+        .checked_sub(1)
+        .ok_or(Refusal::IncompleteSource)?;
+    prefix.insert(
+        before_dispatcher,
+        StackSourceFrame::DispatcherLiteralMatch(DispatcherLiteralStackSlot {
+            function: dispatcher.to_owned(),
+            arms: arms.to_vec(),
+        }),
+    );
     Ok(prefix)
 }
 
@@ -13361,6 +13554,7 @@ mod tests {
         );
         assert_complete_stack_expression_targets(&closed.expression);
         assert_dispatcher_literal_stack_slot(&closed.source);
+        assert_coordinator_stack_census_controls(&closed.source);
         assert_nominal_stack_literal_controls(&closed.source.nominal);
         assert_complete_stack_phase_refusals(&closed.source);
         assert_complete_stack_join_refusals(&closed.source);
@@ -13598,6 +13792,12 @@ mod tests {
                             target_bytes,
                             target_binding,
                             ..
+                        }
+                        | StructuralStackDependency::DispatcherLiteralMatch {
+                            exits,
+                            target_bytes,
+                            target_binding,
+                            ..
                         } => {
                             assert_eq!(*exits, ["normal", "returned_error", "unwind"]);
                             assert_eq!(*target_bytes, None);
@@ -13684,6 +13884,7 @@ mod tests {
 
     fn assert_dispatcher_literal_stack_slot(source: &super::StructuralStackSourceOperands) {
         assert!(!source.generated_paths.is_empty());
+        assert_eq!(super::check_dispatcher_match_slots(source), Ok(()));
         for path in &source.generated_paths {
             let prefix = &path.source.source_prefix;
             let super::StructuralStackExpression::Sum(terms) =
@@ -13700,6 +13901,111 @@ mod tests {
                 "generated dispatcher literal match requires a whole-operation slot"
             );
         }
+        let mut missing = source.clone();
+        let prefix = &mut missing.generated_paths[0].source.source_prefix;
+        let before = prefix.len();
+        prefix.retain(|frame| !matches!(frame, super::StackSourceFrame::DispatcherLiteralMatch(_)));
+        assert_eq!(prefix.len().checked_add(1).unwrap(), before);
+        assert_eq!(
+            super::check_dispatcher_match_slots(&missing),
+            Err(Refusal::IncompleteSource)
+        );
+        assert_eq!(
+            super::compose_complete_stack_expression(&missing),
+            Err(Refusal::IncompleteSource)
+        );
+    }
+
+    #[test]
+    fn dispatcher_literal_match_has_an_independent_whole_operation_row() {
+        use super::{
+            DispatcherLiteralStackSlot, StackSourceFrame, StructuralStackDependency,
+            StructuralStackExpression,
+        };
+        let frames = [StackSourceFrame::DispatcherLiteralMatch(
+            DispatcherLiteralStackSlot {
+                function: "fake_dispatch".into(),
+                arms: vec![
+                    ("fake_alpha".into(), "FakeSchema7".into()),
+                    ("fake_beta".into(), "FakeSchema19".into()),
+                ],
+            },
+        )];
+        assert_eq!(
+            super::caller_stack_expression(&frames),
+            Ok(StructuralStackExpression::Sum(vec![
+                StructuralStackExpression::Dependency {
+                    source: Box::new(StructuralStackDependency::DispatcherLiteralMatch {
+                        source: DispatcherLiteralStackSlot {
+                            function: "fake_dispatch".into(),
+                            arms: vec![
+                                ("fake_alpha".into(), "FakeSchema7".into()),
+                                ("fake_beta".into(), "FakeSchema19".into())
+                            ],
+                        },
+                        exits: ["normal", "returned_error", "unwind"],
+                        target_bytes: None,
+                        target_binding: None,
+                    }),
+                    children: Vec::new(),
+                }
+            ]))
+        );
+    }
+
+    fn assert_coordinator_stack_census_controls(source: &super::StructuralStackSourceOperands) {
+        use operations::source_syntax::tokens;
+        assert_eq!(super::check_coordinator_stack_call_coverage(source), Ok(()));
+        let expressions: [syn::Expr; 4] = [
+            syn::parse_quote!(INITIALIZED.get()),
+            syn::parse_quote!(
+                work.map(|work_units| SchemaEvaluationCost {
+                    work_units,
+                    scratch_bytes: NATIVE_SCHEMA_SCRATCH_BYTES,
+                })
+                .ok_or(SchemaCostError::Overflow)
+            ),
+            syn::parse_quote!(self.remaining.checked_sub(cost.work_units)),
+            syn::parse_quote!(
+                self.remaining
+                    .checked_sub(cost.work_units)
+                    .ok_or(SchemaEvaluationError::AggregateWork)
+            ),
+        ];
+        for expression in expressions {
+            let original = tokens(&expression);
+            let mut changed = source.clone();
+            let mut removed = 0_usize;
+            for path in &mut changed.coordinator_paths {
+                let before = path.active.len();
+                path.active.retain(|frame| {
+                    !matches!(frame,
+                    super::StackSourceFrame::Operation(slot) if slot.site.expression == original)
+                });
+                removed = removed
+                    .checked_add(before.checked_sub(path.active.len()).unwrap())
+                    .unwrap();
+            }
+            assert!(removed > 0, "required coordinator slot {original}");
+            assert_eq!(
+                super::check_coordinator_stack_call_coverage(&changed),
+                Err(Refusal::IncompleteSource),
+                "coordinator slot {original}"
+            );
+            assert_eq!(
+                super::compose_complete_stack_expression(&changed),
+                Err(Refusal::IncompleteSource)
+            );
+        }
+        let mut unknown = source.clone();
+        unknown
+            .budget_body
+            .stmts
+            .insert(0, syn::parse_quote!(fake_uncovered_stack_call();));
+        assert_eq!(
+            super::check_coordinator_stack_call_coverage(&unknown),
+            Err(Refusal::IncompleteSource)
+        );
     }
 
     fn assert_complete_stack_join_refusals(source: &super::StructuralStackSourceOperands) {
@@ -13709,6 +14015,13 @@ mod tests {
             Ok(())
         );
         assert!(!source.caller_nominal.protocols.is_empty());
+        assert!(
+            source
+                .caller_nominal
+                .protocols
+                .iter()
+                .any(|protocol| !protocol.owners.is_empty())
+        );
         let caller = super::retain_caller_stack(&source.caller_contract).unwrap();
         for ordinal in 0..source.caller_nominal.protocols.len() {
             let mut wrong_effect = source.clone();

@@ -24,6 +24,78 @@ pub(in crate::schema_validation) use format_bodies::{
     FormatStackData, FormatStackRefusal, format_stack_data,
 };
 
+// The caller supplies the original, already source-bound call census. This
+// checks coverage, not Rust name resolution, source identity or target bytes.
+// Enum constructors are own syntax; their argument calls remain in the census.
+pub(in crate::schema_validation) fn calls_have_stack_coverage(
+    calls: &[OriginalCall],
+    other_owners: &[(String, usize)],
+    slots: &[(String, usize, &str)],
+) -> bool {
+    calls.iter().enumerate().all(|(index, call)| {
+        if call.ordinal != index
+            || calls
+                .first()
+                .is_some_and(|first| first.function != call.function)
+        {
+            return false;
+        }
+        let occurrence = calls
+            .iter()
+            .take(index)
+            .filter(|prior| prior.expression == call.expression)
+            .count();
+        let named = other_owners
+            .iter()
+            .any(|(expression, ordinal)| *expression == call.expression && *ordinal == occurrence)
+            || slots.iter().any(|(expression, ordinal, operation)| {
+                *expression == call.expression && *ordinal == occurrence && !operation.is_empty()
+            });
+        let constructor = call.receiver.is_none()
+            && call.arguments.len() == 1
+            && matches!(call.callee.as_str(), "Ok" | "Err" | "Some");
+        let returned_adapter = call.callee == "ok_or"
+            && index
+                .checked_add(1)
+                .and_then(|next| calls.get(next))
+                .is_some_and(|receiver| {
+                    let receiver_occurrence = calls
+                        .iter()
+                        .take(receiver.ordinal)
+                        .filter(|prior| prior.expression == receiver.expression)
+                        .count();
+                    call.receiver.as_ref() == Some(&receiver.expression)
+                        && slots.iter().any(|(expression, ordinal, operation)| {
+                            *expression == receiver.expression
+                                && *ordinal == receiver_occurrence
+                                && matches!(
+                                    *operation,
+                                    "u64::checked_add / Option::ok_or"
+                                        | "u64::checked_sub / Option::ok_or"
+                                        | "u32::checked_add / Option::ok_or"
+                                )
+                        })
+                });
+        let converted_receiver = call.callee == "u64 :: try_from"
+            && calls.iter().enumerate().any(|(parent_index, parent)| {
+                let parent_occurrence = calls
+                    .iter()
+                    .take(parent_index)
+                    .filter(|prior| prior.expression == parent.expression)
+                    .count();
+                parent_index.checked_add(1) == Some(index)
+                    && parent.callee == "ok"
+                    && parent.receiver.as_ref() == Some(&call.expression)
+                    && slots.iter().any(|(expression, ordinal, operation)| {
+                        *expression == parent.expression
+                            && *ordinal == parent_occurrence
+                            && *operation == "u64::try_from / Result::ok"
+                    })
+            });
+        named || constructor || returned_adapter || converted_receiver
+    })
+}
+
 // Original format AST/census joins only. These paths add no work charges:
 // engine P1/P2 stay globally owned, and target frames remain named unknowns.
 mod format_bodies {
@@ -2128,6 +2200,7 @@ fn dispatch_calls(
     let mut offset = 0_usize;
     let mut selected = None;
     let mut flattened = Vec::new();
+    let mut covered_calls = Vec::new();
     let mut seen = BTreeSet::new();
     let mut release_roster = Vec::new();
     for arm in actual_arms {
@@ -2163,6 +2236,10 @@ fn dispatch_calls(
         offset = offset
             .checked_add(group.len())
             .ok_or(DispatchRefusal::CallSequence)?;
+        for ordinal in [0, 2] {
+            let call = group.get(ordinal).ok_or(DispatchRefusal::CallSequence)?;
+            covered_calls.push((call.expression.clone(), 0));
+        }
         flattened.extend(group);
     }
     if seen.len() != markers_by_owner.len()
@@ -2173,6 +2250,9 @@ fn dispatch_calls(
         return Err(DispatchRefusal::ArmSet);
     }
     if flattened != operations::source_syntax::original_calls("validate_native", &function.block) {
+        return Err(DispatchRefusal::CallSequence);
+    }
+    if !calls_have_stack_coverage(&flattened, &covered_calls, &[]) {
         return Err(DispatchRefusal::CallSequence);
     }
     release_roster.sort();
@@ -3879,10 +3959,10 @@ mod input_derivation {
         InputVisitBound, SourceRole,
     };
     use crate::schema_validation::{
-        operations::source_syntax::tokens,
+        operations::source_syntax::{original_calls, tokens},
         work::{StackSelectionRefusal, stack_function, stack_profile_matches},
     };
-    use std::ptr;
+    use std::{iter, ptr};
     use syn::{Block, Expr, Stmt};
 
     const FUNCTIONS: &[InputFunction] = &[
@@ -4215,7 +4295,7 @@ mod input_derivation {
                 });
             }
         }
-        Ok(InputStackContract {
+        let contract = InputStackContract {
             root: InputFunction::Measure,
             frames: FUNCTIONS.iter().map(|function| (*function, None)).collect(),
             calls,
@@ -4225,7 +4305,74 @@ mod input_derivation {
             dependencies: project_dependencies(&nodes),
             iterations,
             cleanup,
-        })
+        };
+        let census = functions
+            .iter()
+            .map(|(owner, source)| (*owner, original_calls(function_name(*owner), source.body())))
+            .collect::<Vec<_>>();
+        if !input_call_coverage(&census, &contract) {
+            return Err(InputStackRefusal::SourceDrift(InputFunction::Measure));
+        }
+        Ok(contract)
+    }
+
+    pub(super) fn input_call_coverage(
+        census: &[(InputFunction, Vec<super::OriginalCall>)],
+        contract: &InputStackContract,
+    ) -> bool {
+        if census.len() != FUNCTIONS.len() {
+            return false;
+        }
+        for owner in FUNCTIONS {
+            let mut rows = census.iter().filter(|(function, _)| function == owner);
+            let Some((_, calls)) = rows.next() else {
+                return false;
+            };
+            if rows.next().is_some()
+                || calls
+                    .iter()
+                    .any(|call| call.function != function_name(*owner))
+            {
+                return false;
+            }
+            let other_owners = contract
+                .calls
+                .iter()
+                .filter(|call| call.site.function == *owner)
+                .map(|call| (call.site.expression.clone(), call.site.occurrence))
+                .collect::<Vec<_>>();
+            let dependencies = contract
+                .dependencies
+                .iter()
+                .chain(iter::once(&contract.serialization.slot))
+                .chain(contract.calls.iter().flat_map(|call| &call.arguments))
+                .chain(
+                    contract
+                        .own_callbacks
+                        .iter()
+                        .map(|callback| &callback.adapter),
+                )
+                .chain(
+                    contract
+                        .own_callbacks
+                        .iter()
+                        .flat_map(|callback| &callback.nested_slots),
+                );
+            let slots = dependencies
+                .filter(|slot| slot.site.function == *owner)
+                .map(|slot| {
+                    (
+                        slot.site.expression.clone(),
+                        slot.site.occurrence,
+                        slot.operation,
+                    )
+                })
+                .collect::<Vec<_>>();
+            if !super::calls_have_stack_coverage(calls, &other_owners, &slots) {
+                return false;
+            }
+        }
+        true
     }
 
     fn own_target(node: &Node<'_>) -> Option<InputFunction> {
@@ -4508,7 +4655,7 @@ mod input_derivation {
                     InputFunction::CounterWrite => {
                         if method(node.expression, "ok") {
                             Some("u64::try_from / Result::ok")
-                        } else if method(node.expression, "len") && node.site.occurrence != 0 {
+                        } else if method(node.expression, "len") {
                             Some("slice::len")
                         } else {
                             None
@@ -5865,6 +6012,11 @@ mod native_budget {
             (forwarded, budget_expiry.site.clone()),
         ];
         let own_calls = vec![(dispatch, validation_body.active.clone())];
+        paths.extend(project_direct_dependencies(
+            &native_source,
+            &budget_source,
+            branch,
+        )?);
         Ok(CallbackStackContract {
             paths,
             before,
@@ -5872,6 +6024,63 @@ mod native_budget {
             own_calls,
             failure_skips,
         })
+    }
+
+    fn project_direct_dependencies(
+        native: &CallbackSource<'_>,
+        budget: &CallbackSource<'_>,
+        branch: &syn::Block,
+    ) -> Result<Vec<CallbackPath>, CallbackStackRefusal> {
+        let native_calls = original_calls("validate_native_parameters", native.body);
+        let mut reads = native_calls
+            .iter()
+            .filter(|call| call.callee == "get" && call.receiver.as_deref() == Some("INITIALIZED"));
+        let read = reads.next().ok_or(CallbackStackRefusal::SourceProfile)?;
+        if reads.next().is_some() {
+            return Err(CallbackStackRefusal::SourceProfile);
+        }
+        let readiness = CallbackSite {
+            function: Function::Native,
+            expression: read.expression.clone(),
+            occurrence: 0,
+        };
+        let overflow = callback_method(callback_local(branch, "cost")?)?;
+        let remaining = callback_method(callback_local(budget.body, "remaining")?)?;
+        let subtract = callback_method(remaining.receiver.as_ref())?;
+        let rows = [
+            (readiness, vec![Frame::Native], "OnceLock::get"),
+            (native.site(overflow)?, vec![Frame::Native], "Option::ok_or"),
+            (
+                budget.site(subtract)?,
+                vec![Frame::Native, Frame::Budget],
+                "u64::checked_sub",
+            ),
+            (
+                budget.site(remaining)?,
+                vec![Frame::Native, Frame::Budget],
+                "Option::ok_or",
+            ),
+        ];
+        Ok(rows
+            .into_iter()
+            .map(|(site, frames, operation)| {
+                let mut active = frames
+                    .into_iter()
+                    .map(CallbackFrame::Main)
+                    .collect::<Vec<_>>();
+                active.push(CallbackFrame::WholeOperation(callback_slot(
+                    site.clone(),
+                    "direct_dependency",
+                    operation,
+                )));
+                CallbackPath {
+                    site,
+                    active,
+                    nested: Vec::new(),
+                    cleanup: None,
+                }
+            })
+            .collect())
     }
 
     impl CallbackSite {
@@ -6424,6 +6633,56 @@ mod native_budget {
                 vec![paths[1].nested[1].site.clone()],
             ),
         ];
+        for (function, expression, operation, frames) in [
+            (
+                Function::Native,
+                quote::quote!(INITIALIZED.get()),
+                "OnceLock::get",
+                vec![Frame::Native],
+            ),
+            (
+                Function::Native,
+                quote::quote!(
+                    work.map(|work_units| SchemaEvaluationCost {
+                        work_units,
+                        scratch_bytes: NATIVE_SCHEMA_SCRATCH_BYTES,
+                    })
+                    .ok_or(SchemaCostError::Overflow)
+                ),
+                "Option::ok_or",
+                vec![Frame::Native],
+            ),
+            (
+                Function::Budget,
+                quote::quote!(self.remaining.checked_sub(cost.work_units)),
+                "u64::checked_sub",
+                vec![Frame::Native, Frame::Budget],
+            ),
+            (
+                Function::Budget,
+                quote::quote!(
+                    self.remaining
+                        .checked_sub(cost.work_units)
+                        .ok_or(SchemaEvaluationError::AggregateWork)
+                ),
+                "Option::ok_or",
+                vec![Frame::Native, Frame::Budget],
+            ),
+        ] {
+            let site = callback_site(function, expression);
+            let mut active = callback_main(&frames);
+            active.push(CallbackFrame::WholeOperation(callback_slot(
+                site.clone(),
+                "direct_dependency",
+                operation,
+            )));
+            paths.push(CallbackPath {
+                site,
+                active,
+                nested: Vec::new(),
+                cleanup: None,
+            });
+        }
         CallbackStackContract {
             paths,
             before,
@@ -6434,7 +6693,7 @@ mod native_budget {
     }
 
     fn assert_callback_literal_paths(expected: &CallbackStackContract) {
-        assert_eq!(expected.paths.len(), 12);
+        assert_eq!(expected.paths.len(), 16);
         assert_eq!(expected.before.len(), 11);
         assert_eq!(expected.bindings.len(), 2);
         assert_eq!(expected.own_calls.len(), 1);
@@ -7159,11 +7418,11 @@ mod tests {
         ]
         .into_iter()
         .map(|(owner, expression, operation)| input_dependency(owner, expression, operation))
-        .chain([InputDependency {
-            site: input_site(CounterWrite, syn::parse_quote!(buf.len()), 1),
+        .chain([0, 1].map(|occurrence| InputDependency {
+            site: input_site(CounterWrite, syn::parse_quote!(buf.len()), occurrence),
             operation: "slice::len",
             bytes: None,
-        }])
+        }))
         .collect()
     }
 
@@ -7643,12 +7902,129 @@ mod tests {
         // is the oracle, not evidence that the original graph has been derived.
         let expected = expected_input_stack();
         assert_eq!(actual.as_ref(), Ok(&expected));
+        assert_input_call_census_controls(&definitions, actual.as_ref().unwrap());
         assert_input_definition_refusals(&definitions, &expected);
         assert_input_profile_refusals(&definitions, &expected);
         assert_input_type_profile_refuses(&definitions, &expected);
         assert_input_unavailable_frame_categories();
         assert_retained_input_stack(&definitions, &expected);
         InputStackData { result: actual }
+    }
+
+    fn assert_input_call_census_controls(
+        definitions: &[(SourceRole, syn::Item)],
+        contract: &InputStackContract,
+    ) {
+        let census = contract
+            .frames
+            .iter()
+            .map(|(function, _)| {
+                let (role, owner, name) = input_definition_identity(*function);
+                let source = work::stack_function(definitions, role, owner, name)
+                    .unwrap_or_else(|_| panic!("missing input stack source: {name}"));
+                (
+                    *function,
+                    super::operations::source_syntax::original_calls(name, source.body()),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(census.len(), 10);
+        assert!(super::input_derivation::input_call_coverage(
+            &census, contract
+        ));
+        for ordinal in 0..contract.dependencies.len() {
+            let mut changed = contract.clone();
+            changed.dependencies.remove(ordinal);
+            assert!(
+                !super::input_derivation::input_call_coverage(&census, &changed),
+                "input dependency {ordinal}"
+            );
+        }
+        for ordinal in 0..contract.calls.len() {
+            let mut changed = contract.clone();
+            changed.calls.remove(ordinal);
+            assert!(
+                !super::input_derivation::input_call_coverage(&census, &changed),
+                "input own-call {ordinal}"
+            );
+        }
+        let mut missing_owner = census.clone();
+        missing_owner.pop().unwrap();
+        assert!(!super::input_derivation::input_call_coverage(
+            &missing_owner,
+            contract
+        ));
+    }
+
+    #[test]
+    fn explicit_stack_call_census_requires_each_named_owner_and_dependency() {
+        let body: syn::Block = syn::parse_quote!({
+            let _ = value.checked_add(1).ok_or(FakeError::Overflow)?;
+            Some(fake_owner())
+        });
+        let calls = super::operations::source_syntax::original_calls("fake_function", &body);
+        assert_eq!(calls.len(), 4);
+        let owned = vec![("fake_owner ()".to_owned(), 0)];
+        let slots = vec![(
+            "value . checked_add (1)".to_owned(),
+            0,
+            "u64::checked_add / Option::ok_or",
+        )];
+        assert!(super::calls_have_stack_coverage(&calls, &owned, &slots));
+        assert!(!super::calls_have_stack_coverage(&calls, &[], &slots));
+        assert!(!super::calls_have_stack_coverage(&calls, &owned, &[]));
+        let mut drift = calls.clone();
+        drift.last_mut().unwrap().ordinal = 0;
+        assert!(!super::calls_have_stack_coverage(&drift, &owned, &slots));
+        let hidden: syn::Block = syn::parse_quote!({ Some(fake_uncovered()) });
+        let hidden_calls =
+            super::operations::source_syntax::original_calls("fake_function", &hidden);
+        assert_eq!(hidden_calls.len(), 2);
+        assert!(!super::calls_have_stack_coverage(&hidden_calls, &[], &[]));
+        let repeated: syn::Block = syn::parse_quote!({
+            fake_owner();
+            fake_owner();
+        });
+        let repeated_calls =
+            super::operations::source_syntax::original_calls("fake_function", &repeated);
+        assert_eq!(repeated_calls.len(), 2);
+        assert!(!super::calls_have_stack_coverage(
+            &repeated_calls,
+            &owned,
+            &[]
+        ));
+        assert!(super::calls_have_stack_coverage(
+            &repeated_calls,
+            &[
+                ("fake_owner ()".to_owned(), 0),
+                ("fake_owner ()".to_owned(), 1)
+            ],
+            &[]
+        ));
+        let repeated_adapter: syn::Block = syn::parse_quote!({
+            value.checked_add(1).ok_or(FakeError::Overflow)?;
+            value.checked_add(1).ok_or(FakeError::Overflow)?;
+        });
+        let adapter_calls =
+            super::operations::source_syntax::original_calls("fake_function", &repeated_adapter);
+        assert_eq!(adapter_calls.len(), 4);
+        assert!(!super::calls_have_stack_coverage(
+            &adapter_calls,
+            &[],
+            &slots
+        ));
+        assert!(super::calls_have_stack_coverage(
+            &adapter_calls,
+            &[],
+            &[
+                slots[0].clone(),
+                (
+                    "value . checked_add (1)".to_owned(),
+                    1,
+                    "u64::checked_add / Option::ok_or"
+                )
+            ]
+        ));
     }
 
     fn symbolic_input_own(
@@ -8209,7 +8585,7 @@ mod tests {
                 (("direct_dependency", "u32::checked_add / Option::ok_or"), 1),
                 (("direct_dependency", "u32::max"), 1),
                 (("direct_dependency", "Counter::default (fresh zero)"), 1),
-                (("direct_dependency", "slice::len"), 1),
+                (("direct_dependency", "slice::len"), 2),
                 (("call_argument", "str::len"), 1),
                 (
                     ("iterator_construction", "IntoIterator::into_iter(&[Value])"),

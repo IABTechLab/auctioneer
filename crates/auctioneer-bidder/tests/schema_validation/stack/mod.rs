@@ -9,8 +9,8 @@ pub(in crate::schema_validation) use source::{
     GeneratedDispatchStackData, GeneratedStackData, InputDependencyStackSlot, InputStackData,
     Refusal as GeneratedStackRefusal, SourceDependencyOperation, SourceDependencyPhase,
     SourceDependencyStackBoundary, SourceStackActivePath, SourceStackCallEdge, SourceStackDutyKind,
-    SourceStackFrame, coordinator_stack_data, generated_dispatch_stack_data, generated_stack_data,
-    input_stack_data,
+    SourceStackFrame, calls_have_stack_coverage, coordinator_stack_data,
+    generated_dispatch_stack_data, generated_stack_data, input_stack_data,
 };
 #[cfg(test)]
 pub(in crate::schema_validation) use source::{
