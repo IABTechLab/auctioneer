@@ -7410,6 +7410,7 @@ mod tests {
                 syn::parse_quote!(Counter::default()),
                 "Counter::default (fresh zero)",
             ),
+            (CounterWrite, syn::parse_quote!(buf.len()), "slice::len"),
             (
                 CounterWrite,
                 syn::parse_quote!(u64::try_from(buf.len()).ok()),
@@ -7418,11 +7419,11 @@ mod tests {
         ]
         .into_iter()
         .map(|(owner, expression, operation)| input_dependency(owner, expression, operation))
-        .chain([0, 1].map(|occurrence| InputDependency {
-            site: input_site(CounterWrite, syn::parse_quote!(buf.len()), occurrence),
+        .chain([InputDependency {
+            site: input_site(CounterWrite, syn::parse_quote!(buf.len()), 1),
             operation: "slice::len",
             bytes: None,
-        }))
+        }])
         .collect()
     }
 

@@ -1778,3 +1778,26 @@ The repair adds an arm-bound dispatcher literal-match dependency with explicit u
 
 Under the approved sequencing exception, the repair was prepared locally while this RED run continued and was not pushed before these failures were confirmed. The final authorized local preflight, `cargo clippy --locked -p auctioneer-bidder --test schema_build_controls --test schema_source_conformance -- -D warnings`, exits 0 with `Finished dev profile [unoptimized + debuginfo] target(s) in 10.87s`. Pinned rustfmt is editing-only; whitespace inspection is clean. No local Cargo test/build, proof, mutation or workflow script ran. Fixing-head full hosted GREEN and independent review are still required; no thread is resolved and no merge is authorized by this record.
 
+### Round-20 Integration Correction, 2026-12-16
+
+First repair `ac7a5a9be85182ac7ef87ec5d18744dddf27f630` is not GREEN. The [completed source/control/development owner 153948843200](https://github.com/IABTechLab/auctioneer/actions/runs/49946924275/job/153948843200) records:
+
+```text
+test result: FAILED. 1168 passed; 4 failed; 0 ignored; 0 measured; 6 filtered out; finished in 928.21s
+schema-source exit: 101
+test result: ok. 350 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 132.23s
+schema-controls exit: 0
+conformance-clippy exit: 0
+test result: FAILED. 317 passed; 4 failed; 0 ignored; 0 measured; 857 filtered out; finished in 265.68s
+validation-test exit: 101
+validation-dispatch exit: 1
+```
+
+The independent dispatcher-row, explicit-call coverage and receiver refusal cases pass in both lanes. The new whole-contract input expectation puts the first length row after conversion, while the actual source correctly retains it before conversion. Correct only that newly added row's position: the first `buf.len()` executes before `u64::try_from(...).ok()`, and the return's second length executes afterward. Keep all old rows in their relative order, the complete equality assertion and both explicit occurrence controls.
+
+The three common-report failures and all four real application attachments also refuse StructuralStack rather than weakening CommonSourceComplete. [Cloudflare owner 153948843051](https://github.com/IABTechLab/auctioneer/actions/runs/49946924275/job/153948843051) reports `0 passed; 1 failed; 0 ignored; 0 measured; 1177 filtered out; finished in 173.33s`; its report has four Complete derivations and `primitive_stack_not_closed`. The added coordinator census searches only Native/Budget-local operation slots, but the existing expiry join deliberately rebinds those calls to the caller clock. Reuse the same expiry-path checker on its path slice, preserve all original checks/callers, and join each original invocation through the validated clock binding. Add a direct missing-binding refusal. Do not invent a second native clock slot or change clock work, ownership or target requirements.
+
+At this record, nineteen other hosted checks have passed and the fresh evidence-producer owner has not completed; that unfinished execution is not passing evidence or a waived requirement. Source/control/development logs were captured in full before the consolidated correction. The next head still requires the complete unchanged hosted matrix, including the producer. No current-head approval is inferred.
+
+The consolidated source correction passes the exact authorized local strict-Clippy command with exit 0: `Finished dev profile [unoptimized + debuginfo] target(s) in 12.58s`. This remains compilation/lint only. No local test, proof, mutation or workflow script ran. No assertion, completion gate, job, target, source member, numeric premise, runtime behavior, limit or reservation is removed or relaxed.
+

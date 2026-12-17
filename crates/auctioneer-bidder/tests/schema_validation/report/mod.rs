@@ -892,9 +892,8 @@ fn derive_caller_stack_join(
     })
 }
 
-fn unresolved_expiry_source_sites(callbacks: &CallbackStackRetention) -> Vec<StackSourceSite> {
-    let mut sites = callbacks
-        .paths
+fn unresolved_expiry_source_sites(paths: &[StackSourcePath]) -> Vec<StackSourceSite> {
+    let mut sites = paths
         .iter()
         .flat_map(|path| &path.active)
         .filter_map(|frame| {
@@ -2774,6 +2773,7 @@ fn check_complete_stack_operands(source: &StructuralStackSourceOperands) -> Resu
 fn check_coordinator_stack_call_coverage(
     source: &StructuralStackSourceOperands,
 ) -> Result<(), Refusal> {
+    check_expiry_stack_requirements(&source.coordinator_paths, &source.expiry)?;
     let mut natives = source
         .admission
         .source
@@ -2821,6 +2821,21 @@ fn check_coordinator_stack_call_coverage(
                 .filter(|prior| prior.expression == call.expression)
                 .count();
             other_owners.push((call.expression.clone(), occurrence));
+        }
+        // Expiry callbacks have already been rebound to the caller's clock
+        // slot. Join the original invocation, not a nonexistent native slot.
+        for invocation in source
+            .expiry
+            .invocations
+            .iter()
+            .filter(|site| site.role == role && site.function == function)
+        {
+            let call = calls
+                .iter()
+                .filter(|call| call.expression == invocation.expression)
+                .nth(invocation.occurrence)
+                .ok_or(Refusal::IncompleteSource)?;
+            other_owners.push((call.expression.clone(), invocation.occurrence));
         }
         if role == work::SourceRole::Native {
             for call in &calls {
@@ -3621,7 +3636,7 @@ fn derive_partial_structural_stack_source(
     let mut caller_functions = caller_data.functions.keys().cloned().collect::<Vec<_>>();
     caller_functions.sort();
     let validation_callback_roots = structural_stack_callback_roots(&owners);
-    let unresolved_expiry_bodies = unresolved_expiry_source_sites(&callbacks);
+    let unresolved_expiry_bodies = unresolved_expiry_source_sites(&callbacks.paths);
     let generated_cleanup_uncovered = uncovered_generated_cleanup(&owners);
     let unexpanded_own_helpers = unexpanded_own_helper_sites(&owners);
     let composition = StructuralStackSourceComposition {
@@ -6331,7 +6346,7 @@ fn bind_expiry_stack_paths(
     {
         return Err(Refusal::IncompleteSource);
     }
-    check_expiry_stack_requirements(&callbacks, binding)?;
+    check_expiry_stack_requirements(&callbacks.paths, binding)?;
     Ok(callbacks)
 }
 
@@ -6348,15 +6363,12 @@ fn derive_bound_callback_stack(
 }
 
 fn check_expiry_stack_requirements(
-    callbacks: &CallbackStackRetention,
+    paths: &[StackSourcePath],
     binding: &StackExpiryBinding,
 ) -> Result<(), Refusal> {
     for invocation in &binding.invocations {
-        let mut paths = callbacks
-            .paths
-            .iter()
-            .filter(|path| path.site == *invocation);
-        let path = paths.next().ok_or(Refusal::IncompleteSource)?;
+        let mut matching_paths = paths.iter().filter(|path| path.site == *invocation);
+        let path = matching_paths.next().ok_or(Refusal::IncompleteSource)?;
         let [
             ..,
             StackSourceFrame::Callback {
@@ -6369,7 +6381,7 @@ fn check_expiry_stack_requirements(
         else {
             return Err(Refusal::IncompleteSource);
         };
-        if paths.next().is_some()
+        if matching_paths.next().is_some()
             || path.phase.is_some()
             || *site != binding.closure
             || slot.site != binding.clock_site
@@ -6383,8 +6395,7 @@ fn check_expiry_stack_requirements(
             return Err(Refusal::IncompleteSource);
         }
     }
-    let clock_slots = callbacks
-        .paths
+    let clock_slots = paths
         .iter()
         .flat_map(|path| &path.active)
         .filter(|frame| {
@@ -6392,8 +6403,7 @@ fn check_expiry_stack_requirements(
             if slot.phase == "expiry_clock")
         })
         .count();
-    if clock_slots != binding.invocations.len()
-        || !unresolved_expiry_source_sites(callbacks).is_empty()
+    if clock_slots != binding.invocations.len() || !unresolved_expiry_source_sites(paths).is_empty()
     {
         return Err(Refusal::IncompleteSource);
     }
@@ -6441,7 +6451,7 @@ fn check_typed_stack_source_join(
         || input != composition.input_native_prefix
         || input_formula != composition.input_formula
         || input_coordinator != composition.input_coordinator_frames
-        || unresolved_expiry_source_sites(&callbacks) != composition.unresolved_expiry_bodies
+        || unresolved_expiry_source_sites(&callbacks.paths) != composition.unresolved_expiry_bodies
         || uncovered_generated_cleanup(&composition.owners)
             != composition.generated_cleanup_uncovered
         || unexpanded_own_helper_sites(&composition.owners) != composition.unexpanded_own_helpers
@@ -8069,7 +8079,10 @@ fn checked_storage_expiry(
     }
     // This existing check joins original census invocations to the original
     // callback/caller argument; it is not a proof from two copied labels.
-    check_expiry_stack_requirements(&outer.callback_stack_source, &outer.expiry_stack_binding)?;
+    check_expiry_stack_requirements(
+        &outer.callback_stack_source.paths,
+        &outer.expiry_stack_binding,
+    )?;
     Ok(outer.expiry_stack_binding.clone())
 }
 
@@ -13956,6 +13969,17 @@ mod tests {
     fn assert_coordinator_stack_census_controls(source: &super::StructuralStackSourceOperands) {
         use operations::source_syntax::tokens;
         assert_eq!(super::check_coordinator_stack_call_coverage(source), Ok(()));
+        assert_eq!(source.expiry.invocations.len(), 3);
+        let mut missing_expiry = source.clone();
+        missing_expiry.expiry.invocations.pop().unwrap();
+        assert_eq!(
+            super::check_coordinator_stack_call_coverage(&missing_expiry),
+            Err(Refusal::IncompleteSource)
+        );
+        assert_eq!(
+            super::compose_complete_stack_expression(&missing_expiry),
+            Err(Refusal::IncompleteSource)
+        );
         let expressions: [syn::Expr; 4] = [
             syn::parse_quote!(INITIALIZED.get()),
             syn::parse_quote!(
