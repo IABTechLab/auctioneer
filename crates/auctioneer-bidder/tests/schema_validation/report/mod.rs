@@ -14080,6 +14080,7 @@ mod tests {
                 .any(|protocol| !protocol.owners.is_empty())
         );
         let caller = super::retain_caller_stack(&source.caller_contract).unwrap();
+        assert_caller_phase_life_rule_refusals(&caller, &source.caller_nominal);
         for ordinal in 0..source.caller_nominal.protocols.len() {
             let mut wrong_effect = source.clone();
             let protocol = &mut wrong_effect.caller_nominal.protocols[ordinal];
@@ -14149,6 +14150,49 @@ mod tests {
             super::compose_complete_stack_expression(&changed_cap),
             Err(Refusal::IncompleteSource)
         );
+    }
+
+    fn assert_caller_phase_life_rule_refusals(
+        caller: &super::CallerStackRetention,
+        binding: &super::CallerNominalStackSource,
+    ) {
+        assert_eq!(
+            super::check_caller_stack_life_protocols(caller, binding),
+            Ok(())
+        );
+        let ordinal = binding
+            .paths
+            .iter()
+            .position(|path| {
+                path.phase == "rejected impression cleanup"
+                    && path.owner == binding.rejected_impression
+            })
+            .unwrap();
+        assert_ne!(binding.rejected_impression, binding.report.root);
+        assert_eq!(
+            super::check_caller_phase_life_rule(caller, binding, &binding.paths[ordinal]),
+            Ok(())
+        );
+        for wrong_owner in [true, false] {
+            let mut changed = binding.clone();
+            if wrong_owner {
+                changed.paths[ordinal].owner = binding.report.root.clone();
+            } else {
+                changed.paths[ordinal].phase = "report cleanup";
+            }
+            assert_ne!(changed.paths[ordinal], binding.paths[ordinal]);
+            assert_eq!(changed.protocols, binding.protocols);
+            assert_eq!(
+                super::check_caller_phase_life_rule(caller, &changed, &changed.paths[ordinal]),
+                Err(Refusal::IncompleteSource)
+            );
+            // Call the life join directly: no phase recomputation or protocol
+            // mutation may mask its path-owner/phase refusal.
+            assert_eq!(
+                super::check_caller_stack_life_protocols(caller, &changed),
+                Err(Refusal::IncompleteSource)
+            );
+        }
     }
 
     fn assert_structural_stack_facts(

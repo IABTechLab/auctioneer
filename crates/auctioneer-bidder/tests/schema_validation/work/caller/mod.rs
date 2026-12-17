@@ -9326,6 +9326,7 @@ pub(super) mod tests {
         assert_rehashed_bidder_clamp(&context, &rows);
         assert_changed_effective_floor(&context, &rows);
         assert_rehashed_import_redirects(&context, &rows);
+        assert_context_preflight_imports(&context, &rows);
         assert_impl_kind_selection();
         assert_consumed_receipt_controls();
         assert_original_caller_calls(&context, &rows);
@@ -9672,6 +9673,130 @@ pub(super) mod tests {
             }
         }
         assert_imp_support_namespace_drifts(context, rows);
+        assert_bidder_configuration_read_only(context, rows);
+    }
+
+    fn assert_bidder_configuration_read_only(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        use syn::token::Mut;
+        let mut file = syntax(context.exchange_run);
+        let mut touched = 0_usize;
+        for item in &mut file.items {
+            if let syn::Item::Fn(function) = item
+                && function.sig.ident == "bind_bidder_configuration"
+            {
+                let syn::FnArg::Typed(argument) = &mut function.sig.inputs[1] else {
+                    panic!("typed per-bidder request");
+                };
+                assert_eq!(tokens(&argument.pat), "pbr");
+                let syn::Type::Reference(reference) = argument.ty.as_mut() else {
+                    panic!("shared per-bidder request");
+                };
+                assert_eq!(tokens(&reference.elem), "PerBidderRequest");
+                assert!(reference.mutability.is_none());
+                reference.mutability = Some(Mut::default());
+                touched = touched.checked_add(1).unwrap();
+            }
+        }
+        assert_eq!(touched, 1);
+        let bytes = file.to_token_stream().to_string().into_bytes();
+        assert_ne!(bytes, context.exchange_run);
+        let changed = ContextSources {
+            exchange_run: &bytes,
+            ..*context
+        };
+        for attempts in [0, 1] {
+            let inspected =
+                super::inspect_caller_sources(&changed, &borrowed_sources(rows), attempts).unwrap();
+            let admission = inspected.admission_stack_source().unwrap();
+            assert_eq!(
+                super::imp_preservation::project(
+                    &inspected.ast,
+                    inspected.contract.as_ref().unwrap(),
+                    &admission
+                )
+                .err(),
+                Some(Refusal::Context(super::super::Refusal::SourceShape(
+                    SourceRole::ExchangeRun
+                ))),
+                "mutable bidder-configuration request must refuse impression preservation"
+            );
+            assert_eq!(
+                inspected.imp_preservation_source(&admission).err(),
+                Some(super::CallerStorageRefusal::PopulationSource)
+            );
+        }
+    }
+
+    fn assert_context_preflight_imports(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let pristine = super::inspect_caller_sources(context, &borrowed_sources(rows), 0).unwrap();
+        assert_eq!(
+            super::checked_work_context_types(&pristine.ast.sources),
+            Ok(())
+        );
+        let expected: syn::ItemUse = syn::parse_quote! {
+            use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight};
+        };
+        let redirects: [(&str, syn::ItemUse); 2] = [
+            (
+                "preflight",
+                syn::parse_quote! {
+                    use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, fake_preflight as preflight};
+                },
+            ),
+            (
+                "MAX_CONSTRUCTION_DEPTH",
+                syn::parse_quote! {
+                    use auctioneer_runtime::json_preflight::{fake_depth as MAX_CONSTRUCTION_DEPTH, preflight};
+                },
+            ),
+        ];
+        for (name, replacement) in redirects {
+            let mut changed = rows.to_vec();
+            let row = changed
+                .iter_mut()
+                .find(|row| row.unit == CallerUnit::ExchangeContext)
+                .unwrap();
+            let mut file = syntax(&row.bytes);
+            let original_ensure = function(&file, "RequestConstructionLimits::ensure");
+            let mut touched = 0_usize;
+            for item in &mut file.items {
+                if let syn::Item::Use(import) = item
+                    && tokens(import) == tokens(&expected)
+                {
+                    *import = replacement.clone();
+                    touched = touched.checked_add(1).unwrap();
+                }
+            }
+            assert_eq!(touched, 1, "{name}");
+            assert_eq!(
+                tokens(&function(&file, "RequestConstructionLimits::ensure")),
+                tokens(&original_ensure)
+            );
+            let original = row.bytes.clone();
+            row.bytes = file.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            assert_ne!(row.bytes, original);
+            for attempts in [0, 1] {
+                let inspected =
+                    super::inspect_caller_sources(context, &borrowed_sources(&changed), attempts)
+                        .unwrap();
+                assert_eq!(
+                    super::checked_work_context_types(&inspected.ast.sources),
+                    Err(super::CallerStorageRefusal::OwnershipSite),
+                    "redirected context node-cap binding {name} must refuse"
+                );
+                assert_eq!(
+                    inspected
+                        .checked_work_body(super::context_anchor(
+                            SourceRole::ExchangeSchema,
+                            "admit"
+                        ))
+                        .map(|_| ()),
+                    Err(super::CallerStorageRefusal::OwnershipSite),
+                    "{name}"
+                );
+            }
+        }
     }
 
     fn assert_imp_support_namespace_drifts(context: &ContextSources<'_>, rows: &[CallerSource]) {
