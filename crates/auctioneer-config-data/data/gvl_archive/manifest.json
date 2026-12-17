@@ -1,16 +1,16 @@
 {
   "manifest_version": 1,
-  "generated_at": "2026-12-10T16:39:27.515147795Z",
+  "generated_at": "2026-12-17T16:37:07.735369139Z",
   "retention": {
     "max_age_days": 180
   },
   "oversize_bundle_ack": false,
   "gcl": {
     "path": "gcl.json",
-    "sha256": "a244f0a73e9423fed158ee908707cc649647cc6937d54c82273566626f0de64c",
-    "last_updated": "2026-12-10T16:00:22Z",
-    "fetched_at": "2026-12-10T16:39:23.737126726Z",
-    "cache_max_age_secs": 602507
+    "sha256": "82b89cb321a7edfb33f1746ab0d94db6e50a9fd60046437d0673bbfbd86c6e38",
+    "last_updated": "2026-12-17T16:00:22Z",
+    "fetched_at": "2026-12-17T16:37:04.573230112Z",
+    "cache_max_age_secs": 602661
   },
   "entries": [
     {
@@ -23,13 +23,21 @@
     },
     {
       "spec": 3,
+      "vendor_list_version": 190,
+      "tcf_policy_version": 5,
+      "last_updated": "2026-12-17T16:00:19Z",
+      "path": "spec3/vendor-list-v190.json",
+      "sha256": "de85bcc825ea93f373cd86bec21ec91692dc0304053f7b72937ca4928e4bd141",
+      "fetched_at": "2026-12-17T16:37:04.206985753Z",
+      "cache_max_age_secs": 602633
+    },
+    {
+      "spec": 3,
       "vendor_list_version": 189,
       "tcf_policy_version": 5,
       "last_updated": "2026-12-10T16:00:19Z",
       "path": "spec3/vendor-list-v189.json",
-      "sha256": "6d6fb349ab0ce4676a60f9860b5202bcb18e1121b8485ff6b8a01f49cb808b18",
-      "fetched_at": "2026-12-10T16:39:23.35531248Z",
-      "cache_max_age_secs": 602493
+      "sha256": "6d6fb349ab0ce4676a60f9860b5202bcb18e1121b8485ff6b8a01f49cb808b18"
     },
     {
       "spec": 3,
@@ -182,14 +190,6 @@
       "last_updated": "2026-07-30T16:00:18Z",
       "path": "spec3/vendor-list-v170.json",
       "sha256": "6ca572efc94aa98721f1b376dbc50524528f8d44a1b2111a35fc85deb47ed853"
-    },
-    {
-      "spec": 3,
-      "vendor_list_version": 169,
-      "tcf_policy_version": 5,
-      "last_updated": "2026-07-23T16:00:22Z",
-      "path": "spec3/vendor-list-v169.json",
-      "sha256": "426928c7145179c3efd539bf204a81b2db6398ac95207bead0422a84f4935222"
     }
   ]
 }
