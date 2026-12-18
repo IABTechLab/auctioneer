@@ -315,6 +315,9 @@ fn assemble_ext(
     Ok(ext_obj)
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(ErrorEntry) -> String = |value| value.message;
+
 #[cfg(test)]
 mod tests {
     use super::{
