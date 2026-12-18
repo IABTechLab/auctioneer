@@ -22,7 +22,8 @@ four AWS cohort pins only where selected. It does not approve arbitrary new
 exceptions, implementation, a planning merge or deployment. Review later showed
 that the rustls pin does not constrain Auctioneer's graph, so only the Brotli
 and conditional AWS exceptions remain. Revisions after `eb30b4b` are CREATOR
-proposals awaiting the user's confirmation; the spec's status lists them.
+proposals awaiting the user's confirmation; the spec's status lists them. On
+2026-12-18 the user decided to use the latest rustls and to remove `chrono`.
 
 The planning PR contains only the spec, inventory and this plan, with
 `PRfection phase: plan` and `Refs #284`. Run document checks and the required
@@ -48,7 +49,7 @@ focused local checks diagnose changes without duplicating its heavy jobs.
 
 | Owner | Files and intended change |
 | --- | --- |
-| Selection | `Cargo.toml`, `Cargo.lock`, `.tool-versions`: reviewed requirement/SDK/tool changes and complete resolution. Preserve feature forwarding and local workspace metadata. |
+| Selection | `Cargo.toml`, `Cargo.lock`, `.tool-versions`: reviewed requirement/SDK/tool changes and complete resolution; `crates/auctioneer-cli/Cargo.toml`: remove `chrono`. Preserve feature forwarding and local workspace metadata. |
 | Compiler patch | `vendor/jsonschema-macros-core/`, new authentic `vendor/jsonschema-macros-core-0.66.1.crate`, three versioned patches under `vendor/patches/`, `vendor/README.md`: current source and replay contract. Retain historical archives/patches. |
 | Compiler controls | `crates/auctioneer-bidder/tests/schema_vendor/mod.rs`, `schema_build/mod.rs`, `schema_build/schema_regex_vendor/mod.rs`, `schema_build_cases/mod.rs`, `schema_compiler_controls.rs`, `schema_matchers/mod.rs`, `schema_residency/descriptor.rs`: only source/version/API adaptations actually needed by the new compiler. |
 | SDK/decoder identity | `crates/auctioneer-core/tests/codec_pins.rs`, `.github/workflows/scripts/test/locate-pinned-sdk.sh`: new canonical source and independently audited decoder/parser tuple. |
@@ -147,6 +148,34 @@ http 1.6.0                    bytes 1.12.2
   errors. A new stylistic restriction that conflicts with the project's
   established conventions may get a specifically named, justified policy
   decision; never allow all warnings or rewrite unrelated code wholesale.
+- [ ] **Step 6: Pin the HTTP-date contract before removing `chrono`.** Add
+  owner-local tests for `http_date_epoch_secs` to the `tests` module of
+  `crates/auctioneer-cli/src/maintenance/gvl/mod.rs`, named with an
+  `http_date_` prefix. Their expected instants come from independent
+  arithmetic, not from either parser:
+
+  | Input | Expected |
+  | --- | --- |
+  | `Thu, 27 Aug 2026 16:20:00 GMT` (IMF-fixdate) | `1787847600` |
+  | `thu, 27 aug 2026 16:20:00 gmt` | `1787847600` |
+  | `27 Aug 2026 16:20:00 GMT` (no day name) | `1787847600` |
+  | `Thu, 27 Aug 2026 11:20:00 -0500` | `1787847600` |
+  | `Thu, 31 Dec 2026 23:59:60 GMT` (leap second) | `1798761599` |
+  | `Fri, 27 Aug 2026 16:20:00 GMT` (day name contradicts the date) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 GMT ` (trailing space) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 UTC` | refused |
+  | `Thursday, 27-Aug-26 16:20:00 GMT` (RFC 850) | refused |
+  | `Thu Aug 27 16:20:00 2026` (asctime) | refused |
+  | empty input | refused |
+
+  Run them on the current `chrono` parser; every case passes:
+
+```sh
+cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli maintenance::gvl::tests::http_date_
+```
+
+  Expected: nonzero executed tests, all passing. These are the unchanged
+  oracle for the Task 4 Step 4 migration.
 
 ## Task 3: Rebase the schema compiler without losing its contracts
 
@@ -194,12 +223,14 @@ http 1.6.0                    bytes 1.12.2
 | trybuild | `=1.0.128` |
 | wasmparser / wasm-encoder | `=0.264.0` / `=0.264.0` |
 | worker | `=0.9.0`, retaining explicit HTTP features |
+| chrono | removed from the workspace and `auctioneer-cli`; Step 4 migrates its only use to `time` |
 
-  Leave the workspace's `rustls = "0.23"` requirement unchanged. The SDK uses
-  its rustls pin only in `edgezero-adapter-axum`'s dev-dependencies and its
-  own test harness, neither of which enters Auctioneer's graph, so the lock
-  takes the latest compatible release. Keep Fastly, Spin SDK and validator aligned
-  with the reviewed SDK tuple.
+  Use the latest rustls, as the user directed: leave the workspace's
+  `rustls = "0.23"` requirement unchanged, and the lock selects 0.23.49, the
+  latest stable release at the cutoff. The SDK uses its rustls pin only in
+  `edgezero-adapter-axum`'s dev-dependencies and its own test harness, neither
+  of which enters Auctioneer's graph. Keep Fastly, Spin SDK and validator
+  aligned with the reviewed SDK tuple.
 - [ ] **Step 2: Resolve and fetch the complete graph.** This broad update is
   explicitly authorized by #284; the narrow #265 prohibition on unrelated
   updates does not define this cycle's scope. A bare update selects the newest
@@ -290,7 +321,30 @@ test "$tls_status" -eq 0
 - [ ] **Step 4: Adapt actual direct API consumers.** Maintenance reqwest
   selects rustls explicitly with `ClientBuilder::tls_backend_rustls()`, so a
   later feature union cannot move it, and keeps TLS verification, redirects,
-  timeouts and bounded reads. Keep `chrono` and its single HTTP-date parser.
+  timeouts and bounded reads.
+
+  Replace `http_date_epoch_secs`'s `chrono::DateTime::parse_from_rfc2822` with
+  `time::OffsetDateTime::parse(raw, &Rfc2822)` and its `unix_timestamp()`.
+  Then run the Task 2 Step 6 tests unchanged. The contradicting day name and
+  the trailing-space cases must fail first, because `time` 0.3.55 accepts both.
+  Then refuse a day name that differs from the parsed date's weekday and any
+  trailing whitespace, and rerun until every case passes. Delete the `chrono`
+  import and declarations, and confirm that `chrono` left the CLI's builds
+  while `worker` still holds it:
+
+```sh
+upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
+mkdir -p "$upgrade_tmp"
+cargo tree --locked -p auctioneer-cli -e normal,build --prefix none > "$upgrade_tmp/cli-tree.txt"
+cargo tree --locked -p auctioneer-cli --no-default-features -e normal,build --prefix none >> "$upgrade_tmp/cli-tree.txt"
+cargo tree --locked --workspace --target all -e normal,build -i chrono --depth 1
+! grep '^chrono ' "$upgrade_tmp/cli-tree.txt"
+```
+
+  Expected: every `cargo tree` exits 0; the inverted tree lists only
+  `worker v0.9.0` above `chrono`; and the final command prints nothing and
+  exits 0.
+
   Brotli preserves the archive's decoded-byte/growth gates. Object/gimli/wasm
   tools continue reading actual artifacts and target facts.
   Serde/TOML/cookie/crypto updates preserve independent

@@ -11,8 +11,9 @@ is proposed for review. It grants no implementation, merge or deployment
 approval. Specification/plan and implementation use separate PRs. Revisions
 made after the approved text at `eb30b4b`, in response to review, are CREATOR
 proposals that the user has not yet confirmed: the maintenance `reqwest`
-backend and features, the rustls pin's scope, the registry cutoff hold, the
-`chrono` decision and the scheduled-workflow owners.
+backend and features, the registry cutoff hold and the scheduled-workflow
+owners. On 2026-12-18 the user decided to use the latest rustls release
+instead of the SDK's unused 0.23.48 pin, and to remove `chrono`.
 
 ## Outcome and scope
 
@@ -106,8 +107,9 @@ Preserve those exact SDK requirements where they bind. Brotli binds through
 `edgezero-core`'s normal dependencies. The SDK uses its rustls pin only in
 `edgezero-adapter-axum`'s `[dev-dependencies]`, which Cargo never resolves for
 a dependency, and in its own test harness, which Auctioneer does not depend
-on. The pin therefore does not constrain Auctioneer. Keep the workspace's
-existing `0.23` requirement, which resolves the latest compatible release.
+on. The pin therefore does not constrain Auctioneer. As the user directed,
+use the latest rustls: keep the workspace's existing `0.23` requirement, which
+resolves 0.23.49, the latest stable release at the cutoff.
 Optional AWS declarations do not prove reachability and do not authorize
 enabling AWS services. Determine actual selected normal/build graphs
 separately from lockfile membership.
@@ -165,16 +167,18 @@ The initial direct changes include the following substantive migrations:
 - Refresh other compatible candidates, including Serde, JSON, HTTP, Tokio,
   cookie, SHA, TOML and test tooling, according to the complete inventory.
   An old transitive major is not necessarily the project-owned direct version.
-- Keep `chrono`, refreshed from 0.4.45 to 0.4.46. RUSTSEC-2026-0543 marks it
+- Remove `chrono`, as the user decided. RUSTSEC-2026-0543 marks it
   unmaintained (informational, with no patched release), and the SDK release
   dropped it. Its only first-party use is the GVL refresher's RFC 2822 parser
-  for upstream `Date` and `Expires` headers. That parser feeds the GCL
-  freshness lifetime behind the build gate and the stale-GCL fail-closed path,
-  so replacing it is a behavior change outside this upgrade. The SDK's exact
-  `worker` 0.9.0 still depends on `chrono`, so the lock keeps it either way,
-  and no CI gate reads RustSec. Migrate it in a separately reviewed change,
-  with failing-first IMF-fixdate (`GMT`) controls, once `worker` drops it or a
-  RustSec gate is adopted.
+  for upstream `Date` and `Expires` headers, which feeds the GCL freshness
+  lifetime behind the build gate and the stale-GCL fail-closed path. Parse with
+  `time`'s `Rfc2822`, which the CLI already depends on with `parsing`, and
+  delete the workspace and `auctioneer-cli` declarations. Both parsers return
+  the same instant for IMF-fixdate and the other RFC 2822 forms, but `time`
+  0.3.55 also accepts a day-of-week that contradicts the date and trailing
+  whitespace, both of which `chrono` 0.4 rejects. Keep rejecting both.
+  `chrono` leaves the CLI's builds; the lock keeps it only through the SDK's
+  exact `worker` 0.9.0 on the Cloudflare target.
 
 Use existing errors and helpers. Fix relevant compiler/API diagnostics without
 unrelated refactors, broad lint suppression or weakened tests. Rust 1.100's new
@@ -303,10 +307,12 @@ The implementation must establish all of the following:
    dependency APIs. Disposable provision/store controls prove refusal,
    preservation and error behavior; no user state is changed to run a check.
    The maintenance client's `reqwest` features and backend match the selection
-   above in every CLI and workspace build. Before merge, a forced refresh
-   reaches both upstream hosts with the migrated client on the local OS and on
-   Linux; any host and OS pair that did not run is recorded as not run. The
-   first post-merge refresh runs are read back.
+   above in every CLI and workspace build. `chrono` is absent from the CLI's
+   builds, and the HTTP-date parser accepts and rejects the same inputs as
+   before. Before merge, a forced refresh reaches both upstream hosts with the
+   migrated client on the local OS and on Linux; any host and OS pair that did
+   not run is recorded as not run. The first post-merge refresh runs are read
+   back.
 5. Native default/insecure/secure, CLI, source/compiler/producer, conformance
    and all four actual adapter artifact lanes execute with the existing
    feature gates, isolation and nonzero-dispatch checks. Provider packaging
