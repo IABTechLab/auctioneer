@@ -69,10 +69,18 @@ Hold the resolver at the cutoff as well. A bare `cargo update` selects the
 newest compatible release at execution time, and Cargo 1.100.1 offers a
 publish-time limit only as an unstable option. Every registry entry that the
 upgrade adds or changes in `Cargo.lock` must have been published no later than
-the inventory's completion time and must not be yanked. Hold a later release
-back with `cargo update --precise` and list it in the verification record.
-Adopting a held release, such as a security fix, or moving the cutoff is a
-material target change.
+the inventory's completion time and must not be yanked. Classify a delta
+entry already carried by the latest main commit merged into HEAD separately,
+matching its name/version/source/checksum against that commit's lock. Record
+main's inherited post-cutoff choices and immutable main SHA in the verification
+record; do not downgrade them under this upgrade's cutoff. They still require
+the existing non-yanked, source/type/feature and resource gates. The check
+freezes an unambiguous common main ancestor after fetching main; unmerged
+main-tip entries are not inherited.
+
+Hold an upgrade-owned later release back with `cargo update --precise` and
+list it in the verification record. Adopting such a held release or moving the
+cutoff is a material target change.
 
 ## SDK identity and unavoidable upstream constraints
 
@@ -181,8 +189,14 @@ The initial direct changes include the following substantive migrations:
   including the late-evening `-0500` pair. Preserve the table's legacy positive
   cases through owner-local compatibility handling: three-digit-year
   interpretation, pre-1900 dates, second 60 with the old Unix-second result,
-  and `UT`/`Z` followed by a comment. Characterize every row against the
-  original parser first; the new parser must pass those independent expectations.
+  and military zones followed by a comment (`A` as well as `UT`/`Z`), plus
+  years of five or more digits, including leading-zero forms. Enable the
+  existing `time` dependency's `large-dates` feature only for the CLI owner to
+  represent the enumerated extended year; retain the old chrono year range
+  and audit feature/layout/performance effects and root feature unions without
+  broadening other public date contracts. This still requires explicit
+  lexical/component compatibility handling, not only a feature switch.
+  Characterize every row against the original parser first; the new parser must pass those independent expectations.
   No listed divergence is accepted; additional discovered divergences require
   a concrete compatibility decision and review.
   `chrono` leaves the CLI's builds; the lock keeps it only through the SDK's
@@ -317,7 +331,8 @@ The implementation must establish all of the following:
 
 1. The actual refreshed graph uses the official single SDK source and Rust
    1.100.1, replaces yanked selections where resolvable, holds every added or
-   changed registry selection at the cutoff and records every retained
+   changed upgrade-owned registry selection at the cutoff, records inherited
+   main post-cutoff selections separately and records every retained
    older/prerelease source with its owner and required decision.
 2. New compiler archives/patches, generated ABI, rejection cases, constructor
    and cache lifetime controls, source/feature identity and all affected
