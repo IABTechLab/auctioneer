@@ -8,12 +8,12 @@ Issue: [#284](https://github.com/IABTechLab/auctioneer/issues/284), under
 Status: The maintainer approved the complete Rust/Cargo upgrade design and
 Task creation, then explicitly selected Rust 1.100.1. This written specification
 is proposed for review. It grants no implementation, merge or deployment
-approval. Specification/plan and implementation use separate PRs. Revisions
-made after the approved text at `eb30b4b`, in response to review, are CREATOR
-proposals that the user has not yet confirmed: the maintenance `reqwest`
-backend and features, the registry cutoff hold and the scheduled-workflow
-owners. On 2026-12-18 the user decided to use the latest rustls release
-instead of the SDK's unused 0.23.48 pin, and to remove `chrono`.
+approval. Specification/plan and implementation use separate PRs. On
+2026-12-18 the user approved the revisions made after `eb30b4b` in response to
+review: the maintenance `reqwest` backend and features, the registry cutoff
+hold and the scheduled-workflow owners. The user also decided to use the
+latest rustls release instead of the SDK's unused 0.23.48 pin, and to remove
+`chrono`.
 
 ## Outcome and scope
 

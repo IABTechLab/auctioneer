@@ -21,9 +21,9 @@ writing the plan and the named SDK pin exceptions: Brotli/rustls, plus the
 four AWS cohort pins only where selected. It does not approve arbitrary new
 exceptions, implementation, a planning merge or deployment. Review later showed
 that the rustls pin does not constrain Auctioneer's graph, so only the Brotli
-and conditional AWS exceptions remain. Revisions after `eb30b4b` are CREATOR
-proposals awaiting the user's confirmation; the spec's status lists them. On
-2026-12-18 the user decided to use the latest rustls and to remove `chrono`.
+and conditional AWS exceptions remain. On 2026-12-18 the user approved the
+revisions made after `eb30b4b`, which the spec's status lists, and decided to
+use the latest rustls and to remove `chrono`.
 
 The planning PR contains only the spec, inventory and this plan, with
 `PRfection phase: plan` and `Refs #284`. Run document checks and the required
