@@ -195,9 +195,10 @@ http 1.6.0                    bytes 1.12.2
 | wasmparser / wasm-encoder | `=0.264.0` / `=0.264.0` |
 | worker | `=0.9.0`, retaining explicit HTTP features |
 
-  Leave the workspace's `rustls = "0.23"` requirement unchanged. The SDK pins
-  rustls only as an `edgezero-adapter-axum` dev-dependency, so the lock takes
-  the latest compatible release. Keep Fastly, Spin SDK and validator aligned
+  Leave the workspace's `rustls = "0.23"` requirement unchanged. The SDK uses
+  its rustls pin only in `edgezero-adapter-axum`'s dev-dependencies and its
+  own test harness, neither of which enters Auctioneer's graph, so the lock
+  takes the latest compatible release. Keep Fastly, Spin SDK and validator aligned
   with the reviewed SDK tuple.
 - [ ] **Step 2: Resolve and fetch the complete graph.** This broad update is
   explicitly authorized by #284; the narrow #265 prohibition on unrelated
@@ -257,21 +258,35 @@ PY
   returns to review.
 
   Confirm the maintenance `reqwest` selection in every build root that unifies
-  with the SDK transport:
+  with the SDK transport. The SDK transport selects no backend, so this check
+  is its only guard:
 
 ```sh
-cargo tree --locked -p auctioneer-cli --no-default-features -e features -i reqwest
-cargo tree --locked -p auctioneer-cli -e features -i reqwest
-cargo tree --locked -p auctioneer-adapter-axum -e features -i reqwest
-cargo tree --locked --workspace -e features -i reqwest
-! grep -E '^name = "(native-tls|openssl|openssl-sys|hyper-tls|tokio-native-tls)"$' Cargo.lock
+upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
+mkdir -p "$upgrade_tmp"
+tls_status=0
+check_reqwest_root() {
+  cargo tree --locked "$@" -e features -i reqwest > "$upgrade_tmp/reqwest-features.txt" || tls_status=1
+  printf '%s: ' "$*"
+  grep -o 'reqwest feature "[^"]*"' "$upgrade_tmp/reqwest-features.txt" | sort -u | tr '\n' ' '
+  echo
+  grep -q 'reqwest feature "rustls"' "$upgrade_tmp/reqwest-features.txt" || tls_status=1
+  if grep -qE 'reqwest feature "(native-tls|default|http2|system-proxy|charset)"' "$upgrade_tmp/reqwest-features.txt"; then tls_status=1; fi
+}
+check_reqwest_root -p auctioneer-cli --no-default-features
+check_reqwest_root -p auctioneer-cli
+check_reqwest_root -p auctioneer-adapter-axum
+check_reqwest_root --workspace
+if grep -E '^name = "(native-tls|openssl|openssl-sys|hyper-tls|tokio-native-tls)"$' Cargo.lock; then tls_status=1; fi
+test "$tls_status" -eq 0
 ```
 
-  Expected: both CLI roots and the workspace root enable exactly `blocking`,
-  `gzip`, `json` and `rustls`, plus reqwest's internal `__rustls`,
-  `__rustls-aws-lc-rs` and `__tls`. The Axum root keeps the SDK's `blocking`,
-  `json` and `rustls`. No root enables `native-tls`, `default`, `http2`,
-  `system-proxy` or `charset`, and the final command prints nothing and exits 0.
+  Expected: exit 0. Both CLI roots and the workspace root list exactly
+  `blocking`, `gzip`, `json` and `rustls`, plus reqwest's internal `__rustls`,
+  `__rustls-aws-lc-rs` and `__tls`. The Axum root lists the SDK's `blocking`,
+  `json` and `rustls`. A `native-tls`, `default`, `http2`, `system-proxy` or
+  `charset` feature in any root, or an OpenSSL-stack package in the lock,
+  makes the block exit 1.
 - [ ] **Step 4: Adapt actual direct API consumers.** Maintenance reqwest
   selects rustls explicitly with `ClientBuilder::tls_backend_rustls()`, so a
   later feature union cannot move it, and keeps TLS verification, redirects,
@@ -480,6 +495,9 @@ gh run view "$run_id" --repo IABTechLab/auctioneer --log
   never run on a pull request. The drift command already runs in the Tests
   secure-lane step "Check the independently sourced OpenRTB field catalogue",
   against the pinned local source. Its current-head result is the drift owner.
+  The scheduled drift job has failed since 2026-11-23 with
+  `source digest does not match manifest sha256`, an upstream change this
+  upgrade neither causes nor fixes.
 
   The refresh is the only live user of the migrated TLS client. Run it from a
   disposable extraction of the implementation head, outside the working tree:
@@ -499,19 +517,31 @@ cargo run --locked -p auctioneer-cli --no-default-features -- gvl refresh
   `/v3/archives/` versions and `https://cmplist.consensu.org/v2/cmp-list.json`.
   Archived version files that existed before the run must be byte-identical
   afterwards; a changed immutable archive means the new client decoded
-  differently. Record the host OS: the scheduled job runs on `ubuntu-latest`,
-  which verifies through `rustls-native-certs`, not macOS Security.framework.
-  Never commit archive data from this run; delete `$refresh_tmp` afterwards.
+  differently. Record the host OS. The scheduled job runs on `ubuntu-latest`,
+  which verifies through `rustls-native-certs`, not macOS Security.framework,
+  so repeat the forced fetch on Linux in a disposable container:
 
-  For the Linux path, and only with the user's approval, dispatch
+```sh
+rm crates/auctioneer-config-data/data/gvl_archive/manifest.json
+rust_toolchain="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
+docker run --rm -v "$refresh_tmp:/src" -w /src -e CARGO_TARGET_DIR=/tmp/target \
+  "rust:$rust_toolchain" \
+  cargo run --locked -p auctioneer-cli --no-default-features -- gvl refresh
+```
+
+  Expected: exit 0, with `fetching` lines for both hosts. Without Docker,
+  record the Linux path for both hosts as not run before merge. Never commit
+  archive data from these runs; delete `$refresh_tmp` afterwards.
+
+  Optionally, and only with the user's approval, dispatch
   `refresh-gvl.yml` on the implementation branch while the branch's GCL expiry
   (`gcl.fetched_at` plus `gcl.cache_max_age_secs`) is more than a day away.
   That run reuses the fresh GCL, reports `advanced=false` and writes nothing. A
   run that advanced the expiry would push a `refresh-gvl/<expiry>` branch
   carrying the implementation commits and open a pull request against main.
-  Read back success and record which hosts its log shows it fetched from; a
-  run without a `fetching` line exercised no TLS. Without a dispatch that
-  fetched, record the Linux path as not run before merge.
+  It runs the exact workflow, but it can fetch only from
+  `vendor-list.consensu.org`. Read back success and record which hosts its log
+  shows it fetched from; a run without a `fetching` line exercised no TLS.
 - [ ] **Step 5: Resolve author failures and rerun the changed head.** Any new
   commit requires appropriate preflight and full current-head CI/review again.
   External service/tool/base blockers get exact errors and the responsible next
@@ -566,8 +596,9 @@ cargo metadata --locked --offline --format-version 1 --filter-platform wasm32-wa
   main with the user's approval: it succeeds, and record which hosts its log
   shows it fetched from. Record the merged archive's GCL expiry and read back
   the first run at or after it, which must fetch `cmplist.consensu.org` and
-  succeed. Post both results on #284. The cycle is not complete until both
-  pass. Report a failure to the user at once as a regression and reopen #284,
+  succeed. Also read back the first scheduled drift run, which may fail only
+  on the known source-digest message, never on build or timeout. Post the
+  results on #284. The cycle is not complete until the refresh runs pass. Report a failure to the user at once as a regression and reopen #284,
   because the build gate turns red at that expiry. Clean only this phase's
   merged, owned worktree/branches/resources, using `prf_unowned` and
   non-forcing removal. Retain shared caches, unowned files, unmerged work and

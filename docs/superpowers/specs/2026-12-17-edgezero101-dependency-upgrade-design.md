@@ -96,7 +96,7 @@ contains exact pins below available stable releases:
 | Dependency | SDK pin | Available at cutoff | Scope |
 | --- | --- | --- | --- |
 | Brotli | 9.1.5 | 9.1.6 | Audited decoder tuple and Auctioneer archive tooling |
-| rustls | 0.23.48 | 0.23.49 | Not selected: an `edgezero-adapter-axum` dev-dependency only |
+| rustls | 0.23.48 | 0.23.49 | Not selected: SDK dev-dependency and test-harness use only |
 | aws-config | 1.14.0 | 1.15.0 | Only if an approved graph selects the optional AWS store cohort |
 | aws-sdk-dynamodb | 1.143.0 | 1.144.0 | Same conditional cohort |
 | aws-sdk-secretsmanager | 1.132.0 | 1.133.0 | Same conditional cohort |
@@ -105,10 +105,11 @@ contains exact pins below available stable releases:
 Preserve those exact SDK requirements where they bind. Brotli binds through
 `edgezero-core`'s normal dependencies. The SDK uses its rustls pin only in
 `edgezero-adapter-axum`'s `[dev-dependencies]`, which Cargo never resolves for
-a Git dependency, so the pin does not constrain Auctioneer. Keep the
-workspace's existing `0.23` requirement, which resolves the latest compatible
-release. Optional AWS declarations do not prove reachability and do not
-authorize enabling AWS services. Determine actual selected normal/build graphs
+a dependency, and in its own test harness, which Auctioneer does not depend
+on. The pin therefore does not constrain Auctioneer. Keep the workspace's
+existing `0.23` requirement, which resolves the latest compatible release.
+Optional AWS declarations do not prove reachability and do not authorize
+enabling AWS services. Determine actual selected normal/build graphs
 separately from lockfile membership.
 
 The requested SDK and strict all-latest selection cannot both be claimed for
@@ -268,7 +269,10 @@ this upgrade does not close those issues or enable new bidder publication.
 `auctioneer-cli --no-default-features` with the selected Rust and lock, but
 they never run on a pull request. The drift job's `openrtb catalogue check`
 command already runs on every pull request in `test.yml`, against the pinned
-local source; only its `curl` input differs. The refresh job is the only live
+local source. The scheduled job differs in fetching upstream with `curl` and in
+its 10-minute limit, and the upgrade adds the `aws-lc-sys` C build to that CLI
+graph. It has failed since 2026-11-23 on an upstream source-digest mismatch
+that this upgrade neither causes nor fixes. The refresh job is the only live
 user of the maintenance TLS client. Recent scheduled runs each fetched five
 unretained archive versions from `vendor-list.consensu.org`, but the job
 contacts `cmplist.consensu.org` only once the recorded GCL lifetime, currently
@@ -299,9 +303,10 @@ The implementation must establish all of the following:
    dependency APIs. Disposable provision/store controls prove refusal,
    preservation and error behavior; no user state is changed to run a check.
    The maintenance client's `reqwest` features and backend match the selection
-   above in every CLI and workspace build. The scheduled refresh reaches both
-   upstream hosts with the migrated client before merge, and its first
-   post-merge runs are read back.
+   above in every CLI and workspace build. Before merge, a forced refresh
+   reaches both upstream hosts with the migrated client on the local OS and on
+   Linux; any host and OS pair that did not run is recorded as not run. The
+   first post-merge refresh runs are read back.
 5. Native default/insecure/secure, CLI, source/compiler/producer, conformance
    and all four actual adapter artifact lanes execute with the existing
    feature gates, isolation and nonzero-dispatch checks. Provider packaging
