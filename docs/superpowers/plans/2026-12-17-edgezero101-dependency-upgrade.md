@@ -51,7 +51,9 @@ focused local checks diagnose changes without duplicating its heavy jobs.
 | --- | --- |
 | Selection | `Cargo.toml`, `Cargo.lock`, `.tool-versions`: reviewed requirement/SDK/tool changes and complete resolution; `crates/auctioneer-cli/Cargo.toml`: remove `chrono`. Preserve feature forwarding and local workspace metadata. |
 | Compiler patch | `vendor/jsonschema-macros-core/`, new authentic `vendor/jsonschema-macros-core-0.66.1.crate`, three versioned patches under `vendor/patches/`, `vendor/README.md`: current source and replay contract. Retain historical archives/patches. |
-| Compiler controls | `crates/auctioneer-bidder/tests/schema_vendor/mod.rs`, `schema_build/mod.rs`, `schema_build/schema_regex_vendor/mod.rs`, `schema_build_cases/mod.rs`, `schema_compiler_controls.rs`, `schema_matchers/mod.rs`, `schema_residency/descriptor.rs`: only source/version/API adaptations actually needed by the new compiler. |
+| Compiler controls | `crates/auctioneer-bidder/tests/schema_vendor/mod.rs`, `schema_build/mod.rs`, `schema_build/schema_regex_vendor/mod.rs`, `schema_build_cases/mod.rs`, `schema_compiler_controls.rs`, `schema_matchers/mod.rs`, `schema_residency/descriptor.rs`, `schema_source_conformance.rs`, `schema_build/compiler_layout.rs` and `schema_residency/program_construction.rs`: active compiler/layout/release gates and synthetic controls; adapt only after the source-premise audit. |
+| Reviewed resource premises | `crates/auctioneer-bidder/tests/schema_validation/{operations/premises/mod.rs,handoff/source/mod.rs,report/mod.rs}` and `schema_build/regex_dependencies.rs`: merged #47's registry, helper-runtime, feature/checksum and Rust-release bindings; retain independent refusal controls. No numeric or approval change follows from updating an identity. |
+| Current source citations | `crates/auctioneer-runtime/src/{auction_budget,bidder_credentials,bounded_json,budget}.rs`; `crates/auctioneer-bidder/tests/schema_{heap_layout,nfa_heap,onepass_bounds,onepass_construction,pool_heap}/` and `schema_nfa_heap/target.rs`: re-read cited dependency/std bodies and update current citations only when the new source supports the premise. |
 | SDK/decoder identity | `crates/auctioneer-core/tests/codec_pins.rs`, `.github/workflows/scripts/test/locate-pinned-sdk.sh`: new canonical source and independently audited decoder/parser tuple. |
 | Core/runtime compatibility | `crates/auctioneer-core/src/{config,handlers,outbound,auction}/`, `crates/auctioneer-runtime/src/`, and existing owner-local tests: change only code implicated by the endpoint audit or actual diagnostics. Preserve portable logic, funding and privacy. |
 | CLI/archive compatibility | `crates/auctioneer-cli/src/{application.rs,maintenance/gvl/mod.rs,qualification/harness/commands.rs,qualification/harness/providers/mod.rs,bidders/resources/mod.rs,bidders/resources/review.rs,bidders/resources/records/mod.rs}`, `crates/auctioneer-config-data/build.rs`: actual API/source/codec consumers. |
@@ -69,6 +71,20 @@ changes a listed boundary, return the changed design to review.
   commit, implementation base and inventory cutoff. Independently verify the
   official tag still resolves to the spec's commit; disagreement blocks work.
   Preserve the approved below-latest pins and do not enable optional AWS stores.
+  Persist the immutable starting commit once, before implementation edits or
+  commits, so independent shell calls cannot lose the baseline:
+
+```sh
+set -euo pipefail
+upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
+mkdir -p "$upgrade_tmp"
+(set -C; git rev-parse --verify 'HEAD^{commit}' > "$upgrade_tmp/implementation-base")
+```
+
+  Existing baseline files make initialization refuse rather than overwrite.
+  On resume, verify that recorded full SHA against the implementation's initial
+  base and evidence record; never replace it with the new HEAD, index or a
+  moving ref.
 - [ ] **Step 2: Fetch the two complete endpoint object closures into an owned
   audit repository in the implementation worktree's private Git directory.**
   Run through `prf_run`:
@@ -103,7 +119,43 @@ git --git-dir "$audit_git" diff \
   accepted scope, not an all-latest claim; confirm that the rustls pin stays
   unselected. Additional unresolved exceptions need a concrete maintainer
   decision.
-- [ ] **Step 5: Commit the source-audit record.** Use `Record the dependency source and compatibility audit`.
+- [ ] **Step 5: Inventory all upgraded identities at the implementation base.**
+  #268/#47 merged at `675b8f4b16f685bb557596ee5ca52d466f2c5bd9`.
+  The initial four-version search there has 185 hits in 37 files; those are
+  discovery counts, not acceptance oracles. Start with:
+
+```sh
+set -euo pipefail
+upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
+implementation_base="$(cat "$upgrade_tmp/implementation-base")"
+printf '%s\n' "$implementation_base" | grep -Eq '^[0-9a-f]{40}$'
+git rev-parse --verify "$implementation_base^{commit}" >/dev/null
+git grep -n -e '1\.98\.1' -e '0\.62\.0' -e '1\.0\.229' -e '1\.0\.150' \
+  "$implementation_base" -- crates .github scripts > "$upgrade_tmp/old-pin-hits.txt"
+```
+
+  Extend the search with every old identity changed by the manifest/lock,
+  toolchain, SDK and decoder audit, including checksum/feature premises and
+  source-line citations. Classify each hit in the source-audit record as a live
+  check, synthetic fixture, frozen capture or current source-citing comment.
+  Name its caller and executed CI owner; mixed files need per-hit classification.
+
+  Live owners include `schema_source_conformance.rs::native_layout_identity`;
+  `schema_residency/program_construction.rs::require_selection`;
+  `schema_validation/operations/premises/mod.rs::{check_reviewed_rust_release,
+  validate_dependencies,validate_helper_runtime_dependencies}`;
+  `schema_validation/handoff/source/mod.rs`'s real-source dispatch;
+  `schema_validation/report/mod.rs`'s current-build and recapture controls; and
+  `schema_build/regex_dependencies.rs`'s extracted registry fixtures. The
+  ownership table names these files. `schema_build/compiler_layout.rs` and
+  `schema_build/native_dwarf.rs` also contain deliberately fake compiler data:
+  update only independently justified fixtures, never sweep every old version.
+
+  Frozen examples include `tests/conformance/fixtures/reference/schema-residency/`,
+  `tests/data/schema-matchers/` and core `tests/fixtures/resource_envelopes/`;
+  their original bytes and provenance stay intact. Current source-citing
+  comments in the table require an audit, not a version substitution.
+- [ ] **Step 6: Commit the source-audit record.** Use `Record the dependency source and compatibility audit`.
 
 ## Task 2: Move the toolchain and make the source controls fail first
 
@@ -160,6 +212,16 @@ http 1.6.0                    bytes 1.12.2
   | `thu, 27 aug 2026 16:20:00 gmt` | `1787847600` |
   | `27 Aug 2026 16:20:00 GMT` (no day name) | `1787847600` |
   | `Thu, 27 Aug 2026 11:20:00 -0500` | `1787847600` |
+  | `Thu, 27 Aug 2026 22:20:00 -0500` (UTC is Friday) | `1787887200` |
+  | `Fri, 27 Aug 2026 22:20:00 -0500` (wrong local weekday) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 +2400` | refused |
+  | `Thu, 27 Aug 2026 16:20:00 +2500` | refused |
+  | `Thu, 27 (c) Aug 2026 16:20:00 GMT` | refused |
+  | `Thu, 27 Aug 126 16:20:00 GMT` (legacy three-digit year) | `1787847600` |
+  | `27 Aug 1899 16:20:00 GMT` | `-2219902800` |
+  | `Thu, 27 Aug 2026 16:20:60 GMT` | `1787847659` |
+  | `Thu, 27 Aug 2026 16:20:00 UT (c)` | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 Z (c)` | `1787847600` |
   | `Thu, 31 Dec 2026 23:59:60 GMT` (leap second) | `1798761599` |
   | `Fri, 27 Aug 2026 16:20:00 GMT` (day name contradicts the date) | refused |
   | `Thu, 27 Aug 2026 16:20:00 GMT ` (trailing space) | refused |
@@ -175,7 +237,24 @@ cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli
 ```
 
   Expected: nonzero executed tests, all passing. These are the unchanged
-  oracle for the Task 4 Step 4 migration.
+  oracle for the Task 4 Step 4 migration. Weekday validation uses the
+  parsed local calendar date before conversion to UTC: the late-evening
+  `-0500` pair deliberately crosses a UTC day boundary. Legacy positive
+  rows are retained acceptances, not newly approved divergences. Characterize
+  malformed adjacent year/offset/comment/second cases independently as well.
+- [ ] **Step 7: Observe existing proof-identity refusals before repair.**
+  On Rust 1.100.1, before changing reviewed release constants, run:
+
+```sh
+cargo test --locked -p auctioneer-bidder --test schema_source_conformance native_layout_candidates_bind_the_helper_census_without_allocating_queries
+cargo test --locked -p auctioneer-bidder --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window
+```
+
+  Expected RED: nonzero dispatched owning cases refuse the old reviewed
+  Rust/source premise, not a setup/compile error. After Task 4 resolves the
+  graph, retain the dependency-version/checksum refusal before changing those
+  reviewed premises. Record distinct refusals and every affected owner from
+  Task 1; do not edit constants merely to obtain GREEN.
 
 ## Task 3: Rebase the schema compiler without losing its contracts
 
@@ -250,12 +329,19 @@ cargo fetch --locked --target wasm32-unknown-unknown --target wasm32-wasip1 --ta
   Expected: no unreviewed fork, duplicate SDK/provider ABI or silent fallback.
 
   Hold the registry cutoff mechanically; `--publish-time` is unstable in Cargo
-  1.100.1. `implementation_base` is the base recorded in Task 1 Step 1. Run
-  through `prf_run`:
+  1.100.1. Use Python 3.11 or later (`tomllib` is required). Load the
+  immutable base saved in Task 1 Step 1 in this same block; refuse missing,
+  malformed or non-commit identities and an empty delta. Run through `prf_run`:
 
 ```sh
+set -euo pipefail
 upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
 mkdir -p "$upgrade_tmp"
+implementation_base="$(cat "$upgrade_tmp/implementation-base")"
+: "${implementation_base:?missing frozen implementation base}"
+printf '%s\n' "$implementation_base" | grep -Eq '^[0-9a-f]{40}$'
+implementation_base="$(git rev-parse --verify "$implementation_base^{commit}")"
+git merge-base --is-ancestor "$implementation_base" HEAD
 cutoff='2026-12-17T22:02:37.332925+00:00'
 git show "$implementation_base:Cargo.lock" > "$upgrade_tmp/baseline.lock"
 python3 -I - "$upgrade_tmp/baseline.lock" Cargo.lock "$cutoff" <<'PY'
@@ -267,6 +353,8 @@ def registry_entries(path):
         return {(p['name'], p['version']) for p in tomllib.load(lock)['package']
                 if p.get('source', '').startswith('registry+')}
 changed = sorted(registry_entries(current) - registry_entries(baseline))
+if not changed:
+    sys.exit('refusing empty registry delta against the frozen implementation base')
 late = []
 for name, version in changed:
     request = urllib.request.Request(f'https://crates.io/api/v1/crates/{name}/{version}',
@@ -297,17 +385,20 @@ upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
 mkdir -p "$upgrade_tmp"
 tls_status=0
 check_reqwest_root() {
+  local expected actual
+  expected="$(printf '%s' "$1" | tr ' ' '\n' | LC_ALL=C sort -u)"
+  shift
   cargo tree --locked "$@" -e features -i reqwest > "$upgrade_tmp/reqwest-features.txt" || tls_status=1
-  printf '%s: ' "$*"
-  grep -o 'reqwest feature "[^"]*"' "$upgrade_tmp/reqwest-features.txt" | sort -u | tr '\n' ' '
-  echo
-  grep -q 'reqwest feature "rustls"' "$upgrade_tmp/reqwest-features.txt" || tls_status=1
-  if grep -qE 'reqwest feature "(native-tls|default|http2|system-proxy|charset)"' "$upgrade_tmp/reqwest-features.txt"; then tls_status=1; fi
+  actual="$(sed -n 's/.*reqwest feature "\([^"]*\)".*/\1/p' "$upgrade_tmp/reqwest-features.txt" | LC_ALL=C sort -u)"
+  printf '%s: %s\n' "$*" "$actual"
+  if [ "$actual" != "$expected" ]; then tls_status=1; fi
 }
-check_reqwest_root -p auctioneer-cli --no-default-features
-check_reqwest_root -p auctioneer-cli
-check_reqwest_root -p auctioneer-adapter-axum
-check_reqwest_root --workspace
+reqwest_cli_features='__rustls __rustls-aws-lc-rs __tls blocking gzip json rustls'
+reqwest_axum_features='__rustls __rustls-aws-lc-rs __tls blocking json rustls'
+check_reqwest_root "$reqwest_cli_features" -p auctioneer-cli --no-default-features
+check_reqwest_root "$reqwest_cli_features" -p auctioneer-cli
+check_reqwest_root "$reqwest_axum_features" -p auctioneer-adapter-axum
+check_reqwest_root "$reqwest_cli_features" --workspace
 if grep -E '^name = "(native-tls|openssl|openssl-sys|hyper-tls|tokio-native-tls)"$' Cargo.lock; then tls_status=1; fi
 test "$tls_status" -eq 0
 ```
@@ -315,9 +406,9 @@ test "$tls_status" -eq 0
   Expected: exit 0. Both CLI roots and the workspace root list exactly
   `blocking`, `gzip`, `json` and `rustls`, plus reqwest's internal `__rustls`,
   `__rustls-aws-lc-rs` and `__tls`. The Axum root lists the SDK's `blocking`,
-  `json` and `rustls`. A `native-tls`, `default`, `http2`, `system-proxy` or
-  `charset` feature in any root, or an OpenSSL-stack package in the lock,
-  makes the block exit 1.
+  `json` and `rustls` plus the same three internal features. Any extra or
+  missing feature (including `query`, `cookies` or `stream`), or an
+  OpenSSL-stack package in the lock, makes the block exit 1.
 - [ ] **Step 4: Adapt actual direct API consumers.** Maintenance reqwest
   selects rustls explicitly with `ClientBuilder::tls_backend_rustls()`, so a
   later feature union cannot move it, and keeps TLS verification, redirects,
@@ -325,24 +416,35 @@ test "$tls_status" -eq 0
 
   Replace `http_date_epoch_secs`'s `chrono::DateTime::parse_from_rfc2822` with
   `time::OffsetDateTime::parse(raw, &Rfc2822)` and its `unix_timestamp()`.
-  Then run the Task 2 Step 6 tests unchanged. The contradicting day name and
-  the trailing-space cases must fail first, because `time` 0.3.55 accepts both.
-  Then refuse a day name that differs from the parsed date's weekday and any
-  trailing whitespace, and rerun until every case passes. Delete the `chrono`
+  Then run the Task 2 Step 6 tests unchanged and observe every differing
+  case fail before adding compatibility handling. Refuse a contradicting
+  local weekday, trailing whitespace, numeric offsets of 24 hours or more,
+  and comments between date tokens; never compare the weekday after UTC
+  conversion. Preserve the enumerated old acceptances that `Rfc2822` alone
+  rejects: RFC-2822 three-digit-year interpretation, pre-1900 dates,
+  second 60 mapped to the existing Unix second 59, and `UT`/`Z` followed by a
+  comment. Keep the lexical/component compatibility helper in the existing GVL
+  owner, backed by the original parser's characterized results; do not add a
+  parser dependency or relax refusal cases. Rerun until every row and adjacent
+  malformed control passes. This is an enumerated compatibility contract, not
+  an assertion that the RFC parsers have identical grammars. Any additional
+  discovered divergence needs a concrete compatibility decision and review
+  before implementation acceptance. Delete the `chrono`
   import and declarations, and confirm that `chrono` left the CLI's builds
   while `worker` still holds it:
 
 ```sh
 upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
 mkdir -p "$upgrade_tmp"
+set -euo pipefail
 cargo tree --locked -p auctioneer-cli -e normal,build --prefix none > "$upgrade_tmp/cli-tree.txt"
 cargo tree --locked -p auctioneer-cli --no-default-features -e normal,build --prefix none >> "$upgrade_tmp/cli-tree.txt"
 cargo tree --locked --workspace --target all -e normal,build -i chrono --depth 1
-! grep '^chrono ' "$upgrade_tmp/cli-tree.txt"
+if grep '^chrono ' "$upgrade_tmp/cli-tree.txt"; then exit 1; fi
 ```
 
   Expected: every `cargo tree` exits 0; the inverted tree lists only
-  `worker v0.9.0` above `chrono`; and the final command prints nothing and
+  `worker v0.9.0` above `chrono`; and the final guard prints nothing and
   exits 0.
 
   Brotli preserves the archive's decoded-byte/growth gates. Object/gimli/wasm
@@ -366,7 +468,12 @@ cargo test --locked -p auctioneer-gvl-schema --all-targets
 ```
 
   Expected: nonzero owning test counts, correct tuple/source and no weakened
-  assertions. Commit the coupled source/manifest/lock/compiler changes only
+  assertions. Repeat both Task 2 Step 7 commands after the independently
+  reviewed proof-premise migration; original identity/checksum/feature mutants
+  must still refuse. `schema_validation/report/mod.rs`'s recapture control
+  must change reviewed 1.100.1 to a distinct unreviewed release (its existing
+  1.99.0 remains distinct), with before-state presence asserted.
+  Commit the coupled source/manifest/lock/compiler changes only
   after they form a coherent candidate; do not publish a partial tuple as
   ready. Use `Upgrade the SDK and resolve the reviewed Rust dependency graph`.
 
@@ -483,7 +590,21 @@ cargo test --locked -p auctioneer-cli --test resource_boot_parity
   An updated identity is not itself a new numerical premise. Record newly
   invalidated evidence or blocked fit; never raise bounds, lower workloads,
   replace the shared equation or mark an open target proof complete. Changes
-  owned by unmerged #47 work require explicit coordination, not silent copying.
+  are governed by merged #268/#47's [reviewed premise contract](../specs/2026-11-22-schema-validation-resources-design.md).
+  Before changing a reviewed version, checksum, feature set, release or source
+  citation in the named owners, produce a premise-by-premise audit of the new
+  dependency/std bodies and cited lines. Obtain the contract's explicit
+  maintainer decision for the changed source-bound premise packet; the old
+  numeric approval and this dependency plan do not grant it. Query checksums
+  from independent registry metadata, authenticate archives/compiler releases,
+  and derive feature expectations from reviewed owners; never copy the upgraded
+  lock/observed output into an oracle. Preserve coefficients, limits, required
+  joins and final completeness gates. If a premise no longer holds, stop with
+  that incompatibility for review rather than weakening its predicate.
+  Frozen #47 evidence retains the bytes it exercised. Update current source
+  comments only after their premise is re-established; keep fake/negative
+  controls distinct. Run the Task 2 Step 7 RED/Task 4 Step 6 GREEN path and the
+  full existing metadata-development/compiler owners on the coherent candidate.
 - [ ] **Step 4: Exercise the changed parser/wire/permission contracts in the
   existing secure and development owners.** Include generated hostile inputs
   where a decoder changed, independently varied config/privacy inputs,
@@ -557,35 +678,66 @@ gh run view "$run_id" --repo IABTechLab/auctioneer --log
   disposable extraction of the implementation head, outside the working tree:
 
 ```sh
-refresh_tmp="$(git rev-parse --path-format=absolute --git-path refresh-run)"
-mkdir -p "$refresh_tmp"
-git archive HEAD | tar -x -C "$refresh_tmp"
-cd "$refresh_tmp"
-rm crates/auctioneer-config-data/data/gvl_archive/manifest.json
-cargo run --locked -p auctioneer-cli --no-default-features -- gvl refresh
+set -euo pipefail
+refresh_parent="$(git rev-parse --path-format=absolute --git-path refresh-runs)"
+refresh_head="$(git rev-parse --verify 'HEAD^{commit}')"
+mkdir -p "$refresh_parent"
+rust_toolchain="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
+git ls-tree -r --name-only "$refresh_head" -- \
+  crates/auctioneer-config-data/data/gvl_archive/spec2 \
+  crates/auctioneer-config-data/data/gvl_archive/spec3 > "$refresh_parent/archive-paths.txt"
+for refresh_host in native linux; do
+  if [ "$refresh_host" = linux ] && ! command -v docker >/dev/null; then
+    echo 'Linux forced refresh: not run (Docker unavailable)'
+    continue
+  fi
+  refresh_tmp="$(mktemp -d "$refresh_parent/$refresh_host.XXXXXX")"
+  git archive "$refresh_head" | tar -x -C "$refresh_tmp"
+  rm -- "$refresh_tmp/crates/auctioneer-config-data/data/gvl_archive/manifest.json"
+  if [ "$refresh_host" = native ]; then
+    (cd "$refresh_tmp" && CARGO_TARGET_DIR="$refresh_parent/native-target" \
+      cargo run --locked -p auctioneer-cli --no-default-features -- gvl refresh)
+  else
+    docker run --rm -v "$refresh_tmp:/src" -w /src -e CARGO_TARGET_DIR=/tmp/target \
+      "rust:$rust_toolchain" \
+      cargo run --locked -p auctioneer-cli --no-default-features -- gvl refresh
+  fi
+  retained=0
+  dropped=0
+  while IFS= read -r archive_path; do
+    if [ -f "$refresh_tmp/$archive_path" ]; then
+      git show "$refresh_head:$archive_path" > "$refresh_parent/baseline-archive.json"
+      cmp "$refresh_parent/baseline-archive.json" "$refresh_tmp/$archive_path"
+      retained=$((retained + 1))
+    else
+      printf 'Dropped from retention (%s): %s\n' "$refresh_host" "$archive_path"
+      dropped=$((dropped + 1))
+    fi
+  done < "$refresh_parent/archive-paths.txt"
+  printf '%s: %s retained archives compared; %s dropped\n' "$refresh_host" "$retained" "$dropped"
+done
 ```
 
+  This is one self-contained block: both OS paths start from fresh extractions
+  of the same captured head, and every removal targets an absolute path inside
+  its own extraction. No earlier shell's variables or `cd` are required.
   Without a live manifest the tool disables reuse and fetches everything.
-  Expected: exit 0, and the log has `fetching` lines for
+  Expected for each executed path: exit 0, and `fetching` lines for
   `https://vendor-list.consensu.org/v3/vendor-list.json`, the `/v2/` list, the
   `/v3/archives/` versions and `https://cmplist.consensu.org/v2/cmp-list.json`.
-  Archived version files that existed before the run must be byte-identical
-  afterwards; a changed immutable archive means the new client decoded
-  differently. Record the host OS. The scheduled job runs on `ubuntu-latest`,
-  which verifies through `rustls-native-certs`, not macOS Security.framework,
-  so repeat the forced fetch on Linux in a disposable container:
+  Record the host OS. Linux uses the system CA bundle through
+  `rustls-native-certs` rather than macOS Security.framework.
 
-```sh
-rm crates/auctioneer-config-data/data/gvl_archive/manifest.json
-rust_toolchain="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
-docker run --rm -v "$refresh_tmp:/src" -w /src -e CARGO_TARGET_DIR=/tmp/target \
-  "rust:$rust_toolchain" \
-  cargo run --locked -p auctioneer-cli --no-default-features -- gvl refresh
-```
-
-  Expected: exit 0, with `fetching` lines for both hosts. Without Docker,
-  record the Linux path for both hosts as not run before merge. Never commit
-  archive data from these runs; delete `$refresh_tmp` afterwards.
+  Every versioned archive retained after refresh is compared by `cmp` with
+  `git show <captured-head>:<path>`; a changed retained archive fails the block.
+  Dropped versions are reported separately because they may leave the retention
+  window; they are not byte-comparison evidence. Record both counts; zero
+  overlap proves no immutable-byte comparison. GCL and the manifest are live
+  outputs and are excluded from that immutable-version comparison.
+  Without Docker, record the Linux host pair as not run, which remains an
+  unmet implementation verification requirement. Never commit extracted data.
+  Keep owned outputs long enough to record results, then clean only those
+  task-owned extractions under ownership rules; retain incremental caches.
 
   Optionally, and only with the user's approval, dispatch
   `refresh-gvl.yml` on the implementation branch while the branch's GCL expiry

@@ -173,10 +173,18 @@ The initial direct changes include the following substantive migrations:
   for upstream `Date` and `Expires` headers, which feeds the GCL freshness
   lifetime behind the build gate and the stale-GCL fail-closed path. Parse with
   `time`'s `Rfc2822`, which the CLI already depends on with `parsing`, and
-  delete the workspace and `auctioneer-cli` declarations. Both parsers return
-  the same instant for IMF-fixdate and the other RFC 2822 forms, but `time`
-  0.3.55 also accepts a day-of-week that contradicts the date and trailing
-  whitespace, both of which `chrono` 0.4 rejects. Keep rejecting both.
+  delete the workspace and `auctioneer-cli` declarations. The plan's HTTP-date
+  table is the enumerated compatibility contract, not a claim that the parsers
+  have identical RFC 2822 grammars. Keep refusing a wrong local weekday,
+  trailing whitespace, offsets of 24 hours or more and comments between date
+  tokens. Weekdays refer to the local calendar date before UTC conversion,
+  including the late-evening `-0500` pair. Preserve the table's legacy positive
+  cases through owner-local compatibility handling: three-digit-year
+  interpretation, pre-1900 dates, second 60 with the old Unix-second result,
+  and `UT`/`Z` followed by a comment. Characterize every row against the
+  original parser first; the new parser must pass those independent expectations.
+  No listed divergence is accepted; additional discovered divergences require
+  a concrete compatibility decision and review.
   `chrono` leaves the CLI's builds; the lock keeps it only through the SDK's
   exact `worker` 0.9.0 on the Cloudflare target.
 
@@ -214,6 +222,20 @@ equation and installed limits. Observed allocations, unchanged nominal caps or
 a successful compile do not requalify a changed dependency premise. Existing
 incomplete resource proofs remain incomplete; report any newly invalidated
 claim or inability to fit rather than inventing replacement premises.
+
+The implementation starts after merged #268/#47 at
+`675b8f4b16f685bb557596ee5ca52d466f2c5bd9`. Its common completeness is
+conditional on exact reviewed dependency/std premises. Inventory every changed
+identity's live gate, synthetic fixture, frozen capture and current source
+citation at the implementation base. The plan names compiler-layout,
+program-construction, registry, current-build, handoff and recapture owners.
+Before changing a reviewed version/checksum/feature/release, audit each new
+source body and cited line and obtain the explicit maintainer decision required
+by [#47's premise contract](2026-11-22-schema-validation-resources-design.md).
+Old numeric approvals do not approve a new source-bound premise packet.
+Independent registry/archive/compiler sources supply new expectations; copying
+the upgraded lock/observed output into an oracle is insufficient. Preserve all
+refusal, coefficient, final completeness and historical-evidence gates.
 
 ## SDK CLI and provider behavior
 
@@ -308,8 +330,10 @@ The implementation must establish all of the following:
    preservation and error behavior; no user state is changed to run a check.
    The maintenance client's `reqwest` features and backend match the selection
    above in every CLI and workspace build. `chrono` is absent from the CLI's
-   builds, and the HTTP-date parser accepts and rejects the same inputs as
-   before. Before merge, a forced refresh reaches both upstream hosts with the
+   builds, and its HTTP-date parser satisfies the plan's enumerated original
+   acceptances, refusals and adjacent malformed controls, including local-day
+   offset handling and legacy positives. No blanket grammar-equivalence claim
+   or silently accepted divergence replaces those controls. Before merge, a forced refresh reaches both upstream hosts with the
    migrated client on the local OS and on Linux; any host and OS pair that did
    not run is recorded as not run. The first post-merge refresh runs are read
    back.
