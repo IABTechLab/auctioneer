@@ -102,6 +102,19 @@ pub struct Channel {
     pub version: Option<String>,
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(ExtRequestPrebid) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(ExtRequestTargeting) -> serde_json::Map<String, serde_json::Value> =
+    |value| value.other;
+const _: fn(Channel) -> Option<String> = |value| value.name;
+const _: () = {
+    use ::core::mem::needs_drop;
+    ::core::assert!(
+        !needs_drop::<DebugSignal>(),
+        "schema scalar must have no destructor"
+    );
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

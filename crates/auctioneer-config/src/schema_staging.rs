@@ -206,6 +206,7 @@ pub enum InputKind {
     Lockfile,
     GeneratorSource,
     FormatHelperSource,
+    ModelSource,
     Schema,
 }
 
@@ -243,7 +244,9 @@ pub struct ArtifactIdentity {
 }
 
 /// Bind membership, build context, fixed generator options and witnessed inputs.
-/// All non-Schema kinds are mandatory; multiple generator source IDs are allowed.
+/// The origin/build/generator kinds listed below are mandatory. Model-source
+/// membership is checked by its consuming proof, not inferred by this unqualified
+/// identity builder. Multiple generator and model source IDs are allowed.
 /// Schema inputs must equal S exactly. Input order has no semantic meaning.
 ///
 /// # Errors
