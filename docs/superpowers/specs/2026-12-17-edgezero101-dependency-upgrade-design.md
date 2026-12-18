@@ -8,7 +8,11 @@ Issue: [#284](https://github.com/IABTechLab/auctioneer/issues/284), under
 Status: The maintainer approved the complete Rust/Cargo upgrade design and
 Task creation, then explicitly selected Rust 1.100.1. This written specification
 is proposed for review. It grants no implementation, merge or deployment
-approval. Specification/plan and implementation use separate PRs.
+approval. Specification/plan and implementation use separate PRs. Revisions
+made after the approved text at `eb30b4b`, in response to review, are CREATOR
+proposals that the user has not yet confirmed: the maintenance `reqwest`
+backend and features, the rustls pin's scope, the registry cutoff hold, the
+`chrono` decision and the scheduled-workflow owners.
 
 ## Outcome and scope
 
@@ -60,6 +64,15 @@ At implementation handoff, re-query availability and report any releases after
 the cutoff. Do not silently move a reviewed candidate or claim a date-free
 "everything is latest" result. Material target changes return to review.
 
+Hold the resolver at the cutoff as well. A bare `cargo update` selects the
+newest compatible release at execution time, and Cargo 1.100.1 offers a
+publish-time limit only as an unstable option. Every registry entry that the
+upgrade adds or changes in `Cargo.lock` must have been published no later than
+the inventory's completion time and must not be yanked. Hold a later release
+back with `cargo update --precise` and list it in the verification record.
+Adopting a held release, such as a security fix, or moving the cutoff is a
+material target change.
+
 ## SDK identity and unavoidable upstream constraints
 
 All six direct `edgezero-*` declarations use the official repository and
@@ -83,15 +96,20 @@ contains exact pins below available stable releases:
 | Dependency | SDK pin | Available at cutoff | Scope |
 | --- | --- | --- | --- |
 | Brotli | 9.1.5 | 9.1.6 | Audited decoder tuple and Auctioneer archive tooling |
-| rustls | 0.23.48 | 0.23.49 | Selected native TLS paths |
+| rustls | 0.23.48 | 0.23.49 | Not selected: an `edgezero-adapter-axum` dev-dependency only |
 | aws-config | 1.14.0 | 1.15.0 | Only if an approved graph selects the optional AWS store cohort |
 | aws-sdk-dynamodb | 1.143.0 | 1.144.0 | Same conditional cohort |
 | aws-sdk-secretsmanager | 1.132.0 | 1.133.0 | Same conditional cohort |
 | aws-smithy-runtime-api | 1.22.3 | 1.23.0 | Same conditional cohort |
 
-Preserve those exact SDK requirements. Optional AWS declarations do not prove
-reachability and do not authorize enabling AWS services. Determine actual
-selected normal/build graphs separately from lockfile membership.
+Preserve those exact SDK requirements where they bind. Brotli binds through
+`edgezero-core`'s normal dependencies. The SDK uses its rustls pin only in
+`edgezero-adapter-axum`'s `[dev-dependencies]`, which Cargo never resolves for
+a Git dependency, so the pin does not constrain Auctioneer. Keep the
+workspace's existing `0.23` requirement, which resolves the latest compatible
+release. Optional AWS declarations do not prove reachability and do not
+authorize enabling AWS services. Determine actual selected normal/build graphs
+separately from lockfile membership.
 
 The requested SDK and strict all-latest selection cannot both be claimed for
 these cohorts. A compatible upgrade may be submitted with explicit retained
@@ -118,9 +136,26 @@ The initial direct changes include the following substantive migrations:
   existing compiler patch obligations retained or independently replaced.
 - Archive Brotli: 8.0.4 to the SDK-compatible 9.1.5 tuple; 9.1.6 remains the
   explicitly constrained stable candidate above.
-- Maintenance `reqwest`: 0.12 to 0.13.5, retaining blocking/JSON/gzip use and
-  the existing TLS, redirect, timeout and bounded-read behavior. Reconcile
-  changed features with the SDK's native HTTP stack.
+- Maintenance `reqwest`: 0.12 to 0.13.5 with `default-features = false` and
+  the features `rustls`, `blocking`, `json` and `gzip`. After the upgrade the
+  CLI and the SDK's Axum outbound transport share one `reqwest` package, so
+  Cargo unifies their features in every build that selects both, such as the
+  default CLI build and workspace-wide builds. The SDK transport selects no TLS
+  backend, and reqwest 0.13.5 picks native-tls whenever both backends are
+  compiled in. Keeping native-tls in the CLI would therefore move the SDK's
+  bidder transport to OpenSSL in those builds, and keeping reqwest's default
+  features would add `http2`, `system-proxy` and `charset` to it. With this
+  set, the shared package gains only `gzip`, which the SDK transport disables
+  per client, and native-tls and OpenSSL leave the lock.
+
+  The maintenance client therefore moves from native-tls to rustls with the
+  aws-lc-rs provider and `rustls-platform-verifier`, selected explicitly in its
+  builder. Root certificates still come from the operating system: macOS
+  Security.framework, or on Linux the system CA bundle loaded through
+  `rustls-native-certs`, which fails closed when no root loads. Certificate
+  verification stays on. Redirect, timeout and bounded-read behavior are
+  unchanged. HTTP/2 and the macOS/Windows system-proxy lookup are dropped;
+  proxy environment variables still apply.
 - Cloudflare `worker`: 0.8.5 to the SDK's exact 0.9.0, with matching JS/WASM
   dependencies and worker-build support. Preserve provider type identity.
 - Artifact tooling: move the paired wasmparser/wasm-encoder declarations
@@ -129,6 +164,16 @@ The initial direct changes include the following substantive migrations:
 - Refresh other compatible candidates, including Serde, JSON, HTTP, Tokio,
   cookie, SHA, TOML and test tooling, according to the complete inventory.
   An old transitive major is not necessarily the project-owned direct version.
+- Keep `chrono`, refreshed from 0.4.45 to 0.4.46. RUSTSEC-2026-0543 marks it
+  unmaintained (informational, with no patched release), and the SDK release
+  dropped it. Its only first-party use is the GVL refresher's RFC 2822 parser
+  for upstream `Date` and `Expires` headers. That parser feeds the GCL
+  freshness lifetime behind the build gate and the stale-GCL fail-closed path,
+  so replacing it is a behavior change outside this upgrade. The SDK's exact
+  `worker` 0.9.0 still depends on `chrono`, so the lock keeps it either way,
+  and no CI gate reads RustSec. Migrate it in a separately reviewed change,
+  with failing-first IMF-fixdate (`GMT`) controls, once `worker` drops it or a
+  RustSec gate is adopted.
 
 Use existing errors and helpers. Fix relevant compiler/API diagnostics without
 unrelated refactors, broad lint suppression or weakened tests. Rust 1.100's new
@@ -217,6 +262,21 @@ features, both graph identities, patch provenance and remaining constraints.
 Actual host execution remains #51/#76/#266 and the Trusted Server-owned work;
 this upgrade does not close those issues or enable new bidder publication.
 
+## Scheduled maintenance workflows
+
+`refresh-gvl.yml` (daily) and `check-openrtb-drift.yml` (weekly) build
+`auctioneer-cli --no-default-features` with the selected Rust and lock, but
+they never run on a pull request. The drift job's `openrtb catalogue check`
+command already runs on every pull request in `test.yml`, against the pinned
+local source; only its `curl` input differs. The refresh job is the only live
+user of the maintenance TLS client. Recent scheduled runs each fetched five
+unretained archive versions from `vendor-list.consensu.org`, but the job
+contacts `cmplist.consensu.org` only once the recorded GCL lifetime, currently
+about seven days, has expired. If that fetch fails, the archive stays
+expired: the build gate is red and enforced traffic takes the stale-GCL
+fail-closed path. Exercise both hosts before merge, and read back the first
+post-merge runs before the cycle is complete.
+
 ## Acceptance and verification
 
 The planning phase changes prose specification/inventory/plan documents only.
@@ -226,8 +286,9 @@ Docker and provider suites are not applicable to the planning diff.
 The implementation must establish all of the following:
 
 1. The actual refreshed graph uses the official single SDK source and Rust
-   1.100.1, replaces yanked selections where resolvable and records every
-   retained older/prerelease source with its owner and required decision.
+   1.100.1, replaces yanked selections where resolvable, holds every added or
+   changed registry selection at the cutoff and records every retained
+   older/prerelease source with its owner and required decision.
 2. New compiler archives/patches, generated ABI, rejection cases, constructor
    and cache lifetime controls, source/feature identity and all affected
    current resource premises pass their owning controls without weakened gates.
@@ -237,6 +298,10 @@ The implementation must establish all of the following:
 4. CLI maintenance and typed configuration paths handle the selected SDK and
    dependency APIs. Disposable provision/store controls prove refusal,
    preservation and error behavior; no user state is changed to run a check.
+   The maintenance client's `reqwest` features and backend match the selection
+   above in every CLI and workspace build. The scheduled refresh reaches both
+   upstream hosts with the migrated client before merge, and its first
+   post-merge runs are read back.
 5. Native default/insecure/secure, CLI, source/compiler/producer, conformance
    and all four actual adapter artifact lanes execute with the existing
    feature gates, isolation and nonzero-dispatch checks. Provider packaging

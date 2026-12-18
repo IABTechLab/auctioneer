@@ -19,7 +19,10 @@ at `eb30b4b7e890b31473dab205a1fdf0277760dd6d`, for
 After their written-spec handoff, the user said **continue**. This approves
 writing the plan and the named SDK pin exceptions: Brotli/rustls, plus the
 four AWS cohort pins only where selected. It does not approve arbitrary new
-exceptions, implementation, a planning merge or deployment.
+exceptions, implementation, a planning merge or deployment. Review later showed
+that the rustls pin does not constrain Auctioneer's graph, so only the Brotli
+and conditional AWS exceptions remain. Revisions after `eb30b4b` are CREATOR
+proposals awaiting the user's confirmation; the spec's status lists them.
 
 The planning PR contains only the spec, inventory and this plan, with
 `PRfection phase: plan` and `Refs #284`. Run document checks and the required
@@ -95,8 +98,10 @@ git --git-dir "$audit_git" diff \
   separate from prereleases; exclude yanked releases. Record later publications
   separately instead of silently changing reviewed targets. For each retained
   old transitive major, identify the real parent edge and selected root/target.
-  The six named SDK exceptions are accepted scope, not an all-latest claim;
-  additional unresolved exceptions need a concrete maintainer decision.
+  The binding SDK exceptions, Brotli and the AWS cohort where selected, are
+  accepted scope, not an all-latest claim; confirm that the rustls pin stays
+  unselected. Additional unresolved exceptions need a concrete maintainer
+  decision.
 - [ ] **Step 5: Commit the source-audit record.** Use `Record the dependency source and compatibility audit`.
 
 ## Task 2: Move the toolchain and make the source controls fail first
@@ -185,17 +190,19 @@ http 1.6.0                    bytes 1.12.2
 | jsonschema / jsonschema-macros-core | `=0.66.1` / `=0.66.1` |
 | brotli | `=9.1.5`, the accepted SDK constraint |
 | gimli / object | `=0.34.1` / `=0.41.1` |
-| reqwest | `0.13.5`, keeping blocking/JSON/gzip use and reviewed TLS behavior |
+| reqwest | `0.13.5`, `default-features = false`, exactly `rustls`, `blocking`, `json` and `gzip` |
 | trybuild | `=1.0.128` |
 | wasmparser / wasm-encoder | `=0.264.0` / `=0.264.0` |
 | worker | `=0.9.0`, retaining explicit HTTP features |
 
-  Keep the rustls range compatible with the SDK's accepted exact version.
-  Do not raise its minimum to the conflicting latest patch. Keep Fastly,
-  Spin SDK and validator aligned with the reviewed SDK tuple.
+  Leave the workspace's `rustls = "0.23"` requirement unchanged. The SDK pins
+  rustls only as an `edgezero-adapter-axum` dev-dependency, so the lock takes
+  the latest compatible release. Keep Fastly, Spin SDK and validator aligned
+  with the reviewed SDK tuple.
 - [ ] **Step 2: Resolve and fetch the complete graph.** This broad update is
   explicitly authorized by #284; the narrow #265 prohibition on unrelated
-  updates does not define this cycle's scope.
+  updates does not define this cycle's scope. A bare update selects the newest
+  compatible releases at execution time; Step 3 holds them to the cutoff.
 
 ```sh
 cargo update
@@ -209,12 +216,71 @@ cargo fetch --locked --target wasm32-unknown-unknown --target wasm32-wasip1 --ta
   constraint table. Capture normal/build trees for each real adapter and the
   CLI feature modes; metadata's package population alone is not reachability.
   Expected: no unreviewed fork, duplicate SDK/provider ABI or silent fallback.
-- [ ] **Step 4: Adapt actual direct API consumers.** Maintenance reqwest keeps
-  TLS verification, redirects, timeouts and bounded reads. Brotli preserves
-  the archive's decoded-byte/growth gates. Object/gimli/wasm tools continue
-  reading actual artifacts and target facts. Serde/TOML/cookie/crypto updates
-  preserve independent wire/error/permission/MAC expectations. Keep tests
-  beside existing owners; use existing synthetic infrastructure.
+
+  Hold the registry cutoff mechanically; `--publish-time` is unstable in Cargo
+  1.100.1. `implementation_base` is the base recorded in Task 1 Step 1. Run
+  through `prf_run`:
+
+```sh
+upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
+mkdir -p "$upgrade_tmp"
+cutoff='2026-12-17T22:02:37.332925+00:00'
+git show "$implementation_base:Cargo.lock" > "$upgrade_tmp/baseline.lock"
+python3 -I - "$upgrade_tmp/baseline.lock" Cargo.lock "$cutoff" <<'PY'
+import json, sys, time, tomllib, urllib.request
+from datetime import datetime
+baseline, current, cutoff = sys.argv[1], sys.argv[2], datetime.fromisoformat(sys.argv[3])
+def registry_entries(path):
+    with open(path, 'rb') as lock:
+        return {(p['name'], p['version']) for p in tomllib.load(lock)['package']
+                if p.get('source', '').startswith('registry+')}
+changed = sorted(registry_entries(current) - registry_entries(baseline))
+late = []
+for name, version in changed:
+    request = urllib.request.Request(f'https://crates.io/api/v1/crates/{name}/{version}',
+                                     headers={'User-Agent': 'auctioneer-cutoff-check'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        meta = json.load(response)['version']
+    if datetime.fromisoformat(meta['created_at']) > cutoff or meta['yanked']:
+        late.append(f"{name} {version}: published {meta['created_at']}, yanked={meta['yanked']}")
+    time.sleep(1)
+print(f'{len(changed)} changed registry entries checked')
+print('\n'.join(late) if late else 'none published after the cutoff or yanked')
+sys.exit(1 if late else 0)
+PY
+```
+
+  Expected: `none published after the cutoff or yanked` and exit 0. For each
+  listed entry, run `cargo update -p <name>@<version> --precise <release>` with
+  the newest earlier non-yanked release, then repeat the check. List every
+  held release in the verification record. Adopting one, or moving the cutoff,
+  returns to review.
+
+  Confirm the maintenance `reqwest` selection in every build root that unifies
+  with the SDK transport:
+
+```sh
+cargo tree --locked -p auctioneer-cli --no-default-features -e features -i reqwest
+cargo tree --locked -p auctioneer-cli -e features -i reqwest
+cargo tree --locked -p auctioneer-adapter-axum -e features -i reqwest
+cargo tree --locked --workspace -e features -i reqwest
+! grep -E '^name = "(native-tls|openssl|openssl-sys|hyper-tls|tokio-native-tls)"$' Cargo.lock
+```
+
+  Expected: both CLI roots and the workspace root enable exactly `blocking`,
+  `gzip`, `json` and `rustls`, plus reqwest's internal `__rustls`,
+  `__rustls-aws-lc-rs` and `__tls`. The Axum root keeps the SDK's `blocking`,
+  `json` and `rustls`. No root enables `native-tls`, `default`, `http2`,
+  `system-proxy` or `charset`, and the final command prints nothing and exits 0.
+- [ ] **Step 4: Adapt actual direct API consumers.** Maintenance reqwest
+  selects rustls explicitly with `ClientBuilder::tls_backend_rustls()`, so a
+  later feature union cannot move it, and keeps TLS verification, redirects,
+  timeouts and bounded reads. Keep `chrono` and its single HTTP-date parser.
+  Brotli preserves the archive's decoded-byte/growth gates. Object/gimli/wasm
+  tools continue reading actual artifacts and target facts.
+  Serde/TOML/cookie/crypto updates preserve independent
+  wire/error/permission/MAC expectations. Keep tests beside existing owners;
+  use existing synthetic infrastructure.
 - [ ] **Step 5: Handle compiler diagnostic fixtures as reviewed contracts.**
   Do not bulk-run snapshot overwrite modes. Preserve original upstream and
   frozen captures. If a current compiler diagnostic control needs a versioned
@@ -373,6 +439,7 @@ cargo test --locked -p auctioneer-cli --test resource_boot_parity
   [Spin](../../../.github/workflows/ci-spin.yml). Retain every lane, setup
   input, test-summary gate and size ceiling. Do not copy their shell bodies
   into a new workflow or weaken skips/thresholds to accept changed dependencies.
+  Two scheduled-only workflows also build the upgraded CLI; Step 4 owns them.
 - [ ] **Step 2: Publish the implementation PR and trigger the unchanged matrix.**
   Use the cycle's branch/upstream and verified one-account authentication.
   The non-draft PR body identifies the merged plan, actual full implementation
@@ -406,7 +473,46 @@ gh run view "$run_id" --repo IABTechLab/auctioneer --log
   import procedure. No deployment, authenticated store mutation or guessed
   binary path is authorized. Compilation/packaging cannot establish a provider
   runtime or memory fact that the existing job does not exercise.
-- [ ] **Step 4: Resolve author failures and rerun the changed head.** Any new
+- [ ] **Step 4: Cover the scheduled-only workflows before merge.**
+  [Refresh GVL](../../../.github/workflows/refresh-gvl.yml) and
+  [OpenRTB drift](../../../.github/workflows/check-openrtb-drift.yml) build
+  `auctioneer-cli --no-default-features` with the upgraded Rust and lock but
+  never run on a pull request. The drift command already runs in the Tests
+  secure-lane step "Check the independently sourced OpenRTB field catalogue",
+  against the pinned local source. Its current-head result is the drift owner.
+
+  The refresh is the only live user of the migrated TLS client. Run it from a
+  disposable extraction of the implementation head, outside the working tree:
+
+```sh
+refresh_tmp="$(git rev-parse --path-format=absolute --git-path refresh-run)"
+mkdir -p "$refresh_tmp"
+git archive HEAD | tar -x -C "$refresh_tmp"
+cd "$refresh_tmp"
+rm crates/auctioneer-config-data/data/gvl_archive/manifest.json
+cargo run --locked -p auctioneer-cli --no-default-features -- gvl refresh
+```
+
+  Without a live manifest the tool disables reuse and fetches everything.
+  Expected: exit 0, and the log has `fetching` lines for
+  `https://vendor-list.consensu.org/v3/vendor-list.json`, the `/v2/` list, the
+  `/v3/archives/` versions and `https://cmplist.consensu.org/v2/cmp-list.json`.
+  Archived version files that existed before the run must be byte-identical
+  afterwards; a changed immutable archive means the new client decoded
+  differently. Record the host OS: the scheduled job runs on `ubuntu-latest`,
+  which verifies through `rustls-native-certs`, not macOS Security.framework.
+  Never commit archive data from this run; delete `$refresh_tmp` afterwards.
+
+  For the Linux path, and only with the user's approval, dispatch
+  `refresh-gvl.yml` on the implementation branch while the branch's GCL expiry
+  (`gcl.fetched_at` plus `gcl.cache_max_age_secs`) is more than a day away.
+  That run reuses the fresh GCL, reports `advanced=false` and writes nothing. A
+  run that advanced the expiry would push a `refresh-gvl/<expiry>` branch
+  carrying the implementation commits and open a pull request against main.
+  Read back success and record which hosts its log shows it fetched from; a
+  run without a `fetching` line exercised no TLS. Without a dispatch that
+  fetched, record the Linux path as not run before merge.
+- [ ] **Step 5: Resolve author failures and rerun the changed head.** Any new
   commit requires appropriate preflight and full current-head CI/review again.
   External service/tool/base blockers get exact errors and the responsible next
   actor; do not manufacture unrelated code changes or call them pre-existing
@@ -432,11 +538,13 @@ cargo metadata --locked --offline --format-version 1 --filter-platform wasm32-wa
   and adapter selections use the reviewed single SDK and approved patch/source
   closure. Preserve any existing model/engine graph controls and their oracles.
 - [ ] **Step 2: Re-query cutoff drift and finalize constraints.** Keep the six
-  accepted SDK declarations explicit, showing actual reachability for the AWS
-  cohort. Any additional retained latest-stable exception needs a named upstream
-  edge, impact and maintainer decision; it is not covered by the written-spec
-  approval. No strict date-free all-latest claim. Record fresh yanked status
-  and source/tag identity without silently changing the reviewed artifact.
+  below-latest SDK declarations explicit, showing that Brotli binds, rustls is
+  unselected and the AWS cohort's actual reachability. List every release held
+  back at the cutoff in Task 4 Step 3. Any additional retained latest-stable
+  exception needs a named upstream edge, impact and maintainer decision; it is
+  not covered by the written-spec approval. No strict date-free all-latest
+  claim. Record fresh yanked status and source/tag identity without silently
+  changing the reviewed artifact.
 - [ ] **Step 3: Submit the verified implementation for independent review.**
   The final body links the plan, source audit, inventory and verification record;
   names the tested head, source/tool/feature tuple, exact results and remaining
@@ -453,9 +561,17 @@ cargo metadata --locked --offline --format-version 1 --filter-platform wasm32-wa
   findings, passing applicable current-head checks and the user's required
   merge decision, merge with the head guard and read back the default-branch
   merge SHA. Verify #284's delivered accepted scope and closure; never close
-  epic #12 merely because this child completes. Clean only this phase's merged,
-  owned worktree/branches/resources, using `prf_unowned` and non-forcing removal.
-  Retain shared caches, unowned files, unmerged work and other cycles.
+  epic #12 merely because this child completes. Then read back the first
+  `refresh-gvl` run on main, either the next scheduled run or a dispatch on
+  main with the user's approval: it succeeds, and record which hosts its log
+  shows it fetched from. Record the merged archive's GCL expiry and read back
+  the first run at or after it, which must fetch `cmplist.consensu.org` and
+  succeed. Post both results on #284. The cycle is not complete until both
+  pass. Report a failure to the user at once as a regression and reopen #284,
+  because the build gate turns red at that expiry. Clean only this phase's
+  merged, owned worktree/branches/resources, using `prf_unowned` and
+  non-forcing removal. Retain shared caches, unowned files, unmerged work and
+  other cycles.
 
 ## Planning validation and execution handoff
 
