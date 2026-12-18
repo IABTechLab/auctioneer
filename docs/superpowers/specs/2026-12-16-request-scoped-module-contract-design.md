@@ -25,6 +25,16 @@ defer those checks. Analytics integrations and their acceptance remain owned
 by [#86](https://github.com/IABTechLab/auctioneer/issues/86) and
 [#98](https://github.com/IABTechLab/auctioneer/issues/98).
 
+Host start, completed-result retention and cancellation guarantees are
+mandatory implementation acceptance criteria, not prerequisites for reviewing
+or merging this specification or adopting it in the roadmap. #69 delivers the
+shared lifecycle, #85 verifies composed behavior, and
+[#266](https://github.com/IABTechLab/auctioneer/issues/266) owns the selected
+Fastly host's shared start/completion/cutoff contract. They may be implemented
+after this planning PR. Enable the new modules only when the applicable
+implementation acceptance passes; do not add a separate planning approval
+checkpoint or treat this work as a blanket blocker for existing bidders.
+
 The first lifecycle is request-scoped. It has two new permitted stages:
 authorized enrichment before bidder-visible projection, and authorized
 analytics observation of a completed auction outcome. It does not introduce
@@ -48,6 +58,7 @@ Current source establishes the following boundaries:
 | `auctioneer-bidder` | Pure bounded bidder request planning and response decoding; preserve its existing public contract and discovery conventions. |
 | `auctioneer-config` | Pure configuration models, declarations, validation and build support; no engine, host SDK or configuration-loader dependency. |
 | `auctioneer-config-data` | Compiled neutral product data and existing build ownership; no operator-specific module selection baked into the binary. |
+| `auctioneer-privacy` | Activity evaluation and regulatory/disclosure decisions; the current vendor and host-ceiling composition is bidder-keyed, so non-bidder authorization needs an explicit reviewed extension, not a bidder-name lookup or an activity-only grant. |
 | `auctioneer-core` | Accepted operator policy, preparation, explicit host services and the funded operation lifetime; compose non-bidder lifecycle contracts here. |
 | `auctioneer-exchange` | Privacy resolution, bidder selection, projection and auction execution; retain existing error, disclosure and deadline precedence. |
 | Runtime and adapters | Resource derivation and host transport, timers, credentials and provider lifecycle bindings; retain their current owners. |
@@ -188,6 +199,50 @@ An exhausted auction may therefore produce no analytics dispatch. A mandatory
 delivery SLA, reserved analytics time slice or separate delivery lifetime
 requires a new reviewed contract.
 
+### Host start and completed-result handoff
+
+Starting a local operation must not synchronously wait for enrichment,
+analytics or a completed auction before unrelated host providers/origin work
+can progress. Enrichment I/O belongs to the request-owned pending operation;
+eligible bidder dispatch follows its authorized, bounded enrichment stage.
+With no enrichment, preserve the existing bidder-start behavior. This is a
+deliberate refinement of the linked Trusted Server/Fastly contract's section 7
+launch-at-start wording for operations that require enrichment, not a claim
+that the present public API already implements it. #69 and #266 must reconcile
+that wording with the shared start/collect/abandon implementation; neither a
+blocking executor nor a second auction execution path is permitted.
+
+Before awaiting optional analytics, seal the valid terminal auction result
+under its funded completion owner. Analytics receives only its authorized
+summary; it neither owns nor mutates that result. The pending-operation and
+collection boundary must preserve access to the completed result if analytics
+is still suspended at the original cutoff. At cutoff, abandon unfinished
+analytics and collect the retained result without another network wait or a
+second auction execution. A result completed before cutoff cannot become an
+empty result or disappear because optional analytics did not finish.
+
+The current `PreparedAuction::run()` returns `CompletedAuction` only when its
+future returns; it exposes no separate completed-snapshot/finalize API. This
+paragraph specifies the required behavior, not an existing interface. #69
+owns the shared funded result handoff and #266 owns its selected Fastly host
+binding. Their concrete API and ownership design must implement this contract
+as part of their normal delivery, without making those runtime changes a
+prerequisite for merging #43's documentation.
+
+Cancellation relinquishes module buffers and transport capacity exactly once.
+The completed result retains its existing funding through collection and final
+egress; cancelling analytics must not release storage still held by that result.
+Final result disposal releases the remaining owners exactly once. No module
+task or payload continues after response completion or operation abandonment.
+
+Awaiting analytics within the remaining request allowance can add latency on
+the normal response path. This request-scoped ordering is intentional rather
+than an assumption of post-response execution. It differs from the pinned
+Prebid Server handler's response-encoding-before-deferred-analytics call order;
+that call order alone does not establish when a client receives its bytes.
+#85 must measure the normal-path latency tradeoff as well as testing cutoff
+retention. This contract promises no mandatory analytics delivery SLA.
+
 Add a narrow role-aware host transport port where existing bidder transport
 types cannot express non-bidder work. Delegate to the same host-owned transport,
 security checks and capacity accounting. Do not represent modules as fake
@@ -246,7 +301,9 @@ or arbitrary error text. Full metric/cardinality work remains owned by
 The #43 delivery is reviewable when every permitted stage has the ordering,
 typed access, configuration, capability, failure and lifetime rules above, and
 the downstream issue boundaries below are explicit. It requires documentation
-consistency and local-link checks, not future product test execution.
+consistency and local-link checks, not future product test execution or
+completed #69/#85/#266 implementations. Passing those implementations' ordinary
+acceptance is required to enable the new modules, not to merge the contract.
 
 The #69 implementation must prove all applicable controls below before its
 own delivery. #85 adds composed representative coverage without replacing
@@ -265,11 +322,18 @@ those controls.
    existing bidder selection, privacy and attribution remain intact.
 5. Permitted analytics sees exactly its approved bounded outcome view. Failure,
    refusal and exhaustion do not change valid auction results or introduce
-   delivery on excluded pre-outcome failure paths.
+   delivery on excluded pre-outcome failure paths. Include completed bids plus
+   pending analytics at the outer cutoff: the same completed result remains
+   collectable without another network wait or repeat bidder dispatch, and its
+   funding survives through final egress. #69 owns the common control, #85 its
+   composed standalone/embedded execution, and #266 the Fastly host binding.
 6. Deadline expiry, missing mandatory timing capability, cancellation and drop
    prevent later dispatch. Every reservation and retained buffer is released
    exactly once across success, error, timeout and cancellation; no work
-   survives the response.
+   survives the response. Prove unrelated host work progresses while enrichment
+   or analytics is suspended, completed results survive analytics cancellation,
+   and module owners and retained result owners release at their respective
+   terminal boundaries. Cover abandonment before and after result completion.
 7. Unit tests stay beside their owner; conformance uses capable fake bidder,
    enrichment and analytics implementations with independent oracles. A real
    bidder is not a substitute for shared-infrastructure test support. Resource
@@ -278,7 +342,11 @@ those controls.
 8. Standalone and embedded adapters exercise the same shared coordinator and
    privacy policy. Target-specific runtime, transport and resource controls
    execute on the actual applicable artifacts; compilation is reported
-   separately. New untrusted decoders include hostile-input controls.
+   separately. New untrusted decoders include generated hostile-input controls.
+9. Record repeatable measurements of the changed auction hot path, including
+   the baseline, every module disabled, authorized/denied enrichment, and
+   analytics normal-path response latency. Preserve measurement isolation;
+   observed work or allocations are not upper-bound or target-fit proofs.
 
 ## Roadmap alignment and the 50-bidder goal
 
@@ -288,11 +356,25 @@ for review, not an additional local status tracker or applied GitHub changes.
 | Existing owner | Alignment |
 | --- | --- |
 | #43 → #69 → #85 under #22 | Adopt this lifecycle contract, implement funded ordered role-specific stages, then exercise composed representative modules. Preserve the native dependency chain. |
+| [#266](https://github.com/IABTechLab/auctioneer/issues/266), coordinated with #69/#85 | Implement and verify the selected Fastly host's nonblocking start, original-cutoff collection of completed bids with analytics suspended, and exact-once funded release through egress. These are runtime acceptance criteria, not a prerequisite for #43 planning/adoption. |
 | #86 → #98 under #23, with #86 depending on #69 | Select real analytics integrations and approve their payload/delivery requirements, then enforce and accept `reportAnalytics` behavior. Metrics #44 → #70 can proceed independently. |
 | #59 → #81 and applicable identity/privacy issues | Own actual enrichment field semantics and receiver permissions. The framework does not authorize new data merges. |
 | A selected RTD integration under #22 | Search again before creating a scoped child for a concrete integration and approved mapping. Existing generic hooks work does not constitute a reviewed real RTD connector. |
-| [#11](https://github.com/IABTechLab/auctioneer/issues/11) / [#113](https://github.com/IABTechLab/auctioneer/issues/113) | Record the user-selected goal of 50 canonical, executable bidders on both standalone and Trusted Server/Fastly, with a demand-reviewed roster and smaller waves. Count aliases and metadata-only imports separately. |
-| [#115](https://github.com/IABTechLab/auctioneer/issues/115) → [#116](https://github.com/IABTechLab/auctioneer/issues/116) → [#117](https://github.com/IABTechLab/auctioneer/issues/117) | Retain protocol implementation, both-path acceptance and rollout ownership. Preserve the #108 pilot gate and #91 embedded-equivalence prerequisite; do not claim delivery from native-only factories. |
+| [#11](https://github.com/IABTechLab/auctioneer/issues/11) | Own the total 50-canonical-bidder target, cumulative roster/evidence accounting and separately reviewed smaller-wave manifests. The target is not 50 additional bidders. |
+| [#113](https://github.com/IABTechLab/auctioneer/issues/113) → [#115](https://github.com/IABTechLab/auctioneer/issues/115) → [#116](https://github.com/IABTechLab/auctioneer/issues/116) → [#117](https://github.com/IABTechLab/auctioneer/issues/117) | Freeze, implement, accept and roll out the finite initial post-pilot wave only. Do not freeze the whole remaining roster in #113 or expand its downstream all-frozen-family gates into one 50-bidder wave. Preserve #108's pilot and #91's embedded-equivalence prerequisite. |
+| Later waves under #11 | Each has its own demand-reviewed manifest and separately authorized implementation/acceptance/rollout children before execution. #11 retains aggregate ownership; this #43 delivery creates none of those issues or manifests. Initial-wave #115-#117 are not silently reused as later-wave tickets. |
+| [#25](https://github.com/IABTechLab/auctioneer/issues/25) / [#118](https://github.com/IABTechLab/auctioneer/issues/118)-[#121](https://github.com/IABTechLab/auctioneer/issues/121) | Residual full-catalog work retains its existing scope, priority and #117-to-#118 dependency. It is not reassigned to deliver the next smaller waves or reprioritized ahead of foundations/video by this contract. |
+
+Count a canonical bidder once only after its required executable branches pass
+both standalone and Trusted Server/Fastly acceptance. Existing implementations
+are eligible for this same total; the existing 14 selected flows are not 14
+automatic credits. Normalize their discovered canonical identities and deduplicate
+aliases/flows first. `ttd` adds no separate credit to `thetradedesk`; a canonical
+`aps` implementation may count once after the same provenance and both-path
+acceptance gates, even though it is outside the pinned source catalog. Metadata
+imports, aliases and native-only coverage remain separate. Freeze the actual
+accepted baseline and remaining count in each reviewed manifest, not by
+subtracting a historical flow count from 50.
 
 The module contract does not become a universal prerequisite for adding bidders
 supported by today's `Bidder` contract. Bidder roster review and implementation
