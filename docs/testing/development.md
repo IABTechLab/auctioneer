@@ -170,9 +170,9 @@ fastly compute build --package-name auctioneer
 fastly compute serve
 ```
 
-The package is `pkg/auctioneer.tar.gz`. Fastly CLI 16.0.0 fails to read inherited
-package metadata when invoked in the adapter directory; root invocation retains
-Cargo workspace inheritance without bypassing the vendor packager.
+The package is `pkg/auctioneer.tar.gz`. Root invocation retains Cargo workspace
+inheritance without bypassing the vendor packager. The selected Fastly CLI and
+Viceroy versions come from `.tool-versions`; CI verifies their release checksums.
 
 Read `required-features` before selecting conformance: Cargo can silently
 skip a target without them. Core's full conformance checkpoint includes:

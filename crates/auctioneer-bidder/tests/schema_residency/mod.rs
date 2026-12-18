@@ -14,3 +14,6 @@ mod program_construction;
 mod retained;
 pub(super) mod runtime_sources;
 mod storage;
+
+pub(crate) use auxiliary::literal_required_source;
+pub(crate) use growth::{read_regular, with_current_descriptor};
