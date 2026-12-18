@@ -44,7 +44,7 @@ provide this lifetime refuse analytics activation under the existing
 mandatory-capability rule; they can still support bidders and independently
 qualified enrichment. This adds neither a durable background queue nor retries,
 runtime plugin loading or callbacks at arbitrary processing steps. General is
-also an executable family, with the closed typed guard/filter stages below;
+also an executable family, with the PBS-mapped typed stages below;
 it is no longer only a privacy classification.
 
 ## Existing contracts and ownership
@@ -80,7 +80,7 @@ renamed or moved here.
 
 ## Provider code structure
 
-The [current bidder implementation rules](https://github.com/IABTechLab/auctioneer/blob/216d10c08325cdca33c6364dddeeab54e11a7db5/crates/auctioneer-bidder/src/bidders/README.md)
+The [current bidder implementation rules](https://github.com/IABTechLab/auctioneer/blob/675b8f4b16f685bb557596ee5ca52d466f2c5bd9/crates/auctioneer-bidder/src/bidders/README.md)
 are the structural reference. Preserve that guide with the migrated owner and
 update active workspace references during #69. `EnrichmentProvider`,
 `AnalyticsProvider` and stage-specific `GeneralModule` operations are planned
@@ -97,13 +97,29 @@ into these bounded views. Privacy consumes neutral config-owned recipient
 declarations, not executable factories. Config-data publication, when needed,
 reads only manifest data through config build support, never provider code.
 
-The migration moves the existing bidder-owned code, settings exports,
-budgeted sinks, sealed response types, generated wiring, captures and
-`test_support::fake_bidder` into this same owner without changing their protocol
-behavior. Update workspace/package dependencies, Rust imports, build roots,
-discovery/codegen paths, conformance entrypoints and applicable host consumers
-together. Preserve assertions, feature/target membership and complete discovered
-bidder coverage; a crate move cannot retire a bidder or silently skip its tests.
+The migration is the first, separately reviewed **rename-only PR** under #69.
+Land it before any module implementation PR. It moves the existing bidder-owned
+code, settings exports, budgeted sinks, sealed types, generated wiring, captures
+and `test_support::fake_bidder`; it adds no module implementation, behavior,
+feature or general refactor. It references #69 without closing that issue.
+Preserve all assertions, feature/target membership and discovered bidder/test
+populations; a rename cannot retire a bidder or silently skip its tests.
+
+Inventory these consumer classes against that PR's exact main baseline rather
+than copying today's occurrence counts:
+
+| Consumer | Required coordinated change / invariant |
+| --- | --- |
+| Workspace manifests, lock, Rust imports, build/codegen/discovery roots and generated includes | Rename the existing owner and dependency paths atomically; no compatibility facade, second bidder owner or handwritten registry. |
+| `.gitattributes` | Move every bidder-root byte/whitespace attribute rule. Compare effective attributes before/after for the complete retained fixture/schema/manifest inventory, not only APS's existing check. |
+| `crates/auctioneer-cli/src/maintenance/reference/captures.json` and integrity readers | Relocate current path keys while preserving each captured payload's byte count and SHA-256; do not regenerate or repin captures to hide drift. |
+| `scripts/raw-json-fixtures.allow`, `.prettierignore`, `test.yml`, `format.yml`, workflow scripts | Update all owner-path/package selections and counts without dropping exemptions, checks, feature lanes or dispatch. |
+| CLI bidder/evidence/conformance, maintenance/reference and qualification preparation | Audit `bidders/{mod.rs,check.rs,evidence/mod.rs,evidence/conformance/runner.rs}`, `maintenance/reference/integrity.rs` and `qualification/harness/providers/preparation.rs`, plus all other discovered current consumers. Update roots, package names and generated/source identity bindings together. |
+| Config build support | Update `bidder_discovery.rs` and `schema_staging_build.rs` roots, compiler-probe includes and all additional discovered owner paths without changing the scanner's bidder semantics in this PR. |
+| Units, conformance, source-proof and allocation/compiler probes | Preserve independent expectations and exact before/after case/feature/dispatch populations. Refresh current source/path identities as new artifacts; old certification is not qualification of a renamed artifact. |
+| Documentation and attribution | Update current guidance/links; retain dated evidence records and external payloads byte-for-byte as history. Do not add legacy path readers or rewrite past evidence to look current. |
+| Actual embedding host consumers | Coordinate pin/import/source/feature compatibility receipts against the same immutable renamed source. The Trusted Server owners implement their own consumer changes. |
+
 Before the runtime migration is accepted, refresh the actual Trusted Server
 consumer pin/imports and affected source/feature/compatibility receipts against
 the same immutable source. This is a coordinated #69 implementation obligation,
@@ -133,23 +149,15 @@ from the authorized outcome summary into the same kind of admitted sink after
 response completion. If its protocol needs acknowledgement decoding, use the
 same sealed-response discipline. The host performs I/O between these pure
 operations. #69 freezes exact signatures and compatible bounded primitives;
-these are proposed role contracts, not existing exports. General
-`evaluate_request` and `filter_response` are pure typed guard/filter operations
-with no transport plan in this initial contract; their semantics follow below.
+these are proposed role contracts, not existing exports. General operations
+return stage-specific typed changes or rejection decisions with no transport
+plan; their closed write sets and timing follow below.
 
 ### Per-provider source ownership
 
 ```text
 crates/auctioneer-provider/src/
-  bidders/<key>/          # migrated existing bidder owner/layout, unchanged semantics
-    bidder.toml
-    parameters.json       # when present in the existing bidder definition
-    mod.rs
-    request.rs
-    response.rs
-    config.rs             # optional borrowed semantic validation
-    fixtures/
-    tests/conformance.rs
+  bidders/<key>/          # complete existing layout follows the linked bidder README
   enrichment/<key>/
     enrichment.toml
     parameters.json       # only when there is an actual parameter schema
@@ -159,6 +167,9 @@ crates/auctioneer-provider/src/
     config.rs             # optional borrowed semantic validation
     fixtures/             # actual owner-local protocol captures, when needed
     tests/conformance.rs  # provider-owned conformance, not ordinary unit tests
+    tests/allocation_conformance.rs  # when construction/retention is budget-relevant
+    tests/response_conformance.rs    # when a response decoder exists
+    tests/schema/         # actual parameter-schema controls, when applicable
   analytics/<key>/
     analytics.toml
     parameters.json       # only when there is an actual parameter schema
@@ -167,16 +178,22 @@ crates/auctioneer-provider/src/
     config.rs             # optional borrowed semantic validation
     fixtures/             # actual owner-local captures, when needed
     tests/conformance.rs  # provider-owned conformance
+    tests/allocation_conformance.rs  # budget-relevant plan/handoff storage
+    tests/response_conformance.rs    # only for actual acknowledgement decoding
+    tests/schema/         # only for an actual parameter schema
   general/<key>/
     general.toml          # role/stages, definition, settings and provenance owner
     mod.rs                # compact factory and GeneralModule stage wiring
-    hook.rs               # typed guards/filters and inline unit tests
+    hook.rs               # typed stage actions/changes and inline unit tests
     config.rs             # optional borrowed semantic validation
     parameters.json       # only when an actual schema exists
     fixtures/             # owner-local captures, when needed
     tests/conformance.rs
+    tests/allocation_conformance.rs  # budget-relevant views/changes/state
+    tests/response_conformance.rs    # typed response-stage behavior, when declared
+    tests/schema/         # only for an actual parameter schema
   test_support/
-    fake_general/         # one capable fake covering both admitted General stages
+    fake_general/         # one capable fake covering all supported General stages
     fake_bidder/          # migrate the existing capable fake, do not replace it
     fake_enrichment/      # one capable shared fake for this role
     fake_analytics/       # one capable shared fake for this role
@@ -192,8 +209,10 @@ tests or add handwritten source-file lists.
 The one role manifest is the editable owner of definition/registration,
 canonical identity and role/stage, feature/target eligibility, endpoint rules,
 settings fields, capability/data-access requirements, resource contributions
-and provenance. It also declares the immutable recipient TCF vendor identity
-and purposes. Do not duplicate recipient identity in operator settings or a
+and provenance. I/O-bearing enrichment/analytics manifests also declare the
+immutable recipient TCF vendor identity and purposes. Local-only General
+declares data access and stages, not an invented recipient vendor. Do not
+duplicate recipient identity in operator settings or a
 parallel metadata/provenance catalog. A manifest cannot grant privacy, fund
 itself or qualify serving on a target.
 
@@ -238,13 +257,13 @@ untrusted decoder. Discovery does not replace those owner-local controls.
 | Bidder | Existing `Bidder` | `bidder.toml` | `auctioneer-provider/src/bidders/<key>/`, migrated from `auctioneer-bidder` | Existing bidder discovery/index rules, relocated with their owner | Bidder-specific authorized request/settings; sealed response | Budgeted requests, bids, bounded errors | Existing bidder execution | Existing bidder/alias activity, regulatory and host ceiling | Existing auction cutoff and tmax rules, with the enrichment-only adjustment below | Existing bidder error/no-bid/partial-result semantics |
 | Enrichment | Planned `EnrichmentProvider` | `enrichment.toml` | `auctioneer-provider/src/enrichment/<key>/` | Committed-folder generated role wiring into existing indexes | Authorized typed view/settings; sealed response | Budgeted requests and sealed typed patch | Exchange hook after privacy, before projection | `Rtd`, `enrichUfpd`, recipient vendor/purposes, applicable regulations and host ceiling | Original cutoff, module allowance and protected minimum bidder window | Discard uncommitted patch; continue with last authorized committed data |
 | Analytics | Planned `AnalyticsProvider` | `analytics.toml` | `auctioneer-provider/src/analytics/<key>/` | Committed-folder generated role wiring into existing indexes | Funded authorized outcome summary/settings | Budgeted delivery plan and bounded status | After response completion under admitted host owner | `Analytics`, `reportAnalytics`, same resolved recipient decision and host ceiling | Finite total post-response deadline and host lifetime; no response wait | Best effort; release its owner; completed response remains unchanged |
-| General | Planned stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Authorized request facts or validated bid facts, never an unrestricted request | Typed keep/reject action and bounded classification | AuthorizedRequest guard or ValidatedBidderResponse filter, at declared stages only | `General`, declared applicable activity/category checks, regulatory decisions and host ceiling; no grant override | Original auction cutoff, qualified synchronous work and preserved bidder window; no added I/O | Fail closed for the affected request or bid, preserving independent valid siblings |
+| General | Planned stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Stage-specific projected request, receiver, candidate-set or response facts | Enumerated typed request restrictions, keep/reject masks or auction rejection; no arbitrary merge | Supported PBS-mapped stages below | `General` activity/data-access projection and host ceiling; local code has no recipient vendor | Original cutoff for request work; qualified bounded synchronous response pass after collection; no I/O or new tmax rule | Fixed no-bid for auction rejection, scoped request/candidate rejection otherwise; preserve valid siblings |
 
 
 ## Discovery, identity and activation
 
 Every executable component is compiled into the artifact and has a stable
-component type and name. Reuse the existing `Bidder`, `Rtd` and `Analytics`
+component type and name. Reuse the existing `Bidder`, `Rtd`, `Analytics` and `General`
 privacy identities and component-name bounds. Enrichment uses `Rtd`. Existing
 bidder keys and authoritative attribution retain their current rules except
 for the explicit non-bidder shadow rejection below. Reject duplicate new-role
@@ -261,15 +280,16 @@ to a host mapping for that name. Noncolliding aliases retain existing behavior.
 
 A non-bidder definition declares its role, permitted stage set, linked feature and
 target support, typed settings validator, required host capabilities, data
-access and activity requirements, explicit TCF vendor identity and required
-purposes, and resource contributions. The declaration describes requirements; it does not itself grant privacy permission, target
+access/activity requirements and resource contributions. Enrichment/analytics
+also declare their recipient TCF vendor and required purposes; local-only
+General does not. The declaration describes requirements; it does not itself grant privacy permission, target
 qualification or capacity. A component cannot select a different stage through
 operator settings.
 
 Extend the existing validated operator-policy path with ordered activation
 lists for enrichment and analytics and ordered General lists per declared
 stage. A definition has one role; its permitted stages are immutable manifest
-facts. A General definition may support either or both admitted hook stages.
+facts. A General definition may support any explicitly declared supported stage.
 Within a stage, list order is execution order; no numeric priority or module
 dependency graph is added. A duplicate in one stage, an undeclared stage, or
 moving an RTD/analytics definition into General rejects policy acceptance. Reject
@@ -290,8 +310,9 @@ independent policies and credentials without sharing mutable module state.
 This is a proposed typed extension of the same operator policy, not a second
 configuration root or a format the current runtime already accepts. The
 `modules` subtree has ordered role lists and role-specific typed settings maps.
-Its `implementation`/`settings` tagging follows the existing generated bidder
-settings pattern. All names and endpoint/reference values below are fictional;
+The settings-map key is the compiled module identity; the nested `settings`
+uses its discovered concrete type. Modules have no aliases, named instances or
+redundant `implementation` tag. All names and endpoint/reference values below are fictional;
 they claim no linked or qualified production provider. #69 owns the concrete
 model/schema validation and compatibility controls before the extension ships.
 
@@ -303,32 +324,31 @@ enrichment = ["fake_context_a", "fake_context_b"]
 analytics = ["fake_metrics_a"]
 
 [modules.general]
-authorized_request = ["fake_request_guard"]
-validated_bidder_response = ["fake_bid_guard"]
+processed_auction_request = ["fake_request_guard"]
+bidder_request = ["fake_blocking_policy"]
+raw_bidder_response = ["fake_blocking_policy"]
+all_processed_bid_responses = ["fake_bid_guard"]
+auction_response = ["fake_response_guard"]
 
-[modules.general_settings.fake_request_guard]
-implementation = "fake_request_guard"
 [modules.general_settings.fake_request_guard.settings]
 require_banner = true
 
-[modules.general_settings.fake_bid_guard]
-implementation = "fake_bid_guard"
+[modules.general_settings.fake_blocking_policy.settings]
+blocked_domains = ["example.net"]
+
 [modules.general_settings.fake_bid_guard.settings]
 blocked_domains = ["example.com"]
 
-[modules.enrichment_settings.fake_context_a]
-implementation = "fake_context_a"
+[modules.general_settings.fake_response_guard.settings]
+require_bid = true
+
 [modules.enrichment_settings.fake_context_a.settings]
 external_url = "https://example.com/context-a"
 credentials_secret = "fake_context_a_credentials"
 
-[modules.enrichment_settings.fake_context_b]
-implementation = "fake_context_b"
 [modules.enrichment_settings.fake_context_b.settings]
 external_url = "https://example.com/context-b"
 
-[modules.analytics_settings.fake_metrics_a]
-implementation = "fake_metrics_a"
 [modules.analytics_settings.fake_metrics_a.settings]
 external_url = "https://example.com/analytics"
 credentials_secret = "fake_metrics_credentials"
@@ -338,8 +358,11 @@ List order is invocation order within each role; the settings map does not
 define execution order. `credentials_secret` is a bounded host-resolved
 reference, never credential content or a new credential-store mechanism.
 Settings must match the discovered implementation's generated type and
-borrowed owner validator. Recipient identity/purposes come from its manifest,
-not this operator example. Missing mandatory host support, qualification or
+borrowed owner validator. One module may appear in multiple declared stage
+lists with the same identity/settings and separately scoped invocation state;
+that does not create named instances. Recipient identity/purposes for the two
+transmitting roles come from their manifests, not this operator example.
+Missing mandatory host support, qualification or
 authorization still refuses activation/work; selecting a name grants none.
 
 ## Stages and typed data flow
@@ -349,7 +372,7 @@ authorization still refuses activation/work; selecting a name grants none.
 | Enrichment | A projected, privacy-authorized contextual view, typed settings and remaining funded allowance. No unrestricted request or host context. | A bounded typed patch for an approved first-party-data projection, or a fixed terminal status. Only its owning projection path applies it. |
 | Bidder execution | Existing bidder-specific request/settings and bounded transport-response contracts. | Existing bidder requests, bids and errors. Its interface does not migrate to a non-bidder role. |
 | Analytics, after response completion | An immutable bounded authorized summary of an accepted terminal outcome: outcome category, admitted/attempted/successful/failed bidder counts and elapsed duration. | A bounded delivery plan and fixed status. It cannot modify the result or make response completion wait. |
-| General | A stage-specific authorized request-facts or validated-bid-facts view and typed settings, bounded before construction. | Typed keep/reject for that stage and a fixed bounded classification; no arbitrary mutation, new bid, winner override or I/O. |
+| General | The stage's declared activity-filtered request/receiver/candidate-set/response facts and typed settings, bounded before construction. | Only the enumerated typed changes, subset masks or fixed rejection for that stage; no new bid, winner override, raw-data mutation or I/O. |
 
 Each non-bidder role has pure bounded preparation and, where needed, response
 decoding around host-owned I/O. Inputs, outputs, settings and errors are typed.
@@ -378,7 +401,8 @@ module disclosure remain enforced by their respective resolved decisions.
 The enrichment write set contains only fields with an approved owning
 projection and receiver-permission contract. It excludes request/impression
 identities, bidder/alias selection, auction structure, consent, privacy
-signals, account identity, credentials, limits and deadlines.
+signals, account identity, credentials, limits and deadlines. Blocking fields
+and eligible-bidder masks belong to General's closed write set below, not RTD.
 [#59](https://github.com/IABTechLab/auctioneer/issues/59),
 [#81](https://github.com/IABTechLab/auctioneer/issues/81) and, for identity,
 [#94](https://github.com/IABTechLab/auctioneer/issues/94) own the actual mapping.
@@ -388,8 +412,8 @@ unless the owning data contract defines their resolution. Order alone grants
 no overwrite permission. Later modules and bidder projections see only fields
 authorized for their own receiver, not every committed field.
 
-Analytics covers accepted auctions, including valid no-bid outcomes and partial
-bidder failures, after successful response completion. It adds no dispatch to
+Analytics covers accepted auctions, including valid no-bid outcomes, General
+terminal no-bids and partial bidder failures, after successful response completion. It adds no dispatch to
 admission, normalization, pre-outcome errors or an abandoned/incomplete response.
 Existing diagnostics still own those paths. Its initial view excludes bodies,
 prices, markup, identifiers, cookies, raw consent, secrets, notification URLs
@@ -398,73 +422,157 @@ contract; framework activation grants none automatically.
 
 ### General hook contract
 
-General is the fourth component family, distinct from RTD and analytics.
-Its initial executable contract uses `Component::General` at two closed stages:
+General is local, pure policy processing using `Component::General`. The
+[PBS hook-stage model](https://github.com/prebid/prebid-server/blob/d7f8515b/hooks/hookexecution/executor.go)
+is the reference for placement and typed changes, not permission for raw SDK
+callbacks or unrestricted JSON mutation. #69 supplies the neutral stage/action
+types and exact signatures in the same provider owner. The hard cut replaces
+the earlier proposed two-stage names; there are no legacy stage aliases.
 
-| Stage | Owner and ordering | Typed view | Permitted action |
+#### Stage mapping
+
+Every supported stage is synchronous and follows its configured list order.
+No stage performs I/O or credential lookup. The request stages share the
+original cutoff and protected bidder window. The response stages run in the
+existing bounded post-collection processing pass, as specified below.
+
+| PBS stage | Auctioneer placement / typed view | Enumerated action or exclusion | Rejection scope |
 | --- | --- | --- | --- |
-| `AuthorizedRequest` | Exchange invokes after its single privacy resolution and existing denial/admission checks, before RTD enrichment and bidder projection. | A manifest-declared projection of already-normalized, authorized request facts and typed settings; no raw request, secrets or mutable plan. | Keep the request or return a bounded request rejection. No patch or bidder/account/consent/deadline mutation. |
-| `ValidatedBidderResponse` | Exchange invokes after the owning bidder's sealed decode and normal bid validation, before winner/deal/tie selection. | Approved validated facts for that candidate and receiver, not another bidder's payload or an unrestricted creative/body. | Keep or reject that candidate with a fixed bounded classification; selection still belongs to the engine. |
+| Entrypoint | Excluded: route/authentication/HTTP input precede recipient privacy and remain host/admission responsibilities. | No General access to raw HTTP, headers, trusted settings or admission controls. | Existing host/admission errors; no General invocation. |
+| Raw auction request | Excluded: parsing/normalization occur before the authorized typed stage. | No raw JSON/bytes mutation or second decoder. | Existing malformed-input behavior, unchanged. |
+| Processed auction request (`processed_auction_request`) | Exchange after its one privacy resolution and existing denial checks, before RTD; projected normalized media/blocking facts and original requested bidder-entry indices. | Keep; typed blocking additions/fill; intersect/exclude original bidder-entry membership; or reject auction. | Whole auction on explicit rejection or invalid/unperformable required action. |
+| Bidder request (`bidder_request`) | After receiver projection, before construction preflight/schema admission and bidder serialization; only this receiver's projected facts and existing impression indices. | Keep; receiver-local typed blocking additions/fill; or reject that bidder request. No bidder-parameter or request-identity rewrite. | That requested receiver's request, including all its later adapter chunks; valid independent receivers remain. |
+| Raw bidder response (`raw_bidder_response`) | After the owning adapter's bounded `make_bids` decoding, before normal bid validation, in the existing response-processing pass. The name is PBS terminology, not a raw-body grant. | Keep/reject existing decoded candidate indices using projected domain/category/taxonomy/media/attribute/deal facts; never edit/create a bid. | A valid subset mask drops only selected candidates; invalid action/error drops this receiver's candidate scope. |
+| All processed bid responses (`all_processed_bid_responses`) | After normal validation of the batch, before existing winner/deal/tie selection; declared bounded facts and stable indices of valid candidates. | Keep/reject a subset, preserving order/attribution; or reject auction. No candidate addition, resurrection, price/currency or winner rewrite. | Selected candidates; whole auction on explicit rejection or invalid aggregate action. |
+| Auction response (`auction_response`) | After engine selection, before final serialization/egress or outcome-dependent side effects; approved bounded final-response facts, not unrestricted creatives. | Keep the engine result or reject auction. No replacement winner, bid edits, arbitrary extension or response-header mutation. | Whole auction; no second reducer or replacement winner. |
+| Exitpoint | Excluded: final HTTP writing/completion is the host's immutable boundary. | No General wire/header rewrite or post-response task. Analytics owns its separate declared post-response role. | Existing egress/abandonment semantics, unchanged. |
 
-Exchange must advance each completed sealed bidder response through its
-normal decode/validation and configured General filters while other bidders
-remain pending. Do not wait for the entire fanout batch and only then start
-filtering at the original cutoff. Today's `BidderFanout::send_all` returns a
-batch vector; #69 must extend that same fanout/progress boundary with bounded
-per-completion delivery, rather than assuming the current API already provides
-it or adding a second execution/transport path. Retain each permitted filtered
-candidate under its existing funded owner through final selection/egress.
-Preserve original plan/response indices and stable deal/tie ordering; arrival
-order cannot become winner order. At cutoff, keep already-permitted candidates
-without another network wait; unfinished required filters do not become grants.
-This module-specific progress/control belongs to #69/#85 and does not block
-generic #266 completion. No extra processing deadline or numerical reserve is
-invented here.
+#### Closed typed changes and cross-stage state
 
-`GeneralModule` supplies pure stage-specific `evaluate_request` and/or
-`filter_response` operations. Input/action types are provider-owned neutral
-types, not an untyped callback context. Exact Rust signatures remain #69's
-implementation work. The immutable manifest declares supported stages and
-access requirements; policy selects only those stages. Unknown stages or a
-mandatory unsupported operation reject activation, without a silent no-op.
+Request changes enumerate only root `badv`, `bapp`, `bcat` and its `cattax`,
+plus existing impressions' `banner.btype` and banner/video/audio `battr`.
+Use typed domain, app-bundle, category/taxonomy and media-attribute values with
+bounded lists. Fill an absent/empty field, or union additional restrictions
+under the same taxonomy. Never remove an existing block, replace a nonempty
+publisher restriction or create a missing media object. A taxonomy conflict
+refuses the patch rather than reinterpreting category codes. Apply all changes
+atomically after bounds/semantic validation, before the existing construction
+and schema checks; do not inject growth inside a certified nonexpansion window.
 
-The first General contract deliberately covers local guards and candidate
-filters. It adds no general network plan, credential lookup, raw-entrypoint
-hook or arbitrary request/response rewriting. Such capabilities require an
-explicit reviewed stage, privacy, data and timing extension; they cannot be
-smuggled into RTD or a generic SDK callback. This is an executable General
-contract, not a claim of every Prebid Server hook or external quality service.
-For comparison, [Prebid Server modules](https://docs.prebid.org/prebid-server/developers/add-a-module.html)
-use explicit stage signatures, including request and bid-response stages.
+Processed-request bidder actions are typed masks over existing requested
+bidder/impression entries. `include` means intersection with that admitted
+set, not discovery of new bidders; `exclude` only removes entries. Preserve
+the immutable auction-plan identity, alias ancestry, authoritative attribution,
+denial bookkeeping and original order. No new alias, parameter map, account,
+impression, consent, deadline or resource setting can be introduced. The
+existing selection/projection path consumes the mask without a second plan.
 
-Resolve General's activity/category requirements, declared identity/purposes,
-applicable regulatory checks and its recipient-specific host ceiling once with
-the originating request. Refuse before constructing its protected view if
-required authorization is absent or unevaluable. `Component::General` is not
-an activity grant or a replacement privacy evaluator; a hook cannot widen a
-bidder/module decision or manufacture an exemption. Approved data projections
-are required even for a local guard. No extra activity name is invented.
+General processed-request changes commit before RTD. General owns these
+restriction/membership fields; RTD's FPD write set is disjoint and cannot
+restore a removed bidder or relax a block. Receiver-local General blocking
+runs after privacy projection but before the existing request preflight. It
+cannot reveal fields withheld from that receiver. Overlapping blocking writes
+compose by monotonic union or identical absent-field fill only; conflicting
+taxonomies/values refuse atomically, not last-writer-wins. FPD, identity and
+other changes remain with their separately reviewed owning contracts.
 
-General work and view/action storage use the same qualified host accounting
-and original auction cutoff. The request guard's bounded synchronous work must
-fit while preserving the validated minimum bidder window. If it cannot run
-within that allowance, refuse the affected request rather than treating the
-guard as passed. The response filter checks remaining deadline/work allowance
-before each candidate. Error, invalid action or inability to complete rejects
-the affected candidate; independently permitted, validated siblings remain
-eligible. Never fabricate a successful check or rerun winner selection through
-a separate reducer. Recheck after bounded synchronous work; deadlines cannot
-preempt arbitrary Rust. This adds no General I/O or new outbound `tmax` rule:
-only actually invoked enrichment selects the adjustment already specified.
+A module may retain only its explicitly typed, bounded effective blocking
+state across its own bidder-request and response stages, keyed by original
+requested receiver/plan index, including alias identity. Fund that state and
+its overlap until the last consumer; no arbitrary module-context map, raw
+request retention, mutable global cache or cross-request sharing is allowed.
+Candidate actions are masks over the stage's own stable input indices; they
+cannot reorder, resurrect a removed candidate or target another scope.
 
-Configured General guards/filters fail closed for their declared scope. Module
-disablement preserves the original path, but a configured guard's failure is
-not equivalent to disablement. Fixed bounded status/action outputs contain no
-raw provider values, consent or identifiers. Result/failure ownership remains
-funded through its actual terminal boundary. #69 owns these stage invocations
-and owner-local controls; #85 exercises them with RTD, bidders and post-response
-analytics on standalone and embedded bindings. No General-specific gate or
-dependency is added to generic #266.
+#### Local data permission
+
+Local General declares no recipient vendor and requires no invented TCF vendor
+consent merely to execute trusted compiled code. Resolve its declared access
+through `Component::General` activity/category checks, the approved projection
+and a General-role/name host ceiling with the originating request. The view
+omits denied user FPD, identifiers, precise geo or other protected fields
+before construction; do not copy everything and scrub afterward. The module
+can run on that minimized view. A field explicitly declared mandatory but
+unavailable/unevaluable produces the stage's fail-closed rejection, not an
+invented value or silent disabled guard. An absent activity rule never widens
+the underlying request or host disclosure ceiling.
+
+A module cannot change consent, recipient decisions or a receiver's permission
+by writing a request restriction. If General later gains I/O/disclosure, that
+requires a new reviewed recipient contract with the same vendor/purpose and
+host-ceiling rules as enrichment/analytics; this version refuses that capability.
+No new activity name or implicit vendor identity is introduced.
+
+#### Response processing and timing
+
+Keep `BidderFanout::send_all`, batch completion and the single existing decoded
+charge. With or without General enabled, responses enter the existing
+post-collection decode/validation pass; this contract adds no per-completion
+fanout API or second batch path. Raw-bidder-response hooks run at their typed
+decode boundary in original plan order, all-processed hooks after validation,
+and auction-response hooks after the engine's normal stable selection.
+
+Use qualified synchronous per-call work/input/stack/storage bounds and admitted
+capacity for these hooks, not a fresh remaining-deadline check per candidate.
+A response already accepted by transport is not dropped solely because the
+original network cutoff elapsed while a sibling was pending. Network waits
+remain bounded by that cutoff; ordinary bounded response finalization may
+follow it, just as today. Hook work cannot reset time, introduce I/O, change
+outbound tmax, or survive operation abandonment. Capacity/work failure rejects
+the declared scope rather than treating an unfinished check as passed.
+Request-stage work must preserve the validated bidder window or fail closed.
+Only actually invoked enrichment selects the existing tmax adjustment.
+
+#### Client outcomes and analytics
+
+Whole-auction General rejection, invalid action or inability to execute a
+required check after admission returns HTTP **200** with the admitted request
+`id`, empty `seatbid` and fixed `nbr = 0` (Unknown Error); it contains no
+module-supplied message or sensitive reason. This is the explicit generic
+no-bid policy, not a claim that OpenRTB requires this reason for every guard.
+[OpenRTB 2.6 response signaling](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#objectbidresponse)
+permits a no-bid response with `nbr`; its referenced
+[reason list](https://github.com/InteractiveAdvertisingBureau/openrtb/blob/master/OpenRTB%20v3.0%20FINAL.md#list_nobidreasoncodes)
+defines 0. Existing malformed/pre-admission failures retain their HTTP/error
+precedence and are not converted to this response.
+
+A rejected bidder request is not dispatched; a dropped candidate is absent
+from selection and `seatbid`. Preserve independent valid siblings and normal
+engine ordering. Do not add General warning text or invent `seatnonbid` rows
+claiming an upstream no-bid/error. Existing independently truthful status rows
+retain their existing request-controlled visibility. If a General action
+removes the last eligible receiver/candidate, use the same fixed no-bid above;
+a no-op hook does not overwrite an otherwise unchanged upstream no-bid reason.
+
+These are terminal outcomes of admitted auctions. On successful response
+completion, authorized analytics may observe their bounded outcome category
+and actual admitted/attempted/successful/failed counts under its existing
+post-response contract. A pre-dispatch rejection has zero attempts. No
+analytics starts for malformed input or an incomplete/abandoned response.
+Outcome-dependent notices or other irreversible winner side effects cannot
+precede the final General auction-response decision.
+
+#### Reference fit controls
+
+An `ortb2blocking`-equivalent control uses bidder-request typed fills/additions
+for `badv`/`bapp`/`bcat`/`cattax`/media blocking fields, retains its effective
+receiver-local restrictions, then drops matching decoded candidates at the
+raw-bidder-response stage. Preserve nonempty publisher blocks and valid
+siblings. The structural boundary expresses those changes without a JSON
+change set, raw body, vendor fiction or transport extension; exact protocol
+port rules and any unsupported reference behavior must be recorded by its
+future concrete implementation, not claimed shipped by this fake control.
+
+A `rulesengine`-equivalent control evaluates permitted normalized media/facts
+at processed-auction-request and produces typed include/exclude masks over
+the original requested bidders. The pinned reference's `includeBidders`
+change set intersects existing entries rather than creating new bidders.
+This supports that routing effect while preserving the plan. Arbitrary
+request JSON edits, external model fetching/cross-request caches, unreviewed
+protected-field predicates and unrestricted PBS hook parity are excluded.
+#69 supplies owner-local controls and #85 composes these shapes using the
+single capable `fake_general`, RTD, bidders and post-response analytics.
+Neither control changes generic #266 scope or adds a dependency to it.
 
 ## Privacy and capability checks
 
@@ -503,11 +611,11 @@ body/response limits still apply; modules get no raw secrets or arbitrary I/O.
 
 ## Ordering, deadline and delivery ownership
 
-Declared General request guards execute in per-stage order after privacy
-resolution, followed by authorized serial RTD enrichment and existing bidder
-execution/projection. Declared General candidate filters run after each
-validated bidder response and before engine winner selection. The auction
-result is then collected and its response completes before analytics starts. Analytics then executes serially
+General processed-request hooks run after privacy and before serial RTD;
+General bidder-request hooks follow receiver projection and precede existing
+preflight/serialization. Response hooks run synchronously in the existing
+post-collection decode/validation/selection pass at the declared boundaries.
+The response completes before analytics starts. Analytics then executes serially
 in configured order within the explicit post-response owner described below.
 There is no module-parallel scheduler or analytics wait on the response path.
 
@@ -619,7 +727,8 @@ and [implementation notes](https://github.com/InteractiveAdvertisingBureau/openr
 
 All three non-bidder roles are optional to enable. Invalid configuration fails
 policy acceptance. A configured General guard/filter fails closed for its
-declared request/candidate scope; the rule below for continuing after RTD or
+declared auction/request/candidate scope and uses the fixed outcomes above;
+the rule below for continuing after RTD or
 analytics failure does not turn a General failure into an allow.
 At runtime, denial, unavailable capacity, timeout, invalid output or a returned
 module/transport error records a bounded terminal status and discards that
@@ -686,7 +795,9 @@ those controls.
    Independently vary vendor/purpose permission, US opt-outs, COPPA, LMT and the
    recipient host ceiling. Missing identity or required facts deny. Positive
    controls prove authorized, funded construction and dispatch actually occur.
-   #69 and #98 carry this requirement for both new roles.
+   #69 and #98 carry this requirement for enrichment and analytics. Local
+   General instead uses its declared activity/projection/host ceiling without
+   a recipient vendor, as required by its separate acceptance below.
 4. Permitted ordered enrichment reaches only authorized receiver projections.
    Invalid, overlapping or protected-field writes apply no partial patch;
    existing selection, privacy and attribution remain intact. The exchange
@@ -715,7 +826,7 @@ those controls.
    skipped enrichment retain verbatim `tmax`; an invoked failing module still
    reduces it. #69/#85 independently exercise those branches and expiry edges.
 9. Unit tests stay beside their owner; conformance uses capable fake bidders,
-   enrichment and analytics with independent oracles and nonzero dispatch
+   enrichment, analytics and General with independent oracles and nonzero dispatch
    controls. Keep resource measurements isolated by process/allocator and retain
    existing workloads. Real bidders are not shared-infrastructure test support.
 10. Standalone and embedded adapters use the same coordinator and privacy
@@ -741,23 +852,33 @@ those controls.
     bidder identities, captures, generated settings, public trait behavior,
     required-feature test populations and actual dispatch. Update consuming
     workspace/host imports and source receipts together; rename success is not
-    evidence that coverage or behavior survived.
+    evidence that coverage or behavior survived. Land the owner rename in its
+    own behavior-preserving PR before module code. The consumer inventory must
+    include .gitattributes effective fixture attributes, active capture-manifest
+    path/digest/byte joins, fixture exemptions/formatter ignores, all CI/package
+    selectors and scripts, CLI/config roots and current proof inputs. Preserve
+    dated evidence bytes and independently compare every retained fixture's
+    bytes/digest and every applicable test/dispatch population across the move.
 
-13. #69 adds a General provider by its folder/manifest alone and exercises
-    every declared stage through generated wiring. With an independent oracle,
-    a denied request guard produces no bidder dispatch, a permitted guard has
-    a positive dispatch control, and rejecting one present validated candidate
-    preserves an independently valid sibling through normal engine selection.
-    Cover unauthorized view construction, disabled and unknown stages, invalid
-    actions, resource/deadline exhaustion and exact-once cleanup. Prove a General
-    definition cannot activate RTD/analytics stages, transport or secret access,
-    or widen a privacy decision. Use the single feature-gated `fake_general` for
-    shared composition; retain each real General provider's own conformance.
-    With a fast valid bidder and a sibling suspended through cutoff, prove
-    decode/validation/filtering of the fast candidate completes while the
-    sibling is still pending, and that candidate survives normal selection at
-    cutoff. Vary completion order independently while preserving plan/tie
-    ordering; an unfinished required filter cannot admit an unfiltered bid.
+13. #69 adds a General provider by folder/manifest alone and executes every
+    supported stage through generated wiring. Independently test all eight PBS
+    mappings and the explicit exclusions, stage order, typed atomic blocking
+    writes and bidder subset masks; include the ortb2blocking/rulesengine fit
+    controls and General-before-RTD/disjoint-write rules. Prove no raw access,
+    unsupported I/O/secrets, alias instances, consent/plan changes or legacy
+    stage aliases are accepted. Exercise a local module with no TCF vendor on
+    GDPR traffic, a denied optional field absent before construction, and a
+    missing mandatory field causing only the specified fail-closed outcome.
+    Assert exact HTTP/id/seatbid/nbr, truthful/no invented warnings/seatnonbid,
+    and analytics eligibility for whole-auction versus scoped rejection and
+    guard failures. Include independent valid siblings and positive dispatch.
+    With a fast valid bidder and a cutoff-reaching sibling, execute hooks after
+    the unchanged batch collection/charge and preserve already-returned bids
+    despite the elapsed network cutoff. Independently permute completion order
+    and verify plan/deal/tie order, invalid mask refusal, exact-once ownership
+    and zero hook invocation/fanout changes when disabled. Use the single
+    feature-gated fake_general and owner-local resource/response conformance;
+    no unfinished required filter becomes an allow. #85 composes these controls.
 
 ## Roadmap alignment and the 50-bidder goal
 

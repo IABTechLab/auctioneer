@@ -4,7 +4,7 @@
 
 **Goal:** Deliver #43's reviewed lifecycle contract into the roadmap and existing GitHub backlog, preserving a parallel path to 50 executable bidders on standalone and Trusted Server/Fastly.
 
-**Architecture:** Keep the existing bidder interface and give enrichment and analytics common lifecycle rules with distinct typed role boundaries. This delivery adopts the reviewed contract and updates existing scope records; executable module integration remains #69, with its own reviewed implementation design and plan. GitHub owns delivery status and dependencies.
+**Architecture:** Adopt one pure auctioneer-provider owner for Bidder, RTD/enrichment, Analytics and General, preserving Bidder semantics through a separately landed rename-only migration. General uses PBS-mapped typed request/response stages and the existing post-collection response pass; enrichment and post-response analytics retain their distinct approved lifetimes. This delivery changes only the contract/roadmap/backlog; runtime #69 needs its own reviewed Rust/API/funding plan. GitHub owns status and dependencies.
 
 **Tech Stack:** Markdown, Git and the existing authenticated GitHub tools; Python 3.11+ standard library for bounded offline documentation checks, including illustrative TOML syntax. No Rust, SDK, dependency, generator, schema, test, CI or provider changes.
 
@@ -17,6 +17,20 @@ as the single lifecycle specification. The user approved the written design
 at planning commit `609c3dec5597b4334bd3c6392ef37b04fd8bbef5` by asking to
 continue. That approval permits writing this plan; it is not planning-PR
 approval, a merge instruction or runtime implementation authorization.
+
+Later decisions amend that initial approval rather than pretending commit
+609c3de contains the present contract:
+
+| Decision date / record | Approved direction and scope |
+| --- | --- |
+| 2026-12-17; [review 6404401356](https://github.com/IABTechLab/auctioneer/pull/282#pullrequestreview-6404401356), recorded 2026-12-18 UTC | Host guarantees are implementation acceptance; #266 stays generic. Analytics follows response completion; 50 is a total with dated dashboard ranking, demand/pilot overrides and canonical/APS/alias counting. Enrichment/analytics have fail-closed recipient privacy, a protected bidder window and invocation-only remaining tmax; the exchange owns the stage seam, reuses privacy once, and rejects colliding aliases. |
+| 2026-12-18 UTC; [reviews 6404609760](https://github.com/IABTechLab/auctioneer/pull/282#pullrequestreview-6404609760) and [6405442358](https://github.com/IABTechLab/auctioneer/pull/282#pullrequestreview-6405442358) | Provider structure covers all four families; the existing bidder owner moves into auctioneer-provider. General models PBS stages with typed request changes, not only the superseded two keep/reject stages. |
+| 2026-12-18 UTC; direct maintainer confirmation during this repair | Use typed local General stages, activity-filtered views without a fictitious recipient vendor, fixed no-bid request rejection and bounded synchronous response hooks after collection, preserving fanout. |
+
+The linked reviews record decisions relayed from the maintainer, not formal
+approval of this revised head. The current confirmation authorizes this
+planning amendment only. It authorizes neither runtime implementation, new
+numeric limits nor merging without current-head review/user gates.
 
 This plan covers [#43](https://github.com/IABTechLab/auctioneer/issues/43),
 under [#22](https://github.com/IABTechLab/auctioneer/issues/22). Its implementable
@@ -90,11 +104,18 @@ comment is not an independent review approval.
 The reviewed [module lifecycle contract](superpowers/specs/2026-12-16-request-scoped-module-contract-design.md)
 defines shared discovery, privacy, resources and cancellation for all four
 families: bidders, RTD/enrichment, analytics and General hooks. Enrichment and
-analytics have role-specific ordered activation; General has declared typed
-request-guard and validated-candidate-filter stages with per-stage order. The existing `Bidder` interface remains in place. The chosen pure provider
+analytics have role-specific ordered activation; General has PBS-mapped
+typed processed-request, bidder-request, decoded-response, all-processed
+response and final-response stages with per-stage order and closed changes.
+Raw HTTP/JSON entry and exit rewriting remain excluded. The existing `Bidder`
+interface remains in place. The chosen pure provider
 owner is `auctioneer-provider`, migrating the existing bidder crate into the same
 owner. Preserve Bidder behavior and update its crate imports/dependencies,
-discovery roots and consuming host evidence together in #69. Use distinct
+discovery roots and consuming host evidence in a separately reviewed,
+rename-only first PR under #69, before module implementation. Preserve all
+fixture attributes/bytes/digests, current CLI/config/CI/formatter/fixture-gate
+path consumers and before/after test/feature/dispatch populations; dated
+evidence stays byte-identical history. Use distinct
 enrichment/analytics/General contracts, committed
 per-provider role manifests/folders and generated discovery/settings. Core
 and exchange retain orchestration and host I/O stays outside pure providers.
@@ -114,9 +135,16 @@ acceptance remain [#86](https://github.com/IABTechLab/auctioneer/issues/86)
 and [#98](https://github.com/IABTechLab/auctioneer/issues/98); approved
 enrichment mappings remain with the relevant first-party-data owners.
 These planned stages are not a claim of shipped runtime support.
-General guards/filters use authorized typed views, original auction deadlines
-and fail-closed request/candidate actions. Unsupported General I/O, raw-stage
-access or arbitrary rewriting cannot activate. The engine still selects winners.
+Local General has no recipient vendor: activity/projection/host ceilings
+minimize its views before construction. Typed blocking changes and original
+bidder-entry masks precede RTD/projection at their declared boundaries;
+response hooks stay on the bounded synchronous pass after batch collection,
+not per-completion fanout or per-candidate wall-clock expiry. Whole-auction
+General rejection yields HTTP 200 with the request id, empty seatbid and
+fixed nbr 0; scoped drops preserve valid siblings with no invented upstream
+status. Successful response completion permits authorized analytics to observe
+that no-bid outcome. Unsupported General I/O/raw rewriting cannot activate.
+The engine still selects winners.
 Module-specific progress, privacy, timing, post-response handoff and cleanup
 are ordinary implementation acceptance under #69/#85, not a prerequisite for
 adopting this contract. The selected Fastly host work
@@ -273,7 +301,7 @@ print(f'PASS TOML syntax: {toml_count} illustrative policy block; runtime accept
 PY
 ```
 
-  Expected: exit 0 and one `PASS:` result with actual counts. This is an
+  Expected: exit 0 and both `PASS` lines with actual counts. This is an
   offline document check; it does not validate external URLs, Rust APIs,
   provider execution or resource fit. Inspect the rendered diff's tables,
   lists and blockquoted replacement prose manually as well.
@@ -314,9 +342,9 @@ PY
 
   | Issue | Addendum text |
   | --- | --- |
-  | #43 | Specify the four-family pure auctioneer-provider structure and typed General request/candidate guard/filter stages, manifests/discovery/settings, shared role fakes and operator example alongside compiled typed roles, single-policy activation, fail-closed recipient privacy, exchange-owned enrichment and protected bidder time, bounded post-response analytics and exact ownership. Runtime remains #69 and composed module acceptance #85; the generic host #266 may complete independently of modules. |
-  | #69 | Migrate the existing auctioneer-bidder crate into the unified auctioneer-provider owner, preserving Bidder semantics, complete implementations/captures, concrete settings, bounded primitives, test_support::fake_bidder and all conformance assertions/feature populations. Update workspace dependencies/imports, build/discovery/codegen roots, test entrypoints and actual host consumer pins/imports/receipts together; independently prove before/after identities, dispatch and compatibility. Add pure EnrichmentProvider/AnalyticsProvider traits and typed GeneralModule request-guard/candidate-filter operations with per-provider role folders/manifests there. Keep endpoint/credential-reference selection and budgeted construction/sealed decoding synchronous and SDK/I/O-free; host services own transport and secrets. Extend config-owned role discovery/settings generation, emit concrete types in the provider owner and join existing catalog indexes without an upward config dependency or second registry. New role providers are added by folder alone, with no central list edit; test independent discovery, owner validate_config, inline units, provider-local conformance/generated decoder inputs and the single feature-gated fake_bidder/fake_enrichment/fake_analytics/fake_general. General runs after privacy/before RTD or after bid validation/before selection, with declared per-stage ordering, authorized typed views and fail-closed request/candidate outcomes; it cannot activate unsupported I/O, secrets or rewriting. Cover every declared General stage, preserving independent valid siblings. Extend the same exchange fanout/progress seam with bounded per-completion decode/validation/filter delivery while siblings remain pending; do not assume the existing whole-batch send_all API supports it. Retain permitted candidates at the original cutoff, stable plan/deal/tie order and existing funded ownership, with no second path, time extension or new #266 module prerequisite. Implement the exchange-owned hook between privacy resolution and bidder projection, supplied by core's accepted plan/services, and carry that same owned authorization decision to analytics without re-resolution. Enrichment is pending and co-driven with unrelated host work so bidders launch when enrichment completes, not at collection. Preserve a validated minimum bidder window or skip enrichment; use remaining-time outbound tmax only when a module was invoked, including failure/timeout, and preserve verbatim tmax otherwise. Require declared recipient vendor/purposes, all applicable regulatory checks and a non-bidder host ceiling before construction, credentials or I/O; missing facts deny. Reject fold-equal host/request aliases against all compiled non-bidder names including disabled definitions: invalid host policy, whole-request BadInput for request collisions. Analytics starts after response completion under a separately funded bounded host owner, retaining only the minimal authorized summary/decision after result-egress storage releases; no borrowed request context, extra pool, retry or unbounded queue. Hosts without mandatory support refuse analytics activation. Supply unit, failure, resource, privacy and generated hostile-input controls here. No module-specific prerequisite is added to #266 or #43 documentation adoption. |
-  | #85 | Reuse the single feature-gated capable fake_bidder, fake_enrichment, fake_analytics and fake_general for shared controls; prove General denial prevents bidder dispatch while permitted controls dispatch, and candidate filtering preserves independently valid siblings through engine selection. Include a fast valid candidate filtered before cutoff while a sibling remains suspended through cutoff, and independently permuted completion order preserving plan/deal/tie order. Preserve separately discovered real-provider conformance and generated decoder inputs. Exercise ordered stages, isolated policies/updates, patch rejection, exact timing, failures and exact-once ownership on actual applicable standalone/embedded paths. Cover slow host work plus fast enrichment and bidder dispatch before collection, slow enrichment plus an otherwise valid bidder within its advertised remaining tmax, unchanged no-enrichment tmax and invoked failure edges. Cover alias collisions/noncollisions, including disabled compiled names and Unicode-simple-fold variants. Analytics starts after response completion, carries the one originating privacy decision and releases its own funded summary/transport at its bounded terminal boundary after result storage releases at egress. Assert guest cleanup/no subsequent dispatch on abandonment, not vendor nonreceipt. Measure baseline/all-disabled and authorized/denied enrichment, unchanged response latency under delayed analytics, bounded handoff and separate post-response cost. Run module-specific Fastly embedded controls on the generic #266 binding; #266 closure does not wait for these controls. Keep capable fakes, independent oracles, nonzero dispatch and generated hostile-input controls. |
+  | #43 | Specify the four-family pure auctioneer-provider structure, PBS-mapped typed General stages/closed changes, local data permission, exact rejection responses, manifests/discovery/settings, all four shared fakes and the no-instance operator example. Preserve single-policy recipient privacy for enrichment/analytics, exchange-owned enrichment and bidder time, bounded post-response analytics and exact ownership. #69 first lands a rename-only PR, then modules; #85 owns composed acceptance and generic #266 stays independent. |
+  | #69 | First land a separately reviewed rename-only bidder-to-provider PR without module code or closing #69. Inventory/update manifests/imports, .gitattributes effective fixture attributes, captures.json active path/length/digest joins, raw-json fixture allowances, formatter ignores, CI package selectors/scripts, CLI bidder/evidence/integrity/qualification paths, config discovery/staging roots, current proof identities and actual host consumer pin/import/compatibility receipts. Preserve every payload byte/digest, historical evidence bytes, assertion and feature/dispatch population; no compatibility facade. After that merge, implement pure Bidder/EnrichmentProvider/AnalyticsProvider/GeneralModule role boundaries, folder-only generated discovery, config-owned renderers/provider-owned concrete settings, borrowed validate_config, owner-local conformance/allocation/response/schema coverage and single feature-gated fake_bidder/fake_enrichment/fake_analytics/fake_general. Module keys are compiled identities, with no implementation tag or named instances. Implement the General table's five supported PBS-mapped stages and three exclusions: typed blocking fills/additions and original bidder-entry masks before RTD/projection/preflight, bounded receiver-local state, decoded candidate/aggregate masks and final-response keep/reject. Preserve normal engine selection and original plan/alias attribution; no raw mutation, I/O or vendor fiction. General views use activity/projection/host ceilings before construction, omitting denied optional fields and failing closed for missing mandatory access. Use the existing send_all batch and single decoded charge, with qualified synchronous response hooks after collection and no per-candidate remaining-deadline gate. Whole-auction General rejection returns fixed HTTP 200/id/empty seatbid/nbr 0; scoped drops preserve siblings, no fabricated warning/upstream seatnonbid. Accepted terminal no-bids become analytics-eligible only after successful response completion. Implement the exchange-owned enrichment seam with one resolved authorization, co-driven pending work, protected bidder window and remaining tmax only after actual enrichment invocation. Enrichment/analytics require declared vendor/purposes/regulatory/recipient ceilings before construction/secrets/I/O. Retain fold-equal alias refusal and separately funded bounded post-response analytics with no borrowed request context, second pool, retry or queue. Supply all owner-local failure/resource/privacy/generated-input controls; no new prerequisite for #266 or #43 adoption. |
+  | #85 | Use the four single feature-gated shared fakes and independent oracles. Exercise all five General stages/three excluded mappings, typed blocking atomicity/taxonomy conflict, include/exclude masks, ortb2blocking/rulesengine fit, stage ordering and disjoint RTD writes. Test local General with no vendor on GDPR traffic, minimized denied optional fields and mandatory-field refusal; exact HTTP/id/seatbid/nbr and no fabricated warnings/seatnonbid; request, receiver, candidate and aggregate failure scopes; analytics eligibility only after response completion. Preserve valid siblings, stable plan/deal/tie order and original batch/funding behavior with hooks disabled. With a fast valid response and cutoff-reaching sibling, run bounded hooks after normal collection and retain the fast candidate despite elapsed network time; vary completion order independently. Retain actual provider conformance/generated decoder/resource controls, isolated hosts/policy updates, slow-origin/fast-enrichment progress, protected bidder time and invocation-only tmax, alias collision/noncollision controls, and exact-once result/analytics ownership. Analytics carries the single original decision and its own bounded owner after egress; abandonment promises guest cleanup/no further dispatch, not vendor nonreceipt. Measure baseline/all-disabled/enrichment hot paths and bounded handoff/separate analytics cost, proving delayed analytics never holds response completion. Module-specific Fastly tests use generic #266 without holding its closure open. |
   | #86 | Select real analytics integrations within the bounded best-effort post-response contract. The host funds the minimal approved outcome categories/counts/duration and immutable authorization separately from released result storage, with a validated total deadline and existing shared capacity. Missing mandatory host execution/timing/funding support refuses activation. Broader fields or delivery guarantees need reviewed scope; no new queue, retry, private config store or unqualified target activation. |
   | #98 | Prove recipient vendor/purpose consent, US opt-outs, COPPA, LMT, reportAnalytics and the recipient host ceiling before construction, credentials or I/O. A GDPR-enforced request with absent activity rules and no vendor consent performs none of that work; add an independently authorized positive control and missing-identity denial. Carry the same resolved request decision into analytics after response completion without another resolution or policy-update widening. Test denied/failed delivery, response abandonment before completion, bounded post-response timeout/abandonment and exact-once recovery. Assert released guest ownership and no further dispatch, never that an already-dispatched request was not received. |
   | #266 | Preserve the generic shared start/collect/abandon contract: starting local work does not wait for it to complete; a completed result survives any suspended local work at the original cutoff and remains collectable without another network wait or repeat execution. Preserve its funded ownership through final egress and exact-once cleanup, original capacities, host-copy funding, timers and qualification. Do not assume an existing snapshot/finalize API. This addendum is generic only; module-specific enrichment/analytics controls belong to #69/#85 and do not hold #266 open or add a native dependency. |
@@ -357,7 +385,8 @@ hosted checks separately. Clean up only this merged cycle's owned worktrees,
 branches and temporary files under the Creator ownership checks; retain
 anything unmerged, shared, unowned or needed by another cycle.
 
-Next work remains in GitHub: #69 needs its own concrete Rust/API/funding plan;
+Next work remains in GitHub: #69 needs its own concrete Rust/API/funding plan,
+then a separately reviewed rename-only PR before module implementation;
 #85 verifies composed module behavior, including the selected Fastly binding;
 #266 independently supplies only the generic host lifecycle/cutoff contract,
 without waiting for #69 or holding up this documentation cycle;
