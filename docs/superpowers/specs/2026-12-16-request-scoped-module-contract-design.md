@@ -441,7 +441,7 @@ existing bounded post-collection processing pass, as specified below.
 | Entrypoint | Excluded: route/authentication/HTTP input precede recipient privacy and remain host/admission responsibilities. | No General access to raw HTTP, headers, trusted settings or admission controls. | Existing host/admission errors; no General invocation. |
 | Raw auction request | Excluded: parsing/normalization occur before the authorized typed stage. | No raw JSON/bytes mutation or second decoder. | Existing malformed-input behavior, unchanged. |
 | Processed auction request (`processed_auction_request`) | Exchange after its one privacy resolution and existing denial checks, before RTD; projected normalized media/blocking facts and original requested bidder-entry indices. | Keep; typed blocking additions/fill; intersect/exclude original bidder-entry membership; or reject auction. | Whole auction on explicit rejection or invalid/unperformable required action. |
-| Bidder request (`bidder_request`) | After receiver projection, before construction preflight/schema admission and bidder serialization; only this receiver's projected facts and existing impression indices. | Keep; receiver-local typed blocking additions/fill; or reject that bidder request. No bidder-parameter or request-identity rewrite. | That requested receiver's request, including all its later adapter chunks; valid independent receivers remain. |
+| Bidder request (`bidder_request`) | After receiver scrubbing and legacy projection, immediately before a repeated receiver construction-limit check and `schema::admit`, credentials and bidder serialization; only this receiver's projected facts and existing impression indices. Requires #69's approved amendment of the #268 receipt below. | Keep; receiver-local typed blocking additions/fill; or reject that bidder request. No bidder-parameter or request-identity rewrite. | That requested receiver's request, including all its later adapter chunks; valid independent receivers remain. |
 | Raw bidder response (`raw_bidder_response`) | After the owning adapter's bounded `make_bids` decoding, before normal bid validation, in the existing response-processing pass. The name is PBS terminology, not a raw-body grant. | Keep/reject existing decoded candidate indices using projected domain/category/taxonomy/media/attribute/deal facts; never edit/create a bid. | A valid subset mask drops only selected candidates; invalid action/error drops this receiver's candidate scope. |
 | All processed bid responses (`all_processed_bid_responses`) | After normal validation of the batch, before existing winner/deal/tie selection; declared bounded facts and stable indices of valid candidates. | Keep/reject a subset, preserving order/attribution; or reject auction. No candidate addition, resurrection, price/currency or winner rewrite. | Selected candidates; whole auction on explicit rejection or invalid aggregate action. |
 | Auction response (`auction_response`) | After engine selection, before final serialization/egress or outcome-dependent side effects; approved bounded final-response facts, not unrestricted creatives. | Keep the engine result or reject auction. No replacement winner, bid edits, arbitrary extension or response-header mutation. | Whole auction; no second reducer or replacement winner. |
@@ -456,8 +456,9 @@ bounded lists. Fill an absent/empty field, or union additional restrictions
 under the same taxonomy. Never remove an existing block, replace a nonempty
 publisher restriction or create a missing media object. A taxonomy conflict
 refuses the patch rather than reinterpreting category codes. Apply all changes
-atomically after bounds/semantic validation, before the existing construction
-and schema checks; do not inject growth inside a certified nonexpansion window.
+atomically after bounds/semantic validation, before the post-hook construction
+and schema checks. The schema-receipt and funding rules below govern the
+new growth; the current #268 receipt does not already certify it.
 
 Processed-request bidder actions are typed masks over existing requested
 bidder/impression entries. `include` means intersection with that admitted
@@ -467,11 +468,14 @@ denial bookkeeping and original order. No new alias, parameter map, account,
 impression, consent, deadline or resource setting can be introduced. The
 existing selection/projection path consumes the mask without a second plan.
 
-General processed-request changes commit before RTD. General owns these
-restriction/membership fields; RTD's FPD write set is disjoint and cannot
+General processed-request changes commit before RTD and before computing the
+survivors' projection charge or reserving/materializing their requests.
+General owns these restriction/membership fields; RTD's FPD write set is
+disjoint and cannot
 restore a removed bidder or relax a block. Receiver-local General blocking
-runs after privacy projection but before the existing request preflight. It
-cannot reveal fields withheld from that receiver. Overlapping blocking writes
+runs after scrubbing/legacy projection and before repeated construction
+preflight and schema admission, as specified below. It cannot reveal fields
+withheld from that receiver. Overlapping blocking writes
 compose by monotonic union or identical absent-field fill only; conflicting
 taxonomies/values refuse atomically, not last-writer-wins. FPD, identity and
 other changes remain with their separately reviewed owning contracts.
@@ -484,18 +488,89 @@ request retention, mutable global cache or cross-request sharing is allowed.
 Candidate actions are masks over the stage's own stable input indices; they
 cannot reorder, resurrect a removed candidate or target another scope.
 
+#### Schema receipt, bounds and funding
+
+The frozen [#268 schema-admission receipt](https://github.com/IABTechLab/auctioneer/pull/268)
+at main commit `675b8f4b16f685bb557596ee5ca52d466f2c5bd9` pins the
+`materialize_per_bidder`, `scrub_bidder_requests` and `run_make_requests`
+bodies. Its `requested_key_writes` and `caller_handoffs` checks in
+`tests/schema_validation/work/caller/{mod.rs,imp_preservation.rs}` certify
+impression nonexpansion through the scrub/legacy-projection-to-admission
+handoff. Receiver-local blocking additions can grow those impressions, so
+placing this new stage inside that window is not covered by the receipt.
+The preceding rename-only PR preserves equivalent checks under renamed paths;
+a path migration is not permission to relax them.
+
+#69 has a named prerequisite for its module implementation: present the
+specific caller-window/ownership amendment for maintainer approval, then update
+the source recognizers, manifest/receipt and independent refusal controls
+together. Keep the complete schema-proof completion gate and current limits;
+do not delete an exact-body check merely because the new call makes it fail.
+This planning contract assigns that amendment; it neither changes the receipt
+nor approves its future replacement. The audit also covers `run_auction`'s
+processed-request and enrichment call sites and all receipt consumers, rather
+than assuming that only the three known exact-body pins need changes.
+
+The proposed execution boundary is after the receiver's existing scrub and
+`apply_legacy_projection`, before `schema::admit`, credentials and
+`make_requests`. #69 must re-run the installed
+`RequestConstructionLimits::ensure` on each changed receiver request after
+each atomic hook commit, before another hook or schema admission sees it.
+This enforces the existing `max_nodes`, `MAX_CONSTRUCTION_DEPTH` and
+`max_serialized_bytes` on the entire grown request, not just its patch. Stage
+and validate the bounded patch/prospective result before committing; any
+overflow or refusal discards that receiver scope without dispatch. The
+outbound sink's existing byte/call caps remain, but do not substitute for
+this post-hook node/depth/byte check. Preserve existing normalized-input
+bounds for processed-request and enrichment commits as well.
+
+Before invoking any request-stage hook or constructing its protected view,
+fund its declared bounded view, staged patch, scratch, destination growth and
+retained cross-stage state with the existing reservation owners. Processed
+General changes and authorized RTD patches commit before the existing
+projection-charge calculation; charge the resulting request/survivor set,
+not a pre-hook snapshot. Reserve bidder-request growth and receiver-local
+state separately in the existing capacity domain before any bidder-request
+hook runs, because that growth occurs after the survivor projection charge.
+Include aliases, all retained receiver scopes and peak overlap through the
+last response-stage consumer. Do not fund only the final serialized bytes or
+reuse the old projection charge as evidence that additions fit. #69 derives
+and reviews these contributions within the same additive accounting, without
+a new pool, raised ceiling, reduced workload or new numeric limit in this
+contract. Insufficient qualified capacity fails closed before invocation.
+
 #### Local data permission
 
 Local General declares no recipient vendor and requires no invented TCF vendor
-consent merely to execute trusted compiled code. Resolve its declared access
-through `Component::General` activity/category checks, the approved projection
-and a General-role/name host ceiling with the originating request. The view
-omits denied user FPD, identifiers, precise geo or other protected fields
-before construction; do not copy everything and scrub afterward. The module
-can run on that minimized view. A field explicitly declared mandatory but
-unavailable/unevaluable produces the stage's fail-closed rejection, not an
-invented value or silent disabled guard. An absent activity rule never widens
-the underlying request or host disclosure ceiling.
+consent merely to execute trusted compiled code. Evaluate the existing
+`transmitUfpd`, `transmitPreciseGeo` and `transmitTid` activities for
+`Component::General` and the compiled module name, intersecting the originating
+request's restrictions with the General-role/name host ceiling. Reuse the
+bidder path's compiled field classification and independent CCPA, LMT and COPPA
+restrictions, not a second list of protected fields or another bidder's TCF
+vendor. The concrete mapping is:
+
+| Declared data-access class | Required permission / projection |
+| --- | --- |
+| User FPD | `transmitUfpd` plus the existing user-FPD classification, COPPA restriction and host user-FPD ceiling. |
+| Identifiers | `transmitUfpd` plus the existing identifier classification, independent CCPA/LMT/COPPA restrictions and host ID ceiling; no implicit vendor-derived grant. |
+| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, independent CCPA/LMT/COPPA restrictions and host geo ceiling. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
+| Transaction IDs | `transmitTid` plus the existing request/source/impression TID classification and host TID ceiling. |
+
+The stage's immutable manifest partitions its declared input facts into
+mandatory and optional access. Each mandatory entry names the exact required
+fact and its class; operator settings cannot promote optional access or change
+that requirement. None of these four protected classes is mandatory merely
+because the role is General: each is optional unless explicitly required by
+that stage's definition. Undeclared access is unavailable. For mandatory
+precision/identity, a coarsened or removed value does not satisfy the required
+fact. Denied, absent or unevaluable mandatory facts produce the stage's
+fail-closed rejection before invocation; optional facts are omitted or
+coarsened exactly as their classification permits and the module runs on the
+minimized view. Build the view by selecting permitted fields before copying,
+not by copying everything and scrubbing afterward. An absent activity rule
+never widens the underlying request or host ceiling. #69 must bind these
+views to the same classification source, including any later field additions.
 
 A module cannot change consent, recipient decisions or a receiver's permission
 by writing a request restriction. If General later gains I/O/disclosure, that
@@ -528,21 +603,40 @@ Only actually invoked enrichment selects the existing tmax adjustment.
 Whole-auction General rejection, invalid action or inability to execute a
 required check after admission returns HTTP **200** with the admitted request
 `id`, empty `seatbid` and fixed `nbr = 0` (Unknown Error); it contains no
-module-supplied message or sensitive reason. This is the explicit generic
-no-bid policy, not a claim that OpenRTB requires this reason for every guard.
+module-supplied message or sensitive reason. Omit `cur`; retain only ordinary
+truthful, visibility-authorized response metadata/statuses in `ext`, with no
+General-specific error text, invented upstream status or winner-only output.
+This is the explicit generic no-bid policy, not a claim that OpenRTB requires
+this reason for every guard.
 [OpenRTB 2.6 response signaling](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#objectbidresponse)
 permits a no-bid response with `nbr`; its referenced
 [reason list](https://github.com/InteractiveAdvertisingBureau/openrtb/blob/master/OpenRTB%20v3.0%20FINAL.md#list_nobidreasoncodes)
 defines 0. Existing malformed/pre-admission failures retain their HTTP/error
 precedence and are not converted to this response.
 
+Explicit whole-auction rejection/fail-closed failure is distinct from a valid
+mask or receiver-local drop that merely leaves no bidders or bids. Preserve
+the existing [Appendix E.5 response rows](2026-05-21-auctioneer-openrtb-server-design.md)
+by name; this contract does not amend them:
+
+| Case | Status | `seatbid` | `nbr` | `cur` | `ext` |
+| --- | --- | --- | --- | --- | --- |
+| Explicit whole-auction General rejection or fail-closed whole-auction failure | `200` | `[]` | Unknown Error (`0`) | omitted | Ordinary permitted response metadata and independently truthful prior diagnostics only; no General reason text, fabricated upstream row or winner-only output. |
+| General masks/receiver drops leave no dispatch: E.5 "No live bidders (all dropped by split / privacy / limits before dispatch)" | `200` | `[]` | `NoBidInvalidRequest` | omitted | `ext.warnings` per dropped bidder, using a fixed bounded engine-owned General-policy rejection classification for General drops; ordinary permitted metadata remains. |
+| Valid response masks/drop actions leave no bids after dispatch: E.5 "Live bidders, responded with no bids" | `200` | `[]` | unset | omitted | No General diagnostic row; retain independently truthful prior errors/warnings and ordinary permitted metadata under their existing rules. |
+
 A rejected bidder request is not dispatched; a dropped candidate is absent
 from selection and `seatbid`. Preserve independent valid siblings and normal
-engine ordering. Do not add General warning text or invent `seatnonbid` rows
-claiming an upstream no-bid/error. Existing independently truthful status rows
-retain their existing request-controlled visibility. If a General action
-removes the last eligible receiver/candidate, use the same fixed no-bid above;
-a no-op hook does not overwrite an otherwise unchanged upstream no-bid reason.
+engine ordering. General-caused pre-dispatch bidder drops get the existing
+engine-owned per-bidder warning, including when a sibling survives; the
+warning cannot contain arbitrary module text, predicates or protected values.
+#69 specifies its fixed typed classification within the existing bounded
+diagnostic contract, not a new unbounded error channel. Do not invent
+`seatnonbid` rows claiming an upstream no-bid/error. Existing independently
+truthful status rows retain their request-controlled visibility. If every
+live bidder actually transport-failed, retain E.5's "Live bidders, all
+transport-failed" result and its real errors rather than relabeling it as
+General rejection. A no-op hook does not overwrite an unchanged no-bid reason.
 
 These are terminal outcomes of admitted auctions. On successful response
 completion, authorized analytics may observe their bounded outcome category
@@ -612,8 +706,11 @@ body/response limits still apply; modules get no raw secrets or arbitrary I/O.
 ## Ordering, deadline and delivery ownership
 
 General processed-request hooks run after privacy and before serial RTD;
-General bidder-request hooks follow receiver projection and precede existing
-preflight/serialization. Response hooks run synchronously in the existing
+their committed changes precede projection-charge reservation/materialization.
+Separately pre-funded General bidder-request hooks follow receiver scrubbing
+and legacy projection and precede the repeated construction-limit check,
+schema admission, credentials and serialization, under #69's approved receipt
+amendment. Response hooks run synchronously in the existing
 post-collection decode/validation/selection pass at the declared boundaries.
 The response completes before analytics starts. Analytics then executes serially
 in configured order within the explicit post-response owner described below.
@@ -867,11 +964,27 @@ those controls.
     controls and General-before-RTD/disjoint-write rules. Prove no raw access,
     unsupported I/O/secrets, alias instances, consent/plan changes or legacy
     stage aliases are accepted. Exercise a local module with no TCF vendor on
-    GDPR traffic, a denied optional field absent before construction, and a
-    missing mandatory field causing only the specified fail-closed outcome.
-    Assert exact HTTP/id/seatbid/nbr, truthful/no invented warnings/seatnonbid,
-    and analytics eligibility for whole-auction versus scoped rejection and
-    guard failures. Include independent valid siblings and positive dispatch.
+    GDPR traffic. Independently vary `transmitUfpd`, `transmitPreciseGeo`,
+    `transmitTid`, each CCPA/LMT/COPPA restriction and each host-ceiling
+    dimension; test the actual classified user FPD, identifiers,
+    geo/IP and TID fields, optional omission/coarsening before construction
+    and exact missing/denied mandatory-fact refusal. Include positive access
+    controls, taxonomy/context fields unaffected by an unrelated denial and
+    required precision not satisfied by a coarse substitute.
+    Assert exact HTTP/id/seatbid/nbr/cur/ext for explicit whole-auction
+    rejection versus E.5's no-live-bidders and live-bidders-no-bids rows;
+    exercise processed masks, receiver drops and response masks separately.
+    Verify fixed per-bidder warnings for pre-dispatch drops, no invented
+    upstream seatnonbid, truthful existing transport failures, analytics only
+    after response completion, independent siblings and positive dispatch.
+    #69 must obtain maintainer approval of the specific #268 receipt amendment
+    before changing its frozen caller window. Audit processed/RTD
+    `run_auction` calls and the three exact-body pins, retaining all original
+    obligations. Exercise growth at existing node, depth and byte limits and
+    independently one beyond each after a bidder-request hook, before schema
+    admission/credentials/dispatch. Prove processed/RTD commits precede the
+    projection charge, and unfunded view/patch/growth/state produces zero
+    hook invocation. Keep all alias/receiver overlap and cleanup funded.
     With a fast valid bidder and a cutoff-reaching sibling, execute hooks after
     the unchanged batch collection/charge and preserve already-returned bids
     despite the elapsed network cutoff. Independently permute completion order
