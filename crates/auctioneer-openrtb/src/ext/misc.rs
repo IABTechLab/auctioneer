@@ -128,3 +128,14 @@ pub struct PublisherExtPrebid {
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
 }
+
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(SiteExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(PublisherExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(PublisherExtPrebid) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(DeviceExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(DeviceExtPrebid) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(DeviceInterstitial) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(RegsExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(SourceExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;
+const _: fn(UserExt) -> serde_json::Map<String, serde_json::Value> = |value| value.other;

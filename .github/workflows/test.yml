@@ -403,7 +403,7 @@ jobs:
   compiler-conformance:
     name: cargo test (compiler conformance ${{ matrix.lane }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -486,28 +486,30 @@ jobs:
         run: bash .github/workflows/scripts/test/execute-catalog-publication.sh
 
       - name: Verify bounded schema compiler controls and source conformance
+        id: schema-conformance
         timeout-minutes: 35
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-compiler-conformance.sh '${{ matrix.lane }}'
 
       # Normal/staged and secure/development are distinct sequential builds.
       - name: Verify core schema artifacts (secure normal and staged)
-        if: matrix.lane == 'schema'
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-core-secure.sh
 
       - name: Verify schema artifact metadata (secure normal and staged)
-        if: matrix.lane == 'schema'
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-metadata-secure.sh
 
       - name: Verify core schema artifacts (development normal and staged)
-        if: matrix.lane == 'schema'
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-core-development.sh
 
       - name: Verify schema artifact metadata (development normal and staged)
-        if: matrix.lane == 'schema'
+        # Keep observing all feature lanes after any preceding check fails.
+        if: ${{ always() && !cancelled() && matrix.lane == 'schema' }}
         shell: bash
         run: bash .github/workflows/scripts/test/verify-schema-metadata-development.sh
 

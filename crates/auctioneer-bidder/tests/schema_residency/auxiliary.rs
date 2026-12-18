@@ -733,18 +733,15 @@ fn owner_dispatch(
     Ok(())
 }
 
-fn required_dispatch(
+// Shared syntax-only projection of the same C/I literal-predicate grammar.
+// No hidden compiler implementation events follow from public semantics.
+pub(crate) fn literal_required_source(
     item: &syn::ItemFn,
-    expr: &Expr,
-    members: &BTreeMap<String, Option<String>>,
-    edges: &mut Vec<Value>,
-) -> Result<(), String> {
-    if same(expr, quote!(false)) {
-        if !same(&item.sig, quote!(fn native_required(_: &str) -> bool)) {
-            return Err(error());
-        }
-        return Ok(());
+) -> Result<(syn::Ident, syn::Pat, Vec<String>), String> {
+    if !plain_body(&item.block) {
+        return Err(error());
     }
+    let expr = tail(&item.block).ok_or_else(error)?;
     if !same(&item.sig, quote!(fn native_required(name: &str) -> bool)) {
         return Err(error());
     }
@@ -762,6 +759,22 @@ fn required_dispatch(
     if required.selector != "name" || !patterns(&required.pattern, &mut names) || names.is_empty() {
         return Err(error());
     }
+    Ok((required.selector, required.pattern, names))
+}
+
+fn required_dispatch(
+    item: &syn::ItemFn,
+    expr: &Expr,
+    members: &BTreeMap<String, Option<String>>,
+    edges: &mut Vec<Value>,
+) -> Result<(), String> {
+    if same(expr, quote!(false)) {
+        if !same(&item.sig, quote!(fn native_required(_: &str) -> bool)) {
+            return Err(error());
+        }
+        return Ok(());
+    }
+    let (_, _, names) = literal_required_source(item)?;
     let mut seen = BTreeSet::new();
     for member in names {
         if !members.contains_key(&member) || !seen.insert(member.clone()) {

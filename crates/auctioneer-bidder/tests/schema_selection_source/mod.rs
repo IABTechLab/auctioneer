@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod public_names;
+
 const SOURCE: &str =
     include_str!("../conformance/fixtures/reference/catalog/source-inventory.toml");
 const BINDINGS: &str =
@@ -47,6 +49,18 @@ struct Definition {
     feature: Option<String>,
     owner: Option<String>,
     local_free: bool,
+}
+
+impl Definition {
+    fn schema<'a>(&'a self, owners: &'a [&'a str]) -> Schema<'a> {
+        if self.local_free {
+            Schema::LocalSchemaFree
+        } else if self.owner.is_some() {
+            Schema::Owners(owners)
+        } else {
+            Schema::Inherit
+        }
+    }
 }
 #[derive(Clone, Serialize)]
 struct Publication {
@@ -520,13 +534,7 @@ impl Inputs {
                 parent: row.parent.as_deref(),
                 implementation: &row.implementation,
                 required_feature: row.feature.as_deref(),
-                schema: if row.local_free {
-                    Schema::LocalSchemaFree
-                } else if row.owner.is_some() {
-                    Schema::Owners(owner)
-                } else {
-                    Schema::Inherit
-                },
+                schema: row.schema(owner),
             })
             .collect();
         let roots: Vec<_> = self.implemented.iter().map(String::as_str).collect();
@@ -628,7 +636,9 @@ impl Inputs {
             "pending_gaps": ["linked_artifact_membership", "serving_integration", "resident_resource_bounds", "all_target_qualification"],
             "native_test_build": build,
             "workspace_manifest_sha256": digest(&workspace_manifest),
-            "compiler_vendor": {"verified_root": compiler_vendor,
+            "compiler_vendor": {"verified_root": compiler_vendor.canonical_root(),
+                "archive_sha256": compiler_vendor.archive_sha256(),
+                "patches": compiler_vendor.patches(),
                 "verifier_source_sha256": digest(include_bytes!("../schema_vendor/mod.rs"))},
             "regex_vendor": {"verified_source": regex_vendor,
                 "verifier_source_sha256": digest(include_bytes!("../schema_build/schema_regex_vendor/mod.rs"))},

@@ -537,6 +537,9 @@ fn merge_supplement(target: &mut Value, supplement: &Value) {
     }
 }
 
+// Uncalled field moves make a custom parent destructor a compile error.
+const _: fn(PerBidderRequest) -> BidderName = |value| value.bidder;
+
 #[cfg(test)]
 mod tests {
     use super::{
