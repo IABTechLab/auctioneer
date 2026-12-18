@@ -8,6 +8,18 @@ Issue: [#43](https://github.com/IABTechLab/auctioneer/issues/43), under
 Status: Proposed contract for user and planning-PR review. This document does
 not authorize runtime implementation or claim module support has shipped.
 
+Amendment, 2026-12-18: after #282's post-merge review, the maintainer directed
+one combined PR for these planning corrections and #43's documentation
+implementation. Review the corrected contract, plan and roadmap adoption
+together before merging; do not split this correction into a second spec.
+The maintainer confirmed isolated test-only fake discovery, a pre-construction
+enrichment `tmax` calculation with a reviewed construction/credential allowance
+and dispatch fence, and the shared protected bidder window with deadline-first,
+fail-closed General outcomes. This approves the planning direction, not numeric
+allowances, runtime changes or the future four-seam #268 receipt amendment.
+The combined-PR exception covers only this documentation delivery, not #69's
+separately reviewed runtime implementation or any other cycle's process.
+
 ## Purpose and delivery boundary
 
 Auctioneer needs a consistent way to author and operate bidders, RTD/enrichment,
@@ -63,9 +75,9 @@ Current source establishes the following boundaries:
 | Current `auctioneer-bidder` → planned `auctioneer-provider` | One pure implementation owner for bidders, RTD/enrichment, analytics and General hooks, retaining the bidder protocol contract while moving its crate/import paths together with consumers. Own role traits, discovered implementations and emitted concrete settings; no async/I/O/EdgeZero dependency. |
 | `auctioneer-config` | Pure configuration models, declarations, validation and build support; no engine, host SDK or configuration-loader dependency. |
 | `auctioneer-config-data` | Compiled neutral product data and existing build ownership; no operator-specific module selection baked into the binary. |
-| `auctioneer-privacy` | Own the activity evaluator and explicit recipient vendor/purpose, regulatory and host-ceiling evaluation for `Rtd`/`Analytics`. Extend the current bidder-keyed composition without impersonating a bidder or treating activity allowance as a regulatory grant. |
+| `auctioneer-privacy` | Own the activity evaluator and explicit recipient vendor/purpose, regulatory and host-ceiling evaluation for `Rtd`/`Analytics`; own General's activity, independent regulatory and role/name host-ceiling evaluation without inventing a vendor. Extend the current bidder-keyed `HostRestrictionSource` composition for these roles in this owner, not in a second exchange policy or bidder-name lookup. Activity allowance is not a regulatory grant. |
 | `auctioneer-core` | Supply the accepted module plan and explicit host services; compose funded request and post-response handoffs without a second auction path or policy resolver. |
-| `auctioneer-exchange` | Own the enrichment-hook invocation between privacy resolution and bidder projection, and export the same request-bound resolved authorization to the analytics handoff. Preserve existing error, disclosure and deadline precedence. |
+| `auctioneer-exchange` | Own enrichment-hook invocation between privacy resolution and bidder projection and every supported General stage invocation; export the same request-bound resolved authorization to analytics. Consume privacy-owned decisions rather than adding a second evaluator. Preserve existing error, disclosure and deadline precedence. |
 | Runtime and adapters | Resource derivation and host transport, timers, credentials and provider lifecycle bindings; retain their current owners. |
 
 #69 migrates the existing `auctioneer-bidder` crate into one pure
@@ -245,8 +257,18 @@ same `test_support` API, enabled only through the provider owner's
 `test-support` feature. Shared coordinator/privacy/transport tests reuse those
 fakes and independent oracles, not real providers or per-test replacement
 fakes. They exercise the actual sink, endpoint/credential selection and sealed
-decode paths. Keep them outside serving discovery, without production manifests;
-synthetic identities start `fake_`. Each real provider retains its own
+decode paths. Keep them outside serving discovery and production manifests;
+synthetic identities start `fake_`. Under the existing `test-support`/harness
+features, #69 extends the current synthetic-root harness pattern to factory
+and settings discovery. Test-only role manifests live alongside those same
+canonical fake owners under `test_support/`, not in production role roots.
+The same scanner/renderers emit an isolated harness catalog available only
+through test support. Never union it into serving indexes, even in a build
+that enables test support; normal policy acceptance still refuses fake names.
+Ordinary builds neither scan nor link that catalog. Prove those exclusions
+as well as positive generated factory/settings wiring in existing test owners;
+do not add a real provider, duplicate fake or per-provider Cargo target for
+this control. Each real provider retains its own
 protocol/conformance captures and generated hostile-input controls for every
 untrusted decoder. Discovery does not replace those owner-local controls.
 
@@ -447,6 +469,31 @@ existing bounded post-collection processing pass, as specified below.
 | Auction response (`auction_response`) | After engine selection, before final serialization/egress or outcome-dependent side effects; approved bounded final-response facts, not unrestricted creatives. | Keep the engine result or reject auction. No replacement winner, bid edits, arbitrary extension or response-header mutation. | Whole auction; no second reducer or replacement winner. |
 | Exitpoint | Excluded: final HTTP writing/completion is the host's immutable boundary. | No General wire/header rewrite or post-response task. Analytics owns its separate declared post-response role. | Existing egress/abandonment semantics, unchanged. |
 
+#### Differences from PBS
+
+The table above, not PBS execution behavior, is #69's test oracle. Against
+PBS `d7f8515b`, these are deliberate differences within the maintainer-confirmed
+typed/local/fail-closed contract:
+
+- Auctioneer permits aggregate/final-response rejection; PBS does not mark
+  `all_processed_bid_responses` or `auction_response` rejectable.
+- Auctioneer errors, timeout and capacity failures reject the declared scope;
+  PBS generally records hook failure and continues without its mutation.
+- Auctioneer evaluates `transmitUfpd`, `transmitPreciseGeo` and `transmitTid`
+  for the compiled module name and every declared stage view; PBS checks the
+  first two against its hook code for request-updater payloads.
+- Auctioneer's decoded-response rejection covers that requested receiver's
+  candidate set across its adapter chunks; PBS's raw-response rejection covers
+  the individual adapter HTTP response. Independent receivers still survive.
+- Auctioneer whole-auction rejection uses fixed Unknown Error, not the
+  module-supplied no-bid reason used by PBS. Its dispatch-based E.5 rule also
+  differs from PBS when every bidder-request hook rejects or a processed
+  `rulesengine` exclusion removes a bidder without an upstream warning.
+
+These differences do not promise unrestricted PBS hook compatibility. The
+OpenRTB category semantics below also take precedence over a literal port of
+PBS's `ortb2blocking` taxonomy setter.
+
 #### Closed typed changes and cross-stage state
 
 Request changes enumerate only root `badv`, `bapp`, `bcat` and its `cattax`,
@@ -459,6 +506,25 @@ refuses the patch rather than reinterpreting category codes. Apply all changes
 atomically after bounds/semantic validation, before the post-hook construction
 and schema checks. The schema-receipt and funding rules below govern the
 new growth; the current #268 receipt does not already certify it.
+
+#69 must parse the existing blocking fields into a bounded typed projection
+before a hook reads them or targets them for modification. They are currently
+preserved in flattened maps, not already validated typed inputs. A present
+malformed/null, wrong-shaped or out-of-range value is not absent or empty:
+refuse the affected atomic patch and take that stage's fail-closed scope,
+without overwriting it, guessing its meaning or committing other patch fields.
+Do not reject unrelated untouched fields merely to construct this projection.
+
+Under [OpenRTB's BidRequest definition](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/21109db/2.6.md#objectbidrequest),
+absent `cattax` means effective taxonomy **1**, not an empty taxonomy. Setting
+`cattax` is permitted only with the same atomic patch that fills absent/empty
+`bcat`, or when it equals the existing effective taxonomy. Otherwise refuse
+the patch as a taxonomy conflict. In particular, preserve a nonempty `bcat`
+with absent `cattax` as taxonomy 1; a module configured for another taxonomy
+cannot relabel or union into it. A present invalid taxonomy is not defaulted.
+Respect the same definition's `acat`/`bcat` exclusion and existing category
+meaning: do not introduce `bcat` alongside a nonempty `acat` or reinterpret
+existing allowed-category codes by changing `cattax`.
 
 Processed-request bidder actions are typed masks over existing requested
 bidder/impression entries. `include` means intersection with that admitted
@@ -493,7 +559,12 @@ cannot reorder, resurrect a removed candidate or target another scope.
 The frozen [#268 schema-admission receipt](https://github.com/IABTechLab/auctioneer/pull/268)
 at main commit `675b8f4b16f685bb557596ee5ca52d466f2c5bd9` pins the
 `materialize_per_bidder`, `scrub_bidder_requests` and `run_make_requests`
-bodies. Its `requested_key_writes` and `caller_handoffs` checks in
+bodies, plus `run_locals`' token-for-token `run_auction` statement prefix
+through `fold_prefanout_bookkeeping`. That prefix composes
+`run_identity_prefix_gate`, `live_identity_gate`,
+`materialization_identity_gate` and `construction_identity_gate`, including
+the existing `resolve_tmax`/bidder-visible stamp and request-building loop.
+Its `requested_key_writes`, `caller_handoffs` and `run_locals` checks in
 `tests/schema_validation/work/caller/{mod.rs,imp_preservation.rs}` certify
 impression nonexpansion through the scrub/legacy-projection-to-admission
 handoff. Receiver-local blocking additions can grow those impressions, so
@@ -501,28 +572,42 @@ placing this new stage inside that window is not covered by the receipt.
 The preceding rename-only PR preserves equivalent checks under renamed paths;
 a path migration is not permission to relax them.
 
-#69 has a named prerequisite for its module implementation: present the
-specific caller-window/ownership amendment for maintainer approval, then update
-the source recognizers, manifest/receipt and independent refusal controls
+#69 has a named prerequisite for module implementation: obtain maintainer
+approval of the **four-seam #268 receipt amendment**, covering the
+processed-General hook, enrichment hook, enrichment `tmax` computation and
+bidder-request hook. Then update the source recognizers, manifest/receipt
+and independent refusal controls
 together. Keep the complete schema-proof completion gate and current limits;
 do not delete an exact-body check merely because the new call makes it fail.
 This planning contract assigns that amendment; it neither changes the receipt
-nor approves its future replacement. The audit also covers `run_auction`'s
-processed-request and enrichment call sites and all receipt consumers, rather
-than assuming that only the three known exact-body pins need changes.
+nor approves its future replacement. The audit covers those pinned bodies,
+the `run_auction` prefix and every receipt consumer. An amendment limited to
+receiver-local blocking cannot authorize the other three seams.
 
 The proposed execution boundary is after the receiver's existing scrub and
 `apply_legacy_projection`, before `schema::admit`, credentials and
 `make_requests`. #69 must re-run the installed
-`RequestConstructionLimits::ensure` on each changed receiver request after
+supplemented `scoped_limits` through `RequestConstructionLimits::ensure` on
+each changed receiver request after
 each atomic hook commit, before another hook or schema admission sees it.
 This enforces the existing `max_nodes`, `MAX_CONSTRUCTION_DEPTH` and
 `max_serialized_bytes` on the entire grown request, not just its patch. Stage
 and validate the bounded patch/prospective result before committing; any
 overflow or refusal discards that receiver scope without dispatch. The
 outbound sink's existing byte/call caps remain, but do not substitute for
-this post-hook node/depth/byte check. Preserve existing normalized-input
-bounds for processed-request and enrichment commits as well.
+this post-hook node/depth/byte check. Pass the same supplemented limits used
+by receiver scrubbing into the post-hook check; the unsupplemented context
+limits are not an equivalent replacement.
+
+Each processed-General commit and each RTD commit separately stages its
+complete prospective normalized request, then runs the same installed
+whole-request construction node/depth/byte check before making it visible
+to another module, grouping or projection charging. Its staging/scratch is
+already funded. Overflow in RTD discards that entire uncommitted patch and
+continues with the last authorized committed request. Overflow in processed
+General takes the declared fail-closed whole-auction outcome. Do not defer
+either check to survivor scrubbing, whose current error is auction-wide and
+cannot implement RTD patch discard. Deadline precedence below still applies.
 
 Before invoking any request-stage hook or constructing its protected view,
 fund its declared bounded view, staged patch, scratch, destination growth and
@@ -538,6 +623,11 @@ reuse the old projection charge as evidence that additions fit. #69 derives
 and reviews these contributions within the same additive accounting, without
 a new pool, raised ceiling, reduced workload or new numeric limit in this
 contract. Insufficient qualified capacity fails closed before invocation.
+Absent construction limits or a projection reservation also refuse General
+request-stage activation before any hook/view, regardless of whether the
+bidder needs a schema or credential. Existing optional schema/credential
+checks are not a universal funding backstop. RTD likewise needs its declared
+installed funding and limits; absent mandatory owners never imply spare space.
 
 #### Local data permission
 
@@ -596,7 +686,7 @@ follow it, just as today. Hook work cannot reset time, introduce I/O, change
 outbound tmax, or survive operation abandonment. Capacity/work failure rejects
 the declared scope rather than treating an unfinished check as passed.
 Request-stage work must preserve the validated bidder window or fail closed.
-Only actually invoked enrichment selects the existing tmax adjustment.
+Only actually invoked enrichment selects the enrichment-only `tmax` rule below.
 
 #### Client outcomes and analytics
 
@@ -624,6 +714,7 @@ by name; this contract does not amend them:
 | Explicit whole-auction General rejection or fail-closed whole-auction failure | `200` | `[]` | Unknown Error (`0`) | omitted | Ordinary permitted response metadata and independently truthful prior diagnostics only; no General reason text, fabricated upstream row or winner-only output. |
 | General masks/receiver drops leave no dispatch: E.5 "No live bidders (all dropped by split / privacy / limits before dispatch)" | `200` | `[]` | `NoBidInvalidRequest` | omitted | `ext.warnings` per dropped bidder, using a fixed bounded engine-owned General-policy rejection classification for General drops; ordinary permitted metadata remains. |
 | Valid response masks/drop actions leave no bids after dispatch: E.5 "Live bidders, responded with no bids" | `200` | `[]` | unset | omitted | No General diagnostic row; retain independently truthful prior errors/warnings and ordinary permitted metadata under their existing rules. |
+| Fail-closed receiver/candidate-scope drop after dispatch leaves no bids: same E.5 "Live bidders, responded with no bids" shape | `200` | `[]` | unset | omitted | Fixed bounded engine-owned per-receiver General-failure warning plus ordinary truthful permitted metadata/prior diagnostics; no fabricated upstream seatnonbid. |
 
 A rejected bidder request is not dispatched; a dropped candidate is absent
 from selection and `seatbid`. Preserve independent valid siblings and normal
@@ -638,6 +729,21 @@ live bidder actually transport-failed, retain E.5's "Live bidders, all
 transport-failed" result and its real errors rather than relabeling it as
 General rejection. A no-op hook does not overwrite an unchanged no-bid reason.
 
+The same fixed warning accompanies a fail-closed response-scope drop when
+valid siblings remain; those siblings keep their normal result. A valid filter
+dropping all candidates adds no failure warning. Invalid aggregate/final
+actions remain whole-auction failures, not this receiver-only row.
+
+For request-stage General work, sample the original cutoff before invocation
+and after the bounded synchronous call, before exposing a result. If the
+cutoff is already exhausted, the existing tmax-expired short-circuit outcome
+wins over General's generic no-bid or drop result. Do not refresh time or
+pretend a timer preempts Rust execution. While the cutoff is still live,
+failure to preserve the shared protected bidder window below rejects the
+stage's declared scope, never skips a required guard. Response-stage hooks
+keep their accepted bounded post-collection rules; this adds no per-candidate
+network-deadline gate.
+
 These are terminal outcomes of admitted auctions. On successful response
 completion, authorized analytics may observe their bounded outcome category
 and actual admitted/attempted/successful/failed counts under its existing
@@ -651,7 +757,8 @@ precede the final General auction-response decision.
 An `ortb2blocking`-equivalent control uses bidder-request typed fills/additions
 for `badv`/`bapp`/`bcat`/`cattax`/media blocking fields, retains its effective
 receiver-local restrictions, then drops matching decoded candidates at the
-raw-bidder-response stage. Preserve nonempty publisher blocks and valid
+raw-bidder-response stage. Preserve nonempty publisher blocks, the effective
+taxonomy (including absent `cattax` = 1), malformed-value refusal and valid
 siblings. The structural boundary expresses those changes without a JSON
 change set, raw body, vendor fiction or transport extension; exact protocol
 port rules and any unsupported reference behavior must be recorded by its
@@ -696,7 +803,9 @@ prohibited data and redact it later. Analytics carries the same resolved
 request decision into its post-response lifetime, without a second resolution.
 
 Only declared capabilities are bound. Missing mandatory capabilities reject
-activation; transient exhaustion produces the bounded request-level skip.
+activation. Transient exhaustion skips only optional RTD or analytics work;
+General instead rejects its declared scope with the outcomes above. It cannot
+turn an unexecuted required guard into an allow.
 Analytics requires an explicit response-completion signal and bounded host
 post-response execution, timing, transport and funding capabilities on each
 adapter and embedded host. Compilation or a provider's separate API does not
@@ -723,20 +832,46 @@ host capacity domain. Each enrichment allowance is bounded by the remaining
 auction time minus a policy-validated positive minimum bidder window. If that
 window cannot be preserved, skip enrichment; never restart or extend time.
 Recheck before every module dispatch and enforce the earlier stage cutoff.
-#69 owns the reviewed numerical minimum and validation, not a value invented
-by this prose change. Qualified synchronous work remains bounded; a timer is
-not a promise to preempt arbitrary Rust execution.
+The same policy-validated positive minimum bidder window applies to General
+request stages even when no enrichment runs. General must leave that window
+after its qualified work and remaining construction; otherwise reject its
+declared scope rather than skip the guard. Before enrichment starts, preserve
+that window plus the reviewed remaining construction/credential allowance
+below. #69 owns the minimum and allowance values and their validation, not
+numbers invented here. Qualified synchronous work remains bounded; a timer
+is not a promise to preempt arbitrary Rust execution.
 
 If at least one authorized enrichment module was actually invoked, compute
-outbound bidder `tmax` from the remaining original window at dispatch, within
-the existing request/host/outer cutoff. Invocation includes a module that
+outbound bidder `tmax` once at **construction entry**: after the last RTD
+commit/discard, before receiver construction, General bidder-request hooks,
+schema admission, credential waits and serialization. At this instant `T`,
+derive a positive integer-millisecond value no greater than the original
+cutoff minus `T` minus a reviewed remaining construction/credential allowance
+`R`, rounded down and never larger than the existing bidder-visible value.
+`R` includes every receiver, remaining hook/check, credential wait, body/call
+construction and final pre-dispatch bookkeeping. It is a bounded allowance,
+not an observation fitted after a run. Refuse if a positive protected bidder
+window cannot remain; do not raise limits or extend the original deadline.
+
+Immediately before the existing batch `send_all`, after final bookkeeping,
+recheck that the allowance was not exceeded and the advertised value is no
+greater than the original window then remaining. No intervening await or
+unbounded work is permitted between this fence and the handoff. If the fence
+fails, discard/release the prepared batch without dispatch using the existing
+spent-usable-budget/tmax-expired short-circuit result; never rewrite bodies
+late, refresh time or add another fanout path. Thus an enriched auction never
+advertises more time than remains at its batch handoff. #69's reviewed source
+and host timing contract must substantiate the fence/allowance, not assume
+credential or construction time costs zero.
+
+Invocation includes a module that
 returns failure, times out or supplies an invalid patch: its spent time cannot
 be hidden. Merely configuring, denying or skipping a module does not count as
 running enrichment. With no enrichment invocation, preserve today's verbatim
 request/default bidder `tmax`, including its current host-cap behavior. No
 positive window means no dispatch; rounding cannot advertise extra time.
-Tests pair slow enrichment with a bidder responding inside its advertised
-window, and separately prove the unchanged no-enrichment path.
+Tests vary enrichment, construction, credential delay and the final fence
+independently, and separately prove the unchanged no-enrichment path.
 
 ### Host start, progress and generic completed-result handoff
 
@@ -754,8 +889,11 @@ of a completed result at the original cutoff while other local work is
 suspended, without another network wait or repeat execution. The result's
 funded owner survives collection through final egress and releases exactly
 once. The current public `PreparedAuction::run()` returns `CompletedAuction`
-only when its future returns; there is no public snapshot/finalize API to
-assume. Its generic correction stays with #266. Module-specific instances and
+only when its future returns; there is no public cutoff snapshot API to
+assume. `CompletedAuction::finish(CompletionStatus)` already exists as the
+response-completion hook; #69 may build the analytics signal on that boundary,
+without treating it as a cutoff snapshot. The generic correction stays with
+#266. Module-specific instances and
 the older launch-at-start wording's enrichment refinement stay with #69/#85,
 including #85's embedded run on the Fastly binding. #266 can complete without
 waiting for #69 or any module-specific control; no new dependency edge is added.
@@ -817,8 +955,8 @@ Win, billing and loss notices remain governed by their separate OpenRTB events.
 This analytics lifetime implements no event queue or notification delivery.
 A later supported event request has its own admitted host-owned authorization,
 funding and lifetime. See the
-[OpenRTB 2.6 Bid object](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#423---object-bid)
-and [implementation notes](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/implementation.md#72---impression-expiration).
+[OpenRTB 2.6 Bid object](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#objectbid)
+and [implementation notes](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/implementation.md#impressionexpiration).
 
 ## Failure, state and resource isolation
 
@@ -899,6 +1037,10 @@ those controls.
    Invalid, overlapping or protected-field writes apply no partial patch;
    existing selection, privacy and attribution remain intact. The exchange
    invokes the hook between its one privacy resolution and bidder projection.
+   At each RTD commit point independently exercise existing node/depth/byte
+   limits and one beyond each: refuse the entire prospective patch before
+   visibility and continue with the last committed authorized request. Prove
+   no partial write or delayed auction-wide scrub failure substitutes for it.
 5. Analytics invocation and I/O begin strictly after response completion.
    Failure, refusal, exhaustion and missing post-response support do not alter
    valid results or add delivery to excluded failure paths. Prove the minimal
@@ -922,6 +1064,11 @@ those controls.
    when otherwise valid and within the original cutoff. Disabled, denied and
    skipped enrichment retain verbatim `tmax`; an invoked failing module still
    reduces it. #69/#85 independently exercise those branches and expiry edges.
+   Assert the construction-entry stamp, reviewed allowance and final batch
+   fence with independently varied credential and construction delays;
+   at-fence equality passes, an exceeded allowance/advertised window refuses
+   dispatch and releases every prepared owner. Do not serialize a stale
+   advertised value and merely hope the final request is timely.
 9. Unit tests stay beside their owner; conformance uses capable fake bidders,
    enrichment, analytics and General with independent oracles and nonzero dispatch
    controls. Keep resource measurements isolated by process/allocator and retain
@@ -937,14 +1084,20 @@ those controls.
     handoff and post-response processing/storage cost separately. Preserve
     measurement isolation. Observations are not upper bounds or fit proofs.
 
-12. Under #69, add one provider of each new role using only its committed
-    provider folder/manifest and existing common dependencies. Build discovery
+12. Under #69, discover the existing canonical fake of each new role from
+    its feature-gated test-only root/manifest, using the same production
+    scanner/renderers against that isolated input. Build discovery
     emits its definition, role factory and typed settings/validation wiring
     without editing a central list or adding a per-provider Cargo test target.
     Verify complete declarations, target/feature membership, unknown identities
     and settings refusal with an independent oracle. Shared controls use the
-    feature-gated role fakes; provider-local conformance still exercises the
-    actual newly discovered implementation and every decoder's generated inputs.
+    feature-gated role fakes and their actual generated settings/factory path.
+    Assert fake declarations/factories are absent from serving discovery and
+    cannot activate there, with or without test support, and that builds
+    without that feature contain no harness catalog. No real provider is
+    invented to close #69. The first real provider of each role still proves
+    its own folder-only addition and every decoder's generated inputs under
+    its separate owner (#86 for analytics, the selected RTD/General owners).
     For the bidder-owner migration, independently compare complete before/after
     bidder identities, captures, generated settings, public trait behavior,
     required-feature test populations and actual dispatch. Update consuming
@@ -957,12 +1110,23 @@ those controls.
     dated evidence bytes and independently compare every retained fixture's
     bytes/digest and every applicable test/dispatch population across the move.
 
-13. #69 adds a General provider by folder/manifest alone and executes every
-    supported stage through generated wiring. Independently test all eight PBS
+13. #69 discovers the canonical `fake_general` through that isolated
+    test-only folder/manifest and executes every supported stage through its
+    generated wiring. Independently test all eight PBS
     mappings and the explicit exclusions, stage order, typed atomic blocking
     writes and bidder subset masks; include the ortb2blocking/rulesengine fit
-    controls and General-before-RTD/disjoint-write rules. Prove no raw access,
-    unsupported I/O/secrets, alias instances, consent/plan changes or legacy
+    controls and General-before-RTD/disjoint-write rules.
+    Use this spec's declared differences from PBS as the oracle, not PBS's
+    rejection/error/activity/chunk-scope behavior. Test nonempty `bcat` with
+    absent `cattax` against module taxonomy other than 1, equal/default and
+    empty-list atomic fills, existing `acat` exclusion, and a malformed or
+    out-of-range existing value for each blocking field. No rejected patch
+    overwrites or partially commits a publisher restriction.
+    For processed-General commits, independently test each installed whole-
+    request node/depth/byte boundary and one beyond before visibility, with
+    whole-auction fail-closed results; RTD overflow controls remain in item 4.
+    Prove no raw access, unsupported I/O/secrets, alias instances,
+    consent/plan changes or legacy
     stage aliases are accepted. Exercise a local module with no TCF vendor on
     GDPR traffic. Independently vary `transmitUfpd`, `transmitPreciseGeo`,
     `transmitTid`, each CCPA/LMT/COPPA restriction and each host-ceiling
@@ -977,14 +1141,25 @@ those controls.
     Verify fixed per-bidder warnings for pre-dispatch drops, no invented
     upstream seatnonbid, truthful existing transport failures, analytics only
     after response completion, independent siblings and positive dispatch.
-    #69 must obtain maintainer approval of the specific #268 receipt amendment
-    before changing its frozen caller window. Audit processed/RTD
-    `run_auction` calls and the three exact-body pins, retaining all original
-    obligations. Exercise growth at existing node, depth and byte limits and
+    #69 must obtain maintainer approval of the four-seam #268 receipt amendment
+    for processed-General, enrichment, enrichment `tmax` computation and
+    bidder-request hooks before changing any frozen seam. Audit `run_locals`'
+    full `run_auction` prefix and the other exact-body pins, retaining all
+    original obligations. Exercise growth at existing node, depth and byte limits and
     independently one beyond each after a bidder-request hook, before schema
     admission/credentials/dispatch. Prove processed/RTD commits precede the
     projection charge, and unfunded view/patch/growth/state produces zero
     hook invocation. Keep all alias/receiver overlap and cleanup funded.
+    Missing reservation/limits must refuse even for a receiver with no schema
+    or credentials; after bidder-request growth, use the same supplemented
+    `scoped_limits` as its scrub, not the base context tuple. Test General
+    capacity failure before/after dispatch, response-scope failure with/without
+    a valid sibling, valid all-drop masks without failure warnings, and exact
+    deadline expiry versus still-live minimum-window exhaustion both with and
+    without RTD. No guard becomes a skip; original deadline expiry wins.
+    Named `NoBidInvalidRequest` wire assertions follow #286's OpenRTB value
+    correction, not today's erroneous literal 7; this planning PR does not
+    perform that runtime repair or claim it has landed.
     With a fast valid bidder and a cutoff-reaching sibling, execute hooks after
     the unchanged batch collection/charge and preserve already-returned bids
     despite the elapsed network cutoff. Independently permute completion order
@@ -1019,7 +1194,12 @@ Server adapter in the pinned source catalog and record entries skipped because
 they have no such adapter. Publisher demand and pilot findings may add or
 reorder candidates only with a recorded reason in that manifest. This expressly
 amends the roadmap/#11 prohibition on popularity ranking for this 50-bidder
-target; it does not invent a roster or reprioritize residual #25 work. The
+target and the demand-only selection/order sentences in the roadmap's dated
+"2026-10-27 Post-Pilot Bidder Expansion" and active "Demand-Led Waves And
+Remaining Closure" sections: dashboard rank is the default, demand/pilot
+findings are documented adjustments. Preserve the dated record's bytes by
+this express amendment, not a historical rewrite. It does not invent a roster
+or reprioritize residual #25 work. The
 initial wave uses this same default order with documented demand/pilot overrides.
 
 Count a canonical bidder once only after its required executable branches pass
