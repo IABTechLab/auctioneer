@@ -1,4 +1,4 @@
-# Request-scoped Module Contract Implementation Plan
+# Module Contract Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -28,9 +28,10 @@ or claim those capabilities are available.
 Host start, completed-result retention and cancellation are requirements of
 the downstream implementation, not extra prerequisites for reviewing/merging
 this planning PR or adopting the contract. #69 delivers the shared behavior,
-#85 verifies composed execution, and #266 covers the selected Fastly host
-binding. Those implementations may follow the documentation merge; their
-normal acceptance must pass before enabling the new modules. Do not invent a
+#85 verifies composed module execution, and #266 keeps the generic Fastly
+start/cutoff/result-ownership contract. #266 may complete before #69; module
+instances and post-response analytics controls do not become its prerequisites.
+Those implementations may follow the documentation merge; their normal acceptance must pass before enabling the new modules. Do not invent a
 separate approval checkpoint, capability registry or blanket bidder blocker.
 
 First submit the spec and this plan together as a non-draft planning PR with
@@ -58,7 +59,7 @@ size, estimate, milestone, assignment or native dependency change is planned.
 | `docs/superpowers/plans/2026-12-16-request-scoped-module-contract.md` | This delivery plan and its future expected results. |
 | `docs/roadmap.md` | Only implementation file: link the contract, describe the 50-bidder target and preserve current sequencing and qualification gates. |
 | GitHub #43, #69 and #85 under #22 | Preserve lifecycle specification, runtime wiring and composed acceptance ownership respectively. |
-| GitHub #266, coordinated with #69/#85 | Carry the selected Fastly host's nonblocking start, completed-result cutoff retention and funded cleanup controls as implementation acceptance, not a planning-merge prerequisite. |
+| GitHub #266 | Preserve generic nonblocking start, completed-result cutoff retention beside any suspended local work and funded cleanup. No module-specific controls or #69 dependency; module instances and embedded verification stay #69/#85. |
 | GitHub #86 and #98 under #23 | Preserve analytics integration and privacy acceptance ownership; do not absorb operational metrics #44/#70. |
 | GitHub #11 and #113 | #11 owns the total goal and later reviewed waves; #113 owns only the finite initial wave. Record canonical counting and both-path acceptance without reassigning residual #25/#118-#121 work. |
 
@@ -90,9 +91,12 @@ The reviewed [module lifecycle contract](superpowers/specs/2026-12-16-request-sc
 defines shared discovery, privacy, resources and cancellation for bidders,
 enrichment and analytics, with ordered activation and typed access for
 the two new stages. The existing `Bidder` interface remains in place.
-The initial enrichment and
-analytics stages run within the original funded request lifetime;
-later OpenRTB event requests have separate host-owned lifetimes.
+Enrichment runs within the original funded auction lifetime. Analytics starts
+only after response completion under an explicitly funded, bounded host-owned
+post-response lifetime, carrying the same resolved recipient decision. Missing
+mandatory post-response capability refuses analytics activation on that host;
+it does not block otherwise eligible bidders. Later OpenRTB event requests
+retain their separate host-owned lifetimes.
 
 [#43](https://github.com/IABTechLab/auctioneer/issues/43) owns the contract,
 [#69](https://github.com/IABTechLab/auctioneer/issues/69) owns executable
@@ -103,11 +107,14 @@ acceptance remain [#86](https://github.com/IABTechLab/auctioneer/issues/86)
 and [#98](https://github.com/IABTechLab/auctioneer/issues/98); approved
 enrichment mappings remain with the relevant first-party-data owners.
 These planned stages are not a claim of shipped runtime support.
-Host start, retention of completed bids while analytics is pending, and
-cancellation are implementation acceptance requirements under #69/#85 and
-the selected Fastly host work [#266](https://github.com/IABTechLab/auctioneer/issues/266).
-They need not be implemented before adopting this contract; they must pass
-before the new modules are enabled. No separate planning gate is introduced.
+Module-specific progress, privacy, timing, post-response handoff and cleanup
+are ordinary implementation acceptance under #69/#85, not a prerequisite for
+adopting this contract. The selected Fastly host work
+[#266](https://github.com/IABTechLab/auctioneer/issues/266) stays generic:
+nonblocking start, completed results retained at the original cutoff beside
+any suspended local work, and exact-once ownership through egress. It can
+complete before #69. #85 runs module-specific embedded controls on that binding;
+no dependency or separate planning checkpoint is added.
 ```
 - [ ] **Step 3: Review the existing isolation requirements beside the addition.**
   Preserve portable shared policy, host-owned services, the single validated
@@ -146,8 +153,22 @@ canonical `aps` implementation can count once under the same provenance
 and acceptance gates. Do not assume the historical 14 flows provide 14
 credits or infer a remaining count from them.
 
+Fill open slots in the default rank order of the
+[Prebid Insights Dashboard](https://prebid.org/prebid-insights-dashboard/),
+starting with the initial #113 wave and continuing through later waves.
+Each reviewed manifest records a dated rendered/exported snapshot, its view,
+metric, filters/time range and retained reference. Map ranked entries to
+canonical Prebid Server adapters in the pinned catalog; record skips when no
+adapter exists. Publisher demand and pilot findings may add/reorder candidates
+with a recorded reason. For this target, expressly amend the roadmap's
+"No roster or popularity ranking is invented" and #11's equivalent prohibition
+to permit this named ranking source. Preserve all acceptance and priority gates;
+no ranking entries or actual roster are invented in this adoption.
+
 [#11](https://github.com/IABTechLab/auctioneer/issues/11) owns the aggregate
-goal and cumulative accepted roster. [#113](https://github.com/IABTechLab/auctioneer/issues/113)
+goal and cumulative accepted roster. It stays open until 50 canonical bidders
+pass both-path acceptance; #117's completion alone cannot close the epic.
+[#113](https://github.com/IABTechLab/auctioneer/issues/113)
 freezes only the finite initial post-pilot wave, with exact source identities,
 branches, prerequisites and acceptance evidence. Further waves have their
 own reviewed manifests and separately authorized delivery children under #11;
@@ -268,7 +289,7 @@ PY
   Re-read each live issue and acting login immediately before its write.
 - [ ] **Step 2: Append a single clearly identified contract addendum to each
   existing issue body, preserving all original acceptance and review gates.**
-  Use heading `## Request-scoped module contract alignment` for #43/#69/#85/
+  Use heading `## Module contract alignment` for #43/#69/#85/
   #86/#98/#266, and `## 50-bidder milestone alignment` for #11/#113. Include a
   commit-pinned link to the merged planning spec and the reviewed implementation
   head's roadmap in each addendum. Include the implementation PR link so its
@@ -276,14 +297,14 @@ PY
 
   | Issue | Addendum text |
   | --- | --- |
-  | #43 | The reviewed contract specifies ordered compiled roles, single-policy typed activation, privacy before data construction/I/O, qualified shared funding, original deadlines and request-scoped cancellation/drop. Runtime execution remains #69; representative composed acceptance remains #85. |
-  | #69 | Implement the reviewed enrichment-before-projection and analytics-after-outcome stages with distinct typed role interfaces while preserving Bidder. Use existing host services/capacity and per-request ownership; gate activities before input/payload/secret work. Provide nonblocking request-owned stage execution and seal the funded result before awaiting analytics. Prove completed bids remain collectable when analytics is pending at the original cutoff, without another network wait or repeat auction execution, with exact-once module cleanup and retained result funding through final egress. Ship unit, failure, privacy, resource and generated hostile-input controls here. These are implementation acceptance, not prerequisites for adopting #43. No post-response work or unqualified real enrichment field mapping. |
-  | #85 | Exercise permitted and denied ordered enrichment/analytics, two independent hosts and policy updates, partial/invalid patches, optional failures, exact deadlines, cancellation/drop and capacity release on the actual applicable standalone/embedded paths. Prove unrelated host work progresses during suspended module I/O, completed bids survive pending analytics at the outer cutoff without another network wait, and funding releases exactly once at the appropriate module/result terminal boundaries. Record repeatable baseline, all-disabled, authorized/denied enrichment and analytics normal-response latency measurements. Use capable test fakes, independent oracles and nonzero dispatch controls. This acceptance supplements #69's own controls and does not block #43's documentation delivery. |
-  | #86 | Select and review real analytics integrations within the request-scoped best-effort delivery contract. The initial view contains only approved bounded outcome categories/counts/duration; broader data, guaranteed delivery or a separate lifetime requires additional reviewed scope. Preserve privacy and resource qualification before activation. |
-  | #98 | Prove reportAnalytics and all applicable privacy gates before protected input/payload construction, credential lookup and dispatch. Include positive delivery and denial/failure/cancellation/recovery controls without altering valid auction results or retaining post-response work. |
-  | #266 | Extend the existing shared start/collect/abandon contract to request-owned enrichment without blocking unrelated host work. Reconcile the earlier launch-at-start wording explicitly; do not assume an existing snapshot/finalize API or add a second execution path. Include completed bids plus suspended analytics in the original-cutoff control: preserve the same collectable result without another network wait, retain its funding through final egress, and release module/result owners exactly once. Coordinate common behavior with #69 and composed acceptance with #85; this remains runtime work, not a new prerequisite for merging/adopting #43. Preserve existing shared-capacity, timer, host-copy funding and qualification requirements. |
-  | #11 | Own the total goal of 50 canonical executable bidders accepted on both standalone and Trusted Server/Fastly, including qualifying existing implementations. Normalize the current selected flows; ttd adds no credit beyond thetradedesk, and canonical aps may count once under the same provenance/acceptance gates. Record aliases, metadata and native-only coverage separately. Later smaller waves need their own reviewed manifests and separately authorized delivery children under this epic; none is created by this contract adoption. Preserve pilot, both-path, rollout and common four-adapter publication gates; residual #25/#118-#121 work and priorities remain unchanged. Existing-contract bidders can progress alongside modules. |
-  | #113 | Freeze only the finite initial post-pilot wave, not the full roster needed to reach 50. Record its exact sources/branches, prerequisites and independent canonical baseline/counting evidence. Keep #115/#116/#117's all-frozen-family gates scoped to this initial wave and preserve #108 and applicable #91/#88 gates. #11 owns the aggregate target and later separately reviewed waves. Do not invent a vendor roster, count aliases/metadata as implementations or infer the remaining count from the historical 14 flows. |
+  | #43 | Specify compiled typed roles, single-policy activation, fail-closed recipient privacy, exchange-owned enrichment and protected bidder time, bounded post-response analytics and exact ownership. Runtime remains #69 and composed module acceptance #85; the generic host #266 may complete independently of modules. |
+  | #69 | Implement the exchange-owned hook between privacy resolution and bidder projection, supplied by core's accepted plan/services, and carry that same owned authorization decision to analytics without re-resolution. Enrichment is pending and co-driven with unrelated host work so bidders launch when enrichment completes, not at collection. Preserve a validated minimum bidder window or skip enrichment; use remaining-time outbound tmax only when a module was invoked, including failure/timeout, and preserve verbatim tmax otherwise. Require declared recipient vendor/purposes, all applicable regulatory checks and a non-bidder host ceiling before construction, credentials or I/O; missing facts deny. Reject fold-equal host/request aliases against all compiled non-bidder names including disabled definitions: invalid host policy, whole-request BadInput for request collisions. Analytics starts after response completion under a separately funded bounded host owner, retaining only the minimal authorized summary/decision after result-egress storage releases; no borrowed request context, extra pool, retry or unbounded queue. Hosts without mandatory support refuse analytics activation. Supply unit, failure, resource, privacy and generated hostile-input controls here. No module-specific prerequisite is added to #266 or #43 documentation adoption. |
+  | #85 | Exercise ordered stages, isolated policies/updates, patch rejection, exact timing, failures and exact-once ownership on actual applicable standalone/embedded paths. Cover slow host work plus fast enrichment and bidder dispatch before collection, slow enrichment plus an otherwise valid bidder within its advertised remaining tmax, unchanged no-enrichment tmax and invoked failure edges. Cover alias collisions/noncollisions, including disabled compiled names and Unicode-simple-fold variants. Analytics starts after response completion, carries the one originating privacy decision and releases its own funded summary/transport at its bounded terminal boundary after result storage releases at egress. Assert guest cleanup/no subsequent dispatch on abandonment, not vendor nonreceipt. Measure baseline/all-disabled and authorized/denied enrichment, unchanged response latency under delayed analytics, bounded handoff and separate post-response cost. Run module-specific Fastly embedded controls on the generic #266 binding; #266 closure does not wait for these controls. Keep capable fakes, independent oracles, nonzero dispatch and generated hostile-input controls. |
+  | #86 | Select real analytics integrations within the bounded best-effort post-response contract. The host funds the minimal approved outcome categories/counts/duration and immutable authorization separately from released result storage, with a validated total deadline and existing shared capacity. Missing mandatory host execution/timing/funding support refuses activation. Broader fields or delivery guarantees need reviewed scope; no new queue, retry, private config store or unqualified target activation. |
+  | #98 | Prove recipient vendor/purpose consent, US opt-outs, COPPA, LMT, reportAnalytics and the recipient host ceiling before construction, credentials or I/O. A GDPR-enforced request with absent activity rules and no vendor consent performs none of that work; add an independently authorized positive control and missing-identity denial. Carry the same resolved request decision into analytics after response completion without another resolution or policy-update widening. Test denied/failed delivery, response abandonment before completion, bounded post-response timeout/abandonment and exact-once recovery. Assert released guest ownership and no further dispatch, never that an already-dispatched request was not received. |
+  | #266 | Preserve the generic shared start/collect/abandon contract: starting local work does not wait for it to complete; a completed result survives any suspended local work at the original cutoff and remains collectable without another network wait or repeat execution. Preserve its funded ownership through final egress and exact-once cleanup, original capacities, host-copy funding, timers and qualification. Do not assume an existing snapshot/finalize API. This addendum is generic only; module-specific enrichment/analytics controls belong to #69/#85 and do not hold #266 open or add a native dependency. |
+  | #11 | Own 50 total canonical executable bidders accepted on standalone and Trusted Server/Fastly, including qualifying existing bidders and APS once. Deduplicate ttd/thetradedesk and all aliases; imports and native-only coverage are separate. Fill open slots from dated rendered/exported Prebid Insights dashboard ranking snapshots recording view/metric/filters/time range, canonical pinned Prebid Server adapter mapping, no-adapter skips and reasons for demand/pilot additions or reorders. Apply that default to the initial and later waves, expressly amending the no-popularity-ranking prohibition for this target. Keep this epic open until 50 canonical bidders pass both-path acceptance, not merely until #117 or the initial children complete. Later reviewed smaller-wave manifests need separately authorized children. Preserve residual #25/#118-#121 scope, priorities and native edges, pilot/rollout and common four-adapter gates. |
+  | #113 | Freeze only the finite initial post-pilot wave. Use the same dated dashboard rank snapshot and canonical adapter mapping, recording no-adapter skips and reasoned publisher-demand/pilot additions or reorders; this explicitly amends its demand-only selection wording. Record exact source/branches, prerequisites and independent accepted canonical baseline/remaining counts. Keep #115/#116/#117 all-family gates scoped to that initial wave and preserve #108/#91/#88 requirements. #11 owns later reviewed waves and remains open until 50 both-path accepted canonical bidders; do not count aliases/imports or subtract the historical 14 flows. |
 
   Before appending, check for an equivalent existing addendum. If present,
   update that section only when it differs substantively; never duplicate it.
@@ -320,8 +341,9 @@ branches and temporary files under the Creator ownership checks; retain
 anything unmerged, shared, unowned or needed by another cycle.
 
 Next work remains in GitHub: #69 needs its own concrete Rust/API/funding plan;
-#85 and #266 verify/implement the composed and selected-host lifecycle
-requirements without holding up this documentation cycle;
+#85 verifies composed module behavior, including the selected Fastly binding;
+#266 independently supplies only the generic host lifecycle/cutoff contract,
+without waiting for #69 or holding up this documentation cycle;
 #86 selects real analytics integrations; an RTD connector needs a reviewed
 concrete use case before a new child is created. #113 owns the finite
 initial post-pilot wave only; #11 owns the total and subsequent separately
