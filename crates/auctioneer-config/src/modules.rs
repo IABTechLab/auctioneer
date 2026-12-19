@@ -167,8 +167,8 @@ impl<E: Validate, A: Validate, G: Validate> Validate for ModulePolicy<E, A, G> {
 }
 
 impl<E: Validate, A: Validate, G: Validate> fmt::Debug for ModulePolicy<E, A, G> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ModulePolicy(<redacted>)")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ModulePolicy(<redacted>)")
     }
 }
 

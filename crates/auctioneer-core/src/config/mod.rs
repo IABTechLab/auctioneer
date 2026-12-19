@@ -11,6 +11,7 @@ use auctioneer_config::usersync::{
 #[cfg(any(test, feature = "test-support"))]
 use auctioneer_provider::BidderName;
 use auctioneer_provider::BidderSettings;
+use auctioneer_provider::module_settings::ModulePolicy;
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeSet;
 #[cfg(any(test, feature = "test-support"))]
@@ -87,8 +88,7 @@ pub use auctioneer_config::source::*;
 pub use sdk::SdkAuctioneerAppConfig;
 
 /// Shared source composed with this build's discovered, bidder-owned settings.
-pub type AuctioneerAppConfig =
-    SharedAppConfig<BidderSettings, auctioneer_provider::module_settings::ModulePolicy>;
+pub type AuctioneerAppConfig = SharedAppConfig<BidderSettings, ModulePolicy>;
 /// A shared override composed with this build's discovered settings.
 pub type BidderOverrides = SharedBidderOverrides<BidderSettings>;
 

@@ -1835,6 +1835,7 @@ mod tests {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::BidderOverrides;
+    use crate::modules::ModulePolicy;
     use crate::policy::OperatorPolicy;
     use serde::{Deserialize, Serialize};
     use serde_json::json;
@@ -1846,7 +1847,7 @@ pub(crate) mod test_support {
     pub(crate) struct EmptyModuleSettings {}
 
     pub(crate) type TestModules =
-        crate::modules::ModulePolicy<EmptyModuleSettings, EmptyModuleSettings, EmptyModuleSettings>;
+        ModulePolicy<EmptyModuleSettings, EmptyModuleSettings, EmptyModuleSettings>;
 
     // Deliberately not Default: optional settings never synthesize a value.
     #[derive(Debug, Deserialize, Serialize)]
