@@ -117,6 +117,21 @@ handler-to-socket privacy test. Its test-only dependency permits loopback
 transport; the fixture explicitly enables and configures its bidder. The test sweeps
 CCPA and all three disclosure activities independently.
 
+## Adding bidders
+
+Bidder implementations live in `auctioneer-provider`, under one
+`src/bidders/<implementation_key>/` folder per implementation. Build-time
+discovery reads that folder's `bidder.toml`; adding a bidder does not require a
+central registration list, a new crate or a per-bidder CI job.
+
+Start with the [bidder authoring workflow](docs/bidders/README.md#adding-a-bidder)
+and the [implementation rules](crates/auctioneer-provider/src/bidders/README.md).
+Keep source provenance, parameter schemas, protocol captures and conformance
+tests with their owner. A discovered factory is not permission to publish or
+enable it: metadata, endpoint, privacy, resource and adapter acceptance still
+apply. The inert [template](docs/templates/bidder/README.md) is a starting point,
+not an implemented or qualified bidder.
+
 ## Auction privacy configuration
 
 [`auctioneer.toml`](auctioneer.toml) is the direct runtime policy: root
