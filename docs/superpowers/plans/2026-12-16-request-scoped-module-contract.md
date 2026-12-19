@@ -636,8 +636,16 @@ The existing settings compiler owner now supplies nonempty synthetic semantic
 callbacks for all three roles through its same child build, exercising
 inactive supplied settings, absent active settings, enablement, unknown names
 and unsupported stages. Those synthetic callbacks are not canonical runtime
-fakes, operational factories or qualification. Hosted GREEN remains required;
-the effective runtime validator retains `ModulesUnavailable`.
+fakes, operational factories or qualification. At `f9f2904`, hosted secure
+job `155702056090` passed `438` configuration units and `9` root-shape cases;
+the generated-settings job `155702056137` executed all `24` parent cases
+successfully, including the three-role semantic consumer. That job then
+failed strict linting because the expanded consumer generator exceeded the
+existing function-length limit. Its generation is split into membership and
+callback fragments in the same executable, preserving statement order and
+every assertion; no build, invocation or target is added. Final current-head
+CI remains required. The effective runtime validator retains
+`ModulesUnavailable`.
 
 - [ ] Freeze exact Rust signatures and typed borrowed views, actions, state and
   delivery plans in this existing specification before semantic code changes.

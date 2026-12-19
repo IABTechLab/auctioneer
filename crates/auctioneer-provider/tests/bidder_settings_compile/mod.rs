@@ -364,6 +364,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proc_macro2::TokenStream;
 
     #[test]
     fn generated_settings_without_declared_schema() {
@@ -467,7 +468,87 @@ mod tests {
         }
     }
 
+    fn module_membership_controls() -> TokenStream {
+        quote::quote! {
+            let unknowns = [
+                (json!({"enrichment": ["fake_missing"]}), "modules.enrichment"),
+                (json!({"analytics": ["fake_missing"]}), "modules.analytics"),
+                (json!({"general": {"bidder_request": ["fake_missing"]}}), "modules.general"),
+            ];
+            for (document, field) in unknowns {
+                let candidate: ModulePolicy = serde_json::from_value(document).unwrap();
+                candidate.validate().unwrap();
+                assert_eq!(validate_config(&candidate), Err(ModuleConfigError { field, reason: "unknown_module" }));
+            }
+            let unsupported: ModulePolicy = serde_json::from_value(json!({
+                "general": {"auction_response": ["fake_general_settings"]},
+                "general_settings": {"fake_general_settings": {"settings": {"threshold": -1_i64}}}
+            })).unwrap();
+            unsupported.validate().unwrap();
+            assert_eq!(validate_config(&unsupported), Err(ModuleConfigError { field: "modules.general", reason: "unsupported_stage" }));
+            let missing: ModulePolicy = serde_json::from_value(json!({
+                "general": {"bidder_request": ["fake_general_settings"]}
+            })).unwrap();
+            missing.validate().unwrap();
+            assert_eq!(validate_config(&missing), Err(ModuleConfigError { field: "fake_settings", reason: "fake_required" }));
+            let empty: ModulePolicy = serde_json::from_value(json!({})).unwrap();
+            empty.validate().unwrap();
+            validate_config(&empty).expect("inactive omitted owners must not be invoked");
+        }
+    }
+
+    fn module_callback_controls() -> TokenStream {
+        quote::quote! {
+            let blocked: ModulePolicy = serde_json::from_value(json!({
+                "enrichment": ["fake_enrichment_settings"],
+                "enrichment_settings": {"fake_enrichment_settings": {"settings": {"validation_control": "record"}}},
+                "general": {"auction_response": ["fake_general_settings"]}
+            })).unwrap();
+            blocked.validate().unwrap();
+            assert_eq!(validate_config(&blocked), Err(ModuleConfigError { field: "modules.general", reason: "unsupported_stage" }));
+            let earlier_probe: ModulePolicy = serde_json::from_value(json!({
+                "enrichment_settings": {"fake_enrichment_settings": {"settings": {"validation_control": "probe"}}}
+            })).unwrap();
+            earlier_probe.validate().unwrap();
+            assert_eq!(validate_config(&earlier_probe), Err(ModuleConfigError { field: "fake_validation_calls", reason: "fake_zero" }));
+            let multiple_stages: ModulePolicy = serde_json::from_value(json!({
+                "general": {"bidder_request": ["fake_general_settings"], "raw_bidder_response": ["fake_general_settings"]},
+                "general_settings": {"fake_general_settings": {"settings": {"validation_control": "record"}}}
+            })).unwrap();
+            multiple_stages.validate().unwrap();
+            validate_config(&multiple_stages).unwrap();
+            let general_probe: ModulePolicy = serde_json::from_value(json!({
+                "general_settings": {"fake_general_settings": {"settings": {"validation_control": "probe"}}}
+            })).unwrap();
+            general_probe.validate().unwrap();
+            assert_eq!(validate_config(&general_probe), Err(ModuleConfigError { field: "fake_validation_calls", reason: "fake_one" }));
+            for (role, owner) in [
+                ("enrichment", "fake_enrichment_settings"),
+                ("analytics", "fake_analytics_settings"),
+                ("general", "fake_general_settings"),
+            ] {
+                let aggregate = format!("{role}_settings");
+                let inactive: ModulePolicy = serde_json::from_value(json!({
+                    (aggregate.clone()): {(owner): {"settings": {"threshold": -1_i64}}}
+                })).unwrap();
+                inactive.validate().unwrap();
+                assert_eq!(validate_config(&inactive), Err(ModuleConfigError { field: "fake_threshold", reason: "fake_negative" }));
+                for active in [false, true] {
+                    let mut value = json!({(aggregate.clone()): {(owner): {"settings": {"require_banner": true}}}});
+                    if active {
+                        value[role] = if role == "general" { json!({"bidder_request": [owner], "raw_bidder_response": [owner]}) } else { json!([owner]) };
+                    }
+                    let candidate: ModulePolicy = serde_json::from_value(value).unwrap();
+                    candidate.validate().unwrap();
+                    assert_eq!(validate_config(&candidate), Err(ModuleConfigError { field: "fake_enabled", reason: if active { "fake_active" } else { "fake_inactive" } }));
+                }
+            }
+        }
+    }
+
     fn assert_module_settings_consumer(harness: &Harness) {
+        let membership_controls = module_membership_controls();
+        let callback_controls = module_callback_controls();
         let source = quote::quote! {
             use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
             use auctioneer_provider::ModuleConfigError;
@@ -506,74 +587,8 @@ mod tests {
                     serde_json::from_value::<ModulePolicy>(json!({(field): {"fake_unknown_owner": {"settings": {}}}}))
                         .expect_err("typed role maps cannot accept an unknown owner");
                 }
-                let unknowns = [
-                    (json!({"enrichment": ["fake_missing"]}), "modules.enrichment"),
-                    (json!({"analytics": ["fake_missing"]}), "modules.analytics"),
-                    (json!({"general": {"bidder_request": ["fake_missing"]}}), "modules.general"),
-                ];
-                for (document, field) in unknowns {
-                    let candidate: ModulePolicy = serde_json::from_value(document).unwrap();
-                    candidate.validate().unwrap();
-                    assert_eq!(validate_config(&candidate), Err(ModuleConfigError { field, reason: "unknown_module" }));
-                }
-                let unsupported: ModulePolicy = serde_json::from_value(json!({
-                    "general": {"auction_response": ["fake_general_settings"]},
-                    "general_settings": {"fake_general_settings": {"settings": {"threshold": -1_i64}}}
-                })).unwrap();
-                unsupported.validate().unwrap();
-                assert_eq!(validate_config(&unsupported), Err(ModuleConfigError { field: "modules.general", reason: "unsupported_stage" }));
-                let missing: ModulePolicy = serde_json::from_value(json!({
-                    "general": {"bidder_request": ["fake_general_settings"]}
-                })).unwrap();
-                missing.validate().unwrap();
-                assert_eq!(validate_config(&missing), Err(ModuleConfigError { field: "fake_settings", reason: "fake_required" }));
-                let empty: ModulePolicy = serde_json::from_value(json!({})).unwrap();
-                empty.validate().unwrap();
-                validate_config(&empty).expect("inactive omitted owners must not be invoked");
-                let blocked: ModulePolicy = serde_json::from_value(json!({
-                    "enrichment": ["fake_enrichment_settings"],
-                    "enrichment_settings": {"fake_enrichment_settings": {"settings": {"validation_control": "record"}}},
-                    "general": {"auction_response": ["fake_general_settings"]}
-                })).unwrap();
-                blocked.validate().unwrap();
-                assert_eq!(validate_config(&blocked), Err(ModuleConfigError { field: "modules.general", reason: "unsupported_stage" }));
-                let earlier_probe: ModulePolicy = serde_json::from_value(json!({
-                    "enrichment_settings": {"fake_enrichment_settings": {"settings": {"validation_control": "probe"}}}
-                })).unwrap();
-                earlier_probe.validate().unwrap();
-                assert_eq!(validate_config(&earlier_probe), Err(ModuleConfigError { field: "fake_validation_calls", reason: "fake_zero" }));
-                let multiple_stages: ModulePolicy = serde_json::from_value(json!({
-                    "general": {"bidder_request": ["fake_general_settings"], "raw_bidder_response": ["fake_general_settings"]},
-                    "general_settings": {"fake_general_settings": {"settings": {"validation_control": "record"}}}
-                })).unwrap();
-                multiple_stages.validate().unwrap();
-                validate_config(&multiple_stages).unwrap();
-                let general_probe: ModulePolicy = serde_json::from_value(json!({
-                    "general_settings": {"fake_general_settings": {"settings": {"validation_control": "probe"}}}
-                })).unwrap();
-                general_probe.validate().unwrap();
-                assert_eq!(validate_config(&general_probe), Err(ModuleConfigError { field: "fake_validation_calls", reason: "fake_one" }));
-                for (role, owner) in [
-                    ("enrichment", "fake_enrichment_settings"),
-                    ("analytics", "fake_analytics_settings"),
-                    ("general", "fake_general_settings"),
-                ] {
-                    let aggregate = format!("{role}_settings");
-                    let inactive: ModulePolicy = serde_json::from_value(json!({
-                        (aggregate.clone()): {(owner): {"settings": {"threshold": -1_i64}}}
-                    })).unwrap();
-                    inactive.validate().unwrap();
-                    assert_eq!(validate_config(&inactive), Err(ModuleConfigError { field: "fake_threshold", reason: "fake_negative" }));
-                    for active in [false, true] {
-                        let mut value = json!({(aggregate.clone()): {(owner): {"settings": {"require_banner": true}}}});
-                        if active {
-                            value[role] = if role == "general" { json!({"bidder_request": [owner], "raw_bidder_response": [owner]}) } else { json!([owner]) };
-                        }
-                        let candidate: ModulePolicy = serde_json::from_value(value).unwrap();
-                        candidate.validate().unwrap();
-                        assert_eq!(validate_config(&candidate), Err(ModuleConfigError { field: "fake_enabled", reason: if active { "fake_active" } else { "fake_inactive" } }));
-                    }
-                }
+                #membership_controls
+                #callback_controls
                 policy.general.bidder_request.clear();
                 policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
                 policy.validate().expect_err("inactive supplied settings are still validated");
