@@ -31,8 +31,12 @@ advisory plan review, then submit it non-draft for independent PRfection review.
 Only after current-head approval and the user's planning-merge decision may
 CREATOR merge it. Keep #284 open. Create a separate implementation worktree
 from updated `origin/main`; never append runtime code to the planning branch.
-The implementation PR uses `PRfection phase: implementation`, `Closes #284`
-and the actual merged planning commit.
+The implementation PR uses `PRfection phase: implementation`, `Refs #284`
+and the actual merged planning commit. On 2026-12-19 the user explicitly
+approved this narrow exception to Creator's usual `Closes #N` requirement:
+keep #284 open through the required post-merge readbacks, then close it
+manually only after they meet the acceptance criteria. This exception grants
+no merge, failed-check dismissal or deployment approval.
 
 Use @superpowers:executing-plans unless the user selects the other header
 workflow. Follow the installed Creator ownership wrapper for every mutating,
@@ -84,10 +88,15 @@ premise, and fake/negative controls stay distinct.
 
 This prerequisite is applied separately to the Rust/std packet before the
 staged repairs in Task 2 Step 7; to the compiler patch/options/source packet
-before the active identity-reader changes in Task 3 Step 3; and to the actual
+review in Task 3 Step 3 before applying its prepared readers in Task 4 Step 1; and to the actual
 resolved dependency packet in Task 4 Step 6 before GREEN and commit in Step 7.
-The compiler packet requires planning re-review and a new explicit maintainer
-decision under #47's contract, not retrospective approval after resolution.
+The Rust/std packet requires planning re-review and a new explicit maintainer
+decision **before Task 2 Step 7 repairs its gates**. Moving the confirmed
+toolchain target changes the bound compiler/std tuple and cited source
+bodies; choosing Rust 1.100.1 does not review that audited premise packet.
+The compiler packet likewise requires planning re-review and a new explicit
+maintainer decision under #47's contract, before applying Task 3's prepared
+reader changes in Task 4 Step 1, not retrospective approval after resolution.
 The resolved dependency packet also requires planning re-review and a new
 maintainer decision **before Task 4 Step 6 migrates N1**. Published
 `jsonschema-value` 0.66.1 removes the `num-cmp` dependency and replaces that
@@ -317,6 +326,14 @@ http 1.6.0                    bytes 1.12.2
   | `Thu, 27 Aug 2026 16:20:00 UT (c)` | `1787847600` |
   | `Thu, 27 Aug 2026 16:20:00 Z (c)` | `1787847600` |
   | `Thu, 27 Aug 2026 16:20:00 A (c)` (military-zone comment) | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 a (c)` | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 ut (c)` | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 Y (c)` | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 Z(c)` (no separator) | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 Z  (c)` (two spaces) | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 Z (c) (d)` (sequence) | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 Z (c(d))` (nested comment) | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 J (c)` | refused |
   | `27 Aug 12026 16:20:00 GMT` (extended year) | `317357367600` |
   | `Thu, 27 Aug 12026 16:20:00 GMT` | `317357367600` |
   | `Fri, 27 Aug 12026 16:20:00 GMT` (wrong weekday) | refused |
@@ -394,8 +411,10 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   `require_selection` masks their later premise checks. A failure there is
   not evidence of a dependency/checksum or `check_current_build` refusal.
 
-  Before changing either gate, complete the Rust/std premise audit and explicit
-  maintainer decision described in the prerequisite section. Repair only the
+  Before changing either gate, complete the Rust/std premise audit,
+  planning re-review and new explicit maintainer decision described in the
+  prerequisite section. Keep the old tuple frozen until that decision; the
+  user's toolchain target alone does not approve new std applicability. Repair only the
   audited release gates and their source citations, observing each distinct
   refusal before its repair; do not bypass the descriptor to manufacture RED.
   The twelve admitted-release inputs in `program_construction.rs`'s own tests
@@ -473,8 +492,9 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   any newly discovered upstream incompatibility as a staged test change.
   Task 3 prepares artifacts and changes only; do not claim a target-source
   RED or GREEN here. Task 4 Step 1 atomically switches the rebased tree,
-  requirements and approved readers, Step 2 resolves the graph, and Step 2a
-  first observes the new regression against that coherent target before its
+  requirements and approved readers, Step 2 resolves the graph, Step 3
+  completes cutoff holds and inspection, and Step 3a first observes the new
+  regression against that reviewed target before its
   compatibility repair. A Cargo unused-patch/locked-resolution error is setup
   failure, never an intended assertion RED. The whole compiler scripts in
   Task 6 remain the green gate.
@@ -521,16 +541,6 @@ cargo fetch --locked
 cargo fetch --locked --target wasm32-unknown-unknown --target wasm32-wasip1 --target wasm32-wasip2
 ```
 
-- [ ] **Step 2a: Observe the prepared compiler regression on the target graph.**
-  After Step 2 has produced a coherent lock with the active rebased path patch,
-  run the new owner-local regression prepared in Task 3 Step 5, using its
-  discovered test command with `--locked`. Record a nonzero dispatched test
-  count and the intended assertion failure, then make the minimal reviewed
-  compatibility repair and rerun it GREEN. Confirm the path patch is used;
-  setup/compilation/unused-patch failures do not count as the intended RED.
-  Do not pre-apply that regression's repair in the staged diff. Existing
-  patch replay and compiler/source contracts remain Task 6's complete gate.
-
 - [ ] **Step 3: Inspect every lock delta before proceeding.** Verify one SDK
   source, compatible provider type identity, exact audited tuple, the two
   intended path patches, replacement of yanked selections and the full retained
@@ -563,25 +573,27 @@ cutoff='2026-12-17T22:02:37.332925+00:00'
 git show "$implementation_base:Cargo.lock" > "$upgrade_tmp/baseline.lock"
 git show "$merged_main:Cargo.lock" > "$upgrade_tmp/merged-main.lock"
 python3 -I - "$upgrade_tmp/baseline.lock" "$workspace_root/Cargo.lock" "$cutoff" \
-  "$upgrade_tmp/merged-main.lock" "$merged_main" "$upgrade_tmp/main-inherited.json" <<'PY'
+  "$upgrade_tmp/merged-main.lock" "$merged_main" "$upgrade_tmp/main-inherited.json" \
+  "$upgrade_tmp/registry-status.json" <<'PY'
 import json, sys, time, tomllib, urllib.request
 from datetime import datetime
-baseline, current, cutoff, main_lock, main_sha, receipt = sys.argv[1:]
+baseline, current, cutoff, main_lock, main_sha, receipt, registry_receipt = sys.argv[1:]
 cutoff = datetime.fromisoformat(cutoff)
 def registry_entries(path):
     with open(path, 'rb') as lock:
         return {(p['name'], p['version'], p['source'], p.get('checksum', ''))
                 for p in tomllib.load(lock)['package']
                 if p.get('source', '').startswith('registry+')}
-delta = registry_entries(current) - registry_entries(baseline)
+current_entries = registry_entries(current)
+delta = current_entries - registry_entries(baseline)
 if not delta:
     sys.exit('refusing empty registry delta against the frozen implementation base')
 inherited = delta & registry_entries(main_lock)
 owned = delta - inherited
 if not owned:
     sys.exit('refusing a delta with no upgrade-owned registry entries')
-errors, main_rows = [], []
-for entry in sorted(delta):
+errors, main_rows, registry_rows = [], [], []
+for entry in sorted(current_entries):
     name, version, source, checksum = entry
     if source != 'registry+https://github.com/rust-lang/crates.io-index':
         sys.exit(f'unsupported registry source for {name} {version}')
@@ -590,6 +602,10 @@ for entry in sorted(delta):
     with urllib.request.urlopen(request, timeout=30) as response:
         meta = json.load(response)['version']
     after_cutoff = datetime.fromisoformat(meta['created_at']) > cutoff
+    registry_rows.append(dict(name=name, version=version, source=source,
+                              checksum=checksum, created_at=meta['created_at'],
+                              yanked=meta['yanked'], in_delta=entry in delta,
+                              main_inherited=entry in inherited))
     if entry in inherited:
         main_rows.append(dict(name=name, version=version, source=source,
                               checksum=checksum, created_at=meta['created_at'],
@@ -598,16 +614,27 @@ for entry in sorted(delta):
             print(f'main-inherited post-cutoff: {name} {version} ({main_sha})')
     if meta['yanked'] or (entry in owned and after_cutoff):
         errors.append(f'{name} {version}: main_inherited={entry in inherited}, '
-                      f'published={meta["created_at"]}, yanked={meta["yanked"]}')
+                      f'published={meta["created_at"]}, yanked={meta["yanked"]}, '
+                      f'in_delta={entry in delta}')
     time.sleep(1)
 with open(receipt, 'w') as output:
     json.dump(dict(merged_main=main_sha, inherited=main_rows), output, indent=2)
+with open(registry_receipt, 'w') as output:
+    json.dump(dict(merged_main=main_sha, registry=registry_rows), output, indent=2)
 print(f'{len(owned)} upgrade-owned registry entries checked; {len(inherited)} main-inherited entries recorded')
-print('\n'.join(errors) if errors else 'no upgrade-owned post-cutoff or yanked delta entries')
+print(f'{len(current_entries)} current registry entries checked for yanked status')
+print('\n'.join(errors) if errors else 'no upgrade-owned post-cutoff entries or yanked current registry entries')
 sys.exit(1 if errors else 0)
 PY
 ```
-  Expected: `no upgrade-owned post-cutoff or yanked delta entries` and exit 0.
+  Expected: `no upgrade-owned post-cutoff entries or yanked current registry entries`
+  and exit 0. Query every registry entry in the current lock for yanked
+  status, including unchanged entries; apply the publication cutoff only to
+  the upgrade-owned delta. `registry-status.json` records all current entries
+  and whether each belongs to the delta/inherited subset. A formerly safe
+  unchanged entry that is now yanked refuses too. Record its owning upstream
+  edge and exact blocker; resolve it or obtain the required explicit reviewed
+  decision rather than silently exempting unchanged entries.
   The fetched main reference must have enough history for one unambiguous
   merge base; missing objects or multiple merge bases block the check.
   `merged_main` is the latest common main ancestor already in HEAD, not an
@@ -669,6 +696,19 @@ test "$tls_status" -eq 0
   `json` and `rustls` plus the same three internal features. Any extra or
   missing feature (including `query`, `cookies` or `stream`), or an
   OpenSSL-stack package in the lock, makes the block exit 1.
+- [ ] **Step 3a: Observe the prepared compiler regression on the target graph.**
+  After Step 3 has completed all --precise cutoff holds and graph inspection,
+  run any new owner-local regression prepared in Task 3 Step 5, using its
+  discovered test command with `--locked`. Record a nonzero dispatched test
+  count and the intended assertion failure, then make the minimal reviewed
+  compatibility repair and rerun it GREEN. Confirm the path patch is used;
+  setup/compilation/unused-patch failures do not count as the intended RED.
+  If a later hold or resolution changes that compiler dependency closure,
+  repeat this regression's observed RED/repair/GREEN on the held target;
+  an earlier graph's result does not qualify the new one.
+  Do not pre-apply that regression's repair in the staged diff. Existing
+  patch replay and compiler/source contracts remain Task 6's complete gate.
+
 - [ ] **Step 4: Adapt actual direct API consumers.** Maintenance reqwest
   selects rustls explicitly with `ClientBuilder::tls_backend_rustls()`, so a
   later feature union cannot move it, and keeps TLS verification, redirects,
@@ -683,10 +723,21 @@ test "$tls_status" -eq 0
   or more, and comments between date tokens; never compare the weekday after UTC
   conversion. Preserve the enumerated old acceptances that `Rfc2822` alone
   rejects: RFC-2822 three-digit-year interpretation, pre-1900 dates,
-  second 60 mapped to the existing Unix second 59, a military zone followed
-  by a comment (including `A` as well as `UT`/`Z`), and years of five or more
+  second 60 mapped to the existing Unix second 59, UT/military zones with
+  their trailing comment grammar, and years of five or more
   digits including a leading-zero year. Preserve those i64 results without
-  enabling `time/large-dates` anywhere. Normalize the original RFC year form
+  enabling `time/large-dates` anywhere.
+
+  After case-insensitive `UT` or any single ASCII letter `A`–`I`/`K`–`Z`,
+  accept the same zero-or-more comment sequence that time already accepts
+  after `GMT`, including optional leading whitespace before each comment,
+  no-separator forms, nesting and escapes. Normalize only the recognized
+  zero-offset zone token to GMT and preserve the complete suffix for the
+  existing comment parser; do not special-case three example strings.
+  `J`/`j` stays refused both bare and with comments. Keep rejecting trailing
+  whitespace after the final token/comment and every comment between date
+  tokens. Task 2's representative rows supplement this grammar rule.
+  Normalize the original RFC year form
   first (including the old two-/three-digit interpretation; four-digit
   `0126` means year 126), then map full year Y to
   `mapped = 2000 + Y.rem_euclid(400)`. Validate the mapped calendar date with
@@ -1166,16 +1217,56 @@ cargo metadata --locked --offline --format-version 1 --filter-platform wasm32-wa
   unselected and the AWS cohort's actual reachability. List every release held
   back at the cutoff in Task 4 Step 3 separately from inherited main selections.
   Freeze the immutable publication commit after the final main merge and
-  all adaptations. On that exact head rerun, in order, the complete Task 4
+  all adaptations. Before generating head-bound receipts, run this
+  self-contained input guard from the implementation worktree:
+
+```sh
+set -euo pipefail
+workspace_root="$(git rev-parse --show-toplevel)"
+cd "$workspace_root"
+upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
+mkdir -p "$upgrade_tmp"
+publication_head="$(git rev-parse --verify 'HEAD^{commit}')"
+input_status="$(git status --porcelain --untracked-files=all -- \
+  Cargo.lock .tool-versions ':(glob)**/Cargo.toml' .cargo)"
+test -z "$input_status"
+printf '%s\n' "$publication_head" > "$upgrade_tmp/publication-head"
+printf 'publication inputs match HEAD %s\n' "$publication_head"
+```
+
+  Expected: exit 0 and the exact full publication head. Staged, unstaged or
+  untracked matching manifests, lock/tool selection and Cargo configuration
+  refuse; unrelated output files do not change this input guard's scope.
+  A git-status failure refuses before the emptiness test. On that exact head
+  rerun, in order, the complete Task 4
   Step 3 cutoff block and TLS block, Task 4 Step 4 chrono/time guard block,
   and Task 1 Step 1's self-contained tag block (not the no-clobber initializer).
   Keep the original implementation-base record unchanged. This reruns the
-  live non-yanked/cutoff partition, all four reqwest roots and OpenSSL lock
+  live yanked status for **every current registry entry**, the
+  upgrade-owned-delta cutoff partition, all four reqwest roots and OpenSSL lock
   exclusion, both CLI chrono absences and the time feature exclusion. Manually
   inspect the freshly printed inverted chrono parent tree as required there.
   Record these fresh commands/exits/results and the cutoff block's newly
-  captured `merged_main` and `main-inherited.json` receipt for this head;
-  Task 4's earlier receipt is not final evidence. Store the head-bound receipt
+  captured `merged_main`, `main-inherited.json` and full
+  `registry-status.json` receipts for this head; Task 4's earlier receipts
+  are not final evidence. After all four blocks, independently recheck the
+  saved head and input cleanliness before publishing those receipts:
+
+```sh
+set -euo pipefail
+workspace_root="$(git rev-parse --show-toplevel)"
+cd "$workspace_root"
+upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
+publication_head="$(cat "$upgrade_tmp/publication-head")"
+test "$(git rev-parse --verify 'HEAD^{commit}')" = "$publication_head"
+input_status="$(git status --porcelain --untracked-files=all -- \
+  Cargo.lock .tool-versions ':(glob)**/Cargo.toml' .cargo)"
+test -z "$input_status"
+printf 'publication head and inputs unchanged: %s\n' "$publication_head"
+```
+
+  Expected: exit 0 with that same full head. Any intervening head or input
+  change invalidates the receipt set. Store the head-bound receipt
   in the PR/CI evidence rather than creating a commit solely to record its
   own SHA. Any subsequent commit or main merge invalidates this checkpoint:
   rerun all four blocks, the applicable CI and review at the changed head.
@@ -1200,19 +1291,28 @@ cargo metadata --locked --offline --format-version 1 --filter-platform wasm32-wa
 - [ ] **Step 5: Merge/close/clean only under the Creator gates.** After accepted
   findings, passing applicable current-head checks and the user's required
   merge decision, merge with the head guard and read back the default-branch
-  merge SHA. Verify #284's delivered accepted scope and closure; never close
-  epic #12 merely because this child completes. Then read back the first
+  merge SHA. Under the user's approved `Refs #284` exception, keep #284
+  open while reading back the required post-merge results; merge alone does
+  not close or complete the issue. Never close epic #12 merely because this
+  child completes. Read back the first
   `refresh-gvl` run on main, either the next scheduled run or a dispatch on
   main with the user's approval: it succeeds, and record which hosts its log
   shows it fetched from. Record the merged archive's GCL expiry and read back
   the first run at or after it, which must fetch `cmplist.consensu.org` and
   succeed. Also read back the first scheduled drift run, which may fail only
   on the known source-digest message, never on build or timeout. Post the
-  results on #284. The cycle is not complete until the refresh runs pass.
-  Report a failure to the user at once as a regression, because the build
-  gate turns red at that expiry. Reopen #284 only with the user's explicit
-  approval and a stated rationale under `.github/PROJECT.md`; report the
-  pending decision rather than silently moving the issue backward. Clean only this phase's
+  results on #284. Only after the refresh readbacks pass, the drift
+  readback meets its existing criterion and the remaining acceptance scope
+  is verified, post a `CREATOR: ` closure record naming the default-branch
+  merge SHA and those results, close #284 as completed, and read back its
+  closed state. Use a structured body/file for the closure record. The
+  cycle is incomplete until those requirements are met.
+
+  Report a failure to the user at once as a regression and keep #284 open,
+  because the build gate turns red at that expiry. If another actor already
+  closed it, reopening still requires the user's explicit approval and a
+  stated rationale under `.github/PROJECT.md`; do not silently move its state
+  backward. Clean only this phase's
   merged, owned worktree/branches/resources, using `prf_unowned` and
   non-forcing removal. Retain shared caches, unowned files, unmerged work and
   other cycles.

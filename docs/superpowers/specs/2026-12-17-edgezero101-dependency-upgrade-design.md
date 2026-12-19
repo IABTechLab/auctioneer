@@ -13,7 +13,10 @@ approval. Specification/plan and implementation use separate PRs. On
 review: the maintenance `reqwest` backend and features, the registry cutoff
 hold and the scheduled-workflow owners. The user also decided to use the
 latest rustls release instead of the SDK's unused 0.23.48 pin, and to remove
-`chrono`.
+`chrono`. On 2026-12-19 the user approved using `Refs #284` instead of
+Creator's usual implementation-PR closing keyword, keeping the issue open
+through the required post-merge checks and closing it manually only after
+they meet acceptance. No implementation or merge approval is implied.
 
 ## Outcome and scope
 
@@ -206,8 +209,13 @@ The initial direct changes include the following substantive migrations:
   second-60 handling with numeric offsets. Keep leap-day validation and
   refuse arithmetic overflow. Do not enable `time/large-dates` or widen
   any time value, catalogue date contract or freshness overflow boundary.
-  The plan enumerates comment refusals at every date/time token boundary,
-  allowing only the characterized trailing-zone comment forms. Retain an
+  The plan enumerates comment refusals at every date/time token boundary.
+  After case-insensitive UT or a single ASCII letter A–I/K–Z, preserve the
+  same zero-or-more comment sequence time accepts after GMT, including
+  optional leading whitespace, adjacent/nested comments and escapes. J/j
+  remains refused, and trailing whitespace after a token/comment still
+  refuses. Normalize only that recognized zero-offset zone token, retaining
+  the suffix for the existing parser rather than special-casing examples. Retain an
   end-to-end freshness control: an Expires-only lifetime extending to year
   12026 is still refused by the existing normal-range checked-add guard,
   even though the header parser returns its old wide epoch value.
@@ -262,6 +270,12 @@ Before changing a reviewed version/checksum/feature/release, audit each new
 source body and cited line and obtain the explicit maintainer decision required
 by [#47's premise contract](2026-11-22-schema-validation-resources-design.md).
 Old numeric approvals do not approve a new source-bound premise packet.
+The Rust/std packet specifically requires planning re-review and a new
+maintainer decision before changing its live release/source gates: the
+selected toolchain target changes the bound compiler/std tuple and its
+cited bodies, and selecting that release does not approve the audited
+premise packet. The compiler and resolved dependency packets have the same
+review-before-migration requirement.
 
 The selected `jsonschema-value` 0.66.1 archive (SHA-256
 `2a339befdd8d68a7f4c4d0a68cd31daf31808a292395a9a48d193c7cd02fa066`)
@@ -372,9 +386,13 @@ The implementation must establish all of the following:
    changed upgrade-owned registry selection at the cutoff, records inherited
    main post-cutoff selections separately and records every retained
    older/prerelease source with its owner and required decision. Rerun the
-   cutoff/non-yanked partition, full TLS guards, chrono/time guards and
+   full current-registry yanked check, upgrade-owned-delta cutoff partition,
+   full TLS guards, chrono/time guards and
    official-tag check at the immutable publication head after the final main
-   merge; any subsequent head change invalidates those receipts.
+   merge. Assert tracked/staged/untracked dependency inputs match HEAD
+   before and after the checks; any subsequent head or input change
+   invalidates those receipts. Unchanged entries yanked after the base are
+   included and require resolution or a named, explicitly reviewed blocker.
 2. New compiler archives/patches, generated ABI, rejection cases, constructor
    and cache lifetime controls, source/feature identity and all affected
    current resource premises pass their owning controls without weakened gates.
@@ -405,7 +423,10 @@ The implementation must establish all of the following:
    distinct. No required job is disabled or dismissed by this upgrade.
 7. Independent review accepts the current head, the maintainer makes the
    applicable merge/retained-version decisions, and the delivered issue scope
-   is verified before closure. Until then, #284 remains open.
+   is verified before closure. Under the user's approved exception, the
+   implementation PR uses `Refs #284`; keep #284 open through the required
+   post-merge readbacks, then close it manually with the merge SHA/results
+   and verify its closed state. Until then, #284 remains open.
 
 The delivery plan must name exact files and complete commands from
 [development/test ownership](../../testing/development.md) and the actual
