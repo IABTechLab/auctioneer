@@ -328,10 +328,6 @@ jobs:
         if: matrix.lane == 'cli'
         run: bash .github/workflows/scripts/test/check-cli-socket-isolation-fixtures.sh
 
-      - name: Capture independent provider-policy native layouts
-        if: matrix.lane == 'cli'
-        run: bash .github/workflows/scripts/test/inspect-provider-policy-layout.sh
-
       - name: Test Rust resource qualification and provider harnesses
         timeout-minutes: 45
         if: matrix.lane == 'cli'
