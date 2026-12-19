@@ -155,6 +155,18 @@ fn render_admission(
     }
     let timing = render_timing_admission();
     Ok(quote! {
+        fn validate_timing<T: ::validator::Validate>(
+            timing: Option<&T>, required: bool, field: &'static str,
+        ) -> Result<(), ModuleConfigError> {
+            match (timing, required) {
+                (Some(value), _) => value.validate().map_err(|_error| ModuleConfigError {
+                    field, reason: "invalid"
+                }),
+                (None, true) => Err(ModuleConfigError { field, reason: "required" }),
+                (None, false) => Ok(()),
+            }
+        }
+
         #[doc = "Check compiled membership, timing and borrowed owner semantics after structural validation."]
         #[doc = "This does not grant runtime activation, qualification or resource admission."]
         #[doc = ""]
@@ -171,29 +183,17 @@ fn render_admission(
 
 fn render_timing_admission() -> TokenStream {
     quote! {
-        {
-            use ::validator::Validate as _;
-            if let Some(timing) = &policy.request_timing {
-                timing.validate().map_err(|_error| ModuleConfigError {
-                    field: "modules.request_timing", reason: "invalid"
-                })?;
-            }
-            if policy.request_timing.is_none()
-                && (!policy.enrichment.is_empty()
-                    || !policy.general.processed_auction_request.is_empty()
-                    || !policy.general.bidder_request.is_empty())
-            {
-                return Err(ModuleConfigError { field: "modules.request_timing", reason: "required" });
-            }
-            if let Some(timing) = &policy.analytics_timing {
-                timing.validate().map_err(|_error| ModuleConfigError {
-                    field: "modules.analytics_timing", reason: "invalid"
-                })?;
-            }
-            if policy.analytics_timing.is_none() && !policy.analytics.is_empty() {
-                return Err(ModuleConfigError { field: "modules.analytics_timing", reason: "required" });
-            }
-        }
+        validate_timing(
+            policy.request_timing.as_ref(),
+            !policy.enrichment.is_empty()
+                || !policy.general.processed_auction_request.is_empty()
+                || !policy.general.bidder_request.is_empty(),
+            "modules.request_timing",
+        )?;
+        validate_timing(
+            policy.analytics_timing.as_ref(), !policy.analytics.is_empty(),
+            "modules.analytics_timing",
+        )?;
     }
 }
 
@@ -222,8 +222,10 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
     } else {
         quote! {
             let mut errors = ::validator::ValidationErrors::new();
-            #(if let Some(entry) = &self.#keys {
-                errors.merge_self(stringify!(#keys), ::validator::Validate::validate(&entry.settings));
+            #({
+                if let Some(entry) = &self.#keys {
+                    errors.merge_self(stringify!(#keys), ::validator::Validate::validate(&entry.settings));
+                }
             })*
             if errors.is_empty() { Ok(()) } else { Err(errors) }
         }
