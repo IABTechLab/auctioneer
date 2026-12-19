@@ -87,8 +87,10 @@ Readelf reported an unsupported relocation type 17 in that second archive.
 It is not used as a clean independent witness or as a substitute for the
 warning-free default archive's owner records.
 
-The Linux witness does not establish a macOS coroutine layout or guest
-layouts. Guest CLI rows remain explicitly labeled native substitutions.
+The GNU Linux witness does not establish a musl, macOS or guest coroutine
+layout. The test oracle's refreshed branch requires x86_64, Linux and GNU;
+other branches retain their earlier expectations pending their own witnesses.
+Guest CLI rows remain explicitly labeled native substitutions.
 The existing macOS-only exact owner assertion still requires its own updated
 compiler witness; no assertion is removed or relaxed here. All existing
 runtime, feature, strict-fit and resource tests remain mandatory hosted checks.
