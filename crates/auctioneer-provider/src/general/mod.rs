@@ -14,5 +14,5 @@ include!(concat!(env!("OUT_DIR"), "/module_general.rs"));
 /// Borrow linked declarations without constructing providers or granting activation.
 #[must_use]
 pub fn registrations() -> &'static [GeneralRegistration] {
-    &[]
+    COMPILED_GENERAL
 }

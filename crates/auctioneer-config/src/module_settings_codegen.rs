@@ -3,7 +3,7 @@
 use crate::bidder_settings_codegen::object_decoder;
 use crate::module_discovery::Discovery;
 use crate::module_manifest::{Adapter, Manifest, Role, SettingKind};
-use crate::modules::GeneralStage;
+use crate::modules::{Access, GeneralStage};
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::BTreeSet;
@@ -78,8 +78,9 @@ pub fn render_sources(
     adapter: Adapter,
     features: &BTreeSet<String>,
 ) -> Result<String, String> {
+    let rows = discovery.linked(role, adapter, features);
     let mut owners = Vec::new();
-    for row in discovery.linked(role, adapter, features) {
+    for row in &rows {
         let name = syn::parse_str::<syn::Ident>(&row.key).map_err(|error| error.to_string())?;
         let path = crate_dir
             .join("src")
@@ -89,7 +90,59 @@ pub fn render_sources(
         let source = path.to_str().ok_or("non UTF-8 module source path")?;
         owners.push(quote! { #[path = #source] pub(crate) mod #name; });
     }
-    Ok(quote! { #(#owners)* }.to_string())
+    let registrations = if role == Role::General {
+        let entries = rows
+            .iter()
+            .map(|row| render_general_registration(row))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        quote! { const COMPILED_GENERAL: &[GeneralRegistration] = &[#(#entries),*]; }
+    } else {
+        TokenStream::new()
+    };
+    let source: syn::File =
+        syn::parse2(quote! { #(#owners)* #registrations }).map_err(|error| error.to_string())?;
+    Ok(quote! { #source }.to_string())
+}
+
+fn render_general_registration(row: &Manifest) -> Result<TokenStream, syn::Error> {
+    let owner = syn::parse_str::<syn::Ident>(&row.key)?;
+    let key = row.key.as_str();
+    let resource_contract = row.resource_contract.as_str();
+    let ufpd = declared_access(row.data_access.ufpd);
+    let precise_geo = declared_access(row.data_access.precise_geo);
+    let transaction_ids = declared_access(row.data_access.transaction_ids);
+    let stages = row.stages.iter().copied().map(general_stage);
+    Ok(quote! {
+        GeneralRegistration {
+            key: #key, resource_contract: #resource_contract,
+            data_access: {
+                use ::auctioneer_config::modules::{Access, DataAccess};
+                DataAccess { ufpd: #ufpd, precise_geo: #precise_geo, transaction_ids: #transaction_ids }
+            },
+            stages: {
+                use ::auctioneer_config::modules::GeneralStage;
+                &[#(#stages),*]
+            },
+            factory: {
+                use crate::module_settings::general::SettingsMap;
+                fn create<'cfg>(settings: Option<&'cfg SettingsMap>) -> Box<dyn GeneralModule + 'cfg> {
+                    use crate::module_settings::general::#owner::Settings;
+                    let factory: GeneralFactory<Settings> = #owner::create_general;
+                    factory(settings.and_then(|entries| entries.#owner.as_ref()).map(|entry| &entry.settings))
+                }
+                create
+            },
+        }
+    })
+}
+
+fn declared_access(access: Access) -> TokenStream {
+    match access {
+        Access::Omit => quote! { Access::Omit },
+        Access::Optional => quote! { Access::Optional },
+        Access::Required => quote! { Access::Required },
+    }
 }
 
 fn render_admission(
@@ -395,6 +448,75 @@ mod tests {
             .unwrap()
     }
 
+    fn registration_keys(items: &[syn::Item]) -> Vec<String> {
+        let registrations = items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Const(record) = item else {
+                    return None;
+                };
+                (record.ident == "COMPILED_GENERAL").then_some(record)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            registrations.len(),
+            1,
+            "General declarations need one generated registration slice"
+        );
+        let syn::Expr::Reference(reference) = &*registrations[0].expr else {
+            panic!("registration slice must borrow a literal array");
+        };
+        let syn::Expr::Array(array) = &*reference.expr else {
+            panic!("registration slice must have explicit entries");
+        };
+        array
+            .elems
+            .iter()
+            .map(|entry| {
+                let syn::Expr::Struct(record) = entry else {
+                    panic!("literal registration required");
+                };
+                let key = record
+                    .fields
+                    .iter()
+                    .find(
+                        |field| matches!(&field.member, syn::Member::Named(name) if name == "key"),
+                    )
+                    .unwrap();
+                let syn::Expr::Lit(value) = &key.expr else {
+                    panic!("literal registration key required");
+                };
+                let syn::Lit::Str(key) = &value.lit else {
+                    panic!("string registration key required");
+                };
+                key.value()
+            })
+            .collect()
+    }
+
+    fn assert_owner_source(module: &syn::ItemMod, plain: &Path, gated: &Path) {
+        let source = match module.ident.to_string().as_str() {
+            "fake_plain" => plain.join("mod.rs"),
+            "fake_gated" => gated.join("mod.rs"),
+            other => panic!("unexpected generated owner: {other}"),
+        };
+        let meta = module
+            .attrs
+            .iter()
+            .find(|attribute| attribute.path().is_ident("path"))
+            .unwrap();
+        let syn::Meta::NameValue(value) = &meta.meta else {
+            panic!("literal source binding");
+        };
+        let syn::Expr::Lit(literal) = &value.value else {
+            panic!("literal source binding");
+        };
+        let syn::Lit::Str(path) = &literal.lit else {
+            panic!("literal source binding");
+        };
+        assert_eq!(Path::new(&path.value()), source);
+    }
+
     #[test]
     fn discovered_settings_generate_closed_role_maps_and_distinct_boolean_list_fields() {
         let fixture = Fixture::new();
@@ -495,28 +617,14 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-            let registrations = generated
-                .items
-                .iter()
-                .filter_map(|item| {
-                    let syn::Item::Const(record) = item else {
-                        return None;
-                    };
-                    (record.ident == "COMPILED_GENERAL").then_some(record)
-                })
-                .collect::<Vec<_>>();
             assert_eq!(
-                registrations.len(),
-                1,
-                "General declarations need one generated registration slice"
+                registration_keys(&generated.items),
+                if populated {
+                    vec!["fake_guard"]
+                } else {
+                    vec![]
+                }
             );
-            let syn::Expr::Reference(reference) = &*registrations[0].expr else {
-                panic!("registration slice must borrow a literal array");
-            };
-            let syn::Expr::Array(array) = &*reference.expr else {
-                panic!("registration slice must have explicit entries");
-            };
-            assert_eq!(array.elems.len(), usize::from(populated));
         }
     }
 
@@ -555,31 +663,25 @@ mod tests {
                 &render_sources(&found, fixture.root(), Role::General, adapter, &features).unwrap(),
             )
             .unwrap();
-            assert_eq!(sources.items.len(), expected.len());
+            assert_eq!(registration_keys(&sources.items), expected);
+            assert_eq!(sources.items.len(), expected.len().checked_add(1).unwrap());
+            assert_eq!(
+                sources
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, syn::Item::Mod(_)))
+                    .count(),
+                expected.len()
+            );
             for item in sources.items {
+                if let syn::Item::Const(record) = &item {
+                    assert_eq!(record.ident, "COMPILED_GENERAL");
+                    continue;
+                }
                 let syn::Item::Mod(module) = item else {
                     panic!("source wiring must be an ordinary generated module");
                 };
-                let source = match module.ident.to_string().as_str() {
-                    "fake_plain" => plain.join("mod.rs"),
-                    "fake_gated" => gated.join("mod.rs"),
-                    other => panic!("unexpected generated owner: {other}"),
-                };
-                let meta = module
-                    .attrs
-                    .iter()
-                    .find(|attribute| attribute.path().is_ident("path"))
-                    .unwrap();
-                let syn::Meta::NameValue(value) = &meta.meta else {
-                    panic!("literal source binding");
-                };
-                let syn::Expr::Lit(literal) = &value.value else {
-                    panic!("literal source binding");
-                };
-                let syn::Lit::Str(path) = &literal.lit else {
-                    panic!("literal source binding");
-                };
-                assert_eq!(Path::new(&path.value()), source);
+                assert_owner_source(&module, &plain, &gated);
             }
         }
     }

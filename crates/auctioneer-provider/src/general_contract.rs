@@ -1,5 +1,7 @@
 //! Pure local policy contracts. The engine constructs, funds and commits stages.
 
+use crate::module_settings::general::SettingsMap;
+use auctioneer_config::modules::{DataAccess, GeneralStage};
 use auctioneer_config_data::types::MediaType;
 
 /// Fixed failures; neither provider text nor rejected values cross this seam.
@@ -273,11 +275,9 @@ pub type GeneralFactory<S> = for<'cfg> fn(Option<&'cfg S>) -> Box<dyn GeneralMod
 pub struct GeneralRegistration {
     pub key: &'static str,
     pub resource_contract: &'static str,
-    pub data_access: auctioneer_config::modules::DataAccess,
-    pub stages: &'static [auctioneer_config::modules::GeneralStage],
+    pub data_access: DataAccess,
+    pub stages: &'static [GeneralStage],
     /// Only the generated wrapper may select an owner's borrowed settings.
     /// The engine must establish every admission gate before construction.
-    pub factory: for<'cfg> fn(
-        Option<&'cfg crate::module_settings::general::SettingsMap>,
-    ) -> Box<dyn GeneralModule + 'cfg>,
+    pub factory: for<'cfg> fn(Option<&'cfg SettingsMap>) -> Box<dyn GeneralModule + 'cfg>,
 }

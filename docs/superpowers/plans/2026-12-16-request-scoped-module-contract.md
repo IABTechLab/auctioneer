@@ -690,6 +690,23 @@ CI remains required. The effective runtime validator retains
   the descriptors and require hosted GREEN. These are compile/lifetime
   controls, not canonical runtime fakes, funding or activation; the common
   effective validator still refuses modules.
+  Hosted RED at `09df2c7`, secure job `155940808286`, executed the intended
+  missing-registration assertion: `test result: FAILED. 445 passed; 1 failed;
+  0 ignored; 0 measured; 0 filtered out; finished in 2.13s`, exit 101. The
+  new control observed zero generated slices rather than one. Both common
+  data-access move controls passed. This is functional generator RED, not
+  a compiler/lint or prerequisite failure; the separate factory consumer's
+  result and full current-head GREEN remain required.
+  The same head's existing settings job `155940808299` compiled and executed
+  the actual consumer, which observed zero registrations rather than the
+  two distinct owners: `test result: FAILED. 24 passed; 1 failed; 0 ignored;
+  0 measured; 0 filtered out; finished in 411.93s`, exit 101. This was the
+  sole failing parent case. After both functional REDs, implement the one
+  quote/syn-generated slice and its concrete owner wrappers, and connect the
+  getter without changing those consumer assertions. Extend the existing
+  feature/adapter source test to assert the same ordered registration keys,
+  retaining its exact owner-module count and every literal path assertion.
+  Preserve constructor/activation separation; hosted GREEN remains pending.
 - [ ] Give the canonical feature-gated fake of each role its one test-only
   manifest and generated isolated harness catalog. Test serving exclusion both
   with and without test support; add no production fake or hand-listed factory.
