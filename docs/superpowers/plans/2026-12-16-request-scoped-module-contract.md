@@ -793,6 +793,17 @@ General/Analytics contracts and isolated harness.
 
 ## Task 10: Review and verify the complete runtime delivery
 
+Compiler-source verification repair, 2026-12-19: retain the complete ordinary
+and development dispatch. The existing job at `2d00f3e` passed 1,174 ordinary
+source cases and 350 compiler controls but timed out during the required
+development replay; its development lint also identified a redundant Box
+replacement in a mutation fixture. Correct that mutation without changing its
+generated syntax or assertions. In the existing parser helper, introduce only
+the specification's finite, exact-byte, owned-clone syntax-data reuse and inline
+controls. Keep all authority checks and derivations fresh, preserve every job,
+target, timeout and required development case, and obtain hosted RED/GREEN and
+whole-matrix timing evidence. No local suite or cached result is authorized.
+
 - [ ] Update operator examples, role-authoring guidance and issue alignment to
   describe only implemented behavior. Remove superseded runtime paths at
   cutover rather than keeping compatibility readers or duplicate execution.
