@@ -708,7 +708,11 @@ mod tests {
 
     #[test]
     fn selected_native_candidate_funds_the_full_baked_aux_floor() {
-        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        let native_owners = if cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
             14_936_u64 + 4_008 + 1_040 + 256 + 32
         } else {
             19_160_u64 + 96 + 448 + 40
@@ -797,7 +801,11 @@ mod tests {
 
     #[test]
     fn node_growth_keeps_the_512_node_accounting_reference() {
-        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        let native_owners = if cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
             14_936_u64 + 4_008 + 1_040 + 256 + 32
         } else {
             19_160_u64 + 96 + 448 + 40
@@ -890,7 +898,11 @@ mod tests {
 
     #[test]
     fn shipped_baked_budget_leaves_256_mib_headroom() {
-        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        let native_owners = if cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
             14_936_u64 + 4_008 + 1_040 + 256 + 32
         } else {
             19_160_u64 + 96 + 448 + 40
@@ -1268,7 +1280,11 @@ mod tests {
     /// Pin every population and the independent complete auction equation.
     #[test]
     fn the_selected_row_names_every_funded_term() {
-        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        let native_owners = if cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
             14_936_u64 + 4_008 + 1_040 + 256 + 32
         } else {
             19_160_u64 + 96 + 448 + 40
