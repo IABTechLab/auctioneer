@@ -2097,8 +2097,16 @@ mod tests {
             metadata_manifest_key(SourceOwner::Current, current).unwrap(),
             key
         );
-        assert!(metadata_manifest_key(SourceOwner::Current, reference).is_err());
-        assert!(metadata_manifest_key(SourceOwner::Reference, current).is_err());
+        assert_eq!(
+            metadata_manifest_key(SourceOwner::Current, reference)
+                .expect_err("reference paths cannot use the current source owner"),
+            "metadata manifest path differs from its source owner"
+        );
+        assert_eq!(
+            metadata_manifest_key(SourceOwner::Reference, current)
+                .expect_err("current paths cannot use the reference source owner"),
+            "metadata manifest path differs from its source owner"
+        );
         for relative in [
             "fake_a/other.toml",
             "fake_a/nested/bidder.toml",
