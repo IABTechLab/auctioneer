@@ -17,6 +17,7 @@ pub mod endpoint_validator;
 pub mod enrichment;
 pub mod finalize;
 pub mod general;
+mod general_contract;
 mod general_membership;
 pub mod meta;
 mod module_config;

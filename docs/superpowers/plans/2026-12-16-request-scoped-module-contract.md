@@ -652,6 +652,12 @@ CI remains required. The effective runtime validator retains
   Use distinct role interfaces, not a universal module callback. Preserve the
   existing Bidder trait and sinks. No async, I/O, secret store or engine/SDK
   types enter the provider owner.
+  Concrete General declaration checkpoint, 2026-12-19: freeze the five
+  required methods, exact borrowed record fields, closed proposed-action
+  variants and lifetime-bound factory in this same specification. Keep action
+  transactions engine-owned and `acat` checks internal. Declarations are not
+  view construction, validators, factories, qualification or activation; those
+  remain open with the sibling role APIs and canonical isolated harness.
   - [x] Implement the specified borrowed General membership primitive with
     hosted tests-first controls for intersection, exclusion, stable order,
     no resurrection, empty/duplicate inputs, population bounds, atomic refusal
@@ -718,6 +724,18 @@ source-proof manifest, recognizers and completion/refusal controls.
   exact size expectations; remove that diagnostic after recording the witness.
   No expected value is inferred from a failing assertion or fitted to its
   difference, and no macOS, musl or guest witness is implied.
+  - [x] Verify strict no-default timing models and direct object guards.
+    At `ee7cc68`, hosted secure job `155742204765` ran
+    `cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`:
+    `443 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`, plus
+    `9 passed; 0 failed` root-shape controls. All five named timing controls
+    passed. This is structural-model GREEN, not semantic or runtime acceptance.
+  - [ ] Complete the generated semantic consumer's GREEN. At that same head,
+    job `155742204881` refused its initial synthetic library build on the
+    existing `child Cargo output limit`: `23 passed; 1 failed; 0 ignored`.
+    The underlying child result is unconfirmed because the runner discarded
+    its captured output. Preserve the original cap and failure, emit only
+    bounded prefixes after kill/reap, and diagnose the next hosted run.
 - [ ] Preserve the source proofs and `CommonSourceComplete`; add hosted RED/
   GREEN controls for each new seam and all missing-owner/limits refusals.
   Recheck prospective whole-request commits and supplemented receiver limits
@@ -737,6 +755,13 @@ between physical reserved time and a smaller existing advertisement. Keep the
 stamp private and non-cloneable; cap analytics lifetime before adding. This
 does not invoke modules, alter the current `tmax` path or satisfy timing,
 funding/source/host acceptance. No test target, job, default or reserve is added.
+At tests-first head `ee7cc68`, hosted secure job `155742204765` executed
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`.
+Its exchange summary was `318 passed; 13 failed; 0 ignored; 0 measured;
+0 filtered out`, exit 101. Exactly thirteen new behavior controls failed;
+the positive-submillisecond refusal control already passed. There was no
+compile/setup failure in this owner. Implement checked arithmetic without
+changing those fourteen tests, then require full current-head hosted GREEN.
 
 - [ ] Implement processed-General, ordered RTD patch commit/discard and
   receiver-General at the specified seams, with atomic bounded blocking

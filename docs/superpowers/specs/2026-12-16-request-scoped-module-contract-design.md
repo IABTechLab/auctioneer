@@ -692,6 +692,177 @@ The primitive does not implement blocking changes, choose a winner, invoke a
 provider, or authorize activation. Exact view/factory interfaces, all sibling
 stage receipts and funding/atomic-commit integration remain required below.
 
+#### Concrete General interfaces (implementation, 2026-12-19)
+
+The framework exports the following types through `general`; their
+implementation stays outside the scanned provider directories. These are
+pure declarations, not view construction, validated patches or activation.
+
+`GeneralModule: Send + Sync` has five required synchronous methods:
+
+```rust
+fn processed_auction_request(&self, facts: &ProcessedFacts<'_>,
+    actions: &mut dyn ProcessedActions) -> Result<AuctionDecision, GeneralError>;
+fn bidder_request(&self, facts: &BidderFacts<'_>,
+    actions: &mut dyn BidderActions) -> Result<ReceiverDecision, GeneralError>;
+fn raw_bidder_response(&self, facts: &RawResponseFacts<'_>,
+    actions: &mut dyn RawResponseActions) -> Result<(), GeneralError>;
+fn all_processed_bid_responses(&self, facts: &AggregateFacts<'_>,
+    actions: &mut dyn AggregateActions) -> Result<AuctionDecision, GeneralError>;
+fn auction_response(&self, facts: &FinalFacts<'_>)
+    -> Result<AuctionDecision, GeneralError>;
+```
+
+There is no default-success method. An unimplemented stage returns
+`GeneralError::UnsupportedStage`; generated stage membership must refuse
+unsupported invocation before construction. `AuctionDecision` is `Continue`
+or `RejectAuction`; `ReceiverDecision` is `Continue` or `RejectReceiver`.
+The other fixed errors are `MissingRequiredFact`, `InvalidAction`,
+`TaxonomyConflict` and `CapacityUnavailable`, never provider text.
+`GeneralFactory<S>` is `for<'cfg> fn(Option<&'cfg S>) ->
+Box<dyn GeneralModule + 'cfg>`. Generated type assignments check each owner's
+concrete factory without calling it during configuration validation. Actual
+construction remains after authorization, qualified capacity and funding.
+
+Stage records expose only these borrowed, engine-prevalidated projections:
+
+| Record | Fields |
+| --- | --- |
+| `RootBlocks` | Optional advertiser-domain, app-bundle and blocked-category slices of borrowed strings, plus optional category taxonomy. Absence remains distinct from present-empty; allowed categories stay engine-internal for the required conflict check. |
+| `BannerBlocks`, `AttributeBlocks` | Optional existing banner-type/attribute slices, or attribute slices for video/audio. |
+| `ImpressionFacts` | Original impression index, optional existing banner/video/audio blocking facts and native-format presence. No media object can be created through this view. |
+| `ReceiverFacts`, `RequestedEntryFacts` | Original receiver/plan index and requested/canonical names; each requested entry is one existing receiver/impression membership with its own stable entry index and original impression index. No alias lookup or replacement identity is exposed. |
+| `CandidateFacts` | Stable candidate index, original receiver/impression attribution, media type, optional domain/category/taxonomy/attribute facts and optional deal id. No price, currency, creative, notification URL, extension map or raw response. |
+| `OwnBlockingState` | Original receiver/alias index and only this module's effective root/impression blocking facts. The engine bounds and authorizes the view and retains its owner until the last consumer. |
+| `ProcessedFacts`, `BidderFacts` | Root/impression facts plus requested entries, or only the current receiver. |
+| `RawResponseFacts`, `AggregateFacts` | The scoped candidate slice plus the receiver's optional own blocking state, or validated aggregate candidates plus this module's bounded receiver states. |
+| `FinalFacts` | Selected-candidate facts only; not a mutable response, winner selector or whole bid object. |
+
+Codes use `i64` representation, not a new numerical range or protocol policy.
+Read-only codes must already be validated by the owning projection. Proposed
+codes below remain untrusted proposals until the engine's existing-shape,
+semantic, scope and capacity checks succeed. No `serde_json::Value`, arbitrary
+field path, request object or protected-field getter appears in this API.
+
+The literal record fields and borrowing forms are:
+
+```rust
+struct RootBlocks<'a> {
+    advertiser_domains: Option<&'a [&'a str]>,
+    app_bundles: Option<&'a [&'a str]>,
+    categories: Option<&'a [&'a str]>,
+    taxonomy: Option<i64>,
+}
+struct BannerBlocks<'a> {
+    types: Option<&'a [i64]>,
+    attributes: Option<&'a [i64]>,
+}
+struct AttributeBlocks<'a> { attributes: Option<&'a [i64]> }
+struct ImpressionFacts<'a> {
+    original_index: usize,
+    banner: Option<BannerBlocks<'a>>,
+    video: Option<AttributeBlocks<'a>>,
+    audio: Option<AttributeBlocks<'a>>,
+    has_native: bool,
+}
+struct ReceiverFacts<'a> {
+    original_index: usize,
+    requested: &'a str,
+    canonical: &'a str,
+}
+struct RequestedEntryFacts<'a> {
+    original_index: usize,
+    receiver: ReceiverFacts<'a>,
+    impression_index: usize,
+}
+struct CandidateFacts<'a> {
+    original_index: usize,
+    receiver: ReceiverFacts<'a>,
+    impression_index: usize,
+    media: auctioneer_config_data::types::MediaType,
+    advertiser_domains: Option<&'a [&'a str]>,
+    categories: Option<&'a [&'a str]>,
+    taxonomy: Option<i64>,
+    attributes: Option<&'a [i64]>,
+    deal_id: Option<&'a str>,
+}
+struct OwnBlockingState<'a> {
+    receiver_index: usize,
+    root: RootBlocks<'a>,
+    impressions: &'a [ImpressionFacts<'a>],
+}
+struct ProcessedFacts<'a> {
+    root: RootBlocks<'a>,
+    impressions: &'a [ImpressionFacts<'a>],
+    requested_entries: &'a [RequestedEntryFacts<'a>],
+}
+struct BidderFacts<'a> {
+    receiver: ReceiverFacts<'a>,
+    root: RootBlocks<'a>,
+    impressions: &'a [ImpressionFacts<'a>],
+}
+struct RawResponseFacts<'a> {
+    receiver: ReceiverFacts<'a>,
+    candidates: &'a [CandidateFacts<'a>],
+    blocking_state: Option<&'a OwnBlockingState<'a>>,
+}
+struct AggregateFacts<'a> {
+    candidates: &'a [CandidateFacts<'a>],
+    blocking_states: &'a [OwnBlockingState<'a>],
+}
+struct FinalFacts<'a> { selected: &'a [CandidateFacts<'a>] }
+```
+
+These records and fields are public, but are borrowed read-only in hooks;
+constructing a record outside the engine is not an authorization token. The
+engine alone supplies the stage inputs after projection/funding admission.
+There is no `Default` or raw-request conversion. No module is given another
+module's state or a receiver state withheld by that stage's authorized view.
+Requested-entry membership is not a synthesized receiver/impression Cartesian
+product. Processed masks address each existing pair's `original_index`;
+filtering never renumbers survivors. Removing one pair affects only that
+receiver on that impression; removing all pairs for a receiver removes it
+from dispatch without reindexing other identities.
+
+Action interfaces expose only the following `Result<(), GeneralError>`
+operations. They are implemented by the engine over its funded staged
+transaction; modules receive no concrete mutable handle, reset/replace
+operation, backend accessor or `finish` method:
+
+- `ProcessedActions`: `add_blocking(BlockingAddition<'_>)`,
+  `restrict_to(&[usize])`, `exclude(&[usize])`.
+- `BidderActions`: `add_blocking(BlockingAddition<'_>)` only.
+- `RawResponseActions`, `AggregateActions`: `restrict_to(&[usize])` and
+  `exclude(&[usize])`, bound to their different original candidate scopes.
+
+`BlockingAddition` is closed: advertiser-domain/app-bundle string slices;
+category strings with their single taxonomy; existing-impression banner-type
+codes; or existing-impression media-attribute codes. The attribute-media enum
+contains only Banner, Video and Audio. There is no standalone taxonomy setter,
+media creation, generic JSON patch or candidate edit. The transaction applies
+the previously specified atomicity, taxonomy, monotonic union and sticky
+refusal rules across all action interfaces; an ignored error still invalidates
+the complete stage. The engine alone finishes and commits after sibling
+validation. No declaration here supplies those still-required validators,
+qualified factories, canonical isolated fakes or source/funding receipts.
+
+The literal proposed-action variants are:
+
+```rust
+enum AttributeMedia { Banner, Video, Audio }
+enum BlockingAddition<'a> {
+    AdvertiserDomains(&'a [&'a str]),
+    AppBundles(&'a [&'a str]),
+    Categories { taxonomy: i64, values: &'a [&'a str] },
+    BannerTypes { impression_index: usize, values: &'a [i64] },
+    MediaAttributes {
+        impression_index: usize,
+        media: AttributeMedia,
+        values: &'a [i64],
+    },
+}
+```
+
 #### Schema receipt, bounds and funding
 
 Implementation authorization, 2026-12-18: after the provider-owner migration,
