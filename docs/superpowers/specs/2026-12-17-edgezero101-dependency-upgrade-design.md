@@ -186,17 +186,25 @@ The initial direct changes include the following substantive migrations:
   delete the workspace and `auctioneer-cli` declarations. The plan's HTTP-date
   table is the enumerated compatibility contract, not a claim that the parsers
   have identical RFC 2822 grammars. Keep refusing a wrong local weekday,
-  trailing whitespace, offsets of 24 hours or more and comments between date
-  tokens. Weekdays refer to the local calendar date before UTC conversion,
+  trailing whitespace (including tabs and whitespace after a comment),
+  whitespace after the seconds colon, offsets of 24 hours or more and comments
+  between date tokens. Weekdays refer to the local calendar date before UTC conversion,
   including the late-evening `-0500` pair. Preserve the table's legacy positive
   cases through owner-local compatibility handling: three-digit-year
   interpretation, pre-1900 dates, second 60 with the old Unix-second result,
   and military zones followed by a comment (`A` as well as `UT`/`Z`), plus
   years of five or more digits, including leading-zero forms. Preserve the
   old chrono-supported range using checked 400-year Gregorian mapping in the
-  existing helper: validate at `2000 + Y.rem_euclid(400)` and add the signed
-  whole-cycle seconds to its i64 result. Keep weekday/leap-day/offset checks
-  and refuse arithmetic overflow. Do not enable `time/large-dates` or widen
+  existing helper: validate the calendar at `2000 + Y.rem_euclid(400)` and add
+  signed whole-cycle seconds to the mapped UTC i64 result. Explicitly check
+  the supplied local weekday and sub-24-hour numeric offset; time's parser
+  alone does not enforce them. Bind the original local date and reconstructed
+  UTC instant to chrono's `MIN_YEAR = -262143` through `MAX_YEAR = 262142`,
+  not only the mapped/local year. A local last-day input whose offset crosses
+  into UTC year 262143 refuses; the enumerated year-0000 input that crosses
+  into year -1 still accepts. Preserve four-digit year 0126 as year 126 and
+  second-60 handling with numeric offsets. Keep leap-day validation and
+  refuse arithmetic overflow. Do not enable `time/large-dates` or widen
   any time value, catalogue date contract or freshness overflow boundary.
   The plan enumerates comment refusals at every date/time token boundary,
   allowing only the characterized trailing-zone comment forms. Retain an
@@ -254,6 +262,19 @@ Before changing a reviewed version/checksum/feature/release, audit each new
 source body and cited line and obtain the explicit maintainer decision required
 by [#47's premise contract](2026-11-22-schema-validation-resources-design.md).
 Old numeric approvals do not approve a new source-bound premise packet.
+
+The selected `jsonschema-value` 0.66.1 archive (SHA-256
+`2a339befdd8d68a7f4c4d0a68cd31daf31808a292395a9a48d193c7cd02fa066`)
+drops the `num-cmp` dependency and introduces different in-crate comparison
+code at `src/num_cmp.rs`. #47's N1 basis binds the old `num-cmp` archive and
+path; this changes its technical premise and coverage, even if the numerical
+ceilings remain unchanged. Require planning re-review and a new explicit
+maintainer decision on the audited N1/runtime packet before migrating the
+live helper projection's package list/edges or the validator's seven-package
+count and rows. The current plan does not grant that future decision.
+Stage the report's `RegistryBinding` projection refusal before observing
+`validate_helper_runtime_dependencies`; do not bypass or conflate them.
+If the new source cannot satisfy the unchanged ceilings, stop for review.
 Independent registry/archive/compiler sources supply new expectations; copying
 the upgraded lock/observed output into an oracle is insufficient. Preserve all
 refusal, coefficient, final completeness and historical-evidence gates.
@@ -296,10 +317,16 @@ provider tools change only when their actual supported path requires it.
 ## Active identities, evidence and Trusted Server
 
 Update active SDK/codec-source controls, the Axum resource profile, CLI
-qualification/resource identities, current fixture parsers and the CI SDK
-locator with the new source and audited tuple. Search implementation, scripts
-and current documentation; preserve historical source snapshots and baseline
-validation. Readers must continue rejecting missing, duplicate, mixed and
+qualification/resource identities, `qualification_harness.rs::offline_input`,
+current fixture parsers and the CI SDK locator with the new source and audited
+tuple. SDK-source negatives must each retain an accepted before-state and
+change exactly one of repository, selector, tag or resolved commit from the
+new canonical identity; old literals differing in multiple components are
+not independent controls. Search implementation, scripts
+and current documentation, including the old SDK commit and compiler version.
+Classify `docs/bidders/schema-qualification.md`'s current compiler status
+separately from its dated checkpoint narrative. Preserve historical source
+snapshots and baseline validation. Readers must continue rejecting missing, duplicate, mixed and
 malformed source populations. Do not create another pin registry.
 
 Keep the raw-model feature-off boundary and the optional engine graph intact.
@@ -325,7 +352,11 @@ unretained archive versions from `vendor-list.consensu.org`, but the job
 contacts `cmplist.consensu.org` only once the recorded GCL lifetime, currently
 about seven days, has expired. If that fetch fails, the archive stays
 expired: the build gate is red and enforced traffic takes the stale-GCL
-fail-closed path. Exercise both hosts before merge, and read back the first
+fail-closed path. The plan's manifest removal is a deliberate one-off
+verification exception to the documented IAB GVL/GCL cache-period reuse rules,
+limited to the two specified native/Linux runs. It is not the normal refresh
+procedure; additional forced retries need a further decision.
+Exercise both hosts before merge, and read back the first
 post-merge runs before the cycle is complete.
 
 ## Acceptance and verification
@@ -340,7 +371,10 @@ The implementation must establish all of the following:
    1.100.1, replaces yanked selections where resolvable, holds every added or
    changed upgrade-owned registry selection at the cutoff, records inherited
    main post-cutoff selections separately and records every retained
-   older/prerelease source with its owner and required decision.
+   older/prerelease source with its owner and required decision. Rerun the
+   cutoff/non-yanked partition, full TLS guards, chrono/time guards and
+   official-tag check at the immutable publication head after the final main
+   merge; any subsequent head change invalidates those receipts.
 2. New compiler archives/patches, generated ABI, rejection cases, constructor
    and cache lifetime controls, source/feature identity and all affected
    current resource premises pass their owning controls without weakened gates.

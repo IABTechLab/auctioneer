@@ -52,15 +52,15 @@ focused local checks diagnose changes without duplicating its heavy jobs.
 | Selection | `Cargo.toml`, `Cargo.lock`, `.tool-versions`: reviewed requirement/SDK/tool changes and complete resolution; `crates/auctioneer-cli/Cargo.toml`: remove `chrono` while preserving the existing time feature/range boundary; do not enable `large-dates`. Preserve feature forwarding and local workspace metadata. |
 | Compiler patch | `vendor/jsonschema-macros-core/`, new authentic `vendor/jsonschema-macros-core-0.66.1.crate`, three versioned patches under `vendor/patches/`, `vendor/README.md`: current source and replay contract. Retain historical archives/patches. |
 | Compiler controls | `crates/auctioneer-bidder/tests/schema_vendor/mod.rs`, `schema_build/mod.rs`, `schema_build/schema_regex_vendor/mod.rs`, `schema_build_cases/mod.rs`, `schema_compiler_controls.rs`, `schema_matchers/mod.rs`, `schema_residency/descriptor.rs`, `schema_source_conformance.rs`, `schema_build/compiler_layout.rs` and `schema_residency/program_construction.rs`: active compiler/layout/release gates and synthetic controls; adapt only after the source-premise audit. |
-| Reviewed resource premises | `crates/auctioneer-bidder/tests/schema_validation/{operations/premises/mod.rs,handoff/source/mod.rs,report/mod.rs}`: merged #47's registry, helper-runtime, feature/checksum and Rust-release bindings, including the handoff's independent `assert_registry_projection` literal oracle; retain independent refusal controls. No numeric or approval change follows from updating an identity. |
-| Synthetic registry fixtures | `crates/auctioneer-bidder/tests/schema_build/regex_dependencies.rs`: its old-version/checksum literals are fake test fixtures, not reviewed live pins. Live metadata extraction must continue to observe the actual graph. |
+| Reviewed resource premises | `crates/auctioneer-bidder/tests/schema_validation/{operations/premises/mod.rs,handoff/source/mod.rs,report/mod.rs}`: merged #47's registry, helper-runtime, feature/checksum and Rust-release bindings, including the handoff's independent `assert_registry_projection` literal oracle; and `crates/auctioneer-bidder/tests/schema_build/regex_dependencies.rs::helper_runtime_registry`: live N1/U1 package and edge projection. Retain independent refusal controls. The target N1 implementation/coverage change requires planning re-review and a new maintainer decision. |
+| Synthetic registry fixtures | `crates/auctioneer-bidder/tests/schema_build/regex_dependencies.rs`: classify its fake old-version/checksum fixtures separately from the live reviewed `helper_runtime_registry` package list/edge contract above. Metadata extraction must observe the actual graph. |
 | Compiler diagnostics | `crates/auctioneer-macros/tests/conformance/fail/*.stderr`: Task 4 Step 5's reviewed, versioned diagnostic-expectation contract; preserve historical captures and rejection semantics. |
 | Current source citations | `crates/auctioneer-runtime/src/{auction_budget,bidder_credentials,bounded_json,budget}.rs`; `crates/auctioneer-bidder/tests/schema_{heap_layout,nfa_heap,onepass_bounds,onepass_construction,pool_heap}/` and `schema_nfa_heap/target.rs`: re-read cited dependency/std bodies and update current citations only when the new source supports the premise. |
-| SDK/decoder identity | `crates/auctioneer-core/tests/codec_pins.rs`, `.github/workflows/scripts/test/locate-pinned-sdk.sh`: new canonical source and independently audited decoder/parser tuple. |
+| SDK/decoder identity | `crates/auctioneer-core/tests/codec_pins.rs`, `crates/auctioneer-cli/tests/qualification_harness.rs`, `.github/workflows/scripts/test/locate-pinned-sdk.sh`: new canonical source and independently audited decoder/parser tuple. |
 | Core/runtime compatibility | `crates/auctioneer-core/src/{config,handlers,outbound,auction}/`, `crates/auctioneer-runtime/src/`, and existing owner-local tests: change only code implicated by the endpoint audit or actual diagnostics. Preserve portable logic, funding and privacy. |
 | CLI/archive compatibility | `crates/auctioneer-cli/src/{application.rs,maintenance/gvl/mod.rs,qualification/harness/commands.rs,qualification/harness/providers/mod.rs,bidders/resources/mod.rs,bidders/resources/review.rs,bidders/resources/records/mod.rs}`, `crates/auctioneer-config-data/build.rs`: actual API/source/codec consumers. |
 | Adapter contracts | Four existing adapter `src/` and test owners, particularly Axum `src/resource_profile.rs` and `tests/resource_profile.rs`; Cloudflare `wrangler.toml` and central worker-build pin; existing Fastly/Spin manifest and guest controls. No automatic scaffold file-layout cutover. |
-| Current identity/docs | `docs/testing/development.md`, `docs/testing/provider-handlers.md`, `docs/testing/resource-proof-ownership.md`, affected current deployment guides and source-bound evidence consumers. Historical records keep their original bytes. |
+| Current identity/docs | `docs/testing/development.md`, `docs/testing/provider-handlers.md`, `docs/testing/resource-proof-ownership.md`, `docs/bidders/schema-qualification.md`'s current compiler status (dated checkpoint sections remain historical), affected current deployment guides and source-bound evidence consumers. Historical records keep their original bytes. |
 | New evidence | `docs/testing/evidence/edgezero101-source-audit.md`, `docs/testing/evidence/edgezero101-upgrade-verification.md`: exact source classifications, final version/constraint delta and actual receipts. Do not mark expected commands executed. |
 
 Read `AGENTS.md`, `crates/AGENTS.md`, contribution/project policy, the spec and
@@ -87,8 +87,19 @@ staged repairs in Task 2 Step 7; to the compiler patch/options/source packet
 before the active identity-reader changes in Task 3 Step 3; and to the actual
 resolved dependency packet in Task 4 Step 6 before GREEN and commit in Step 7.
 The compiler packet requires planning re-review and a new explicit maintainer
-decision under #47's contract, not retrospective approval after resolution. The later
-resource reconciliation is not the first audit or approval point.
+decision under #47's contract, not retrospective approval after resolution.
+The resolved dependency packet also requires planning re-review and a new
+maintainer decision **before Task 4 Step 6 migrates N1**. Published
+`jsonschema-value` 0.66.1 removes the `num-cmp` dependency and replaces that
+crate's cast-based macros with different in-crate `src/num_cmp.rs` comparison
+code, including i128 and exact-f64 conversion paths. This is a technical N1
+premise/coverage change, not an identity-only substitution. Audit the new
+runtime basis, helper projection package list and edges, validator count
+(currently seven) and rows, source multiplicities and each required join.
+The new packet must establish applicability of the unchanged numerical
+ceilings; if it cannot, stop for a separately reviewed proposal. This plan
+does not approve that future packet or transfer #47's old approval to it.
+The later resource reconciliation is not the first audit or approval point.
 
 ## Task 1: Acquire exact source and close the SDK audit
 
@@ -181,7 +192,8 @@ printf '%s\n' "$implementation_base" | grep -Eq '^[0-9a-f]{40}$'
 [ "${#implementation_base}" -eq 40 ]
 git rev-parse --verify "$implementation_base^{commit}" >/dev/null
 git grep -n -e '1\.98\.1' -e '0\.62\.0' -e '1\.0\.229' -e '1\.0\.150' \
-  "$implementation_base" -- crates .github scripts > "$upgrade_tmp/old-pin-hits.txt"
+  -e 'cfcbfd2f41934176bef8f1c48b5a91a927a42e28' \
+  "$implementation_base" -- crates .github scripts docs > "$upgrade_tmp/old-pin-hits.txt"
 ```
 
   Extend the search with every old identity changed by the manifest/lock,
@@ -196,9 +208,14 @@ git grep -n -e '1\.98\.1' -e '0\.62\.0' -e '1\.0\.229' -e '1\.0\.150' \
   validate_dependencies,validate_helper_runtime_dependencies}`;
   `schema_validation/handoff/source/mod.rs`'s real-source dispatch;
   `schema_validation/report/mod.rs`'s current-build and recapture controls.
-  The old literals in `schema_build/regex_dependencies.rs` are synthetic
-  fixtures; its live metadata reader has no reviewed version constant. The
-  ownership table names these files. `schema_build/compiler_layout.rs` and
+  In `schema_build/regex_dependencies.rs` classify synthetic literals
+  separately from `helper_runtime_registry`'s live reviewed package list and
+  edge contract. `crates/auctioneer-cli/tests/qualification_harness.rs::offline_input`
+  is a live SDK-pin fixture: migrate its positive identity independently from
+  the spec, retaining the offline-success/no-deployed-readiness assertions.
+  `docs/bidders/schema-qualification.md`'s current 0.62.0 status is current
+  documentation; its dated checkpoint narrative and evidence remain frozen.
+  The ownership table names these files. `schema_build/compiler_layout.rs` and
   `schema_build/native_dwarf.rs` also contain deliberately fake compiler data:
   update only independently justified fixtures, never sweep every old version.
 
@@ -229,6 +246,22 @@ cargo --version
   whatever the lock currently contains. Keep positive-before-negative controls
   for missing, duplicate, mixed, renamed and malformed populations. Update
   independently authored synthetic fixtures; preserve legacy-baseline tests.
+  Rebuild each SDK-source negative from an independently authored accepted
+  `tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa` identity, changing
+  exactly one component. Assert the accepted before-state in each case:
+
+  | Negative | Sole changed component |
+  | --- | --- |
+  | Different tag | `tag=v1.0.0#05dabecf17dcaddb4a2afb1471faf8811b7adbaa` |
+  | Revision selector | `rev=05dabecf17dcaddb4a2afb1471faf8811b7adbaa#05dabecf17dcaddb4a2afb1471faf8811b7adbaa` |
+  | Different repository | `edgezero.git?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa`; keep the original scheme/owner |
+  | Different commit, including renamed-package provenance case | `tag=v1.0.1#0123456789abcdef0123456789abcdef01234567` |
+  | Old resolved revision | `tag=v1.0.1#cfcbfd2f41934176bef8f1c48b5a91a927a42e28` |
+
+  Keep expected strings independent of the implementation under test. Apply
+  the same single-component rule to the other SDK identity readers, including
+  locator/provider/resource controls; do not leave an old tag plus old commit
+  in a test that claims to isolate only one of them.
 - [ ] **Step 3: Set the independent expected tuple from the pinned SDK's
   manifest and actual decoder audits.** At minimum migrate these current rows;
   add any newly load-bearing codec providers the audits require:
@@ -296,6 +329,16 @@ http 1.6.0                    bytes 1.12.2
   | `Thu, 27 Aug 2026 16:20:00 UTC` | refused |
   | `Thursday, 27-Aug-26 16:20:00 GMT` (RFC 850) | refused |
   | `Thu Aug 27 16:20:00 2026` (asctime) | refused |
+  | `Thu, 27 Aug 2026 16:20: 00 GMT` (space after seconds colon) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 GMT` + tab | refused |
+  | `Thu, 27 Aug 2026 16:20:00 GMT (c) ` (space after comment) | refused |
+  | `27 Aug 0126 16:20:00 GMT` (four-digit year, no three-digit offset) | `-58170382800` |
+  | `Thu, 27 Aug 2026 23:59:60 -0500` (offset leap second) | `1787893199` |
+  | `31 Dec 262142 23:59:59 GMT` (last supported UTC second) | `8210266876799` |
+  | `31 Dec 262142 23:30:00 +0100` | `8210266871400` |
+  | `31 Dec 262142 23:30:00 -0100` (UTC crosses upper year limit) | refused |
+  | `01 Jan 262143 00:00:00 GMT` | refused |
+  | `01 Jan 0000 00:30:00 +0100` (UTC crosses into year -1) | `-62167221000` |
   | empty input | refused |
 
   Run them on the current `chrono` parser; every case passes:
@@ -310,6 +353,11 @@ cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli
   `-0500` pair deliberately crosses a UTC day boundary. Legacy positive
   rows are retained acceptances, not newly approved divergences. Characterize
   malformed adjacent year/offset/comment/second cases independently as well.
+  Bind year limits to chrono's original `MIN_YEAR = -262143` and
+  `MAX_YEAR = (i32::MAX >> 13) - 1 = 262142` and test the adjacent rejected
+  UTC crossing above. Preserve allowed whitespace around the other colons
+  while refusing whitespace after the seconds colon; do not generalize that
+  refusal to all time-token spacing.
 
   In the same owner, characterize the complete lifetime calculation with
   `freshness_` tests: received_at `2026-08-27T16:20:00Z`, no Age, zero
@@ -390,7 +438,11 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   registry checksum against independently queried package metadata, inventory
   the complete archive and source provenance, and retain its license. Preserve
   old archives and patches; never edit source-owned lockfiles in old captures.
-- [ ] **Step 2: Replay or port each patch in its established order.** Use the
+- [ ] **Step 2: Replay or port each patch in its established order in a staging tree.**
+  Create it under the implementation worktree's private Git output, outside
+  `vendor/jsonschema-macros-core/` and every active Cargo path patch. Do not
+  replace that active 0.62.0 tree or change its package version in Task 3.
+  Use the
   type-check, regex-initialization and explicit-cache contracts in
   `vendor/README.md`. Keep ordinary structured `quote`/`syn` generation,
   boolean-only explicit-cache ABI, no retry after cached constructor failure,
@@ -398,14 +450,16 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   Write the three `jsonschema-macros-core-0.66.1-*.patch` files with the existing
   suffixes. Do not drop a patch unless unpatched upstream passes the owning
   semantic/lifecycle controls and equivalent ownership is established.
-- [ ] **Step 3: Obtain the compiler-packet decision, then update active readers.**
+- [ ] **Step 3: Obtain the compiler-packet decision and prepare reader changes.**
   Review the authenticated new source, rebased patch/options and affected
   premise/call/layout correspondence from Steps 1–2. Complete the prerequisite
   protocol, planning re-review and explicit maintainer decision **before**
   changing live compiler identity or qualifying that candidate. A prepared
   patch rebase is not an approved new premise. If Step 2 would change a
   technical compiler/patch/options contract, return that proposal to planning
-  before adopting it. The exact owner files are in the ownership table. Retain tests rejecting
+  before adopting it. Prepare the reader/fixture changes as a separate
+  staged diff; leave their live identities unchanged until the coupled switch
+  in Task 4 Step 1. The exact owner files are in the ownership table. Retain tests rejecting
   unknown members, deletions, symlinks, partial replay and altered patches.
   Use the real new archive inventory and source-derived facts; do not replace
   independent semantics with hashes of whatever edited tree happens to exist.
@@ -416,14 +470,26 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
 - [ ] **Step 5: Prepare the owning controls for the coupled dependency switch.**
   Keep existing compiler rejection, constructor/cache initialization,
   explicit-ABI refusal and replay cases. Add a focused regression first for
-  any newly discovered upstream incompatibility; observe its intended failure
-  before repair. The whole compiler scripts in Task 6 are the green gate.
+  any newly discovered upstream incompatibility as a staged test change.
+  Task 3 prepares artifacts and changes only; do not claim a target-source
+  RED or GREEN here. Task 4 Step 1 atomically switches the rebased tree,
+  requirements and approved readers, Step 2 resolves the graph, and Step 2a
+  first observes the new regression against that coherent target before its
+  compatibility repair. A Cargo unused-patch/locked-resolution error is setup
+  failure, never an intended assertion RED. The whole compiler scripts in
+  Task 6 remain the green gate.
 
 ## Task 4: Switch declarations, resolve the graph and adapt direct consumers
 
 - [ ] **Step 1: Make the following coordinated root requirement changes.**
   Preserve surrounding metadata, default-feature choices and explicit features.
   Leave already-suitable broad ranges unchanged; they update in the lockfile.
+  In this same uncommitted switch, replace the active
+  `vendor/jsonschema-macros-core/` tree with Task 3's reviewed staged 0.66.1
+  tree and apply its approved active reader/fixture changes. Keep the authentic
+  archive and three rebased patches in their versioned final paths. The path
+  patch package version and `=0.66.1` requirement move together; do not run
+  `--locked` checks between the tree switch and Step 2's resolution.
 
 | Dependency | New requirement |
 | --- | --- |
@@ -454,6 +520,16 @@ cargo update
 cargo fetch --locked
 cargo fetch --locked --target wasm32-unknown-unknown --target wasm32-wasip1 --target wasm32-wasip2
 ```
+
+- [ ] **Step 2a: Observe the prepared compiler regression on the target graph.**
+  After Step 2 has produced a coherent lock with the active rebased path patch,
+  run the new owner-local regression prepared in Task 3 Step 5, using its
+  discovered test command with `--locked`. Record a nonzero dispatched test
+  count and the intended assertion failure, then make the minimal reviewed
+  compatibility repair and rerun it GREEN. Confirm the path patch is used;
+  setup/compilation/unused-patch failures do not count as the intended RED.
+  Do not pre-apply that regression's repair in the staged diff. Existing
+  patch replay and compiler/source contracts remain Task 6's complete gate.
 
 - [ ] **Step 3: Inspect every lock delta before proceeding.** Verify one SDK
   source, compatible provider type identity, exact audited tuple, the two
@@ -602,21 +678,33 @@ test "$tls_status" -eq 0
   `time::OffsetDateTime::parse(raw, &Rfc2822)` and its `unix_timestamp()`.
   Then run the Task 2 Step 6 tests unchanged and observe every differing
   case fail before adding compatibility handling. Refuse a contradicting
-  local weekday, trailing whitespace, numeric offsets of 24 hours or more,
-  and comments between date tokens; never compare the weekday after UTC
+  local weekday, trailing whitespace (including a tab or a space after a
+  comment), whitespace after the seconds colon, numeric offsets of 24 hours
+  or more, and comments between date tokens; never compare the weekday after UTC
   conversion. Preserve the enumerated old acceptances that `Rfc2822` alone
   rejects: RFC-2822 three-digit-year interpretation, pre-1900 dates,
   second 60 mapped to the existing Unix second 59, a military zone followed
   by a comment (including `A` as well as `UT`/`Z`), and years of five or more
   digits including a leading-zero year. Preserve those i64 results without
   enabling `time/large-dates` anywhere. Normalize the original RFC year form
-  first (including the old two-/three-digit interpretation), enforce the
-  original chrono-supported year range, and map full year Y to
-  `mapped = 2000 + Y.rem_euclid(400)`. Validate the date, local weekday and
-  offset using existing time parsing at that representable mapped year.
-  Then add `((Y - mapped) / 400) * 146097 * 86400` seconds using checked
-  integer operations; 400 Gregorian years contain 146097 days, a multiple
-  of seven. Reject invalid dates, weekday mismatch and arithmetic overflow;
+  first (including the old two-/three-digit interpretation; four-digit
+  `0126` means year 126), then map full year Y to
+  `mapped = 2000 + Y.rem_euclid(400)`. Validate the mapped calendar date with
+  time, but **explicitly** compare any supplied weekday with that local date
+  and check the parsed numeric offset is strictly below 24 hours before
+  conversion. time's Rfc2822 alone discards the weekday and accepts `+2400`/
+  `+2500`, so it is not those checks' oracle. Normalize the retained second-60
+  acceptances to second 59 before parsing, including numeric-offset cases.
+  Add `((Y - mapped) / 400) * 146097 * 86400` seconds to the mapped UTC
+  result using checked integer operations; 400 Gregorian years contain
+  146097 days, a multiple of seven. Bind both the original local-date range
+  and the final reconstructed UTC instant to chrono's supported interval
+  (`MIN_YEAR = -262143` through `MAX_YEAR = 262142`). In particular the
+  largest UTC epoch is `8210266876799`: the local `31 Dec 262142 23:30:00 -0100`
+  maps to a representable time year but its reconstructed UTC result exceeds
+  that bound and must refuse. Do not limit the UTC year to nonnegative values:
+  the enumerated year-0000/+0100 input crosses into year -1 and still accepts.
+  Reject invalid dates, weekday mismatch, range and arithmetic overflow;
   never normalize an invalid February 29 into March. The helper returns i64,
   so it needs no extended-range time value.
 
@@ -642,7 +730,12 @@ set -euo pipefail
 cargo tree --locked -p auctioneer-cli -e normal,build --prefix none > "$upgrade_tmp/cli-tree.txt"
 cargo tree --locked -p auctioneer-cli --no-default-features -e normal,build --prefix none >> "$upgrade_tmp/cli-tree.txt"
 cargo tree --locked --workspace --target all -e normal,build -i chrono --depth 1
-if grep '^chrono ' "$upgrade_tmp/cli-tree.txt"; then exit 1; fi
+if grep '^chrono ' "$upgrade_tmp/cli-tree.txt"; then
+  exit 1
+else
+  chrono_status=$?
+  test "$chrono_status" -eq 1
+fi
 cargo tree --locked --workspace --target all -e features -i time > "$upgrade_tmp/time-features.txt"
 if grep -Fq 'time feature "large-dates"' "$upgrade_tmp/time-features.txt"; then
   exit 1
@@ -652,8 +745,10 @@ else
 fi
 ```
 
-  Expected: every `cargo tree` exits 0; the inverted tree lists only
-  `worker v0.9.0` above `chrono`; both absence guards exit 0, and no selected
+  Expected: every `cargo tree` exits 0. Manually inspect and record the
+  inverted tree: only `worker v0.9.0` may be a direct parent of `chrono`;
+  the block prints that tree but does not automatically compare it.
+  Both absence guards exit 0, and no selected
   root enables `time/large-dates`. A feature-tree failure or grep read error
   refuses rather than claiming a clean absence.
 
@@ -686,7 +781,9 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   captured. Its panic is not an observed `validate_dependencies` refusal.
 
   Audit the actual resolved dependency packet and obtain its explicit
-  maintainer decision before changing either oracle or validator. Re-establish
+  maintainer decision before changing either oracle or validator. The packet
+  includes the N1 technical change and prerequisite planning re-review
+  described above; #47's old approval is insufficient. Re-establish
   `assert_registry_projection` first with independently sourced expected
   identities/checksums/features; keep its coverage, source and lock-witness
   assertions. Leave `validate_dependencies`'s old reviewed values in place,
@@ -694,11 +791,27 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   refusal at the `registry_acceptance` assertion. Then migrate that validator
   under the same approved packet, retaining its independent mutants.
 
-  **Stage C2, helper-runtime premises:** only after `validate_dependencies`
-  accepts does `premises::validate` call `validate_helper_runtime_dependencies`.
-  Use the named report test `current_source_covers_every_discovered_owner`
-  above to observe this next refusal, then migrate the helper-runtime packet
-  after its audit/decision. Do not claim both REDs from the first failure.
+  **Stage C2, live helper projection before helper validator:** the target
+  `jsonschema-value` 0.66.1 has no `num-cmp` dependency. Regardless of whether
+  another root retains that package in the lock, the old required edge
+  `jsonschema-value → num-cmp` is gone. The report calls
+  `regex_dependencies.rs::helper_runtime_registry` first and maps its refusal
+  to `RegistryBinding`, before constructing `PremiseData`. Run the named
+  `current_source_covers_every_discovered_owner` test and record this
+  projection RED; it is not a helper-validator RED.
+
+  Under the dependency packet's **planning re-review and new maintainer
+  decision**, migrate only the live projection's independently reviewed
+  package list and exact edges first, leaving the helper validator's old
+  seven-package expectation untouched. Audit each retained/new identity and
+  the new in-crate comparison implementation; do not mechanically subtract a
+  package or treat changed code as the old N1 basis. Rerun the same report
+  test. Only after the projection and `validate_dependencies` accept can
+  `premises::validate` reach `validate_helper_runtime_dependencies` and expose
+  its separate refusal. Record that second RED, then migrate its count and
+  rows under the same reviewed packet, preserving independently varied
+  missing/extra/edge/identity/checksum/feature controls. Do not claim the
+  projection failure as the validator's refusal.
   If another changed identity masks a target, audit/decide/repair only that
   earlier gate before repeating; never bypass it to manufacture reachability.
   Compiler identity changes must already have passed Task 3's compiler gate.
@@ -863,7 +976,10 @@ cargo test --locked -p auctioneer-cli --test resource_boot_parity
 ```
 
   Preserve exact source matching and the current proof/resource categories.
-  An updated identity is not itself a new numerical premise. Record newly
+  The `jsonschema-value` comparison rewrite and removed `num-cmp` edge are
+  a technical N1 premise/coverage change; their fresh planning review and
+  maintainer decision precede Task 4 Step 6. Unchanged coefficients do not
+  make the new source applicable without that packet. Record newly
   invalidated evidence or blocked fit; never raise bounds, lower workloads,
   replace the shared equation or mark an open target proof complete. Changes
   are governed by merged #268/#47's [reviewed premise contract](../specs/2026-11-22-schema-validation-resources-design.md).
@@ -942,7 +1058,12 @@ gh run view "$run_id" --repo IABTechLab/auctioneer --log
   upgrade neither causes nor fixes.
 
   The refresh is the only live user of the migrated TLS client. Run it from a
-  disposable extraction of the implementation head, outside the working tree:
+  disposable extraction of the implementation head, outside the working tree.
+  This deliberately bypasses the documented IAB reuse/cache-period rules for
+  the current GVL and GCL as a **one-off verification exception**, limited to
+  exactly these two runs (one native, one Linux). It is not a normal refresh
+  procedure or authorization for repeated forced fetches. If either run fails,
+  record it and obtain a further decision before any additional forced retry:
 
 ```sh
 set -euo pipefail
@@ -1044,9 +1165,22 @@ cargo metadata --locked --offline --format-version 1 --filter-platform wasm32-wa
   below-latest SDK declarations explicit, showing that Brotli binds, rustls is
   unselected and the AWS cohort's actual reachability. List every release held
   back at the cutoff in Task 4 Step 3 separately from inherited main selections.
-  Re-run the self-contained tag block in Task 1 Step 1 (not the no-clobber
-  base initializer), and include the immutable merged-main SHA and inherited
-  post-cutoff receipt in the verification record. Any additional retained latest-stable
+  Freeze the immutable publication commit after the final main merge and
+  all adaptations. On that exact head rerun, in order, the complete Task 4
+  Step 3 cutoff block and TLS block, Task 4 Step 4 chrono/time guard block,
+  and Task 1 Step 1's self-contained tag block (not the no-clobber initializer).
+  Keep the original implementation-base record unchanged. This reruns the
+  live non-yanked/cutoff partition, all four reqwest roots and OpenSSL lock
+  exclusion, both CLI chrono absences and the time feature exclusion. Manually
+  inspect the freshly printed inverted chrono parent tree as required there.
+  Record these fresh commands/exits/results and the cutoff block's newly
+  captured `merged_main` and `main-inherited.json` receipt for this head;
+  Task 4's earlier receipt is not final evidence. Store the head-bound receipt
+  in the PR/CI evidence rather than creating a commit solely to record its
+  own SHA. Any subsequent commit or main merge invalidates this checkpoint:
+  rerun all four blocks, the applicable CI and review at the changed head.
+  Include the final immutable merged-main SHA and inherited post-cutoff
+  receipt in the verification record. Any additional retained latest-stable
   exception needs a named upstream edge, impact and maintainer decision; it is
   not covered by the written-spec approval. No strict date-free all-latest
   claim. Record fresh yanked status and source/tag identity without silently
@@ -1074,8 +1208,11 @@ cargo metadata --locked --offline --format-version 1 --filter-platform wasm32-wa
   the first run at or after it, which must fetch `cmplist.consensu.org` and
   succeed. Also read back the first scheduled drift run, which may fail only
   on the known source-digest message, never on build or timeout. Post the
-  results on #284. The cycle is not complete until the refresh runs pass. Report a failure to the user at once as a regression and reopen #284,
-  because the build gate turns red at that expiry. Clean only this phase's
+  results on #284. The cycle is not complete until the refresh runs pass.
+  Report a failure to the user at once as a regression, because the build
+  gate turns red at that expiry. Reopen #284 only with the user's explicit
+  approval and a stated rationale under `.github/PROJECT.md`; report the
+  pending decision rather than silently moving the issue backward. Clean only this phase's
   merged, owned worktree/branches/resources, using `prf_unowned` and
   non-forcing removal. Retain shared caches, unowned files, unmerged work and
   other cycles.
