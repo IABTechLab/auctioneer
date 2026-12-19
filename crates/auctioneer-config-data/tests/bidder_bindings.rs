@@ -93,7 +93,7 @@ mod tests {
     fn generated_all_declarations_preserve_unconditional_and_target_gated_rows() {
         // Read source declarations independently of the catalog/compiler under test.
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .with_file_name("auctioneer-bidder")
+            .with_file_name("auctioneer-provider")
             .join("src/bidders");
         let mut expected = BTreeMap::new();
         for directory in fs::read_dir(root).unwrap() {

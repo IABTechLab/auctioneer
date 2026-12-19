@@ -116,7 +116,7 @@ impl UnfundedExtractionReason {
 pub enum RuntimeConfigError {
     /// Fatal immutable build failure, never a degradable runtime blob error.
     RegistryBuildFailed {
-        error: auctioneer_bidder::RegistryBuildError,
+        error: auctioneer_provider::RegistryBuildError,
     },
     /// Extraction was refused before a read because boot did not fund
     /// the context's captured caps. Carries no context or store values.
@@ -151,8 +151,8 @@ pub enum RuntimeConfigError {
     },
 }
 
-impl From<auctioneer_bidder::RegistryBuildError> for RuntimeConfigError {
-    fn from(error: auctioneer_bidder::RegistryBuildError) -> Self {
+impl From<auctioneer_provider::RegistryBuildError> for RuntimeConfigError {
+    fn from(error: auctioneer_provider::RegistryBuildError) -> Self {
         Self::RegistryBuildFailed { error }
     }
 }
@@ -354,9 +354,9 @@ pub async fn resolve_runtime_config(
 
 async fn resolve_with_registry(
     ctx: &RequestContext,
-    cached_registry_error: impl FnOnce() -> Option<auctioneer_bidder::RegistryBuildError>,
+    cached_registry_error: impl FnOnce() -> Option<auctioneer_provider::RegistryBuildError>,
     check_funding: impl FnOnce() -> Result<(), RuntimeConfigError>,
-    initialize_registry: impl FnOnce() -> Result<(), auctioneer_bidder::RegistryBuildError>,
+    initialize_registry: impl FnOnce() -> Result<(), auctioneer_provider::RegistryBuildError>,
 ) -> Result<AuctioneerAppConfig, RuntimeConfigError> {
     if let Some(error) = cached_registry_error() {
         return Err(error.into());
@@ -442,7 +442,7 @@ fn classify_load_error(error: EdgeError) -> RuntimeConfigError {
 /// An established registry failure remains fatal without initializing a registry here.
 fn missing_config(
     what: &'static str,
-    registry_error: Option<auctioneer_bidder::RegistryBuildError>,
+    registry_error: Option<auctioneer_provider::RegistryBuildError>,
 ) -> RuntimeConfigError {
     if let Some(error) = registry_error {
         return error.into();
@@ -539,10 +539,10 @@ mod tests {
     #[test]
     fn cached_failure_precedes_funding_but_cold_initialization_requires_funding() {
         use super::UnfundedExtractionReason;
-        let cached_error = auctioneer_bidder::RegistryBuildError::MissingBinding {
+        let cached_error = auctioneer_provider::RegistryBuildError::MissingBinding {
             bidder: "fake_cached",
         };
-        let cold_error = auctioneer_bidder::RegistryBuildError::UndeclaredBidder {
+        let cold_error = auctioneer_provider::RegistryBuildError::UndeclaredBidder {
             bidder: "fake_cold",
         };
         for funding_error in [
@@ -592,7 +592,7 @@ mod tests {
 
     #[test]
     fn missing_config_does_not_absorb_an_established_registry_failure() {
-        let source = auctioneer_bidder::RegistryBuildError::MissingBinding {
+        let source = auctioneer_provider::RegistryBuildError::MissingBinding {
             bidder: "fake_missing",
         };
         for absence in ["no config store binding", "MissingBlob"] {
@@ -644,7 +644,7 @@ mod tests {
             UnfundedExtractionReason::CapturedCapsAboveFunding,
         ] {
             let calls = Cell::new(0_u32);
-            let source = auctioneer_bidder::RegistryBuildError::MissingBinding {
+            let source = auctioneer_provider::RegistryBuildError::MissingBinding {
                 bidder: "fake_missing",
             };
             let initialize = || {
@@ -682,7 +682,7 @@ mod tests {
     #[test]
     fn funded_context_propagates_registry_failure_before_store_read() {
         let initialized = Cell::new(false);
-        let source = auctioneer_bidder::RegistryBuildError::MissingBinding {
+        let source = auctioneer_provider::RegistryBuildError::MissingBinding {
             bidder: "fake_missing",
         };
         let result = block_on(super::resolve_with_registry(
@@ -746,7 +746,7 @@ mod tests {
 
     #[test]
     fn registry_failure_is_fatal_not_malformed_or_degradable() {
-        let source = auctioneer_bidder::RegistryBuildError::MissingBinding {
+        let source = auctioneer_provider::RegistryBuildError::MissingBinding {
             bidder: "fake_missing",
         };
         let error = RuntimeConfigError::from(EffectiveConfigError::Registry(source));

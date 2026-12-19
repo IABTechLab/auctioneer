@@ -2,7 +2,7 @@
 
 use crate::BidderCallResult;
 use crate::response::BidderResultBundle;
-use auctioneer_bidder::BidderName;
+use auctioneer_provider::BidderName;
 use auctioneer_runtime::budget::{
     ASSEMBLY_FACTOR, HEADER_MAP_CHARGE, RESPONSE_ASSEMBLY_FACTOR, RESPONSE_PARSE_FACTOR,
 };
@@ -87,7 +87,7 @@ pub(super) fn targeting(
 mod tests {
     use super::{targeting, with_debug};
     use crate::response::{BidderResultBundle, BrowserAuctionResult};
-    use auctioneer_bidder::{BidderName, BrowserAuctionConfig};
+    use auctioneer_provider::{BidderName, BrowserAuctionConfig};
     use auctioneer_runtime::ResourceError;
     use auctioneer_runtime::debug_budget::debug_peak_bytes;
     use serde_json::json;

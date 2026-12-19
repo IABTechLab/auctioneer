@@ -17,8 +17,8 @@ const ORIGINAL_REQUEST_EXT_SHAPE_RESERVE_BYTES: u64 = 32;
 
 // Check the four-owner reserve on every compiled ABI, not only native tests.
 const _: () = {
-    use auctioneer_bidder::BidderRequestInfo;
     use auctioneer_exchange::AuctionContext;
+    use auctioneer_provider::BidderRequestInfo;
     use auctioneer_runtime::bounded_json::JsonFieldShape;
     use std::mem::{align_of, needs_drop};
     assert!(

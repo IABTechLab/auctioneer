@@ -5,7 +5,7 @@ pub mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -157,7 +157,7 @@ mod tests {
             Ok(calls
                 .into_iter()
                 .map(|_| BidderCallResult {
-                    result: Ok(auctioneer_bidder::BidderHttpResponse::new(
+                    result: Ok(auctioneer_provider::BidderHttpResponse::new(
                         204,
                         vec![],
                         vec![],
@@ -328,7 +328,7 @@ mod tests {
                 catalog_costs: auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
                 limits: &limits,
                 target: &envelope::target(),
-                outbound_meta_bytes: auctioneer_bidder::outbound_meta_bytes(100),
+                outbound_meta_bytes: auctioneer_provider::outbound_meta_bytes(100),
                 construction_costs: core_construction_costs(),
             },
             || Arc::<FakeClock>::clone(&clock),

@@ -123,7 +123,7 @@ mod tests {
         install_boot_envelope(
             &limits,
             &target,
-            auctioneer_bidder::outbound_meta_bytes(100),
+            auctioneer_provider::outbound_meta_bytes(100),
             core_construction_costs(),
             auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
         )

@@ -8,8 +8,8 @@
 //! so the two never drift.
 
 use crate::alias::AliasMap;
-use auctioneer_bidder::{BidderName, BidderRegistry};
 use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_provider::{BidderName, BidderRegistry};
 use std::collections::BTreeSet;
 
 /// Lexicographic union of every source that indicates bidder
@@ -80,15 +80,15 @@ pub fn participating_bidders(
 mod tests {
     use super::{AliasMap, BidRequest, BidderRegistry, participating_bidders};
     use crate::alias::resolve_aliases;
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderName, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::BidderInfo;
     use auctioneer_openrtb::ext::imp::ImpExt;
     use auctioneer_openrtb::ext::request_prebid::ExtRequestPrebid;
     use auctioneer_openrtb::types::bid_request::{BidRequestExt, Imp};
     use auctioneer_openrtb::types::field::JsonField;
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderName, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+    };
     use std::collections::{BTreeMap, BTreeSet};
 
     fn imp_with_legacy_top_level(id: &str, entries: &[(&str, serde_json::Value)]) -> Imp {

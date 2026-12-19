@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 insecure-bidders = [
-    "auctioneer-bidder/insecure-bidders",
+    "auctioneer-provider/insecure-bidders",
     "auctioneer-exchange/insecure-bidders",
 ]
 # Compiles the shared BidderFanout harness and explicit handler conformance
@@ -21,7 +21,7 @@ insecure-bidders = [
 # the suite passes `--features conformance-suite` explicitly.
 conformance-suite = ["test-support"]
 # Reusable fixtures for core's unit/integration tests and opt-in harnesses.
-test-support = ["auctioneer-bidder/test-support"]
+test-support = ["auctioneer-provider/test-support"]
 
 [dependencies]
 anyhow          = { workspace = true }
@@ -34,7 +34,7 @@ futures         = { workspace = true }
 http            = { workspace = true }
 hmac            = { workspace = true }
 log             = { workspace = true }
-auctioneer-bidder   = { workspace = true }
+auctioneer-provider   = { workspace = true }
 auctioneer-config-data   = { workspace = true }
 auctioneer-config = { workspace = true, features = ["config-model"] }
 auctioneer-exchange = { workspace = true }
@@ -72,7 +72,7 @@ required-features = ["conformance-suite"]
 auctioneer-core     = { workspace = true, features = ["test-support"] }
 auctioneer-config = { workspace = true, features = ["build-support"] }
 auctioneer-exchange = { workspace = true, features = ["test-support"] }
-auctioneer-bidder   = { workspace = true, features = ["test-support"] }
+auctioneer-provider   = { workspace = true, features = ["test-support"] }
 auctioneer-runtime  = { workspace = true, features = ["test-support"] }
 auctioneer-privacy  = { workspace = true, features = ["test-support"] }
 bytes           = { workspace = true }

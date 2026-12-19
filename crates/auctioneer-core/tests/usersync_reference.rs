@@ -151,7 +151,7 @@ mod tests {
     fn fixture(name: &str) -> Vec<u8> {
         fs::read(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../auctioneer-bidder/tests/conformance/fixtures/usersync")
+                .join("../auctioneer-provider/tests/conformance/fixtures/usersync")
                 .join(name),
         )
         .unwrap_or_else(|error| panic!("read fixture {name}: {error}"))

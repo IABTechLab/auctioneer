@@ -1,10 +1,10 @@
 //! Exchange-owned outbound URL policy, shared by the sink and convenience API.
 
-use auctioneer_bidder::{
+use auctioneer_config_data::types::BidderInfo;
+use auctioneer_provider::{
     BidderError, BidderRequestInfo, EndpointRejectReason, EndpointValidator,
     MAX_RETAINED_SINK_ERRORS,
 };
-use auctioneer_config_data::types::BidderInfo;
 use std::cell::RefCell;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -323,12 +323,12 @@ fn record_validation_result(
 #[cfg(test)]
 mod tests {
     use super::{BoundEndpointValidator, ExchangeEndpointValidator, MAX_RETAINED_SINK_ERRORS};
-    use auctioneer_bidder::{BidderName, BidderRequestInfo, EndpointValidator as _, EntryPoint};
     use auctioneer_config_data::types::BidderInfo;
+    use auctioneer_provider::{BidderName, BidderRequestInfo, EndpointValidator as _, EntryPoint};
 
     #[test]
     fn configured_endpoint_captures_authority_independently_of_request_info() {
-        use auctioneer_bidder::ConfiguredEndpoint;
+        use auctioneer_provider::ConfiguredEndpoint;
 
         let selected =
             ConfiguredEndpoint::new("https://configured.example.test:8443/auction?q=1").unwrap();
@@ -360,7 +360,9 @@ mod tests {
 
     #[test]
     fn configured_endpoint_rejects_before_body_construction_and_refunds_the_call() {
-        use auctioneer_bidder::{CallBudget, ConfiguredEndpoint, OutboundRequestSink, SinkLimits};
+        use auctioneer_provider::{
+            CallBudget, ConfiguredEndpoint, OutboundRequestSink, SinkLimits,
+        };
         use std::cell::Cell;
 
         let selected = ConfiguredEndpoint::new("https://configured.example.test/auction").unwrap();

@@ -4,13 +4,13 @@ use super::{
     AuctionFailure, AuctionFailureReason, AuctionFunding, AuctionServices, CompletedAuction,
 };
 use crate::config::{bidder_settings::RuntimeBidderSettings, resolve::ResolvedAccountOwned};
-use auctioneer_bidder::{BidderName, FloorConversion};
 use auctioneer_config::currency::FloorCurrencyConfig;
 use auctioneer_config_data::types::HostConfig;
 use auctioneer_exchange::{
     AuctionContext, AuctionPlan, ExchangeFeatures, ResolvedAccount, run_auction,
 };
 use auctioneer_openrtb::NormalizedBidRequest;
+use auctioneer_provider::{BidderName, FloorConversion};
 use auctioneer_runtime::{ChargeKind, bounded_json::JsonFieldShape};
 use std::{collections::BTreeMap, fmt, mem::take};
 

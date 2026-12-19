@@ -11,10 +11,6 @@ mod tests {
     use super::bidder_fixture::fake_bidder::FakeBidder;
     use super::fanout_limits as envelope;
 
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo};
     use auctioneer_core::config::{AuctioneerAppConfig, budgets::resolve_budgets};
     use auctioneer_core::host_primitives::{
@@ -28,6 +24,10 @@ mod tests {
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+    };
     use auctioneer_runtime::{
         Clock as _, FakeClock, NoopDecodeCooperator, SeededRng, StreamGate, Timer as _,
     };

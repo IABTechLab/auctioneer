@@ -1,9 +1,6 @@
 //! Concrete configuration composition, semantic admission and SDK integration.
 //! Shared source/policy declarations and pure validation belong to auctioneer-config.
 
-#[cfg(any(test, feature = "test-support"))]
-use auctioneer_bidder::BidderName;
-use auctioneer_bidder::BidderSettings;
 use auctioneer_config::policy::OperatorPolicy as SharedAppConfig;
 use auctioneer_config::source::BidderOverrides as SharedBidderOverrides;
 use auctioneer_config::types::{AccountConfig, HostConfig, MAX_BIDDER_NAME_BYTES};
@@ -11,6 +8,9 @@ use auctioneer_config::types::{AccountConfig, HostConfig, MAX_BIDDER_NAME_BYTES}
 use auctioneer_config::usersync::{
     validate_account_cookie_sync, validate_catalog_size, validate_host_cookie, validate_user_sync,
 };
+#[cfg(any(test, feature = "test-support"))]
+use auctioneer_provider::BidderName;
+use auctioneer_provider::BidderSettings;
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeSet;
 #[cfg(any(test, feature = "test-support"))]
@@ -92,7 +92,7 @@ pub type AuctioneerAppConfig = SharedAppConfig<BidderSettings>;
 pub type BidderOverrides = SharedBidderOverrides<BidderSettings>;
 
 /// Structural registry failures carried by [`EffectiveConfigError::Registry`].
-pub use auctioneer_bidder::RegistryBuildError;
+pub use auctioneer_provider::RegistryBuildError;
 
 /// Invalid runtime data is distinct from an immutable registry build failure.
 #[derive(Debug, thiserror::Error)]
@@ -221,8 +221,8 @@ pub fn validate_effective_with_catalog(
 #[cfg(test)]
 mod tests {
     use super::{AuctioneerAppConfig, validate_effective_with_catalog};
-    use auctioneer_bidder::BidderName;
     use auctioneer_config::types::{AccountConfig, HostConfig};
+    use auctioneer_provider::BidderName;
     use std::collections::BTreeMap;
 
     #[test]

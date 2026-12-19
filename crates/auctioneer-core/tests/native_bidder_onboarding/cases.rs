@@ -2,8 +2,8 @@ use super::fixtures::{Flow, config, configured_endpoint_flows, flows, input};
 use super::harness::{
     Answer, Secrets, assert_disabled, assert_success, boot, send, send_rejected_policy,
 };
-use auctioneer_bidder::BidderConfigError;
 use auctioneer_core::config::validation::{BidderConfigurationError, PolicyValidationError};
+use auctioneer_provider::BidderConfigError;
 use edgezero_core::app::App;
 use edgezero_core::http::StatusCode;
 use serde_json::{Value, json};

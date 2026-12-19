@@ -1,9 +1,9 @@
 //! Runtime settings own request-required values; resolving an alias borrows them.
 
 use super::{AuctioneerAppConfig, BidderOverrides};
-use auctioneer_bidder::request_info::BidderSettingsSource;
-use auctioneer_bidder::{BidderName, BidderSettings};
 use auctioneer_exchange::alias::AliasMap;
+use auctioneer_provider::request_info::BidderSettingsSource;
+use auctioneer_provider::{BidderName, BidderSettings};
 use std::collections::BTreeMap;
 use std::iter::once;
 
@@ -58,9 +58,9 @@ impl BidderSettingsSource for RuntimeBidderSettings {
 mod tests {
     // Nonempty generated settings are covered by the bidder's synthetic child contract.
     use super::{AuctioneerAppConfig, RuntimeBidderSettings};
-    use auctioneer_bidder::BidderName;
-    use auctioneer_bidder::request_info::BidderSettingsSource as _;
     use auctioneer_exchange::alias::AliasMap;
+    use auctioneer_provider::BidderName;
+    use auctioneer_provider::request_info::BidderSettingsSource as _;
 
     #[test]
     fn projecting_settings_omits_settings_free_rows_without_mutating_policy() {

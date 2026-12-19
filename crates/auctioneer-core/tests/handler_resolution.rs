@@ -13,7 +13,7 @@ mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -24,7 +24,6 @@ mod tests {
     use crate::serving_catalog::passthrough_info;
     use crate::support::ctx_with_config;
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_core::handlers::{TestFanoutHandle, auction};
     use auctioneer_core::host_primitives::{TestClockHandle, TestRngHandle};
     use auctioneer_core::test_support::config_store::auction_context_for_route;
@@ -37,6 +36,7 @@ mod tests {
     use auctioneer_openrtb::types::bid_request::{Banner, BidRequest, BidRequestExt, Imp};
     use auctioneer_openrtb::types::bid_response::BidResponse;
     use auctioneer_openrtb::types::field::JsonField;
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::{Clock, FakeClock, Rng, SeededRng};
     use edgezero_core::body::Body;
     use edgezero_core::context::RequestContext;
@@ -617,7 +617,7 @@ mod tests {
             .unwrap();
             let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
             let rng = SeededRng::new(42);
-            let registry = auctioneer_bidder::configured_registry().unwrap();
+            let registry = auctioneer_provider::configured_registry().unwrap();
             let services = AuctionServices {
                 resources: &resources,
                 product_host: auctioneer_config_data::product_host_default(),
@@ -635,7 +635,7 @@ mod tests {
                 outer_deadline: None,
                 now: clock.now(),
                 debug_requested: false,
-                entry_point: auctioneer_bidder::EntryPoint::Auction,
+                entry_point: auctioneer_provider::EntryPoint::Auction,
             };
             let prepared = prepare_auction(
                 policy,

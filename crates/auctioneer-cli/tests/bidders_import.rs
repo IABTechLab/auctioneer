@@ -42,7 +42,7 @@ mod tests {
 
     fn pinned_inventory() -> toml::Value {
         let bytes = include_bytes!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
+            "../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
         );
         assert_eq!(
             hex::encode(Sha256::digest(bytes)),
@@ -53,7 +53,7 @@ mod tests {
 
     fn pinned_bindings() -> toml::Value {
         let bytes = include_bytes!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml"
+            "../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml"
         );
         assert_eq!(
             hex::encode(Sha256::digest(bytes)),
@@ -261,7 +261,7 @@ mod tests {
     }
 
     fn protected_bidder_paths(repository: &Path) -> Vec<String> {
-        let owned = "crates/auctioneer-bidder/src/bidders";
+        let owned = "crates/auctioneer-provider/src/bidders";
         let bidder_paths: Vec<_> = tree(&repository.join(owned))
             .into_iter()
             .map(|(path, _bytes)| format!("{owned}/{}", path.to_str().unwrap()))
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn checkout_filters_preserve_byte_pinned_catalog_and_resource_fixtures() {
-        let catalog = "crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog";
+        let catalog = "crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog";
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let isolated = tempdir().unwrap();
         let database = isolated.path().join("objects.git");
@@ -331,8 +331,8 @@ mod tests {
         for relative in reference_paths.into_iter().chain(bidder_paths).chain([
             "crates/auctioneer-core/tests/fixtures/resource_envelopes/catalog-baseline.toml".to_owned(),
             "crates/auctioneer-core/tests/fixtures/resource_envelopes/catalog-baseline-patched-lock.toml".to_owned(),
-            "crates/auctioneer-bidder/tests/conformance/fixtures/reference/schema-reference/parameters.json".to_owned(),
-            "crates/auctioneer-bidder/tests/conformance/fixtures/waves/priority.toml".to_owned(),
+            "crates/auctioneer-provider/tests/conformance/fixtures/reference/schema-reference/parameters.json".to_owned(),
+            "crates/auctioneer-provider/tests/conformance/fixtures/waves/priority.toml".to_owned(),
         ]) {
             let fixture = repository.join(&relative);
             let raw = fs::read(&fixture).unwrap();
@@ -380,7 +380,7 @@ mod tests {
         assert!(import(&second, false).status.success());
         assert_eq!(tree(&first), tree(&second));
         let owned = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../auctioneer-bidder/src/bidders")
+            .join("../auctioneer-provider/src/bidders")
             .canonicalize()
             .unwrap();
         let checked = import(&owned, true);
@@ -442,7 +442,7 @@ mod tests {
             let owned: toml::Value = toml::from_str(
                 &fs::read_to_string(
                     Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../auctioneer-bidder/src/bidders")
+                        .join("../auctioneer-provider/src/bidders")
                         .join(key)
                         .join("bidder.toml"),
                 )

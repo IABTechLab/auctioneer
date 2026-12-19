@@ -9,8 +9,8 @@ use crate::config::runtime::{RuntimeConfigError, resolve_runtime_config};
 use crate::handlers::auction as auction_helpers;
 use crate::handlers::aux_egress::with_aux_egress;
 use crate::serialize::serialize_json_exact;
-use auctioneer_bidder::BidderName;
 use auctioneer_config_data::types::{BidderInfo, MediaType};
+use auctioneer_provider::BidderName;
 use edgezero_core::action;
 use edgezero_core::body::Body;
 use edgezero_core::context::RequestContext;
@@ -55,7 +55,7 @@ impl InfoCatalog {
     /// directly would leave a pushed alias invisible to `/info`.
     fn from_app_config(
         app_cfg: &AuctioneerAppConfig,
-    ) -> Result<Self, auctioneer_bidder::RegistryBuildError> {
+    ) -> Result<Self, auctioneer_provider::RegistryBuildError> {
         let host_cfg = resolve::resolve_host(app_cfg, auction_helpers::host_config_handle());
         Ok(Self {
             disabled: auction_helpers::disabled_from_overlay(app_cfg, registry_handle()?),
@@ -435,11 +435,11 @@ mod tests {
     use crate::config::policy::HostPolicy;
     use crate::config::resolve::resolve_host;
     use crate::handlers::auction as auction_helpers;
-    use auctioneer_bidder::registry::BidderRegistry;
     use auctioneer_config_data::types::HostConfig;
     use auctioneer_exchange::alias::resolve_aliases;
     use auctioneer_exchange::split::split_by_bidder;
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::registry::BidderRegistry;
     use std::cell::Cell;
     use std::collections::{BTreeMap, BTreeSet};
 

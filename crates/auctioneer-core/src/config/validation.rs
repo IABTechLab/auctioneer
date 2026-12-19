@@ -2,16 +2,16 @@
 //! Validation does not install state or admit a serving snapshot.
 
 use super::{BidderOverrides, MAX_BIDDER_NAME_BYTES, validate_host_alias_overlay};
-use auctioneer_bidder::BidderSettings;
-use auctioneer_bidder::{
-    BidderConfigError, BidderConfigInput, RegistryDefinition, ValidatedRegistryPlan,
-};
 use auctioneer_config::usersync::validate_catalog_size;
 use auctioneer_config::{
     override_value::FieldOverride,
     source::AuctionConfig,
     types::{AccountConfig, HostConfig, ResourceLimits},
     usersync::{validate_host_cookie, validate_priority_groups, validate_user_sync},
+};
+use auctioneer_provider::BidderSettings;
+use auctioneer_provider::{
+    BidderConfigError, BidderConfigInput, RegistryDefinition, ValidatedRegistryPlan,
 };
 use auctioneer_runtime::ResolvedIsolateLimits;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,7 +53,7 @@ pub enum PolicyValidationError {
 /// Preserve reviewed policy categories until the SDK builds safe diagnostics.
 #[derive(Debug)]
 pub(super) enum CompiledPolicyError {
-    Registry(auctioneer_bidder::RegistryBuildError),
+    Registry(auctioneer_provider::RegistryBuildError),
     Policy(PolicyValidationError),
 }
 
@@ -441,13 +441,13 @@ mod tests {
     use super::{BidderConfigurationError, BidderOverrides, validate_bidder_configuration};
     use crate::config::{policy::OperatorPolicy, policy_host::resolve_policy_host};
     use crate::test_support::boot_parity_fixture::profile_for_adapter;
-    use auctioneer_bidder::{
-        Bidder, BidderConfigError, BidderConfigInput, BidderDeclaration, BidderRegistration,
-        RegistryAlias, RegistryInputs, ValidatedRegistryPlan,
-    };
     use auctioneer_config_data::types::{
         AccountConfig, BidderImplementationBinding, BidderInfo, BidderMetadataDeclaration,
         HostConfig,
+    };
+    use auctioneer_provider::{
+        Bidder, BidderConfigError, BidderConfigInput, BidderDeclaration, BidderRegistration,
+        RegistryAlias, RegistryInputs, ValidatedRegistryPlan,
     };
     use serde_json::json;
     use std::cell::{Cell, RefCell};

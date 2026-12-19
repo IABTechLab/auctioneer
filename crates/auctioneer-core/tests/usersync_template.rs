@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn reference_sync_urls_preserve_callback_and_bidder_uid() {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/usersync/templates.json"
+            "../../auctioneer-provider/tests/conformance/fixtures/usersync/templates.json"
         ))
         .expect("template fixture");
         let cases = fixture["cases"].as_array().expect("cases");

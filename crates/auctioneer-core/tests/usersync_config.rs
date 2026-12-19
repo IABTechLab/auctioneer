@@ -3,13 +3,13 @@
 
 #[cfg(test)]
 mod tests {
-    use auctioneer_bidder::BidderName;
     use auctioneer_config_data::types::{AccountConfig, TriState};
     use auctioneer_core::config::resolve::{
         AccountSelection, resolve_host, resolve_selected_account,
     };
     use auctioneer_core::config::{AuctioneerAppConfig, validate_effective_with_catalog};
     use auctioneer_core::test_support::config_store::configured_sync_host;
+    use auctioneer_provider::BidderName;
     use auctioneer_runtime::aux_work::MAX_CATALOG_IDENTITIES;
 
     fn app(source: &str) -> AuctioneerAppConfig {

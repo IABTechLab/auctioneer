@@ -470,7 +470,6 @@ mod tests {
     };
     use crate::bidder_fixture::{self, fake_bidder::FakeBidder};
     use crate::{config::AuctioneerAppConfig, usersync::cookie::UidCookie};
-    use auctioneer_bidder::BidderRegistry;
     use auctioneer_config_data::types::{
         AccountConfig, BidderInfo, HostConfig, SkipWhen, SyncType, SyncerConfig, SyncerEndpoint,
     };
@@ -478,6 +477,7 @@ mod tests {
         GdprSignalIn, Signal, SyncEndpoint, SyncPrivacyInput, gcl::Gcl, gvl::GvlStore,
         resolve_sync_privacy,
     };
+    use auctioneer_provider::BidderRegistry;
     use auctioneer_runtime::{Rng, SeededRng};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use time::OffsetDateTime;

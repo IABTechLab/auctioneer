@@ -23,7 +23,6 @@ use crate::{
         wire::{ParsedQuery, parse_setuid_query},
     },
 };
-use auctioneer_bidder::{BidderRegistry, RegistryBuildError};
 use auctioneer_config_data::{
     types::{AccountConfig, HostConfig},
     usersync::SyncResponseFormat,
@@ -33,6 +32,7 @@ use auctioneer_privacy::{
     SyncPrivacyInput, SyncerLookup, activity_allowed, gcl::Gcl, gvl::GvlStore,
     resolve_sync_privacy,
 };
+use auctioneer_provider::{BidderRegistry, RegistryBuildError};
 use auctioneer_runtime::body_caps::DEFAULT_CAP_BYTES;
 use edgezero_core::{
     action,

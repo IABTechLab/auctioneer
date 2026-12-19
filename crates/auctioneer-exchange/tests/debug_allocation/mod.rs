@@ -8,11 +8,6 @@ use crate::fake_bidder::FakeBidder;
 
 use crate::alloc_track::{self, CountingAllocator};
 use crate::support::response_budgets;
-use auctioneer_bidder::{
-    Bidder, BidderError, BidderHttpRequest, BidderHttpResponse, BidderName, BidderRegistry,
-    BidderRequestInfo, BidderResponse, CallBudget, DebugBodySchema, EntryPoint,
-    OutboundRequestMeta, OutboundRequestSink, SinkLimits,
-};
 use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig};
 use auctioneer_exchange::debug::dto::DebugHttpCall;
 use auctioneer_exchange::scrub::DisclosureAudit;
@@ -24,6 +19,11 @@ use auctioneer_exchange::{
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_openrtb::{NormalizedBidRequest, PrepareLimits, RequestHeaders, prepare};
 use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+use auctioneer_provider::{
+    Bidder, BidderError, BidderHttpRequest, BidderHttpResponse, BidderName, BidderRegistry,
+    BidderRequestInfo, BidderResponse, CallBudget, DebugBodySchema, EntryPoint,
+    OutboundRequestMeta, OutboundRequestSink, SinkLimits,
+};
 use auctioneer_runtime::{Clock as _, FakeClock, MonotonicInstant, SeededRng};
 use futures::{executor::block_on, task::noop_waker};
 use serde_json::{Value, json};

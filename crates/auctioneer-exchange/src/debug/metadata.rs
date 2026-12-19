@@ -4,7 +4,7 @@ use crate::fanout::{
     FanoutError, OversizeOrigin, OversizeRequestStage, TimeoutCause, TransportErrorKind,
     UndecodableEncoding,
 };
-use auctioneer_bidder::{BidderError, BidderErrorKind, is_debug_json_content_type};
+use auctioneer_provider::{BidderError, BidderErrorKind, is_debug_json_content_type};
 use auctioneer_runtime::debug_budget::MAX_DEBUG_INPUT_BYTES;
 use serde::Serialize;
 use std::time::Duration;
@@ -160,7 +160,7 @@ mod tests {
         FanoutError, OversizeOrigin, OversizeRequestStage, TimeoutCause, TransportError,
         TransportErrorKind, UndecodableEncoding,
     };
-    use auctioneer_bidder::{BidderError, BidderErrorKind};
+    use auctioneer_provider::{BidderError, BidderErrorKind};
     use auctioneer_runtime::debug_budget::MAX_DEBUG_INPUT_BYTES;
     use std::collections::BTreeMap;
     use std::time::Duration;

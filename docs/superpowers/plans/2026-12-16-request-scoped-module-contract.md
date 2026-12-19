@@ -565,9 +565,12 @@ allowlists, formatter exclusions and current documentation.
 - [x] Add a tests-first control to the existing config-data `bidder_bindings`
   target requiring exactly one provider package, no old facade and no host or
   exchange dependency in the pure implementation owner.
-- [ ] Publish the tests-only checkpoint after publication authorization and
+- [x] Publish the tests-only checkpoint after publication authorization and
   obtain hosted RED from the exact new assertion, not a compiler/setup error.
-- [ ] Move the existing crate atomically; replace its package/import/current
+  Executed at `75035a5`, hosted job `155640781153`: `running 4 tests`;
+  `test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out`.
+  Only the new provider-owner assertion failed (`left: 0`, `right: 1`), exit 101.
+- [x] Move the existing crate atomically; replace its package/import/current
   path references without renaming the Bidder protocol or `bidder.toml`.
   Preserve all features, targets, test bodies, assertions and fixture bytes.
   Do not create a second crate or an alias dependency for the old package.
@@ -581,6 +584,11 @@ allowlists, formatter exclusions and current documentation.
 - [ ] Independently compare moved fixture bytes/effective Git attributes and
   complete source test/feature/target populations against the parent commit.
   Update only active capture index paths; preserve byte lengths/digests.
+  Static relocation audit passes for all 1,236 files and effective attributes,
+  902 retained payloads, active capture byte/digest joins, 17 Cargo manifests
+  and all 471 lock entries. Source test attributes retain the original
+  population plus two path-provenance controls. These inspections are not
+  executed test/dispatch or source-proof acceptance; hosted verification follows.
 - [ ] Obtain hosted GREEN for `cargo test --locked -p auctioneer-config-data
   --test bidder_bindings`, the existing provider source/compiler controls and
   the unchanged full workflow matrix. Record exact outputs and head. Keep

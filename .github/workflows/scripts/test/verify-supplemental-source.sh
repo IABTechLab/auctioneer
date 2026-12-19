@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cargo test --locked -p auctioneer-bidder --lib supplemental_source_matches_immutable_reference \
+cargo test --locked -p auctioneer-provider --lib supplemental_source_matches_immutable_reference \
   -- --ignored 2>&1 | tee "$RUNNER_TEMP/bidder-supplemental-source.log"
 test "$(grep -Ec '^running [0-9]+ tests?$' "$RUNNER_TEMP/bidder-supplemental-source.log")" -eq 1
 grep -Fxq 'running 1 test' "$RUNNER_TEMP/bidder-supplemental-source.log"

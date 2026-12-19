@@ -19,10 +19,6 @@ mod tests {
     use super::alloc_track;
     use crate::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::split::{group_by_bidder, materialize_per_bidder};
@@ -34,6 +30,10 @@ mod tests {
         PrepareLimits, RequestHeaders, prepare, types::bid_request::BidRequest,
     };
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta,
+    };
     use auctioneer_runtime::budget::{GROUPING_FACTOR, TYPED_CLONE_FACTOR};
     use auctioneer_runtime::{Clock as _, FakeClock, SeededRng};
     use futures::executor::block_on;
@@ -57,7 +57,7 @@ mod tests {
             &self,
             _: &BidRequest,
             _: &BidderRequestInfo<'_>,
-            _sink: &mut auctioneer_bidder::OutboundRequestSink<'_>,
+            _sink: &mut auctioneer_provider::OutboundRequestSink<'_>,
         ) -> Result<(), Vec<BidderError>> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(())

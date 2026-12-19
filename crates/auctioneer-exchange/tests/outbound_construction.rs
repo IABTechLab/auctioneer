@@ -1,5 +1,5 @@
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -8,10 +8,6 @@ mod tests {
     use crate::fake_bidder::FakeBidder;
     use crate::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig};
     use auctioneer_exchange::construction_costs;
     use auctioneer_exchange::scrub::DisclosureAudit;
@@ -24,6 +20,10 @@ mod tests {
     use auctioneer_openrtb::types::{bid_request::BidRequest, bid_response::BidResponse};
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRegistry, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+    };
     use auctioneer_runtime::{
         AuctionBudget, ChargeKind, Clock as _, FakeClock, ResourceError, SeededRng,
     };
@@ -232,7 +232,7 @@ mod tests {
             }
             for _ in 0..=self.additional_rows {
                 sink.diagnostic(
-                    auctioneer_bidder::ConstructionDiagnostic::InvalidImpressionParameters,
+                    auctioneer_provider::ConstructionDiagnostic::InvalidImpressionParameters,
                 );
             }
             for _ in 0..self.sink_failures {

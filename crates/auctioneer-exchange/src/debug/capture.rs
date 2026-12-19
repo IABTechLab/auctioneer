@@ -3,11 +3,11 @@
 use super::dto::{DebugHeaders, DebugHttpCall, DebugInfo, DebugRequest, DebugResponse};
 use super::metadata::{DebugError, DebugMethod, elapsed_ms, endpoint_origin, sanitized_header};
 use crate::BidderCallResult;
-use auctioneer_bidder::{
+use auctioneer_config_data::types::MAX_BIDDER_NAME_BYTES;
+use auctioneer_provider::{
     BidderError, BidderHttpRequest, DebugBodyProjection, DebugBodySchema, DebugBodyStatus,
     project_request_body,
 };
-use auctioneer_config_data::types::MAX_BIDDER_NAME_BYTES;
 use auctioneer_runtime::debug_budget::{
     MAX_DEBUG_CALL_ROWS, MAX_DEBUG_RETAINED_BYTES, MAX_DEBUG_SERIALIZED_BYTES,
 };
@@ -473,13 +473,13 @@ mod tests {
     use crate::debug::dto::{DebugHeaders, DebugRequest};
     use crate::debug::metadata::DebugMethod;
     use crate::{BidderCallResult, FanoutError, TimeoutCause};
-    use auctioneer_bidder::{
+    use auctioneer_config_data::types::BidderInfo;
+    use auctioneer_provider::{
         BidderError, BidderErrorKind, BidderHttpRequest, BidderHttpResponse, BidderName,
         BidderRequestInfo, CallBudget, Compression, DebugBodyEligibility, DebugBodySchema,
         DebugBodyStatus, EntryPoint, FinalizeError, OutboundRequestSink, SinkLimits,
         TransportFinalize, finalize_for_transport,
     };
-    use auctioneer_config_data::types::BidderInfo;
     use auctioneer_runtime::{Clock, FakeClock, MonotonicInstant};
     use serde_json::{Value, json};
     use std::iter;

@@ -6,12 +6,12 @@ use crate::config::{
     AuctioneerAppConfig, bidder_settings::RuntimeBidderSettings, budgets::resolve_policy_budgets,
     policy_host::resolve_policy_host, resolve,
 };
-use auctioneer_bidder::{BidderName, BidderRegistry};
 use auctioneer_config::currency::FloorCurrencyConfig;
 use auctioneer_config_data::types::HostConfig;
 use auctioneer_exchange::debug::DebugPermission;
 use auctioneer_exchange::{AuctionPlan, BootEnvelope, participating_bidders, resolve_aliases};
 use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare, types::bid_request::BidRequest};
+use auctioneer_provider::{BidderName, BidderRegistry};
 use auctioneer_runtime::{
     BoundedJsonError, bounded_json,
     json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight},
@@ -286,7 +286,6 @@ mod tests {
     use crate::bidder_fixture;
     use crate::config::AuctioneerAppConfig;
     use crate::test_support::boot_parity_fixture::profile_for_adapter;
-    use auctioneer_bidder::{BidderHttpResponse, EntryPoint};
     use auctioneer_config_data::types::{AccountConfig, BidderImplementationBinding, HostConfig};
     use auctioneer_exchange::{
         AuctionDeadline, AuctionError, BidderCall, BidderCallResult, BidderFanout,
@@ -294,6 +293,7 @@ mod tests {
     };
     use auctioneer_openrtb::{RequestHeaders, types::bid_request::BidRequest};
     use auctioneer_privacy::{UnrestrictedHostRestrictions, gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{BidderHttpResponse, EntryPoint};
     use auctioneer_runtime::{AdmissionGate, AuctionBudget, Clock as _, FakeClock, SeededRng};
     use futures::{executor::block_on, future::pending, task::noop_waker_ref};
     use serde_json::json;
@@ -755,7 +755,7 @@ mod tests {
     #[test]
     fn suspended_credential_loading_keeps_funding_and_never_dispatches_after_drop() {
         use crate::bidder_fixture::fake_bidder::FakeBidder;
-        use auctioneer_bidder::BidderRegistry;
+        use auctioneer_provider::BidderRegistry;
         use auctioneer_runtime::bidder_credentials::{
             BidderCredentialSource, BidderCredentials, CredentialUnavailable,
         };

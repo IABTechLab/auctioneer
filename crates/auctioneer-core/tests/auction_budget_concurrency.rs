@@ -7,13 +7,12 @@ mod fanout_limits;
 use fanout_limits as envelope;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod tests {
     use super::{envelope, serving_catalog, support};
 
-    use auctioneer_bidder::{BidderHttpResponse, EntryPoint};
     use auctioneer_config_data::types::BidderImplementationBinding;
     use auctioneer_core::auction::audit::construction_costs as core_construction_costs;
     use auctioneer_core::auction::{
@@ -34,6 +33,7 @@ mod tests {
     };
     use auctioneer_openrtb::{RequestHeaders, types::bid_request::BidRequest};
     use auctioneer_privacy::{UnrestrictedHostRestrictions, gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{BidderHttpResponse, EntryPoint};
     use auctioneer_runtime::{
         AdmissionGate, AuctionBudget, CatalogResourceCosts, Clock as _, FakeClock, SeededRng,
         TargetPlatformConstants, bounded_json,
@@ -180,7 +180,7 @@ mod tests {
                 AuctionResourceInputs {
                     limits: inputs.limits,
                     target: target(),
-                    outbound_meta_bytes: auctioneer_bidder::outbound_meta_bytes(100),
+                    outbound_meta_bytes: auctioneer_provider::outbound_meta_bytes(100),
                     construction_costs: core_construction_costs(),
                     product_default_bytes: inputs.baked_config_bytes,
                     catalog_costs: CatalogResourceCosts::UNCHANGED,
@@ -442,7 +442,7 @@ mod tests {
         install_boot_envelope(
             &limits,
             &target(),
-            auctioneer_bidder::outbound_meta_bytes(100),
+            auctioneer_provider::outbound_meta_bytes(100),
             core_construction_costs(),
             auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
         )

@@ -61,7 +61,7 @@ use auctioneer_core::host_primitives::{BootEnvelope, ResourceProfile, StderrBoot
 // `H2_MIN_FIELD_ENTRY_BYTES` is not in `auctioneer-runtime`'s root re-export
 // list, so it is named through its own module rather than adding a
 // re-export line other work in flight also touches.
-use auctioneer_bidder::schema::controlled_native_costs;
+use auctioneer_provider::schema::controlled_native_costs;
 use auctioneer_runtime::budget::{
     ASSEMBLY_FACTOR, H2_MIN_FIELD_ENTRY_BYTES, min_aux_route_peak_bytes,
 };
@@ -184,11 +184,11 @@ const MAX_IMPRESSIONS: u16 = 8;
 const MAX_ACTIVE_BODY_STREAMS: u32 = 2;
 
 /// Per-call outbound metadata reservation, as
-/// `auctioneer_bidder::outbound_meta_bytes(MAX_IMPRESSIONS)` returns it.
+/// `auctioneer_provider::outbound_meta_bytes(MAX_IMPRESSIONS)` returns it.
 ///
 /// Use the owning crate's const helper so impression-cap changes cannot
 /// leave a hand-copied metadata allowance stale.
-const OUTBOUND_META_BYTES: u32 = auctioneer_bidder::outbound_meta_bytes(MAX_IMPRESSIONS);
+const OUTBOUND_META_BYTES: u32 = auctioneer_provider::outbound_meta_bytes(MAX_IMPRESSIONS);
 
 /// Funded HTTP/1 connection ceiling. SDK defaults use 256; startup rejects
 /// overrides above 384 before the SDK loads stores or binds its listener.
@@ -725,7 +725,7 @@ mod tests {
         let derived = auctioneer_runtime::derive_isolate_budget_with_baked_config(
             &row,
             &super::target(),
-            auctioneer_bidder::outbound_meta_bytes(row.max_impressions_per_auction),
+            auctioneer_provider::outbound_meta_bytes(row.max_impressions_per_auction),
             super::core_construction_costs(),
             baked_config_bytes(),
             catalog_costs(MAX_BIDDERS),
