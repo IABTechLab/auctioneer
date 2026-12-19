@@ -154,11 +154,11 @@ fn render_admission(
         }
     }
     Ok(quote! {
-        /// Check compiled membership and borrowed owner semantics after structural validation.
-        /// This does not grant runtime activation, qualification or resource admission.
-        ///
-        /// # Errors
-        /// Returns fixed membership/stage or owner-declared field/reason identifiers.
+        #[doc = "Check compiled membership and borrowed owner semantics after structural validation."]
+        #[doc = "This does not grant runtime activation, qualification or resource admission."]
+        #[doc = ""]
+        #[doc = "# Errors"]
+        #[doc = "Returns fixed membership/stage or owner-declared field/reason identifiers."]
         pub fn validate_config(policy: &ModulePolicy) -> Result<(), ModuleConfigError> {
             #(#memberships)*
             #(#callbacks)*
