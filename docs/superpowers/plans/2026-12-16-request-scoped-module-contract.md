@@ -622,6 +622,23 @@ the unknown-field refusal for `modules`; `test result: FAILED. 5 passed; 1 faile
 same sole test failure. Additional controls and this implementation still need
 hosted GREEN; formatting and document inspections are not that evidence.
 
+Borrowed semantic-validation checkpoint, 2026-12-19 UTC: the existing secure
+configuration owner at `6c3bc14`, job `155695233815`, executed the intended
+generator-presence RED: `437 passed; 1 failed; 0 ignored; 0 measured; 0 filtered
+out`. The only failing case required one generated borrowed `validate_config`
+entrypoint and observed zero. Its failure was an assertion, not a compiler or
+prerequisite error. The same specification now freezes that callback's concrete
+input/error/function-pointer types.
+
+The implementation adds generated linked-name/stage admission and one borrowed
+callback per supplied or active owner; it still does not grant execution.
+The existing settings compiler owner now supplies nonempty synthetic semantic
+callbacks for all three roles through its same child build, exercising
+inactive supplied settings, absent active settings, enablement, unknown names
+and unsupported stages. Those synthetic callbacks are not canonical runtime
+fakes, operational factories or qualification. Hosted GREEN remains required;
+the effective runtime validator retains `ModulesUnavailable`.
+
 - [ ] Freeze exact Rust signatures and typed borrowed views, actions, state and
   delivery plans in this existing specification before semantic code changes.
   Use distinct role interfaces, not a universal module callback. Preserve the

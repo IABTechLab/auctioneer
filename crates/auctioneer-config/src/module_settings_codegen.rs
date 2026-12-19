@@ -3,6 +3,7 @@
 use crate::bidder_settings_codegen::object_decoder;
 use crate::module_discovery::Discovery;
 use crate::module_manifest::{Adapter, Manifest, Role, SettingKind};
+use crate::modules::GeneralStage;
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::BTreeSet;
@@ -25,6 +26,12 @@ pub fn render(
     let has_entries = [Role::Enrichment, Role::Analytics, Role::General]
         .into_iter()
         .any(|role| !discovery.linked(role, adapter, features).is_empty());
+    let admission = render_admission(discovery, adapter, features)?;
+    let callback_imports = if has_entries {
+        quote! { use crate::{ModuleConfigInput, ModuleConfigValidator}; }
+    } else {
+        TokenStream::new()
+    };
     let optional = if has_entries {
         quote! {
             fn optional_value<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -38,11 +45,15 @@ pub fn render(
     Ok(quote! {
         use ::std::fmt::{Formatter, Result as FmtResult};
         use ::auctioneer_config::modules::ModulePolicy as SharedModulePolicy;
+        use ::auctioneer_config::modules::GeneralStage;
+        use crate::ModuleConfigError;
+        #callback_imports
         #decoder
         #optional
         #(#roles)*
         pub type ModulePolicy = SharedModulePolicy<
             enrichment::SettingsMap, analytics::SettingsMap, general::SettingsMap>;
+        #admission
     }
     .to_string())
 }
@@ -70,6 +81,100 @@ pub fn render_sources(
         owners.push(quote! { #[path = #source] pub(crate) mod #name; });
     }
     Ok(quote! { #(#owners)* }.to_string())
+}
+
+fn render_admission(
+    discovery: &Discovery,
+    adapter: Adapter,
+    features: &BTreeSet<String>,
+) -> Result<TokenStream, syn::Error> {
+    let mut memberships = Vec::new();
+    let mut callbacks = Vec::new();
+    for role in [Role::Enrichment, Role::Analytics, Role::General] {
+        let rows = discovery.linked(role, adapter, features);
+        let role_name = syn::parse_str::<syn::Ident>(role.name())?;
+        let aggregate = syn::parse_str::<syn::Ident>(&format!("{}_settings", role.name()))?;
+        let field = format!("modules.{}", role.name());
+        let keys = rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>();
+        if role == Role::General {
+            let stages = rows
+                .iter()
+                .map(|row| {
+                    let values = row.stages.iter().copied().map(general_stage);
+                    quote! { &[#(#values),*] }
+                })
+                .collect::<Vec<_>>();
+            memberships.push(quote! {
+                {
+                    let supported: &[(&str, &[GeneralStage])] = &[#((#keys, #stages)),*];
+                    for (stage, names) in policy.general.entries() {
+                        for name in names {
+                            let Some((_, allowed)) = supported.iter().find(|(key, _)| *key == name.as_str()) else {
+                                return Err(ModuleConfigError { field: #field, reason: "unknown_module" });
+                            };
+                            if !allowed.contains(&stage) {
+                                return Err(ModuleConfigError { field: #field, reason: "unsupported_stage" });
+                            }
+                        }
+                    }
+                }
+            });
+        } else {
+            memberships.push(quote! {
+                {
+                    let supported: &[&str] = &[#(#keys),*];
+                    if policy.#role_name.iter().any(|name| !supported.contains(&name.as_str())) {
+                        return Err(ModuleConfigError { field: #field, reason: "unknown_module" });
+                    }
+                }
+            });
+        }
+        for row in rows {
+            let owner = syn::parse_str::<syn::Ident>(&row.key)?;
+            let key = row.key.as_str();
+            let active = if role == Role::General {
+                quote! { policy.general.entries().iter().any(|(_, names)| names.iter().any(|name| name.as_str() == #key)) }
+            } else {
+                quote! { policy.#role_name.iter().any(|name| name.as_str() == #key) }
+            };
+            callbacks.push(quote! {
+                {
+                    use self::#role_name::#owner::Settings;
+                    use crate::#role_name::#owner::validate_config as validate_owner;
+                    let settings = policy.#aggregate.as_ref()
+                        .and_then(|entries| entries.#owner.as_ref())
+                        .map(|entry| &entry.settings);
+                    let enabled = #active;
+                    if enabled || settings.is_some() {
+                        let validate: ModuleConfigValidator<Settings> = validate_owner;
+                        validate(ModuleConfigInput { settings, enabled })?;
+                    }
+                }
+            });
+        }
+    }
+    Ok(quote! {
+        /// Check compiled membership and borrowed owner semantics after structural validation.
+        /// This does not grant runtime activation, qualification or resource admission.
+        ///
+        /// # Errors
+        /// Returns fixed membership/stage or owner-declared field/reason identifiers.
+        pub fn validate_config(policy: &ModulePolicy) -> Result<(), ModuleConfigError> {
+            #(#memberships)*
+            #(#callbacks)*
+            Ok(())
+        }
+    })
+}
+
+fn general_stage(stage: GeneralStage) -> TokenStream {
+    match stage {
+        GeneralStage::ProcessedAuctionRequest => quote! { GeneralStage::ProcessedAuctionRequest },
+        GeneralStage::BidderRequest => quote! { GeneralStage::BidderRequest },
+        GeneralStage::RawBidderResponse => quote! { GeneralStage::RawBidderResponse },
+        GeneralStage::AllProcessedBidResponses => quote! { GeneralStage::AllProcessedBidResponses },
+        GeneralStage::AuctionResponse => quote! { GeneralStage::AuctionResponse },
+    }
 }
 
 fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error> {
@@ -215,7 +320,8 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
     })
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::{Adapter, Role, render, render_sources};
     use crate::module_discovery::{scan, test_support::Fixture};
@@ -227,9 +333,11 @@ mod tests {
     fn child<'a>(items: &'a [syn::Item], name: &str) -> &'a [syn::Item] {
         let module = items
             .iter()
-            .find_map(|item| match item {
-                syn::Item::Mod(module) if module.ident == name => Some(module),
-                _ => None,
+            .find_map(|item| {
+                let syn::Item::Mod(module) = item else {
+                    return None;
+                };
+                (module.ident == name).then_some(module)
             })
             .unwrap();
         &module.content.as_ref().unwrap().1
@@ -238,9 +346,11 @@ mod tests {
     fn fields<'a>(items: &'a [syn::Item], name: &str) -> &'a syn::Fields {
         items
             .iter()
-            .find_map(|item| match item {
-                syn::Item::Struct(item) if item.ident == name => Some(&item.fields),
-                _ => None,
+            .find_map(|item| {
+                let syn::Item::Struct(record) = item else {
+                    return None;
+                };
+                (record.ident == name).then_some(&record.fields)
             })
             .unwrap()
     }
@@ -255,7 +365,7 @@ mod tests {
                 "reference": "optional_secret_reference"
             }});
         });
-        let found = scan(&fixture.root).unwrap();
+        let found = scan(fixture.root()).unwrap();
         let generated =
             syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
         let general = child(&generated.items, "general");
@@ -298,15 +408,17 @@ mod tests {
         fixture.add(Role::Enrichment, "fake_context");
         fixture.add(Role::Analytics, "fake_metrics");
         fixture.add(Role::General, "fake_guard");
-        let found = scan(&fixture.root).unwrap();
+        let found = scan(fixture.root()).unwrap();
         let generated =
             syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
         let validators = generated
             .items
             .iter()
-            .filter_map(|item| match item {
-                syn::Item::Fn(item) if item.sig.ident == "validate_config" => Some(item),
-                _ => None,
+            .filter_map(|item| {
+                let syn::Item::Fn(function) = item else {
+                    return None;
+                };
+                (function.sig.ident == "validate_config").then_some(function)
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -333,7 +445,7 @@ mod tests {
             row["required_feature"] = json!("fake_feature");
             row["adapters"] = json!(["fastly"]);
         });
-        let found = scan(&fixture.root).unwrap();
+        let found = scan(fixture.root()).unwrap();
         for (adapter, features, expected) in [
             (Adapter::Axum, BTreeSet::new(), vec!["fake_plain"]),
             (Adapter::Fastly, BTreeSet::new(), vec!["fake_plain"]),
@@ -356,7 +468,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(actual, expected);
             let sources = syn::parse_file(
-                &render_sources(&found, &fixture.root, Role::General, adapter, &features).unwrap(),
+                &render_sources(&found, fixture.root(), Role::General, adapter, &features).unwrap(),
             )
             .unwrap();
             assert_eq!(sources.items.len(), expected.len());
@@ -377,10 +489,10 @@ mod tests {
                 let syn::Meta::NameValue(value) = &meta.meta else {
                     panic!("literal source binding");
                 };
-                let syn::Expr::Lit(value) = &value.value else {
+                let syn::Expr::Lit(literal) = &value.value else {
                     panic!("literal source binding");
                 };
-                let syn::Lit::Str(path) = &value.lit else {
+                let syn::Lit::Str(path) = &literal.lit else {
                     panic!("literal source binding");
                 };
                 assert_eq!(Path::new(&path.value()), source);
