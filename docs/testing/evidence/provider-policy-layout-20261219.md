@@ -100,3 +100,58 @@ The existing macOS-only exact owner assertion still requires its own updated
 compiler witness; no assertion is removed or relaxed here. All existing
 runtime, feature, strict-fit and resource tests remain mandatory hosted checks.
 The temporary diagnostic adds no permanent CI job or test target.
+
+## Required Timing Fields Capture
+
+The no-default timing objects add inline policy storage. A second independent
+capture ran in the existing CLI owner
+[155733672528](https://github.com/IABTechLab/auctioneer/actions/runs/50471558238/job/155733672528)
+at PR head `343807515fc207ee491aadbc2e6a48ec794cadba`. Its synthetic checkout
+`8bbf7169498ded4742303f73381502131660ff00` has parents main
+`5ef23969aa82c5d66d987a64e0b72ec7a30661b1` and that head. Checkout and PR head
+share tree `d4701061380c22ea8a4442de8ed465066de1f807`.
+
+Compiler, host, reader, lock hash and selected-library `-C debuginfo=2` argument
+are unchanged from the first capture. Cargo again reports empty core features,
+opt-level 0, debug assertions and overflow checks enabled, a non-test library,
+profile debuginfo 0, and `fresh: false`. The single Cargo-reported core archive
+has SHA-256
+`e4c8dfd80ad82a5d3567d3f3857f2f738a891f6b45643d13e3242afa1762c12e`.
+
+The retrieved log snapshot ends during DWARF output, without the script's
+completion marker; the job API separately reports the capture step successful.
+The following records are visible and independently cross-checked. This is not
+a complete-output warning audit, unified-feature witness or adapter fit proof.
+
+| Compiler owner | Byte size | Alignment |
+| --- | ---: | ---: |
+| Qualified HTTP `auction_inner::{async_fn_env#0}` | 15,056 | 8 |
+| `PreparedState` | 4,008 | 8 |
+| `FundedFailure` | 1,040 | 8 |
+| `ArcInner<AuctionBudget>` | 32 | 8 |
+| Concrete `ModulePolicy` and `Option<ModulePolicy>` | 216 | 8 |
+| `ModuleRequestTiming` | 16 | 8 |
+| `ModuleAnalyticsTiming` | 8 | 8 |
+| `Option<ModuleRequestTiming>` | 24 | 8 |
+| `Option<ModuleAnalyticsTiming>` | 16 | 8 |
+
+For example, `handlers::auction::auction_inner` contains coroutine DIE
+`0x4c840`, with size 15,056 at `0x4c845` and alignment 8 at `0x4c847`.
+Another qualified coroutine at `0x8e6e` reports the same size/alignment;
+the fully qualified boxed HTTP future points to that DIE. This is not the
+separate 4,168-byte `__auction_inner` wrapper. Five visible coroutine records
+agree; the other visible owner records also agree across compilation units.
+
+Keeping the independent 256-byte refusal-body source bound, the owner sum is
+`15_056 + 4_008 + 1_040 + 32 + 256 = 20_392`; the unchanged audit/scope and
+wire-shape terms give `800 + 32 + 20_392 = 21_224`. The GNU test oracles use
+those leaves, not a failing total's difference or a production cost getter.
+Concurrency and every other equation term remain unchanged.
+
+After this capture, `modules.rs` moves byte-identically to `modules/mod.rs`,
+and the three positive validator bounds acquire explicit `u64` suffixes.
+These preserve public paths, model fields and bound values; this record still
+identifies the captured tree, not the later tree's emitted artifact. Exact
+post-repair hosted assertions remain required to check correspondence. The
+temporary diagnostic is removed; all earlier target/feature limitations and
+the pending macOS witness remain explicit.
