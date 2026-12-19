@@ -17,6 +17,7 @@ pub mod debug;
 pub mod error;
 pub mod fanout;
 pub mod limits;
+pub mod module_timing;
 mod outcome;
 pub mod plan;
 mod privacy_projection;

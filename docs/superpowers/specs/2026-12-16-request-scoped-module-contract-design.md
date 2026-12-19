@@ -1055,6 +1055,46 @@ positive window means no dispatch; rounding cannot advertise extra time.
 Tests vary enrichment, construction, credential delay and the final fence
 independently, and separately prove the unchanged no-enrichment path.
 
+#### Pure timing arithmetic (implementation, 2026-12-19)
+
+`auctioneer_exchange::module_timing` owns allocation-free arithmetic over
+caller-supplied monotonic instants and durations; it reads no clock or settings,
+performs no I/O and grants no authorization, funding or host capability. Its
+public API is fixed here before dispatch integration:
+
+- `request_stage_cutoff(deadline, now, minimum_bidder_window,
+  construction_allowance)` returns the original cutoff minus both positive
+  reserves, only when that stage cutoff is strictly later than `now`.
+- `EnrichedConstruction::at_entry(deadline, now, minimum_bidder_window,
+  construction_allowance, existing_bidder_visible_tmax_ms)` creates one
+  immutable batch stamp only for actually invoked enrichment. After reserving
+  construction time, the physical window must be at least the positive
+  bidder minimum. The advertised integer milliseconds round down and are
+  capped by the existing bidder-visible value; a positive existing value
+  smaller than the physical minimum is preserved, not raised or rejected.
+- `bidder_visible_tmax_ms(&self)` exposes that single stamp; consuming
+  `check_dispatch(self, now)` checks the unchanged original deadline, a
+  non-regressing clock, elapsed construction no greater than its allowance
+  and advertised time no greater than the then-remaining window. Equality
+  passes; no receiver can reset the private stamp. It is neither `Copy` nor
+  `Clone`. The engine must still enforce the no-await bounded handoff fence.
+- `analytics_deadline(completed_at, host_deadline, total_lifetime)` derives
+  the one deadline from successful response completion, not the auction
+  cutoff. Check host expiry first, then positive lifetime; cap the duration
+  by `host_deadline - completed_at` before checked addition, so an extreme
+  uncapped duration cannot overflow a valid shorter host lifetime. Providers
+  share this deadline rather than deriving it again for each serial module.
+
+Request expiry precedes invalid-duration and unavailable-window refusals.
+The closed `ModuleTimingError` variants are `Expired`, `InvalidSettings`,
+`WindowUnavailable`, `ClockRegressed`, `ConstructionAllowanceExceeded` and
+`AdvertisedWindowExceeded`; they disclose no configuration or provider text.
+Duration and floor/cap arithmetic is checked without saturating away a failed
+reserve or narrowing before the cap. These helpers are not wired into the
+existing no-enrichment path by their introduction. Actual invocation tracking,
+configuration feasibility, qualified synchronous work, host progress, all
+storage owners and the four-seam source receipt remain mandatory.
+
 ### Host start, progress and generic completed-result handoff
 
 Starting local work returns a pending operation without waiting for enrichment

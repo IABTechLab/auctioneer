@@ -728,6 +728,16 @@ source-proof manifest, recognizers and completion/refusal controls.
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
 
+Pure arithmetic checkpoint, 2026-12-19: add the specification's explicit
+`module_timing` API in the existing exchange unit owner. Hosted tests-first
+controls independently vary both reserves, original cutoff, sub-millisecond
+rounding, existing advertised time, construction elapsed and completion/host
+lifetime. Preserve expiry precedence, exact fence equality and the distinction
+between physical reserved time and a smaller existing advertisement. Keep the
+stamp private and non-cloneable; cap analytics lifetime before adding. This
+does not invoke modules, alter the current `tmax` path or satisfy timing,
+funding/source/host acceptance. No test target, job, default or reserve is added.
+
 - [ ] Implement processed-General, ordered RTD patch commit/discard and
   receiver-General at the specified seams, with atomic bounded blocking
   projections, masks, taxonomy checks and immutable identity/alias attribution.
