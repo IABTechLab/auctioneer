@@ -70,6 +70,11 @@ node-growth assertions are unchanged. No production cost getter supplies an
 expected owner size, and no workload cap, ceiling or reservation changes.
 The fresh native evidence producer also runs the exact Axum headroom test;
 its successful rerun remains required in addition to these unit assertions.
+The witness's empty core feature set is not the complete Axum/CLI test feature
+graph: those graphs also enable test-support, and Axum enables insecure-bidders.
+The literal leaf expectations are independent controls, not a claim that this
+capture alone qualifies every feature graph. Current-head exact assertions and
+all existing feature/proof owners remain mandatory.
 
 ## Reproduction And Limits
 
