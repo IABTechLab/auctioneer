@@ -421,7 +421,11 @@ mod tests {
                 }}
             });
             if role == "general" {
-                manifest["stages"] = serde_json::json!(["bidder_request", "raw_bidder_response"]);
+                manifest["stages"] = serde_json::json!([
+                    "processed_auction_request",
+                    "bidder_request",
+                    "raw_bidder_response"
+                ]);
             } else {
                 manifest["recipient"] = serde_json::json!({"vendor_id": 1_u16, "purposes": [1_u8]});
             }
@@ -546,9 +550,70 @@ mod tests {
         }
     }
 
+    fn module_timing_controls() -> TokenStream {
+        quote::quote! {
+            let request_timing = json!({
+                "minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64
+            });
+            let analytics_timing = json!({"total_lifetime_ms": 31_u64});
+            for (role, owner, stage, field, timing) in [
+                ("enrichment", "fake_enrichment_settings", None, "request_timing", request_timing.clone()),
+                ("analytics", "fake_analytics_settings", None, "analytics_timing", analytics_timing),
+                ("general", "fake_general_settings", Some("processed_auction_request"), "request_timing", request_timing.clone()),
+                ("general", "fake_general_settings", Some("bidder_request"), "request_timing", request_timing),
+            ] {
+                let aggregate = format!("{role}_settings");
+                let mut document = json!({(aggregate): {(owner): {"settings": {}}}});
+                document[role] = if let Some(stage_name) = stage { json!({(stage_name): [owner]}) } else { json!([owner]) };
+                let timing_missing: ModulePolicy = serde_json::from_value(document.clone()).unwrap();
+                timing_missing.validate().unwrap();
+                let error_field = format!("modules.{field}");
+                let failure = validate_config(&timing_missing).expect_err("active roles must not acquire default timing");
+                assert_eq!(failure.field, error_field);
+                assert_eq!(failure.reason, "required");
+                document[field] = timing;
+                let supplied: ModulePolicy = serde_json::from_value(document).unwrap();
+                supplied.validate().unwrap();
+                validate_config(&supplied).expect("only the relevant role timing is required");
+            }
+            for document in [
+                json!({"general": {"raw_bidder_response": ["fake_general_settings"]},
+                    "general_settings": {"fake_general_settings": {"settings": {}}}}),
+                json!({"enrichment_settings": {"fake_enrichment_settings": {"settings": {}}}}),
+                json!({"analytics_settings": {"fake_analytics_settings": {"settings": {}}}}),
+            ] {
+                let unrequested: ModulePolicy = serde_json::from_value(document).unwrap();
+                unrequested.validate().unwrap();
+                validate_config(&unrequested).expect("inactive or response-only work needs no request timing");
+            }
+            for (field, value) in [
+                ("request_timing", json!({"minimum_bidder_window_ms": 0_u64, "construction_allowance_ms": 29_u64})),
+                ("analytics_timing", json!({"total_lifetime_ms": 0_u64})),
+            ] {
+                let timing_invalid: ModulePolicy = serde_json::from_value(json!({(field): value})).unwrap();
+                timing_invalid.validate().expect_err("invalid timing is not valid structural input");
+                let failure = validate_config(&timing_invalid).expect_err("the timing gate also refuses invalid supplied values");
+                assert_eq!(failure.field, format!("modules.{field}"));
+                assert_eq!(failure.reason, "invalid");
+            }
+            let timing_blocked: ModulePolicy = serde_json::from_value(json!({
+                "enrichment": ["fake_enrichment_settings"],
+                "enrichment_settings": {"fake_enrichment_settings": {"settings": {"validation_control": "record"}}}
+            })).unwrap();
+            timing_blocked.validate().unwrap();
+            assert_eq!(validate_config(&timing_blocked), Err(ModuleConfigError { field: "modules.request_timing", reason: "required" }));
+            let timing_probe: ModulePolicy = serde_json::from_value(json!({
+                "enrichment_settings": {"fake_enrichment_settings": {"settings": {"validation_control": "probe"}}}
+            })).unwrap();
+            timing_probe.validate().unwrap();
+            assert_eq!(validate_config(&timing_probe), Err(ModuleConfigError { field: "fake_validation_calls", reason: "fake_zero" }));
+        }
+    }
+
     fn assert_module_settings_consumer(harness: &Harness) {
         let membership_controls = module_membership_controls();
         let callback_controls = module_callback_controls();
+        let timing_controls = module_timing_controls();
         let source = quote::quote! {
             use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
             use auctioneer_provider::ModuleConfigError;
@@ -589,6 +654,7 @@ mod tests {
                 }
                 #membership_controls
                 #callback_controls
+                #timing_controls
                 policy.general.bidder_request.clear();
                 policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
                 policy.validate().expect_err("inactive supplied settings are still validated");

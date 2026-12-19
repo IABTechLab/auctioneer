@@ -226,7 +226,7 @@ fn valid_order(names: &[String]) -> bool {
 mod tests {
     use super::{GeneralStage, ModulePolicy};
     use serde::{Deserialize, Serialize};
-    use serde_json::{Value, json};
+    use serde_json::{Value, error::Category, json};
     use validator::{Validate, ValidationError, ValidationErrors};
 
     #[derive(Deserialize, Serialize)]
@@ -329,5 +329,105 @@ mod tests {
         .unwrap();
         let debug = format!("{policy:?}");
         assert_eq!(debug, "ModulePolicy(<redacted>)");
+    }
+
+    #[test]
+    fn explicit_module_timing_round_trips_without_becoming_a_default() {
+        let input = json!({
+            "request_timing": {
+                "minimum_bidder_window_ms": 17_u64,
+                "construction_allowance_ms": 29_u64
+            },
+            "analytics_timing": {"total_lifetime_ms": 31_u64}
+        });
+        let policy: Policy = serde_json::from_value(input.clone())
+            .expect("module timing belongs to the one runtime policy");
+        policy.validate().unwrap();
+        let wire = serde_json::to_value(policy).unwrap();
+        assert_eq!(wire["request_timing"], input["request_timing"]);
+        assert_eq!(wire["analytics_timing"], input["analytics_timing"]);
+        let authoring = toml::to_string(&input).unwrap();
+        let restored: Policy = toml::from_str(&authoring).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), wire);
+        let empty = serde_json::to_value(Policy::default()).unwrap();
+        assert!(empty.get("request_timing").is_none());
+        assert!(empty.get("analytics_timing").is_none());
+    }
+
+    #[test]
+    fn timing_objects_reject_null_wrong_shapes_and_missing_or_unknown_members() {
+        for (field, complete, positional, required) in [
+            (
+                "request_timing",
+                json!({"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64}),
+                json!([17_u64, 29_u64]),
+                &["minimum_bidder_window_ms", "construction_allowance_ms"][..],
+            ),
+            (
+                "analytics_timing",
+                json!({"total_lifetime_ms": 31_u64}),
+                json!([31_u64]),
+                &["total_lifetime_ms"][..],
+            ),
+        ] {
+            let accepted: Policy = serde_json::from_value(json!({(field): complete.clone()}))
+                .expect("the complete timing control must first be accepted");
+            accepted.validate().unwrap();
+            let mut unknown = complete.clone();
+            unknown["unexpected"] = json!(true);
+            let mut invalid = vec![json!(null), json!([]), json!({}), positional, unknown];
+            for member in required {
+                let mut missing = complete.clone();
+                assert!(missing.as_object_mut().unwrap().remove(*member).is_some());
+                invalid.push(missing);
+            }
+            for value in invalid {
+                let error = serde_json::from_value::<Policy>(json!({(field): value}))
+                    .expect_err("timing sections are strict complete objects");
+                assert_eq!(error.classify(), Category::Data);
+            }
+        }
+    }
+
+    #[test]
+    fn every_supplied_timing_value_is_positive_even_without_activation() {
+        for (section, field) in [
+            ("request_timing", "minimum_bidder_window_ms"),
+            ("request_timing", "construction_allowance_ms"),
+            ("analytics_timing", "total_lifetime_ms"),
+        ] {
+            let mut input = json!({
+                "request_timing": {
+                    "minimum_bidder_window_ms": 17_u64,
+                    "construction_allowance_ms": 29_u64
+                },
+                "analytics_timing": {"total_lifetime_ms": 31_u64}
+            });
+            let accepted: Policy = serde_json::from_value(input.clone())
+                .expect("the positive timing control must first be accepted");
+            accepted.validate().unwrap();
+            input[section][field] = json!(0_u64);
+            let zero: Policy = serde_json::from_value(input.clone()).unwrap();
+            assert!(zero.enrichment.is_empty());
+            assert!(zero.analytics.is_empty());
+            let validation_error = zero
+                .validate()
+                .expect_err("inactive zero timing is invalid");
+            assert!(validation_error.errors().contains_key(section));
+            for malformed in [
+                json!(null),
+                json!(-1_i64),
+                json!(1.5_f64),
+                json!(1.0e30_f64),
+                json!(true),
+                json!("17"),
+            ] {
+                input[section][field] = malformed;
+                let decode_error = serde_json::from_value::<Policy>(input.clone())
+                    .expect_err("timing is a positive integral millisecond request");
+                assert_eq!(decode_error.classify(), Category::Data);
+            }
+        }
     }
 }

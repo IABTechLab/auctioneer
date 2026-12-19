@@ -13,6 +13,7 @@ pub enum GeneralMembershipError {
 #[must_use = "finish the staged selection and handle its refusal before committing"]
 pub struct GeneralMembership<'a> {
     entries: &'a mut [bool],
+    refusal: Option<GeneralMembershipError>,
 }
 
 /// Successful immutable selection; the stage owner still validates sibling actions.
@@ -23,14 +24,21 @@ pub struct GeneralSelection<'a> {
 impl<'a> GeneralMembership<'a> {
     /// Borrow an already-funded staging mask; this allocates no storage.
     pub fn new(entries: &'a mut [bool]) -> Self {
-        Self { entries }
+        Self {
+            entries,
+            refusal: None,
+        }
     }
 
     /// Intersect with original indices; a refusal must invalidate the whole stage.
     ///
     /// # Errors
     /// Refuses overlength lists and indices outside the original population.
-    pub fn restrict_to(&mut self, _indices: &[usize]) -> Result<(), GeneralMembershipError> {
+    pub fn restrict_to(&mut self, indices: &[usize]) -> Result<(), GeneralMembershipError> {
+        self.validate_indices(indices)?;
+        for (index, retained) in self.entries.iter_mut().enumerate() {
+            *retained &= indices.contains(&index);
+        }
         Ok(())
     }
 
@@ -38,7 +46,11 @@ impl<'a> GeneralMembership<'a> {
     ///
     /// # Errors
     /// Refuses overlength lists and indices outside the original population.
-    pub fn exclude(&mut self, _indices: &[usize]) -> Result<(), GeneralMembershipError> {
+    pub fn exclude(&mut self, indices: &[usize]) -> Result<(), GeneralMembershipError> {
+        self.validate_indices(indices)?;
+        for (index, retained) in self.entries.iter_mut().enumerate() {
+            *retained &= !indices.contains(&index);
+        }
         Ok(())
     }
 
@@ -47,9 +59,29 @@ impl<'a> GeneralMembership<'a> {
     /// # Errors
     /// Returns the first operation refusal, including one ignored by a provider.
     pub fn finish(self) -> Result<GeneralSelection<'a>, GeneralMembershipError> {
+        if let Some(error) = self.refusal {
+            return Err(error);
+        }
         Ok(GeneralSelection {
             entries: self.entries,
         })
+    }
+
+    fn validate_indices(&mut self, indices: &[usize]) -> Result<(), GeneralMembershipError> {
+        if let Some(error) = self.refusal {
+            return Err(error);
+        }
+        let result = if indices.len() > self.entries.len() {
+            Err(GeneralMembershipError::TooManyIndices)
+        } else if indices.iter().any(|index| *index >= self.entries.len()) {
+            Err(GeneralMembershipError::IndexOutOfScope)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            self.refusal = Some(error);
+        }
+        result
     }
 }
 
