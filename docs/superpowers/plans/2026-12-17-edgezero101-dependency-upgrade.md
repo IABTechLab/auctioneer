@@ -49,10 +49,10 @@ focused local checks diagnose changes without duplicating its heavy jobs.
 
 | Owner | Files and intended change |
 | --- | --- |
-| Selection | `Cargo.toml`, `Cargo.lock`, `.tool-versions`: reviewed requirement/SDK/tool changes and complete resolution; `crates/auctioneer-cli/Cargo.toml`: remove `chrono` and enable the existing time dependency's `large-dates` feature only for the CLI compatibility owner; audit selected root feature unions. Preserve feature forwarding and local workspace metadata. |
+| Selection | `Cargo.toml`, `Cargo.lock`, `.tool-versions`: reviewed requirement/SDK/tool changes and complete resolution; `crates/auctioneer-cli/Cargo.toml`: remove `chrono` while preserving the existing time feature/range boundary; do not enable `large-dates`. Preserve feature forwarding and local workspace metadata. |
 | Compiler patch | `vendor/jsonschema-macros-core/`, new authentic `vendor/jsonschema-macros-core-0.66.1.crate`, three versioned patches under `vendor/patches/`, `vendor/README.md`: current source and replay contract. Retain historical archives/patches. |
 | Compiler controls | `crates/auctioneer-bidder/tests/schema_vendor/mod.rs`, `schema_build/mod.rs`, `schema_build/schema_regex_vendor/mod.rs`, `schema_build_cases/mod.rs`, `schema_compiler_controls.rs`, `schema_matchers/mod.rs`, `schema_residency/descriptor.rs`, `schema_source_conformance.rs`, `schema_build/compiler_layout.rs` and `schema_residency/program_construction.rs`: active compiler/layout/release gates and synthetic controls; adapt only after the source-premise audit. |
-| Reviewed resource premises | `crates/auctioneer-bidder/tests/schema_validation/{operations/premises/mod.rs,handoff/source/mod.rs,report/mod.rs}`: merged #47's registry, helper-runtime, feature/checksum and Rust-release bindings; retain independent refusal controls. No numeric or approval change follows from updating an identity. |
+| Reviewed resource premises | `crates/auctioneer-bidder/tests/schema_validation/{operations/premises/mod.rs,handoff/source/mod.rs,report/mod.rs}`: merged #47's registry, helper-runtime, feature/checksum and Rust-release bindings, including the handoff's independent `assert_registry_projection` literal oracle; retain independent refusal controls. No numeric or approval change follows from updating an identity. |
 | Synthetic registry fixtures | `crates/auctioneer-bidder/tests/schema_build/regex_dependencies.rs`: its old-version/checksum literals are fake test fixtures, not reviewed live pins. Live metadata extraction must continue to observe the actual graph. |
 | Compiler diagnostics | `crates/auctioneer-macros/tests/conformance/fail/*.stderr`: Task 4 Step 5's reviewed, versioned diagnostic-expectation contract; preserve historical captures and rejection semantics. |
 | Current source citations | `crates/auctioneer-runtime/src/{auction_budget,bidder_credentials,bounded_json,budget}.rs`; `crates/auctioneer-bidder/tests/schema_{heap_layout,nfa_heap,onepass_bounds,onepass_construction,pool_heap}/` and `schema_nfa_heap/target.rs`: re-read cited dependency/std bodies and update current citations only when the new source supports the premise. |
@@ -83,8 +83,11 @@ keeps its bytes; current source citations change only after re-establishing the
 premise, and fake/negative controls stay distinct.
 
 This prerequisite is applied separately to the Rust/std packet before the
-staged repairs in Task 2 Step 7, and to the actual resolved dependency packet
-in Task 4 Step 6 before the GREEN checkpoint and commit in Step 7. The later
+staged repairs in Task 2 Step 7; to the compiler patch/options/source packet
+before the active identity-reader changes in Task 3 Step 3; and to the actual
+resolved dependency packet in Task 4 Step 6 before GREEN and commit in Step 7.
+The compiler packet requires planning re-review and a new explicit maintainer
+decision under #47's contract, not retrospective approval after resolution. The later
 resource reconciliation is not the first audit or approval point.
 
 ## Task 1: Acquire exact source and close the SDK audit
@@ -175,6 +178,7 @@ set -euo pipefail
 upgrade_tmp="$(git rev-parse --path-format=absolute --git-path upgrade-run)"
 implementation_base="$(cat "$upgrade_tmp/implementation-base")"
 printf '%s\n' "$implementation_base" | grep -Eq '^[0-9a-f]{40}$'
+[ "${#implementation_base}" -eq 40 ]
 git rev-parse --verify "$implementation_base^{commit}" >/dev/null
 git grep -n -e '1\.98\.1' -e '0\.62\.0' -e '1\.0\.229' -e '1\.0\.150' \
   "$implementation_base" -- crates .github scripts > "$upgrade_tmp/old-pin-hits.txt"
@@ -263,7 +267,17 @@ http 1.6.0                    bytes 1.12.2
   | `Fri, 27 Aug 2026 22:20:00 -0500` (wrong local weekday) | refused |
   | `Thu, 27 Aug 2026 16:20:00 +2400` | refused |
   | `Thu, 27 Aug 2026 16:20:00 +2500` | refused |
-  | `Thu, 27 (c) Aug 2026 16:20:00 GMT` | refused |
+  | `(c) Thu, 27 Aug 2026 16:20:00 GMT` (before weekday) | refused |
+  | `Thu, (c) 27 Aug 2026 16:20:00 GMT` (after comma) | refused |
+  | `Thu, 27 (c) Aug 2026 16:20:00 GMT` (after day) | refused |
+  | `Thu, 27 Aug (c) 2026 16:20:00 GMT` (after month) | refused |
+  | `Thu, 27 Aug 2026 (c) 16:20:00 GMT` (after year) | refused |
+  | `Thu, 27 Aug 26 (c) 16:20:00 GMT` (two-digit year boundary) | refused |
+  | `Thu, 27 Aug 2026 16(c):20:00 GMT` (before first colon) | refused |
+  | `Thu, 27 Aug 2026 16:(c)20:00 GMT` (after first colon) | refused |
+  | `Thu, 27 Aug 2026 16:20(c):00 GMT` (before second colon) | refused |
+  | `Thu, 27 Aug 2026 16:20:(c)00 GMT` (after second colon) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 (c) GMT` (before zone) | refused |
   | `Thu, 27 Aug 126 16:20:00 GMT` (legacy three-digit year) | `1787847600` |
   | `27 Aug 1899 16:20:00 GMT` | `-2219902800` |
   | `Thu, 27 Aug 2026 16:20:60 GMT` | `1787847659` |
@@ -271,6 +285,10 @@ http 1.6.0                    bytes 1.12.2
   | `Thu, 27 Aug 2026 16:20:00 Z (c)` | `1787847600` |
   | `Thu, 27 Aug 2026 16:20:00 A (c)` (military-zone comment) | `1787847600` |
   | `27 Aug 12026 16:20:00 GMT` (extended year) | `317357367600` |
+  | `Thu, 27 Aug 12026 16:20:00 GMT` | `317357367600` |
+  | `Fri, 27 Aug 12026 16:20:00 GMT` (wrong weekday) | refused |
+  | `Tue, 29 Feb 12000 00:00:00 GMT` (400-year leap boundary) | `316521302400` |
+  | `29 Feb 12100 00:00:00 GMT` (non-leap century) | refused |
   | `27 Aug 02026 16:20:00 GMT` (leading-zero extended year) | `1787847600` |
   | `Thu, 31 Dec 2026 23:59:60 GMT` (leap second) | `1798761599` |
   | `Fri, 27 Aug 2026 16:20:00 GMT` (day name contradicts the date) | refused |
@@ -292,6 +310,25 @@ cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli
   `-0500` pair deliberately crosses a UTC day boundary. Legacy positive
   rows are retained acceptances, not newly approved divergences. Characterize
   malformed adjacent year/offset/comment/second cases independently as well.
+
+  In the same owner, characterize the complete lifetime calculation with
+  `freshness_` tests: received_at `2026-08-27T16:20:00Z`, no Age, zero
+  response delay and no Cache-Control freshness directive. With a matching
+  valid Date header, Expires `Thu, 27 Aug 2026 17:20:00 GMT` returns 3600;
+  Expires `27 Aug 12026 16:20:00 GMT` still fails specifically at the existing
+  `fetched_at + cache lifetime overflows the timestamp range` guard. Repeat
+  the extended-year case with Date absent, using received_at as before.
+  Keep the parser's wide i64 result separate from the consumer's refusal.
+  A malformed present Date must fail even when Cache-Control supplies max-age.
+  No failed refresh may swap an invalid archive into live state.
+
+```sh
+cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli maintenance::gvl::tests::freshness_
+```
+
+  Expected: nonzero original-parser characterization cases pass. Retain these
+  same expectations after migration; do not enable a feature to turn the
+  overflow refusal into a long-lived successful cache entry.
 - [ ] **Step 7: Stage the Rust/std gate migration without masking later REDs.**
   Use the old lock/compiler graph while moving Rust. Run each command
   separately so an expected failure does not prevent the others:
@@ -313,6 +350,11 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   maintainer decision described in the prerequisite section. Repair only the
   audited release gates and their source citations, observing each distinct
   refusal before its repair; do not bypass the descriptor to manufacture RED.
+  The twelve admitted-release inputs in `program_construction.rs`'s own tests
+  must move under that same audited Rust packet, preserving each distinct
+  bad-source refusal and its independent expected value. Classify admitted
+  fixtures separately from deliberately wrong-release controls; never bulk
+  replace both. The module checks in Task 4 Step 7 must pass before commit.
 
   **Stage B, reviewed release/recapture:** once the descriptor gate admits the
   reviewed compiler, repeat `current_source_covers_every_discovered_owner`
@@ -321,7 +363,9 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   `schema_validation/operations/premises/mod.rs::check_reviewed_rust_release`.
   Repair it under the same audited Rust packet, and update its coupled
   `reviewed_std_premises_reject_a_different_compiler_release` positive literal
-  (currently line 3777). In `schema_validation/report/mod.rs` keep the recapture
+  (currently line 3777). Keep the existing negatives and also refuse old
+  `1.98.1`, neighbours `1.100.0`/`1.100.2` and `1.100.1-nightly`; changing
+  only the admitted literal leaves the new boundary untested. In `schema_validation/report/mod.rs` keep the recapture
   before-state assertion on the newly reviewed release and change it to a
   distinct unreviewed release; existing 1.99.0 remains distinct. Never replace
   the whole old/new pair with the same value. Run:
@@ -354,8 +398,14 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   Write the three `jsonschema-macros-core-0.66.1-*.patch` files with the existing
   suffixes. Do not drop a patch unless unpatched upstream passes the owning
   semantic/lifecycle controls and equivalent ownership is established.
-- [ ] **Step 3: Update only active compiler version/archive/member/patch readers.**
-  The exact owner files are in the ownership table. Retain tests rejecting
+- [ ] **Step 3: Obtain the compiler-packet decision, then update active readers.**
+  Review the authenticated new source, rebased patch/options and affected
+  premise/call/layout correspondence from Steps 1–2. Complete the prerequisite
+  protocol, planning re-review and explicit maintainer decision **before**
+  changing live compiler identity or qualifying that candidate. A prepared
+  patch rebase is not an approved new premise. If Step 2 would change a
+  technical compiler/patch/options contract, return that proposal to planning
+  before adopting it. The exact owner files are in the ownership table. Retain tests rejecting
   unknown members, deletions, symlinks, partial replay and altered patches.
   Use the real new archive inventory and source-derived facts; do not replace
   independent semantics with hashes of whatever edited tree happens to exist.
@@ -425,11 +475,13 @@ mkdir -p "$upgrade_tmp"
 implementation_base="$(cat "$upgrade_tmp/implementation-base")"
 : "${implementation_base:?missing frozen implementation base}"
 printf '%s\n' "$implementation_base" | grep -Eq '^[0-9a-f]{40}$'
+[ "${#implementation_base}" -eq 40 ]
 implementation_base="$(git rev-parse --verify "$implementation_base^{commit}")"
 git merge-base --is-ancestor "$implementation_base" HEAD
 git fetch --no-tags origin main
 merged_main="$(git merge-base --all HEAD origin/main)"
 printf '%s\n' "$merged_main" | grep -Eq '^[0-9a-f]{40}$'
+[ "${#merged_main}" -eq 40 ]
 git merge-base --is-ancestor "$merged_main" HEAD
 cutoff='2026-12-17T22:02:37.332925+00:00'
 git show "$implementation_base:Cargo.lock" > "$upgrade_tmp/baseline.lock"
@@ -450,6 +502,8 @@ if not delta:
     sys.exit('refusing empty registry delta against the frozen implementation base')
 inherited = delta & registry_entries(main_lock)
 owned = delta - inherited
+if not owned:
+    sys.exit('refusing a delta with no upgrade-owned registry entries')
 errors, main_rows = [], []
 for entry in sorted(delta):
     name, version, source, checksum = entry
@@ -485,9 +539,12 @@ PY
   Record inherited entries and their main SHA/publication/yanked status from
   `main-inherited.json` in the verification record, including post-cutoff ones.
   They are inherited reviewed main choices, not upgrade-owned late selections;
-  do not downgrade them to satisfy this cutoff. A delta containing only
-  inherited entries is reported as zero upgrade-owned checks, not disguised
-  as upgrade evidence.
+  do not downgrade them to satisfy this cutoff. This particular upgrade must
+  own registry changes, so an all-inherited delta refuses with
+  `refusing a delta with no upgrade-owned registry entries`. It indicates a
+  check before resolution or against an incorrect base, not successful upgrade
+  verification. The length guard explicitly refuses multiple merge-base lines
+  before invoking ancestry checks.
 
   For an upgrade-owned post-cutoff entry, use
   `cargo update -p <name>@<version> --precise <release>` with the newest earlier
@@ -551,14 +608,24 @@ test "$tls_status" -eq 0
   rejects: RFC-2822 three-digit-year interpretation, pre-1900 dates,
   second 60 mapped to the existing Unix second 59, a military zone followed
   by a comment (including `A` as well as `UT`/`Z`), and years of five or more
-  digits including a leading-zero year. To represent the retained year 12026,
-  enable `large-dates` only on the CLI's inherited `time` dependency, not the
-  workspace-wide feature list. Its plain RFC parser still needs the lexical/
-  component compatibility path; the feature alone is not that parser repair.
-  Bind accepted year limits to the original chrono range and test adjacent
-  out-of-range/malformed cases. Audit the feature's date-layout/range/performance
-  consequences and each selected-root feature union; other public date
-  contracts must not silently broaden. Keep the lexical/component compatibility helper in the existing GVL
+  digits including a leading-zero year. Preserve those i64 results without
+  enabling `time/large-dates` anywhere. Normalize the original RFC year form
+  first (including the old two-/three-digit interpretation), enforce the
+  original chrono-supported year range, and map full year Y to
+  `mapped = 2000 + Y.rem_euclid(400)`. Validate the date, local weekday and
+  offset using existing time parsing at that representable mapped year.
+  Then add `((Y - mapped) / 400) * 146097 * 86400` seconds using checked
+  integer operations; 400 Gregorian years contain 146097 days, a multiple
+  of seven. Reject invalid dates, weekday mismatch and arithmetic overflow;
+  never normalize an invalid February 29 into March. The helper returns i64,
+  so it needs no extended-range time value.
+
+  Keep the existing time features, Date range, catalogue parsing and timestamp
+  overflow boundaries unchanged across all roots. The Task 2 extended-year/
+  leap/weekday and freshness controls are mandatory. A wide Expires parse
+  remains refused by the normal-range lifetime calculation; do not clamp or
+  widen that consumer to obtain success. Keep the lexical compatibility helper
+  in the existing GVL
   owner, backed by the original parser's characterized results; do not add a
   parser dependency or relax refusal cases. Rerun until every row and adjacent
   malformed control passes. This is an enumerated compatibility contract, not
@@ -576,11 +643,19 @@ cargo tree --locked -p auctioneer-cli -e normal,build --prefix none > "$upgrade_
 cargo tree --locked -p auctioneer-cli --no-default-features -e normal,build --prefix none >> "$upgrade_tmp/cli-tree.txt"
 cargo tree --locked --workspace --target all -e normal,build -i chrono --depth 1
 if grep '^chrono ' "$upgrade_tmp/cli-tree.txt"; then exit 1; fi
+cargo tree --locked --workspace --target all -e features -i time > "$upgrade_tmp/time-features.txt"
+if grep -Fq 'time feature "large-dates"' "$upgrade_tmp/time-features.txt"; then
+  exit 1
+else
+  time_feature_status=$?
+  test "$time_feature_status" -eq 1
+fi
 ```
 
   Expected: every `cargo tree` exits 0; the inverted tree lists only
-  `worker v0.9.0` above `chrono`; and the final guard prints nothing and
-  exits 0.
+  `worker v0.9.0` above `chrono`; both absence guards exit 0, and no selected
+  root enables `time/large-dates`. A feature-tree failure or grep read error
+  refuses rather than claiming a clean absence.
 
   Brotli preserves the archive's decoded-byte/growth gates. Object/gimli/wasm
   tools continue reading actual artifacts and target facts.
@@ -603,19 +678,35 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
 cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
 ```
 
-  Record the actual version/checksum/feature RED from `validate_dependencies`
-  and `validate_helper_runtime_dependencies`, separately from any earlier
-  descriptor/compiler-source refusal. If another changed identity still masks
-  one, audit and obtain the required decision for that earlier identity, repair
-  only its gate, and repeat until the targeted refusal is reached. Compiler
-  source changes from Task 3 remain subject to the same prerequisite protocol.
+  **Stage C1, independent handoff oracle:** after earlier descriptor/source
+  gates are admitted under their decisions, the handoff test first fails in
+  `handoff/source/mod.rs::assert_registry_projection`. That separate
+  reviewed-literal oracle checks versions/checksums before the assertion on
+  `registry_acceptance`, although the validator's result has already been
+  captured. Its panic is not an observed `validate_dependencies` refusal.
 
-  Audit the actual refreshed package/std/feature sources against every cited
-  premise and obtain the explicit maintainer decision for that changed packet
-  **before** updating reviewed values or committing the coupled migration.
-  Source independent versions/checksums/features; preserve all mutants, synthetic
-  fixture distinctions, numerical gates and frozen captures. This completes the
-  prerequisite before the next step, rather than waiting until Task 6.
+  Audit the actual resolved dependency packet and obtain its explicit
+  maintainer decision before changing either oracle or validator. Re-establish
+  `assert_registry_projection` first with independently sourced expected
+  identities/checksums/features; keep its coverage, source and lock-witness
+  assertions. Leave `validate_dependencies`'s old reviewed values in place,
+  rerun the handoff test, and observe the now-reachable captured dependency
+  refusal at the `registry_acceptance` assertion. Then migrate that validator
+  under the same approved packet, retaining its independent mutants.
+
+  **Stage C2, helper-runtime premises:** only after `validate_dependencies`
+  accepts does `premises::validate` call `validate_helper_runtime_dependencies`.
+  Use the named report test `current_source_covers_every_discovered_owner`
+  above to observe this next refusal, then migrate the helper-runtime packet
+  after its audit/decision. Do not claim both REDs from the first failure.
+  If another changed identity masks a target, audit/decide/repair only that
+  earlier gate before repeating; never bypass it to manufacture reachability.
+  Compiler identity changes must already have passed Task 3's compiler gate.
+
+  Keep independent expectations, numerical/completeness gates, all source/
+  checksum/feature mutants, and frozen captures. The dependency packet and
+  each changed oracle are approved before the GREEN checkpoint and commit;
+  Task 6 is reconciliation, not retrospective approval.
 - [ ] **Step 7: Run the source green checkpoint.**
 
 ```sh
@@ -636,7 +727,22 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
 
   Expected: nonzero owning cases pass after their specific observed refusals
   and reviewed repairs, with every original identity/checksum/feature mutant
-  still refusing. The recapture release must remain distinct.
+  still refusing. The recapture release must remain distinct. Before the
+  commit also run the whole affected modules in both feature lanes, including
+  their admitted-release fixtures, not just three selected callers:
+
+```sh
+cargo test --locked -p auctioneer-bidder --test schema_source_conformance schema_residency::program_construction::
+cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance schema_residency::program_construction::
+cargo test --locked -p auctioneer-bidder --test schema_source_conformance schema_validation::operations::premises::
+cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance schema_validation::operations::premises::
+```
+
+  Expected: every filter dispatches nonzero module cases and passes; the
+  program-construction bad-source cases still reach their own refusal, and
+  premises tests retain the new release neighbours and old-release negative.
+  These focused owners precede the commit; the later full CI matrix remains
+  mandatory and does not supply a missing pre-commit module result.
   Commit the coupled source/manifest/lock/compiler changes only
   after they form a coherent candidate; do not publish a partial tuple as
   ready. Use `Upgrade the SDK and resolve the reviewed Rust dependency graph`.

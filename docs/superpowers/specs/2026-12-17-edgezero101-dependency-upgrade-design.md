@@ -178,8 +178,10 @@ The initial direct changes include the following substantive migrations:
 - Remove `chrono`, as the user decided. RUSTSEC-2026-0543 marks it
   unmaintained (informational, with no patched release), and the SDK release
   dropped it. Its only first-party use is the GVL refresher's RFC 2822 parser
-  for upstream `Date` and `Expires` headers, which feeds the GCL freshness
-  lifetime behind the build gate and the stale-GCL fail-closed path. Parse with
+  for upstream `Date` and `Expires` headers, governing freshness for both
+  the spec-3 GVL and the GCL. A malformed present Date aborts the refresh even
+  when Cache-Control supplies a lifetime; this can stop the refresh before
+  the GCL step, not only alter the stale-GCL/build-gate path. Parse with
   `time`'s `Rfc2822`, which the CLI already depends on with `parsing`, and
   delete the workspace and `auctioneer-cli` declarations. The plan's HTTP-date
   table is the enumerated compatibility contract, not a claim that the parsers
@@ -190,12 +192,17 @@ The initial direct changes include the following substantive migrations:
   cases through owner-local compatibility handling: three-digit-year
   interpretation, pre-1900 dates, second 60 with the old Unix-second result,
   and military zones followed by a comment (`A` as well as `UT`/`Z`), plus
-  years of five or more digits, including leading-zero forms. Enable the
-  existing `time` dependency's `large-dates` feature only for the CLI owner to
-  represent the enumerated extended year; retain the old chrono year range
-  and audit feature/layout/performance effects and root feature unions without
-  broadening other public date contracts. This still requires explicit
-  lexical/component compatibility handling, not only a feature switch.
+  years of five or more digits, including leading-zero forms. Preserve the
+  old chrono-supported range using checked 400-year Gregorian mapping in the
+  existing helper: validate at `2000 + Y.rem_euclid(400)` and add the signed
+  whole-cycle seconds to its i64 result. Keep weekday/leap-day/offset checks
+  and refuse arithmetic overflow. Do not enable `time/large-dates` or widen
+  any time value, catalogue date contract or freshness overflow boundary.
+  The plan enumerates comment refusals at every date/time token boundary,
+  allowing only the characterized trailing-zone comment forms. Retain an
+  end-to-end freshness control: an Expires-only lifetime extending to year
+  12026 is still refused by the existing normal-range checked-add guard,
+  even though the header parser returns its old wide epoch value.
   Characterize every row against the original parser first; the new parser must pass those independent expectations.
   No listed divergence is accepted; additional discovered divergences require
   a concrete compatibility decision and review.
