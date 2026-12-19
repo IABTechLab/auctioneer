@@ -655,9 +655,18 @@ fn bounded_output(
     let _group_signal = kill_process_group(Pid::from_child(&child), Signal::KILL);
     let _child_signal = child.kill();
     let _reaped = child.wait();
-    let status = bounded_result?;
-    sample()?;
-    check_output_size(&stdout, &stderr)?;
+    let result = bounded_result.and_then(|status| {
+        sample()?;
+        check_output_size(&stdout, &stderr)?;
+        Ok(status)
+    });
+    let status = match result {
+        Ok(status) => status,
+        Err(error) => {
+            let _reported = report_refused_output(&mut stdout, &mut stderr);
+            return Err(error);
+        }
+    };
     stdout.rewind()?;
     stderr.rewind()?;
     let mut output = Output {
@@ -675,6 +684,26 @@ fn check_output_size(stdout: &File, stderr: &File) -> io::Result<()> {
         return Err(io::Error::other("child Cargo output limit"));
     }
     Ok(())
+}
+
+fn report_refused_output(stdout: &mut File, stderr: &mut File) -> io::Result<()> {
+    let mut diagnostic = io::stderr().lock();
+    writeln!(
+        diagnostic,
+        "refused child stdout prefix (original output cap):"
+    )?;
+    write_bounded_prefix(stdout, &mut diagnostic)?;
+    writeln!(
+        diagnostic,
+        "\nrefused child stderr prefix (original output cap):"
+    )?;
+    write_bounded_prefix(stderr, &mut diagnostic)?;
+    writeln!(diagnostic)
+}
+
+fn write_bounded_prefix(source: &mut File, diagnostic: &mut impl io::Write) -> io::Result<u64> {
+    source.rewind()?;
+    io::copy(&mut source.take(OUTPUT_LIMIT), diagnostic)
 }
 
 pub(crate) fn logs(output: &Output) -> String {
@@ -698,6 +727,39 @@ pub(crate) fn require_success(output: &Output, label: &str) {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn refused_child_diagnostics_preserve_the_original_per_stream_cap() {
+        for stdout_overflows in [true, false] {
+            let mut stdout = tempfile::tempfile().unwrap();
+            let mut stderr = tempfile::tempfile().unwrap();
+            let payload = vec![b'a'; 262_144];
+            if stdout_overflows {
+                stdout.write_all(&payload).unwrap();
+            } else {
+                stderr.write_all(&payload).unwrap();
+            }
+            check_output_size(&stdout, &stderr).unwrap();
+            if stdout_overflows {
+                stdout.write_all(b"!").unwrap();
+            } else {
+                stderr.write_all(b"!").unwrap();
+            }
+            let error = check_output_size(&stdout, &stderr).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            assert_eq!(error.to_string(), "child Cargo output limit");
+            let source = if stdout_overflows {
+                &mut stdout
+            } else {
+                &mut stderr
+            };
+            let mut prefix = Vec::new();
+            assert_eq!(write_bounded_prefix(source, &mut prefix).unwrap(), 262_144);
+            assert_eq!(prefix.len(), 262_144);
+            assert_eq!(prefix, payload);
+            assert_eq!(source.metadata().unwrap().len(), 262_145);
+        }
+    }
 
     #[test]
     fn synthetic_schema_boundary_preserves_discovery_and_refuses_schema_admission() {

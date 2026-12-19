@@ -18,6 +18,9 @@ pub enum ModuleTimingError {
 /// A successful fence is not permission to await or do unbounded work afterward.
 #[must_use = "check the original batch stamp immediately before dispatch"]
 pub struct EnrichedConstruction {
+    deadline: MonotonicInstant,
+    started_at: MonotonicInstant,
+    construction_allowance: Duration,
     bidder_visible_tmax_ms: u32,
 }
 
@@ -26,12 +29,19 @@ pub struct EnrichedConstruction {
 /// # Errors
 /// Refuses expiry, zero settings and an unavailable representable stage window.
 pub fn request_stage_cutoff(
-    _deadline: MonotonicInstant,
-    _now: MonotonicInstant,
-    _minimum_bidder_window: Duration,
-    _construction_allowance: Duration,
+    deadline: MonotonicInstant,
+    now: MonotonicInstant,
+    minimum_bidder_window: Duration,
+    construction_allowance: Duration,
 ) -> Result<MonotonicInstant, ModuleTimingError> {
-    Err(ModuleTimingError::WindowUnavailable)
+    let remaining = request_time(deadline, now, minimum_bidder_window, construction_allowance)?;
+    let stage_window = remaining
+        .checked_sub(minimum_bidder_window)
+        .and_then(|window| window.checked_sub(construction_allowance))
+        .filter(|window| !window.is_zero())
+        .ok_or(ModuleTimingError::WindowUnavailable)?;
+    now.checked_add(stage_window)
+        .ok_or(ModuleTimingError::WindowUnavailable)
 }
 
 impl EnrichedConstruction {
@@ -41,13 +51,31 @@ impl EnrichedConstruction {
     /// # Errors
     /// Refuses expiry, zero settings or the absence of a protected positive window.
     pub fn at_entry(
-        _deadline: MonotonicInstant,
-        _now: MonotonicInstant,
-        _minimum_bidder_window: Duration,
-        _construction_allowance: Duration,
-        _existing_bidder_visible_tmax_ms: u32,
+        deadline: MonotonicInstant,
+        now: MonotonicInstant,
+        minimum_bidder_window: Duration,
+        construction_allowance: Duration,
+        existing_bidder_visible_tmax_ms: u32,
     ) -> Result<Self, ModuleTimingError> {
-        Err(ModuleTimingError::WindowUnavailable)
+        let remaining = request_time(deadline, now, minimum_bidder_window, construction_allowance)?;
+        let bidder_window = remaining
+            .checked_sub(construction_allowance)
+            .filter(|window| *window >= minimum_bidder_window)
+            .ok_or(ModuleTimingError::WindowUnavailable)?;
+        let capped_ms = bidder_window
+            .as_millis()
+            .min(u128::from(existing_bidder_visible_tmax_ms));
+        let bidder_visible_tmax_ms =
+            u32::try_from(capped_ms).map_err(|_error| ModuleTimingError::WindowUnavailable)?;
+        if bidder_visible_tmax_ms == 0 {
+            return Err(ModuleTimingError::WindowUnavailable);
+        }
+        Ok(Self {
+            deadline,
+            started_at: now,
+            construction_allowance,
+            bidder_visible_tmax_ms,
+        })
     }
 
     /// The single integer-millisecond stamp for every constructed receiver.
@@ -60,8 +88,18 @@ impl EnrichedConstruction {
     ///
     /// # Errors
     /// Refuses expiry, reversed time, exceeded construction or overadvertised time.
-    pub fn check_dispatch(self, _now: MonotonicInstant) -> Result<u32, ModuleTimingError> {
-        Err(ModuleTimingError::WindowUnavailable)
+    pub fn check_dispatch(self, now: MonotonicInstant) -> Result<u32, ModuleTimingError> {
+        let remaining = remaining_time(self.deadline, now)?;
+        let elapsed = now
+            .checked_duration_since(self.started_at)
+            .ok_or(ModuleTimingError::ClockRegressed)?;
+        if elapsed > self.construction_allowance {
+            return Err(ModuleTimingError::ConstructionAllowanceExceeded);
+        }
+        if Duration::from_millis(u64::from(self.bidder_visible_tmax_ms)) > remaining {
+            return Err(ModuleTimingError::AdvertisedWindowExceeded);
+        }
+        Ok(self.bidder_visible_tmax_ms)
     }
 }
 
@@ -72,11 +110,40 @@ impl EnrichedConstruction {
 /// Refuses an expired host lifetime or zero duration. Cap before adding so an
 /// overflowing uncapped duration cannot reject a representable host deadline.
 pub fn analytics_deadline(
-    _completed_at: MonotonicInstant,
-    _host_deadline: MonotonicInstant,
-    _total_lifetime: Duration,
+    completed_at: MonotonicInstant,
+    host_deadline: MonotonicInstant,
+    total_lifetime: Duration,
 ) -> Result<MonotonicInstant, ModuleTimingError> {
-    Err(ModuleTimingError::WindowUnavailable)
+    let host_remaining = remaining_time(host_deadline, completed_at)?;
+    if total_lifetime.is_zero() {
+        return Err(ModuleTimingError::InvalidSettings);
+    }
+    completed_at
+        .checked_add(total_lifetime.min(host_remaining))
+        .ok_or(ModuleTimingError::WindowUnavailable)
+}
+
+fn remaining_time(
+    deadline: MonotonicInstant,
+    now: MonotonicInstant,
+) -> Result<Duration, ModuleTimingError> {
+    deadline
+        .checked_duration_since(now)
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or(ModuleTimingError::Expired)
+}
+
+fn request_time(
+    deadline: MonotonicInstant,
+    now: MonotonicInstant,
+    minimum_bidder_window: Duration,
+    construction_allowance: Duration,
+) -> Result<Duration, ModuleTimingError> {
+    let remaining = remaining_time(deadline, now)?;
+    if minimum_bidder_window.is_zero() || construction_allowance.is_zero() {
+        return Err(ModuleTimingError::InvalidSettings);
+    }
+    Ok(remaining)
 }
 
 #[cfg(test)]
