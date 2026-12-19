@@ -62,6 +62,15 @@ reported a 14,408-byte future. The difference is 528 bytes in the whole
 coroutine. This record does not infer three simultaneously resident policy
 copies, attribute every padding byte, or rewrite the historical record.
 
+The Axum row admits two concurrent auctions. Its independent budget tests use
+the same compiler owner leaves once in each per-auction privacy/frame charge
+and twice in the isolate total; margin subtracts that two-auction contribution.
+The 512-node reference uses the same owners, so the selected-minus-reference
+node-growth assertions are unchanged. No production cost getter supplies an
+expected owner size, and no workload cap, ceiling or reservation changes.
+The fresh native evidence producer also runs the exact Axum headroom test;
+its successful rerun remains required in addition to these unit assertions.
+
 ## Reproduction And Limits
 
 The executed commands selected only the core library and its archive:

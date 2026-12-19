@@ -708,6 +708,11 @@ mod tests {
 
     #[test]
     fn selected_native_candidate_funds_the_full_baked_aux_floor() {
+        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            14_936_u64 + 4_008 + 1_040 + 256 + 32
+        } else {
+            19_160_u64 + 96 + 448 + 40
+        };
         let row = selected_native_candidate();
         let aux =
             derive_aux_work_for_profile(&row, &super::target(), baked_config_bytes()).unwrap();
@@ -733,11 +738,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             derived.total_bytes,
-            // Two admitted auctions retain the prior bridge/GVL owners plus
-            // independently measured native growth: 448 SDK bytes and 40 bytes
-            // from the approved HTTP trust amendment per auction. See
-            // docs/testing/evidence/edgezero-v1-implementation-20261214.md.
-            2_536_754_680 + 2 * 128 * 1024 + 26_214_400 + 2 * (19_160 + 96 + 448 + 40)
+            // Independent compiler owners per admitted auction, not production
+            // getters. See provider-policy-layout-20261219.md for Linux and
+            // edgezero-v1-implementation-20261214.md for the earlier capture.
+            2_536_754_680 + 2 * 128 * 1024 + 26_214_400 + 2 * native_owners
         );
         assert!(derived.total_bytes + (256_u64 << 20_u32) <= row.isolate_total_bytes);
         let mut underfunded = row;
@@ -793,6 +797,11 @@ mod tests {
 
     #[test]
     fn node_growth_keeps_the_512_node_accounting_reference() {
+        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            14_936_u64 + 4_008 + 1_040 + 256 + 32
+        } else {
+            19_160_u64 + 96 + 448 + 40
+        };
         let row = super::limits();
         let mut reference = row;
         reference.max_parsed_nodes = 512;
@@ -814,14 +823,11 @@ mod tests {
         // One sequential credential bank per admitted auction, not per call.
         assert_eq!(
             previous.total_bytes,
-            2_355_338_744
-                + 2 * (1_576_960 + 128 * 1024)
-                + 26_214_400
-                + 2 * (19_160 + 96 + 448 + 40)
+            2_355_338_744 + 2 * (1_576_960 + 128 * 1024) + 26_214_400 + 2 * native_owners
         );
         assert_eq!(
             previous.per_auction_peak,
-            565_731_420 + 1_576_960 + 128 * 1024 + 0x0008_0000 + (19_160 + 96 + 448 + 40)
+            565_731_420 + 1_576_960 + 128 * 1024 + 0x0008_0000 + native_owners
         );
         assert_eq!(previous.bookkeeping_term, 917_504);
         assert_eq!(
@@ -884,6 +890,11 @@ mod tests {
 
     #[test]
     fn shipped_baked_budget_leaves_256_mib_headroom() {
+        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            14_936_u64 + 4_008 + 1_040 + 256 + 32
+        } else {
+            19_160_u64 + 96 + 448 + 40
+        };
         let row = super::limits();
         let derived = auctioneer_runtime::derive_isolate_budget_with_baked_config(
             &row,
@@ -897,19 +908,16 @@ mod tests {
         assert_eq!(row.isolate_total_bytes, 4_u64 << 30_u32);
         assert_eq!(
             derived.total_bytes,
-            2_536_754_680 + 2 * 128 * 1024 + 26_214_400 + 2 * (19_160 + 96 + 448 + 40)
+            2_536_754_680 + 2 * 128 * 1024 + 26_214_400 + 2 * native_owners
         );
         assert_eq!(
             derived.per_auction_peak,
-            654_862_428 + 1_576_960 + 128 * 1024 + 0x0008_0000 + (19_160 + 96 + 448 + 40)
+            654_862_428 + 1_576_960 + 128 * 1024 + 0x0008_0000 + native_owners
         );
         assert_eq!(derived.bookkeeping_term, 3_276_800);
         assert_eq!(
             derived.margin_bytes,
-            1_761_366_536
-                - 2 * (1_576_960 + 128 * 1024)
-                - 26_214_400
-                - 2 * (19_160 + 96 + 448 + 40)
+            1_761_366_536 - 2 * (1_576_960 + 128 * 1024) - 26_214_400 - 2 * native_owners
         );
         assert_eq!(
             derived.total_bytes,
@@ -1260,6 +1268,11 @@ mod tests {
     /// Pin every population and the independent complete auction equation.
     #[test]
     fn the_selected_row_names_every_funded_term() {
+        let native_owners = if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            14_936_u64 + 4_008 + 1_040 + 256 + 32
+        } else {
+            19_160_u64 + 96 + 448 + 40
+        };
         let roomy = limits();
         let derived = validate_isolate_limits(
             &roomy,
@@ -1287,7 +1300,7 @@ mod tests {
         );
         assert_eq!(
             derived.total_bytes,
-            2_536_384_248 + 2 * 128 * 1024 + 26_214_400 + 2 * (19_160 + 96 + 448 + 40)
+            2_536_384_248 + 2 * 128 * 1024 + 26_214_400 + 2 * native_owners
         );
         assert_eq!(
             derived.margin_bytes,
@@ -1296,7 +1309,7 @@ mod tests {
         assert_eq!(derived.auction_charges, expected_charges(&roomy));
         assert_eq!(
             derived.auction_charges.privacy,
-            (14_u64 << 20_u32) + 800 + 32 + (19_160 + 96 + 448 + 40)
+            (14_u64 << 20_u32) + 800 + 32 + native_owners
         );
         assert_eq!(derived.runtime_config_term, 30_400_512);
         assert_eq!(
@@ -1319,7 +1332,7 @@ mod tests {
         assert_eq!(derived.debug_term, 9_310_368);
         assert_eq!(
             derived.per_auction_peak,
-            654_677_212 + 1_576_960 + 128 * 1024 + 0x0008_0000 + (19_160 + 96 + 448 + 40)
+            654_677_212 + 1_576_960 + 128 * 1024 + 0x0008_0000 + native_owners
         );
         assert_eq!(
             u64::from(limits().max_outbound_requests)
@@ -1330,7 +1343,7 @@ mod tests {
         );
         assert_eq!(
             u64::from(limits().max_concurrent_auctions) * derived.per_auction_peak,
-            1_309_354_424 + 2 * (1_576_960 + 128 * 1024 + 0x0008_0000 + (19_160 + 96 + 448 + 40)),
+            1_309_354_424 + 2 * (1_576_960 + 128 * 1024 + 0x0008_0000 + native_owners),
         );
         // The response node charge is independent of the privacy enforcement byte charge.
         assert_eq!(
