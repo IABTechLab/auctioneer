@@ -6291,6 +6291,11 @@ pub(super) mod tests {
         super::inspect_caller_sources(&context, &borrowed_sources(&rows), 0).unwrap()
     }
 
+    pub(in crate::schema_validation) fn syntax_caller_bytes() -> impl Iterator<Item = &'static [u8]>
+    {
+        CALLER_SOURCES.into_iter().map(|(_, _, bytes)| bytes)
+    }
+
     fn sources() -> Vec<CallerSource> {
         CALLER_SOURCES
             .iter()
@@ -9216,7 +9221,7 @@ pub(super) mod tests {
                         alias.ty.to_token_stream().to_string(),
                         replacement.to_token_stream().to_string()
                     );
-                    alias.ty = Box::new(replacement.clone());
+                    *alias.ty = replacement.clone();
                     checked = checked.checked_add(1).unwrap();
                 }
             }

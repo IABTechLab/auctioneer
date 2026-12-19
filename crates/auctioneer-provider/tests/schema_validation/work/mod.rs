@@ -52,7 +52,7 @@ pub(super) use caller::inspect_consumed_sources as inspect_caller_sources;
 pub(super) use caller::source_paths as caller_source_paths;
 #[cfg(test)]
 pub(super) use caller::tests::{
-    assert_consumed_projection, consumed_source_setup, storage_source_fixture,
+    assert_consumed_projection, consumed_source_setup, storage_source_fixture, syntax_caller_bytes,
 };
 pub(super) use caller::{
     BorrowDuty, CallerAdmissionSource, CallerContract, CallerCoverageInputs, CallerImpPreservation,
@@ -95,6 +95,9 @@ macro_rules! context_source_data {
     ($($constant:ident: $role:ident => $path:literal),+ $(,)?) => {
         $(const $constant: &[u8] = include_bytes!(concat!("../../../../../", $path));)+
         const CONTEXT_PATHS: &[(SourceRole, &str)] = &[$((SourceRole::$role, $path)),+];
+        pub(super) fn syntax_context_bytes() -> impl Iterator<Item = &'static [u8]> {
+            [$($constant),+].into_iter()
+        }
     };
 }
 

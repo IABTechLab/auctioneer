@@ -1396,6 +1396,36 @@ or arbitrary error text. Full metric/cardinality work remains owned by
 
 ## Acceptance contract
 
+Verification implementation, 2026-12-19: the compiler-schema owner at
+`2d00f3e` executed 1,174 source cases and 350 compiler controls successfully,
+then reached the existing 60-minute job limit during the mandatory 321-case
+development source replay. Preserve that replay, every assertion, the timeout,
+jobs and test targets. The same log exposes a `replace_box` lint in a test-only
+AST mutation; replacing the boxed contents preserves the mutant and refusal.
+
+To reduce repeated parsing inside source controls, the existing Syn parser may
+reuse **syntax data only** for complete-byte matches against a finite inventory
+of embedded context/caller source bytes. The context inventory comes from the
+existing `context_source_data!` declaration; caller setup exposes only the raw
+bytes already held by its fixture inventory. Neither supplies a verdict or
+replaces an independent source-roster oracle. Store at most one optional parsed
+AST per inventory entry; non-pristine inputs, including token-equivalent
+whitespace changes, parse fresh and never enlarge that inventory. Return owned
+AST clones so mutation of one consumer cannot poison later consumers. Failed
+parses are not reusable results. The cache is thread-local because Syn syntax
+is not Send/Sync; libtest may replace the thread between cases, so this claims
+only within-thread reuse, not a process-wide warm state or any measured speedup.
+
+Every path still uses Syn. Raw-source opening/closing checks, current compiler,
+manifest/capture/role/path/digest checks, source recognition, refusal and all
+five derivations execute afresh. No receipt, interpreted recipe, completion,
+qualification, allocation observation or test result may be cached. Pure toy
+controls must not gain filesystem, compiler, registry or artifact reads. Pin
+exact-byte reuse, clone isolation, fresh mutation parsing, unchanged inventory,
+invalid UTF-8/malformed syntax refusal and independent cache instances before
+enabling the optimization. Hosted full-suite results determine whether it
+actually removes the timeout; no timeout increase or passing claim is implied.
+
 The #43 delivery is reviewable when every permitted stage has the ordering,
 typed access, configuration, capability, failure and lifetime rules above, and
 the downstream issue boundaries below are explicit. It requires documentation
