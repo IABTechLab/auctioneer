@@ -18,7 +18,9 @@ Settings-free owners need no config module or callback, and reference-only
 definitions do not become executable validation providers.
 
 `validate_config` is only a thin adapter to the bidder-local borrowed view's
-`validator::Validate`. Generated settings stay in `auctioneer-config`; do not
+`validator::Validate`. Neutral models and generators stay in
+`auctioneer-config`; concrete bidder settings are emitted into this provider
+crate's `OUT_DIR` and exposed through `bidder_settings`. Do not
 add a settings DTO, implement an external trait on those external types, or
 introduce validation constraints in TOML. The one `BidderConfigInput` borrows
 requested settings, base settings and optional resolved metadata, together
@@ -36,10 +38,11 @@ in its local view instead of inventing required deployment fields or ranges.
 
 Validated definitions and implementation lookup retain callbacks in the existing
 catalog indexes, not a second registry. Shared admission/orchestration belongs
-to core; these callbacks are not activated by the old serving policy reader.
+to core's single effective runtime-policy validator, used by the existing
+configuration CLI and serving policy acceptance.
 Request-local aliases retain their request-time binding and effective checks.
 
-Task 4 must account for the declaration's derived settings flag, the optional
+Resource accounting must cover the declaration's derived settings flag, the optional
 function pointer added to each registration and validated definition, and the
 optional pointer stored alongside each constructor in the existing factory
 index. The temporary feature-index value also gains the derived settings flag.
@@ -51,7 +54,7 @@ before serving activation. The config-owned `MetadataStorageDescriptor` census
 does not cover these bidder-owned tables or registry-plan B-trees. Catalog cost
 aggregation consumes separately qualified owner contributions; it does not
 automatically inspect these layouts. The registry owner's contribution and
-startup peak therefore need Task 4 accounting even before callbacks are invoked.
+startup peak therefore need their owner accounting even before callbacks are invoked.
 This contract is not resource-readiness evidence.
 
 ## Source Layout
@@ -355,6 +358,13 @@ protocol-specific.
 
 ## Conversion Workflow
 
+For the end-to-end steps, commands and reference-import boundary, use the
+[authoring workflow](../../../../docs/bidders/README.md#adding-a-bidder).
+`auctioneer-provider` is the only implementation crate; adding an ordinary
+bidder does not add a crate, constructor switch or per-bidder workflow target.
+The shared provider owner does not change the Bidder protocol contract or
+require a new bidder to implement the planned non-bidder role interfaces.
+
 An ordinary implementation adds or changes only its own folder. Do not extend a
 central bidder-name list, schema-pin table, provenance-count map or protocol
 switch in a shared test. Shared infrastructure changes are warranted only for a
@@ -407,7 +417,6 @@ Use the existing Cargo target directory, locked dependencies and two jobs. For
 example, while editing MSFT:
 
 ```sh
-export CARGO_INCREMENTAL=0
 cargo test --offline --locked -j2 -p auctioneer-provider --lib 'bidders::msft::'
 cargo test --offline --locked -j2 -p auctioneer-provider --lib bidders::factory_contract_tests::msft -- --exact
 cargo fmt --all -- --check
