@@ -151,7 +151,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 operation["driver"].as_str(),
-                Some("auctioneer-provider::msft"),
+                Some("auctioneer-bidder::msft"),
                 "{id}"
             );
             for &fragment in fragments {

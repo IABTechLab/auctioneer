@@ -566,6 +566,16 @@ cannot reorder, resurrect a removed candidate or target another scope.
 
 #### Schema receipt, bounds and funding
 
+Implementation authorization, 2026-12-18: after the provider-owner migration,
+the maintainer answered "continue" to the explicit request to extend the
+frozen #268 source-proof coverage for processed-General, enrichment, enriched
+`tmax` and bidder-request hooks in #287. This authorizes that four-seam
+amendment while retaining every existing refusal and `CommonSourceComplete`
+gate. It approves no new numeric reserve, workload limit, ceiling or token
+policy. Record authority here as process history, never as a hardcoded GitHub
+comment/approval token in a proof or test. Runtime implementation must still
+establish the source, funding and failure obligations below.
+
 The frozen [#268 schema-admission receipt](https://github.com/IABTechLab/auctioneer/pull/268)
 at main commit `675b8f4b16f685bb557596ee5ca52d466f2c5bd9` pins the
 `materialize_per_bidder`, `scrub_bidder_requests` and `run_make_requests`
@@ -582,15 +592,14 @@ placing this new stage inside that window is not covered by the receipt.
 The preceding rename-only code checkpoint preserves equivalent checks under renamed paths;
 a path migration is not permission to relax them.
 
-#69 has a named prerequisite for module implementation: obtain maintainer
-approval of the **four-seam #268 receipt amendment**, covering the
+#69's authorized **four-seam #268 receipt amendment** covers the
 processed-General hook, enrichment hook, enrichment `tmax` computation and
-bidder-request hook. Then update the source recognizers, manifest/receipt
+bidder-request hook. Update the source recognizers, manifest/receipt
 and independent refusal controls
 together. Keep the complete schema-proof completion gate and current limits;
 do not delete an exact-body check merely because the new call makes it fail.
-This planning contract assigns that amendment; it neither changes the receipt
-nor approves its future replacement. The audit covers those pinned bodies,
+The scope authorization does not itself change a receipt or certify an
+implementation. The audit covers those pinned bodies,
 the `run_auction` prefix and every receipt consumer. An amendment limited to
 receiver-local blocking cannot authorize the other three seams.
 
