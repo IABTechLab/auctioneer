@@ -733,7 +733,7 @@ mod tests {
         for stdout_overflows in [true, false] {
             let mut stdout = tempfile::tempfile().unwrap();
             let mut stderr = tempfile::tempfile().unwrap();
-            let payload = vec![b'a'; 262_144];
+            let payload = vec![b'a'; 0x0004_0000];
             if stdout_overflows {
                 stdout.write_all(&payload).unwrap();
             } else {
@@ -754,10 +754,13 @@ mod tests {
                 &mut stderr
             };
             let mut prefix = Vec::new();
-            assert_eq!(write_bounded_prefix(source, &mut prefix).unwrap(), 262_144);
-            assert_eq!(prefix.len(), 262_144);
+            assert_eq!(
+                write_bounded_prefix(source, &mut prefix).unwrap(),
+                0x0004_0000
+            );
+            assert_eq!(prefix.len(), 0x0004_0000);
             assert_eq!(prefix, payload);
-            assert_eq!(source.metadata().unwrap().len(), 262_145);
+            assert_eq!(source.metadata().unwrap().len(), 0x0004_0001);
         }
     }
 

@@ -38,6 +38,15 @@ pub fn render(
             where D: ::serde::Deserializer<'de>, T: ::serde::Deserialize<'de> {
                 T::deserialize(deserializer).map(Some)
             }
+
+            fn validate_optional<T: ::validator::Validate>(
+                settings: Option<&T>, errors: &mut ::validator::ValidationErrors,
+                field: &'static str,
+            ) {
+                if let Some(value) = settings {
+                    errors.merge_self(field, value.validate());
+                }
+            }
         }
     } else {
         TokenStream::new()
@@ -222,11 +231,10 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
     } else {
         quote! {
             let mut errors = ::validator::ValidationErrors::new();
-            #({
-                if let Some(entry) = &self.#keys {
-                    errors.merge_self(stringify!(#keys), ::validator::Validate::validate(&entry.settings));
-                }
-            })*
+            #(super::validate_optional(
+                self.#keys.as_ref().map(|entry| &entry.settings),
+                &mut errors, stringify!(#keys),
+            );)*
             if errors.is_empty() { Ok(()) } else { Err(errors) }
         }
     };
