@@ -9,9 +9,9 @@ use validator::Validate;
 #[derive(Clone, Copy, Deserialize, Serialize, Validate)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct ModuleRequestTiming {
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1_u64))]
     pub minimum_bidder_window_ms: u64,
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1_u64))]
     pub construction_allowance_ms: u64,
 }
 
@@ -20,7 +20,7 @@ pub struct ModuleRequestTiming {
 #[derive(Clone, Copy, Deserialize, Serialize, Validate)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct ModuleAnalyticsTiming {
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1_u64))]
     pub total_lifetime_ms: u64,
 }
 
