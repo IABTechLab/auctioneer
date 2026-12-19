@@ -267,3 +267,17 @@ pub trait GeneralModule: Send + Sync {
 /// Owner-typed construction after authorization and funding, never during validation.
 /// The instance can borrow only its concrete settings, not another settings map.
 pub type GeneralFactory<S> = for<'cfg> fn(Option<&'cfg S>) -> Box<dyn GeneralModule + 'cfg>;
+
+/// A linked owner declaration, not qualification, authorization or funding.
+/// List order in operator policy, not registration order, selects invocation order.
+pub struct GeneralRegistration {
+    pub key: &'static str,
+    pub resource_contract: &'static str,
+    pub data_access: auctioneer_config::modules::DataAccess,
+    pub stages: &'static [auctioneer_config::modules::GeneralStage],
+    /// Only the generated wrapper may select an owner's borrowed settings.
+    /// The engine must establish every admission gate before construction.
+    pub factory: for<'cfg> fn(
+        Option<&'cfg crate::module_settings::general::SettingsMap>,
+    ) -> Box<dyn GeneralModule + 'cfg>,
+}

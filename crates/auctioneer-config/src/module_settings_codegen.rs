@@ -477,6 +477,50 @@ mod tests {
     }
 
     #[test]
+    fn general_source_wiring_also_declares_one_registration_slice_even_when_empty() {
+        for populated in [false, true] {
+            let fixture = Fixture::new();
+            if populated {
+                fixture.add(Role::General, "fake_guard");
+            }
+            let found = scan(fixture.root()).unwrap();
+            let generated = syn::parse_file(
+                &render_sources(
+                    &found,
+                    fixture.root(),
+                    Role::General,
+                    Adapter::Axum,
+                    &BTreeSet::new(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let registrations = generated
+                .items
+                .iter()
+                .filter_map(|item| {
+                    let syn::Item::Const(record) = item else {
+                        return None;
+                    };
+                    (record.ident == "COMPILED_GENERAL").then_some(record)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                registrations.len(),
+                1,
+                "General declarations need one generated registration slice"
+            );
+            let syn::Expr::Reference(reference) = &*registrations[0].expr else {
+                panic!("registration slice must borrow a literal array");
+            };
+            let syn::Expr::Array(array) = &*reference.expr else {
+                panic!("registration slice must have explicit entries");
+            };
+            assert_eq!(array.elems.len(), usize::from(populated));
+        }
+    }
+
+    #[test]
     fn settings_free_owners_and_feature_adapter_exclusions_keep_exact_membership() {
         let fixture = Fixture::new();
         let plain = fixture.add(Role::General, "fake_plain");

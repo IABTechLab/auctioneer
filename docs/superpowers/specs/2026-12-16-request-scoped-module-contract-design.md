@@ -863,6 +863,36 @@ enum BlockingAddition<'a> {
 }
 ```
 
+General registration uses `general::registrations() -> &'static
+[GeneralRegistration]`, generated in deterministic key order from the same
+eligible discovery rows as settings. The descriptor fields are `key:
+&'static str`, `resource_contract: &'static str`, `data_access:
+auctioneer_config::modules::DataAccess`, `stages: &'static [GeneralStage]`
+and `factory: for<'cfg> fn(Option<&'cfg
+module_settings::general::SettingsMap>) -> Box<dyn GeneralModule + 'cfg>`.
+There is one descriptor per linked owner, not per configured stage. Operator
+list order still determines invocation order. Empty discovery yields an
+empty slice; no handwritten registry or test-support owner enters serving
+discovery.
+
+Each generated wrapper binds `owner::create_general` to
+`GeneralFactory<module_settings::general::owner::Settings>`, selecting only
+that entry's borrowed settings or `None`. Only the wrapper receives the
+aggregate General map; owner code receives its concrete settings. No default,
+clone, JSON round trip or constructor call occurs during validation. The
+existing `Access` and `DataAccess` declarations move verbatim into the common
+`auctioneer_config::modules` model so runtime metadata and build manifests
+share one type; remove the old build-only paths without compatibility aliases.
+Their existing declaration defaults are not timing defaults or permissions.
+
+Descriptors are linked declarations, not qualification or resource receipts.
+The resource-contract string must resolve to its independently reviewed owner;
+data-access flags remain requirements rather than grants. Before calling a
+factory, the engine must still check stage support, authorization, required
+facts, qualified host capacity and funding. `ModulesUnavailable` remains until
+that integration exists. Compiler controls must prove exact owner/lifetime
+binding and that semantic validation never constructs an instance.
+
 #### Schema receipt, bounds and funding
 
 Implementation authorization, 2026-12-18: after the provider-owner migration,

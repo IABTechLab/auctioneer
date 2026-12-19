@@ -13,8 +13,10 @@ use crate::object::{ObjectFields, deserialize_fields, deserialize_optional_objec
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use validator::{Validate, ValidationError, ValidationErrors};
 
+mod access;
 mod timing;
 
+pub use access::{Access, DataAccess};
 pub use timing::{ModuleAnalyticsTiming, ModuleRequestTiming};
 
 /// Supported local policy operations; raw HTTP entry and exit are not stages.
