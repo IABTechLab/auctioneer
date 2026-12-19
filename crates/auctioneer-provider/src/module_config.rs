@@ -9,6 +9,14 @@ pub struct ModuleConfigInput<'a, S> {
     pub enabled: bool,
 }
 
+impl<S> Copy for ModuleConfigInput<'_, S> {}
+
+impl<S> Clone for ModuleConfigInput<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
 /// Pure owner callback; it never constructs a provider or resolves a secret.
 pub type ModuleConfigValidator<S> =
     for<'a> fn(ModuleConfigInput<'a, S>) -> Result<(), ModuleConfigError>;
@@ -55,9 +63,18 @@ mod tests {
                 })
             })
         }
+        fn copy_input<T: Copy>(input: T) -> T {
+            input
+        }
         let callback: ModuleConfigValidator<FakeSettings> = validate;
         let invalid = FakeSettings { valid: false };
         let valid = FakeSettings { valid: true };
+        let borrowed = ModuleConfigInput {
+            settings: Some(&valid),
+            enabled: false,
+        };
+        callback(copy_input(borrowed)).unwrap();
+        callback(borrowed).unwrap();
         for enabled in [false, true] {
             assert_eq!(
                 callback(ModuleConfigInput {
