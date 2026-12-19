@@ -293,6 +293,38 @@ mod tests {
     }
 
     #[test]
+    fn all_role_catalogs_generate_one_borrowed_semantic_admission_entrypoint() {
+        let fixture = Fixture::new();
+        fixture.add(Role::Enrichment, "fake_context");
+        fixture.add(Role::Analytics, "fake_metrics");
+        fixture.add(Role::General, "fake_guard");
+        let found = scan(&fixture.root).unwrap();
+        let generated =
+            syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+        let validators = generated
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                syn::Item::Fn(item) if item.sig.ident == "validate_config" => Some(item),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            validators.len(),
+            1,
+            "the generated concrete policy must expose one borrowed owner-semantic validator"
+        );
+        let expected: syn::Signature = syn::parse_quote! {
+            fn validate_config(policy: &ModulePolicy) -> Result<(), ModuleConfigError>
+        };
+        assert_eq!(
+            validators[0].sig.to_token_stream().to_string(),
+            expected.to_token_stream().to_string()
+        );
+        assert!(matches!(validators[0].vis, syn::Visibility::Public(_)));
+    }
+
+    #[test]
     fn settings_free_owners_and_feature_adapter_exclusions_keep_exact_membership() {
         let fixture = Fixture::new();
         let plain = fixture.add(Role::General, "fake_plain");

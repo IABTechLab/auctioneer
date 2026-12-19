@@ -654,7 +654,7 @@ mod tests {
             json!({"general": {"auction_response": ["fake_guard"]}}),
             json!({"general_settings": {}}),
         ] {
-            let policy = policy(json!({"schema_version": 1, "modules": modules}));
+            let policy = policy(json!({"schema_version": 1_i32, "modules": modules}));
             policy.validate().unwrap();
             assert_eq!(
                 super::validate_effective_operator_policy(&policy, host, account, &catalog),

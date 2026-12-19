@@ -444,6 +444,27 @@ semantic admission. The generated aggregates, their entry wrappers and their
 concrete settings all retain object-only decoding and omit absent option fields
 rather than serializing a forbidden null.
 
+Borrowed semantic-validation checkpoint, 2026-12-18: the provider owner exposes
+`ModuleConfigInput<'a, S> { settings: Option<&'a S>, enabled: bool }`,
+`ModuleConfigValidator<S>` as the corresponding higher-ranked function
+pointer, and `ModuleConfigError { field: &'static str, reason: &'static str }`.
+Every linked executable owner supplies a synchronous `validate_config`
+function over its own concrete generated `Settings` type. This operation
+constructs no provider, resolves no secret, performs no I/O and borrows rather
+than cloning or reparsing settings.
+
+The generated `module_settings::validate_config(&ModulePolicy)` first checks
+activation names against the linked role inventory and checks each requested
+General stage against its owner's declared stage set. It then invokes each
+owner once if that owner's entry is supplied or the owner is active at any
+declared stage. Inactive supplied entries receive `enabled = false`; active
+owners with no settings entry receive `settings = None`. It returns only
+fixed field/reason identifiers. It requires the preceding shared structural
+`Validate` traversal and does not replace qualification or the intermediate
+`ModulesUnavailable` serving refusal. General's operational trait and the
+two transmitting role contracts remain distinct and are not implied by this
+shared configuration-only callback shape.
+
 The new-role field schema supports optional string, secret reference, integer,
 boolean and string-list fields. It is distinct from the established bidder
 field schema: this extension does not make bidder `optional_bool` declarations
