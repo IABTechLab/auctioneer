@@ -867,7 +867,10 @@ mod config_limits {
     #[test]
     fn aggregate_validation_delegates_structural_limits_with_fixed_redacted_errors() {
         use validator::Validate as _;
-        let policy = auctioneer_config::policy::OperatorPolicy::<BidderSettings>::default();
+        let policy = auctioneer_config::policy::OperatorPolicy::<
+            BidderSettings,
+            auctioneer_provider::module_settings::ModulePolicy,
+        >::default();
         policy.validate().unwrap();
         let valid = decode(
             json!({"implementation":"fake_string_probe","settings":{"token":"private-marker"}}),

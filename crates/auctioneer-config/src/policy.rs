@@ -10,7 +10,7 @@ use crate::FloorCurrencyConfig;
 use crate::model_validation::{
     deserialize_optional_value, serialize_optional_u8_keyed_map, structural_validation_result,
 };
-use crate::object::{ObjectFields, deserialize_fields};
+use crate::object::{ObjectFields, deserialize_fields, deserialize_optional_object};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use validator::{Validate, ValidationError, ValidationErrors};
 
@@ -59,8 +59,8 @@ mod object_models {
         AccountCcpaOverride, AccountCookieSyncPolicy, AccountGdprPolicy, AccountPrivacyOverride,
         ApplicationSchemaVersion, AuctionConfig, BTreeMap, BidderOverrides, FeatureFlags,
         FieldOverride, FloorCurrencyConfig, HostCookiePolicy, HostEnforcementOverride,
-        HostGdprOverride, UserSyncPolicy, deserialize_optional_value, validate_bid_rounding,
-        validate_response_cap, validate_targeting_prefix,
+        HostGdprOverride, UserSyncPolicy, deserialize_optional_object, deserialize_optional_value,
+        validate_bid_rounding, validate_response_cap, validate_targeting_prefix,
     };
     use serde::{Deserialize, Serialize};
     use validator::Validate;
@@ -70,9 +70,9 @@ mod object_models {
     #[serde(
         remote = "Self",
         deny_unknown_fields,
-        bound(deserialize = "Settings: Deserialize<'de>")
+        bound(deserialize = "Settings: Deserialize<'de>, Modules: Deserialize<'de>")
     )]
-    pub struct OperatorPolicy<Settings: Validate> {
+    pub struct OperatorPolicy<Settings: Validate, Modules: Validate> {
         /// Required on the wire; programmatic defaults select this format, not admission.
         pub schema_version: ApplicationSchemaVersion,
         /// Host policy; never startup bindings, extraction caps or provider facts.
@@ -97,6 +97,13 @@ mod object_models {
             skip_serializing_if = "Option::is_none"
         )]
         pub floor_currency: Option<FloorCurrencyConfig>,
+        /// Ordered module configuration from this artifact's generated role types.
+        #[serde(
+            default,
+            deserialize_with = "deserialize_optional_object",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub modules: Option<Modules>,
     }
 
     /// GVL-specific runtime policy. Omitted health settings keep the endpoint closed.
@@ -252,7 +259,7 @@ mod object_models {
     }
 }
 
-impl<Settings: Validate> Default for OperatorPolicy<Settings> {
+impl<Settings: Validate, Modules: Validate> Default for OperatorPolicy<Settings, Modules> {
     fn default() -> Self {
         Self {
             schema_version: ApplicationSchemaVersion,
@@ -262,29 +269,38 @@ impl<Settings: Validate> Default for OperatorPolicy<Settings> {
             bidders: BTreeMap::new(),
             features: FeatureFlags::default(),
             floor_currency: None,
+            modules: None,
         }
     }
 }
 
-impl<'de, Settings: Validate + Deserialize<'de>> ObjectFields<'de> for OperatorPolicy<Settings> {
+impl<'de, Settings: Validate + Deserialize<'de>, Modules: Validate + Deserialize<'de>>
+    ObjectFields<'de> for OperatorPolicy<Settings, Modules>
+{
     fn deserialize_fields<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Self::deserialize(deserializer)
     }
 }
 
-impl<'de, Settings: Validate + Deserialize<'de>> Deserialize<'de> for OperatorPolicy<Settings> {
+impl<'de, Settings: Validate + Deserialize<'de>, Modules: Validate + Deserialize<'de>>
+    Deserialize<'de> for OperatorPolicy<Settings, Modules>
+{
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserialize_fields(deserializer)
     }
 }
 
-impl<Settings: Validate + Serialize> Serialize for OperatorPolicy<Settings> {
+impl<Settings: Validate + Serialize, Modules: Validate + Serialize> Serialize
+    for OperatorPolicy<Settings, Modules>
+{
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         Self::serialize(self, serializer)
     }
 }
 
-impl<Settings: Validate> validator::ValidateArgs<'_> for OperatorPolicy<Settings> {
+impl<Settings: Validate, Modules: Validate> validator::ValidateArgs<'_>
+    for OperatorPolicy<Settings, Modules>
+{
     type Args = ();
 
     fn validate_with_args(&self, (): Self::Args) -> Result<(), ValidationErrors> {
@@ -299,7 +315,7 @@ impl<Settings: Validate> validator::ValidateArgs<'_> for OperatorPolicy<Settings
 /// `auctioneer_core::config::validation::validate_effective_operator_policy`, or validation on
 /// `auctioneer_core::config::SdkAuctioneerAppConfig`, before admitting operator
 /// input. Do not manufacture effective defaults to validate an unresolved overlay.
-impl<Settings: Validate> Validate for OperatorPolicy<Settings> {
+impl<Settings: Validate, Modules: Validate> Validate for OperatorPolicy<Settings, Modules> {
     fn validate(&self) -> Result<(), ValidationErrors> {
         let mut errors = ValidationErrors::new();
         errors.merge_self("host", validate_host_policy(&self.host));
@@ -322,11 +338,14 @@ impl<Settings: Validate> Validate for OperatorPolicy<Settings> {
         {
             errors.add("floor_currency", ValidationError::new(code));
         }
+        if let Some(modules) = &self.modules {
+            errors.merge_self("modules", modules.validate());
+        }
         structural_validation_result(errors)
     }
 }
 
-impl<Settings: Validate> fmt::Debug for OperatorPolicy<Settings> {
+impl<Settings: Validate, Modules: Validate> fmt::Debug for OperatorPolicy<Settings, Modules> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("OperatorPolicy(<redacted>)")
     }
@@ -616,8 +635,8 @@ pub struct AccountTreatmentPolicy {
 
 #[cfg(test)]
 mod tests {
-    use crate::source::test_support::TestSettings;
-    type OperatorPolicy = super::OperatorPolicy<TestSettings>;
+    use crate::source::test_support::{TestModules, TestSettings};
+    type OperatorPolicy = super::OperatorPolicy<TestSettings, TestModules>;
     use crate::override_value::FieldOverride;
     use serde_json::{Value, json};
     use validator::Validate as _;

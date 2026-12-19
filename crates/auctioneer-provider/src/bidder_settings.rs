@@ -12,6 +12,14 @@ pub const MAX_SETTINGS_DEPTH: u32 = 16;
 /// Maximum UTF-8 byte length of an admitted bidder credential reference.
 pub const MAX_CREDENTIAL_REFERENCE_BYTES: usize = 128;
 
+/// Check the shared bounded host-secret reference without normalization.
+#[must_use]
+pub fn is_valid_secret_reference(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_CREDENTIAL_REFERENCE_BYTES
+        && !value.bytes().any(|byte| byte.is_ascii_control())
+}
+
 /// Deserialize a nonempty, bounded credential reference without ASCII controls.
 /// Explicit null remains `None`; generated field defaults also preserve omission.
 /// References are not trimmed or otherwise normalized.
@@ -29,11 +37,10 @@ where
     const ERROR: &str = "invalid credential reference";
     let reference =
         Option::<String>::deserialize(deserializer).map_err(|_error| D::Error::custom(ERROR))?;
-    if reference.as_deref().is_some_and(|value| {
-        value.is_empty()
-            || value.len() > MAX_CREDENTIAL_REFERENCE_BYTES
-            || value.bytes().any(|byte| byte.is_ascii_control())
-    }) {
+    if reference
+        .as_deref()
+        .is_some_and(|value| !is_valid_secret_reference(value))
+    {
         return Err(D::Error::custom(ERROR));
     }
     Ok(reference)
