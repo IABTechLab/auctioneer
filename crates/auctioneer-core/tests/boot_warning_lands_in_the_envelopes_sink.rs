@@ -57,7 +57,7 @@ mod tests {
     const FINAL_RESPONSE_BYTES: u64 = 64 * CAP_256_KIB * ASSEMBLY_FACTOR;
     const BYTES_64_KIB: u32 = 1 << 16;
     const BYTES_16_KIB: u32 = 1 << 14;
-    const OUTBOUND_META_BYTES: u32 = auctioneer_bidder::outbound_meta_bytes(100);
+    const OUTBOUND_META_BYTES: u32 = auctioneer_provider::outbound_meta_bytes(100);
 
     /// Every record this process logs, in arrival order.
     ///

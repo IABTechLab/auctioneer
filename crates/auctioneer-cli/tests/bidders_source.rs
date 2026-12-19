@@ -58,7 +58,7 @@ mod tests {
 
     fn committed_inventory() -> &'static str {
         include_str!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
+            "../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
         )
     }
 
@@ -90,7 +90,7 @@ mod tests {
 
     fn supplemental_schema(manifest: &Value) -> Value {
         let capture = include_str!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/supplemental-schemas.toml"
+            "../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/supplemental-schemas.toml"
         );
         assert_eq!(
             hex::encode(Sha256::digest(capture.as_bytes())),
@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn pinned_source_factory_provenance_binds_real_objects_and_retained_assets() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-bidder/src/bidders");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-provider/src/bidders");
         let reference = pinned_inventory();
         let mut checked_main = false;
         let mut checked_supplemental = false;
@@ -445,7 +445,7 @@ mod tests {
     }
 
     fn reject_source_witness(field: &str, value: &Value, expected: &str) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-bidder/src/bidders");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-provider/src/bidders");
         let reference = pinned_inventory();
         let mut checked = false;
         for (folder, mut manifest) in source_factories(&root, &reference) {
@@ -511,7 +511,7 @@ mod tests {
 
     #[test]
     fn supplemental_public_sources_reject_changed_repository_or_revision() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-bidder/src/bidders");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-provider/src/bidders");
         let reference = pinned_inventory();
         let mut checked = false;
         for (_folder, original) in source_factories(&root, &reference) {
@@ -549,7 +549,7 @@ mod tests {
     }
 
     fn source_factory_fixtures() -> Vec<(PathBuf, Value)> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-bidder/src/bidders");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-provider/src/bidders");
         let reference = pinned_inventory();
         let mut rows: Vec<_> = source_factories(&root, &reference)
             .into_iter()
@@ -1019,7 +1019,7 @@ mod tests {
         assert!(
             bytes
                 == include_bytes!(
-                    "../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
+                    "../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
                 ),
             "committed reference inventory differs from pinned Git objects"
         );
@@ -1135,7 +1135,7 @@ mod tests {
     #[test]
     fn pending_factory_capture_reconciles_every_base_and_implementation_directory() {
         let bytes = include_bytes!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml"
+            "../../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml"
         );
         assert_eq!(
             hex::encode(Sha256::digest(bytes)),

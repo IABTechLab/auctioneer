@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use auctioneer_config::modules::ModulePolicy;
     use auctioneer_config::policy::OperatorPolicy;
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, error::Category, json};
@@ -19,7 +20,7 @@ mod tests {
     #[serde(deny_unknown_fields)]
     struct Fields {}
 
-    type Document = OperatorPolicy<Settings>;
+    type Document = OperatorPolicy<Settings, ModulePolicy<Fields, Fields, Fields>>;
 
     fn fixture() -> Value {
         json!({
@@ -75,6 +76,156 @@ mod tests {
         assert!(canonical.get("gvl").is_none());
         let restored: Document = toml::from_str(&toml::to_string(&toml_policy).unwrap()).unwrap();
         assert_eq!(serde_json::to_value(restored).unwrap(), canonical);
+    }
+
+    #[test]
+    fn module_order_is_part_of_the_same_json_and_toml_runtime_policy() {
+        let modules = json!({
+            "enrichment": ["fake_context_second", "fake_context_first"],
+            "analytics": ["fake_metrics"],
+            "general": {
+                "processed_auction_request": ["fake_guard_second", "fake_guard_first"],
+                "bidder_request": ["fake_guard_first"],
+                "raw_bidder_response": ["fake_guard_first"],
+                "all_processed_bid_responses": ["fake_bid_guard"],
+                "auction_response": ["fake_response_guard"]
+            }
+        });
+        let mut input = fixture();
+        input["modules"] = modules.clone();
+        let json_policy: Document = serde_json::from_value(input.clone())
+            .expect("the one runtime publication must own module configuration");
+        let toml_policy: Document = toml::from_str(&toml::to_string(&input).unwrap())
+            .expect("authoring and runtime must accept the same module shape");
+        let json_wire = serde_json::to_value(&json_policy).unwrap();
+        let toml_wire = serde_json::to_value(&toml_policy).unwrap();
+        assert_eq!(json_wire, toml_wire);
+        for role in ["enrichment", "analytics", "general"] {
+            assert_eq!(json_wire["modules"][role], modules[role]);
+        }
+        assert_eq!(json_wire["bidders"], input["bidders"]);
+        assert!(json_wire.get("runtime").is_none());
+    }
+
+    #[test]
+    fn module_activation_lists_validate_names_and_unicode_duplicates_independently() {
+        for path in [
+            "/enrichment",
+            "/analytics",
+            "/general/processed_auction_request",
+            "/general/bidder_request",
+            "/general/raw_bidder_response",
+            "/general/all_processed_bid_responses",
+            "/general/auction_response",
+        ] {
+            for names in [
+                json!(["fake_same", "FAKE_SAME"]),
+                json!(["fake_k", "fake_\u{212a}"]),
+                json!([""]),
+                json!([" fake_name"]),
+                json!(["fake_name "]),
+                json!(["fake_\nname"]),
+                json!(["x".repeat(129)]),
+            ] {
+                let mut modules = json!({
+                    "enrichment": [], "analytics": [],
+                    "general": {
+                        "processed_auction_request": [], "bidder_request": [],
+                        "raw_bidder_response": [], "all_processed_bid_responses": [],
+                        "auction_response": []
+                    }
+                });
+                *modules.pointer_mut(path).unwrap() = names;
+                let mut input = fixture();
+                input["modules"] = modules;
+                let policy: Document = serde_json::from_value(input)
+                    .expect("shape admission must not replace semantic list validation");
+                let errors = policy.validate().expect_err("invalid module order");
+                assert!(errors.errors().contains_key("modules"));
+            }
+        }
+        let mut input = fixture();
+        input["modules"] = json!({
+            "general": {
+                "bidder_request": ["fake_shared"],
+                "raw_bidder_response": ["fake_shared"]
+            }
+        });
+        serde_json::from_value::<Document>(input)
+            .unwrap()
+            .validate()
+            .expect("one General owner may participate in different declared stages");
+    }
+
+    #[test]
+    fn module_sections_are_closed_objects_and_omission_is_not_null() {
+        let mut valid = fixture();
+        valid["modules"] = json!({});
+        let accepted: Document = serde_json::from_value(valid.clone())
+            .expect("the module namespace must exist before testing its shape refusals");
+        accepted.validate().unwrap();
+        for path in [
+            "/modules",
+            "/modules/general",
+            "/modules/enrichment_settings",
+            "/modules/analytics_settings",
+            "/modules/general_settings",
+        ] {
+            for invalid in [json!(null), json!([]), json!(false), json!("value")] {
+                let mut input = valid.clone();
+                if path == "/modules" {
+                    input["modules"] = invalid;
+                } else {
+                    let field = path.strip_prefix("/modules/").unwrap();
+                    input["modules"][field] = invalid;
+                }
+                let error = serde_json::from_value::<Document>(input)
+                    .expect_err("present module sections require objects");
+                assert_eq!(error.classify(), Category::Data);
+            }
+        }
+        for unknown in ["priority", "instances", "settings", "bidder_request_stage"] {
+            let mut input = valid.clone();
+            input["modules"]["general"] = json!({(unknown): []});
+            let error = serde_json::from_value::<Document>(input)
+                .expect_err("stage names and configuration roots are closed");
+            assert!(error.to_string().contains("unknown field"));
+        }
+        let absent: Document = serde_json::from_value(fixture()).unwrap();
+        assert!(
+            serde_json::to_value(absent)
+                .unwrap()
+                .get("modules")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn generic_module_boundary_guards_objects_before_custom_settings_decoding() {
+        #[derive(Deserialize, Serialize, Validate)]
+        #[serde(transparent)]
+        struct LooseModules {
+            value: Value,
+        }
+        type Root = OperatorPolicy<Settings, LooseModules>;
+        for value in [
+            json!(null),
+            json!([]),
+            json!([{}]),
+            json!(false),
+            json!("value"),
+        ] {
+            serde_json::from_value::<LooseModules>(value.clone()).unwrap();
+            let mut input = fixture();
+            input["modules"] = value;
+            let error = serde_json::from_value::<Root>(input).expect_err(
+                "the generic root, not only a concrete module type, requires an object",
+            );
+            assert_eq!(error.classify(), Category::Data);
+        }
+        let mut valid = fixture();
+        valid["modules"] = json!({});
+        serde_json::from_value::<Root>(valid).unwrap();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The configured node budget, enforced on the REAL bidder-response path.
 //!
-//! `auctioneer-bidder`'s own guards prove two things: that
+//! `auctioneer-provider`'s own guards prove two things: that
 //! `parse_bid_response` refuses an over-budget body, and that nothing
 //! outside the crate can reach the bytes to parse them any other way.
 //! Neither proves the budget is ATTACHED in production. A response the
@@ -26,7 +26,7 @@
 //! row can be passing because of the byte cap.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -37,7 +37,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{BidderHttpResponse, BidderRegistry};
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::{
@@ -50,6 +49,7 @@ mod tests {
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::gcl::Gcl;
     use auctioneer_privacy::gvl::GvlStore;
+    use auctioneer_provider::{BidderHttpResponse, BidderRegistry};
     use auctioneer_runtime::{Clock as _, FakeClock, SeededRng};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fmt::Write as _;

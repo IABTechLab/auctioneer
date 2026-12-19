@@ -30,14 +30,14 @@ mod tests {
     pub(super) mod bidder_registry {
         use std::{collections::BTreeMap, sync::OnceLock};
 
-        use auctioneer_bidder::BidderRegistry;
         use auctioneer_config_data::{
             types::BidderInfo,
             usersync::{SyncType, SyncerEndpoint},
         };
+        use auctioneer_provider::BidderRegistry;
         use serde::Deserialize;
 
-        use auctioneer_bidder::test_support::fake_bidder::FakeBidder;
+        use auctioneer_provider::test_support::fake_bidder::FakeBidder;
 
         #[derive(Deserialize)]
         struct Templates {
@@ -67,7 +67,7 @@ mod tests {
             static REGISTRY: OnceLock<BidderRegistry> = OnceLock::new();
             REGISTRY.get_or_init(|| {
                 let templates: Templates = serde_json::from_str(include_str!(
-                    "../../../auctioneer-bidder/tests/conformance/fixtures/usersync/templates.json"
+                    "../../../auctioneer-provider/tests/conformance/fixtures/usersync/templates.json"
                 ))
                 .expect("frozen template inputs");
                 assert_eq!(templates.cases.len(), 12);
@@ -200,7 +200,7 @@ mod tests {
 
     fn corpus() -> Corpus {
         serde_json::from_str(include_str!(
-            "../../../auctioneer-bidder/tests/conformance/fixtures/usersync/wire.json"
+            "../../../auctioneer-provider/tests/conformance/fixtures/usersync/wire.json"
         ))
         .unwrap()
     }
@@ -261,7 +261,7 @@ mod tests {
             "image/png" => assert_eq!(
                 body,
                 include_bytes!(
-                    "../../../auctioneer-bidder/tests/conformance/fixtures/usersync/pixel.png"
+                    "../../../auctioneer-provider/tests/conformance/fixtures/usersync/pixel.png"
                 )
             ),
             "text/html" => assert!(body.is_empty()),
@@ -272,7 +272,7 @@ mod tests {
 
     fn divergence(id: &str) -> Value {
         let corpus: Value = serde_json::from_str(include_str!(
-            "../../../auctioneer-bidder/tests/conformance/fixtures/usersync/divergences.json"
+            "../../../auctioneer-provider/tests/conformance/fixtures/usersync/divergences.json"
         ))
         .unwrap();
         corpus["cases"]

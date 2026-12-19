@@ -54,12 +54,12 @@ use super::{
     policy_from_limits, to_outbound,
 };
 use crate::host_primitives::fanout::is_biddable_status;
-use auctioneer_bidder::BidderHttpResponse;
 use auctioneer_exchange::fanout::{TransportError, TransportErrorKind};
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, FanoutError, FanoutInternalError,
     OversizeOrigin, OversizeRequestStage, TimeoutCause,
 };
+use auctioneer_provider::BidderHttpResponse;
 use auctioneer_runtime::{
     Clock, DecodeCooperator, MonotonicInstant, ResolvedIsolateLimits, StreamGate, Timer,
 };
@@ -1162,13 +1162,13 @@ pub(crate) mod tests {
         MAX_CHUNK_BYTES, MAX_RESPONSE_HEADER_BYTES, MAX_RESPONSE_HEADER_COUNT, ResponseBodyPolicy,
     };
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        BidderHttpRequest, FinalizeError, TransportFinalize, finalize_for_transport,
-    };
     use auctioneer_exchange::fanout::{TransportError, TransportErrorKind};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, Compression, FanoutError, FanoutInternalError,
         OversizeRequestStage, TimeoutCause, TmaxSource, UndecodableEncoding, fanout_error_codes,
+    };
+    use auctioneer_provider::{
+        BidderHttpRequest, FinalizeError, TransportFinalize, finalize_for_transport,
     };
     use auctioneer_runtime::{
         Clock as _, DecodeCooperator, FakeClock, MAX_GVL_PARSED_BYTES, MIN_INBOUND_PARSE_FACTOR,

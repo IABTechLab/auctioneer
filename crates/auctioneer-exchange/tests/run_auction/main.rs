@@ -3,7 +3,7 @@
 //! `BidResponse` envelope.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 use auctioneer_exchange::test_support as support;
 
@@ -18,7 +18,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{BidderHttpResponse, BidderName, BidderRegistry, DebugBodySchema};
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::targeting::Winner;
@@ -32,6 +31,7 @@ mod tests {
     use auctioneer_openrtb::types::field::JsonField;
     use auctioneer_openrtb::types::inventory::Site;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
+    use auctioneer_provider::{BidderHttpResponse, BidderName, BidderRegistry, DebugBodySchema};
 
     const IMP_CAP_NOT_UNDER_TEST: PrepareLimits = PrepareLimits {
         max_impressions: 100,
@@ -61,7 +61,7 @@ mod tests {
 
     struct ObservedBidder(Arc<AtomicUsize>);
 
-    impl auctioneer_bidder::Bidder for ObservedBidder {
+    impl auctioneer_provider::Bidder for ObservedBidder {
         fn debug_body_schema(&self) -> DebugBodySchema {
             DebugBodySchema::Unsupported
         }
@@ -69,20 +69,20 @@ mod tests {
         fn make_requests(
             &self,
             request: &BidRequest,
-            info: &auctioneer_bidder::BidderRequestInfo<'_>,
-            sink: &mut auctioneer_bidder::OutboundRequestSink<'_>,
-        ) -> Result<(), Vec<auctioneer_bidder::BidderError>> {
-            auctioneer_bidder::Bidder::make_requests(&FakeBidder::default(), request, info, sink)
+            info: &auctioneer_provider::BidderRequestInfo<'_>,
+            sink: &mut auctioneer_provider::OutboundRequestSink<'_>,
+        ) -> Result<(), Vec<auctioneer_provider::BidderError>> {
+            auctioneer_provider::Bidder::make_requests(&FakeBidder::default(), request, info, sink)
         }
         fn make_bids(
             &self,
             request: &BidRequest,
-            sent: &auctioneer_bidder::OutboundRequestMeta,
+            sent: &auctioneer_provider::OutboundRequestMeta,
             response: &BidderHttpResponse,
-        ) -> Result<auctioneer_bidder::BidderResponse, Vec<auctioneer_bidder::BidderError>>
+        ) -> Result<auctioneer_provider::BidderResponse, Vec<auctioneer_provider::BidderError>>
         {
             self.0.fetch_add(1, Ordering::SeqCst);
-            auctioneer_bidder::Bidder::make_bids(&FakeBidder::default(), request, sent, response)
+            auctioneer_provider::Bidder::make_bids(&FakeBidder::default(), request, sent, response)
         }
     }
 

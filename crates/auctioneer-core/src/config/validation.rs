@@ -2,16 +2,16 @@
 //! Validation does not install state or admit a serving snapshot.
 
 use super::{BidderOverrides, MAX_BIDDER_NAME_BYTES, validate_host_alias_overlay};
-use auctioneer_bidder::BidderSettings;
-use auctioneer_bidder::{
-    BidderConfigError, BidderConfigInput, RegistryDefinition, ValidatedRegistryPlan,
-};
 use auctioneer_config::usersync::validate_catalog_size;
 use auctioneer_config::{
     override_value::FieldOverride,
     source::AuctionConfig,
     types::{AccountConfig, HostConfig, ResourceLimits},
     usersync::{validate_host_cookie, validate_priority_groups, validate_user_sync},
+};
+use auctioneer_provider::BidderSettings;
+use auctioneer_provider::{
+    BidderConfigError, BidderConfigInput, RegistryDefinition, ValidatedRegistryPlan,
 };
 use auctioneer_runtime::ResolvedIsolateLimits;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +46,8 @@ pub enum PolicyValidationError {
     CurrencyExpired,
     #[error("operator policy bidder activation invalid")]
     Activation,
+    #[error("operator policy module execution unavailable")]
+    ModulesUnavailable,
     #[error(transparent)]
     Bidder(#[from] BidderConfigurationError),
 }
@@ -53,7 +55,7 @@ pub enum PolicyValidationError {
 /// Preserve reviewed policy categories until the SDK builds safe diagnostics.
 #[derive(Debug)]
 pub(super) enum CompiledPolicyError {
-    Registry(auctioneer_bidder::RegistryBuildError),
+    Registry(auctioneer_provider::RegistryBuildError),
     Policy(PolicyValidationError),
 }
 
@@ -133,6 +135,9 @@ fn validate_policy(
     policy
         .validate()
         .map_err(|_error| PolicyValidationError::Structure)?;
+    if policy.modules.is_some() {
+        return Err(PolicyValidationError::ModulesUnavailable);
+    }
     let mut host = super::policy_host::requested_policy_host(product_host, &policy.host);
     validate_requested_resources(&host.resource_limits)?;
     validate_host_cookie(&host.host_cookie).map_err(|_error| PolicyValidationError::HostCookie)?;
@@ -441,13 +446,13 @@ mod tests {
     use super::{BidderConfigurationError, BidderOverrides, validate_bidder_configuration};
     use crate::config::{policy::OperatorPolicy, policy_host::resolve_policy_host};
     use crate::test_support::boot_parity_fixture::profile_for_adapter;
-    use auctioneer_bidder::{
-        Bidder, BidderConfigError, BidderConfigInput, BidderDeclaration, BidderRegistration,
-        RegistryAlias, RegistryInputs, ValidatedRegistryPlan,
-    };
     use auctioneer_config_data::types::{
         AccountConfig, BidderImplementationBinding, BidderInfo, BidderMetadataDeclaration,
         HostConfig,
+    };
+    use auctioneer_provider::{
+        Bidder, BidderConfigError, BidderConfigInput, BidderDeclaration, BidderRegistration,
+        RegistryAlias, RegistryInputs, ValidatedRegistryPlan,
     };
     use serde_json::json;
     use std::cell::{Cell, RefCell};
@@ -632,6 +637,40 @@ mod tests {
 
     fn limits() -> auctioneer_runtime::ResolvedIsolateLimits {
         profile_for_adapter("unequal_explicit_caps", "axum").limits
+    }
+
+    #[test]
+    fn configured_modules_refuse_in_every_effective_policy_entrypoint_until_wired() {
+        use validator::Validate as _;
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for modules in [
+            json!({}),
+            json!({"enrichment": ["fake_context"]}),
+            json!({"analytics": ["fake_metrics"]}),
+            json!({"general": {"bidder_request": ["fake_guard"]}}),
+            json!({"general": {"auction_response": ["fake_guard"]}}),
+            json!({"general_settings": {}}),
+        ] {
+            let policy = policy(json!({"schema_version": 1_i32, "modules": modules}));
+            policy.validate().unwrap();
+            assert_eq!(
+                super::validate_effective_operator_policy(&policy, host, account, &catalog),
+                Err(super::PolicyValidationError::ModulesUnavailable)
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &policy,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Err(super::PolicyValidationError::ModulesUnavailable)
+            );
+            super::validate_compiled_operator_policy(&policy, host, account)
+                .expect_err("the CLI/SDK path must not accept then ignore module configuration");
+            no_callbacks();
+        }
     }
 
     #[test]

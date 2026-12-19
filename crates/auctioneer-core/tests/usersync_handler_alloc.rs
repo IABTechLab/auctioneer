@@ -112,7 +112,6 @@ mod tests {
     use std::hint::black_box;
 
     use super::bidder_fixture::{fake_bidder::FakeBidder, registry as synthetic_registry};
-    use auctioneer_bidder::{BidderName, BidderRegistry};
     use auctioneer_config::override_value::FieldOverride;
     use auctioneer_config::policy::{HostCookiePolicy, HostPolicy, UserSyncPolicy};
     use auctioneer_config_data::types::{AccountConfig, HostConfig};
@@ -134,6 +133,7 @@ mod tests {
     use auctioneer_privacy::{
         GdprSignalIn, SyncEndpoint, SyncPrivacyInput, gcl::Gcl, gvl::GvlStore, resolve_sync_privacy,
     };
+    use auctioneer_provider::{BidderName, BidderRegistry};
     use auctioneer_runtime::{
         SeededRng,
         aux_work::{AuxWorkCharges, AuxWorkLimits, derive_aux_work},

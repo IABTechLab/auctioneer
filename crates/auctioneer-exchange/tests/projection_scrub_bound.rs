@@ -7,7 +7,7 @@
 //! qualified elsewhere; this does not qualify WASM or transport/finalization.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 use auctioneer_runtime::test_support::alloc_track;
@@ -20,10 +20,6 @@ static ALLOCATOR: alloc_track::CountingAllocator = alloc_track::CountingAllocato
 mod tests {
     use super::alloc_track;
     use crate::fake_bidder::{self, FakeBidder};
-    use auctioneer_bidder::{
-        Bidder as _, BidderName, BidderRegistry, BidderRequestInfo, CallBudget, EntryPoint,
-        OutboundRequestSink, SinkLimits, outbound_meta_bytes,
-    };
     use auctioneer_config_data::types::{BidderInfo, IpKeepBits};
     use auctioneer_exchange::{
         context::RequestConstructionLimits,
@@ -33,6 +29,10 @@ mod tests {
         validate_endpoint::ExchangeEndpointValidator,
     };
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, types::bid_request::BidRequest};
+    use auctioneer_provider::{
+        Bidder as _, BidderName, BidderRegistry, BidderRequestInfo, CallBudget, EntryPoint,
+        OutboundRequestSink, SinkLimits, outbound_meta_bytes,
+    };
     use auctioneer_runtime::budget::derive_aux_work_for_profile;
     use auctioneer_runtime::{
         AuctionBudget, ChargeKind, Derived, MAX_GVL_PARSED_BYTES, MIN_INBOUND_PARSE_FACTOR,

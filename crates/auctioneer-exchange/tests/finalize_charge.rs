@@ -9,7 +9,7 @@ static ALLOCATOR: alloc_track::CountingAllocator = alloc_track::CountingAllocato
 #[cfg(test)]
 mod tests {
     use super::alloc_track;
-    use auctioneer_bidder::{
+    use auctioneer_provider::{
         BidderName, BidderRequestInfo, CallBudget, Compression, EndpointRejectReason,
         EndpointValidator, EntryPoint, OutboundRequestSink, SinkLimits, TransportFinalize,
         finalize_for_transport,

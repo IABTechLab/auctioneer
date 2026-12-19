@@ -93,8 +93,8 @@ for focused commands, required-feature checks and isolation rules. Retain
 Cargo's incremental cache; do not routinely clean targets between edits.
 
 ```sh
-cargo check --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --lib endpoint_builder::tests::
+cargo check --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --lib endpoint_builder::tests::
 ```
 
 Broad native checks (not the complete CI/guest/qualification matrix):
@@ -116,6 +116,21 @@ Axum's default `cargo test -p auctioneer-adapter-axum --all-targets` also runs t
 handler-to-socket privacy test. Its test-only dependency permits loopback
 transport; the fixture explicitly enables and configures its bidder. The test sweeps
 CCPA and all three disclosure activities independently.
+
+## Adding bidders
+
+Bidder implementations live in `auctioneer-provider`, under one
+`src/bidders/<implementation_key>/` folder per implementation. Build-time
+discovery reads that folder's `bidder.toml`; adding a bidder does not require a
+central registration list, a new crate or a per-bidder CI job.
+
+Start with the [bidder authoring workflow](docs/bidders/README.md#adding-a-bidder)
+and the [implementation rules](crates/auctioneer-provider/src/bidders/README.md).
+Keep source provenance, parameter schemas, protocol captures and conformance
+tests with their owner. A discovered factory is not permission to publish or
+enable it: metadata, endpoint, privacy, resource and adapter acceptance still
+apply. The inert [template](docs/templates/bidder/README.md) is a starting point,
+not an implemented or qualified bidder.
 
 ## Auction privacy configuration
 
@@ -360,7 +375,7 @@ certification, affiliation or endorsement.
 
 The [NOTICE](NOTICE) records upstream credit and the retained Prebid Server
 copyright notice. The unchanged
-[shared reference license](crates/auctioneer-bidder/src/bidders/LICENSE.reference)
+[shared reference license](crates/auctioneer-provider/src/bidders/LICENSE.reference)
 remains with the bidder source witnesses. The patched schema compiler retains
 its [MIT license](vendor/jsonschema-macros-core/LICENSE). The patched
 `regex-automata` retains its [MIT](vendor/regex-automata/LICENSE-MIT) or

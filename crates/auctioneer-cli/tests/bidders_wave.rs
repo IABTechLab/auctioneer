@@ -14,7 +14,7 @@ mod tests {
 
     fn manifest() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../auctioneer-bidder/tests/conformance/fixtures/waves/priority.toml")
+            .join("../auctioneer-provider/tests/conformance/fixtures/waves/priority.toml")
     }
 
     fn pinned_manifest() -> toml::Value {
@@ -29,7 +29,7 @@ mod tests {
 
     fn run(path: &Path, complete: bool) -> Output {
         let bindings = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-            "../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml",
+            "../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml",
         );
         run_with_bindings(path, complete, &bindings)
     }
@@ -42,7 +42,7 @@ mod tests {
             .arg(source)
             .arg("--inventory")
             .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml",
+                "../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml",
             ))
             .arg("--wave")
             .arg(path)
@@ -227,7 +227,7 @@ mod tests {
         let directory = tempdir().unwrap();
         let bindings_path = directory.path().join("bindings.toml");
         let original = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-            "../auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml",
+            "../auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml",
         ))
         .unwrap();
         let mut bindings: toml::Value = toml::from_str(&original).unwrap();
@@ -270,7 +270,7 @@ mod tests {
             .arg(var_os("AUCTIONEER__BIDDER__SOURCE_DIR").unwrap())
             .args([
                 "--wave",
-                "crates/auctioneer-bidder/tests/conformance/fixtures/waves/priority.toml",
+                "crates/auctioneer-provider/tests/conformance/fixtures/waves/priority.toml",
             ])
             .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .output()

@@ -258,8 +258,11 @@ mod tests {
 
 #[cfg(test)]
 mod source_tests {
-    use crate::{policy::OperatorPolicy as GenericAppConfig, source::test_support::TestSettings};
-    type AuctioneerAppConfig = GenericAppConfig<TestSettings>;
+    use crate::{
+        policy::OperatorPolicy as GenericAppConfig,
+        source::test_support::{TestModules, TestSettings},
+    };
+    type AuctioneerAppConfig = GenericAppConfig<TestSettings, TestModules>;
     use serde_json::{Value, json};
     use validator::Validate as _;
 

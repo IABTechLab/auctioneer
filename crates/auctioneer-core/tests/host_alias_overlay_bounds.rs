@@ -25,7 +25,6 @@
 
 #[cfg(test)]
 mod tests {
-    use auctioneer_bidder::BidderName;
     use auctioneer_config::policy::HostPolicy;
     use auctioneer_config::usersync::validate_catalog_size;
     use auctioneer_core::config::resolve::resolve_host;
@@ -33,6 +32,7 @@ mod tests {
         AuctioneerAppConfig, MAX_ALIAS_NAME_BYTES, MAX_ALIASES, validate_effective,
         validate_effective_with_catalog, validate_host_alias_overlay,
     };
+    use auctioneer_provider::BidderName;
     use std::collections::BTreeMap;
     use std::fmt::Write as _;
     use validator::Validate as _;

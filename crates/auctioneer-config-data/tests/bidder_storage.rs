@@ -363,7 +363,7 @@ mod tests {
 
     fn source_declarations() -> Result<SourceDeclarations, Box<dyn Error>> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .with_file_name("auctioneer-bidder")
+            .with_file_name("auctioneer-provider")
             .join("src/bidders");
         let mut expected = BTreeMap::new();
         for directory in fs::read_dir(root)? {

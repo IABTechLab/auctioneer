@@ -49,7 +49,7 @@ crates/auctioneer-runtime/src/bounded_json.rs 26
 # Projector syntax-precedence failures (3), original out-of-range numeric
 # tokens (4), escaped key/currency spellings (1), and a price-token template
 # preserving negative underflow and signed zero (1) cannot use json!.
-crates/auctioneer-bidder/src/debug_projection.rs 9
+crates/auctioneer-provider/src/debug_projection.rs 9
 
 # Memory-charge and parse-factor guards. The body's own `len()` is the
 # denominator of every ratio, and the observed bytes-per-bid figures are
@@ -107,19 +107,19 @@ crates/auctioneer-privacy/src/testkit.rs 1
 # `Value`, so converting means `.to_string().into_bytes()` at every call
 # site for no gain. The two `sink.rs` sites are also category 3: the
 # assertion compares the accepted body against the exact bytes written.
-crates/auctioneer-bidder/src/sink.rs 2
+crates/auctioneer-provider/src/sink.rs 2
 
 # 4. `format!` templates that SPLICE JSON text, and deliberately
 # hostile structure. These build a nested chain of configurable depth
 # and a configurable bid count to drive the node budget past its limit;
 # `json!` cannot express a chain whose depth is a variable, and the
 # over-limit cases are not valid input by design.
-crates/auctioneer-bidder/tests/response_node_budget.rs 4
+crates/auctioneer-provider/tests/response_node_budget.rs 4
 crates/auctioneer-exchange/tests/bidder_response_node_budget.rs 1
 
 # Deliberately incomplete JSON verifies syntax-failure receipt consumption.
 # All valid and typed-invalid response-envelope fixtures use json! serialization.
-crates/auctioneer-bidder/tests/response_envelopes.rs 1
+crates/auctioneer-provider/tests/response_envelopes.rs 1
 
 # user sync transport configuration envelopes are const &str fixtures with pinned
 # digests. The surrounding store document and ordinary requests use json!.
@@ -181,6 +181,6 @@ crates/auctioneer-runtime/src/bidder_credentials.rs 7
 # Decoder error-scope probes require extension/standard failures in both orders,
 # nested unread tails, or ext last so structural exhaustion occurs inside it.
 # json! sorts object keys and cannot preserve these error-order controls.
-crates/auctioneer-bidder/src/response_decode/session.rs 6
+crates/auctioneer-provider/src/response_decode/session.rs 6
 # Owner DTO validation must precede candidate removal in both field orders.
-crates/auctioneer-bidder/src/bidders/msft/response.rs 2
+crates/auctioneer-provider/src/bidders/msft/response.rs 2

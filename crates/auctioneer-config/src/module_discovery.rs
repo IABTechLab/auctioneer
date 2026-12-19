@@ -1,0 +1,506 @@
+//! Fixed-root non-bidder discovery. Declarations are not qualified runtime plans.
+
+use crate::activity::{MAX_COMPONENT_NAME_BYTES, simple_fold_eq};
+use crate::build_catalog;
+use crate::endpoint_contract;
+use crate::module_manifest::{Adapter, Manifest, Role};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::str::from_utf8;
+
+#[derive(Deserialize)]
+struct CargoManifest {
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug)]
+pub struct Discovery {
+    manifests: BTreeMap<String, Manifest>,
+    inputs: BTreeSet<PathBuf>,
+}
+
+/// Discover only committed production role roots, never `test_support`.
+/// Missing roots, links, malformed declarations or ambiguous identities refuse.
+///
+/// # Errors
+/// Returns a build diagnostic without constructing any provider.
+pub fn scan(crate_dir: &Path) -> Result<Discovery, String> {
+    build_catalog::require_directory(crate_dir).map_err(|error| error.to_string())?;
+    let cargo_path = crate_dir.join("Cargo.toml");
+    let cargo_bytes = build_catalog::read_file(&cargo_path).map_err(|error| error.to_string())?;
+    let cargo_text =
+        from_utf8(&cargo_bytes).map_err(|_error| "non UTF-8 provider Cargo manifest".to_owned())?;
+    let cargo: CargoManifest = toml::from_str(cargo_text)
+        .map_err(|_error| "invalid provider Cargo manifest".to_owned())?;
+    let mut inputs = BTreeSet::from([cargo_path]);
+    let mut manifests = BTreeMap::<String, Manifest>::new();
+    for role in [Role::Enrichment, Role::Analytics, Role::General] {
+        let root = crate_dir.join("src").join(role.name());
+        build_catalog::require_directory(&root).map_err(|error| error.to_string())?;
+        inputs.insert(root.clone());
+        for directory in build_catalog::children(&root).map_err(|error| error.to_string())? {
+            let metadata =
+                build_catalog::input_metadata(&directory).map_err(|error| error.to_string())?;
+            inputs.insert(directory.clone());
+            if !metadata.is_dir() {
+                continue;
+            }
+            build_catalog::track_tree(&directory, &mut inputs)
+                .map_err(|error| error.to_string())?;
+            let file = directory.join(format!("{}.toml", role.name()));
+            let bytes = build_catalog::read_file(&file).map_err(|error| error.to_string())?;
+            let text =
+                from_utf8(&bytes).map_err(|_error| "non UTF-8 module manifest".to_owned())?;
+            let manifest: Manifest =
+                toml::from_str(text).map_err(|_error| "invalid module manifest".to_owned())?;
+            validate(&directory, role, &manifest, &cargo.features)?;
+            if manifests
+                .keys()
+                .any(|key| simple_fold_eq(key, &manifest.key))
+            {
+                return Err("ambiguous module identity".into());
+            }
+            let key = manifest.key.clone();
+            build_catalog::validate_provenance_data(
+                &directory,
+                &key,
+                &format!("{}.toml", role.name()),
+                &manifest.provenance,
+            )
+            .map_err(|error| error.to_string())?;
+            manifests.insert(key, manifest);
+        }
+    }
+    Ok(Discovery { manifests, inputs })
+}
+
+impl Discovery {
+    #[must_use]
+    pub fn manifests(&self) -> &BTreeMap<String, Manifest> {
+        &self.manifests
+    }
+
+    #[must_use]
+    pub fn input_paths(&self) -> &BTreeSet<PathBuf> {
+        &self.inputs
+    }
+
+    /// Borrow eligible executable declarations without constructing providers.
+    #[must_use]
+    pub fn linked(
+        &self,
+        role: Role,
+        adapter: Adapter,
+        features: &BTreeSet<String>,
+    ) -> Vec<&Manifest> {
+        self.manifests
+            .values()
+            .filter(|row| {
+                row.role == role
+                    && row.factory
+                    && row.adapters.contains(&adapter)
+                    && row
+                        .required_feature
+                        .as_ref()
+                        .is_none_or(|feature| features.contains(feature))
+            })
+            .collect()
+    }
+}
+
+/// Map the artifact's existing target to the public adapter vocabulary.
+///
+/// # Errors
+/// Refuses unknown guest targets instead of treating them as native.
+pub fn build_adapter(target: &str) -> Result<Adapter, &'static str> {
+    match target {
+        "wasm32-unknown-unknown" => Ok(Adapter::Cloudflare),
+        "wasm32-wasip1" => Ok(Adapter::Fastly),
+        "wasm32-wasip2" => Ok(Adapter::Spin),
+        value if value.starts_with("wasm") || value.is_empty() => {
+            Err("unsupported module build target")
+        }
+        _ => Ok(Adapter::Axum),
+    }
+}
+
+fn distinct<T: Ord>(values: &[T]) -> bool {
+    values.iter().collect::<BTreeSet<_>>().len() == values.len()
+}
+
+/// Match Cargo's Unicode uppercasing and hyphen replacement for build flags.
+#[must_use]
+pub fn feature_environment_key(feature: &str) -> String {
+    let suffix = feature
+        .chars()
+        .flat_map(char::to_uppercase)
+        .map(|character| if character == '-' { '_' } else { character })
+        .collect::<String>();
+    format!("CARGO_FEATURE_{suffix}")
+}
+
+fn validate(
+    directory: &Path,
+    role: Role,
+    row: &Manifest,
+    features: &BTreeMap<String, Vec<String>>,
+) -> Result<(), String> {
+    if row.role != role
+        || directory.file_name().and_then(|value| value.to_str()) != Some(row.key.as_str())
+        || !build_catalog::valid_key(&row.key)
+        || row.key.len() > MAX_COMPONENT_NAME_BYTES
+        || matches!(row.key.as_str(), "tests" | "harness")
+    {
+        return Err("module identity differs from production owner".into());
+    }
+    if row.adapters.is_empty() || !distinct(&row.adapters) {
+        return Err("module adapter declarations invalid".into());
+    }
+    if row.required_feature.as_ref().is_some_and(|feature| {
+        !features.contains_key(feature)
+            || matches!(
+                feature.as_str(),
+                "default" | "test-support" | "test-harness-override"
+            )
+    }) {
+        return Err("module feature is not a serving capability".into());
+    }
+    if row.required_feature.as_ref().is_some_and(|feature| {
+        let normalized = feature_environment_key(feature);
+        features
+            .keys()
+            .filter(|candidate| feature_environment_key(candidate) == normalized)
+            .count()
+            != 1
+    }) {
+        return Err("ambiguous module Cargo feature names".into());
+    }
+    if row.resource_contract.is_empty() || !build_catalog::valid_key(&row.resource_contract) {
+        return Err("module resource contract identity invalid".into());
+    }
+    if row.factory {
+        build_catalog::read_file(&directory.join("mod.rs")).map_err(|error| error.to_string())?;
+    }
+    if !row.factory
+        && directory
+            .join("mod.rs")
+            .try_exists()
+            .map_err(|_error| "cannot inspect module source")?
+    {
+        return Err("reference-only module cannot own executable code".into());
+    }
+    if row.settings.as_ref().is_some_and(|settings| {
+        settings.fields.is_empty()
+            || settings
+                .fields
+                .keys()
+                .any(|key| !build_catalog::valid_key(key))
+    }) {
+        return Err("module settings declaration invalid".into());
+    }
+    if !distinct(&row.stages) || (role == Role::General) == row.stages.is_empty() {
+        return Err("module stage declarations invalid".into());
+    }
+    if role == Role::General {
+        if row.recipient.is_some() || row.endpoint.is_some() {
+            return Err("local General cannot declare a recipient or transport".into());
+        }
+    } else {
+        let recipient = row
+            .recipient
+            .as_ref()
+            .ok_or("transmitting module requires a recipient")?;
+        if recipient.vendor_id == 0
+            || recipient.purposes.is_empty()
+            || !distinct(&recipient.purposes)
+            || !distinct(&recipient.legitimate_interests)
+            || !distinct(&recipient.special_features)
+            || recipient
+                .purposes
+                .iter()
+                .chain(&recipient.legitimate_interests)
+                .any(|id| !(1..=10).contains(id))
+            || recipient
+                .special_features
+                .iter()
+                .any(|id| !(1..=12).contains(id))
+        {
+            return Err("module recipient requirements invalid".into());
+        }
+    }
+    if row.endpoint.as_ref().is_some_and(|endpoint| {
+        endpoint.fields.is_empty()
+            || endpoint
+                .fields
+                .keys()
+                .any(|key| !build_catalog::valid_key(key))
+            || !endpoint_contract::valid_placeholders(endpoint.fields.values().map(String::as_str))
+    }) {
+        return Err("module endpoint declaration invalid".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod test_support {
+    use super::Role;
+    use serde_json::{Value, json};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    pub(crate) struct Fixture {
+        _owner: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl Fixture {
+        pub(crate) fn root(&self) -> &Path {
+            &self.root
+        }
+
+        pub(crate) fn new() -> Self {
+            let owner = tempfile::tempdir().unwrap();
+            let root = owner.path().canonicalize().unwrap();
+            for role in [Role::Enrichment, Role::Analytics, Role::General] {
+                fs::create_dir_all(root.join("src").join(role.name())).unwrap();
+            }
+            fs::write(root.join("Cargo.toml"), "[features]\nfake_feature = []\n").unwrap();
+            Self {
+                _owner: owner,
+                root,
+            }
+        }
+
+        pub(crate) fn add(&self, role: Role, key: &str) -> PathBuf {
+            let directory = self.root.join("src").join(role.name()).join(key);
+            fs::create_dir_all(&directory).unwrap();
+            let mut row = json!({
+                "key": key, "role": role.name(), "factory": true,
+                "adapters": ["axum", "fastly"], "resource_contract": "fake_contract",
+                "provenance": {"origin": "local"}
+            });
+            if role == Role::General {
+                row["stages"] = json!(["bidder_request", "raw_bidder_response"]);
+            } else {
+                row["recipient"] = json!({"vendor_id": 1_u16, "purposes": [1_u8]});
+            }
+            fs::write(
+                directory.join(format!("{}.toml", role.name())),
+                toml::to_string(&row).unwrap(),
+            )
+            .unwrap();
+            fs::write(
+                directory.join("mod.rs"),
+                "// Source data; discovery must not execute this file.\n",
+            )
+            .unwrap();
+            directory
+        }
+
+        pub(crate) fn edit(directory: &Path, role: Role, change: impl FnOnce(&mut Value)) {
+            let path = directory.join(format!("{}.toml", role.name()));
+            let parsed: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let mut row = serde_json::to_value(parsed).unwrap();
+            change(&mut row);
+            fs::write(path, toml::to_string(&row).unwrap()).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod tests {
+    use super::{
+        Adapter, Role, build_adapter, feature_environment_key, scan, test_support::Fixture,
+    };
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    use std::fs;
+
+    #[test]
+    fn role_membership_comes_from_each_fixed_folder_and_tracks_all_inputs() {
+        let fixture = Fixture::new();
+        let general = fixture.add(Role::General, "fake_local_guard");
+        let enrichment = fixture.add(Role::Enrichment, "fake_context");
+        let analytics = fixture.add(Role::Analytics, "fake_metrics");
+        let outside = fixture.root().join("src/test_support/fake_general");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("general.toml"), "not a production manifest").unwrap();
+        let found = scan(fixture.root()).unwrap();
+        assert_eq!(
+            found
+                .manifests()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["fake_context", "fake_local_guard", "fake_metrics"]
+        );
+        for (directory, leaf) in [
+            (general, "general.toml"),
+            (enrichment, "enrichment.toml"),
+            (analytics, "analytics.toml"),
+        ] {
+            assert!(found.input_paths().contains(&directory.join(leaf)));
+            assert!(found.input_paths().contains(&directory.join("mod.rs")));
+        }
+        assert!(
+            found
+                .input_paths()
+                .iter()
+                .all(|path| !path.starts_with(&outside))
+        );
+        assert_eq!(
+            found
+                .linked(Role::General, Adapter::Axum, &BTreeSet::new())
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn feature_adapter_and_declaration_membership_are_independent() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_guard");
+        Fixture::edit(&owner, Role::General, |row| {
+            row["required_feature"] = json!("fake_feature");
+            row["adapters"] = json!(["fastly"]);
+        });
+        let found = scan(fixture.root()).unwrap();
+        assert_eq!(found.manifests().len(), 1);
+        let enabled = BTreeSet::from(["fake_feature".to_owned()]);
+        assert_eq!(
+            found.linked(Role::General, Adapter::Fastly, &enabled).len(),
+            1
+        );
+        assert!(
+            found
+                .linked(Role::General, Adapter::Fastly, &BTreeSet::new())
+                .is_empty()
+        );
+        assert!(
+            found
+                .linked(Role::General, Adapter::Axum, &enabled)
+                .is_empty()
+        );
+        assert!(
+            found
+                .linked(Role::Analytics, Adapter::Fastly, &enabled)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn module_contract_refusals_do_not_depend_on_effective_activation() {
+        let changes: &[fn(&mut serde_json::Value)] = &[
+            |row| row["role"] = json!("analytics"),
+            |row| row["stages"] = json!([]),
+            |row| row["stages"] = json!(["bidder_request", "bidder_request"]),
+            |row| row["adapters"] = json!([]),
+            |row| row["adapters"] = json!(["axum", "axum"]),
+            |row| row["required_feature"] = json!("test-support"),
+            |row| row["resource_contract"] = json!(""),
+            |row| row["recipient"] = json!({"vendor_id": 1_u16, "purposes": [1_u8]}),
+            |row| row["endpoint"] = json!({"fields": {"region": "Region"}}),
+            |row| row["settings"] = json!({"fields": {}}),
+            |row| row["settings"] = json!({"fields": {"bad-key": "optional_bool"}}),
+            |row| row["unknown"] = json!(true),
+        ];
+        assert_eq!(changes.len(), 12);
+        for change in changes {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_guard");
+            scan(fixture.root()).unwrap();
+            Fixture::edit(&owner, Role::General, change);
+            scan(fixture.root()).expect_err("invalid declarations must refuse before activation");
+        }
+    }
+
+    #[test]
+    fn duplicate_role_names_missing_sources_and_unowned_directories_refuse() {
+        let fixture = Fixture::new();
+        fixture.add(Role::General, "fake_shared");
+        fixture.add(Role::Analytics, "fake_shared");
+        assert_eq!(
+            scan(fixture.root()).unwrap_err(),
+            "ambiguous module identity"
+        );
+        let missing_source = Fixture::new();
+        let owner = missing_source.add(Role::General, "fake_guard");
+        fs::remove_file(owner.join("mod.rs")).unwrap();
+        scan(missing_source.root()).expect_err("an executable declaration requires its source");
+        let missing_manifest = Fixture::new();
+        fs::create_dir_all(missing_manifest.root().join("src/general/fake_missing")).unwrap();
+        scan(missing_manifest.root()).expect_err("a source directory cannot bypass its manifest");
+    }
+
+    #[test]
+    fn cargo_feature_names_must_have_distinct_build_environment_keys() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_guard");
+        scan(fixture.root()).unwrap();
+        fs::write(
+            fixture.root().join("Cargo.toml"),
+            "[features]\nfake_feature = []\nfake-feature = []\n",
+        )
+        .unwrap();
+        scan(fixture.root())
+            .expect("unrelated feature declarations do not change bidder admission");
+        Fixture::edit(&owner, Role::General, |row| {
+            row["required_feature"] = json!("fake_feature");
+        });
+        assert_eq!(
+            scan(fixture.root()).unwrap_err(),
+            "ambiguous module Cargo feature names"
+        );
+    }
+
+    #[test]
+    fn public_adapter_names_bind_only_the_three_known_guest_triples() {
+        assert_eq!(
+            build_adapter("wasm32-unknown-unknown"),
+            Ok(Adapter::Cloudflare)
+        );
+        assert_eq!(build_adapter("wasm32-wasip1"), Ok(Adapter::Fastly));
+        assert_eq!(build_adapter("wasm32-wasip2"), Ok(Adapter::Spin));
+        assert_eq!(build_adapter("x86_64-unknown-linux-gnu"), Ok(Adapter::Axum));
+        assert_eq!(build_adapter("aarch64-apple-darwin"), Ok(Adapter::Axum));
+        build_adapter("wasm32-wasi").expect_err("retired targets are not an adapter alias");
+        build_adapter("").expect_err("missing build identity is not native");
+    }
+
+    #[test]
+    fn cargo_feature_mapping_uses_unicode_uppercase_and_refuses_expanding_collisions() {
+        assert_eq!(
+            feature_environment_key("fake-\u{00df}"),
+            "CARGO_FEATURE_FAKE_SS"
+        );
+        assert_eq!(feature_environment_key("fake_ss"), "CARGO_FEATURE_FAKE_SS");
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_guard");
+        fs::write(
+            fixture.root().join("Cargo.toml"),
+            "[features]\n'fake-\u{00df}' = []\nfake_ss = []\n",
+        )
+        .unwrap();
+        Fixture::edit(&owner, Role::General, |row| {
+            row["required_feature"] = json!("fake-\u{00df}");
+        });
+        assert_eq!(
+            scan(fixture.root()).unwrap_err(),
+            "ambiguous module Cargo feature names"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_role_owner_symlink_is_never_followed() {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new();
+        let outside = tempfile::tempdir().unwrap();
+        symlink(outside.path(), fixture.root().join("src/general/fake_link")).unwrap();
+        scan(fixture.root()).expect_err("linked owners cannot escape source identity");
+    }
+}

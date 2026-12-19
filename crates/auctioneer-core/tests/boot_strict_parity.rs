@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(inputs.baked_config_bytes, baked, "complete baked tuple");
         let target = target();
         let construction = construction_costs();
-        let metadata = auctioneer_bidder::outbound_meta_bytes(raw.max_impressions_per_auction);
+        let metadata = auctioneer_provider::outbound_meta_bytes(raw.max_impressions_per_auction);
         assert_eq!(profile.outbound_meta_bytes, metadata);
         assert_eq!(profile.construction_costs, construction);
         let strict = derive_isolate_budget_with_baked_config(
@@ -432,7 +432,7 @@ mod tests {
     ) {
         let target = target();
         let construction = construction_costs();
-        let metadata = auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction);
+        let metadata = auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction);
         // The legacy runtime strict facade has no baked-byte parameter. Keep its
         // policy check explicit; the SDK verdict uses the complete demand.
         let without_baked = derive_isolate_budget_with_baked_config(
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(gates.construction_costs, construction_costs());
         assert_eq!(
             gates.outbound_meta_bytes,
-            auctioneer_bidder::outbound_meta_bytes(expected.max_impressions_per_auction)
+            auctioneer_provider::outbound_meta_bytes(expected.max_impressions_per_auction)
         );
         assert_eq!(gates.catalog_costs, CATALOG);
         assert_eq!(gates.baked_config_bytes, baked);

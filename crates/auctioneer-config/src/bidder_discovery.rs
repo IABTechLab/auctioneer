@@ -2249,7 +2249,7 @@ mod tests {
     fn source_tree_formatter_checks_unknown_bidder_and_nested_helper() {
         let temporary = tempfile::tempdir().unwrap();
         let workspace = temporary.path().canonicalize().unwrap();
-        let crate_dir = workspace.join("crates/auctioneer-bidder");
+        let crate_dir = workspace.join("crates/auctioneer-provider");
         let root = crate_dir.join("src/bidders");
         let bidder = root.join("fake_zeta_format_probe");
         fs::create_dir_all(bidder.join("nested")).unwrap();
@@ -2283,7 +2283,7 @@ mod tests {
 
         let format_sources = || {
             child_output(Command::new("find").current_dir(&workspace).args([
-                "crates/auctioneer-bidder/src/bidders",
+                "crates/auctioneer-provider/src/bidders",
                 "-type",
                 "f",
                 "-name",

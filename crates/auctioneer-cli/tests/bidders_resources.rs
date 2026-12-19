@@ -193,12 +193,22 @@ mod tests {
             blob
         );
         assert_eq!(row["effective_limits"]["max_config_json_nodes"], 8_192_u32);
+        let native_owners = if cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            // Independent hosted compiler witness, not this resource report.
+            // See docs/testing/evidence/provider-policy-layout-20261219.md.
+            15_056_u64 + 4_008 + 1_040 + 256 + 32
+        } else {
+            // Preserve other targets' oracle pending their own compiler witness.
+            // See docs/testing/evidence/edgezero-v1-implementation-20261214.md.
+            19_160_u64 + 96 + 448 + 40
+        };
         assert_eq!(
             row["construction_costs"]["fixed_per_auction_bytes"],
-            // Audit/scope, wire shape, and independently measured native owners.
-            // Keep the old baseline; DWARF adds 448 SDK + 40 HTTP frame bytes.
-            // See docs/testing/evidence/edgezero-v1-implementation-20261214.md.
-            800_u64 + 32 + (19_160 + 96 + 448 + 40)
+            800_u64 + 32 + native_owners
         );
         assert_eq!(
             row["construction_costs"]["reusable_scratch_bytes"],

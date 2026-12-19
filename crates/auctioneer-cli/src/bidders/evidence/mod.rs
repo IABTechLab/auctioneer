@@ -68,7 +68,7 @@ pub(crate) struct Inputs {
     source: Option<PathBuf>,
     #[arg(
         long,
-        default_value = "crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
+        default_value = "crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml"
     )]
     inventory: PathBuf,
     #[arg(long)]

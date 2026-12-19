@@ -1,14 +1,14 @@
 //! `AuctionContext`.
 
 use crate::{account::ResolvedAccount, fanout::BidderFanout};
-use auctioneer_bidder::{
-    BidderName, BidderRegistry, EntryPoint, FloorConversion, request_info::BidderSettingsSource,
-};
 use auctioneer_config_data::types::{BidderImplementationBinding, HostConfig};
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_privacy::HostRestrictionSource;
 use auctioneer_privacy::gcl::Gcl;
 use auctioneer_privacy::gvl::GvlStore;
+use auctioneer_provider::{
+    BidderName, BidderRegistry, EntryPoint, FloorConversion, request_info::BidderSettingsSource,
+};
 use auctioneer_runtime::bidder_credentials::BidderCredentialSource;
 use auctioneer_runtime::bounded_json::JsonFieldShape;
 use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight};

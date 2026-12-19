@@ -2,15 +2,41 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Deliver #43's reviewed lifecycle contract into the roadmap and existing GitHub backlog, preserving a parallel path to 50 executable bidders on standalone and Trusted Server/Fastly.
+**Goal:** Deliver #43's corrected lifecycle contract and #69's runtime implementation together in PR #287, preserving a parallel path to 50 executable bidders on standalone and Trusted Server/Fastly.
 
-**Architecture:** Adopt one pure auctioneer-provider owner for Bidder, RTD/enrichment, Analytics and General, preserving Bidder semantics through a separately landed rename-only migration. General uses PBS-mapped typed request/response stages and the existing post-collection response pass; enrichment and post-response analytics retain their distinct approved lifetimes. This delivery changes only the contract/roadmap/backlog; runtime #69 needs its own reviewed Rust/API/funding plan. GitHub owns status and dependencies.
+**Architecture:** Adopt one pure auctioneer-provider owner for Bidder, RTD/enrichment, Analytics and General, preserving Bidder semantics through an isolated rename-only code checkpoint in this PR. General uses PBS-mapped typed request/response stages and the existing post-collection response pass; enrichment and post-response analytics retain their distinct approved lifetimes. Follow Tasks 5 onward for runtime implementation; the four-seam source-receipt and numeric funding decisions remain explicit gates. GitHub owns status and dependencies.
 
-**Tech Stack:** Markdown, Git and the existing authenticated GitHub tools; Python 3.11+ standard library for bounded offline documentation checks, including illustrative TOML syntax. No Rust, SDK, dependency, generator, schema, test, CI or provider changes.
+**Tech Stack:** Existing Rust workspace, serde/validator, quote/syn generators, source-proof recognizers and GitHub CI; Markdown and Python standard library for bounded offline document checks. No new dependency, engine, SDK extension, workload limit, reservation or CI target is authorized.
 
 ---
 
 ## Approved input and phase gates
+
+Runtime scope amendment, 2026-12-18: the maintainer subsequently clarified
+that #287 must include the actual implementation from #282, not merely its
+documentation adoption: **"we should do implementation here too"**. This
+supersedes the earlier documentation-only scope and separate rename-only PR
+sequence. Retain the same worktree, branch, specification and PR; start with
+the behavior-preserving owner migration in Task 5. Tasks 1-4 still govern the
+contract/roadmap/backlog portion. Existing receipt/funding approvals and full
+runtime acceptance are not waived. In particular, do not implement new
+numeric allowances or relax #268's recognizers under a package rename.
+The complete PR is now code-bearing; the earlier docs-only validation is
+historical evidence only. No local Cargo/test/Clippy/proof runs are authorized:
+use hosted RED/GREEN and the unchanged full GitHub matrix. Publication of
+implementation checkpoints requires the maintainer's publication approval.
+
+Amendment, 2026-12-18: #282 merged the original planning documents as
+`5ef23969aa82c5d66d987a64e0b72ec7a30661b1`. Its post-merge review withdrew
+the earlier approval and raised ten additional findings. The maintainer then
+directed: **"use one PR for planning corrections and implementation"**. For
+this #43 documentation delivery only, review the existing spec/plan corrections
+and roadmap adoption together in one non-draft PR with `PRfection phase:
+implementation`. This expressly replaces the separate-amendment/merge-before-
+adoption sequence; do not apply the exception to runtime work or another issue.
+The former same-author merge exception and hosted checks apply only to #282's
+original head, not this PR. Use `Closes #43` subject to Task 4's authorization
+and complete issue-reconciliation readbacks before merge. Add no second spec.
 
 Use the [design](../specs/2026-12-16-request-scoped-module-contract-design.md)
 as the single lifecycle specification. The user approved the written design
@@ -27,18 +53,21 @@ Later decisions amend that initial approval rather than pretending commit
 | 2026-12-18 UTC; [reviews 6404609760](https://github.com/IABTechLab/auctioneer/pull/282#pullrequestreview-6404609760) and [6405442358](https://github.com/IABTechLab/auctioneer/pull/282#pullrequestreview-6405442358) | Provider structure covers all four families; the existing bidder owner moves into auctioneer-provider. General models PBS stages with typed request changes, not only the superseded two keep/reject stages. |
 | 2026-12-18 UTC; direct maintainer confirmation during this repair | Use typed local General stages, activity-filtered views without a fictitious recipient vendor, fixed no-bid request rejection and bounded synchronous response hooks after collection, preserving fanout. |
 | 2026-12-18 UTC; planning clarification for the three remaining review findings | Name the existing General field/activity mapping; retain Appendix E.5 for empty masks/drops rather than extending explicit General rejection to those cases. Assign #69 the specific caller-receipt amendment, post-hook limit checks and pre-invocation funding below. This is a proposed obligation, not approval to change the frozen #268 receipt. |
+| 2026-12-18; direct maintainer confirmation of this planning amendment's concrete choices | Use isolated test-only discovery of the canonical fake providers, never serving discovery; compute enriched tmax at construction entry with a reviewed remaining construction/credential allowance and final dispatch fence; give General request stages the same protected bidder window, with existing deadline-expiry precedence and fail-closed capacity outcomes. No numeric allowance, runtime change or four-seam #268 receipt amendment is approved by this direction. |
+| 2026-12-18; direct maintainer instruction to use one PR for planning corrections and implementation | Combine the existing spec/plan corrections with #43's documentation/roadmap adoption for review. This is a scoped exception to separate PRs and prior amendment merge, not permission to implement runtime hooks, choose numbers, amend #268's receipt, waive current-head review/CI or close #43 before reconciliation. |
+| 2026-12-18; later direct maintainer clarification requiring actual runtime implementation in the same PR | Expand #287 to include #69, starting with an isolated behavior-preserving crate migration. This supersedes the earlier documentation-only/separate-PR sequencing. Concrete API, numeric funding, frozen receipt changes, host acceptance, CI, review and merge retain their explicit gates. |
 
 The linked reviews record decisions relayed from the maintainer, not formal
-approval of this revised head. The current confirmation authorizes this
-planning amendment only. It authorizes neither runtime implementation, new
-numeric limits nor merging without current-head review/user gates.
+approval of this revised head. The later runtime-scope amendment authorizes
+implementation in #287, but not new numeric limits or merging without
+current-head review/user gates.
 
 This plan covers [#43](https://github.com/IABTechLab/auctioneer/issues/43),
 under [#22](https://github.com/IABTechLab/auctioneer/issues/22). Its implementable
-outcome is a published contract with consistent roadmap and issue scope.
-The Rust work in #69, real analytics in #86 and selected RTD connectors are
-separate sub-projects. Do not turn the contract plan into their implementation
-or claim those capabilities are available.
+outcome includes a published contract with consistent roadmap and issue scope.
+The Rust work remains tracked by #69 but is delivered in this same PR.
+Real analytics integrations in #86 and selected RTD connectors remain separate
+sub-projects. Do not invent them or claim their capabilities are available.
 
 Host start, completed-result retention and cancellation are requirements of
 the downstream implementation, not extra prerequisites for reviewing/merging
@@ -49,20 +78,19 @@ instances and post-response analytics controls do not become its prerequisites.
 Those implementations may follow the documentation merge; their normal acceptance must pass before enabling the new modules. Do not invent a
 separate approval checkpoint, capability registry or blanket bidder blocker.
 
-First submit the spec and this plan together as a non-draft planning PR with
-`PRfection phase: plan` and `Refs #43`. Complete the advisory document-review
-loop, applicable documentation checks and PRfection review/approval gates.
-After the user authorizes its merge and the approved planning PR is merged
-into the actual default branch, keep #43 open and create a separate Creator
-implementation worktree from updated `origin/main`. Execute the tasks below
-there, using the canonical `prf_run` ownership wrapper and the required
-@superpowers:executing-plans skill unless the user chooses the other header
-workflow. Never execute these tasks in the user's checkout or another cycle's
-worktree. The implementation PR uses `Closes #43`.
+Execute the documentation tasks in the owned combined #43 worktree from
+updated `origin/main`, using `prf_run` and @superpowers:executing-plans. Submit
+the corrected spec, this plan and roadmap as one non-draft implementation PR,
+linking #282's original merge and explaining the direct combined-PR exception.
+Complete advisory whole-document review, applicable documentation checks and
+current-head PRfection review/approval gates on that full scope. Never execute
+the tasks in the user's checkout or another cycle's worktree. The later
+runtime-scope amendment adds Tasks 5 onward to this same PR; concrete API,
+receipt and funding choices still require their applicable reviews.
 
-The planning PR changes only the two dated documents. The implementation PR
-changes only the roadmap; approved issue-scope updates are separate GitHub
-writes before its merge. Preserve historical evidence, other worktrees and all
+The documentation portion changes the two dated documents and the roadmap;
+approved issue-scope updates remain separate GitHub writes before its merge.
+Preserve historical evidence, other worktrees and all
 existing project fields. No new issue, issue type, project status, priority,
 size, estimate, milestone, assignment or native dependency change is planned.
 
@@ -70,9 +98,9 @@ size, estimate, milestone, assignment or native dependency change is planned.
 
 | Path or existing record | Action and responsibility |
 | --- | --- |
-| `docs/superpowers/specs/2026-12-16-request-scoped-module-contract-design.md` | Reviewed input; retain its design and historical proposal status. A roadmap link records adoption without rewriting the review record. |
+| `docs/superpowers/specs/2026-12-16-request-scoped-module-contract-design.md` | Correct the same existing contract in place and review its adoption in this combined PR; preserve dated decisions and do not add a parallel spec or rewrite historical evidence. |
 | `docs/superpowers/plans/2026-12-16-request-scoped-module-contract.md` | This delivery plan and its future expected results. |
-| `docs/roadmap.md` | Only implementation file: link the contract, describe the 50-bidder target and preserve current sequencing and qualification gates. |
+| `docs/roadmap.md` | Link the contract, describe the 50-bidder target and preserve current sequencing and qualification gates. Runtime owners are listed in Tasks 5 onward. |
 | GitHub #43, #69 and #85 under #22 | Preserve lifecycle specification, runtime wiring and composed acceptance ownership respectively. |
 | GitHub #266 | Preserve generic nonblocking start, completed-result cutoff retention beside any suspended local work and funded cleanup. No module-specific controls or #69 dependency; module instances and embedded verification stay #69/#85. |
 | GitHub #86 and #98 under #23 | Preserve analytics integration and privacy acceptance ownership; do not absorb operational metrics #44/#70. |
@@ -90,12 +118,14 @@ comment is not an independent review approval.
 
 **Modify:** `docs/roadmap.md`, capability table and section 5.
 
-- [ ] **Step 1: Read the exact merged planning commit and current roadmap.**
-  Confirm the implementation base includes the reviewed spec and plan. Read
+- [x] **Step 1: Read the original merged planning commit and current roadmap.**
+  Confirm the base includes #282 at 5ef2396 and review this PR's in-place
+  corrections together with their adoption under the scoped exception. Read
   `AGENTS.md`, `CONTRIBUTING.md`, `.github/PROJECT.md` and the linked resource,
-  configuration and host-boundary specifications. If the reviewed contract
-  has changed materially, return to planning review before editing.
-- [ ] **Step 2: Add the contract link to the Hooks and Modules capability.**
+  configuration and host-boundary specifications. If contract changes outside
+  this authorized documentation correction are needed, return
+  to the applicable design/approval gate before widening the work.
+- [x] **Step 2: Add the contract link to the Hooks and Modules capability.**
   Retain the existing scope and stable-stage dependency; append a link to
   `superpowers/specs/2026-12-16-request-scoped-module-contract-design.md`.
   Add `### Request-scoped module contract` inside section 5, using the
@@ -112,14 +142,20 @@ Raw HTTP/JSON entry and exit rewriting remain excluded. The existing `Bidder`
 interface remains in place. The chosen pure provider
 owner is `auctioneer-provider`, migrating the existing bidder crate into the same
 owner. Preserve Bidder behavior and update its crate imports/dependencies,
-discovery roots and consuming host evidence in a separately reviewed,
-rename-only first PR under #69, before module implementation. Preserve all
+discovery roots and consuming host evidence in the isolated, behavior-preserving
+rename-only first code checkpoint under #69 in #287, before module semantics.
+Preserve all
 fixture attributes/bytes/digests, current CLI/config/CI/formatter/fixture-gate
 path consumers and before/after test/feature/dispatch populations; dated
 evidence stays byte-identical history. Use distinct
 enrichment/analytics/General contracts, committed
 per-provider role manifests/folders and generated discovery/settings. Core
 and exchange retain orchestration and host I/O stays outside pure providers.
+Discovery controls reuse the canonical fake providers with test-only role
+manifests under test_support and the same scanner/renderers, producing an
+isolated feature-gated harness catalog that never joins serving discovery.
+Normal policy activation refuses fake names even with test support enabled.
+This needs no invented real integration, duplicate fake or new test target.
 Enrichment runs within the original funded auction lifetime. Analytics starts
 only after response completion under an explicitly funded, bounded host-owned
 post-response lifetime, carrying the same resolved recipient decision. Missing
@@ -144,8 +180,15 @@ are declared per stage; protected access is otherwise optional. Processed
 blocking/membership changes commit before RTD and projection-charge
 reservation. Separately funded receiver-local blocking runs after scrub/
 legacy projection and before repeated node/depth/byte checks and schema
-admission; #69 needs maintainer approval of its specific #268 caller-receipt
-amendment before implementation, preserving all existing proof obligations.
+admission. #69 needs maintainer approval of the four-seam #268 receipt
+amendment for processed-General, enrichment, enrichment tmax computation and
+bidder-request hooks, including run_locals' pinned run_auction prefix and the
+other exact-body pins. Preserve all existing proof obligations. Processed
+General and RTD commits stage/check the whole prospective request before
+visibility: overflow rejects the General auction scope or discards only the
+RTD patch, respectively. Receiver checks use the same supplemented limits
+as scrubbing; absent limits/reservations refuse module activation rather than
+relying on optional bidder-schema or credential checks.
 Response hooks stay on the bounded synchronous pass after batch collection,
 not per-completion fanout or per-candidate wall-clock expiry. Whole-auction
 General rejection yields HTTP 200 with the request id, empty seatbid and
@@ -153,6 +196,16 @@ fixed nbr 0, omitted cur and ordinary truthful permitted metadata only.
 Valid masks/drops leaving no bidders or bids retain Appendix E.5's named
 no-live-bidders or live-bidders-no-bids rows, including fixed engine-owned
 per-bidder warnings before dispatch and no invented upstream seatnonbid.
+Fail-closed response-scope drops add only fixed engine-owned per-receiver
+warnings and keep the live-bidders-no-bids shape when empty; valid masks add
+no failure warning. Required General work never becomes an exhaustion skip.
+The original request deadline wins on expiry; while still live, failure to
+preserve the shared minimum bidder window rejects the declared General scope.
+Only invoked enrichment changes outbound tmax, computed at construction
+entry after RTD, less a reviewed remaining construction/credential allowance,
+with a final fence immediately before send_all. An exceeded allowance or
+over-advertised remaining window refuses dispatch; no late body rewrite or
+second fanout path is added. Non-invoked enrichment preserves current tmax.
 Scoped drops preserve valid siblings. Successful response completion permits
 authorized analytics to observe that no-bid outcome. Unsupported General
 I/O/raw rewriting cannot activate.
@@ -166,12 +219,12 @@ any suspended local work, and exact-once ownership through egress. It can
 complete before #69. #85 runs module-specific embedded controls on that binding;
 no dependency or separate planning checkpoint is added.
 ```
-- [ ] **Step 3: Review the existing isolation requirements beside the addition.**
+- [x] **Step 3: Review the existing isolation requirements beside the addition.**
   Preserve portable shared policy, host-owned services, the single validated
   operator configuration path, privacy-before-work, qualified funding,
   original deadlines, bounded failures and target-specific evidence. Do not
   duplicate the full specification or change historical capability records.
-- [ ] **Step 4: Check the draft.** Run the offline documentation command in
+- [x] **Step 4: Check the draft.** Run the offline documentation command in
   Task 3 against the working tree and `git diff --check`. Expected: no missing
   local destinations/anchors, no whitespace errors. These are documentation
   checks; there is no meaningful product red/green test for this prose change.
@@ -186,7 +239,7 @@ no dependency or separate planning checkpoint is added.
   dependency links. Distinguish canonical executable bidder identities from
   aliases, metadata imports, selected flows and native-only implementations.
   Do not invent a fixed remaining count from those different denominators.
-- [ ] **Step 2: Insert the following subsection.**
+- [x] **Step 2: Insert the following subsection.**
 
 ```markdown
 ### 50-Bidder Milestone
@@ -212,8 +265,16 @@ canonical Prebid Server adapters in the pinned catalog; record skips when no
 adapter exists. Publisher demand and pilot findings may add/reorder candidates
 with a recorded reason. For this target, expressly amend the roadmap's
 "No roster or popularity ranking is invented" and #11's equivalent prohibition
-to permit this named ranking source. Preserve all acceptance and priority gates;
-no ranking entries or actual roster are invented in this adoption.
+to permit this named ranking source. Also expressly supersede the demand-only
+sentences in "2026-10-27 Post-Pilot Bidder Expansion" ("freeze a finite,
+nonempty initial wave queue from demonstrated publisher demand and the
+pilot's findings") and "Demand-Led Waves And Remaining Closure" ("Select
+exact membership and order from demonstrated publisher requests/adoption").
+For the initial #113 and later 50-target waves, dashboard rank is the default;
+publisher demand/pilot findings are documented adjustments, not a competing
+default order. This amendment by reference leaves the dated record unedited
+and does not reprioritize residual #25 work. Preserve all acceptance and
+priority gates; no ranking entries or actual roster are invented here.
 
 [#11](https://github.com/IABTechLab/auctioneer/issues/11) owns the aggregate
 goal and cumulative accepted roster. It stays open until 50 canonical bidders
@@ -241,13 +302,17 @@ positive all-implemented and alias acceptance on all four adapters,
 complete catalog accounting and verified unimplemented skips. Existing
 schema/resource requirements, workload limits and ceilings remain in force.
 ```
-- [ ] **Step 3: Update the roadmap's `Updated:` date to the actual edit date.**
+- [x] **Step 3: Update the roadmap's `Updated:` date to the actual edit date.**
   Retain its scope/status sentence and the existing numbered priorities;
   GitHub remains the source of active priority, status and blockers. Do not
   select bidder names, vendors or new project-field values in this change.
-- [ ] **Step 4: Inspect the full diff.** Confirm only the contract reference,
-  two future-scope subsections and update date changed. Run Task 3 checks,
-  then commit `docs/roadmap.md` with `Adopt the module contract and 50-bidder goal`.
+- [ ] **Step 4: Inspect the full diff.** In the roadmap portion, confirm only the contract reference,
+  two future-scope subsections and update date changed. Confirm the new
+  subsection expressly supersedes both named demand-only
+  sentences as well as the ranking prohibition; do not rewrite the dated
+  historical record or leave two competing initial-wave default orders.
+  Run Task 3 checks, then commit `docs/roadmap.md` with
+  `Adopt the module contract and 50-bidder goal`.
   Use `prf_run` for staging, checks and commit; no generated footer or trailer.
 
 ## Task 3: Validate and review the documentation delivery
@@ -256,8 +321,11 @@ schema/resource requirements, workload limits and ceilings remain in force.
 
 - [ ] **Step 1: Check the complete implementation diff against its actual base.**
   Run `git diff --name-only origin/main...HEAD`, `git diff --check origin/main HEAD`
-  and `git status --short`. Expected: only `docs/roadmap.md` in the committed
-  implementation diff, no whitespace output and a clean worktree. Before
+  and `git status --short`. In the documentation subset, expect exactly
+  `docs/roadmap.md` and the two existing dated spec/plan files. The complete
+  code-bearing diff also contains Tasks 5-10's runtime/test/consumer changes;
+  inspect those separately and require the unchanged full hosted matrix.
+  Expect no whitespace output and a clean worktree after commit. Before
   committing, use `git diff --check` and inspect staged/unstaged changes as
   well; the committed-diff command alone does not validate pending edits.
 - [ ] **Step 2: Run this complete bounded offline check through `prf_run`.**
@@ -317,16 +385,25 @@ PY
   offline document check; it does not validate external URLs, Rust APIs,
   provider execution or resource fit. Inspect the rendered diff's tables,
   lists and blockquoted replacement prose manually as well.
+  Dry-run both fenced roadmap additions and the capability link in a
+  disposable document copy as well as checking the actual adopted roadmap.
+  Run the same checker against that copy and verify the ranking subsection
+  names both superseded demand-only sentences. Preserve the original dated
+  record bytes. Check the upstream explicit `objectbid` and
+  `impressionexpiration` anchors separately; the local-link checker does not
+  validate external fragments. Treat those as documentation evidence only.
 - [ ] **Step 3: Record evidence for the actual committed head.** Save the head
   SHA, exact commands, exits and actual result lines in the implementation PR.
-  Product/Cargo/Docker/provider suites are **not applicable (docs-only)**.
-  Do not run future #69 tests or copy the implementation's acceptance matrix
-  into a new CI job. Existing GitHub-required checks remain unchanged; inspect
-  their actual results separately and wait for merge requirements to pass.
+  These document checks validate only Tasks 1-4. The complete PR now also
+  contains code under the runtime-scope amendment: execute the unchanged
+  hosted full matrix for each implementation head. Do not add a new CI job or
+  claim the earlier docs-only check as product verification. Preserve the
+  maintainer's prohibition on local Cargo/test/proof/Clippy execution.
 - [ ] **Step 4: Submit and verify the implementation handoff.** Open the PR
   against the actual default branch as non-draft with `PRfection phase:
-  implementation`, `Closes #43`, and links to the approved planning PR/commit,
-  spec and plan. Read back OPEN, non-draft, base and exact head. Request
+  implementation`, `Closes #43`, and links to #282's original merge, the
+  corrected spec/plan and the combined-PR instruction. Read back OPEN,
+  non-draft, base and exact head. Request
   independent PRfection review with a `CREATOR: ` conversation comment. Do
   not approve or resolve review threads. Complete Task 4's authorized scope
   reconciliation before merging under the Creator skill's current-head
@@ -348,20 +425,81 @@ PY
   existing issue body, preserving all original acceptance and review gates.**
   Use heading `## Module contract alignment` for #43/#69/#85/
   #86/#98/#266, and `## 50-bidder milestone alignment` for #11/#113. Include a
-  commit-pinned link to the merged planning spec and the reviewed implementation
-  head's roadmap in each addendum. Include the implementation PR link so its
-  pending adoption is explicit. Use these exact scope additions:
+  commit-pinned links to the corrected spec, plan and roadmap at the same
+  reviewed combined-PR head in each addendum. During pre-merge reconciliation,
+  #282's older spec is historical provenance, not the amended contract. Include
+  the combined PR link so pending adoption is explicit. Use these exact scope additions:
 
   | Issue | Addendum text |
   | --- | --- |
-  | #43 | Specify the four-family pure auctioneer-provider structure, PBS-mapped typed General stages/closed changes, local data permission, exact rejection responses, manifests/discovery/settings, all four shared fakes and the no-instance operator example. Preserve single-policy recipient privacy for enrichment/analytics, exchange-owned enrichment and bidder time, bounded post-response analytics and exact ownership. #69 first lands a rename-only PR, then modules; #85 owns composed acceptance and generic #266 stays independent. |
-  | #69 | First land a separately reviewed rename-only bidder-to-provider PR without module code or closing #69. Inventory/update manifests/imports, .gitattributes effective fixture attributes, captures.json active path/length/digest joins, raw-json fixture allowances, formatter ignores, CI package selectors/scripts, CLI bidder/evidence/integrity/qualification paths, config discovery/staging roots, current proof identities and actual host consumer pin/import/compatibility receipts. Preserve every payload byte/digest, historical evidence bytes, assertion and feature/dispatch population; no compatibility facade. After that merge, implement pure Bidder/EnrichmentProvider/AnalyticsProvider/GeneralModule role boundaries, folder-only generated discovery, config-owned renderers/provider-owned concrete settings, borrowed validate_config, owner-local conformance/allocation/response/schema coverage and single feature-gated fake_bidder/fake_enrichment/fake_analytics/fake_general. Module keys are compiled identities, with no implementation tag or named instances. Implement the General table's five supported PBS-mapped stages and three exclusions: processed blocking/bidder masks before RTD and projection reservation, separately funded receiver-local blocking after scrub/legacy projection, decoded candidate/aggregate masks and final-response keep/reject. Obtain maintainer approval of the specific frozen #268 caller-window/receipt amendment before changing it; audit materialize_per_bidder, scrub_bidder_requests, run_make_requests, run_auction's processed/RTD call sites and every receipt consumer. Preserve equivalent source/refusal/completion obligations under renamed paths. Before any hook/view, fund bounded view/patch/scratch/growth/state and overlap through the last consumer in existing owners. Re-run installed RequestConstructionLimits::ensure after each committed receiver hook, enforcing existing max_nodes/MAX_CONSTRUCTION_DEPTH/max_serialized_bytes before another hook/schema/credentials/dispatch. Preserve normal engine selection and original plan/alias attribution; no raw mutation, I/O or vendor fiction. General uses transmitUfpd/transmitPreciseGeo/transmitTid for Component::General and its compiled name, shared field classifications, independent CCPA/LMT/COPPA restrictions and role/name host ceilings before construction. The manifest partitions exact mandatory/optional facts; missing required facts fail closed, denied optional facts are omitted/coarsened without copy-then-scrub. Use the existing send_all batch and single decoded charge, with qualified synchronous response hooks after collection and no per-candidate remaining-deadline gate. Explicit whole-auction General rejection returns HTTP 200/id/empty seatbid/nbr 0, omitted cur and ordinary truthful permitted ext only. Empty masks/drops retain E.5's named no-live-bidders/live-bidders-no-bids rows; pre-dispatch General drops get bounded fixed engine-owned per-bidder warnings, never module text or fabricated upstream seatnonbid. Accepted terminal no-bids become analytics-eligible only after successful response completion. Implement the exchange-owned enrichment seam with one resolved authorization, co-driven pending work, protected bidder window and remaining tmax only after actual enrichment invocation. Enrichment/analytics require declared vendor/purposes/regulatory/recipient ceilings before construction/secrets/I/O. Retain fold-equal alias refusal and separately funded bounded post-response analytics with no borrowed request context, second pool, retry or queue. Supply all owner-local failure/resource/privacy/generated-input controls; no new prerequisite for #266 or #43 adoption. |
+  | #43 | Specify the four-family pure auctioneer-provider structure, PBS-mapped typed General stages/closed changes, local data permission, exact rejection responses, manifests/discovery/settings, all four shared fakes and the no-instance operator example. Preserve single-policy recipient privacy for enrichment/analytics, exchange-owned enrichment and bidder time, bounded post-response analytics and exact ownership. #287 includes #69's implementation, beginning with an isolated rename-only code checkpoint; #85 owns composed acceptance and generic #266 stays independent. |
+  | #69 | First verify an isolated rename-only bidder-to-provider code checkpoint in #287, without module code or closing #69. Inventory/update manifests/imports, .gitattributes effective fixture attributes, captures.json active path/length/digest joins, raw-json fixture allowances, formatter ignores, CI package selectors/scripts, CLI bidder/evidence/integrity/qualification paths, config discovery/staging roots, current proof identities and actual host consumer pin/import/compatibility receipts. Preserve every payload byte/digest, historical evidence bytes, assertion and feature/dispatch population; no compatibility facade. After that checkpoint, implement pure Bidder/EnrichmentProvider/AnalyticsProvider/GeneralModule role boundaries, folder-only generated discovery, config-owned renderers/provider-owned concrete settings, borrowed validate_config, owner-local conformance/allocation/response/schema coverage and single feature-gated fake_bidder/fake_enrichment/fake_analytics/fake_general. Module keys are compiled identities, with no implementation tag or named instances. Implement the General table's five supported PBS-mapped stages and three exclusions: processed blocking/bidder masks before RTD and projection reservation, separately funded receiver-local blocking after scrub/legacy projection, decoded candidate/aggregate masks and final-response keep/reject. Obtain maintainer approval of the specific frozen #268 caller-window/receipt amendment before changing it; audit materialize_per_bidder, scrub_bidder_requests, run_make_requests, run_auction's processed/RTD call sites and every receipt consumer. Preserve equivalent source/refusal/completion obligations under renamed paths. Before any hook/view, fund bounded view/patch/scratch/growth/state and overlap through the last consumer in existing owners. Re-run installed RequestConstructionLimits::ensure after each committed receiver hook, enforcing existing max_nodes/MAX_CONSTRUCTION_DEPTH/max_serialized_bytes before another hook/schema/credentials/dispatch. Preserve normal engine selection and original plan/alias attribution; no raw mutation, I/O or vendor fiction. General uses transmitUfpd/transmitPreciseGeo/transmitTid for Component::General and its compiled name, shared field classifications, independent CCPA/LMT/COPPA restrictions and role/name host ceilings before construction. The manifest partitions exact mandatory/optional facts; missing required facts fail closed, denied optional facts are omitted/coarsened without copy-then-scrub. Use the existing send_all batch and single decoded charge, with qualified synchronous response hooks after collection and no per-candidate remaining-deadline gate. Explicit whole-auction General rejection returns HTTP 200/id/empty seatbid/nbr 0, omitted cur and ordinary truthful permitted ext only. Empty masks/drops retain E.5's named no-live-bidders/live-bidders-no-bids rows; pre-dispatch General drops get bounded fixed engine-owned per-bidder warnings, never module text or fabricated upstream seatnonbid. Accepted terminal no-bids become analytics-eligible only after successful response completion. Implement the exchange-owned enrichment seam with one resolved authorization, co-driven pending work, protected bidder window and remaining tmax only after actual enrichment invocation. Enrichment/analytics require declared vendor/purposes/regulatory/recipient ceilings before construction/secrets/I/O. Retain fold-equal alias refusal and separately funded bounded post-response analytics with no borrowed request context, second pool, retry or queue. Supply all owner-local failure/resource/privacy/generated-input controls; no new prerequisite for #266 or #43 adoption. |
   | #85 | Use the four single feature-gated shared fakes and independent oracles. Exercise all five General stages/three excluded mappings, typed blocking atomicity/taxonomy conflict, include/exclude masks, ortb2blocking/rulesengine fit, stage ordering and disjoint RTD writes. Test local General with no vendor on GDPR traffic, each transmitUfpd/transmitPreciseGeo/transmitTid and CCPA/LMT/COPPA/host denial independently against the shared field classification, optional omission/coarsening and exact mandatory-fact refusal. Verify post-hook node/depth/byte boundaries independently, processed/RTD commits before projection charging, zero invocation without funded view/patch/growth/state and retained receiver/alias overlap. Assert exact HTTP/id/seatbid/nbr/cur/ext for explicit whole-auction rejection and each named E.5 empty-result row, fixed engine-owned pre-dispatch warnings and no invented upstream seatnonbid; preserve truthful existing transport failures and independently valid siblings. Exercise request, receiver, candidate and aggregate failure scopes and analytics only after response completion. Preserve stable plan/deal/tie order and original batch/funding behavior with hooks disabled. With a fast valid response and cutoff-reaching sibling, run bounded hooks after normal collection and retain the fast candidate despite elapsed network time; vary completion order independently. Retain actual provider conformance/generated decoder/resource controls, isolated hosts/policy updates, slow-origin/fast-enrichment progress, protected bidder time and invocation-only tmax, alias collision/noncollision controls, and exact-once result/analytics ownership. Analytics carries the single original decision and its own bounded owner after egress; abandonment promises guest cleanup/no further dispatch, not vendor nonreceipt. Measure baseline/all-disabled/enrichment hot paths and bounded handoff/separate analytics cost, proving delayed analytics never holds response completion. Module-specific Fastly tests use generic #266 without holding its closure open. |
   | #86 | Select real analytics integrations within the bounded best-effort post-response contract. The host funds the minimal approved outcome categories/counts/duration and immutable authorization separately from released result storage, with a validated total deadline and existing shared capacity. Missing mandatory host execution/timing/funding support refuses activation. Broader fields or delivery guarantees need reviewed scope; no new queue, retry, private config store or unqualified target activation. |
   | #98 | Prove recipient vendor/purpose consent, US opt-outs, COPPA, LMT, reportAnalytics and the recipient host ceiling before construction, credentials or I/O. A GDPR-enforced request with absent activity rules and no vendor consent performs none of that work; add an independently authorized positive control and missing-identity denial. Carry the same resolved request decision into analytics after response completion without another resolution or policy-update widening. Test denied/failed delivery, response abandonment before completion, bounded post-response timeout/abandonment and exact-once recovery. Assert released guest ownership and no further dispatch, never that an already-dispatched request was not received. |
-  | #266 | Preserve the generic shared start/collect/abandon contract: starting local work does not wait for it to complete; a completed result survives any suspended local work at the original cutoff and remains collectable without another network wait or repeat execution. Preserve its funded ownership through final egress and exact-once cleanup, original capacities, host-copy funding, timers and qualification. Do not assume an existing snapshot/finalize API. This addendum is generic only; module-specific enrichment/analytics controls belong to #69/#85 and do not hold #266 open or add a native dependency. |
+  | #266 | Preserve the generic shared start/collect/abandon contract: starting local work does not wait for it to complete; a completed result survives any suspended local work at the original cutoff and remains collectable without another network wait or repeat execution. Preserve its funded ownership through final egress and exact-once cleanup, original capacities, host-copy funding, timers and qualification. Do not assume an existing cutoff snapshot API; CompletedAuction::finish(CompletionStatus) is the existing response-completion hook, not a cutoff snapshot. This addendum is generic only; module-specific enrichment/analytics controls belong to #69/#85 and do not hold #266 open or add a native dependency. |
   | #11 | Own 50 total canonical executable bidders accepted on standalone and Trusted Server/Fastly, including qualifying existing bidders and APS once. Deduplicate ttd/thetradedesk and all aliases; imports and native-only coverage are separate. Fill open slots from dated rendered/exported Prebid Insights dashboard ranking snapshots recording view/metric/filters/time range, canonical pinned Prebid Server adapter mapping, no-adapter skips and reasons for demand/pilot additions or reorders. Apply that default to the initial and later waves, expressly amending the no-popularity-ranking prohibition for this target. Keep this epic open until 50 canonical bidders pass both-path acceptance, not merely until #117 or the initial children complete. Later reviewed smaller-wave manifests need separately authorized children. Preserve residual #25/#118-#121 scope, priorities and native edges, pilot/rollout and common four-adapter gates. |
   | #113 | Freeze only the finite initial post-pilot wave. Use the same dated dashboard rank snapshot and canonical adapter mapping, recording no-adapter skips and reasoned publisher-demand/pilot additions or reorders; this explicitly amends its demand-only selection wording. Record exact source/branches, prerequisites and independent accepted canonical baseline/remaining counts. Keep #115/#116/#117 all-family gates scoped to that initial wave and preserve #108/#91/#88 requirements. #11 owns later reviewed waves and remains open until 50 both-path accepted canonical bidders; do not count aliases/imports or subtract the historical 14 flows. |
+
+  The following clauses are mandatory parts of those same #69/#85 addenda,
+  not optional links or separate issue sections. Merge them with the table's
+  text before the write:
+
+  - #69 must obtain maintainer approval of the **four-seam #268 receipt
+    amendment** for processed-General, enrichment, enrichment `tmax`
+    computation and bidder-request hooks. Update `run_locals`' complete
+    `run_auction` prefix, `requested_key_writes`, `caller_handoffs` and every
+    consumer without weakening the existing completion/refusal obligations.
+    A receiver-window-only amendment cannot authorize the other seams.
+  - Privacy owns General's activity, independent regulatory and role/name
+    host-ceiling evaluation in the same owner as recipient evaluation;
+    exchange owns every General stage invocation. Do not use a bidder-name
+    lookup or a second evaluator for local modules.
+  - #69 parses existing blocking fields into bounded typed facts before use.
+    Absent `cattax` means taxonomy 1; nonempty category codes cannot be
+    reinterpreted. Malformed/out-of-range fields refuse the entire affected
+    patch and declared stage scope, not partial overwrites. Preserve OpenRTB
+    `acat`/`bcat` exclusion. The spec's explicit PBS differences are the oracle.
+  - Stage/check every processed-General and RTD prospective request under the
+    same installed whole-request node/depth/byte limits before visibility;
+    General rejects its auction scope, RTD discards its patch and continues.
+    Receiver growth uses the supplemented `scoped_limits`, not the base tuple.
+    Missing mandatory limits/reservations refuse modules even for bidders
+    without schema or credentials. Fund all views/patches/growth/state first.
+  - Add test-only role manifests beside the canonical fake owners and reuse
+    scanners/renderers to emit an isolated test-support catalog. Fake names
+    never enter or activate in serving discovery, even with that feature;
+    ordinary builds exclude the harness. No duplicate fake, invented real
+    integration or new test target closes #69. Real-provider conformance
+    remains with each first selected provider's existing/future owner.
+  - Apply the same validated protected bidder window to General request stages
+    with or without RTD. Original deadline-expiry behavior wins; still-live
+    window/capacity failure rejects the declared General scope, never skips.
+    Fail-closed response-scope drops preserve siblings and emit fixed bounded
+    engine-owned warnings. When empty, use E.5's named live-bidders-no-bids
+    shape; valid filters add no failure warning or invented upstream status.
+  - For invoked enrichment, compute `tmax` at construction entry after RTD,
+    minus reviewed remaining construction/credential allowance `R`, rounded
+    down and never increased. Fence immediately before existing `send_all`;
+    if `R` or the remaining-window invariant is exceeded, refuse/release the
+    prepared batch through the spent-usable-budget short circuit. Never
+    rewrite serialized bodies late or change non-invoked enrichment `tmax`.
+    #69 reviews the values and timing proof, not this documentation adoption.
+  - #85 composes the generated fake factories/settings through that isolated
+    harness and proves serving exclusion. Independently vary malformed values
+    for every blocking field, effective/default/conflicting taxonomy, empty
+    atomic fills, `acat` exclusion, all whole-request/supplemented node/depth/
+    byte edges and one beyond, role-specific all-or-nothing outcomes, missing
+    owners and zero invocation when unfunded. Independently vary RTD time,
+    construction, credential waits and the final fence; prove no over-advertised
+    batch window and exact-once refusal cleanup. Cover General capacity,
+    deadline and still-live minimum-window failures before/after dispatch,
+    with/without RTD/siblings, fixed failure warnings versus filter silence,
+    and exact E.5 HTTP/id/seatbid/nbr/cur/ext. Retain every original privacy,
+    alias, host, post-collection timing and ownership control.
+  - No-bid assertions use #286's OpenRTB `NoBidInvalidRequest` correction,
+    not the current erroneous literal 7. This combined documentation PR does
+    not perform or claim that separate runtime fix.
 
   Before appending, check for an equivalent existing addendum. If present,
   update that section only when it differs substantively; never duplicate it.
@@ -379,31 +517,291 @@ PY
   No blanket #43/#69 blocker is added to bidder waves. Keep #59/#81/#94 and
   #51/#76/#266 ownership explicit without claiming their acceptance is done.
 - [ ] **Step 4: Merge under the approved head guard, then record completion.**
-  Once reconciliation readbacks and all current-head review/check/user gates
-  hold, merge the implementation PR and read back its merge SHA and target.
+  This is a final action after Task 10, not permission to merge before
+  Tasks 5-10's runtime delivery. Once those tasks, reconciliation readbacks
+  and all current-head review/check/user gates hold, merge the complete
+  implementation PR and read back its merge SHA and target.
   Post a `CREATOR: ` comment on #43 naming that SHA, reviewed contract and
   downstream owners. If automatic closure occurred, verify and record it
   without reopening. Otherwise close #43 and verify CLOSED/completed. Do not
-  close #22, #69, #85, #86, #98, #266, #11 or #113. Report partial remote failures
+  close #22, #85, #86, #98, #266, #11 or #113. Close #69 only after verifying
+  its delivered acceptance against the merged head; never on a partial
+  checkpoint. Report partial remote failures
   with the exact affected issue and next action; never merge while required
   reconciliation is incomplete.
 
 ## Completion and next work
 
-The #43 cycle is complete only after the reviewed contract and roadmap changes
-are merged into the actual default branch, approved issue amendments are read
-back, and #43 closure is verified. Report local documentation evidence and
-hosted checks separately. Clean up only this merged cycle's owned worktrees,
+The combined cycle is complete only after Tasks 5-10's runtime delivery,
+current-head acceptance and the reviewed contract/roadmap changes are merged
+into the actual default branch, approved issue amendments are read back, and
+delivered issue closure is verified. Pending API/funding approval keeps this
+same PR open; it does not authorize a docs-only merge. Report local
+documentation evidence and hosted checks separately. Only after final merge,
+clean up this cycle's owned worktrees,
 branches and temporary files under the Creator ownership checks; retain
 anything unmerged, shared, unowned or needed by another cycle.
 
-Next work remains in GitHub: #69 needs its own concrete Rust/API/funding plan,
-then a separately reviewed rename-only PR before module implementation;
+Runtime delivery now continues in the same PR through Tasks 5-10 below.
+A rename, inactive interface or test harness alone does not close #69.
 #85 verifies composed module behavior, including the selected Fastly binding;
 #266 independently supplies only the generic host lifecycle/cutoff contract,
 without waiting for #69 or holding up this documentation cycle;
 #86 selects real analytics integrations; an RTD connector needs a reviewed
 concrete use case before a new child is created. #113 owns the finite
 initial post-pilot wave only; #11 owns the total and subsequent separately
-reviewed manifests. No runtime module, selected provider or bidder
-count is delivered by this documentation cycle.
+reviewed manifests. No selected real provider or new bidder count is delivered
+by this runtime contract implementation.
+
+## Task 5: Migrate the existing implementation owner
+
+**Move:** `crates/auctioneer-bidder/` to `crates/auctioneer-provider/`.
+**Update:** workspace/package manifests and lock, imports, current generated
+source roots, CLI/reference indices, workflow selectors, attributes, fixture
+allowlists, formatter exclusions and current documentation.
+
+- [x] Inventory current consumers and the pinned historical catalog reader.
+  Keep the reference commit/tree and every original capture byte unchanged.
+- [x] Add a tests-first control to the existing config-data `bidder_bindings`
+  target requiring exactly one provider package, no old facade and no host or
+  exchange dependency in the pure implementation owner.
+- [x] Publish the tests-only checkpoint after publication authorization and
+  obtain hosted RED from the exact new assertion, not a compiler/setup error.
+  Executed at `75035a5`, hosted job `155640781153`: `running 4 tests`;
+  `test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out`.
+  Only the new provider-owner assertion failed (`left: 0`, `right: 1`), exit 101.
+- [x] Move the existing crate atomically; replace its package/import/current
+  path references without renaming the Bidder protocol or `bidder.toml`.
+  Preserve all features, targets, test bodies, assertions and fixture bytes.
+  Do not create a second crate or an alias dependency for the old package.
+- [x] Keep the historical Git-object reader's frozen paths unchanged. Pass its
+  explicit source owner into the current data reconstruction; current builds
+  have only the new owner. Compare metadata by bidder-relative path plus
+  byte/digest identity, checking the complete original witness before that
+  path-only comparison. Unequal bytes, missing/extra rows and conflicting
+  owners must still refuse. This is historical data inspection, never a
+  compatibility import, serving fallback or changed reference pin.
+  Hosted source conformance at `7d9f184` executed both new controls:
+  `metadata_manifest_keys_remove_only_the_explicit_source_owner_prefix ... ok`
+  and `historical_format_witness_requires_its_explicit_provenance_slot ... ok`.
+  That job's source/compiler test steps passed; its separate strict-Clippy
+  failure and the subsequent repair remain distinct verification records.
+- [ ] Independently compare moved fixture bytes/effective Git attributes and
+  complete source test/feature/target populations against the parent commit.
+  Update only active capture index paths; preserve byte lengths/digests.
+  Static relocation audit passes for all 1,236 files and effective attributes,
+  902 retained payloads, active capture byte/digest joins, 17 Cargo manifests
+  and all 471 lock entries. Source test attributes retain the original
+  population plus two path-provenance controls. These inspections are not
+  executed test/dispatch or source-proof acceptance; hosted verification follows.
+- [ ] Obtain hosted GREEN for `cargo test --locked -p auctioneer-config-data
+  --test bidder_bindings`, the existing provider source/compiler controls and
+  the unchanged full workflow matrix. Record exact outputs and head. Keep
+  this behavior-preserving migration in its own commit before module changes.
+  Trusted Server owners separately update their actual consumer/imports; a
+  green Auctioneer build does not establish that host handoff.
+
+## Task 6: Add role-specific pure contracts and discovery
+
+**Owners:** provider `src/{enrichment,analytics,general}/`, existing config
+manifest/code-generation modules, and the single runtime configuration model.
+
+Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
+root, neutral ordered module model, strict production-root declarations and
+quote/syn settings/source generation are implemented. The existing settings
+compiler case gains a consumer of nonempty generated role types without a
+second child build. This does not complete Task 6: exact runtime interfaces,
+factory type checks and canonical isolated role fakes
+are still required. The common effective validator explicitly refuses every
+supplied module section until execution and funding are wired.
+
+Hosted tests-first at `1f4ff47`, secure job `155673828153`, reached only the
+new root-shape assertion: `module_order_is_part_of_the_same_json_and_toml_runtime_policy ... FAILED`;
+the unknown-field refusal for `modules`; `test result: FAILED. 5 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out`. Default/insecure workspace owners reproduced the
+same sole test failure. Additional controls and this implementation still need
+hosted GREEN; formatting and document inspections are not that evidence.
+
+Borrowed semantic-validation checkpoint, 2026-12-19 UTC: the existing secure
+configuration owner at `6c3bc14`, job `155695233815`, executed the intended
+generator-presence RED: `437 passed; 1 failed; 0 ignored; 0 measured; 0 filtered
+out`. The only failing case required one generated borrowed `validate_config`
+entrypoint and observed zero. Its failure was an assertion, not a compiler or
+prerequisite error. The same specification now freezes that callback's concrete
+input/error/function-pointer types.
+
+The implementation adds generated linked-name/stage admission and one borrowed
+callback per supplied or active owner; it still does not grant execution.
+The existing settings compiler owner now supplies nonempty synthetic semantic
+callbacks for all three roles through its same child build, exercising
+inactive supplied settings, absent active settings, enablement, unknown names
+and unsupported stages. Those synthetic callbacks are not canonical runtime
+fakes, operational factories or qualification. At `f9f2904`, hosted secure
+job `155702056090` passed `438` configuration units and `9` root-shape cases;
+the generated-settings job `155702056137` executed all `24` parent cases
+successfully, including the three-role semantic consumer. That job then
+failed strict linting because the expanded consumer generator exceeded the
+existing function-length limit. Its generation is split into membership and
+callback fragments in the same executable, preserving statement order and
+every assertion; no build, invocation or target is added. Final current-head
+CI remains required. The effective runtime validator retains
+`ModulesUnavailable`.
+
+- [ ] Freeze exact Rust signatures and typed borrowed views, actions, state and
+  delivery plans in this existing specification before semantic code changes.
+  Use distinct role interfaces, not a universal module callback. Preserve the
+  existing Bidder trait and sinks. No async, I/O, secret store or engine/SDK
+  types enter the provider owner.
+  Concrete General declaration checkpoint, 2026-12-19: freeze the five
+  required methods, exact borrowed record fields, closed proposed-action
+  variants and lifetime-bound factory in this same specification. Keep action
+  transactions engine-owned and `acat` checks internal. Declarations are not
+  view construction, validators, factories, qualification or activation; those
+  remain open with the sibling role APIs and canonical isolated harness.
+  - [x] Implement the specified borrowed General membership primitive with
+    hosted tests-first controls for intersection, exclusion, stable order,
+    no resurrection, empty/duplicate inputs, population bounds, atomic refusal
+    and ignored-error taint. It is caller-funded staging, not an activation or
+    privacy grant; every stage still needs its full owner-specific commit.
+    Hosted RED at `77a39a7`, secure job `155722409806`, executed all eleven
+    new cases: the borrowed-storage identity control passed and the ten
+    missing-operation/refusal cases failed. The provider summary was
+    `1238 passed; 10 failed; 9 ignored; 0 measured; 0 filtered out`, exit 101.
+    Those nine existing environmental ignores are unchanged. Hosted GREEN at
+    `bb2ddf2`, default-workspace job `155728201979`, executed all eleven cases
+    successfully: `1248 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out`.
+    That overall run still failed the separate timing tests-first controls;
+    it is not whole-feature acceptance or a claim that General hooks are wired.
+- [ ] Extend existing folder/manifest scanning and quote/syn generation for
+  the three roles; keep concrete settings and borrowed `validate_config` with
+  each provider. Validate activation/order in the one runtime publication.
+- [ ] Give the canonical feature-gated fake of each role its one test-only
+  manifest and generated isolated harness catalog. Test serving exclusion both
+  with and without test support; add no production fake or hand-listed factory.
+  Use existing conformance targets and inline unit tests, not new test targets.
+- [ ] Use hosted tests-first refusal controls for unknown/duplicate identities,
+  invalid settings/stages/order and any attempt to activate a harness factory.
+
+## Task 7: Bind privacy, funding and the caller receipt
+
+**Owners:** `auctioneer-privacy`, runtime budget/resource owners, core policy
+resolution and exchange context/run/scrub modules; existing provider schema
+source-proof manifest, recognizers and completion/refusal controls.
+
+- [ ] Extend the existing recipient evaluator and host restrictions for all
+  roles, using General's local activity mapping without a fictional vendor.
+  Resolve authorization once; construct only permitted fields, never a raw
+  copy followed by scrubbing. Test each independent regulatory/activity/host
+  denial and mandatory versus optional facts before construction/secrets/I/O.
+- [x] Draft the exact four-seam #268 caller-receipt amendment in this same
+  contract and obtain maintainer approval before changing those source windows.
+  Cover processed-General, RTD, its tmax calculation and receiver General,
+  including the complete `run_auction` prefix and every receipt consumer.
+  The maintainer's explicit `continue` authorized this scope on 2026-12-18;
+  the specification records that decision. No receipt implementation, numeric
+  reserve, timing value or completed proof is implied by this approval.
+- [ ] Derive and review view/patch/scratch/growth/state ownership and overlap
+  before invocation. Freeze the positive bidder window and construction/
+  credential allowance before observations; do not invent a number to unblock
+  hooks or treat existing reservations as free funding. Unfunded activation
+  refuses without provider construction or invocation.
+  The maintainer selected required, no-default runtime timing inputs on
+  2026-12-19. Implement the specified strict request/analytics timing objects
+  and role-dependent semantic requiredness before owner callbacks; preserve
+  name/stage precedence. This decides the input contract, not numerical
+  adequacy, host capacity, storage funding or serving activation.
+  Hosted tests-first at `bb2ddf2` confirmed both boundaries. Secure job
+  `155728201824` reported `438 passed; 3 failed; 0 ignored`: only the three
+  new positive timing controls failed on absent fields. Settings compiler job
+  `155728201885` reported `23 passed; 1 failed; 0 ignored`; its actual consumer
+  reached `active roles must not acquire default timing: ()`. Neither failure
+  was a compiler/setup error. The implementation reuses the shared object
+  guard and `Validate`, and adds generated requiredness before callbacks.
+  Existing semantic controls receive explicit valid timing where needed;
+  their assertions and invocation/build populations remain unchanged.
+  The added inline policy fields change compiler-owned layout. Reuse the
+  temporary independent GNU capture in the existing CLI owner before changing
+  exact size expectations; remove that diagnostic after recording the witness.
+  No expected value is inferred from a failing assertion or fitted to its
+  difference, and no macOS, musl or guest witness is implied.
+  - [x] Verify strict no-default timing models and direct object guards.
+    At `ee7cc68`, hosted secure job `155742204765` ran
+    `cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`:
+    `443 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`, plus
+    `9 passed; 0 failed` root-shape controls. All five named timing controls
+    passed. This is structural-model GREEN, not semantic or runtime acceptance.
+  - [ ] Complete the generated semantic consumer's GREEN. At that same head,
+    job `155742204881` refused its initial synthetic library build on the
+    existing `child Cargo output limit`: `23 passed; 1 failed; 0 ignored`.
+    The underlying child result is unconfirmed because the runner discarded
+    its captured output. Preserve the original cap and failure, emit only
+    bounded prefixes after kill/reap, and diagnose the next hosted run.
+- [ ] Preserve the source proofs and `CommonSourceComplete`; add hosted RED/
+  GREEN controls for each new seam and all missing-owner/limits refusals.
+  Recheck prospective whole-request commits and supplemented receiver limits
+  before another stage, schema, credentials or dispatch.
+
+## Task 8: Implement ordered request stages and enrichment
+
+**Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
+handoff; provider role contracts/fakes; core's accepted policy/services.
+
+Pure arithmetic checkpoint, 2026-12-19: add the specification's explicit
+`module_timing` API in the existing exchange unit owner. Hosted tests-first
+controls independently vary both reserves, original cutoff, sub-millisecond
+rounding, existing advertised time, construction elapsed and completion/host
+lifetime. Preserve expiry precedence, exact fence equality and the distinction
+between physical reserved time and a smaller existing advertisement. Keep the
+stamp private and non-cloneable; cap analytics lifetime before adding. This
+does not invoke modules, alter the current `tmax` path or satisfy timing,
+funding/source/host acceptance. No test target, job, default or reserve is added.
+At tests-first head `ee7cc68`, hosted secure job `155742204765` executed
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`.
+Its exchange summary was `318 passed; 13 failed; 0 ignored; 0 measured;
+0 filtered out`, exit 101. Exactly thirteen new behavior controls failed;
+the positive-submillisecond refusal control already passed. There was no
+compile/setup failure in this owner. Implement checked arithmetic without
+changing those fourteen tests, then require full current-head hosted GREEN.
+
+- [ ] Implement processed-General, ordered RTD patch commit/discard and
+  receiver-General at the specified seams, with atomic bounded blocking
+  projections, masks, taxonomy checks and immutable identity/alias attribution.
+- [ ] Preserve original deadline precedence. Compute invocation-only enriched
+  tmax at construction entry using the reviewed allowance; apply the final
+  no-await dispatch fence. Keep the existing batch `send_all` path unchanged.
+- [ ] Through existing fake-based exchange/handler conformance, prove disabled
+  equivalence, all scopes/failure shapes, independently varied timing, sibling
+  progress, no over-advertised time and exact-once release on every refusal.
+
+## Task 9: Implement response stages and post-response analytics
+
+**Owners:** exchange post-collection validation/selection/response passes,
+core completion handoff, existing host resource/lifetime owners and provider
+General/Analytics contracts and isolated harness.
+
+- [ ] Run bounded synchronous General hooks after collection at all three
+  response stages, retaining the single decoded charge and normal selection.
+  A cutoff-reaching sibling cannot erase an already completed valid response.
+  Preserve E.5 filter/rejection distinctions and engine-owned fixed warnings.
+- [ ] Produce only the authorized minimal analytics summary with its immutable
+  request decision. Transfer a separately funded bounded owner after successful
+  response completion, never a borrowed request/result or delayed response.
+- [ ] Exercise completion failure, abandonment, expiry, denied/missing host
+  capabilities and exact-once cleanup. Refuse unsupported analytics activation;
+  do not introduce retries, queues, a new pool or a second configuration path.
+  Actual host/embedded acceptance is required before claiming support there.
+
+## Task 10: Review and verify the complete runtime delivery
+
+- [ ] Update operator examples, role-authoring guidance and issue alignment to
+  describe only implemented behavior. Remove superseded runtime paths at
+  cutover rather than keeping compatibility readers or duplicate execution.
+- [ ] Run every existing feature lane, source/compiler proof, allocation suite,
+  adapter build/test and applicable real host acceptance through their current
+  mandatory owners. No new job, weakened assertion or local suite is allowed.
+  Record before/after dispatch populations and exact result lines on the
+  current immutable head, with unsupported physical targets stated explicitly.
+- [ ] Complete independent whole-diff review, original thread dispositions and
+  current-head CI. Keep #69 open until all its acceptance is delivered; #85,
+  real integrations and host-owned prerequisites are not closed by implication.
+  Merge only under the Creator skill's separate current-head user/approval gates.

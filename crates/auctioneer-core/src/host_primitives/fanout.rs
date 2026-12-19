@@ -9,11 +9,11 @@
 //! 4. `max_decoded_bytes` enforced post-buffer (not streaming).
 
 use async_trait::async_trait;
-use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse, ProxyError};
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutError, FanoutInternalError,
     OversizeOrigin,
 };
+use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse, ProxyError};
 use auctioneer_runtime::Clock;
 use futures::future::join_all;
 
@@ -129,10 +129,10 @@ mod tests {
 
     use super::{BidderFanout as _, DevFanout, ProxyClientApi, classify};
     use async_trait::async_trait;
-    use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse, ProxyError};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, FanoutError, OversizeOrigin, TmaxSource,
     };
+    use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse, ProxyError};
     use auctioneer_runtime::{FakeClock, MonotonicInstant};
     use futures::executor::block_on;
     use std::time::Duration;
