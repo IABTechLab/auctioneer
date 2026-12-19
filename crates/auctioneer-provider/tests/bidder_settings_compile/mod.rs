@@ -388,6 +388,7 @@ mod tests {
                 &[("a_route", "ZuluRoute"), ("z_token", "AlphaToken")],
             )
             .unwrap();
+            write_module_settings_schema(bidder);
         });
         let (status, stderr) = cargo_build_with_bidder_dir(&harness);
         assert!(status.success(), "synthetic settings must build: {stderr}");
@@ -397,6 +398,77 @@ mod tests {
             include_str!("bidder_settings_semantics.rs"),
             &[("SETTINGS_BASE", &generated)],
         );
+        assert_module_settings_consumer(&harness);
+    }
+
+    fn write_module_settings_schema(provider: &Path) {
+        let directory = provider.join("src/general/fake_general_settings");
+        fs::create_dir_all(&directory).unwrap();
+        let manifest = serde_json::json!({
+            "key": "fake_general_settings", "role": "general", "factory": true,
+            "adapters": ["axum"], "stages": ["bidder_request"],
+            "resource_contract": "fake_settings_contract", "provenance": {"origin": "local"},
+            "settings": {"fields": {
+                "blocked_domains": "optional_string_list", "require_banner": "optional_bool",
+                "threshold": "optional_i64", "credential_reference": "optional_secret_reference"
+            }}
+        });
+        fs::write(
+            directory.join("general.toml"),
+            toml::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            directory.join("mod.rs"),
+            "// Synthetic settings emission only; not a qualified provider implementation.\n",
+        )
+        .unwrap();
+    }
+
+    fn assert_module_settings_consumer(harness: &Harness) {
+        let source = quote::quote! {
+            use auctioneer_provider::module_settings::ModulePolicy;
+            use serde_json::json;
+            use validator::Validate as _;
+            fn main() {
+                let wire = json!({
+                    "general": {"bidder_request": ["fake_general_settings"]},
+                    "general_settings": {"fake_general_settings": {"settings": {
+                        "blocked_domains": ["example.net"], "require_banner": false,
+                        "threshold": 0, "credential_reference": "fake_private_reference"
+                    }}}
+                });
+                let mut policy: ModulePolicy = serde_json::from_value(wire.clone()).unwrap();
+                policy.validate().unwrap();
+                assert_eq!(serde_json::to_value(&policy).unwrap()["general_settings"], wire["general_settings"]);
+                let settings = &policy.general_settings.as_ref().unwrap().fake_general_settings.as_ref().unwrap().settings;
+                assert_eq!(settings.require_banner, Some(false));
+                assert_eq!(settings.threshold, Some(0));
+                assert_eq!(settings.blocked_domains.as_ref().unwrap(), &["example.net"]);
+                assert_eq!(format!("{policy:?}"), "ModulePolicy(<redacted>)");
+                assert!(!format!("{settings:?}").contains("fake_private_reference"));
+                for invalid in [
+                    json!(null), json!([]), json!({}), json!({"settings": null}),
+                    json!({"settings": []}), json!({"settings": {}, "implementation": "fake_general_settings"}),
+                    json!({"settings": {"require_banner": "false"}}),
+                    json!({"settings": {"blocked_domains": [1]}}),
+                    json!({"settings": {"threshold": null}}),
+                    json!({"settings": {"credential_reference": "x".repeat(129)}})
+                ] {
+                    serde_json::from_value::<ModulePolicy>(json!({"general_settings": {"fake_general_settings": invalid}}))
+                        .expect_err("known module entries and fields retain strict object/type/ref bounds");
+                }
+                for field in ["enrichment_settings", "analytics_settings", "general_settings"] {
+                    serde_json::from_value::<ModulePolicy>(json!({(field): {"fake_unknown_owner": {"settings": {}}}}))
+                        .expect_err("typed role maps cannot accept an unknown owner");
+                }
+                policy.general.bidder_request.clear();
+                policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
+                policy.validate().expect_err("inactive supplied settings are still validated");
+                println!("settings consumer passed");
+            }
+        }.to_string();
+        execute_consumer(harness, &source, &[]);
     }
 
     const SECRET_REFERENCE_CONSUMER: &str = r#"

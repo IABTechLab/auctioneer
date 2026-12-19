@@ -1708,7 +1708,7 @@ fn core_module_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
         .attrs
         .retain(|attribute| !literal_doc(attribute));
     let supported: syn::ItemType = syn::parse_quote! {
-        pub type AuctioneerAppConfig = SharedAppConfig<BidderSettings>;
+        pub type AuctioneerAppConfig = SharedAppConfig<BidderSettings, auctioneer_provider::module_settings::ModulePolicy>;
     };
     same(Owner::Caller(CoreConfigRoot), &declaration, &supported)
 }
@@ -9185,6 +9185,44 @@ pub(super) mod tests {
         }
     }
 
+    fn assert_policy_module_composition(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let replacements: [syn::Type; 3] = [
+            syn::parse_quote!(SharedAppConfig<BidderSettings>),
+            syn::parse_quote!(SharedAppConfig<BidderSettings, ()>),
+            syn::parse_quote!(SharedAppConfig<BidderSettings, fake_settings::ModulePolicy>),
+        ];
+        for replacement in replacements {
+            let mut changed = rows.to_vec();
+            let row = changed
+                .iter_mut()
+                .find(|source| source.unit == CallerUnit::CoreConfigRoot)
+                .unwrap();
+            let mut file = syntax(&row.bytes);
+            let mut checked = 0_usize;
+            for item in &mut file.items {
+                if let syn::Item::Type(alias) = item
+                    && alias.ident == "AuctioneerAppConfig"
+                {
+                    assert_ne!(
+                        alias.ty.to_token_stream().to_string(),
+                        replacement.to_token_stream().to_string()
+                    );
+                    alias.ty = Box::new(replacement.clone());
+                    checked = checked.checked_add(1).unwrap();
+                }
+            }
+            assert_eq!(checked, 1);
+            row.bytes = file.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            for attempts in [0, 1] {
+                assert_eq!(
+                    derive_caller_sources(context, &changed, attempts),
+                    Err(Refusal::SourceShape(CallerUnit::CoreConfigRoot))
+                );
+            }
+        }
+    }
+
     // Selector DATA only: these ASTs cannot establish a caller/source binding.
     fn assert_impl_kind_selection() {
         let expected: syn::ItemImpl = syn::parse_quote! {
@@ -9331,6 +9369,7 @@ pub(super) mod tests {
         assert_rehashed_bidder_clamp(&context, &rows);
         assert_changed_effective_floor(&context, &rows);
         assert_rehashed_import_redirects(&context, &rows);
+        assert_policy_module_composition(&context, &rows);
         assert_context_preflight_imports(&context, &rows);
         assert_impl_kind_selection();
         assert_consumed_receipt_controls();

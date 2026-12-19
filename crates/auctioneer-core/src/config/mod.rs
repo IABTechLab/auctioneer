@@ -87,7 +87,8 @@ pub use auctioneer_config::source::*;
 pub use sdk::SdkAuctioneerAppConfig;
 
 /// Shared source composed with this build's discovered, bidder-owned settings.
-pub type AuctioneerAppConfig = SharedAppConfig<BidderSettings>;
+pub type AuctioneerAppConfig =
+    SharedAppConfig<BidderSettings, auctioneer_provider::module_settings::ModulePolicy>;
 /// A shared override composed with this build's discovered settings.
 pub type BidderOverrides = SharedBidderOverrides<BidderSettings>;
 

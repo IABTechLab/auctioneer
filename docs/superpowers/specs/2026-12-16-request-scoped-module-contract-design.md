@@ -397,6 +397,80 @@ transmitting roles come from their manifests, not this operator example.
 Missing mandatory host support, qualification or
 authorization still refuses activation/work; selecting a name grants none.
 
+### Concrete configuration boundary (implementation, 2026-12-18)
+
+The shared root becomes `OperatorPolicy<Settings, Modules>` with two required
+type parameters and one optional, object-only `modules: Option<Modules>` field.
+There is no default type argument, retired wire reader or alternate policy
+root. Omission means no module configuration; explicit `null` is invalid.
+Existing bidder settings and bidder wire encoding do not change. Core composes
+the second parameter from provider-owned, generated role settings; config never
+depends upward on a factory, host SDK, core or exchange.
+
+`auctioneer_config::modules::ModulePolicy<E, A, G>` owns ordered
+`enrichment: Vec<String>` and `analytics: Vec<String>` lists plus the closed
+`GeneralStages` object. That object has exactly the five snake-case fields in
+the example, each an ordered `Vec<String>`. `ModulePolicy`'s optional settings fields
+are `enrichment_settings: Option<E>`, `analytics_settings: Option<A>` and
+`general_settings: Option<G>`. The generated aggregate for each role is a closed
+object keyed by discovered compiled identities. Each value is an object with
+the one `settings` member of that owner's concrete generated type, including
+an empty typed object for a settings-free owner. It is not a free-form map,
+an implementation-tagged bidder value, a module alias or a named instance.
+Omitted lists and stage lists are empty; omitted settings aggregates are
+`None`. Omitting the enclosing `general` object yields all five empty stage
+lists. A supplied identity entry requires its `settings` object. These defaults
+do not impose `Modules: Default` or `E/A/G: Default` bounds.
+An empty discovered role emits an empty closed aggregate which rejects every
+name; it is not a wildcard or a zero-cost serving registration.
+Accepted aggregate keys are linked, feature/target-eligible executable owners,
+including settings-free owners, not all imported declarations or only owners
+which declare settings. Qualification remains a separate effective-admission
+gate. Harness aggregates are generated separately and never merged into those
+serving aggregates, including in test-support builds.
+
+All objects reject positional arrays, null sections and unknown fields. The
+shared `Validate` traversal checks every supplied settings aggregate, even for
+inactive components, and checks each activation list independently using the
+existing activity component-name byte bound and Unicode simple-fold equality.
+Empty/whitespace-padded/control-containing names and duplicates within a list
+are invalid. One General identity in different declared stages remains valid;
+stage support and compiled eligibility are checked by effective admission, not
+inferred from the order lists or granted by structural parsing.
+Every supplied owner entry also reaches its borrowed semantic validator even
+when inactive; activated owners whose settings are omitted receive the same
+validator with an absent settings view. Structural traversal alone is not
+semantic admission. The generated aggregates, their entry wrappers and their
+concrete settings all retain object-only decoding and omit absent option fields
+rather than serializing a forbidden null.
+
+The new-role field schema supports optional string, secret reference, integer,
+boolean and string-list fields. It is distinct from the established bidder
+field schema: this extension does not make bidder `optional_bool` declarations
+valid or remove their existing refusal control. Generated Rust uses shared
+quote/syn primitives and object guards, not a copied raw settings reader.
+Role manifests declare their immutable family, adapter eligibility, stage set,
+recipient/data requirements, provenance and resource-contract identity. That
+identity selects a separately verified owner; a string label cannot supply
+costs, grant host capability or qualify a target. Declaration, source inclusion,
+factory type checking and accepted activation remain separate evidence.
+
+Concrete settings remain generated in the provider build output. Owner-local
+borrowed validators supply semantic rules; manifest settings declarations
+describe field types only. The effective core validator must reject configured
+module work until its actual role, stage, qualification, capabilities and
+funding can be resolved. An intermediate typed parser or empty catalog must
+never accept a configured module and silently ignore it. Until the complete
+resolver is wired, all explicitly
+supplied module sections (including empty and settings-only sections) refuse in
+the common effective validator used by CLI, SDK and explicit-context callers.
+The structural model may parse them for authoring/tests; that is not acceptance.
+This checkpoint adds no numeric reservation, timing allowance, resource limit
+or activation grant.
+The concrete execution/view/action interfaces are frozen separately in this
+same document before invocation code changes; they remain required delivery,
+not implied by this configuration checkpoint.
+
 ## Stages and typed data flow
 
 | Stage | Permitted input | Permitted output and consumer |

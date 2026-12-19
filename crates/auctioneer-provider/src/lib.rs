@@ -1,5 +1,6 @@
 //! Bidder framework.
 
+pub mod analytics;
 pub mod bidder;
 pub mod bidder_endpoint;
 pub mod bidder_settings;
@@ -13,8 +14,11 @@ pub mod debug_projection;
 pub mod diagnostics;
 pub mod endpoint_builder;
 pub mod endpoint_validator;
+pub mod enrichment;
 pub mod finalize;
+pub mod general;
 pub mod meta;
+pub mod module_settings;
 mod native_adm;
 pub mod registry;
 pub mod request_info;

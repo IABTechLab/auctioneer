@@ -1137,13 +1137,16 @@ impl<Settings: Validate> Default for BidderOverrides<Settings> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_BIDDER_NAME_BYTES, test_support::TestSettings};
+    use super::{
+        MAX_BIDDER_NAME_BYTES,
+        test_support::{TestModules, TestSettings},
+    };
     use crate::policy::{self, HostPolicy};
     use serde::{Serialize, de::DeserializeOwned};
     use std::collections::BTreeMap;
     use validator::Validate as _;
 
-    type OperatorPolicy = policy::OperatorPolicy<TestSettings>;
+    type OperatorPolicy = policy::OperatorPolicy<TestSettings, TestModules>;
     type BidderOverrides = super::BidderOverrides<TestSettings>;
 
     #[test]
@@ -1838,6 +1841,13 @@ pub(crate) mod test_support {
     use std::cell::Cell;
     use validator::{Validate, ValidationError, ValidationErrors};
 
+    #[derive(Debug, Deserialize, Serialize, Validate)]
+    #[serde(deny_unknown_fields)]
+    pub(crate) struct EmptyModuleSettings {}
+
+    pub(crate) type TestModules =
+        crate::modules::ModulePolicy<EmptyModuleSettings, EmptyModuleSettings, EmptyModuleSettings>;
+
     // Deliberately not Default: optional settings never synthesize a value.
     #[derive(Debug, Deserialize, Serialize)]
     #[serde(tag = "implementation", content = "settings", deny_unknown_fields)]
@@ -1944,16 +1954,17 @@ pub(crate) mod test_support {
 
     #[test]
     fn generic_roots_and_entries_do_not_require_default_settings() {
-        let default_policy = OperatorPolicy::<TestSettings>::default();
+        let default_policy = OperatorPolicy::<TestSettings, TestModules>::default();
         let entry = BidderOverrides::<TestSettings>::default();
         assert!(default_policy.bidders.is_empty());
         assert!(entry.settings.is_none());
         for policy in [
-            serde_json::from_value::<OperatorPolicy<TestSettings>>(
+            serde_json::from_value::<OperatorPolicy<TestSettings, TestModules>>(
                 json!({"schema_version": 1_u32}),
             )
             .unwrap(),
-            toml::from_str::<OperatorPolicy<TestSettings>>("schema_version = 1\n").unwrap(),
+            toml::from_str::<OperatorPolicy<TestSettings, TestModules>>("schema_version = 1\n")
+                .unwrap(),
         ] {
             assert!(policy.bidders.is_empty());
         }
@@ -1968,10 +1979,10 @@ pub(crate) mod test_support {
     #[test]
     fn omitted_settings_are_not_visited_by_model_validation() {
         VISITS.set(0);
-        let source: OperatorPolicy<TestSettings> =
+        let source: OperatorPolicy<TestSettings, TestModules> =
             toml::from_str("schema_version = 1\n[bidders.fake_private_bidder]\n").unwrap();
         source.validate().unwrap();
-        let policy: OperatorPolicy<TestSettings> = serde_json::from_value(json!({
+        let policy: OperatorPolicy<TestSettings, TestModules> = serde_json::from_value(json!({
             "schema_version": 1_u32,
             "bidders": {"fake_private_bidder": {}}
         }))
@@ -2010,7 +2021,7 @@ pub(crate) mod test_support {
     #[test]
     fn supplied_source_settings_are_visited_once_without_input_in_errors() {
         VISITS.set(0);
-        let source: OperatorPolicy<TestSettings> = toml::from_str(
+        let source: OperatorPolicy<TestSettings, TestModules> = toml::from_str(
             "schema_version = 1\n[bidders.fake_private_bidder_canary]\nimplementation = 'fake_private_bidder'\n[bidders.fake_private_bidder_canary.settings]\nprivate_value = \"private-settings-canary\"\n",
         )
         .unwrap();
@@ -2029,7 +2040,7 @@ pub(crate) mod test_support {
     #[test]
     fn supplied_policy_settings_are_visited_once_without_input_in_errors() {
         VISITS.set(0);
-        let policy: OperatorPolicy<TestSettings> = serde_json::from_value(json!({
+        let policy: OperatorPolicy<TestSettings, TestModules> = serde_json::from_value(json!({
             "schema_version": 1_u32,
             "bidders": {"fake_private_bidder_canary": {
                 "implementation": "fake_private_bidder",

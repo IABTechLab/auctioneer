@@ -574,13 +574,18 @@ allowlists, formatter exclusions and current documentation.
   path references without renaming the Bidder protocol or `bidder.toml`.
   Preserve all features, targets, test bodies, assertions and fixture bytes.
   Do not create a second crate or an alias dependency for the old package.
-- [ ] Keep the historical Git-object reader's frozen paths unchanged. Pass its
+- [x] Keep the historical Git-object reader's frozen paths unchanged. Pass its
   explicit source owner into the current data reconstruction; current builds
   have only the new owner. Compare metadata by bidder-relative path plus
   byte/digest identity, checking the complete original witness before that
   path-only comparison. Unequal bytes, missing/extra rows and conflicting
   owners must still refuse. This is historical data inspection, never a
   compatibility import, serving fallback or changed reference pin.
+  Hosted source conformance at `7d9f184` executed both new controls:
+  `metadata_manifest_keys_remove_only_the_explicit_source_owner_prefix ... ok`
+  and `historical_format_witness_requires_its_explicit_provenance_slot ... ok`.
+  That job's source/compiler test steps passed; its separate strict-Clippy
+  failure and the subsequent repair remain distinct verification records.
 - [ ] Independently compare moved fixture bytes/effective Git attributes and
   complete source test/feature/target populations against the parent commit.
   Update only active capture index paths; preserve byte lengths/digests.
@@ -600,6 +605,22 @@ allowlists, formatter exclusions and current documentation.
 
 **Owners:** provider `src/{enrichment,analytics,general}/`, existing config
 manifest/code-generation modules, and the single runtime configuration model.
+
+Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
+root, neutral ordered module model, strict production-root declarations and
+quote/syn settings/source generation are implemented. The existing settings
+compiler case gains a consumer of nonempty generated role types without a
+second child build. This does not complete Task 6: exact runtime interfaces,
+factory type checks, owner semantic callbacks and canonical isolated role fakes
+are still required. The common effective validator explicitly refuses every
+supplied module section until execution and funding are wired.
+
+Hosted tests-first at `1f4ff47`, secure job `155673828153`, reached only the
+new root-shape assertion: `module_order_is_part_of_the_same_json_and_toml_runtime_policy ... FAILED`;
+the unknown-field refusal for `modules`; `test result: FAILED. 5 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out`. Default/insecure workspace owners reproduced the
+same sole test failure. Additional controls and this implementation still need
+hosted GREEN; formatting and document inspections are not that evidence.
 
 - [ ] Freeze exact Rust signatures and typed borrowed views, actions, state and
   delivery plans in this existing specification before semantic code changes.
@@ -627,10 +648,13 @@ source-proof manifest, recognizers and completion/refusal controls.
   Resolve authorization once; construct only permitted fields, never a raw
   copy followed by scrubbing. Test each independent regulatory/activity/host
   denial and mandatory versus optional facts before construction/secrets/I/O.
-- [ ] Draft the exact four-seam #268 caller-receipt amendment in this same
+- [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,
   including the complete `run_auction` prefix and every receipt consumer.
+  The maintainer's explicit `continue` authorized this scope on 2026-12-18;
+  the specification records that decision. No receipt implementation, numeric
+  reserve, timing value or completed proof is implied by this approval.
 - [ ] Derive and review view/patch/scratch/growth/state ownership and overlap
   before invocation. Freeze the positive bidder window and construction/
   credential allowance before observations; do not invent a number to unblock

@@ -5,7 +5,7 @@ use auctioneer_config::schema_staging::BuildContext;
 use auctioneer_config::schema_staging_build::{BuildRequest, generate, write_snapshots};
 use auctioneer_config::{bidder_endpoint_codegen, bidder_settings_codegen};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -98,11 +98,8 @@ fn stage_schemas(
         .ok_or("missing bidder features")?
         .keys()
         .filter(|feature| {
-            env::var_os(format!(
-                "CARGO_FEATURE_{}",
-                feature.replace('-', "_").to_ascii_uppercase()
-            ))
-            .is_some()
+            env::var_os(auctioneer_config::module_discovery::feature_environment_key(feature))
+                .is_some()
         })
         .cloned()
         .collect();
@@ -153,6 +150,41 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out_dir = env::var("OUT_DIR")?;
     let layout = record_layout_build(Path::new(&out_dir))?;
     let discovery = build_discovery::scan(Path::new(&manifest_dir))?;
+    let modules = auctioneer_config::module_discovery::scan(Path::new(&manifest_dir))?;
+    let adapter = auctioneer_config::module_discovery::build_adapter(&env::var("TARGET")?)?;
+    let module_features = modules
+        .manifests()
+        .values()
+        .filter_map(|row| row.required_feature.as_ref())
+        .filter(|feature| {
+            env::var_os(auctioneer_config::module_discovery::feature_environment_key(feature))
+                .is_some()
+        })
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for input in modules.input_paths() {
+        println!("cargo::rerun-if-changed={}", input.display());
+    }
+    fs::write(
+        Path::new(&out_dir).join("module_settings.rs"),
+        auctioneer_config::module_settings_codegen::render(&modules, adapter, &module_features)?,
+    )?;
+    for role in [
+        auctioneer_config::module_manifest::Role::Enrichment,
+        auctioneer_config::module_manifest::Role::Analytics,
+        auctioneer_config::module_manifest::Role::General,
+    ] {
+        fs::write(
+            Path::new(&out_dir).join(format!("module_{}.rs", role.name())),
+            auctioneer_config::module_settings_codegen::render_sources(
+                &modules,
+                Path::new(&manifest_dir),
+                role,
+                adapter,
+                &module_features,
+            )?,
+        )?;
+    }
     discovery.validate_metadata(auctioneer_config_data::bidder_metadata_declarations())?;
     let rendered = discovery.render()?;
     let registry =
