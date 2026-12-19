@@ -24,13 +24,12 @@
 //!    account resolution can conclude.
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod tests {
     use crate::serving_catalog::{ServingBidder, default_active_publications};
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::auction::audit::construction_costs as core_construction_costs;
     use auctioneer_core::config::AuctioneerAppConfig;
@@ -47,6 +46,7 @@ mod tests {
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::bounded_json;
     use auctioneer_runtime::budget::ASSEMBLY_FACTOR;
     use auctioneer_runtime::{
@@ -76,7 +76,7 @@ mod tests {
     /// factor was corrected.
     const FINAL_RESPONSE_BYTES: u64 = 64 * CAP_256_KIB * ASSEMBLY_FACTOR;
     const BYTES_16_KIB: u32 = 1 << 14;
-    const OUTBOUND_META_BYTES: u32 = auctioneer_bidder::outbound_meta_bytes(100);
+    const OUTBOUND_META_BYTES: u32 = auctioneer_provider::outbound_meta_bytes(100);
     // Boot gates are process-global. Each of the five parallel tests
     // dispatches at most one request at a time, including its response.
     const PARALLEL_AUCTION_FIXTURES: u32 = 5;

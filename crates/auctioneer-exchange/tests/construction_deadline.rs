@@ -129,11 +129,6 @@ mod tests {
     use super::body_allocations;
     use crate::support::response_budgets;
     use async_trait::async_trait;
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderName, BidderRegistry, BidderRequestInfo,
-        BidderResponse, DebugBodySchema, OutboundBuildError, OutboundRequestMeta,
-        OutboundRequestSink,
-    };
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, Compression};
     use auctioneer_exchange::construction_costs;
     use auctioneer_exchange::scrub::DisclosureAudit;
@@ -145,6 +140,11 @@ mod tests {
     use auctioneer_openrtb::types::{bid_request::BidRequest, bid_response::BidResponse};
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, WarningCode, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderName, BidderRegistry, BidderRequestInfo,
+        BidderResponse, DebugBodySchema, OutboundBuildError, OutboundRequestMeta,
+        OutboundRequestSink,
+    };
     use auctioneer_runtime::{Clock, FakeClock, MonotonicInstant, SeededRng};
     use futures::executor::block_on;
     use serde_json::{Value, json};
@@ -244,7 +244,7 @@ mod tests {
         ) -> Result<(), Vec<BidderError>> {
             if self.partial_diagnostics {
                 sink.diagnostic(
-                    auctioneer_bidder::ConstructionDiagnostic::InvalidImpressionParameters,
+                    auctioneer_provider::ConstructionDiagnostic::InvalidImpressionParameters,
                 );
             }
             let mut probe = self.probe.lock().unwrap();

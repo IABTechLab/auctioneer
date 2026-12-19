@@ -93,8 +93,8 @@ for focused commands, required-feature checks and isolation rules. Retain
 Cargo's incremental cache; do not routinely clean targets between edits.
 
 ```sh
-cargo check --locked -p auctioneer-bidder --lib
-cargo test --locked -p auctioneer-bidder --lib endpoint_builder::tests::
+cargo check --locked -p auctioneer-provider --lib
+cargo test --locked -p auctioneer-provider --lib endpoint_builder::tests::
 ```
 
 Broad native checks (not the complete CI/guest/qualification matrix):
@@ -360,7 +360,7 @@ certification, affiliation or endorsement.
 
 The [NOTICE](NOTICE) records upstream credit and the retained Prebid Server
 copyright notice. The unchanged
-[shared reference license](crates/auctioneer-bidder/src/bidders/LICENSE.reference)
+[shared reference license](crates/auctioneer-provider/src/bidders/LICENSE.reference)
 remains with the bidder source witnesses. The patched schema compiler retains
 its [MIT license](vendor/jsonschema-macros-core/LICENSE). The patched
 `regex-automata` retains its [MIT](vendor/regex-automata/LICENSE-MIT) or

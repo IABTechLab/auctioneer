@@ -8,7 +8,7 @@ mod usersync_app;
 use usersync_app as app;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod bounded_store;
@@ -20,7 +20,6 @@ mod fanout_limits;
 mod tests {
     use super::app::{self, TestApp};
     use crate::serving_catalog::{ServingBidder, default_active_publications};
-    use auctioneer_bidder::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::{
         handlers::TestFanoutHandle,
@@ -29,6 +28,7 @@ mod tests {
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_runtime::{Clock as _, FakeClock};
     use edgezero_core::{
         blob_envelope::BlobEnvelope,

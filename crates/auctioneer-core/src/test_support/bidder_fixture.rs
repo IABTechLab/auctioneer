@@ -1,14 +1,14 @@
 //! Synthetic identities and capabilities for shared core tests.
 
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 pub use fixtures::registry;
 
 pub mod fixtures {
     use super::fake_bidder::FakeBidder;
-    use auctioneer_bidder::BidderRegistry;
     use auctioneer_config_data::types::{BidderInfo, Capabilities, MediaType};
     use auctioneer_config_data::usersync::{SyncerConfig, SyncerEndpoint};
+    use auctioneer_provider::BidderRegistry;
     use std::sync::OnceLock;
 
     /// Shared registry for synthetic handler fixtures.

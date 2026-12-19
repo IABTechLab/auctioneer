@@ -1382,9 +1382,18 @@ fn record_source_inputs(
     {
         add_file(inputs, rerun, workspace, path, InputKind::GeneratorSource)?;
     }
+    // Generator inputs belong to the explicitly supplied source owner. The
+    // offline growth reader also supplies its pinned historical data root.
+    for relative in ["Cargo.toml", "build.rs"] {
+        add_file(
+            inputs,
+            rerun,
+            workspace,
+            &crate_dir.join(relative),
+            InputKind::GeneratorSource,
+        )?;
+    }
     for relative in [
-        "crates/auctioneer-bidder/Cargo.toml",
-        "crates/auctioneer-bidder/build.rs",
         "crates/auctioneer-config/Cargo.toml",
         "crates/auctioneer-config/src/schema_staging.rs",
         "crates/auctioneer-config/src/schema_staging_codegen.rs",
@@ -1426,8 +1435,8 @@ fn record_source_inputs(
         "crates/auctioneer-exchange/src/lib.rs",
         "crates/auctioneer-exchange/src/split/mod.rs",
         "crates/auctioneer-exchange/src/response.rs",
-        "crates/auctioneer-bidder/src/lib.rs",
-        "crates/auctioneer-bidder/src/types.rs",
+        "crates/auctioneer-provider/src/lib.rs",
+        "crates/auctioneer-provider/src/types.rs",
         "crates/auctioneer-exchange/src/privacy_projection.rs",
         "crates/auctioneer-exchange/src/scrub/classified.rs",
         "crates/auctioneer-exchange/src/scrub/fields.rs",

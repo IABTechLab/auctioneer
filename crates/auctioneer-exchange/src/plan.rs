@@ -2,7 +2,7 @@
 
 use crate::alias::ResolvedAliases;
 use crate::budgets::{BootEnvelope, ResolvedBudgets};
-use auctioneer_bidder::BidderName;
+use auctioneer_provider::BidderName;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Immutable auction scratch, borrowed alongside `AuctionContext`.
@@ -50,7 +50,7 @@ mod tests {
     use super::AuctionPlan;
     use crate::scrub::construction_costs;
     use crate::{AliasMap, BidderBudgets, BootEnvelope, ResolvedAliases};
-    use auctioneer_bidder::BidderName;
+    use auctioneer_provider::BidderName;
     use std::collections::{BTreeMap, BTreeSet};
 
     #[test]

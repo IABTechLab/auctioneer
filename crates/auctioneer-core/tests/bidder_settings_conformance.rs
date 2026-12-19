@@ -8,7 +8,7 @@ mod tests {
 
     #[test]
     fn bidder_overrides_decode_generated_settings_without_exposing_values_in_debug() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-bidder/src/bidders");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-provider/src/bidders");
         let mut checked = 0_usize;
         for entry in fs::read_dir(root).unwrap() {
             let path = entry.unwrap().path().join("bidder.toml");
@@ -75,7 +75,7 @@ mod tests {
         assert!(omitted_json.bidders["fake_future_alias"].settings.is_none());
         assert!(omitted_toml.bidders["fake_future_alias"].settings.is_none());
 
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-bidder/src/bidders");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../auctioneer-provider/src/bidders");
         let mut owners = 0_usize;
         let mut refusals = 0_usize;
         for entry in fs::read_dir(root).unwrap() {

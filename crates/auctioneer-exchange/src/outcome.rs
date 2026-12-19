@@ -3,9 +3,9 @@
 use crate::AuctionError;
 use crate::response::{BidderResultBundle, ResponseInput, build_response};
 use crate::targeting::Winner;
-use auctioneer_bidder::{BidderName, TypedBid};
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_openrtb::types::bid_response::BidResponse;
+use auctioneer_provider::{BidderName, TypedBid};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -145,10 +145,10 @@ mod tests {
     use crate::AuctionError;
     use crate::response::{BidderResultBundle, ResponseInput};
     use crate::targeting::Winner;
-    use auctioneer_bidder::{BidderName, TypedBid};
     use auctioneer_config_data::types::MediaType;
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use auctioneer_openrtb::types::bid_response::Bid;
+    use auctioneer_provider::{BidderName, TypedBid};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::sync::Arc;

@@ -11,9 +11,6 @@ use fanout_limits as envelope;
 mod tests {
     use super::bidder_fixture::fake_bidder::FakeBidder;
     use super::envelope;
-    use auctioneer_bidder::{
-        BidderHttpRequest, BidderHttpResponse, BidderRegistry, BidderRequestInfo,
-    };
     use auctioneer_config_data::types::{BidderImplementationBinding, BidderInfo, Compression};
     use auctioneer_core::auction::audit::construction_costs;
     use auctioneer_core::auction::{
@@ -27,6 +24,9 @@ mod tests {
     };
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use auctioneer_privacy::{UnrestrictedHostRestrictions, gcl::Gcl, gvl::GvlStore};
+    use auctioneer_provider::{
+        BidderHttpRequest, BidderHttpResponse, BidderRegistry, BidderRequestInfo,
+    };
     use auctioneer_runtime::{
         AdmissionGate, AuctionBudget, CatalogResourceCosts, Clock as _, FakeClock, SeededRng,
         TargetPlatformConstants, bounded_json::JsonFieldShape,
@@ -329,7 +329,7 @@ mod tests {
             AuctionResourceInputs {
                 limits: inputs.limits,
                 target,
-                outbound_meta_bytes: auctioneer_bidder::outbound_meta_bytes(
+                outbound_meta_bytes: auctioneer_provider::outbound_meta_bytes(
                     inputs.limits.max_impressions_per_auction,
                 ),
                 construction_costs: construction_costs(),
@@ -380,7 +380,7 @@ mod tests {
             outer_deadline: None,
             now: clock.now(),
             debug_requested: false,
-            entry_point: auctioneer_bidder::EntryPoint::Auction,
+            entry_point: auctioneer_provider::EntryPoint::Auction,
         };
         let prepared = prepare_auction(
             &toml::from_str(config).unwrap(),

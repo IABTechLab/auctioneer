@@ -39,7 +39,7 @@ auctioneer-core = { path = "../auctioneer-core" }
 # Named directly by the baseline probe's touch pass, which walks the
 # embedded GVL archive and the baked GCL blob page by page.
 auctioneer-config-data = { path = "../auctioneer-config-data" }
-auctioneer-bidder = { workspace = true }
+auctioneer-provider = { workspace = true }
 auctioneer-exchange = { workspace = true }
 auctioneer-privacy = { workspace = true }
 anyhow = { workspace = true }
@@ -63,7 +63,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
-auctioneer-bidder = { workspace = true, features = ["test-support"] }
+auctioneer-provider = { workspace = true, features = ["test-support"] }
 edgezero-cli = { workspace = true, features = ["cli", "edgezero-adapter-axum"] }
 toml = { workspace = true }
 # Resolver 2 keeps the loopback bidder out of normal production builds.

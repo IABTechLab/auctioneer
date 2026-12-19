@@ -3,7 +3,7 @@
 The offline inventory records source facts, not runtime registration,
 endpoint approval, migration completion or live certification. This directory
 contains documentation and review reports. Shared catalog witnesses live under
-[static bidder references](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/); schemas,
+[static bidder references](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/); schemas,
 protocol captures and local conformance cases live beside their bidder.
 Runtime builds do not read the shared reference captures or this directory.
 AG approved one bidder-owned folder on 2026-10-23; the
@@ -47,7 +47,7 @@ an existing artifact. Invalid input, source refusal and output failure exit 2.
 
 `bidders check` compares the complete parsed inventory with fresh pinned
 objects. `--inventory PATH` selects a different artifact; by default it uses
-`crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml`.
+`crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml`.
 Unchanged reference facts exit 0; drift
 exits 1; malformed, oversized, linked or unreadable inputs exit 2. Diagnostics
 never echo parser text or input bytes. Object key order does not matter, but
@@ -65,7 +65,7 @@ implementation-directory keys and 261 schema witnesses. The schema source
 bytes total 164,518, with a 3,778-byte maximum. Metadata field names remain
 visible for the later semantic mapping audit. Directory keys do not imply a
 public-identity-to-factory binding; that mapping requires its separate audit.
-The committed [source-inventory.toml](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml) is compared
+The committed [source-inventory.toml](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml) is compared
 byte-for-byte with fresh pinned-object output by the CLI integration test.
 
 ## Reference Import
@@ -81,7 +81,7 @@ cargo run --locked -p auctioneer-cli -- bidders import \
   --source /path/to/reference-checkout --staging /path/to/new-reference
 cargo run --locked -p auctioneer-cli -- bidders import \
   --source /path/to/reference-checkout \
-  --staging crates/auctioneer-bidder/src/bidders --check
+  --staging crates/auctioneer-provider/src/bidders --check
 ```
 
 The original catalog has 259 implementation folders with 358 source metadata
@@ -92,7 +92,7 @@ A fresh import contains 521 files, with `factory = false` and no effective
 definitions. Primary schemas are `parameters.json`; independently sourced bases
 sharing an implementation have explicit `schemas/<public>.schema.json` paths.
 Metadata notes preserve relevant source interpretations without inventing TOML nulls.
-The shared [source license](../../crates/auctioneer-bidder/src/bidders/LICENSE.reference) retains its
+The shared [source license](../../crates/auctioneer-provider/src/bidders/LICENSE.reference) retains its
 copyright notice. The license blob is separately pinned to
 `b7fa401fa4b79b208b1dbc4679b09b8f4691adbf` at the same source revision.
 Git attributes preserve every captured artifact and witness file byte-for-byte
@@ -165,7 +165,7 @@ and [family construction](https://github.com/prebid/prebid-server/blob/d7f8515b8
 
 ## Factory Capture
 
-[source-bindings.toml](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml) captures all 261 base bindings
+[source-bindings.toml](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml) captures all 261 base bindings
 to 259 source directories. It records both the factory-table blob and the
 public-name definition blob, including the two shared implementations:
 `mediafuse` uses `adapters/appnexus`; `emx_digital` uses
@@ -179,7 +179,7 @@ tests cannot substitute for that review. Import/promotion must not treat this
 pending file as approved factory evidence.
 
 The planned runtime contract keeps all bidder implementations in the existing
-`auctioneer-bidder` crate, under `src/bidders/<bidder_key>/mod.rs` with adjacent
+`auctioneer-provider` crate, under `src/bidders/<bidder_key>/mod.rs` with adjacent
 `bidder.toml` declarations and `create_bidder() -> Box<dyn Bidder>` factories.
 Public concrete types use `FooBidder`, without compatibility aliases. Internal
 keys use the design's deterministic source-directory mapping, with `bidder_`
@@ -200,7 +200,7 @@ work in the [implementation plan](../superpowers/plans/2026-10-16-bidder-catalog
 
 ## Bidder Layout
 
-The canonical [implementation rules](../../crates/auctioneer-bidder/src/bidders/README.md)
+The canonical [implementation rules](../../crates/auctioneer-provider/src/bidders/README.md)
 live beside the bidders. Each implementation owns `bidder.toml` for registration,
 effective public metadata, aliases and provenance, its JSON parameter schemas,
 inline unit tests and local fixtures. Only conformance tests use separate files.
@@ -218,7 +218,7 @@ feature-filtered factory tables. It has no central list of bidder names and
 does not execute constructors while discovering or rendering.
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test discovery_codegen
+cargo test --locked -p auctioneer-provider --test discovery_codegen
 ```
 
 The native controls compile and execute synthetic factories, including nested

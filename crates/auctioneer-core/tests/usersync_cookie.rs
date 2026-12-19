@@ -42,7 +42,7 @@ mod tests {
 
     fn cases() -> Vec<Value> {
         serde_json::from_str::<Value>(include_str!(
-            "../../auctioneer-bidder/tests/conformance/fixtures/usersync/cookies.json"
+            "../../auctioneer-provider/tests/conformance/fixtures/usersync/cookies.json"
         ))
         .unwrap()["cases"]
             .as_array()

@@ -190,7 +190,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "auctioneer-bidder",
+ "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
@@ -218,7 +218,7 @@ name = "auctioneer-adapter-cloudflare"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "auctioneer-bidder",
+ "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
@@ -239,7 +239,7 @@ name = "auctioneer-adapter-fastly"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "auctioneer-bidder",
+ "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
@@ -261,7 +261,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "auctioneer-bidder",
+ "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-core",
  "auctioneer-exchange",
@@ -274,45 +274,6 @@ dependencies = [
  "spin-sdk",
  "time",
  "toml",
-]
-
-[[package]]
-name = "auctioneer-bidder"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "auctioneer-bidder",
- "auctioneer-config",
- "auctioneer-config-data",
- "auctioneer-openrtb",
- "auctioneer-runtime",
- "flate2",
- "gimli",
- "hex",
- "jsonschema",
- "jsonschema-macros-core",
- "mime",
- "object 0.41.0",
- "percent-encoding",
- "proc-macro2",
- "quote",
- "regex",
- "regex-automata",
- "regex-syntax",
- "rustix",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2 0.11.1",
- "syn 3.0.10",
- "tar",
- "tempfile",
- "toml",
- "url",
- "uuid-simd",
- "validator",
- "wasm-encoder 0.263.0",
- "wasmparser 0.263.0",
 ]
 
 [[package]]
@@ -431,7 +392,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "auctioneer-bidder",
+ "auctioneer-provider",
  "auctioneer-config",
  "auctioneer-config-data",
  "auctioneer-core",
@@ -469,7 +430,7 @@ name = "auctioneer-exchange"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "auctioneer-bidder",
+ "auctioneer-provider",
  "auctioneer-config-data",
  "auctioneer-exchange",
  "auctioneer-openrtb",
@@ -554,6 +515,45 @@ dependencies = [
  "testing_logger",
  "thiserror 2.0.21",
  "time",
+]
+
+[[package]]
+name = "auctioneer-provider"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "auctioneer-provider",
+ "auctioneer-config",
+ "auctioneer-config-data",
+ "auctioneer-openrtb",
+ "auctioneer-runtime",
+ "flate2",
+ "gimli",
+ "hex",
+ "jsonschema",
+ "jsonschema-macros-core",
+ "mime",
+ "object 0.41.0",
+ "percent-encoding",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.1",
+ "syn 3.0.10",
+ "tar",
+ "tempfile",
+ "toml",
+ "url",
+ "uuid-simd",
+ "validator",
+ "wasm-encoder 0.263.0",
+ "wasmparser 0.263.0",
 ]
 
 [[package]]

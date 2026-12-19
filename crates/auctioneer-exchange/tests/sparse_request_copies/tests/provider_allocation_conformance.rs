@@ -3,7 +3,7 @@
 // Original sparse shapes and independent funded bounds remain unchanged.
 
 use super::*;
-use auctioneer_bidder::test_support::serving_catalog::{
+use auctioneer_provider::test_support::serving_catalog::{
     ServingBidder, default_active_publications,
 };
 use serde_json::{Value, json};

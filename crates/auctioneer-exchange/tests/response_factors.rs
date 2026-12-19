@@ -106,7 +106,7 @@
 //! figure.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 use auctioneer_runtime::test_support::alloc_track;
@@ -119,10 +119,6 @@ mod tests {
     use super::alloc_track;
     use super::alloc_track::live as live_on_this_thread;
     use crate::fake_bidder::FakeBidder;
-    use auctioneer_bidder::types::{BidderName, TypedBid};
-    use auctioneer_bidder::{
-        Bidder as _, BidderHttpResponse, META_BYTES_CAPACITY, OutboundRequestMetaBuilder,
-    };
     use auctioneer_config_data::types::MediaType;
     use auctioneer_exchange::scrub::construction_costs;
     use auctioneer_exchange::{
@@ -130,6 +126,10 @@ mod tests {
     };
     use auctioneer_openrtb::types::bid_request::{Banner, BidRequest, Imp};
     use auctioneer_openrtb::types::bid_response::{Bid, BidResponse, SeatBid};
+    use auctioneer_provider::types::{BidderName, TypedBid};
+    use auctioneer_provider::{
+        Bidder as _, BidderHttpResponse, META_BYTES_CAPACITY, OutboundRequestMetaBuilder,
+    };
     use auctioneer_runtime::bounded_json::NODE_RETAINED_BYTES;
     use auctioneer_runtime::budget::{
         ASSEMBLY_FACTOR, MAX_GVL_PARSED_BYTES, MIN_INBOUND_PARSE_FACTOR,
@@ -966,7 +966,7 @@ mod tests {
 
     /// The retained outbound meta `make_bids` reads, built the way the
     /// sink builds it.
-    fn sent_meta() -> auctioneer_bidder::OutboundRequestMeta {
+    fn sent_meta() -> auctioneer_provider::OutboundRequestMeta {
         let mut pool = Vec::with_capacity(META_BYTES_CAPACITY);
         let mut builder = OutboundRequestMetaBuilder::new(&mut pool, 100);
         builder.set_method("POST").expect("fits");
@@ -1524,7 +1524,7 @@ mod tests {
     fn debug_mime_peak(value: String) -> (bool, u64) {
         thread::spawn(move || {
             let baseline = alloc_track::reset_peak();
-            let accepted = auctioneer_bidder::is_debug_json_content_type(&value);
+            let accepted = auctioneer_provider::is_debug_json_content_type(&value);
             let peak = alloc_track::peak_since(baseline);
             (accepted, peak)
         })
@@ -1592,7 +1592,7 @@ mod tests {
 
     #[test]
     fn over_cap_debug_mime_and_original_header_evidence_allocate_nothing() {
-        use auctioneer_bidder::DebugBodyEligibility;
+        use auctioneer_provider::DebugBodyEligibility;
 
         let prefix = "application/json;a=";
         let oversized = format!("{prefix}{}", "x".repeat(64 * 1024 + 1 - prefix.len()));
@@ -1630,9 +1630,9 @@ mod tests {
 
     #[test]
     fn debug_permission_inspection_allocates_nothing_for_any_gate_outcome() {
-        use auctioneer_bidder::{BidderName, BidderRegistry};
         use auctioneer_config_data::types::{AccountConfig, BidderInfo};
         use auctioneer_exchange::{AliasMap, debug::DebugPermission};
+        use auctioneer_provider::{BidderName, BidderRegistry};
 
         thread::spawn(|| {
             let mut registry = BidderRegistry::new();

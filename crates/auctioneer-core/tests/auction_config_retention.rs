@@ -10,7 +10,7 @@ mod usersync_app;
 use usersync_app as app;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[global_allocator]
 static ALLOCATOR: alloc_track::CountingAllocator = alloc_track::CountingAllocator;
@@ -41,7 +41,6 @@ mod tests {
 
     use super::{alloc_track, app};
     use crate::serving_catalog::passthrough_info;
-    use auctioneer_bidder::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_core::{
         config::{AuctioneerAppConfig, validate_effective_defaults},
         handlers::{TestFanoutHandle, auction::TestAuctionBudget},
@@ -52,6 +51,7 @@ mod tests {
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::{BidderHttpResponse, DebugBodyEligibility};
     use auctioneer_runtime::{AuctionBudget, Clock as _, FakeClock, SeededRng, count_json_nodes};
     use bytes::Bytes;
     use edgezero_core::{

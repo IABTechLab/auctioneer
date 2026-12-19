@@ -1,11 +1,11 @@
 //! Schema admission on privacy-surviving parameters, before host services.
 
 use super::{AuctionContext, ErrorEntry, MakeRequestsOutput, PerBidderRequest, TmaxResolution};
-use auctioneer_bidder::schema::{
+use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_provider::schema::{
     NATIVE_SCHEMA_SCRATCH_BYTES, NativeSchemaError, native_schema_available,
     native_schema_required, validate_native_parameters,
 };
-use auctioneer_openrtb::types::bid_request::BidRequest;
 use serde_json::Value;
 
 pub(super) fn admit(
@@ -138,14 +138,14 @@ mod tests {
             AccountSource, AuctionDeadline, BidderCall, BidderCallResult, BidderFanout,
             FanoutInternalError, ResolvedAccount, resolve_tmax,
         };
-        use auctioneer_bidder::schema::{
+        use auctioneer_config_data::types::{AccountConfig, HostConfig, ResourceLimits};
+        use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+        use auctioneer_provider::schema::{
             SchemaWorkBudget, SchemaWorkLimits, controlled_native_costs, initialize_native_schemas,
             native_schema_work_budget,
         };
-        use auctioneer_bidder::test_support::serving_catalog::{ServingBidder, published};
-        use auctioneer_bidder::{BidderName, BidderRegistry, CallBudget};
-        use auctioneer_config_data::types::{AccountConfig, HostConfig, ResourceLimits};
-        use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
+        use auctioneer_provider::test_support::serving_catalog::{ServingBidder, published};
+        use auctioneer_provider::{BidderName, BidderRegistry, CallBudget};
         use auctioneer_runtime::bounded_json::count_json_nodes;
         use auctioneer_runtime::{
             AuctionBudget, CatalogResourceCosts, ChargeKind, Clock, MonotonicInstant, SeededRng,

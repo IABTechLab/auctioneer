@@ -228,7 +228,7 @@ fn enable_host_and_target_test_support(source: &Path) {
     let mut manifest: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     for owner in [
         "auctioneer-core",
-        "auctioneer-bidder",
+        "auctioneer-provider",
         "auctioneer-exchange",
         "auctioneer-privacy",
         "auctioneer-runtime",
@@ -408,7 +408,7 @@ fn owner_features(output: &[u8]) -> BTreeMap<String, (String, Vec<String>)> {
     let owners = [
         "auctioneer_core",
         "auctioneer_config_data",
-        "auctioneer_bidder",
+        "auctioneer_provider",
         "auctioneer_exchange",
         "auctioneer_privacy",
         "auctioneer_runtime",
@@ -559,7 +559,7 @@ default-features = false
 features = ['fake_existing']
 [workspace.dependencies.auctioneer-core]
 path = 'crates/core'
-[workspace.dependencies.auctioneer-bidder]
+[workspace.dependencies.auctioneer-provider]
 path = 'crates/bidder'
 [workspace.dependencies.auctioneer-exchange]
 path = 'crates/exchange'
@@ -583,7 +583,7 @@ features = ['fake_unrelated']
             .push(toml::Value::String("test-support".into()));
         for owner in [
             "auctioneer-core",
-            "auctioneer-bidder",
+            "auctioneer-provider",
             "auctioneer-exchange",
             "auctioneer-privacy",
         ] {
@@ -650,7 +650,7 @@ features = ['fake_unrelated']
         [
             "auctioneer_core",
             "auctioneer_config_data",
-            "auctioneer_bidder",
+            "auctioneer_provider",
             "auctioneer_exchange",
             "auctioneer_privacy",
             "auctioneer_runtime",

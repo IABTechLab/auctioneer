@@ -261,10 +261,10 @@ mod tests {
 
     #[test]
     fn browser_configurations_are_not_trimmed_to_fit_the_final_response_cap() {
-        use auctioneer_bidder::{BidderName, BrowserAuctionConfig};
         use auctioneer_exchange::{
             BidderResultBundle, BrowserAuctionResult, ResponseInput, build_response,
         };
+        use auctioneer_provider::{BidderName, BrowserAuctionConfig};
         use std::collections::BTreeMap;
 
         let mut response = build_response(ResponseInput {

@@ -5,9 +5,9 @@ mod resource;
 mod root;
 
 use crate::{alias::AliasMap, error::AuctionError, response::ErrorEntry};
-use auctioneer_bidder::{BidderName, BidderRegistry};
 use auctioneer_config_data::types::MAX_BIDDER_NAME_BYTES;
 use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_provider::{BidderName, BidderRegistry};
 use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight};
 use serde_json::Value;
 use serde_json::map::Entry;
@@ -546,14 +546,14 @@ mod tests {
         AliasMap, BTreeSet, BidderName, BidderRegistry, group_by_bidder, materialize_per_bidder,
         merge_patch, merge_supplement, split_by_bidder,
     };
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta,
-    };
     use auctioneer_config_data::types::BidderInfo;
     use auctioneer_openrtb::ext::imp::ImpExt;
     use auctioneer_openrtb::types::bid_request::{BidRequest, Imp};
     use auctioneer_openrtb::types::field::JsonField;
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta,
+    };
 
     // Independent clone-first oracle: preserve the pre-optimization sequencing.
     fn clone_first_scoped_imp(
@@ -1215,7 +1215,7 @@ mod tests {
             &self,
             _r: &BidRequest,
             _i: &BidderRequestInfo<'_>,
-            _sink: &mut auctioneer_bidder::OutboundRequestSink<'_>,
+            _sink: &mut auctioneer_provider::OutboundRequestSink<'_>,
         ) -> Result<(), Vec<BidderError>> {
             Ok(())
         }
