@@ -78,6 +78,35 @@ mod tests {
     }
 
     #[test]
+    fn module_order_is_part_of_the_same_json_and_toml_runtime_policy() {
+        let modules = json!({
+            "enrichment": ["fake_context_second", "fake_context_first"],
+            "analytics": ["fake_metrics"],
+            "general": {
+                "processed_auction_request": ["fake_guard_second", "fake_guard_first"],
+                "bidder_request": ["fake_guard_first"],
+                "raw_bidder_response": ["fake_guard_first"],
+                "all_processed_bid_responses": ["fake_bid_guard"],
+                "auction_response": ["fake_response_guard"]
+            }
+        });
+        let mut input = fixture();
+        input["modules"] = modules.clone();
+        let json_policy: Document = serde_json::from_value(input.clone())
+            .expect("the one runtime publication must own module configuration");
+        let toml_policy: Document = toml::from_str(&toml::to_string(&input).unwrap())
+            .expect("authoring and runtime must accept the same module shape");
+        let json_wire = serde_json::to_value(&json_policy).unwrap();
+        let toml_wire = serde_json::to_value(&toml_policy).unwrap();
+        assert_eq!(json_wire, toml_wire);
+        for role in ["enrichment", "analytics", "general"] {
+            assert_eq!(json_wire["modules"][role], modules[role]);
+        }
+        assert_eq!(json_wire["bidders"], input["bidders"]);
+        assert!(json_wire.get("runtime").is_none());
+    }
+
+    #[test]
     fn retired_wrappers_and_unknown_namespaces_are_not_wire_aliases() {
         for name in ["startup", "baked", "runtime", "runtim", "gvl"] {
             let mut document = fixture();
