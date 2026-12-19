@@ -18,6 +18,7 @@ pub mod enrichment;
 pub mod finalize;
 pub mod general;
 pub mod meta;
+mod module_config;
 pub mod module_settings;
 mod native_adm;
 pub mod registry;
@@ -52,6 +53,7 @@ pub use meta::{
     MetaField, OutboundRequestMeta, OutboundRequestMetaBuilder, RESERVED_EXCHANGE_HEADER_SLOTS,
     SinkAbort, outbound_meta_bytes,
 };
+pub use module_config::{ModuleConfigError, ModuleConfigInput, ModuleConfigValidator};
 pub use registry::{
     BidderRegistry, RegistryAlias, RegistryBuildError, RegistryDefinition, RegistryInputs,
     ValidatedRegistryPlan,

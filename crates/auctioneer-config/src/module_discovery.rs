@@ -243,7 +243,8 @@ fn validate(
     Ok(())
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod test_support {
     use super::Role;
     use serde_json::{Value, json};
@@ -252,10 +253,14 @@ pub(crate) mod test_support {
 
     pub(crate) struct Fixture {
         _owner: tempfile::TempDir,
-        pub(crate) root: PathBuf,
+        root: PathBuf,
     }
 
     impl Fixture {
+        pub(crate) fn root(&self) -> &Path {
+            &self.root
+        }
+
         pub(crate) fn new() -> Self {
             let owner = tempfile::tempdir().unwrap();
             let root = owner.path().canonicalize().unwrap();
@@ -280,7 +285,7 @@ pub(crate) mod test_support {
             if role == Role::General {
                 row["stages"] = json!(["bidder_request", "raw_bidder_response"]);
             } else {
-                row["recipient"] = json!({"vendor_id": 1, "purposes": [1]});
+                row["recipient"] = json!({"vendor_id": 1_u16, "purposes": [1_u8]});
             }
             fs::write(
                 directory.join(format!("{}.toml", role.name())),
@@ -305,7 +310,8 @@ pub(crate) mod test_support {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::{
         Adapter, Role, build_adapter, feature_environment_key, scan, test_support::Fixture,
@@ -320,10 +326,10 @@ mod tests {
         let general = fixture.add(Role::General, "fake_local_guard");
         let enrichment = fixture.add(Role::Enrichment, "fake_context");
         let analytics = fixture.add(Role::Analytics, "fake_metrics");
-        let outside = fixture.root.join("src/test_support/fake_general");
+        let outside = fixture.root().join("src/test_support/fake_general");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("general.toml"), "not a production manifest").unwrap();
-        let found = scan(&fixture.root).unwrap();
+        let found = scan(fixture.root()).unwrap();
         assert_eq!(
             found
                 .manifests()
@@ -362,7 +368,7 @@ mod tests {
             row["required_feature"] = json!("fake_feature");
             row["adapters"] = json!(["fastly"]);
         });
-        let found = scan(&fixture.root).unwrap();
+        let found = scan(fixture.root()).unwrap();
         assert_eq!(found.manifests().len(), 1);
         let enabled = BTreeSet::from(["fake_feature".to_owned()]);
         assert_eq!(
@@ -396,7 +402,7 @@ mod tests {
             |row| row["adapters"] = json!(["axum", "axum"]),
             |row| row["required_feature"] = json!("test-support"),
             |row| row["resource_contract"] = json!(""),
-            |row| row["recipient"] = json!({"vendor_id": 1, "purposes": [1]}),
+            |row| row["recipient"] = json!({"vendor_id": 1_u16, "purposes": [1_u8]}),
             |row| row["endpoint"] = json!({"fields": {"region": "Region"}}),
             |row| row["settings"] = json!({"fields": {}}),
             |row| row["settings"] = json!({"fields": {"bad-key": "optional_bool"}}),
@@ -406,9 +412,9 @@ mod tests {
         for change in changes {
             let fixture = Fixture::new();
             let owner = fixture.add(Role::General, "fake_guard");
-            scan(&fixture.root).unwrap();
+            scan(fixture.root()).unwrap();
             Fixture::edit(&owner, Role::General, change);
-            scan(&fixture.root).expect_err("invalid declarations must refuse before activation");
+            scan(fixture.root()).expect_err("invalid declarations must refuse before activation");
         }
     }
 
@@ -418,34 +424,35 @@ mod tests {
         fixture.add(Role::General, "fake_shared");
         fixture.add(Role::Analytics, "fake_shared");
         assert_eq!(
-            scan(&fixture.root).unwrap_err(),
+            scan(fixture.root()).unwrap_err(),
             "ambiguous module identity"
         );
-        let fixture = Fixture::new();
-        let owner = fixture.add(Role::General, "fake_guard");
+        let missing_source = Fixture::new();
+        let owner = missing_source.add(Role::General, "fake_guard");
         fs::remove_file(owner.join("mod.rs")).unwrap();
-        scan(&fixture.root).expect_err("an executable declaration requires its source");
-        let fixture = Fixture::new();
-        fs::create_dir(fixture.root.join("src/general/fake_missing")).unwrap();
-        scan(&fixture.root).expect_err("a source directory cannot bypass its manifest");
+        scan(missing_source.root()).expect_err("an executable declaration requires its source");
+        let missing_manifest = Fixture::new();
+        fs::create_dir_all(missing_manifest.root().join("src/general/fake_missing")).unwrap();
+        scan(missing_manifest.root()).expect_err("a source directory cannot bypass its manifest");
     }
 
     #[test]
     fn cargo_feature_names_must_have_distinct_build_environment_keys() {
         let fixture = Fixture::new();
         let owner = fixture.add(Role::General, "fake_guard");
-        scan(&fixture.root).unwrap();
+        scan(fixture.root()).unwrap();
         fs::write(
-            fixture.root.join("Cargo.toml"),
+            fixture.root().join("Cargo.toml"),
             "[features]\nfake_feature = []\nfake-feature = []\n",
         )
         .unwrap();
-        scan(&fixture.root).expect("unrelated feature declarations do not change bidder admission");
+        scan(fixture.root())
+            .expect("unrelated feature declarations do not change bidder admission");
         Fixture::edit(&owner, Role::General, |row| {
-            row["required_feature"] = json!("fake_feature")
+            row["required_feature"] = json!("fake_feature");
         });
         assert_eq!(
-            scan(&fixture.root).unwrap_err(),
+            scan(fixture.root()).unwrap_err(),
             "ambiguous module Cargo feature names"
         );
     }
@@ -474,15 +481,15 @@ mod tests {
         let fixture = Fixture::new();
         let owner = fixture.add(Role::General, "fake_guard");
         fs::write(
-            fixture.root.join("Cargo.toml"),
+            fixture.root().join("Cargo.toml"),
             "[features]\n'fake-\u{00df}' = []\nfake_ss = []\n",
         )
         .unwrap();
         Fixture::edit(&owner, Role::General, |row| {
-            row["required_feature"] = json!("fake-\u{00df}")
+            row["required_feature"] = json!("fake-\u{00df}");
         });
         assert_eq!(
-            scan(&fixture.root).unwrap_err(),
+            scan(fixture.root()).unwrap_err(),
             "ambiguous module Cargo feature names"
         );
     }
@@ -493,7 +500,7 @@ mod tests {
         use std::os::unix::fs::symlink;
         let fixture = Fixture::new();
         let outside = tempfile::tempdir().unwrap();
-        symlink(outside.path(), fixture.root.join("src/general/fake_link")).unwrap();
-        scan(&fixture.root).expect_err("linked owners cannot escape source identity");
+        symlink(outside.path(), fixture.root().join("src/general/fake_link")).unwrap();
+        scan(fixture.root()).expect_err("linked owners cannot escape source identity");
     }
 }

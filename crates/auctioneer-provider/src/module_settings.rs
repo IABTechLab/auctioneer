@@ -10,6 +10,37 @@ mod tests {
     use validator::Validate as _;
 
     #[test]
+    fn semantic_admission_rejects_unregistered_activation_in_every_compiled_role() {
+        let empty: ModulePolicy = serde_json::from_value(json!({})).unwrap();
+        empty.validate().unwrap();
+        super::validate_config(&empty).unwrap();
+        for (document, field) in [
+            (
+                json!({"enrichment": ["fake_unregistered"]}),
+                "modules.enrichment",
+            ),
+            (
+                json!({"analytics": ["fake_unregistered"]}),
+                "modules.analytics",
+            ),
+            (
+                json!({"general": {"bidder_request": ["fake_unregistered"]}}),
+                "modules.general",
+            ),
+        ] {
+            let policy: ModulePolicy = serde_json::from_value(document).unwrap();
+            policy.validate().unwrap();
+            assert_eq!(
+                super::validate_config(&policy),
+                Err(crate::ModuleConfigError {
+                    field,
+                    reason: "unknown_module"
+                })
+            );
+        }
+    }
+
+    #[test]
     fn compiled_role_maps_are_objects_and_never_accept_unregistered_test_names() {
         let policy: ModulePolicy = serde_json::from_value(json!({})).unwrap();
         policy.validate().unwrap();
