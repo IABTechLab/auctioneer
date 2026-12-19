@@ -659,6 +659,39 @@ request retention, mutable global cache or cross-request sharing is allowed.
 Candidate actions are masks over the stage's own stable input indices; they
 cannot reorder, resurrect a removed candidate or target another scope.
 
+#### Borrowed membership primitive (implementation, 2026-12-19)
+
+The shared mask primitive is `general::GeneralMembership<'a>`, created by the
+caller from its already-funded, staged `&'a mut [bool]` in original input order.
+It owns no allocation and exposes no mutable slice. It is not a privacy or
+funding receipt and cannot construct a stage view or discover a bidder. Only
+the stage's engine owner binds the supplied indices to its original entries
+or candidates. Do not construct it over live committed state: a valid selection
+still joins the rest of that stage's atomic checks before committing.
+
+`restrict_to(&mut self, &[usize])` intersects the staged selection;
+`exclude(&mut self, &[usize])` removes indices. Neither can set a false entry
+to true. Empty intersection selects nothing; empty exclusion changes nothing.
+Repeated in-range indices are idempotent. Each supplied index list must fit
+within the original population length, even when it contains duplicates;
+this is a population-derived input bound, not a new fixed numerical limit.
+An overlength list or any out-of-scope index refuses before that operation
+changes the mask. The first refusal sticks even if a provider ignores it or
+tries a later valid operation. Refusal precedence is the existing sticky
+error, then population length, then out-of-scope index.
+
+The caller consumes `finish(self) -> Result<GeneralSelection<'a>,
+GeneralMembershipError>`. Only successful finish exposes the immutable
+`indices()` iterator, which yields retained original indices in original
+order without allocation. Failure provides no selection; the owner discards
+the complete staged action and applies the existing stage-specific rejection
+scope. The closed errors are `TooManyIndices` and `IndexOutOfScope`; no
+provider text or input values are exposed. Processed-request and candidate
+stage interfaces remain distinct even though they reuse this primitive.
+The primitive does not implement blocking changes, choose a winner, invoke a
+provider, or authorize activation. Exact view/factory interfaces, all sibling
+stage receipts and funding/atomic-commit integration remain required below.
+
 #### Schema receipt, bounds and funding
 
 Implementation authorization, 2026-12-18: after the provider-owner migration,

@@ -611,7 +611,7 @@ root, neutral ordered module model, strict production-root declarations and
 quote/syn settings/source generation are implemented. The existing settings
 compiler case gains a consumer of nonempty generated role types without a
 second child build. This does not complete Task 6: exact runtime interfaces,
-factory type checks, owner semantic callbacks and canonical isolated role fakes
+factory type checks and canonical isolated role fakes
 are still required. The common effective validator explicitly refuses every
 supplied module section until execution and funding are wired.
 
@@ -652,6 +652,11 @@ CI remains required. The effective runtime validator retains
   Use distinct role interfaces, not a universal module callback. Preserve the
   existing Bidder trait and sinks. No async, I/O, secret store or engine/SDK
   types enter the provider owner.
+  - [ ] Implement the specified borrowed General membership primitive with
+    hosted tests-first controls for intersection, exclusion, stable order,
+    no resurrection, empty/duplicate inputs, population bounds, atomic refusal
+    and ignored-error taint. It is caller-funded staging, not an activation or
+    privacy grant; every stage still needs its full owner-specific commit.
 - [ ] Extend existing folder/manifest scanning and quote/syn generation for
   the three roles; keep concrete settings and borrowed `validate_config` with
   each provider. Validate activation/order in the one runtime publication.
