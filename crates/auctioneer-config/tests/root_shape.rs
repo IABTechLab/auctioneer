@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests {
+    use auctioneer_config::modules::ModulePolicy;
     use auctioneer_config::policy::OperatorPolicy;
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, error::Category, json};
@@ -19,8 +20,7 @@ mod tests {
     #[serde(deny_unknown_fields)]
     struct Fields {}
 
-    type Document =
-        OperatorPolicy<Settings, auctioneer_config::modules::ModulePolicy<Fields, Fields, Fields>>;
+    type Document = OperatorPolicy<Settings, ModulePolicy<Fields, Fields, Fields>>;
 
     fn fixture() -> Value {
         json!({

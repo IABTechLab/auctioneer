@@ -228,7 +228,7 @@ pub(crate) fn object_decoder(expected: &str) -> TokenStream {
             #[expect(clippy::missing_trait_methods, reason = "all non-map visitor defaults must reject their input")]
             impl<'de, T: ::serde::Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
                 type Value = T;
-                fn expecting(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                fn expecting(&self, formatter: &mut Formatter<'_>) -> FmtResult {
                     formatter.write_str(#expected)
                 }
                 fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {

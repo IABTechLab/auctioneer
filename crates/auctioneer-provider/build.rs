@@ -4,6 +4,7 @@ use auctioneer_config::bidder_discovery as build_discovery;
 use auctioneer_config::schema_staging::BuildContext;
 use auctioneer_config::schema_staging_build::{BuildRequest, generate, write_snapshots};
 use auctioneer_config::{bidder_endpoint_codegen, bidder_settings_codegen};
+use auctioneer_config::{module_discovery, module_manifest::Role, module_settings_codegen};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -97,10 +98,7 @@ fn stage_schemas(
         .and_then(toml::Value::as_table)
         .ok_or("missing bidder features")?
         .keys()
-        .filter(|feature| {
-            env::var_os(auctioneer_config::module_discovery::feature_environment_key(feature))
-                .is_some()
-        })
+        .filter(|feature| env::var_os(module_discovery::feature_environment_key(feature)).is_some())
         .cloned()
         .collect();
     let enabled_refs: Vec<_> = enabled.iter().map(String::as_str).collect();
@@ -150,16 +148,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out_dir = env::var("OUT_DIR")?;
     let layout = record_layout_build(Path::new(&out_dir))?;
     let discovery = build_discovery::scan(Path::new(&manifest_dir))?;
-    let modules = auctioneer_config::module_discovery::scan(Path::new(&manifest_dir))?;
-    let adapter = auctioneer_config::module_discovery::build_adapter(&env::var("TARGET")?)?;
+    let modules = module_discovery::scan(Path::new(&manifest_dir))?;
+    let adapter = module_discovery::build_adapter(&env::var("TARGET")?)?;
     let module_features = modules
         .manifests()
         .values()
         .filter_map(|row| row.required_feature.as_ref())
-        .filter(|feature| {
-            env::var_os(auctioneer_config::module_discovery::feature_environment_key(feature))
-                .is_some()
-        })
+        .filter(|feature| env::var_os(module_discovery::feature_environment_key(feature)).is_some())
         .cloned()
         .collect::<BTreeSet<_>>();
     for input in modules.input_paths() {
@@ -167,16 +162,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     fs::write(
         Path::new(&out_dir).join("module_settings.rs"),
-        auctioneer_config::module_settings_codegen::render(&modules, adapter, &module_features)?,
+        module_settings_codegen::render(&modules, adapter, &module_features)?,
     )?;
-    for role in [
-        auctioneer_config::module_manifest::Role::Enrichment,
-        auctioneer_config::module_manifest::Role::Analytics,
-        auctioneer_config::module_manifest::Role::General,
-    ] {
+    for role in [Role::Enrichment, Role::Analytics, Role::General] {
         fs::write(
             Path::new(&out_dir).join(format!("module_{}.rs", role.name())),
-            auctioneer_config::module_settings_codegen::render_sources(
+            module_settings_codegen::render_sources(
                 &modules,
                 Path::new(&manifest_dir),
                 role,

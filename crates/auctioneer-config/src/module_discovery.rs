@@ -2,10 +2,12 @@
 
 use crate::activity::{MAX_COMPONENT_NAME_BYTES, simple_fold_eq};
 use crate::build_catalog;
+use crate::endpoint_contract;
 use crate::module_manifest::{Adapter, Manifest, Role};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::str::from_utf8;
 
 #[derive(Deserialize)]
 struct CargoManifest {
@@ -19,7 +21,7 @@ pub struct Discovery {
     inputs: BTreeSet<PathBuf>,
 }
 
-/// Discover only committed production role roots, never test_support.
+/// Discover only committed production role roots, never `test_support`.
 /// Missing roots, links, malformed declarations or ambiguous identities refuse.
 ///
 /// # Errors
@@ -28,8 +30,8 @@ pub fn scan(crate_dir: &Path) -> Result<Discovery, String> {
     build_catalog::require_directory(crate_dir).map_err(|error| error.to_string())?;
     let cargo_path = crate_dir.join("Cargo.toml");
     let cargo_bytes = build_catalog::read_file(&cargo_path).map_err(|error| error.to_string())?;
-    let cargo_text = std::str::from_utf8(&cargo_bytes)
-        .map_err(|_error| "non UTF-8 provider Cargo manifest".to_owned())?;
+    let cargo_text =
+        from_utf8(&cargo_bytes).map_err(|_error| "non UTF-8 provider Cargo manifest".to_owned())?;
     let cargo: CargoManifest = toml::from_str(cargo_text)
         .map_err(|_error| "invalid provider Cargo manifest".to_owned())?;
     let mut inputs = BTreeSet::from([cargo_path]);
@@ -49,8 +51,8 @@ pub fn scan(crate_dir: &Path) -> Result<Discovery, String> {
                 .map_err(|error| error.to_string())?;
             let file = directory.join(format!("{}.toml", role.name()));
             let bytes = build_catalog::read_file(&file).map_err(|error| error.to_string())?;
-            let text = std::str::from_utf8(&bytes)
-                .map_err(|_error| "non UTF-8 module manifest".to_owned())?;
+            let text =
+                from_utf8(&bytes).map_err(|_error| "non UTF-8 module manifest".to_owned())?;
             let manifest: Manifest =
                 toml::from_str(text).map_err(|_error| "invalid module manifest".to_owned())?;
             validate(&directory, role, &manifest, &cargo.features)?;
@@ -180,10 +182,12 @@ fn validate(
     }
     if row.factory {
         build_catalog::read_file(&directory.join("mod.rs")).map_err(|error| error.to_string())?;
-    } else if directory
-        .join("mod.rs")
-        .try_exists()
-        .map_err(|_error| "cannot inspect module source")?
+    }
+    if !row.factory
+        && directory
+            .join("mod.rs")
+            .try_exists()
+            .map_err(|_error| "cannot inspect module source")?
     {
         return Err("reference-only module cannot own executable code".into());
     }
@@ -196,7 +200,7 @@ fn validate(
     }) {
         return Err("module settings declaration invalid".into());
     }
-    if !distinct(&row.stages) || (role == Role::General) != !row.stages.is_empty() {
+    if !distinct(&row.stages) || (role == Role::General) == row.stages.is_empty() {
         return Err("module stage declarations invalid".into());
     }
     if role == Role::General {
@@ -232,9 +236,7 @@ fn validate(
                 .fields
                 .keys()
                 .any(|key| !build_catalog::valid_key(key))
-            || !crate::endpoint_contract::valid_placeholders(
-                endpoint.fields.values().map(String::as_str),
-            )
+            || !endpoint_contract::valid_placeholders(endpoint.fields.values().map(String::as_str))
     }) {
         return Err("module endpoint declaration invalid".into());
     }

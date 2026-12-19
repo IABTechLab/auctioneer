@@ -1665,6 +1665,10 @@ fn core_module_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
                 "auctioneer_config::policy::OperatorPolicy",
             ),
             ("BidderSettings", "auctioneer_provider::BidderSettings"),
+            (
+                "ModulePolicy",
+                "auctioneer_provider::module_settings::ModulePolicy",
+            ),
         ],
     )?;
     for expected in [
@@ -1708,7 +1712,7 @@ fn core_module_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
         .attrs
         .retain(|attribute| !literal_doc(attribute));
     let supported: syn::ItemType = syn::parse_quote! {
-        pub type AuctioneerAppConfig = SharedAppConfig<BidderSettings, auctioneer_provider::module_settings::ModulePolicy>;
+        pub type AuctioneerAppConfig = SharedAppConfig<BidderSettings, ModulePolicy>;
     };
     same(Owner::Caller(CoreConfigRoot), &declaration, &supported)
 }
@@ -9146,6 +9150,11 @@ pub(super) mod tests {
                 CallerUnit::CoreConfigRoot,
                 "auctioneer_config",
                 "SharedAppConfig",
+            ),
+            (
+                CallerUnit::CoreConfigRoot,
+                "auctioneer_provider",
+                "ModulePolicy",
             ),
             (CallerUnit::OpenRtbRoot, "prepare", "PrepareLimits"),
             (CallerUnit::RuntimeRoot, "budget", "ResolvedIsolateLimits"),

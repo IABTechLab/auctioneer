@@ -641,6 +641,7 @@ mod tests {
 
     #[test]
     fn configured_modules_refuse_in_every_effective_policy_entrypoint_until_wired() {
+        use validator::Validate as _;
         let catalog = catalog(infos());
         let host = auctioneer_config_data::product_host_default();
         let account = auctioneer_config_data::product_account_default();

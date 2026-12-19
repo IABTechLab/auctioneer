@@ -6,6 +6,7 @@ use crate::module_manifest::{Adapter, Manifest, Role, SettingKind};
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Render closed settings objects for linked role owners, with no instance tags.
 ///
@@ -35,10 +36,12 @@ pub fn render(
         TokenStream::new()
     };
     Ok(quote! {
+        use ::std::fmt::{Formatter, Result as FmtResult};
+        use ::auctioneer_config::modules::ModulePolicy as SharedModulePolicy;
         #decoder
         #optional
         #(#roles)*
-        pub type ModulePolicy = ::auctioneer_config::modules::ModulePolicy<
+        pub type ModulePolicy = SharedModulePolicy<
             enrichment::SettingsMap, analytics::SettingsMap, general::SettingsMap>;
     }
     .to_string())
@@ -50,7 +53,7 @@ pub fn render(
 /// Refuses invalid identifiers or non-UTF-8 source paths.
 pub fn render_sources(
     discovery: &Discovery,
-    crate_dir: &std::path::Path,
+    crate_dir: &Path,
     role: Role,
     adapter: Adapter,
     features: &BTreeSet<String>,
@@ -63,8 +66,8 @@ pub fn render_sources(
             .join(role.name())
             .join(&row.key)
             .join("mod.rs");
-        let path = path.to_str().ok_or("non UTF-8 module source path")?;
-        owners.push(quote! { #[path = #path] pub(crate) mod #name; });
+        let source = path.to_str().ok_or("non UTF-8 module source path")?;
+        owners.push(quote! { #[path = #source] pub(crate) mod #name; });
     }
     Ok(quote! { #(#owners)* }.to_string())
 }
@@ -92,6 +95,7 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
     };
     Ok(quote! {
         pub mod #name {
+            use ::std::fmt::{Debug, Formatter, Result as FmtResult};
             #(#owners)*
             #[derive(Default, ::serde::Serialize)]
             pub struct SettingsMap {
@@ -109,9 +113,9 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
             impl ::validator::Validate for SettingsMap {
                 fn validate(&self) -> Result<(), ::validator::ValidationErrors> { #validate }
             }
-            impl ::std::fmt::Debug for SettingsMap {
-                fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                    formatter.write_str("ModuleSettings(<redacted>)")
+            impl Debug for SettingsMap {
+                fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+                    f.write_str("ModuleSettings(<redacted>)")
                 }
             }
         }
@@ -157,7 +161,8 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
         quote! { Ok(()) }
     } else {
         quote! {
-            let invalid = false #(|| self.#secret_fields.as_deref().is_some_and(|value| !crate::bidder_settings::is_valid_secret_reference(value)))*;
+            let invalid = [#(self.#secret_fields.as_deref()),*].into_iter().flatten()
+                .any(|value| !is_valid_secret_reference(value));
             if invalid {
                 let mut errors = ::validator::ValidationErrors::new();
                 errors.add("settings", ::validator::ValidationError::new("invalid_module_secret_reference"));
@@ -165,8 +170,15 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
             } else { Ok(()) }
         }
     };
+    let secret_validation_import = if secret_fields.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { use crate::bidder_settings::is_valid_secret_reference; }
+    };
     Ok(quote! {
         pub mod #name {
+            use ::std::fmt::{Debug, Formatter, Result as FmtResult};
+            #secret_validation_import
             #[derive(Default, ::serde::Serialize)]
             pub struct Settings {
                 #(#[serde(skip_serializing_if = "Option::is_none")] pub #fields: Option<#types>,)*
@@ -194,9 +206,9 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
                     Ok(Self { settings: fields.settings })
                 }
             }
-            impl ::std::fmt::Debug for Settings {
-                fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                    formatter.write_str("ModuleSettings(<redacted>)")
+            impl Debug for Settings {
+                fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+                    f.write_str("ModuleSettings(<redacted>)")
                 }
             }
         }
@@ -210,6 +222,7 @@ mod tests {
     use quote::ToTokens as _;
     use serde_json::json;
     use std::collections::BTreeSet;
+    use std::path::Path;
 
     fn child<'a>(items: &'a [syn::Item], name: &str) -> &'a [syn::Item] {
         let module = items
@@ -338,7 +351,7 @@ mod tests {
                 let syn::Lit::Str(path) = &value.lit else {
                     panic!("literal source binding");
                 };
-                assert_eq!(std::path::Path::new(&path.value()), source);
+                assert_eq!(Path::new(&path.value()), source);
             }
         }
     }
