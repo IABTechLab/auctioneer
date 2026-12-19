@@ -657,6 +657,12 @@ CI remains required. The effective runtime validator retains
     no resurrection, empty/duplicate inputs, population bounds, atomic refusal
     and ignored-error taint. It is caller-funded staging, not an activation or
     privacy grant; every stage still needs its full owner-specific commit.
+    Hosted RED at `77a39a7`, secure job `155722409806`, executed all eleven
+    new cases: the borrowed-storage identity control passed and the ten
+    missing-operation/refusal cases failed. The provider summary was
+    `1238 passed; 10 failed; 9 ignored; 0 measured; 0 filtered out`, exit 101.
+    Those nine existing environmental ignores are unchanged. Implementation
+    follows this assertion RED; current-head GREEN remains required.
 - [ ] Extend existing folder/manifest scanning and quote/syn generation for
   the three roles; keep concrete settings and borrowed `validate_config` with
   each provider. Validate activation/order in the one runtime publication.
@@ -690,6 +696,11 @@ source-proof manifest, recognizers and completion/refusal controls.
   credential allowance before observations; do not invent a number to unblock
   hooks or treat existing reservations as free funding. Unfunded activation
   refuses without provider construction or invocation.
+  The maintainer selected required, no-default runtime timing inputs on
+  2026-12-19. Implement the specified strict request/analytics timing objects
+  and role-dependent semantic requiredness before owner callbacks; preserve
+  name/stage precedence. This decides the input contract, not numerical
+  adequacy, host capacity, storage funding or serving activation.
 - [ ] Preserve the source proofs and `CommonSourceComplete`; add hosted RED/
   GREEN controls for each new seam and all missing-owner/limits refusals.
   Recheck prospective whole-request commits and supplemented receiver limits

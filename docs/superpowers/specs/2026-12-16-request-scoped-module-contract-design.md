@@ -974,6 +974,41 @@ There is no module-parallel scheduler or analytics wait on the response path.
 
 ### Enrichment and the bidder window
 
+Implementation decision, 2026-12-19: the maintainer selected required operator
+timing settings in the existing runtime publication, with no numerical defaults.
+`ModulePolicy` gains optional, object-only `request_timing` and
+`analytics_timing` sections. A supplied request-timing object requires both
+`minimum_bidder_window_ms: u64` and `construction_allowance_ms: u64`;
+an analytics-timing object requires `total_lifetime_ms: u64`. Every supplied
+value must be a positive integer. Missing members, explicit null, arrays,
+unknown members, fractions, negative values and out-of-representation numbers
+refuse; omission of a whole section remains distinct from a zero/default value.
+The ordinary structural traversal validates supplied values even when inactive.
+
+Generated semantic admission checks all linked names and stage support first,
+then requires request timing for a nonempty enrichment list or either General
+request-stage list, and analytics timing for a nonempty analytics list. A
+response-only General configuration requires neither timing section. Inactive
+supplied settings alone require neither. Timing failure precedes owner callbacks
+and returns only fixed field/reason identifiers: `modules.request_timing` or
+`modules.analytics_timing`, with `required` or `invalid`. Existing unknown-name
+and unsupported-stage precedence and once-per-owner validation are preserved.
+The timing gate reuses each timing object's same `Validate` implementation;
+it also refuses invalid supplied timing on a programmatically constructed
+policy before any owner callback. This is not a second timing parser or a
+replacement for the preceding whole-policy structural traversal.
+
+These are requested timing inputs, not a second configuration, host capability
+or numerical resource proof. Effective admission still validates feasibility
+against the installed policy/host; invocation uses the actual original cutoff,
+including any shorter request or outer deadline. Freeze admitted values for
+that operation. Never silently reduce its protected window, fit an allowance
+to an observation, reset the batch construction allowance per receiver, or
+treat a configured number as proof of bounded synchronous work. Analytics'
+one completion-anchored lifetime still needs independently qualified host
+capacity and overlapping storage. Until those existing gates close, the
+common `ModulesUnavailable` refusal remains unchanged.
+
 Enrichment and bidder work retain the original auction cutoff and existing
 host capacity domain. Each enrichment allowance is bounded by the remaining
 auction time minus a policy-validated positive minimum bidder window. If that
