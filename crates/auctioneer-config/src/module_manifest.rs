@@ -1,7 +1,7 @@
 //! Data-only declarations for non-bidder provider owners, never activation grants.
 
 use crate::bidder_manifest::{EndpointSchema, Provenance};
-use crate::modules::GeneralStage;
+use crate::modules::{DataAccess, GeneralStage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -33,27 +33,6 @@ pub enum Adapter {
     Cloudflare,
     Fastly,
     Spin,
-}
-
-/// Declaring access is a requirement, not a privacy permission.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Access {
-    #[default]
-    Omit,
-    Optional,
-    Required,
-}
-
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct DataAccess {
-    #[serde(default)]
-    pub ufpd: Access,
-    #[serde(default)]
-    pub precise_geo: Access,
-    #[serde(default)]
-    pub transaction_ids: Access,
 }
 
 /// Immutable disclosure requirements; General must not invent a recipient.

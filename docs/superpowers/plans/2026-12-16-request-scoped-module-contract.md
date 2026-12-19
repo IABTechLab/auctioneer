@@ -675,6 +675,21 @@ CI remains required. The effective runtime validator retains
 - [ ] Extend existing folder/manifest scanning and quote/syn generation for
   the three roles; keep concrete settings and borrowed `validate_config` with
   each provider. Validate activation/order in the one runtime publication.
+  General registration checkpoint, 2026-12-19: use the specification's exact
+  `GeneralRegistration` descriptor and `general::registrations()` over one
+  generated `COMPILED_GENERAL` slice. Derive it from the same linked rows as
+  settings, in key order, including an empty slice. Move existing `Access` and
+  `DataAccess` verbatim to the shared config model; retire the build-only paths.
+  Bind `create_general` through its concrete `GeneralFactory<Settings>` and
+  borrow only the matching entry, never a default or cloned aggregate. Extend
+  the existing synthetic settings child/consumer, not the serving catalog or
+  a new build/test target. First obtain hosted RED for a missing descriptor
+  and a nonempty settings-borrowing factory. Preserve all existing semantic
+  controls; assert validation cannot construct, independently varied access
+  declarations, exact stages and settings-presence behavior. Then generate
+  the descriptors and require hosted GREEN. These are compile/lifetime
+  controls, not canonical runtime fakes, funding or activation; the common
+  effective validator still refuses modules.
 - [ ] Give the canonical feature-gated fake of each role its one test-only
   manifest and generated isolated harness catalog. Test serving exclusion both
   with and without test support; add no production fake or hand-listed factory.
@@ -730,12 +745,18 @@ source-proof manifest, recognizers and completion/refusal controls.
     `443 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`, plus
     `9 passed; 0 failed` root-shape controls. All five named timing controls
     passed. This is structural-model GREEN, not semantic or runtime acceptance.
-  - [ ] Complete the generated semantic consumer's GREEN. At that same head,
+  - [x] Complete the generated semantic consumer's GREEN. At that same head,
     job `155742204881` refused its initial synthetic library build on the
     existing `child Cargo output limit`: `23 passed; 1 failed; 0 ignored`.
     The underlying child result is unconfirmed because the runner discarded
     its captured output. Preserve the original cap and failure, emit only
     bounded prefixes after kill/reap, and diagnose the next hosted run.
+    The unchanged bounded diagnostics exposed an `unused_braces` error in
+    generated settings validation, not an output-volume allowance problem.
+    Replacing adjacent generated blocks with one shared borrowed helper at
+    `2d00f3e` passed hosted job `155750109144`: `test result: ok. 25 passed;
+    0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 364.30s`,
+    followed by successful strict linting. No cap or old assertion changed.
 - [ ] Preserve the source proofs and `CommonSourceComplete`; add hosted RED/
   GREEN controls for each new seam and all missing-owner/limits refusals.
   Recheck prospective whole-request commits and supplemented receiver limits

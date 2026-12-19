@@ -407,6 +407,7 @@ mod tests {
             ("enrichment", "fake_enrichment_settings"),
             ("analytics", "fake_analytics_settings"),
             ("general", "fake_general_settings"),
+            ("general", "fake_sibling_settings"),
         ] {
             let directory = provider.join("src").join(role).join(key);
             fs::create_dir_all(&directory).unwrap();
@@ -426,8 +427,18 @@ mod tests {
                     "bidder_request",
                     "raw_bidder_response"
                 ]);
+                manifest["data_access"] = serde_json::json!({
+                    "ufpd": "required", "precise_geo": "optional", "transaction_ids": "omit"
+                });
             } else {
                 manifest["recipient"] = serde_json::json!({"vendor_id": 1_u16, "purposes": [1_u8]});
+            }
+            if key == "fake_sibling_settings" {
+                manifest["resource_contract"] = serde_json::json!("fake_sibling_contract");
+                manifest["data_access"] = serde_json::json!({
+                    "ufpd": "optional", "precise_geo": "omit", "transaction_ids": "required"
+                });
+                manifest["stages"] = serde_json::json!(["bidder_request"]);
             }
             fs::write(
                 directory.join(format!("{role}.toml")),
@@ -436,6 +447,15 @@ mod tests {
             .unwrap();
             let family = quote::format_ident!("{role}");
             let owner = quote::format_ident!("{key}");
+            let factory = if role == "general" {
+                general_factory_probe(if key == "fake_general_settings" {
+                    7
+                } else {
+                    13
+                })
+            } else {
+                TokenStream::new()
+            };
             let source = quote::quote! {
                 use crate::{ModuleConfigError, ModuleConfigInput};
                 use crate::module_settings::#family::#owner::Settings;
@@ -467,8 +487,54 @@ mod tests {
                     }
                     Ok(())
                 }
+                #factory
             };
             fs::write(directory.join("mod.rs"), source.to_string()).unwrap();
+        }
+    }
+
+    fn general_factory_probe(rejection_threshold: i64) -> TokenStream {
+        quote::quote! {
+            // A compiler-only borrower, not the canonical runtime fake or a qualified owner.
+            struct FactoryProbe<'cfg> { settings: Option<&'cfg Settings> }
+            pub fn create_general<'cfg>(settings: Option<&'cfg Settings>)
+                -> Box<dyn crate::general::GeneralModule + 'cfg>
+            {
+                assert!(!settings.is_some_and(|value|
+                    value.validation_control.as_deref() == Some("forbid_factory")));
+                Box::new(FactoryProbe { settings })
+            }
+            impl crate::general::GeneralModule for FactoryProbe<'_> {
+                fn processed_auction_request(
+                    &self, _facts: &crate::general::ProcessedFacts<'_>,
+                    _actions: &mut dyn crate::general::ProcessedActions,
+                ) -> Result<crate::general::AuctionDecision, crate::general::GeneralError> {
+                    Ok(crate::general::AuctionDecision::Continue)
+                }
+                fn bidder_request(
+                    &self, _facts: &crate::general::BidderFacts<'_>,
+                    _actions: &mut dyn crate::general::BidderActions,
+                ) -> Result<crate::general::ReceiverDecision, crate::general::GeneralError> {
+                    Ok(if self.settings.and_then(|value| value.threshold) == Some(#rejection_threshold) {
+                        crate::general::ReceiverDecision::RejectReceiver
+                    } else { crate::general::ReceiverDecision::Continue })
+                }
+                fn raw_bidder_response(
+                    &self, _facts: &crate::general::RawResponseFacts<'_>,
+                    _actions: &mut dyn crate::general::RawResponseActions,
+                ) -> Result<(), crate::general::GeneralError> { Ok(()) }
+                fn all_processed_bid_responses(
+                    &self, _facts: &crate::general::AggregateFacts<'_>,
+                    _actions: &mut dyn crate::general::AggregateActions,
+                ) -> Result<crate::general::AuctionDecision, crate::general::GeneralError> {
+                    Err(crate::general::GeneralError::UnsupportedStage)
+                }
+                fn auction_response(&self, _facts: &crate::general::FinalFacts<'_>)
+                    -> Result<crate::general::AuctionDecision, crate::general::GeneralError>
+                {
+                    Err(crate::general::GeneralError::UnsupportedStage)
+                }
+            }
         }
     }
 
@@ -617,10 +683,71 @@ mod tests {
         }
     }
 
+    fn module_registration_controls() -> TokenStream {
+        quote::quote! {
+            use auctioneer_provider::general::{self, GeneralError, ReceiverDecision};
+            let declared = general::registrations();
+            assert_eq!(declared.len(), 2, "each linked owner must be registered once despite multiple stages");
+            assert_eq!(declared.iter().map(|entry| entry.key).collect::<Vec<_>>(),
+                ["fake_general_settings", "fake_sibling_settings"]);
+            let registration = &declared[0];
+            assert_eq!(registration.key, "fake_general_settings");
+            assert_eq!(registration.resource_contract, "fake_settings_contract");
+            assert_eq!(serde_json::to_value(&registration.data_access).unwrap(), json!({
+                "ufpd": "required", "precise_geo": "optional", "transaction_ids": "omit"
+            }));
+            assert_eq!(serde_json::to_value(registration.stages).unwrap(), json!([
+                "processed_auction_request", "bidder_request", "raw_bidder_response"
+            ]));
+            assert_eq!(declared[1].resource_contract, "fake_sibling_contract");
+            assert_eq!(serde_json::to_value(&declared[1].data_access).unwrap(), json!({
+                "ufpd": "optional", "precise_geo": "omit", "transaction_ids": "required"
+            }));
+            assert_eq!(serde_json::to_value(declared[1].stages).unwrap(), json!(["bidder_request"]));
+            let no_construction: ModulePolicy = serde_json::from_value(json!({
+                "general": {"bidder_request": ["fake_general_settings"]},
+                "request_timing": {"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64},
+                "general_settings": {"fake_general_settings": {"settings": {
+                    "validation_control": "forbid_factory"
+                }}, "fake_sibling_settings": {"settings": {"validation_control": "forbid_factory"}}}
+            })).unwrap();
+            no_construction.validate().unwrap();
+            validate_config(&no_construction).unwrap();
+            struct NoActions;
+            impl general::BidderActions for NoActions {
+                fn add_blocking(&mut self, _change: general::BlockingAddition<'_>) -> Result<(), GeneralError> {
+                    panic!("the borrowing probe must not propose actions")
+                }
+            }
+            let facts = general::BidderFacts {
+                receiver: general::ReceiverFacts { original_index: 3, requested: "fake_alias", canonical: "fake_bidder" },
+                root: general::RootBlocks { advertiser_domains: None, app_bundles: None, categories: None, taxonomy: None },
+                impressions: &[],
+            };
+            let borrowed: ModulePolicy = serde_json::from_value(json!({
+                "general_settings": {
+                    "fake_general_settings": {"settings": {"threshold": 7_i64}},
+                    "fake_sibling_settings": {"settings": {"threshold": 13_i64}}
+                }
+            })).unwrap();
+            let settings = borrowed.general_settings.as_ref();
+            let empty_map = auctioneer_provider::module_settings::general::SettingsMap::default();
+            for declaration in declared {
+                let module = (declaration.factory)(settings);
+                assert_eq!(module.bidder_request(&facts, &mut NoActions), Ok(ReceiverDecision::RejectReceiver));
+                let absent = (declaration.factory)(None);
+                assert_eq!(absent.bidder_request(&facts, &mut NoActions), Ok(ReceiverDecision::Continue));
+                let empty = (declaration.factory)(Some(&empty_map));
+                assert_eq!(empty.bidder_request(&facts, &mut NoActions), Ok(ReceiverDecision::Continue));
+            }
+        }
+    }
+
     fn assert_module_settings_consumer(harness: &Harness) {
         let membership_controls = module_membership_controls();
         let callback_controls = module_callback_controls();
         let timing_controls = module_timing_controls();
+        let registration_controls = module_registration_controls();
         let source = quote::quote! {
             use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
             use auctioneer_provider::ModuleConfigError;
@@ -663,6 +790,7 @@ mod tests {
                 #membership_controls
                 #callback_controls
                 #timing_controls
+                #registration_controls
                 policy.general.bidder_request.clear();
                 policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
                 policy.validate().expect_err("inactive supplied settings are still validated");
