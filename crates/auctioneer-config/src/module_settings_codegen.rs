@@ -153,18 +153,48 @@ fn render_admission(
             });
         }
     }
+    let timing = render_timing_admission();
     Ok(quote! {
-        #[doc = "Check compiled membership and borrowed owner semantics after structural validation."]
+        #[doc = "Check compiled membership, timing and borrowed owner semantics after structural validation."]
         #[doc = "This does not grant runtime activation, qualification or resource admission."]
         #[doc = ""]
         #[doc = "# Errors"]
-        #[doc = "Returns fixed membership/stage or owner-declared field/reason identifiers."]
+        #[doc = "Returns fixed membership/stage/timing or owner-declared field/reason identifiers."]
         pub fn validate_config(policy: &ModulePolicy) -> Result<(), ModuleConfigError> {
             #(#memberships)*
+            #timing
             #(#callbacks)*
             Ok(())
         }
     })
+}
+
+fn render_timing_admission() -> TokenStream {
+    quote! {
+        {
+            use ::validator::Validate as _;
+            if let Some(timing) = &policy.request_timing {
+                timing.validate().map_err(|_error| ModuleConfigError {
+                    field: "modules.request_timing", reason: "invalid"
+                })?;
+            }
+            if policy.request_timing.is_none()
+                && (!policy.enrichment.is_empty()
+                    || !policy.general.processed_auction_request.is_empty()
+                    || !policy.general.bidder_request.is_empty())
+            {
+                return Err(ModuleConfigError { field: "modules.request_timing", reason: "required" });
+            }
+            if let Some(timing) = &policy.analytics_timing {
+                timing.validate().map_err(|_error| ModuleConfigError {
+                    field: "modules.analytics_timing", reason: "invalid"
+                })?;
+            }
+            if policy.analytics_timing.is_none() && !policy.analytics.is_empty() {
+                return Err(ModuleConfigError { field: "modules.analytics_timing", reason: "required" });
+            }
+        }
+    }
 }
 
 fn general_stage(stage: GeneralStage) -> TokenStream {

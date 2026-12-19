@@ -491,7 +491,8 @@ mod tests {
             unsupported.validate().unwrap();
             assert_eq!(validate_config(&unsupported), Err(ModuleConfigError { field: "modules.general", reason: "unsupported_stage" }));
             let missing: ModulePolicy = serde_json::from_value(json!({
-                "general": {"bidder_request": ["fake_general_settings"]}
+                "general": {"bidder_request": ["fake_general_settings"]},
+                "request_timing": {"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64}
             })).unwrap();
             missing.validate().unwrap();
             assert_eq!(validate_config(&missing), Err(ModuleConfigError { field: "fake_settings", reason: "fake_required" }));
@@ -517,6 +518,7 @@ mod tests {
             assert_eq!(validate_config(&earlier_probe), Err(ModuleConfigError { field: "fake_validation_calls", reason: "fake_zero" }));
             let multiple_stages: ModulePolicy = serde_json::from_value(json!({
                 "general": {"bidder_request": ["fake_general_settings"], "raw_bidder_response": ["fake_general_settings"]},
+                "request_timing": {"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64},
                 "general_settings": {"fake_general_settings": {"settings": {"validation_control": "record"}}}
             })).unwrap();
             multiple_stages.validate().unwrap();
@@ -541,6 +543,11 @@ mod tests {
                     let mut value = json!({(aggregate.clone()): {(owner): {"settings": {"require_banner": true}}}});
                     if active {
                         value[role] = if role == "general" { json!({"bidder_request": [owner], "raw_bidder_response": [owner]}) } else { json!([owner]) };
+                        if role == "analytics" {
+                            value["analytics_timing"] = json!({"total_lifetime_ms": 31_u64});
+                        } else {
+                            value["request_timing"] = json!({"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64});
+                        }
                     }
                     let candidate: ModulePolicy = serde_json::from_value(value).unwrap();
                     candidate.validate().unwrap();
@@ -622,6 +629,7 @@ mod tests {
             fn main() {
                 let wire = json!({
                     "general": {"bidder_request": ["fake_general_settings"]},
+                    "request_timing": {"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64},
                     "general_settings": {"fake_general_settings": {"settings": {
                         "blocked_domains": ["example.net"], "require_banner": false,
                         "threshold": 0, "credential_reference": "fake_private_reference"

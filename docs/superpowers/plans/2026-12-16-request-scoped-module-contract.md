@@ -652,7 +652,7 @@ CI remains required. The effective runtime validator retains
   Use distinct role interfaces, not a universal module callback. Preserve the
   existing Bidder trait and sinks. No async, I/O, secret store or engine/SDK
   types enter the provider owner.
-  - [ ] Implement the specified borrowed General membership primitive with
+  - [x] Implement the specified borrowed General membership primitive with
     hosted tests-first controls for intersection, exclusion, stable order,
     no resurrection, empty/duplicate inputs, population bounds, atomic refusal
     and ignored-error taint. It is caller-funded staging, not an activation or
@@ -661,8 +661,11 @@ CI remains required. The effective runtime validator retains
     new cases: the borrowed-storage identity control passed and the ten
     missing-operation/refusal cases failed. The provider summary was
     `1238 passed; 10 failed; 9 ignored; 0 measured; 0 filtered out`, exit 101.
-    Those nine existing environmental ignores are unchanged. Implementation
-    follows this assertion RED; current-head GREEN remains required.
+    Those nine existing environmental ignores are unchanged. Hosted GREEN at
+    `bb2ddf2`, default-workspace job `155728201979`, executed all eleven cases
+    successfully: `1248 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out`.
+    That overall run still failed the separate timing tests-first controls;
+    it is not whole-feature acceptance or a claim that General hooks are wired.
 - [ ] Extend existing folder/manifest scanning and quote/syn generation for
   the three roles; keep concrete settings and borrowed `validate_config` with
   each provider. Validate activation/order in the one runtime publication.
@@ -701,6 +704,20 @@ source-proof manifest, recognizers and completion/refusal controls.
   and role-dependent semantic requiredness before owner callbacks; preserve
   name/stage precedence. This decides the input contract, not numerical
   adequacy, host capacity, storage funding or serving activation.
+  Hosted tests-first at `bb2ddf2` confirmed both boundaries. Secure job
+  `155728201824` reported `438 passed; 3 failed; 0 ignored`: only the three
+  new positive timing controls failed on absent fields. Settings compiler job
+  `155728201885` reported `23 passed; 1 failed; 0 ignored`; its actual consumer
+  reached `active roles must not acquire default timing: ()`. Neither failure
+  was a compiler/setup error. The implementation reuses the shared object
+  guard and `Validate`, and adds generated requiredness before callbacks.
+  Existing semantic controls receive explicit valid timing where needed;
+  their assertions and invocation/build populations remain unchanged.
+  The added inline policy fields change compiler-owned layout. Reuse the
+  temporary independent GNU capture in the existing CLI owner before changing
+  exact size expectations; remove that diagnostic after recording the witness.
+  No expected value is inferred from a failing assertion or fitted to its
+  difference, and no macOS, musl or guest witness is implied.
 - [ ] Preserve the source proofs and `CommonSourceComplete`; add hosted RED/
   GREEN controls for each new seam and all missing-owner/limits refusals.
   Recheck prospective whole-request commits and supplemented receiver limits

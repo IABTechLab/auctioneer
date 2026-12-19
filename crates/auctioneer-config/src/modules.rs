@@ -13,6 +13,10 @@ use crate::object::{ObjectFields, deserialize_fields, deserialize_optional_objec
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use validator::{Validate, ValidationError, ValidationErrors};
 
+mod timing;
+
+pub use timing::{ModuleAnalyticsTiming, ModuleRequestTiming};
+
 /// Supported local policy operations; raw HTTP entry and exit are not stages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +43,20 @@ pub struct ModulePolicy<E: Validate, A: Validate, G: Validate> {
     pub analytics: Vec<String>,
     #[serde(default)]
     pub general: GeneralStages,
+    /// Explicit operator requests, never host capability or latency guarantees.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub request_timing: Option<ModuleRequestTiming>,
+    /// One requested lifetime anchored at successful response completion.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub analytics_timing: Option<ModuleAnalyticsTiming>,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_object",
@@ -101,6 +119,8 @@ impl<E: Validate, A: Validate, G: Validate> Default for ModulePolicy<E, A, G> {
             enrichment: Vec::new(),
             analytics: Vec::new(),
             general: GeneralStages::default(),
+            request_timing: None,
+            analytics_timing: None,
             enrichment_settings: None,
             analytics_settings: None,
             general_settings: None,
@@ -153,6 +173,12 @@ impl<E: Validate, A: Validate, G: Validate> Validate for ModulePolicy<E, A, G> {
             }
         }
         errors.merge_self("general", self.general.validate());
+        if let Some(timing) = &self.request_timing {
+            errors.merge_self("request_timing", timing.validate());
+        }
+        if let Some(timing) = &self.analytics_timing {
+            errors.merge_self("analytics_timing", timing.validate());
+        }
         if let Some(settings) = &self.enrichment_settings {
             errors.merge_self("enrichment_settings", settings.validate());
         }
