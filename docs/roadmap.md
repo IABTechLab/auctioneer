@@ -519,8 +519,9 @@ Raw HTTP/JSON entry and exit rewriting remain excluded. The existing `Bidder`
 interface remains in place. The chosen pure provider
 owner is `auctioneer-provider`, migrating the existing bidder crate into the same
 owner. Preserve Bidder behavior and update its crate imports/dependencies,
-discovery roots and consuming host evidence in a separately reviewed,
-rename-only first PR under #69, before module implementation. Preserve all
+discovery roots and consuming host evidence in the isolated, behavior-preserving
+rename-only first code checkpoint under #69 in #287, before module semantics.
+Preserve all
 fixture attributes/bytes/digests, current CLI/config/CI/formatter/fixture-gate
 path consumers and before/after test/feature/dispatch populations; dated
 evidence stays byte-identical history. Use distinct

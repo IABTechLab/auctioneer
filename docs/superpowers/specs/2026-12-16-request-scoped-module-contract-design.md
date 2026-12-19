@@ -5,8 +5,10 @@ Date: 2026-12-16
 Issue: [#43](https://github.com/IABTechLab/auctioneer/issues/43), under
 [Hooks and Modules #22](https://github.com/IABTechLab/auctioneer/issues/22).
 
-Status: Proposed contract for user and planning-PR review. This document does
-not authorize runtime implementation or claim module support has shipped.
+Status: Contract correction and runtime implementation in PR #287. The
+maintainer explicitly requested the implementation in this same PR on
+2026-12-18. This authorization does not claim module support has shipped or
+waive source receipts, funding, target acceptance or review.
 
 Amendment, 2026-12-18: after #282's post-merge review, the maintainer directed
 one combined PR for these planning corrections and #43's documentation
@@ -17,8 +19,14 @@ enrichment `tmax` calculation with a reviewed construction/credential allowance
 and dispatch fence, and the shared protected bidder window with deadline-first,
 fail-closed General outcomes. This approves the planning direction, not numeric
 allowances, runtime changes or the future four-seam #268 receipt amendment.
-The combined-PR exception covers only this documentation delivery, not #69's
-separately reviewed runtime implementation or any other cycle's process.
+The initial combined-PR exception covered documentation delivery only. The
+later maintainer instructions, "we should do implementation here too" and
+"can you start implementation in the same PR", expand #287 to include #69's
+runtime work. Keep the owner migration as its first isolated, behavior-preserving
+code commit rather than a separate PR. This supersedes the separate-PR
+sequencing below, not its preservation controls or the four-seam #268 receipt,
+numeric funding, host acceptance and current-head review requirements. Do not
+close #69 on a rename or staged interface alone.
 
 ## Purpose and delivery boundary
 
@@ -28,8 +36,9 @@ activation, ordering, typed data access, privacy, resource ownership and
 cancellation. Each role keeps an interface suited to its work. The existing
 `Bidder` trait and bidder manifests remain the bidder protocol contract.
 
-This issue delivers the lifecycle and isolation specification. Runtime wiring
-belongs to [#69](https://github.com/IABTechLab/auctioneer/issues/69), followed by
+Issue #43 delivers the lifecycle and isolation specification. Runtime wiring
+belongs to [#69](https://github.com/IABTechLab/auctioneer/issues/69), implemented
+in the same PR under the later maintainer direction, followed by
 representative composed acceptance in
 [#85](https://github.com/IABTechLab/auctioneer/issues/85). Each implementation
 still ships its own unit, failure, resource and privacy controls; #85 cannot
@@ -86,9 +95,9 @@ analytics and General hooks. Rename/move
 that existing implementation owner rather than introducing a parallel bidder
 framework. Preserve the `Bidder` trait's semantics and its existing bidder
 folder/discovery/test contracts; enrichment, analytics and General retain
-separate role contracts. The crate import path deliberately changes in the coordinated runtime
-migration, not in this planning PR. No runtime crate or dependency is created,
-renamed or moved here.
+separate role contracts. The crate import path deliberately changes in the
+coordinated runtime migration within #287. This is one existing crate renamed,
+not an additional implementation owner or a compatibility facade.
 
 ## Provider code structure
 
@@ -109,11 +118,12 @@ into these bounded views. Privacy consumes neutral config-owned recipient
 declarations, not executable factories. Config-data publication, when needed,
 reads only manifest data through config build support, never provider code.
 
-The migration is the first, separately reviewed **rename-only PR** under #69.
-Land it before any module implementation PR. It moves the existing bidder-owned
+The migration is the first isolated **rename-only code commit** under #69 in
+#287, as directed by the 2026-12-18 runtime-scope amendment. Verify it before
+layering module semantics onto that owner. It moves the existing bidder-owned
 code, settings exports, budgeted sinks, sealed types, generated wiring, captures
 and `test_support::fake_bidder`; it adds no module implementation, behavior,
-feature or general refactor. It references #69 without closing that issue.
+feature or general refactor. That checkpoint references #69 without closing it.
 Preserve all assertions, feature/target membership and discovered bidder/test
 populations; a rename cannot retire a bidder or silently skip its tests.
 
@@ -569,7 +579,7 @@ Its `requested_key_writes`, `caller_handoffs` and `run_locals` checks in
 impression nonexpansion through the scrub/legacy-projection-to-admission
 handoff. Receiver-local blocking additions can grow those impressions, so
 placing this new stage inside that window is not covered by the receipt.
-The preceding rename-only PR preserves equivalent checks under renamed paths;
+The preceding rename-only code checkpoint preserves equivalent checks under renamed paths;
 a path migration is not permission to relax them.
 
 #69 has a named prerequisite for module implementation: obtain maintainer
@@ -1102,8 +1112,9 @@ those controls.
     bidder identities, captures, generated settings, public trait behavior,
     required-feature test populations and actual dispatch. Update consuming
     workspace/host imports and source receipts together; rename success is not
-    evidence that coverage or behavior survived. Land the owner rename in its
-    own behavior-preserving PR before module code. The consumer inventory must
+    evidence that coverage or behavior survived. Verify the owner rename as
+    the first isolated behavior-preserving code commit before module code in
+    this PR. The consumer inventory must
     include .gitattributes effective fixture attributes, active capture-manifest
     path/digest/byte joins, fixture exemptions/formatter ignores, all CI/package
     selectors and scripts, CLI/config roots and current proof inputs. Preserve
@@ -1229,6 +1240,8 @@ schema qualification requirements remain in force.
 No concrete vendor roster, provider payload, numerical module reserve, new issue or
 project-field value is invented by this design. Those decisions belong to
 their named downstream owners and must pass their applicable review before
-activation. The immediate deliverable is the #43 contract and its reviewed
-delivery plan; runtime changes follow in their own approved implementation
-cycle.
+activation. PR #287 delivers the corrected #43 contract and the #69 runtime
+implementation together under the maintainer's 2026-12-18 scope amendment.
+Pending concrete API, source-receipt and funding decisions hold the affected
+runtime tasks; they do not restore a documentation-only merge or permit
+closure of #69 on a partial implementation.

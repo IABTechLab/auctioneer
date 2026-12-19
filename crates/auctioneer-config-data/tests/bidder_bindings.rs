@@ -12,6 +12,52 @@ mod tests {
     use std::ptr;
 
     #[test]
+    fn executable_provider_has_one_workspace_owner_without_a_bidder_facade() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .unwrap();
+        let manifest: toml::Table =
+            toml::from_str(&fs::read_to_string(workspace.join("Cargo.toml")).unwrap()).unwrap();
+        let members = manifest["workspace"]["members"].as_array().unwrap();
+        assert_eq!(
+            members
+                .iter()
+                .filter(|member| member.as_str() == Some("crates/auctioneer-provider"))
+                .count(),
+            1,
+            "the four provider families must share one implementation owner"
+        );
+        assert!(
+            members
+                .iter()
+                .all(|member| { member.as_str() != Some("crates/auctioneer-bidder") })
+        );
+        let dependencies = manifest["workspace"]["dependencies"].as_table().unwrap();
+        assert_eq!(
+            dependencies["auctioneer-provider"]["path"].as_str(),
+            Some("crates/auctioneer-provider")
+        );
+        assert!(!dependencies.contains_key("auctioneer-bidder"));
+        assert!(!workspace.join("crates/auctioneer-bidder").exists());
+        let owner: toml::Table = toml::from_str(
+            &fs::read_to_string(workspace.join("crates/auctioneer-provider/Cargo.toml")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            owner["package"]["name"].as_str(),
+            Some("auctioneer-provider")
+        );
+        for name in owner["dependencies"].as_table().unwrap().keys() {
+            assert!(
+                !name.starts_with("edgezero-")
+                    && !matches!(name.as_str(), "auctioneer-core" | "auctioneer-exchange"),
+                "the provider owner must remain independent of host and engine: {name}"
+            );
+        }
+    }
+
+    #[test]
     fn generated_binding_views_return_pointer_stable_static_slices() {
         let active: &'static [BidderImplementationBinding] = bidder_implementation_bindings();
         let all: &'static [BidderMetadataDeclaration] = bidder_metadata_declarations();
