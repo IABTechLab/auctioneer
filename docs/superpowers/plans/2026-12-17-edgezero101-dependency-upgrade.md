@@ -372,9 +372,17 @@ http 1.6.0                    bytes 1.12.2
   | `Thu, 27 Aug 2026 16:20:00 GMT ` + 31 nested parenthesis pairs | `1787847600` |
   | the same prefix + 32 nested parenthesis pairs | `1787847600` |
   | the same prefix + 33 nested parenthesis pairs | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 GMT \ (c)` (escape outside a comment) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 GMT (c))` (extra closing parenthesis) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 GMT (a\)b)` (escaped close inside a comment) | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 GMT (c\` (dangling escape) | refused |
+  | `Thu, 27 Aug 2026 16:20:00 GMT (c` (unclosed comment) | refused |
+  | `Thu, 27 Aug 2026 11:20:00 -0500 ` + 32 nested parenthesis pairs | `1787847600` |
+  | `Thu, 27 Aug 2026 12:20:00 EST ` + 32 nested parenthesis pairs | `1787851200` |
+  | `Thu, 27 Aug 2026 16:20 (c) UT` (comment before zone without seconds) | refused |
   | empty input | refused |
 
-  Generate the depth rows from the literal prefix plus `"(".repeat(depth)`
+  Generate the depth rows from each row's literal prefix plus `"(".repeat(depth)`
   and `")".repeat(depth)`, keeping their independent fixed epoch. The 31/32
   pair straddles time's recursive-comment limit; 33 checks the next accepted
   depth. Also retain escaped-parenthesis, multi-comment, unclosed-comment,
@@ -756,7 +764,9 @@ test "$tls_status" -eq 0
   and above with an iterative owner-local suffix scan before time parsing.
   Scan once with a checked depth counter and an escaped-next-byte state:
   unescaped '(' increments depth, ')' closes a positive depth, and a
-  backslash quotes exactly the following byte without changing depth.
+  backslash quotes exactly the following byte without changing depth,
+  **only inside a comment**. Outside a comment, '(' is admitted immediately
+  or after space/tab; a backslash, ')' or any other non-comment byte refuses.
   Between complete comments, allow leading space/tab only when another
   comment follows. Empty or adjacent comments, nesting and escapes retain
   their old meaning; unclosed comments, dangling escapes, extra closing
@@ -765,8 +775,8 @@ test "$tls_status" -eq 0
 
   Identify the trailing zone/comment boundary from the parsed time tokens,
   allowing optional seconds and the already admitted colon spacing. Validate
-  the whole suffix before passing the borrowed date/zone prefix through
-  time; time receives no trailing comments and supplies no depth restriction.
+  the whole suffix before passing the date/zone prefix, normalized as below,
+  through time; time receives no trailing comments and supplies no depth restriction.
   Preserve existing header-value ASCII admission. Normalize only recognized
   zero-offset UT/military zone tokens to GMT; J/j and comments between date
   tokens still refuse. Task 2's representative rows supplement this grammar

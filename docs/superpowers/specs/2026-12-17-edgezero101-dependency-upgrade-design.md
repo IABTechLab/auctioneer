@@ -214,8 +214,10 @@ The initial direct changes include the following substantive migrations:
   including UT/military, GMT, US names and numeric offsets. Retain nesting
   at depths 31, 32, 33 and above with a single-pass iterative suffix scanner
   in the existing GVL owner, using checked depth and escaped-next-byte state,
-  constant auxiliary storage and no recursion. Validate the full suffix,
-  then pass the date/zone prefix without comments to time, preserving
+  constant auxiliary storage and no recursion. Escapes apply only inside
+  comments; outside, only '(' immediately or after space/tab is admitted.
+  Validate the full suffix, then pass the normalized date/zone prefix without
+  comments to time, preserving
   existing header-value ASCII admission. This keeps acceptance beyond
   time's recursive-comment limit without changing the library's parser.
   Optional seconds and admitted colon spacing remain supported; two-digit
