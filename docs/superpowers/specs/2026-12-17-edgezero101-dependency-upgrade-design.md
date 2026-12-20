@@ -210,12 +210,18 @@ The initial direct changes include the following substantive migrations:
   refuse arithmetic overflow. Do not enable `time/large-dates` or widen
   any time value, catalogue date contract or freshness overflow boundary.
   The plan enumerates comment refusals at every date/time token boundary.
-  After case-insensitive UT or a single ASCII letter A–I/K–Z, preserve the
-  same zero-or-more comment sequence time accepts after GMT, including
-  optional leading whitespace, adjacent/nested comments and escapes. J/j
-  remains refused, and trailing whitespace after a token/comment still
-  refuses. Normalize only that recognized zero-offset zone token, retaining
-  the suffix for the existing parser rather than special-casing examples. Retain an
+  Preserve chrono's trailing-comment grammar for every accepted zone,
+  including UT/military, GMT, US names and numeric offsets. Retain nesting
+  at depths 31, 32, 33 and above with a single-pass iterative suffix scanner
+  in the existing GVL owner, using checked depth and escaped-next-byte state,
+  constant auxiliary storage and no recursion. Validate the full suffix,
+  then pass the date/zone prefix without comments to time, preserving
+  existing header-value ASCII admission. This keeps acceptance beyond
+  time's recursive-comment limit without changing the library's parser.
+  Optional seconds and admitted colon spacing remain supported; two-digit
+  years pivot at 49/50 before the local-weekday check. J/j, malformed suffixes
+  and trailing whitespace still refuse. Normalize only a recognized zero-offset
+  UT/military zone token. Retain an
   end-to-end freshness control: an Expires-only lifetime extending to year
   12026 is still refused by the existing normal-range checked-add guard,
   even though the header parser returns its old wide epoch value.
@@ -223,7 +229,8 @@ The initial direct changes include the following substantive migrations:
   No listed divergence is accepted; additional discovered divergences require
   a concrete compatibility decision and review.
   `chrono` leaves the CLI's builds; the lock keeps it only through the SDK's
-  exact `worker` 0.9.0 on the Cloudflare target.
+  exact `worker` 0.9.0, which the Cloudflare adapter's default `cloudflare`
+  feature compiles on host and wasm targets alike.
 
 Use existing errors and helpers. Fix relevant compiler/API diagnostics without
 unrelated refactors, broad lint suppression or weakened tests. Rust 1.100's new

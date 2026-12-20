@@ -241,14 +241,22 @@ git grep -n -e '1\.98\.1' -e '0\.62\.0' -e '1\.0\.229' -e '1\.0\.150' \
   project setup; verify actual selection rather than merely editing the file:
 
 ```sh
+set -euo pipefail
 rust_toolchain="$(awk '$1 == "rust" { print $2 }' .tool-versions)"
+: "${rust_toolchain:?missing central Rust selection}"
 rustup toolchain install "$rust_toolchain" --profile minimal --component rust-src --component rustfmt --component clippy
 rustup target add --toolchain "$rust_toolchain" wasm32-unknown-unknown wasm32-wasip1 wasm32-wasip2
-rustc --version
-cargo --version
+for tool in rustc cargo; do
+  actual="$("$tool" --version)"
+  case "$actual" in
+    "$tool $rust_toolchain "*) printf '%s\n' "$actual" ;;
+    *) printf '%s selects %s, not %s\n' "$tool" "$actual" "$rust_toolchain" >&2; exit 1 ;;
+  esac
+done
 ```
 
-  Expected: the active Rust/compiler matches the central selection. A host
+  Expected: exit 0 only when both active rustc and cargo exactly match the
+  central stable release; a different release, patch or nightly suffix refuses. A host
   override or missing tool is a setup blocker, not a passing migration.
 - [ ] **Step 2: Update the expected release identity in `codec_pins.rs` first.**
   The independent expected source is the spec's repository/tag/commit, not
@@ -356,8 +364,21 @@ http 1.6.0                    bytes 1.12.2
   | `31 Dec 262142 23:30:00 -0100` (UTC crosses upper year limit) | refused |
   | `01 Jan 262143 00:00:00 GMT` | refused |
   | `01 Jan 0000 00:30:00 +0100` (UTC crosses into year -1) | `-62167221000` |
+  | `Fri, 27 Aug 49 16:20:00 GMT` (2049 pivot side) | `2513694000` |
+  | `Sun, 27 Aug 50 16:20:00 GMT` (1950 pivot side) | `-610530000` |
+  | `Sat, 27 Aug 50 16:20:00 GMT` (weekday for 2050, not 1950) | refused |
+  | `Thu, 27 Aug 2026 16 : 20 :60 GMT` (spaced colons and second 60) | `1787847659` |
+  | `Thu, 27 Aug 2026 16:20 UT (c)` (no seconds) | `1787847600` |
+  | `Thu, 27 Aug 2026 16:20:00 GMT ` + 31 nested parenthesis pairs | `1787847600` |
+  | the same prefix + 32 nested parenthesis pairs | `1787847600` |
+  | the same prefix + 33 nested parenthesis pairs | `1787847600` |
   | empty input | refused |
 
+  Generate the depth rows from the literal prefix plus `"(".repeat(depth)`
+  and `")".repeat(depth)`, keeping their independent fixed epoch. The 31/32
+  pair straddles time's recursive-comment limit; 33 checks the next accepted
+  depth. Also retain escaped-parenthesis, multi-comment, unclosed-comment,
+  dangling-escape and trailing-whitespace controls for the suffix scanner.
   Run them on the current `chrono` parser; every case passes:
 
 ```sh
@@ -728,18 +749,33 @@ test "$tls_status" -eq 0
   digits including a leading-zero year. Preserve those i64 results without
   enabling `time/large-dates` anywhere.
 
-  After case-insensitive `UT` or any single ASCII letter `A`–`I`/`K`–`Z`,
-  accept the same zero-or-more comment sequence that time already accepts
-  after `GMT`, including optional leading whitespace before each comment,
-  no-separator forms, nesting and escapes. Normalize only the recognized
-  zero-offset zone token to GMT and preserve the complete suffix for the
-  existing comment parser; do not special-case three example strings.
-  `J`/`j` stays refused both bare and with comments. Keep rejecting trailing
-  whitespace after the final token/comment and every comment between date
-  tokens. Task 2's representative rows supplement this grammar rule.
-  Normalize the original RFC year form
-  first (including the old two-/three-digit interpretation; four-digit
-  `0126` means year 126), then map full year Y to
+  Preserve chrono's zero-or-more trailing-comment grammar after **every
+  accepted zone**, including GMT, US names, numeric offsets, case-insensitive
+  UT and single ASCII letters A–I/K–Z. time's recursive comment parser
+  rejects depth 32; retain the original acceptance at depths 31, 32, 33
+  and above with an iterative owner-local suffix scan before time parsing.
+  Scan once with a checked depth counter and an escaped-next-byte state:
+  unescaped '(' increments depth, ')' closes a positive depth, and a
+  backslash quotes exactly the following byte without changing depth.
+  Between complete comments, allow leading space/tab only when another
+  comment follows. Empty or adjacent comments, nesting and escapes retain
+  their old meaning; unclosed comments, dangling escapes, extra closing
+  parentheses and trailing whitespace refuse. Keep constant auxiliary
+  storage and avoid recursion or a new nesting ceiling.
+
+  Identify the trailing zone/comment boundary from the parsed time tokens,
+  allowing optional seconds and the already admitted colon spacing. Validate
+  the whole suffix before passing the borrowed date/zone prefix through
+  time; time receives no trailing comments and supplies no depth restriction.
+  Preserve existing header-value ASCII admission. Normalize only recognized
+  zero-offset UT/military zone tokens to GMT; J/j and comments between date
+  tokens still refuse. Task 2's representative rows supplement this grammar
+  rule and pass unchanged on the original parser.
+
+  Normalize the original RFC year form first: two digits 00–49 select
+  2000–2049 and 50–99 select 1950–1999, before local-weekday validation.
+  Preserve the original three-digit interpretation; four-digit
+  `0126` means year 126. Then map full year Y to
   `mapped = 2000 + Y.rem_euclid(400)`. Validate the mapped calendar date with
   time, but **explicitly** compare any supplied weekday with that local date
   and check the parsed numeric offset is strictly below 24 hours before
