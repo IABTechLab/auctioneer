@@ -606,6 +606,44 @@ allowlists, formatter exclusions and current documentation.
 **Owners:** provider `src/{enrichment,analytics,general}/`, existing config
 manifest/code-generation modules, and the single runtime configuration model.
 
+Maintainer scope extension, 2026-12-19; concrete proposal dated 2026-12-20 UTC:
+finish one minimal contextual enrichment mapping and typed protected-data
+General request views in this same PR. Amend/review the existing spec rather
+than introducing a second contract. The proposal is not yet approval of its
+exact fields, merge policy, declaration cutover or output restriction.
+
+Advisory document review, 2026-12-20 UTC: mapping, privacy/binding and
+internal-consistency re-reviews found no remaining concrete blocker after
+clarifying normalized-domain provenance, commit-before-grouping, shared
+COPPA Geo/IP behavior and receiver-bound precision. The proposed blocking-
+string restriction is owner-wide, including inactive stages. These were
+read-only advisory reviews, not maintainer approval or executed product
+evidence. Bounded document checks passed for 3 documents, 37 local links,
+11 anchors and 13 tables; the authoring check passed for 4 guides and 8
+documented Cargo commands without executing those commands.
+
+- [ ] Obtain written-contract review and maintainer approval of the existing
+  spec's `site.content.context` fill-only mapping and `GeneralData` extension.
+  Resolve the proposed restriction against protected-reading stages adding
+  blocking strings before semantic implementation. Do not silently defer
+  either extension or weaken the original acceptance requirements.
+- [ ] Hard-cut General manifests to the one stage-to-exact-facts map after
+  approval. Own the closed fact/precision/requiredness models in
+  `auctioneer-config/src/modules/`, the role-specific declaration in
+  `module_manifest.rs`, and binding/refusal in `module_discovery.rs` and
+  `module_settings_codegen.rs`. Reuse the actual current module names where
+  code is colocated. No second registry, raw field-path language, aliases for
+  old stages/data-access, or new test target.
+- [ ] Use hosted tests-first controls in existing config units/compiler
+  consumers for old General forms, unknown/duplicate facts, wrong precision,
+  response-stage protected facts, independent stage/owner requirements and
+  no constructor during validation. Keep literal stage/factory/borrowing and
+  serving-exclusion oracles; migrate representations, not assertions away.
+- [ ] Extend `provider/src/general_contract.rs`, its re-exports and the single
+  `test_support/fake_general` to the approved borrowed typed views. Response
+  records remain request-data-free. Test forwarding through the real generated
+  isolated factory path, not a second hand-listed fake catalog.
+
 Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
 root, neutral ordered module model, strict production-root declarations and
 quote/syn settings/source generation are implemented. The existing settings
@@ -760,6 +798,18 @@ source-proof manifest, recognizers and completion/refusal controls.
   Resolve authorization once; construct only permitted fields, never a raw
   copy followed by scrubbing. Test each independent regulatory/activity/host
   denial and mandatory versus optional facts before construction/secrets/I/O.
+  Under the reviewed protected-data extension, bind General's finite supported
+  facts to existing compiled `FieldId` descriptors and shared TID ownership;
+  reuse `scrub::decision::action`, parent removal and the existing coordinate/
+  IP transform, never clone-and-scrub or another classification table. Keep
+  exact/coarse requirements distinct, preserve original impression indices,
+  and do not reinterpret full-width IP keep bits as coarsening. Test each
+  receiver's already-applied disclosure independently from General's grants;
+  do not recover withheld originals or infer precision from value equality.
+  Preserve COPPA Geo-parent removal and existing masked-IP behavior. Test each
+  positive read and each independent denial/absence, no shadow substitution,
+  required exact versus optional coarse, and the approved owner-wide output
+  restriction, including inactive stages and optional-absent requirements.
 - [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,
@@ -818,6 +868,23 @@ source-proof manifest, recognizers and completion/refusal controls.
 
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
+
+- [ ] After the written mapping is approved, add the closed `ContentContext`,
+  `ContextualFacts` and `ContextualPatch` to the provider's enrichment contract.
+  Implement its one engine-owned applier in the exchange's enrichment owner;
+  retain `Site::other` as the current representation rather than expanding
+  every OpenRTB inventory model merely for this field. Select only admitted
+  normalized `site.domain`/context, including existing normalization fills,
+  without additional URL parsing or publisher-domain fallback. No raw map, arbitrary
+  patch language, user-data write or new external provider is introduced.
+- [ ] Obtain hosted RED then GREEN for all seven literal code mappings and
+  invalid types/codes, actual fill and idempotence, null/malformed publisher
+  content/context, publisher conflict, no site on app/DOOH, and unchanged
+  siblings/identity. Add explicit-domain/Referer precedence and normalized
+  page/Referer-fill controls. Add ordered-provider and alias/receiver controls using
+  the canonical enrichment fake. Test node/depth/byte limits independently
+  before atomic commit, exact no-op behavior, and zero work before funding/
+  recipient authorization. This uses existing targets and original limits.
 
 Pure arithmetic checkpoint, 2026-12-19: add the specification's explicit
 `module_timing` API in the existing exchange unit owner. Hosted tests-first

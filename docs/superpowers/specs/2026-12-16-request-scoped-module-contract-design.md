@@ -545,14 +545,79 @@ projection and receiver-permission contract. It excludes request/impression
 identities, bidder/alias selection, auction structure, consent, privacy
 signals, account identity, credentials, limits and deadlines. Blocking fields
 and eligible-bidder masks belong to General's closed write set below, not RTD.
+The minimal contextual mapping proposed below is delivered in this PR;
 [#59](https://github.com/IABTechLab/auctioneer/issues/59),
 [#81](https://github.com/IABTechLab/auctioneer/issues/81) and, for identity,
-[#94](https://github.com/IABTechLab/auctioneer/issues/94) own the actual mapping.
-Without that approved mapping, a real integration cannot activate the field.
+[#94](https://github.com/IABTechLab/auctioneer/issues/94) retain every other
+mapping. A real integration cannot activate an unreviewed field.
 Validate a complete patch before applying any part. Reject overlapping writes
 unless the owning data contract defines their resolution. Order alone grants
 no overwrite permission. Later modules and bidder projections see only fields
 authorized for their own receiver, not every committed field.
+
+### Minimal contextual enrichment mapping (proposed, 2026-12-20)
+
+Maintainer direction, 2026-12-19: bring one minimal contextual FPD mapping
+into this same PR for review and then implementation, rather than leaving
+every enrichment patch deferred. This section is the proposed concrete
+contract; its written review/approval precedes semantic implementation. It
+does not add an external provider, a default endpoint, or a permission grant.
+
+Use only `site.content.context`, whose integer meaning is defined by
+[OpenRTB 2.6 Content](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#3216---object-content)
+and [AdCOM Content Contexts](https://github.com/InteractiveAdvertisingBureau/AdCOM/blob/main/AdCOM%20v1.0%20FINAL.md#list_contentcontexts).
+The closed `ContentContext` variants are `Video = 1`, `Game = 2`, `Music = 3`,
+`Application = 4`, `Text = 5`, `Other = 6`, and `Unknown = 7`. Refuse other
+codes and wrong JSON types; do not treat arbitrary integers as future values.
+This is contextual content metadata, not authorization to infer personal
+interests or to write user FPD, categories or extension segments.
+
+The pure authorized enrichment input is `ContextualFacts<'a>` with only
+`site_domain: Option<&'a str>` and `content_context: Option<ContentContext>`.
+No page/content URL, query, user/device object, ID, cookie, raw consent or
+arbitrary map enters that view. A domain is still disclosed input, not a
+claim of anonymity: recipient/purpose, activity and host authorization must
+succeed before constructing the view or resolving credentials. Existing
+admitted byte/node limits bound the borrowed domain. This is the normalized
+`site.domain`, including the existing normalization fill from Referer or
+`site.page`; normalization does not retain its ingress provenance. The
+enrichment projector performs no additional URL parsing or publisher-domain
+fallback. A domain still absent after normalization remains absent, and an
+explicit publisher domain retains precedence over normalization inputs.
+
+The only proposal is `ContextualPatch { site_content_context:
+Option<ContentContext> }`. `None` is a no-op, not deletion. The engine applies
+it through one owning contextual projection, not a general merge-patch:
+
+- Require the normalized request's existing site. Never create `site` on an
+  app/DOOH request or change the inventory discriminator.
+- In the existing `Site::other`, missing `content` may become an object;
+  an existing object is preserved. Explicit null or another shape refuses
+  the complete proposal without replacing publisher data.
+- Fill a missing `context` only. An equal existing integer is idempotent;
+  a different value, explicit null or malformed existing value refuses the
+  whole proposal. Ordered providers do not acquire overwrite permission.
+- Construct the prospective change under its reviewed funded owner, then
+  recheck the installed whole-request node/depth/serialized-byte limits
+  before committing. On refusal or exhaustion discard the entire proposal,
+  preserve the preceding request byte-for-byte and continue under the
+  existing RTD failure policy. No mutation followed by rollback is allowed.
+- Commit before `group_by_bidder`, which snapshots the request, and before
+  `materialize_per_bidder` and its projection charge. Each
+  later module sees its own authorized contextual projection; each receiver
+  inherits the accepted ordinary site context through the existing root
+  projection, never a bypass of its independently resolved disclosure.
+  Original request/impression identity, bidder membership, consent, deadlines
+  and all sibling content members remain unchanged.
+
+The wire decoder still consumes a sealed bounded response and returns this
+typed proposal; the engine never authorizes a vendor JSON path. Canonical
+fake enrichment proves real positive fill, idempotence, publisher conflicts,
+null/wrong shapes, site absence, independent node/depth/byte overflow,
+ordered-provider conflict, explicit-domain versus Referer precedence,
+normalized page/Referer fills, alias attribution and zero view/construction/I/O
+before privacy/funding. These are acceptance requirements, not supplied
+evidence or new numeric resource allowances.
 
 Analytics covers accepted auctions, including valid no-bid outcomes, General
 terminal no-bids and partial bidder failures, after successful response completion. It adds no dispatch to
@@ -757,7 +822,10 @@ Codes use `i64` representation, not a new numerical range or protocol policy.
 Read-only codes must already be validated by the owning projection. Proposed
 codes below remain untrusted proposals until the engine's existing-shape,
 semantic, scope and capacity checks succeed. No `serde_json::Value`, arbitrary
-field path, request object or protected-field getter appears in this API.
+field path or request object appears in this API. The proposed typed
+protected-data extension below supersedes the original absence of protected
+getters; until that extension is reviewed and integrated, these initial
+records do not satisfy protected-access acceptance.
 
 The literal record fields and borrowing forms are:
 
@@ -878,7 +946,7 @@ enum BlockingAddition<'a> {
 }
 ```
 
-General registration uses `general::registrations() -> &'static
+The initial General registration uses `general::registrations() -> &'static
 [GeneralRegistration]`, generated in deterministic key order from the same
 eligible discovery rows as settings. The descriptor fields are `key:
 &'static str`, `resource_contract: &'static str`, `data_access:
@@ -1030,6 +1098,148 @@ by writing a request restriction. If General later gains I/O/disclosure, that
 requires a new reviewed recipient contract with the same vendor/purpose and
 host-ceiling rules as enrichment/analytics; this version refuses that capability.
 No new activity name or implicit vendor identity is introduced.
+
+#### Typed protected request facts (proposed, 2026-12-20)
+
+Maintainer direction, 2026-12-19: extend General with reviewed typed
+protected-data views in this PR rather than deferring positive-access
+acceptance. This proposal replaces the initial class-only General declaration
+and restricted request records after written review/approval; it does not
+authorize implementation merely by describing it.
+
+Add `data: Option<&'a GeneralData<'a>>` to `ProcessedFacts` and `BidderFacts`.
+No response stage gains this member. `None` means this stage declares no
+protected inputs. With declarations, the engine supplies a minimized record
+even when every optional fact is absent. It constructs no denied string or
+request copy. The fixed record is:
+
+```rust
+struct GeneralData<'a> {
+    user_keywords: Option<&'a str>,
+    user_id: Option<&'a str>,
+    buyer_uid: Option<&'a str>,
+    device_advertising_id: Option<&'a str>,
+    user_coordinates: Option<Coordinates>,
+    device_coordinates: Option<Coordinates>,
+    device_ipv4: Option<Ipv4Fact>,
+    device_ipv6: Option<Ipv6Fact>,
+    source_tid: Option<&'a str>,
+    impression_tids: &'a [ImpressionTid<'a>],
+}
+enum Precision { Exact, Coarse }
+struct Coordinates { latitude: f64, longitude: f64, precision: Precision }
+struct Ipv4Fact {
+    address: std::net::Ipv4Addr,
+    keep_bits: u8,
+    precision: Precision,
+}
+struct Ipv6Fact {
+    address: std::net::Ipv6Addr,
+    keep_bits: u8,
+    precision: Precision,
+}
+struct ImpressionTid<'a> { original_index: usize, value: &'a str }
+```
+
+These types expose no raw extensions, EIDs, user-data objects, consent,
+credentials or unrestricted `User`, `Device` or `Geo`. Strings borrow only
+admitted canonical typed slots; shadow/extension values cannot substitute for
+a missing typed value. No UID resolution, cookie fallback, generated TID or
+request-ID substitution is introduced. Nonempty required strings must exist
+in the current stage's scope. Optional malformed/empty facts are omitted.
+Coordinates require a finite, valid pair; half a pair does not satisfy the
+fact. Impression TIDs retain original scoped indices: optional access emits
+only present permitted entries; required access requires a nonempty scope
+and a present permitted TID for every scoped impression.
+
+Bind the closed `GeneralFact` identifiers to these existing owners. This is
+an allowed-input inventory, not a second disclosure-classification table:
+
+| Fact | Typed source / shared authorization owner |
+| --- | --- |
+| `user_keywords` | `User::keywords`, `FieldId::UserKeywords`; the compiled user-FPD delegate and its activity/regulatory/host ceilings. |
+| `user_id`, `buyer_uid` | `User::{id,buyeruid}`, `FieldId::{UserId,UserBuyeruid}`; the existing ID rule, not only user-FPD permission. |
+| `device_advertising_id` | `Device::ifa`, `FieldId::DeviceIfa`; the existing ID rule. |
+| `user_coordinates`, `device_coordinates` | The corresponding typed `Geo::{lat,lon}`, their parent field and `GeoLat`/`GeoLon` descriptors, shared `GeoMode` and coordinate transform. |
+| `device_ipv4`, `device_ipv6` | `Device::{ip,ipv6}`, `DeviceIp`/`DeviceIpv6` descriptors, shared IP transformation and configured keep bits. |
+| `source_tid`, `impression_tids` | The same exact `Source::tid` and `ImpExt::tid` ownership selected by `scrub::fields::tid`, through a shared read/clear field binding; never a duplicated independent TID path list. |
+
+Extract or reuse the existing pure `scrub::decision::action` and transform
+operations; do not call the mutating scrub on a whole-request clone. Parent
+removal dominates a permitted child. Changes to the compiled descriptor's
+shape/class, accessor ownership or TID binding must refuse the affected view
+until its binding is reviewed. A future protected model field is not silently
+added to this fixed API.
+
+For exact geo/IP requirements, only the authorized, untransformed input to
+this stage satisfies the fact. Processed-stage precision follows its General
+disclosure. Bidder-stage precision must additionally intersect the original
+receiver's disclosure already applied during scrubbing: pass that immutable
+disposition alongside the scoped input. Neither surviving values nor equality
+before/after a transform proves exactness. Never recover the original value
+withheld from a receiver to satisfy its later General hook. If exact access
+is optional and the existing rule requires a
+transform, expose only a correctly marked coarse fact. A required exact fact
+refuses instead. A declared coarse requirement always applies the shared
+transform, even when exact access is permitted; it never upgrades to exact.
+Parent removal omits the child. Preserve the shared COPPA behavior precisely:
+remove coordinate facts with their Geo parent, but mask IP through the
+existing IP transform; do not invent a General-only IP-removal policy. If
+configured IP keep bits retain the complete
+address, do not label it coarse: omit an optional coarse fact or refuse a
+required one, without changing the operator's existing keep-bit policy.
+The same distinction holds when rounded coordinates happen to equal their
+input: precision records the applied authorization/transform, not an inferred
+number of significant digits.
+
+Replace General's separate `stages: Vec<GeneralStage>` and class-only
+`data_access` with one build-time map from `GeneralStage` to
+`GeneralStageInputs { facts: Vec<GeneralFactRequirement> }`. A requirement
+names one closed fact, `access = "optional" | "required"`, and, for the four
+geo/IP facts only, required `precision = "exact" | "coarse"`. Other facts
+forbid precision. A stage entry with no facts declares no protected access.
+Response-stage entries must have no protected requirements. Refuse unknown
+facts, duplicate facts, contradictory precisions, omitted/invalid access,
+old General `data_access`, and the old stage-list form. Operator settings
+cannot change these immutable requirements. Enrichment/analytics keep their
+separate reviewed recipient declarations and class requirements.
+
+The generated `GeneralRegistration` retains key, resource contract and
+borrowed factory, but replaces its old stage slice/data-access fields with
+one `stages: &'static [GeneralStageRegistration]`, each containing its stage
+and exact fact requirements. Derive stage support, validation and invocation
+from this same map, through `quote!`/`syn`; no second list or compatibility
+reader remains. Configuration still does not construct a provider or grant
+access. Reuse the existing synthetic compiler consumers and literal oracles
+to prove independent owners/stages/requiredness and the retired forms'
+refusal; do not remove their prior borrowing or serving-exclusion assertions.
+
+Prevent the new reads from becoming an unrestricted output channel: an owner
+with any protected-fact requirement at any stage may keep/reject and, at the
+processed stage, restrict existing membership, but cannot call `add_blocking`
+at either request stage. The engine taints and refuses that stage's whole
+transaction on such a call, even if its optional facts happened to be absent
+or this particular stage declares none. The restriction is owner-wide so
+cross-stage state cannot turn an earlier protected read into a later string
+write. Derive this prohibition from every immutable declared stage, even if
+an operator did not activate that stage. Owners with no protected requirements
+retain the existing blocking write set. Do not retain protected payloads in
+the module instance, `OwnBlockingState`, response facts, diagnostics or
+analytics, whether borrowed, copied, transformed or represented by identifying
+derived state. The engine may retain only the accepted membership/rejection
+outcome and independently bounded non-identifying bookkeeping. Selection can
+depend on authorized facts;
+this is a closed-output contract, not a claim of formal noninterference.
+This additional restriction is part of the proposed review/approval, not an
+already approved behavior change.
+
+Before invocation, require all mandatory facts, privacy and role/name host
+ceilings, funded projection/action/state storage and the existing timing
+window. Keep the same original recipient decision; no second GDPR parse or
+fictitious vendor is permitted. Add independent positive/denial/coarsening,
+missing-fact, wrong-stage, old-form and forbidden-output controls to item 13.
+Retain the original five-stage acceptance; no protected request state survives
+to the three response stages.
 
 #### Response processing and timing
 
