@@ -11,6 +11,7 @@ use crate::schema::staging::inspection_manifest;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod factory_contract;
 pub mod fake_bidder;
+pub mod fake_general;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod privacy_wire;
 #[cfg(not(target_arch = "wasm32"))]

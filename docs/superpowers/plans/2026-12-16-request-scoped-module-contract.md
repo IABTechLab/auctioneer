@@ -707,10 +707,29 @@ CI remains required. The effective runtime validator retains
   feature/adapter source test to assert the same ordered registration keys,
   retaining its exact owner-module count and every literal path assertion.
   Preserve constructor/activation separation; hosted GREEN remains pending.
+  - [x] Verify General descriptor/factory linkage independently of activation.
+    At `280d1dc`, hosted settings job `155944967889` ran the existing consumer:
+    `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+    finished in 540.72s`; `conformance-clippy exit: 0`. It exercised both
+    actual settings borrowers and all unchanged semantic controls. The secure
+    configuration owner also passed. This does not complete sibling role
+    factories, the canonical harness catalog or live execution.
 - [ ] Give the canonical feature-gated fake of each role its one test-only
   manifest and generated isolated harness catalog. Test serving exclusion both
   with and without test support; add no production fake or hand-listed factory.
   Use existing conformance targets and inline unit tests, not new test targets.
+  Canonical General checkpoint, 2026-12-19: add exactly one settings-free
+  `test_support::fake_general` owner and adjacent test-only `general.toml`.
+  Its request-local borrowed controls use only the five real typed hook/action
+  interfaces, with no global state or arbitrary JSON/host access. Empty-settings
+  factory/callback generics instantiate through the existing exact typed aliases;
+  real settings-bearing owners still use their concrete generated type.
+  Eight inline cases cover five positive forwarding paths, independently varied
+  fixed errors, absent-control noops and serving exclusion. Positive scopes are
+  nonempty and valid, and assert original borrowed view identity and exact action
+  proposals. Obtain hosted RED before enabling forwarding; then preserve all
+  assertions. This scaffold is not a generated harness catalog, funded stage
+  executor or permission grant. Enrichment/analytics fakes remain outstanding.
 - [ ] Use hosted tests-first refusal controls for unknown/duplicate identities,
   invalid settings/stages/order and any attempt to activate a harness factory.
 
@@ -841,6 +860,18 @@ the specification's finite, exact-byte, owned-clone syntax-data reuse and inline
 controls. Keep all authority checks and derivations fresh, preserve every job,
 target, timeout and required development case, and obtain hosted RED/GREEN and
 whole-matrix timing evidence. No local suite or cached result is authorized.
+
+At `280d1dc`, hosted schema job `155944967846` confirmed the three intended
+syntax-reuse RED cases, not a setup error: `test result: FAILED. 1177 passed;
+3 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1232.95s`. The
+same job passed all 350 compiler controls and strict compiler Clippy, then
+reproduced precisely those three failures in development: `test result: FAILED.
+324 passed; 3 failed; 0 ignored; 0 measured; 859 filtered out; finished in
+379.62s`. Implement finite thread-local exact-byte AST reuse with owned clones,
+fresh parsing for every non-inventory input and no cached failure/result/receipt.
+Keep all six assertions and every authority check. Separately correct the two
+actual config-unit lint errors with a typed data-error assertion and a distinct
+syntax binding name. Hosted GREEN and any duration improvement remain unverified.
 
 - [ ] Update operator examples, role-authoring guidance and issue alignment to
   describe only implemented behavior. Remove superseded runtime paths at

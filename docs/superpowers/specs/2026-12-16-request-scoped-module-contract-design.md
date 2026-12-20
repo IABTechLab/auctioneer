@@ -282,6 +282,21 @@ this control. Each real provider retains its own
 protocol/conformance captures and generated hostile-input controls for every
 untrusted decoder. Discovery does not replace those owner-local controls.
 
+Canonical General fixture detail, 2026-12-19: `fake_general` has one test-only
+manifest beside its implementation and request-local borrowed callback controls
+for the five actual typed hook/action interfaces. It owns no process-global
+program or host service; controls cannot introduce raw request/response access.
+Its settings-free factory and semantic callback may be generic so the same
+canonical implementation instantiates to an isolated catalog's empty generated
+settings, without requiring a fake entry in serving settings. This is not a
+generic-settings pattern for real settings-bearing providers. No-control noops
+are test defaults only, not proof that a real required hook ran. Positive
+controls must observe invocation, original view identity and nonempty effects
+under valid scopes; independent errors must survive unchanged. The normal
+serving catalog and policy must still refuse this identity with test support
+enabled. The standalone fixture is not its still-required generated catalog,
+engine stage implementation, qualification or funding receipt.
+
 ### Provider comparison
 
 | Role | Trait | Manifest | Implementation folder | Discovery | Inputs | Outputs | Stage | Privacy check | Timing | Failure behavior |

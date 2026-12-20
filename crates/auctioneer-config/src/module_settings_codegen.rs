@@ -486,10 +486,10 @@ mod tests {
                 let syn::Expr::Lit(value) = &key.expr else {
                     panic!("literal registration key required");
                 };
-                let syn::Lit::Str(key) = &value.lit else {
+                let syn::Lit::Str(name) = &value.lit else {
                     panic!("string registration key required");
                 };
-                key.value()
+                name.value()
             })
             .collect()
     }

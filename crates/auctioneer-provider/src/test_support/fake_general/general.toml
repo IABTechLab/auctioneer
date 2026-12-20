@@ -1,0 +1,20 @@
+key = "fake_general"
+role = "general"
+factory = true
+adapters = ["axum", "cloudflare", "fastly", "spin"]
+stages = [
+  "processed_auction_request",
+  "bidder_request",
+  "raw_bidder_response",
+  "all_processed_bid_responses",
+  "auction_response",
+]
+resource_contract = "fake_general_contract"
+
+[data_access]
+ufpd = "omit"
+precise_geo = "omit"
+transaction_ids = "omit"
+
+[provenance]
+origin = "local"
