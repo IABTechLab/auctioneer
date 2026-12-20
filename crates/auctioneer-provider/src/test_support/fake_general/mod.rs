@@ -61,38 +61,43 @@ pub const fn validate_config<S>(_input: ModuleConfigInput<'_, S>) -> Result<(), 
 impl GeneralModule for FakeGeneral<'_> {
     fn processed_auction_request(
         &self,
-        _facts: &ProcessedFacts<'_>,
-        _actions: &mut dyn ProcessedActions,
+        facts: &ProcessedFacts<'_>,
+        actions: &mut dyn ProcessedActions,
     ) -> Result<AuctionDecision, GeneralError> {
-        Ok(AuctionDecision::Continue)
+        self.processed
+            .map_or(Ok(AuctionDecision::Continue), |hook| hook(facts, actions))
     }
 
     fn bidder_request(
         &self,
-        _facts: &BidderFacts<'_>,
-        _actions: &mut dyn BidderActions,
+        facts: &BidderFacts<'_>,
+        actions: &mut dyn BidderActions,
     ) -> Result<ReceiverDecision, GeneralError> {
-        Ok(ReceiverDecision::Continue)
+        self.bidder
+            .map_or(Ok(ReceiverDecision::Continue), |hook| hook(facts, actions))
     }
 
     fn raw_bidder_response(
         &self,
-        _facts: &RawResponseFacts<'_>,
-        _actions: &mut dyn RawResponseActions,
+        facts: &RawResponseFacts<'_>,
+        actions: &mut dyn RawResponseActions,
     ) -> Result<(), GeneralError> {
-        Ok(())
+        self.raw_response
+            .map_or(Ok(()), |hook| hook(facts, actions))
     }
 
     fn all_processed_bid_responses(
         &self,
-        _facts: &AggregateFacts<'_>,
-        _actions: &mut dyn AggregateActions,
+        facts: &AggregateFacts<'_>,
+        actions: &mut dyn AggregateActions,
     ) -> Result<AuctionDecision, GeneralError> {
-        Ok(AuctionDecision::Continue)
+        self.aggregate
+            .map_or(Ok(AuctionDecision::Continue), |hook| hook(facts, actions))
     }
 
-    fn auction_response(&self, _facts: &FinalFacts<'_>) -> Result<AuctionDecision, GeneralError> {
-        Ok(AuctionDecision::Continue)
+    fn auction_response(&self, facts: &FinalFacts<'_>) -> Result<AuctionDecision, GeneralError> {
+        self.final_response
+            .map_or(Ok(AuctionDecision::Continue), |hook| hook(facts))
     }
 }
 
@@ -102,7 +107,7 @@ mod tests {
     use crate::general::{
         AggregateActions, AggregateFacts, AuctionDecision, BannerBlocks, BidderActions,
         BidderFacts, BlockingAddition, CandidateFacts, FinalFacts, GeneralError, GeneralFactory,
-        GeneralModule, ImpressionFacts, ProcessedActions, ProcessedFacts, RawResponseActions,
+        GeneralModule as _, ImpressionFacts, ProcessedActions, ProcessedFacts, RawResponseActions,
         RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
     };
     use crate::module_settings::ModulePolicy;
@@ -122,18 +127,18 @@ mod tests {
     }
 
     impl Actions {
-        fn block(&mut self, change: BlockingAddition<'_>) {
+        fn block(&mut self, change: &BlockingAddition<'_>) {
             let BlockingAddition::AdvertiserDomains(domains) = change else {
                 panic!("this independent recorder expects advertiser-domain additions");
             };
-            assert_eq!(domains, ["blocked.example"]);
+            assert_eq!(*domains, ["blocked.example"]);
             self.blocks = self.blocks.checked_add(1).unwrap();
         }
     }
 
     impl ProcessedActions for Actions {
         fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
-            self.block(change);
+            self.block(&change);
             Ok(())
         }
         fn restrict_to(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
@@ -148,7 +153,7 @@ mod tests {
 
     impl BidderActions for Actions {
         fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
-            self.block(change);
+            self.block(&change);
             Ok(())
         }
     }
@@ -238,7 +243,7 @@ mod tests {
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
-            assert!(ptr::eq(received, &facts));
+            assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
             assert_eq!(
                 received.root.advertiser_domains.unwrap(),
                 ["publisher.example"]
@@ -274,7 +279,7 @@ mod tests {
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
-            assert!(ptr::eq(received, &facts));
+            assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
             assert_eq!(
                 (
                     received.receiver.original_index,
@@ -309,7 +314,7 @@ mod tests {
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
-            assert!(ptr::eq(received, &facts));
+            assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
             assert_eq!(received.receiver.canonical, "fake_bidder");
             calls.fetch_add(1, Ordering::SeqCst);
             actions.exclude(&[3])?;
@@ -343,7 +348,7 @@ mod tests {
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
-            assert!(ptr::eq(received, &facts));
+            assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
             assert_eq!(received.candidates.len(), 5);
             calls.fetch_add(1, Ordering::SeqCst);
             actions.restrict_to(&[4, 1])?;
@@ -370,7 +375,7 @@ mod tests {
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &FinalFacts<'_>| {
-            assert!(ptr::eq(received, &facts));
+            assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
             assert_eq!(received.selected.len(), 1);
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(AuctionDecision::RejectAuction)

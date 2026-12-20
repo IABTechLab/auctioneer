@@ -730,6 +730,22 @@ CI remains required. The effective runtime validator retains
   proposals. Obtain hosted RED before enabling forwarding; then preserve all
   assertions. This scaffold is not a generated harness catalog, funded stage
   executor or permission grant. Enrichment/analytics fakes remain outstanding.
+  Hosted RED at `53e5f37`, secure job `156098738200`, executed all eight new
+  cases: exactly the six forwarding/error controls failed, and the noop and
+  serving-exclusion controls passed. The provider result was `test result:
+  FAILED. 1250 passed; 6 failed; 9 ignored; 0 measured; 0 filtered out; finished
+  in 1.75s`, exit 101. Existing environmental ignores are unchanged. Forward
+  the same borrowed views and action objects directly and preserve each exact
+  result; add no allocation, global state or error translation. Repair the
+  separate strict-lint findings through an anonymous trait import, a borrowed
+  recorder argument and explicit safe pointer conversions, keeping every
+  assertion's meaning. Hosted GREEN remains required.
+  The separate schema/compiler job `156098738186` completed successfully at
+  the same head: ordinary source conformance was `1180 passed; 0 failed`,
+  development source conformance was `327 passed; 0 failed`, compiler controls
+  were `350 passed; 0 failed`, and both strict compiler lint passes exited 0.
+  These results close the syntax-reuse checkpoint, not the fake-forwarding
+  checkpoint or the complete feature matrix.
 - [ ] Use hosted tests-first refusal controls for unknown/duplicate identities,
   invalid settings/stages/order and any attempt to activate a harness factory.
 
