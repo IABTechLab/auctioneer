@@ -1,8 +1,10 @@
 //! Syntax DATA only. Parsing does not establish source identity or semantics.
 
+use crate::schema_validation::work;
 use proc_macro2::TokenStream;
 use quote::ToTokens;
 use serde::Serialize;
+use std::cell::RefCell;
 use std::fmt::{self, Debug, Formatter};
 use std::ops::{Deref, DerefMut};
 use std::str::from_utf8;
@@ -161,7 +163,14 @@ impl visit_mut::VisitMut for OriginalCalls<'_> {
 }
 
 pub(in crate::schema_validation) fn parse_file(bytes: &[u8]) -> Result<syn::File, ()> {
-    fresh_file(bytes)
+    SOURCE_SYNTAX.with(|cache| cache.borrow_mut().parse_with(bytes, fresh_file))
+}
+
+thread_local! {
+    // Syn syntax is thread-local data; every source/receipt check still runs.
+    static SOURCE_SYNTAX: RefCell<SyntaxDataCache> = RefCell::new(SyntaxDataCache::new(
+        work::syntax_context_bytes().chain(work::syntax_caller_bytes()),
+    ));
 }
 
 fn fresh_file(bytes: &[u8]) -> Result<syn::File, ()> {
@@ -196,10 +205,14 @@ impl SyntaxDataCache {
         bytes: &[u8],
         mut parse: impl FnMut(&[u8]) -> Result<syn::File, ()>,
     ) -> Result<syn::File, ()> {
-        let parsed = parse(bytes)?;
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.bytes == bytes) {
-            entry.parsed = Some(parsed.clone());
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.bytes == bytes) else {
+            return parse(bytes);
+        };
+        if let Some(parsed) = &entry.parsed {
+            return Ok(parsed.clone());
         }
+        let parsed = parse(bytes)?;
+        entry.parsed = Some(parsed.clone());
         Ok(parsed)
     }
 }

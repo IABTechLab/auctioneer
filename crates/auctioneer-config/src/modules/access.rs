@@ -57,7 +57,9 @@ mod tests {
             json!({"ufpd": "allow"}),
             json!({"unknown": "omit"}),
         ] {
-            assert!(serde_json::from_value::<DataAccess>(invalid).is_err());
+            let error = serde_json::from_value::<DataAccess>(invalid)
+                .expect_err("invalid access declarations must refuse");
+            assert!(error.is_data());
         }
     }
 }
