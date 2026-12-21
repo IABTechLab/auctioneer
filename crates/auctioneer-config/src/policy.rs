@@ -638,8 +638,31 @@ mod tests {
     use crate::source::test_support::{TestModules, TestSettings};
     type OperatorPolicy = super::OperatorPolicy<TestSettings, TestModules>;
     use crate::override_value::FieldOverride;
+    use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
-    use validator::Validate as _;
+    use std::mem::{align_of, size_of};
+    use validator::Validate;
+
+    #[derive(Deserialize, Serialize, Validate)]
+    struct ExpandedModules {
+        words: [u64; 32],
+    }
+
+    #[test]
+    fn module_payload_growth_does_not_grow_the_operator_policy_root() {
+        type Expanded = super::OperatorPolicy<TestSettings, ExpandedModules>;
+        assert!(size_of::<ExpandedModules>() > size_of::<TestModules>());
+        assert_eq!(size_of::<Expanded>(), size_of::<OperatorPolicy>());
+        assert_eq!(align_of::<Expanded>(), align_of::<OperatorPolicy>());
+        let omitted: Expanded = serde_json::from_value(json!({"schema_version": 1_u8})).unwrap();
+        assert!(omitted.modules.is_none());
+        assert!(
+            serde_json::to_value(omitted)
+                .unwrap()
+                .get("modules")
+                .is_none()
+        );
+    }
 
     #[test]
     fn gvl_authenticate_health_round_trips_consistent_explicit_modes() {

@@ -269,7 +269,7 @@ pub(crate) mod test_support {
             }
             fs::write(
                 root.join("Cargo.toml"),
-                "[features]\nfake_feature = []\ntest-support = []\n",
+                "[features]\ndefault = []\nfake_feature = []\ntest-support = []\ntest-harness-override = []\n",
             )
             .unwrap();
             Self {
@@ -394,6 +394,31 @@ mod tests {
                 .linked(Role::Analytics, Adapter::Fastly, &enabled)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn reserved_and_undeclared_features_refuse_before_environment_alias_matching() {
+        for feature in [
+            "default",
+            "test-harness-override",
+            "fake_undeclared",
+            "fake-feature",
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_guard");
+            Fixture::edit(&owner, Role::General, |row| {
+                row["required_feature"] = json!("fake_feature");
+            });
+            scan(fixture.root()).unwrap();
+            Fixture::edit(&owner, Role::General, |row| {
+                row["required_feature"] = json!(feature);
+            });
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "module feature is not a serving capability",
+                "{feature} must reach the intended refusal"
+            );
+        }
     }
 
     #[test]
