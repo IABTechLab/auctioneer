@@ -215,3 +215,17 @@ tests must still verify correspondence in each existing feature graph.
 The earlier GNU-only and incomplete-output limitations remain, and the
 separate macOS witness is still pending explicit permission. No other target
 inherits this GNU observation, and no existing exact assertion is removed.
+
+Final-log follow-up, 2026-12-21: the completed log for the same
+`156580503901` capture was retrieved again. It confirms the recorded
+checkout/tree, compiler, lock and archive identities and includes:
+
+```text
+Layout capture complete; all existing exact layout assertions still apply.
+```
+
+The earlier incomplete-output caveat describes the initial live snapshot,
+not this later complete capture. The final marker follows the script's
+reader-diagnostic refusal. This closes the log-completeness question for
+that GNU witness only; it does not expand its feature/target coverage,
+qualify module activation or replace the pending macOS witness.
