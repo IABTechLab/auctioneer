@@ -1057,6 +1057,34 @@ part of this sequencing. The one compile-only macOS witness still requires
 direct confirmation of its narrow local-Cargo exception; no local product
 execution was performed in preparing these changes.
 
+Subsequent hosted verification at `26104e8`: strict Clippy job
+`156571596060` produced precisely the two intended late-result `E0308`
+controls: expected `Result<(), GeneralError>`, found
+`Result<AuctionDecision, GeneralError>`, exit 101. Secure job `156571597635`
+then executed config units and reported `test result: FAILED. 451 passed;
+2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.40s`.
+The failures were the independent root-size comparison (1,304 versus 1,256)
+and acceptance of a 129-entry otherwise-valid list. The new reserved/undeclared
+feature control passed by name. These are intentional hosted RED results,
+not setup failures, GREEN or evidence that the API itself was already cut over.
+
+The six historical rename reruns also completed successfully at `4d08d0e`,
+checkout `4addb23` into `5ef2396`, before the new push. Schema reported
+1,174 ordinary, 350 compiler and 321 development cases with zero failures;
+all original five workflows now have success conclusions. The original
+isolated-run requirement is satisfied without a static-only amendment.
+
+- [x] Obtain independent cap/layout assertion RED and exact late-result API RED.
+- [ ] Verify the subsequent early count guard, Box field and unit-result
+  trait/fake/compiler-consumer hard cut with the unchanged assertions.
+- [ ] Capture changed GNU owner leaves independently in the existing CLI job,
+  refresh only witnessed exact pins, remove the temporary diagnostic, and
+  obtain complete current-head GREEN. No new job or test target is added.
+- [ ] Obtain the separate direct compile-only macOS exception before that
+  witness; no local tests, Clippy or source proofs are authorized.
+- [ ] Deliver the confirmed live discard/skip/fence and protected-channel
+  gates under Tasks 7-9 before claiming whole-feature acceptance.
+
 Compiler-source verification repair, 2026-12-19: retain the complete ordinary
 and development dispatch. The existing job at `2d00f3e` passed 1,174 ordinary
 source cases and 350 compiler controls but timed out during the required

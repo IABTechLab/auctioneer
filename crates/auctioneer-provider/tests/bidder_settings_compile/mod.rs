@@ -526,11 +526,11 @@ mod tests {
                 fn all_processed_bid_responses(
                     &self, _facts: &crate::general::AggregateFacts<'_>,
                     _actions: &mut dyn crate::general::AggregateActions,
-                ) -> Result<crate::general::AuctionDecision, crate::general::GeneralError> {
+                ) -> Result<(), crate::general::GeneralError> {
                     Err(crate::general::GeneralError::UnsupportedStage)
                 }
                 fn auction_response(&self, _facts: &crate::general::FinalFacts<'_>)
-                    -> Result<crate::general::AuctionDecision, crate::general::GeneralError>
+                    -> Result<(), crate::general::GeneralError>
                 {
                     Err(crate::general::GeneralError::UnsupportedStage)
                 }

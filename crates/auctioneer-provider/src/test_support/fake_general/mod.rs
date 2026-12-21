@@ -24,13 +24,12 @@ pub type RawResponseHook<'a> = dyn Fn(&RawResponseFacts<'_>, &mut dyn RawRespons
     + Sync
     + 'a;
 /// Aggregate selection control without a replacement winner or bid mutation.
-pub type AggregateHook<'a> = dyn Fn(&AggregateFacts<'_>, &mut dyn AggregateActions) -> Result<AuctionDecision, GeneralError>
+pub type AggregateHook<'a> = dyn Fn(&AggregateFacts<'_>, &mut dyn AggregateActions) -> Result<(), GeneralError>
     + Send
     + Sync
     + 'a;
-/// Final keep/reject control without mutable response access.
-pub type FinalHook<'a> =
-    dyn Fn(&FinalFacts<'_>) -> Result<AuctionDecision, GeneralError> + Send + Sync + 'a;
+/// Final observation control without mutable response access or an auction veto.
+pub type FinalHook<'a> = dyn Fn(&FinalFacts<'_>) -> Result<(), GeneralError> + Send + Sync + 'a;
 
 /// One fixture for every supported stage, with request-local borrowed controls.
 /// No process-global state, raw JSON hook, private source import or host service.
@@ -91,14 +90,12 @@ impl GeneralModule for FakeGeneral<'_> {
         &self,
         facts: &AggregateFacts<'_>,
         actions: &mut dyn AggregateActions,
-    ) -> Result<AuctionDecision, GeneralError> {
-        self.aggregate
-            .map_or(Ok(AuctionDecision::Continue), |hook| hook(facts, actions))
+    ) -> Result<(), GeneralError> {
+        self.aggregate.map_or(Ok(()), |hook| hook(facts, actions))
     }
 
-    fn auction_response(&self, facts: &FinalFacts<'_>) -> Result<AuctionDecision, GeneralError> {
-        self.final_response
-            .map_or(Ok(AuctionDecision::Continue), |hook| hook(facts))
+    fn auction_response(&self, facts: &FinalFacts<'_>) -> Result<(), GeneralError> {
+        self.final_response.map_or(Ok(()), |hook| hook(facts))
     }
 }
 
@@ -335,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn aggregate_hook_runs_even_when_its_decision_is_continue() {
+    fn aggregate_hook_runs_its_mask_without_an_auction_rejection_result() {
         let candidates = [
             candidate(0),
             candidate(1),
@@ -353,7 +350,7 @@ mod tests {
             assert_eq!(received.candidates.len(), 5);
             calls.fetch_add(1, Ordering::SeqCst);
             actions.restrict_to(&[4, 1])?;
-            Ok(AuctionDecision::Continue)
+            Ok(())
         };
         let fake = FakeGeneral {
             aggregate: Some(&hook),
@@ -362,14 +359,14 @@ mod tests {
         let mut actions = Actions::default();
         assert_eq!(
             fake.all_processed_bid_responses(&facts, &mut actions),
-            Ok(AuctionDecision::Continue)
+            Ok(())
         );
         assert_eq!(actions.selected, [4, 1]);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
-    fn final_hook_returns_its_terminal_decision_without_mutable_response_access() {
+    fn final_hook_observes_the_engine_result_without_mutable_access_or_veto() {
         let selected = [candidate(0)];
         let facts = FinalFacts {
             selected: &selected,
@@ -379,16 +376,13 @@ mod tests {
             assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
             assert_eq!(received.selected.len(), 1);
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok(AuctionDecision::RejectAuction)
+            Ok(())
         };
         let fake = FakeGeneral {
             final_response: Some(&hook),
             ..FakeGeneral::default()
         };
-        assert_eq!(
-            fake.auction_response(&facts),
-            Ok(AuctionDecision::RejectAuction)
-        );
+        assert_eq!(fake.auction_response(&facts), Ok(()));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
@@ -537,12 +531,9 @@ mod tests {
                 },
                 &mut actions
             ),
-            Ok(AuctionDecision::Continue)
+            Ok(())
         );
-        assert_eq!(
-            fake.auction_response(&FinalFacts { selected: &[] }),
-            Ok(AuctionDecision::Continue)
-        );
+        assert_eq!(fake.auction_response(&FinalFacts { selected: &[] }), Ok(()));
         assert_eq!(actions.blocks, 0);
         assert!(actions.selected.is_empty());
         assert!(actions.excluded.is_empty());

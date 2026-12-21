@@ -97,13 +97,14 @@ mod object_models {
             skip_serializing_if = "Option::is_none"
         )]
         pub floor_currency: Option<FloorCurrencyConfig>,
-        /// Ordered module configuration from this artifact's generated role types.
+        /// Ordered module configuration, with payload growth outside the root.
+        /// The typed-config allocation owner retains and funds the pointee.
         #[serde(
             default,
             deserialize_with = "deserialize_optional_object",
             skip_serializing_if = "Option::is_none"
         )]
-        pub modules: Option<Modules>,
+        pub modules: Option<Box<Modules>>,
     }
 
     /// GVL-specific runtime policy. Omitted health settings keep the endpoint closed.

@@ -19,6 +19,8 @@ mod timing;
 pub use access::{Access, DataAccess};
 pub use timing::{ModuleAnalyticsTiming, ModuleRequestTiming};
 
+const MAX_ORDERED_MODULES: usize = 128;
+
 /// Supported local policy operations; raw HTTP entry and exit are not stages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -238,6 +240,9 @@ impl Validate for GeneralStages {
 }
 
 fn valid_order(names: &[String]) -> bool {
+    if names.len() > MAX_ORDERED_MODULES {
+        return false;
+    }
     names.iter().enumerate().all(|(index, name)| {
         !name.is_empty()
             && name.len() <= MAX_COMPONENT_NAME_BYTES
