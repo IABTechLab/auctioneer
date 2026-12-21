@@ -298,6 +298,21 @@ serving catalog and policy must still refuse this identity with test support
 enabled. The standalone fixture is not its still-required generated catalog,
 engine stage implementation, qualification or funding receipt.
 
+Test-only multi-owner exception, 2026-12-21: the isolated synthetic-root
+harness may declare `fake_general_reader` and `fake_general_writer` as two
+distinct immutable definitions bound to that same canonical implementation.
+Generate both descriptors/settings/factories through the existing scanner
+and typed wrappers; do not hand-list factories or add a replacement fake,
+production identity, alias, named instance or handwritten source import.
+Each descriptor has its own declared stages/facts and request-local controls;
+do not mutate one descriptor between invocations to simulate two owners.
+The writer has no protected requirements; the reader has the requirements
+under test. This narrowly permits the two-owner privacy and co-activation
+controls, not multiple canonical fake implementations. The canonical fake
+retains its one adjacent manifest; additional manifests exist only in the
+isolated synthetic input. Prove that neither identity is admitted or linked
+by serving discovery, with and without test support.
+
 ### Provider comparison
 
 | Role | Trait | Manifest | Implementation folder | Discovery | Inputs | Outputs | Stage | Privacy check | Timing | Failure behavior |
@@ -305,7 +320,7 @@ engine stage implementation, qualification or funding receipt.
 | Bidder | Existing `Bidder` | `bidder.toml` | `auctioneer-provider/src/bidders/<key>/`, migrated from `auctioneer-bidder` | Existing bidder discovery/index rules, relocated with their owner | Bidder-specific authorized request/settings; sealed response | Budgeted requests, bids, bounded errors | Existing bidder execution | Existing bidder/alias activity, regulatory and host ceiling | Existing auction cutoff and tmax rules, with the enrichment-only adjustment below | Existing bidder error/no-bid/partial-result semantics |
 | Enrichment | Planned `EnrichmentProvider` | `enrichment.toml` | `auctioneer-provider/src/enrichment/<key>/` | Committed-folder generated role wiring into existing indexes | Authorized typed view/settings; sealed response | Budgeted requests and sealed typed patch | Exchange hook after privacy, before projection | `Rtd`, `enrichUfpd`, recipient vendor/purposes, applicable regulations and host ceiling | Original cutoff, module allowance and protected minimum bidder window | Discard uncommitted patch; continue with last authorized committed data |
 | Analytics | Planned `AnalyticsProvider` | `analytics.toml` | `auctioneer-provider/src/analytics/<key>/` | Committed-folder generated role wiring into existing indexes | Funded authorized outcome summary/settings | Budgeted delivery plan and bounded status | After response completion under admitted host owner | `Analytics`, `reportAnalytics`, same resolved recipient decision and host ceiling | Finite total post-response deadline and host lifetime; no response wait | Best effort; release its owner; completed response remains unchanged |
-| General | Planned stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Stage-specific projected request, receiver, candidate-set or response facts | Enumerated typed request restrictions, keep/reject masks or auction rejection; no arbitrary merge | Supported PBS-mapped stages below | `General` activity/data-access projection and host ceiling; local code has no recipient vendor | Original cutoff for request work; qualified bounded synchronous response pass after collection; no I/O or new tmax rule | Fixed no-bid for auction rejection, scoped request/candidate rejection otherwise; preserve valid siblings |
+| General | Planned stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Stage-specific projected request, receiver, candidate-set or response facts | Enumerated typed request restrictions, keep/reject masks or auction rejection; no arbitrary merge | Supported PBS-mapped stages below | `General` activity/data-access projection and host ceiling; local code has no recipient vendor | Original cutoff for request work; qualified bounded synchronous response pass after collection; no I/O or new tmax rule | Fixed no-bid for explicit processed rejection or auction-scoped engine case-(b) failure; valid receiver rejection/masks affect only their scope. Callback errors and cases (a)/(c) discard or skip with a fixed warning and continue; preserve valid siblings. |
 
 
 ## Discovery, identity and activation
@@ -722,7 +737,7 @@ existing bounded post-collection processing pass, as specified below.
 | Entrypoint | Excluded: route/authentication/HTTP input precede recipient privacy and remain host/admission responsibilities. | No General access to raw HTTP, headers, trusted settings or admission controls. | Existing host/admission errors; no General invocation. |
 | Raw auction request | Excluded: parsing/normalization occur before the authorized typed stage. | No raw JSON/bytes mutation or second decoder. | Existing malformed-input behavior, unchanged. |
 | Processed auction request (`processed_auction_request`) | Exchange after its one privacy resolution and existing denial checks, before RTD; projected normalized media/blocking facts and original requested bidder-entry indices. | Keep; typed blocking additions/fill; intersect/exclude original bidder-entry membership; or explicitly reject auction. | Only a valid explicit rejection rejects the auction; callback errors/timeouts discard the invocation's entire transaction. Engine capacity/window guards remain separate below. |
-| Bidder request (`bidder_request`) | After receiver scrubbing and legacy projection, immediately before a repeated receiver construction-limit check and `schema::admit`, credentials and bidder serialization; only this receiver's projected facts and existing impression indices. Requires #69's approved amendment of the #268 receipt below. | Keep; receiver-local typed blocking additions/fill; or reject that bidder request. No bidder-parameter or request-identity rewrite. | That requested receiver's request, including all its later adapter chunks; valid independent receivers remain. |
+| Bidder request (`bidder_request`) | After receiver scrubbing and legacy projection, immediately before a repeated receiver construction-limit check and `schema::admit`, credentials and bidder serialization; only this receiver's projected facts and existing impression indices. Requires #69's approved amendment of the #268 receipt below. | Keep; receiver-local typed blocking additions/fill; or reject that bidder request. No bidder-parameter or request-identity rewrite. | Only valid explicit rejection removes that receiver and its later adapter chunks; valid independent receivers remain. Callback errors/timeouts discard the complete staged invocation and continue on the unchanged receiver. Cases (a)-(c) and original deadline precedence apply below. |
 | Raw bidder response (`raw_bidder_response`) | After the owning adapter's bounded `make_bids` decoding, before normal bid validation, in the existing response-processing pass. The name is PBS terminology, not a raw-body grant. | Keep/reject existing decoded candidate indices using projected domain/category/taxonomy/media/attribute/deal facts; never edit/create a bid. | Only a valid subset mask drops candidates. Callback errors/timeouts discard all staged changes and preserve this receiver's input. |
 | All processed bid responses (`all_processed_bid_responses`) | After normal validation of the batch, before existing winner/deal/tie selection; declared bounded facts and stable indices of valid candidates. | Keep/reject a subset, preserving order/attribution. No auction rejection, candidate addition, resurrection, price/currency or winner rewrite. | Only a valid mask removes selected candidates. Callback errors/timeouts discard the complete staged mask and keep the existing candidates. |
 | Auction response (`auction_response`) | Supported after engine selection, before serialization; approved bounded final-response facts, not unrestricted creatives. | Observation only. No rejection, replacement winner, bid edit, arbitrary extension or response-header mutation. | None. Callback errors/timeouts produce a fixed engine-owned warning without changing the engine result. |
@@ -763,6 +778,11 @@ The retained differences are:
 - Auctioneer's decoded-response rejection covers that requested receiver's
   candidate set across its adapter chunks; PBS's raw-response rejection covers
   the individual adapter HTTP response. Independent receivers still survive.
+- The pending round-3 General privacy amendment below additionally checks
+  user SF1 opt-in and unusable consent on enforced traffic, unlike PBS's
+  activity-only module-payload checks. This is an explicit proposed
+  difference, not a vendor-consent requirement or a claim of implementation;
+  obtain direct confirmation before using it as the runtime test oracle.
 - Auctioneer whole-auction rejection uses fixed Unknown Error, not the
   module-supplied no-bid reason used by PBS. Its dispatch-based E.5 rule also
   differs from PBS when every bidder-request hook rejects or a processed
@@ -1174,6 +1194,14 @@ installed funding and limits; absent mandatory owners never imply spare space.
 
 #### Local data permission
 
+Round-3 written amendment, 2026-12-21, pending direct maintainer confirmation:
+REVIEWER reports the maintainer chose the user-level TCF checks below.
+CREATOR has asked for direct confirmation of that choice, the pre-exemption
+CCPA input and absent host-ceiling refusal before semantic implementation.
+This replaces the earlier local-formula draft in this same spec; it adds no
+second policy path. The already-approved activity/host intersection and
+absence of an invented recipient vendor remain unchanged.
+
 Local General declares no recipient vendor and requires no invented TCF vendor
 consent merely to execute trusted compiled code. Evaluate the existing
 `transmitUfpd`, `transmitPreciseGeo` and `transmitTid` activities for
@@ -1181,16 +1209,32 @@ consent merely to execute trusted compiled code. Evaluate the existing
 request's restrictions with the General-role/name host ceiling. Reuse the
 bidder path's compiled field classification and independent CCPA, LMT and COPPA
 restrictions, not a second list of protected fields or another bidder's TCF
-vendor. General's disclosure does **not** contain bidder `pass_id` or
-`pass_geo` terms. Its pure privacy-owned composition uses only the originating
-resolved regulatory restrictions, the three General activity results and
-the explicit General-role/name host ceilings:
+vendor. General's disclosure does **not** contain the bidder's vendor-derived
+`pass_id` or `pass_geo` result. The proposed composition separately honors
+the originating request's user-level consent usability and SF1 opt-in, without
+vendor declaration, vendor exception or basic-enforcement shortcuts.
+Reuse the privacy-owned resolved `enforcement_active`, `consent_usable`,
+`sf1_enforced` and parsed user SF1 opt-in; do not reparse consent or read a
+later config. Define `gdpr_user_ids_denied = enforcement_active &&
+!consent_usable` and `sf1_exact_denied = enforcement_active &&
+sf1_enforced && (!consent_usable || !user_sf1_opt_in)`. Out-of-scope
+traffic does not gain a new TCF denial.
 
-- `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || ccpa || lmt || coppa`.
+For General, `ccpa` is the pre-exemption
+`PrivacyContext::ccpa_should_enforce()` value, not a call to
+`bidder_decision` using a module name. Bidder `nosale` exceptions,
+including `["*"]`, cannot exempt General. The host-ceiling source must be
+present in `AuctionContext::host_restrictions` and supply the General
+role/name decision; `None` refuses General activation before a factory or
+view is constructed. A legacy bidder caller's absent-ceiling behavior is
+not an alternative module path. Compose the local disclosure as follows:
+
+- `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || ccpa || lmt || coppa || gdpr_user_ids_denied`.
 - `deny_user_fpd = !transmitUfpd || !host.allow_user_fpd || coppa`.
 - `deny_tid = !transmitTid || !host.allow_tid`.
 - Geo is `RemoveAll` for COPPA, otherwise `Coarsen` if precise-geo activity
-  or the host geo ceiling denies, or CCPA/LMT applies; otherwise `Pass`.
+  or the host geo ceiling denies, or CCPA/LMT or `sf1_exact_denied`
+  applies; otherwise `Pass`.
 
 Supply that resolved local disclosure through a distinct typed constructor
 to the shared classification/action kernel, not by inventing a vendor,
@@ -1202,8 +1246,8 @@ decision itself vendor-dependent. The concrete domain mapping is:
 | Protected disclosure domain | Required permission / projection |
 | --- | --- |
 | User FPD | `transmitUfpd` plus the existing user-FPD classification, COPPA restriction and host user-FPD ceiling. |
-| Identifiers | The local `deny_ids` formula above, including both host user-FPD and ID ceilings and independent CCPA/LMT/COPPA restrictions; no bidder `pass_id` term or implicit vendor-derived grant. |
-| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, independent CCPA/LMT/COPPA restrictions and host geo ceiling. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
+| Identifiers | The local `deny_ids` formula above, including both host ceilings, pre-exemption CCPA/LMT/COPPA restrictions and proposed unusable-consent denial; no bidder `pass_id` result or implicit vendor-derived grant. |
+| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, pre-exemption CCPA/LMT/COPPA restrictions, host geo ceiling and proposed user-SF1 restriction. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
 | Transaction IDs | `transmitTid` plus the existing request/source/impression TID classification and host TID ceiling. |
 
 These are four disclosure domains, not four `DataAccess` fields. For
@@ -1247,7 +1291,16 @@ No new activity name or implicit vendor identity is introduced.
 Item 13 additionally requires this exact positive oracle: on GDPR-applies
 traffic without any bidder-vendor consent, independently allowed local
 processed-General activities and host ceilings expose declared present ID
-and exact geo facts. Denying the user-FPD ceiling withholds both user FPD
+and exact geo facts when the originating consent is usable and the user's
+SF1 opt-in is present under enforced SF1. Vary missing SF1 opt-in separately
+from unusable consent: the former coarsens geo without independently denying
+IDs; the latter withholds IDs and coarsens geo when SF1 is enforced.
+Keep an out-of-scope control so an unusable string alone does not become a
+new denial. Test CCPA with `nosale: ["*"]` and otherwise permissive
+activities/host decisions; General still withholds IDs and coarsens geo.
+An absent host-ceiling source refuses activation before any factory/view;
+test absence independently of each present-but-denied ceiling.
+Denying the user-FPD ceiling withholds both user FPD
 and identifiers, even if the ID ceiling alone allows. Denying only the ID
 ceiling withholds IDs without suppressing otherwise permitted user FPD.
 Include this split as its own item-13 control, independently of activity,
@@ -1256,7 +1309,14 @@ The bidder-stage view still withholds anything denied to that receiver.
 No bidder `pass_id`/`pass_geo` result decides the local positive control.
 Test protected-reader/string-writer composition using the fixed original
 writer scope, so a removed entry cannot become a cross-owner string input
-or a resurrection oracle.
+or a resurrection oracle. Use the permitted synthetic reader/writer
+descriptors over the single canonical fake. The writer must compute its
+blocking string from the exact roster it receives, not emit a constant.
+Independently vary a reader exclusion while retaining the same original
+roster; both configured orders must leave the writer's received roster and
+derived string at the original baseline. A separate sensitivity control
+supplies the narrowed roster directly and requires a different string.
+This proves the writer can detect that leak rather than passing vacuously.
 
 #### Typed protected request facts (proposed, 2026-12-20)
 
@@ -1420,6 +1480,20 @@ Additional channel gates, directly approved by the maintainer during this
   owned authorization for this gate must be funded and retained across the
   existing post-response handoff; no raw protected payload is retained.
 
+Proposed class/precision binding for this gate, 2026-12-21, for the same
+written protected-view review: any declared General coordinate or IP read,
+whether exact or coarse, requires the analytics recipient's
+`precise_geo != omit` and an effective authorization permitting exact
+geo/IP. Coarse-only permission does not satisfy this conservative initial
+class gate, even when every reader declares coarse precision. An access
+declaration alone never grants that authorization. This uses the existing
+recipient key rather than inventing a coarse-only key or inferring precision
+from data values. A denied declaration, a denied effective grant and a
+coarse-only grant each suppress summary construction independently; an
+authorized positive must first prove the other declared routing domains
+are permitted too. This proposal does not claim the binding is implemented
+or separately approved by the earlier channel-gate decision.
+
 These are approved contract restrictions, not shipped checks. Item 13 must
 prove the receiver-writer combination refusal before any factory call and
 the independent analytics-recipient permitted/denied cases before summary
@@ -1435,9 +1509,29 @@ only through the separately authorized gate above. These outcomes are not
 permission to publish identifiers or derived
 identifying strings. Item 13 must test a protected reader followed by a
 string writer, including different read permissions, reversed ordering and
-already-excluded original indices. The direct channel-gate approval covers
+already-excluded original indices. Bind the two synthetic immutable owners
+to the canonical fake, and use roster-dependent writes plus the independent
+sensitivity control above. The receiver-writer refusal uses those same
+two owners with a separately declared receiver-stage write capability.
+The direct channel-gate approval covers
 these restrictions on the explicitly listed routing effects. Exact view
 bindings and all implementation/funding still require current-head review.
+
+Proposed residual-flow clarification, 2026-12-21, pending direct maintainer
+confirmation rather than inferred from the earlier gate approval: a protected
+processed rejection can suppress later RTD invocation; data-dependent General
+execution time can affect the construction instant and outbound millisecond
+`tmax`; fixed caller-visible General drop warnings/outcomes reflect the
+permitted routing decisions. These are timing and caller/routing residuals,
+not permission to publish protected payloads or identifying strings. Compiled
+module code is trusted, not sandboxed: `&self` and per-request factories
+cannot prevent a provider from violating the ban through a process-global
+`static` or equivalent cross-request state. Provider review/qualification
+must reject that state; this API does not claim engine-enforced isolation of
+hostile compiled code or formal cross-request noninterference. Retain the
+cross-request-state and payload bans and both mandatory channel gates.
+Do not activate the proposed protected views under an unapproved residual
+assumption; the maintainer may instead require an additional gate.
 
 Do not retain protected payloads in
 the module instance, `OwnBlockingState`, response facts, diagnostics or
@@ -2077,7 +2171,8 @@ those controls.
     despite the elapsed network cutoff. Independently permute completion order
     and verify plan/deal/tie order, invalid mask refusal, exact-once ownership
     and zero hook invocation/fanout changes when disabled. Use the single
-    feature-gated fake_general and owner-local resource/response conformance;
+    canonical fake_general implementation with the narrowly permitted
+    synthetic reader/writer descriptors and owner-local resource/response conformance;
     no unfinished engine-owned capacity/window guard becomes an allow.
     Discarded callbacks and case-(a)/(c) skips must retain the independently
     scrubbed receiver and earlier valid commits. #85 composes these controls.

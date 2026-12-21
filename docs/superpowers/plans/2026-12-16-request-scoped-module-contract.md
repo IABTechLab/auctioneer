@@ -67,6 +67,16 @@ approval of this revised head. The later runtime-scope amendment authorizes
 implementation in #287, but not new numeric limits or merging without
 current-head review/user gates.
 
+Round-3 pending confirmations, 2026-12-21: REVIEWER reports approval of the
+fill-only contextual mapping (conditional on the corrected post-hook snapshot
+sentence), the stricter user-level TCF rules for General and one local
+compile-only macOS layout capture. CREATOR has requested direct confirmation
+before using those as implementation/execution authority. Also confirm the
+pre-exemption CCPA input, absent host-ceiling refusal and the newly enumerated
+residual flows. The previously directly confirmed decisions above and the two
+round-2 channel gates remain approved; none of these pending confirmations
+authorizes local tests, Clippy, proofs, new funding or merge.
+
 This plan covers [#43](https://github.com/IABTechLab/auctioneer/issues/43),
 under [#22](https://github.com/IABTechLab/auctioneer/issues/22). Its implementable
 outcome includes a published contract with consistent roadmap and issue scope.
@@ -606,20 +616,31 @@ allowlists, formatter exclusions and current documentation.
   and `historical_format_witness_requires_its_explicit_provenance_slot ... ok`.
   That job's source/compiler test steps passed; its separate strict-Clippy
   failure and the subsequent repair remain distinct verification records.
-- [ ] Independently compare moved fixture bytes/effective Git attributes and
+- [x] Independently compare moved fixture bytes/effective Git attributes and
   complete source test/feature/target populations against the parent commit.
   Update only active capture index paths; preserve byte lengths/digests.
   Static relocation audit passes for all 1,236 files and effective attributes,
   902 retained payloads, active capture byte/digest joins, 17 Cargo manifests
   and all 471 lock entries. Source test attributes retain the original
   population plus two path-provenance controls. These inspections are not
-  executed test/dispatch or source-proof acceptance; hosted verification follows.
-- [ ] Obtain hosted GREEN for `cargo test --locked -p auctioneer-config-data
+  executed test/dispatch or source-proof acceptance. REVIEWER subsequently
+  compared actual rename-run dispatch against base `5ef2396`: no removed
+  cases, one provider-owner case added to each workspace lane, and two
+  residency controls added to each ordinary/development schema replay.
+- [x] Obtain hosted GREEN for `cargo test --locked -p auctioneer-config-data
   --test bidder_bindings`, the existing provider source/compiler controls and
   the unchanged full workflow matrix. Record exact outputs and head. Keep
   this behavior-preserving migration in its own commit before module changes.
   Trusted Server owners separately update their actual consumer/imports; a
   green Auctioneer build does not establish that host handoff.
+  Run `50451357184`, attempt 2, completed successfully at `4d08d0e`
+  (checkout `4addb23` into `5ef2396`); all six formerly cancelled jobs
+  and the four original companion workflows passed. REVIEWER independently
+  verified the raw logs and before/after dispatched names in
+  [the original thread](https://github.com/IABTechLab/auctioneer/pull/287#discussion_r4998298970).
+  Supplied schema summaries were 1,174 ordinary, 350 compiler and 321
+  development cases, all with zero failures; config build failures passed
+  104 cases. This closes the isolated historical gate, not runtime modules.
 
 ## Task 6: Add role-specific pure contracts and discovery
 
@@ -656,9 +677,10 @@ The PBS failure-rule subcases, module-list count constraint and out-of-line
 policy/layout review now has direct maintainer approval of a 128-entry
 per-list cap and an out-of-line Box field, with pointee accounting. Do not
 invent other numbers, claim a non-GNU witness or run local Cargo without
-the separate narrow capture exception. The isolated rename checkpoint's incomplete
-historical hosted run is not replaced by the final-head matrix without an
-explicit amendment; preserve that open verification obligation.
+the separate narrow capture exception. The isolated rename checkpoint's
+historical run completed successfully in attempt 2 at its exact head, as
+recorded in Task 5. Its verification obligation is closed; no final-head
+substitute or scope amendment was used.
 
 Maintainer scope extension, 2026-12-19; concrete proposal dated 2026-12-20 UTC:
 finish one minimal contextual enrichment mapping and typed protected-data
@@ -818,6 +840,14 @@ CI remains required. The effective runtime validator retains
   manifest and generated isolated harness catalog. Test serving exclusion both
   with and without test support; add no production fake or hand-listed factory.
   Use existing conformance targets and inline unit tests, not new test targets.
+  For the two-owner General controls only, permit synthetic
+  `fake_general_reader` and `fake_general_writer` definitions bound through
+  generated wrappers to the same canonical implementation. Their immutable
+  declarations and request-local controls differ; neither is an alias,
+  named serving instance, replacement fake or second implementation.
+  Both must remain excluded from serving discovery. This is the explicit
+  synthetic-manifest exception in the same specification, not a second
+  canonical manifest beside the fake.
   Canonical General checkpoint, 2026-12-19: add exactly one settings-free
   `test_support::fake_general` owner and adjacent test-only `general.toml`.
   Its request-local borrowed controls use only the five real typed hook/action
@@ -874,10 +904,14 @@ source-proof manifest, recognizers and completion/refusal controls.
   restriction, including inactive stages and optional-absent requirements.
   The local General composition must have no bidder vendor terms: pin the
   explicit activity/regulatory/host formula in the specification. On GDPR-
-  applies traffic without any bidder-vendor consent, independently allowed
-  local processed-General ID/geo facts remain available; a denied recipient
-  still cannot receive them at its receiver stage. Retain independent
-  denials and verify this is not a synthetic `pass_id`/`pass_geo` grant.
+  applies traffic without any bidder-vendor consent, the proposed positive
+  fixes usable consent and user SF1 opt-in alongside independently allowed
+  local activities/host ceilings. After direct confirmation of the pending
+  privacy amendment, vary missing SF1, unusable consent, out-of-scope traffic,
+  pre-exemption CCPA with `nosale: ["*"]` and absence of the host-ceiling
+  source independently. A denied recipient still cannot receive those facts
+  at its receiver stage. These use the one resolved privacy decision, not
+  synthetic `pass_id`/`pass_geo` grants or a new consent parse.
 - [ ] Refuse fold-equal host and request aliases against every compiled module
   identity, including inactive, target-excluded and reference-only definitions.
   Refuse module/public-bidder identity collisions at discovery. Reuse one
@@ -954,8 +988,13 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
 - [ ] Give string-writing processed owners the fixed post-privacy/pre-General
   participation view and original scope/capacity checks. Earlier protected
   readers' masks still intersect monotonically but are not observable by a
-  later string writer. Test two independently permitted owners, reversed order
-  and an already-excluded original index. Keep the explicitly proposed routing
+  later string writer. Use the synthetic reader/writer descriptors over the
+  one canonical implementation, with independently permitted declarations,
+  reversed order and an already-excluded original index. Derive the writer's
+  blocking string from its received roster, independently vary the reader's
+  exclusion, and assert the same baseline roster/string in both orders.
+  A separate narrowed-input sensitivity control must change that string;
+  a constant-output writer is not an acceptable oracle. Keep the proposed routing
   effects subject to the protected-view contract's approval.
 
 - [ ] After the written mapping is approved, add the closed `ContentContext`,
@@ -1023,6 +1062,12 @@ General/Analytics contracts and isolated harness.
   Under the protected-view proposal, authorize derived routing counts/outcome
   against every declared protected input before summary construction; test
   independent recipient allow/deny, no-secret/no-I/O denial and truthful counts.
+  The proposed precision binding requires the recipient's existing
+  `precise_geo` declaration and effective exact-geo/IP permission for any
+  declared geo/IP read, including a coarse read. Test a missing declaration,
+  denied grant and coarse-only grant independently, plus a fully authorized
+  positive. Keep this in the protected-view review packet; the earlier
+  channel-gate approval does not itself approve this conservative mapping.
 - [ ] Exercise completion failure, abandonment, expiry, denied/missing host
   capabilities and exact-once cleanup. Refuse unsupported analytics activation;
   do not introduce retries, queues, a new pool or a second configuration path.
@@ -1075,8 +1120,14 @@ all original five workflows now have success conclusions. The original
 isolated-run requirement is satisfied without a static-only amendment.
 
 - [x] Obtain independent cap/layout assertion RED and exact late-result API RED.
-- [ ] Verify the subsequent early count guard, Box field and unit-result
+- [x] Verify the subsequent early count guard, Box field and unit-result
   trait/fake/compiler-consumer hard cut with the unchanged assertions.
+  At `e566050`, all 25 hosted checks completed successfully. The secure
+  configuration owner passed 453 units; the provider owner passed 1,258
+  units with the unchanged nine environmental ignores. REVIEWER verified
+  both named boundary controls and late-stage typing in all three native
+  lanes and found no lost cases except the two explicitly renamed fake
+  tests. This verifies those foundations, not a live executor or macOS.
 - [x] Capture changed GNU owner leaves independently in the existing CLI job,
   refresh only witnessed exact pins and remove the temporary diagnostic.
   Job `156580503901` at `b6719fa` records a 14,432-byte HTTP future,
@@ -1086,8 +1137,10 @@ isolated-run requirement is satisfied without a static-only amendment.
   The concrete optional Box is 8 bytes and its pointee is 216; heap ownership
   stays in config parse/retention funding. The evidence document preserves
   the exact tree/archive identity and live-log snapshot limitations.
-- [ ] Obtain complete current-head GREEN for the cap/Box/API changes and
-  GNU exact-layout correspondence. No new job or test target is added.
+- [x] Obtain complete current-head GREEN for the cap/Box/API changes and
+  GNU exact-layout correspondence at `e566050`. No new job or test target
+  was added. Later document/code heads still require their own full matrix;
+  this completed checkpoint does not waive future verification.
 - [ ] Obtain the separate direct compile-only macOS exception before that
   witness; no local tests, Clippy or source proofs are authorized.
 - [ ] Deliver the confirmed live discard/skip/fence and protected-channel
@@ -1103,7 +1156,9 @@ allocator test; the follow-up uses a distinct module-value name without
 changing assertions, lint policy or production behavior. The subsequent
 strict workspace lint also found the same issue in the combined-list test;
 its wire value likewise receives a distinct name. Full hosted verification
-is pending, not inferred from the successful layout capture.
+was pending at those fixing checkpoints; `e566050` subsequently passed
+all 25 checks as recorded above. Later heads still need their own matrix;
+a successful layout capture alone is not full acceptance.
 
 Compiler-source verification repair, 2026-12-19: retain the complete ordinary
 and development dispatch. The existing job at `2d00f3e` passed 1,174 ordinary
@@ -1126,7 +1181,9 @@ reproduced precisely those three failures in development: `test result: FAILED.
 fresh parsing for every non-inventory input and no cached failure/result/receipt.
 Keep all six assertions and every authority check. Separately correct the two
 actual config-unit lint errors with a typed data-error assertion and a distinct
-syntax binding name. Hosted GREEN and any duration improvement remain unverified.
+syntax binding name. At that RED checkpoint, GREEN and duration improvement
+were unverified. Later `e566050` passed the complete retained source/compiler
+population and full matrix; no measured duration improvement is claimed.
 
 - [ ] Update operator examples, role-authoring guidance and issue alignment to
   describe only implemented behavior. Remove superseded runtime paths at
