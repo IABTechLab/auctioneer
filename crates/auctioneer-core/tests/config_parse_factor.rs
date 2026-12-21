@@ -11,6 +11,8 @@
 //! coverage remains a separate, narrower claim.
 //! Asymmetric installed-cap cases check funding attribution and each byte
 //! boundary independently; a combined peak is not a per-phase allocation proof.
+//! The SDK clock is frozen per probe: these are allocation observations, not
+//! timeout/latency acceptance, and must not depend on runner scheduling.
 
 /// Test-scoped allocator with per-thread live, peak and cumulative counters.
 #[cfg(test)]
@@ -446,6 +448,7 @@ mod tests {
     use edgezero_core::ingress::{IngressDispatchOutcome, IngressFraming, IngressHeadAccounting};
     use edgezero_core::router::RouterService;
     use edgezero_core::store_registry::{ConfigRegistry, ConfigStoreBinding, StoreRegistry};
+    use edgezero_core::time::{MonotonicClock, MonotonicInstant};
     use futures::executor::block_on;
     use serde_json::{Deserializer, Value, json};
 
@@ -580,6 +583,7 @@ mod tests {
         let raw = fixture.raw.clone();
         let limits = fixture.limits;
         thread::spawn(move || {
+            let fixed_now = MonotonicInstant::now();
             let store = AxumConfigStore::from_map(
                 [(STORE_KEY.to_owned(), raw)],
                 ConfigStoreLimits::default(),
@@ -601,6 +605,7 @@ mod tests {
                 .get("/resolve-config", move |ctx: RequestContext| {
                     let request_publisher = Arc::clone(&publisher);
                     async move {
+                        assert_eq!(ctx.monotonic_clock().now(), fixed_now);
                         assert_eq!(ctx.config_extraction_limits(), limits);
                         assert_eq!(
                             ctx.config_store_binding(STORE_ID)
@@ -634,6 +639,8 @@ mod tests {
                 })
                 .build();
             let mut app = App::new(router);
+            app.set_monotonic_clock(MonotonicClock::new(move || fixed_now));
+            assert_eq!(app.monotonic_now(), fixed_now);
             app.set_config_extraction_limits(limits)
                 .expect("SDK accepts fixture caps");
             let mut request = request_builder()

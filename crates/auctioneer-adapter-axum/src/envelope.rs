@@ -586,15 +586,22 @@ mod tests {
     use super::catalog_costs;
 
     // Independent compiler-capture leaves, never production cost getters.
-    // The new capture covers GNU Linux only; retain other targets' prior oracle.
+    // GNU Linux and macOS have distinct witnesses; other targets are unmeasured.
     fn independent_native_owner_bytes() -> u64 {
-        if cfg!(all(
-            target_arch = "x86_64",
-            target_os = "linux",
-            target_env = "gnu"
-        )) {
+        #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+        {
             14_432 + 4_008 + 1_040 + 256 + 32
-        } else {
+        }
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        {
+            14_432 + 4_008 + 1_040 + 256 + 32
+        }
+        #[cfg(not(any(
+            all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"),
+            all(target_arch = "aarch64", target_os = "macos")
+        )))]
+        {
+            // Unwitnessed targets retain their prior oracle, not the macOS value.
             19_160 + 96 + 448 + 40
         }
     }

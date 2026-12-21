@@ -566,12 +566,10 @@ mod tests {
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         assert_eq!(
             additional,
-            // Preserve the prior baseline and its 96-byte GVL policy growth.
-            // Independent DWARF receipts add 448 bytes at the SDK checkpoint
-            // and 40 at the approved HTTP trust amendment; other owners match.
-            // See docs/testing/evidence/edgezero-v1-implementation-20261214.md.
-            19_160 + 96 + 448 + 40,
-            "reviewed native owner layout plus measured SDK and HTTP frame growth"
+            // Independent macOS compiler leaves plus the refusal-body source bound.
+            // See docs/testing/evidence/provider-policy-layout-20261219.md.
+            14_432 + 4_008 + 1_040 + 256 + 32,
+            "reviewed macOS owner layout and unchanged refusal-body bound"
         );
     }
 

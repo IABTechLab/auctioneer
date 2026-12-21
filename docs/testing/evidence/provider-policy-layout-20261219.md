@@ -229,3 +229,85 @@ not this later complete capture. The final marker follows the script's
 reader-diagnostic refusal. This closes the log-completeness question for
 that GNU witness only; it does not expand its feature/target coverage,
 qualify module activation or replace the pending macOS witness.
+
+## Approved Compile-Only macOS Capture
+
+Recorded 2026-12-21 after direct maintainer confirmation of the narrow
+local-Cargo exception. Exactly one Cargo invocation compiled the default
+core library; no local tests, Clippy, source proofs or mutations ran.
+This closes the previously pending macOS layout witness, not adapter fit,
+module activation or a macOS test-suite result.
+
+The captured clean head is
+`e99327d5d49e8e0d221407acea7508ff11f7a271`, tree
+`4e4d782ad2dbc1dcf94f1b62a720334470302238`. The selected archive came
+from the unique core-library Cargo `compiler-artifact` message, not a glob.
+
+- Compiler: Rust 1.98.1, commit
+  `48a229ceaefd4985c50990b14116b6d856af0985`; LLVM 22.1.8.
+- Host/target: `aarch64-apple-darwin`.
+- Reader: Apple `dwarfdump`, Apple LLVM 21.0.0.
+- Lock SHA-256:
+  `0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`.
+- Core archive SHA-256:
+  `a03ef7fe3b71b95277e4e22d97c2688d3a6c0b53c874ff5e2bea8c3b452dcf0f`.
+- Empty core features; opt-level 0; profile debuginfo 0; debug assertions and
+  overflow checks enabled; non-test library; `fresh: false`.
+- Dependencies used `CARGO_PROFILE_DEV_DEBUG=0`; the selected library alone
+  received `-C debuginfo=2`. Inherited compiler flag/target overrides were
+  cleared. The new target directory belongs to this capture's worktree.
+
+Sanitized executed commands (worktree-relative output and Cargo-reported
+archive placeholders replace private absolute paths):
+
+```sh
+env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_RUSTFLAGS \
+  -u CARGO_BUILD_TARGET CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR=target \
+  rustup run 1.98.1 cargo rustc --locked --offline -p auctioneer-core --lib \
+  --message-format=json-render-diagnostics -- -C debuginfo=2
+xcrun dwarfdump --debug-info CARGO_REPORTED_CORE_ARCHIVE
+```
+
+The compilation and reader both exited 0; reader stderr was empty. Actual
+completion output follows. The build emitted its GVL deleted-vendor data
+warnings; this capture is not warning-free lint verification.
+
+```text
+Compile-only Cargo exit: 0
+DWARF records retained for independent type/owner inspection.
+MacOS layout capture complete; no tests, Clippy or proofs executed.
+```
+
+| Independent compiler owner | Byte size | Alignment |
+| --- | ---: | ---: |
+| Qualified HTTP `auction_inner::{async_fn_env#0}` | 14,432 | 8 |
+| `PreparedState` | 4,008 | 8 |
+| `FundedFailure` | 1,040 | 8 |
+| `ArcInner<AuctionBudget>` | 32 | 8 |
+| Concrete module-policy pointee | 216 | 8 |
+| Concrete `Option<Box<ModulePolicy>>` | 8 | 8 |
+
+The coroutine structure at DIE `0x0001360b` reports `0x3860`
+bytes and alignment 8. The fully qualified boxed HTTP coroutine at
+`0x0001f56a` points to that DIE, distinguishing it from another
+`auction_inner` or wrapper. `PreparedState` at `0x0001439d`
+reports `0x0fa8`, `FundedFailure` at `0x0001454f` reports
+`0x0410`, and `ArcInner<AuctionBudget>` at `0x0001d27f`
+reports `0x20`. All have alignment 8. The module pointee at
+`0x0000aca0` reports `0xd8`, and its optional Box at
+`0x000061b1` reports `0x08`, both aligned to 8.
+
+With the unchanged independent 256-byte refusal-body source bound, the
+owner sum is `14_432 + 4_008 + 1_040 + 32 + 256 = 19_768`.
+The unchanged 800/32 audit/wire terms give 20,600. The macOS values happen
+to agree with the GNU capture, but are independently witnessed, not copied
+from that target, inferred from three pointers or fitted to a failed total.
+The three macOS exact expectations now use these leaves. GNU and macOS
+have separate target branches; aarch64 Linux, musl and other unwitnessed
+targets retain their prior explicitly unwitnessed branch.
+
+No production cost getter supplied an expected value. This default-feature
+capture does not prove other feature graphs, physical fit, allocation upper
+bounds or execution of the cfg(test) assertions. Those assertions were not
+run locally. All applicable hosted checks and the remaining independent
+review/qualification gates remain required.
