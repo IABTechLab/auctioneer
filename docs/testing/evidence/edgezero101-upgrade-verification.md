@@ -1,5 +1,13 @@
 # EdgeZero dependency upgrade verification
 
+Current status: **Task 2 Rust-only checkpoint complete; upgrade incomplete.**
+See the [decision and completion receipts](#ruststd-decision-and-task-2-completion).
+Code/tool/test/citation changes remain uncommitted pending the coherent Task 4
+checkpoint. The pre-gate narrative below is historical evidence frozen in X;
+the later approved Rust-only migration is recorded separately at the end.
+
+## Historical pre-gate receipt set
+
 Date: 2026-12-20. **PRE-GATE BLOCKED / READY FOR PACKET REVIEW.**
 Task 2 is incomplete; no coherent-upgrade GREEN or coherent code commit is claimed.
 
@@ -154,3 +162,485 @@ acceptance matrix and do not turn intended REDs into a completed migration.
 A supplementary receipt-parser check first failed on its overescaped result-line matcher (task2-pre-gate-validation-final.log); the matcher was corrected to the actual libtest format and rerun without changing product tests or expectations.
 
 Final evidence-document whitespace/newline/local-link/anchor and exact five-file scope check passed (exit 0; task2-document-scope.log). The ownership-wrapped prf_unowned check also exited 0 with no unowned paths. No source input changed after the final focused test receipts.
+
+
+## Rust/std decision and Task 2 completion
+
+Date: 2026-12-20. The user explicitly approved the conditional Rust/std packet
+X = 9566d698ea5b5dad1e5519b4ad6309153b454455 plus
+docs/testing/evidence/edgezero101-rust-std-premise-packet.md, recorded in the
+[maintainer decision](https://github.com/IABTechLab/auctioneer/issues/284#issuecomment-7893536278).
+The frozen packet bytes/commit remain unchanged. This current evidence file
+adds later execution receipts; its mutable later contents do not redefine X.
+The [resource-contract supplement](../../superpowers/specs/2026-11-22-schema-validation-resources-design.md)
+records that documentary (X, decision) pair and the approved scope.
+
+Only the stop before reviewed Rust/std gate/citation repair was lifted.
+Compiler and resolved-dependency/N1 decisions remain separate and unapproved;
+no coefficient, cap, coverage, ownership or effective-profile relaxation was
+made. Source/type/layout/backend gaps remain incomplete, actual artifact
+facts remain Unavailable/TargetIncomplete, and qualification/fit/serving
+remain false. No executable approval flag, review pin or source interpreter
+was added. No push, PR/review submission, merge, deployment or issue closure
+ran in this resumed work.
+
+Execution HEAD remains X, with uncommitted source changes. Before editing,
+all five saved tested-input hashes, the empty index and original implementation-
+base/main/parent records were verified unchanged. The three earlier tool/test
+files still match their reviewed/tested checkpoint bytes. The new changes
+are limited to the approved native/descriptor/current-build Rust gates,
+12 admitted descriptor fixtures, independent release-boundary controls,
+distinct accepted-before/unreviewed-after recapture pair, eight current Rust
+citation owners and the dated documentary supplement. Fake compiler/DWARF
+fixtures, old dependency identities, vendor source, historical captures and
+numeric approval history were retained.
+
+All commands below used the same serialized ownership wrapper and private
+incremental target as the historical receipts. Each log contains the exact
+command, executed result and exit.
+
+| Actual command | Exit / actual result | Private receipt |
+| --- | --- | --- |
+| cargo test --locked -p auctioneer-provider --test schema_source_conformance reviewed_rust_release_boundaries_refuse_before_source_io | 101; 1 failed, 1186 filtered; new canonical acceptance refused before descriptor gate repair | task2-descriptor-release-boundary-red.log |
+| cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner, after native/descriptor repair and before current-build repair | 101; 1 failed, 1186 filtered; newly reachable current-build release refusal at report/mod.rs:11723, Err(DependencyProfile(Identity)) | task2-stage-b-current-build-release-red.log |
+| cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance reviewed_std_premises_reject_a_different_compiler_release, before current-build gate repair | 101; 1 failed, 1186 filtered; direct predicate confirmation at premises/mod.rs:3777, Err(Identity) for the reviewed target | task2-stage-b-predicate-release-red.log |
+| cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance reviewed_std_premises_reject_a_different_compiler_release, after repair | 0; 1 passed, 1186 filtered | task2-stage-b-release-green.log |
+| cargo test --locked -p auctioneer-provider --test schema_source_conformance native_layout_candidates_bind_the_helper_census_without_allocating_queries | 0; 1 passed, 1186 filtered | task2-layout-rust-green.log |
+| cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window | 0; 1 passed, 1186 filtered | task2-handoff-rust-green.log |
+| cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner | 0; 1 passed, 1186 filtered; unchanged full assertion/refusal body completed in 89.76s | task2-report-rust-green.log |
+| cargo test --locked -p auctioneer-provider --test schema_source_conformance schema_residency::program_construction:: | 0; 18 passed, 1169 filtered | task2-program-construction-normal.log |
+| cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance schema_residency::program_construction:: | 0; 18 passed, 1169 filtered | task2-program-construction-insecure.log |
+| cargo test --locked -p auctioneer-provider --test schema_source_conformance schema_validation::operations::premises:: | 0; 62 passed, 1125 filtered | task2-operations-premises-normal.log |
+| cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance schema_validation::operations::premises:: | 0; 62 passed, 1125 filtered | task2-operations-premises-insecure.log |
+
+Every listed GREEN run had zero failures, ignored or measured tests.
+The two complete module filters ran in both lanes, including all retained
+wrong-source/feature/config/layout controls and the new release boundaries.
+Descriptor selection independently rejects the old stable, both target
+neighbours and target nightly; the current-build predicate also retains
+its existing negatives. Recapture still asserts the target before-state
+and changes it to the distinct existing 1.99.0 after-state.
+
+The report's Stage B RED was reached through the ordinary descriptor path.
+Its call at premises/mod.rs:1052 reached check_reviewed_rust_release:1083–1089;
+the direct predicate RED and subsequent single-gate repair/GREEN confirm that
+distinct refusal. No earlier descriptor failure was relabeled as Stage B,
+and no descriptor bypass was used. Stage C waits for the later dependency
+switch and its separate decision.
+
+All new Rust runs compiled/executed with the six previously classified runtime
+atomic deprecations and ordinary archive-data warnings retained. The CLI
+deprecation and maintenance-bin per-target dev-dependency warnings remain
+recorded in their historical owner receipts. No blanket cargo fix, suppression
+or valid integration-test dependency removal was applied, and no full Clippy
+acceptance is claimed.
+
+The earlier codec RED and original-parser/freshness characterizations retain
+their original receipts and unchanged test-source bytes; they are not
+reported as newly rerun here. The complete affected Rust module controls must
+rerun on Task 4's materially changed compiler/dependency graph. Coherent code
+commit, compiler rebase, dependency/lock switch, parser migration, active SDK
+identity/profile changes, provider execution/resource qualification and hosted
+acceptance remain deferred to their unchanged owners.
+
+
+Final resumed-checkpoint verification completed through the ownership wrapper:
+
+- python3 <private-upgrade-run>/validate-task2-rust-green.py: exit 0;
+  task2-rust-green-integrity-final2.log verifies all 11 new exact RED/GREEN
+  receipts, nonzero module dispatch, exactly 12 admitted fixtures, independent
+  release boundaries and approved-only gate/recapture edits. Eight citation
+  owners have comment-only changes. Frozen X, earlier tested tool/test inputs,
+  original base/main/parent records, all manifests/lock/vendor and historical
+  numeric-contract bytes are preserved; the expected scope is 17 files.
+  Current checkpoint hashes are in task2-rust-green-inputs.json.
+- rustfmt --edition 2024 --check over all 14 changed Rust owners: exit 0;
+  task2-rust-green-format.log retains the complete file arguments.
+- git diff --check: exit 0; task2-rust-green-whitespace.log.
+
+The private integrity check initially rejected its handling of the new
+self-anchor, then its corrected link matcher had an escaping error; these
+receipt-checker errors are retained in task2-rust-green-integrity.log and
+task2-rust-green-integrity-final.log. The final checker passed without changing
+product code, tests, expectations or the already executed GREEN results.
+
+
+## Task 4 staged switch, held graph and compiler RED (2026-12-20)
+
+This checkpoint implements only Task 4 Steps 1–3 and the first observed assertion RED in Step 3a at HEAD `ca6e5f1d5b50aa42960d597f8a366f566b5f3e76`. It is not the repaired compiler tuple, a source GREEN checkpoint, a dependency/N1 premise migration, provider execution, memory fit or complete qualification. No commit, push, PR, public review, deployment, store mutation or issue closure occurred.
+The user’s new staged-switch decision is recorded at [#284, issuecomment-7899129887](https://github.com/IABTechLab/auctioneer/issues/284#issuecomment-7899129887), with CREATOR label and acting login `aram356`. The earlier Task 3 vendor-copy rejection was not retried under that private-only scope. The new explicit Task 4 authorization was presented to normal approval review, which accepted and executed this staged switch. The frozen compiler packet retains its historical original bytes; the decision approves only its staged pre-repair tuple. The final repaired provenance/semantic/lifecycle/ownership packet still requires independent reviews and a new maintainer decision before final identity/source gates or applicability move. The Rust/std and resolved dependency/N1 gates remain separate.
+
+Every mutation/setup/validation/build ran serially through the CREATOR-owned worktree’s `prf_run`. Output paths below are relative to private `upgrade-run/task4-resolution/`; the existing `upgrade-run/task2-target` incremental cache was reused with `CARGO_BUILD_JOBS=2` for the compiler owner. No Cargo clean or incremental disabling occurred.
+
+The exact root requirement table was applied, including all six official SDK tags, coordinated compiler/package requirements, paired Wasm tools, reviewed maintenance reqwest defaults/features and CLI/workspace chrono declaration removal. Suitable broad ranges, remaining metadata/features, provider forwarding and the regex source/patch stayed unchanged. Parser compatibility, provider tooling and final active SDK/resource gates remain with their later approved steps.
+
+The active compiler is byte-identical to all 300 files of the reviewed private pre-repair candidate. The authentic new archive and all three versioned patches were installed at their final paths; the eight prepared readers and separate prepared regression match their saved prepared hashes. Before the evidence append, all other sixteen Task 2 file hashes matched their current-byte staging receipt. The evidence append preserves its prior bytes as a prefix, leaving fifteen other Task 2 inputs unchanged and source conformance changed only by its prepared regression. All old archives/patches, source-owned nested lock/snapshots and regex bytes are preserved; new upstream snapshots are authenticated archive bytes, never recaptures. `switch-receipt.json`, `vendor-before-sha256.json`, `pre-regression-inputs.json` and `pre-regression-integrity.log` retain the exact bindings.
+
+### Held resolution and source/feature receipts
+
+`cargo update`, `cargo fetch --locked`, and `cargo fetch --locked --target wasm32-unknown-unknown --target wasm32-wasip1 --target wasm32-wasip2` each exited **0** (`update.log`, `fetch.log`, `fetch-guests.log`). Both locked fetch commands were repeated after all holds and exited **0** (`fetch-held.log`, `fetch-guests-held.log`).
+
+The independent exact official-tag block exited **0** (`tag-check.log`, `sdk-tag.tsv`). All ten locked SDK packages resolve to one source, `git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa`. Locked metadata and actual tree receipts select the intended compiler and regex path patches. Worker, Fastly, Spin SDK, validator, reqwest and rustls each have the single reviewed identity; no optional AWS service client is selected. The normal/build trees, rather than metadata population alone, establish the inspected source/feature selections.
+
+The frozen implementation base remains `b98824b3914cd487ca18f6354ae17091265e2388`. After fetching actual main, the unique latest common main ancestor already in HEAD is `00aba717d9c5ebfce29aad88dcc75ddb39d4302c`. Original base/main/parent/tag records were not overwritten; Task 4 outputs are separate. Complete identity matching found **zero inherited delta entries**, including zero inherited post-cutoff entries.
+
+The complete initial registry pass queried **413 current entries** and found no yanked entry, but refused six upgrade-owned post-cutoff selections (exit **1**, `cutoff-initial.log`, `registry-status-initial.json`, `registry-raw/`). The cutoff remained `2026-12-17T22:02:37.332925+00:00`. Fresh full-population queries selected each newest pre-cutoff non-yanked stable release; every `cargo update -p <name>@<selected> --precise <held>` command exited **0**. `holds.json`, `holds-owners.json`, `hold-registry-raw/` and `hold-*.log` retain checksums, publication facts, exact commands, owning requirements and actual incoming root edges.
+
+| Package | Refused late selection | Held selection | Actual incoming owners in inspected roots |
+| --- | --- | --- | --- |
+| `block-buffer` | `0.12.3` | `0.12.2` | `digest 0.11.3` |
+| `cc` | `1.15.0` | `1.14.0` | `aws-lc-sys 0.48.0`, `cmake 0.1.58`, `libsqlite3-sys 0.40.0`, `psm 0.1.32`, `stacker 0.1.25` |
+| `libc` | `0.2.192` | `0.2.191` | `cc 1.14.0`, `core-foundation 0.10.1`, `cpufeatures 0.3.2`, `edgezero-adapter-axum 0.1.0`, `edgezero-cli 0.1.0`, `errno 0.3.15`, `filetime 0.2.30`, `fs2 0.4.3`, `getrandom 0.4.4`, `hyper-util 0.1.22`, `jobserver 0.1.36`, `mio 1.2.6`, `num_threads 0.1.8`, `parking_lot_core 0.9.12`, `redb 5.0.1`, `rustix 1.1.6`, `security-framework 3.7.0`, `security-framework-sys 2.17.0`, `signal-hook-registry 1.4.9`, `socket2 0.6.7`, `stacker 0.1.25`, `tar 0.4.47`, `time 0.3.55`, `tokio 1.54.2`, `walkdir 3.1.1` |
+| `psl` | `2.1.282` | `2.1.280` | `auctioneer-openrtb 0.1.0` |
+| `smallvec` | `1.16.7` | `1.16.6` | `fastly 0.13.3`, `hyper 1.13.1`, `icu_normalizer 2.4.0`, `idna 1.1.0`, `parking_lot_core 0.9.12`, `rusqlite 0.43.0` |
+| `tokio` | `1.55.0` | `1.54.2` | `async-compression 0.4.54`, `auctioneer-adapter-axum 0.1.0`, `auctioneer-cli 0.1.0`, `axum 0.8.9`, `edgezero-adapter-axum 0.1.0`, `hyper 1.13.1`, `hyper-rustls 0.27.11`, `hyper-util 0.1.22`, `reqwest 0.13.5`, `tokio-rustls 0.26.6`, `tokio-util 0.7.20`, `tower 0.5.3`, `tower-http 0.6.11`, `worker 0.9.0` |
+
+The full held check then fetched main again and freshly queried every current registry version: **111 upgrade-owned entries**, **0 inherited entries**, **413 current entries checked for yanked status**, and `no upgrade-owned post-cutoff entries or yanked current registry entries`, exit **0** (`cutoff-held.log`, `registry-status.json`, `registry-status-bound.json`, `main-inherited.json`, `registry-raw-held/`). Raw checksums match the complete locked identities. The original yanked Serde/Serde-core/derive and pin-project-lite selections are replaced; unchanged entries were checked too. No new below-latest exception or cutoff movement was adopted.
+
+All graph commands in `graph-commands.json` exited **0**. Adapter guest roots use their actual targets; Fastly explicitly enables its `fastly` feature. The provider regression graph additionally includes dev edges. Counts below are unique name/version packages in each captured tree, not compile/test or guest execution counts.
+
+| Captured root (`cargo tree --locked --offline`) | Edges | Packages |
+| --- | --- | --- |
+| `axum` | `normal,build` | 246 |
+| `cli-application` | `normal,build` | 310 |
+| `cli-maintenance` | `normal,build` | 192 |
+| `cloudflare-guest` | `normal,build` | 180 |
+| `cloudflare-host` | `normal,build` | 217 |
+| `fastly-guest` | `normal,build` | 178 |
+| `fastly-host` | `normal,build` | 198 |
+| `provider-regression` | `normal,build,dev` | 182 |
+| `spin-guest` | `normal,build` | 177 |
+| `spin-host` | `normal,build` | 216 |
+| `workspace` | `normal,build` | 345 |
+
+The plan’s exact four-root TLS block exited **0** (`tls-check.sh`, `tls-check.log`, separately retained `reqwest-features-*.txt`). Maintenance/default CLI and workspace select exactly `__rustls __rustls-aws-lc-rs __tls blocking gzip json rustls`; Axum selects exactly `__rustls __rustls-aws-lc-rs __tls blocking json rustls`. The lock contains none of `native-tls`, `openssl`, `openssl-sys`, `hyper-tls` or `tokio-native-tls`. No extra query/cookies/stream/backend feature was accepted.
+
+### Complete version and retained-constraint census
+
+`lock-delta.json` retains every added/removed full name/version/source/checksum identity, including Git and path identities. The table below covers every changed registry version population; unchanged version populations are omitted. All ten SDK package source changes are covered by the single canonical Git tuple above, and `jsonschema-macros-core` separately changes the intended local path package from 0.62.0 to 0.66.1.
+
+| Registry package | Implementation base version(s) | Held version(s) |
+| --- | --- | --- |
+| `ahash` | `0.8.12` | `0.8.17` |
+| `alloc-no-stdlib` | `2.0.4` | `3.0.0` |
+| `alloc-stdlib` | `0.2.4` | `0.3.0` |
+| `allocator-api2` | `0.2.21` | `0.2.22` |
+| `android_system_properties` | `0.1.6` | `0.1.7` |
+| `anstream` | `1.0.0` | `1.0.1` |
+| `anstyle` | `1.0.14` | `1.0.15` |
+| `anstyle-parse` | `1.0.0` | `1.0.1` |
+| `anstyle-query` | `1.1.5` | `1.1.6` |
+| `anstyle-wincon` | `3.0.11` | `3.0.12` |
+| `anyhow` | `1.0.104` | `1.0.105` |
+| `async-compression` | `0.4.43` | `0.4.54` |
+| `autocfg` | `1.5.1` | `1.5.2` |
+| `aws-lc-rs` | `1.19.0` | `1.20.0` |
+| `aws-lc-sys` | `0.47.0` | `0.48.0` |
+| `base64` | `0.22.1`, `0.23.1` | `0.23.1` |
+| `block-buffer` | `0.12.1`, `0.9.0` | `0.12.2`, `0.9.0` |
+| `borsh` | `1.8.1` | `1.9.0` |
+| `borsh-derive` | `1.8.1` | `1.9.0` |
+| `brotli` | `8.0.4` | `9.1.5` |
+| `brotli-decompressor` | `5.0.1` | `6.4.2` |
+| `bytes` | `1.12.1` | `1.12.2` |
+| `cc` | `1.11.3` | `1.14.0` |
+| `chrono` | `0.4.45` | `0.4.46` |
+| `colorchoice` | `1.0.5` | `1.0.6` |
+| `combine` | `4.6.9` | absent |
+| `compression-codecs` | `0.4.38` | `0.4.49` |
+| `compression-core` | `0.4.32` | `0.4.34` |
+| `cookie` | `0.18.2` | `0.18.4` |
+| `core-foundation` | `0.10.1`, `0.9.4` | `0.10.1` |
+| `cpufeatures` | `0.2.17`, `0.3.1` | `0.2.17`, `0.3.2` |
+| `crc32fast` | `1.5.0` | `1.5.6` |
+| `ctor` | `1.0.14` | `1.0.15` |
+| `ctutils` | `0.4.8` | `0.4.9` |
+| `encoding_rs` | `0.8.44` | absent |
+| `fancy-regex` | `0.20.2` | `0.21.0` |
+| `find-msvc-tools` | `0.1.15` | `0.1.18` |
+| `flate2` | `1.1.9` | `1.1.11` |
+| `foreign-types` | `0.3.2` | absent |
+| `foreign-types-shared` | `0.1.1` | absent |
+| `fraction` | `0.17.0` | absent |
+| `fs4` | absent | `0.13.1` |
+| `fs_extra` | `1.3.0` | absent |
+| `getrandom` | `0.2.17`, `0.3.4`, `0.4.3` | `0.2.17`, `0.4.4` |
+| `gimli` | `0.34.0` | `0.34.1` |
+| `h2` | `0.4.20` | absent |
+| `hashbrown` | `0.17.1` | `0.17.2` |
+| `hashlink` | `0.12.2` | `0.12.3` |
+| `http` | `1.4.2` | `1.6.0` |
+| `httpdate` | `1.0.3` | `1.0.4` |
+| `hybrid-array` | `0.4.15` | `0.4.16` |
+| `hyper` | `1.12.0` | `1.13.1` |
+| `hyper-rustls` | `0.27.10` | `0.27.11` |
+| `hyper-tls` | `0.6.0` | absent |
+| `hyper-util` | `0.1.21` | `0.1.22` |
+| `iana-time-zone` | `0.1.65` | absent |
+| `iana-time-zone-haiku` | `0.1.2` | absent |
+| `indexmap` | `2.14.2` | `2.15.0` |
+| `ipnet` | `2.12.2` | `2.12.3` |
+| `jni` | `0.22.4` | `0.22.5` |
+| `jni-macros` | `0.22.4` | `0.22.5` |
+| `jobserver` | `0.1.35` | `0.1.36` |
+| `jsonschema` | `0.62.0` | `0.66.1` |
+| `jsonschema-graph` | absent | `0.66.1` |
+| `jsonschema-macros` | `0.62.0` | `0.66.1` |
+| `jsonschema-regex` | `0.62.0` | `0.66.1` |
+| `jsonschema-value` | `0.62.0` | `0.66.1` |
+| `libsqlite3-sys` | `0.38.2` | `0.40.0` |
+| `link-section` | `0.19.4` | `0.19.5` |
+| `lru` | `0.19.1` | `0.19.2` |
+| `memchr` | `2.8.3` | `2.8.4` |
+| `miniz_oxide` | `0.8.9` | `0.8.9`, `0.9.1` |
+| `mio` | `1.2.5` | `1.2.6` |
+| `multiversion_no_op` | `1.0.0` | absent |
+| `native-tls` | `0.2.18` | absent |
+| `num` | `0.4.3` | absent |
+| `num-cmp` | `0.1.0` | absent |
+| `num-complex` | `0.4.6` | absent |
+| `num-iter` | `0.1.46` | absent |
+| `num-rational` | `0.4.2` | absent |
+| `object` | `0.39.1`, `0.41.0` | `0.39.1`, `0.41.1` |
+| `openssl` | `0.10.82` | absent |
+| `openssl-macros` | `0.1.1` | absent |
+| `openssl-sys` | `0.9.118` | absent |
+| `pest` | `2.9.6` | `2.9.7` |
+| `pest_derive` | `2.9.6` | `2.9.7` |
+| `pest_generator` | `2.9.6` | `2.9.7` |
+| `pest_meta` | `2.9.6` | `2.9.7` |
+| `pin-project-lite` | `0.2.18` | `0.2.19` |
+| `psl` | `2.1.260` | `2.1.280` |
+| `r-efi` | `5.3.0`, `6.0.0` | `7.2.0` |
+| `rand` | `0.10.4` | `0.10.5` |
+| `redb` | `4.6.0` | `5.0.1` |
+| `referencing` | `0.62.0` | `0.66.1` |
+| `reqwest` | `0.12.28`, `0.13.4` | `0.13.5` |
+| `rusqlite` | `0.40.2` | `0.43.0` |
+| `rustc-hash` | `2.1.3` | `2.1.5` |
+| `rustls` | `0.23.46` | `0.23.49` |
+| `schannel` | `0.1.30` | `0.1.31` |
+| `serde` | `1.0.229` | `1.0.230` |
+| `serde_core` | `1.0.229` | `1.0.230` |
+| `serde_derive` | `1.0.229` | `1.0.230` |
+| `serde_json` | `1.0.150` | `1.0.157` |
+| `sha2` | `0.11.1`, `0.9.9` | `0.11.3`, `0.9.9` |
+| `signal-hook-registry` | `1.4.8` | `1.4.9` |
+| `simd-adler32` | `0.3.9` | `0.3.10` |
+| `simd_cesu8` | `1.2.0` | `1.2.1` |
+| `similar` | `3.2.1` | `3.3.0` |
+| `socket2` | `0.6.5` | `0.6.7` |
+| `strum` | `0.27.2`, `0.28.0` | `0.28.0` |
+| `strum_macros` | `0.27.2`, `0.28.0` | `0.28.0` |
+| `sync_wrapper` | `1.0.2` | `1.0.3` |
+| `system-configuration` | `0.7.0` | absent |
+| `system-configuration-sys` | `0.6.0` | absent |
+| `tar` | `0.4.46` | `0.4.47` |
+| `tokio` | `1.54.1` | `1.54.2` |
+| `tokio-native-tls` | `0.3.1` | absent |
+| `toml` | `1.2.2+spec-1.1.0` | `1.2.3+spec-1.1.0` |
+| `toml_edit` | `0.25.20+spec-1.1.0` | `0.25.22+spec-1.1.0` |
+| `toml_parser` | `1.1.6+spec-1.1.0` | `1.1.7+spec-1.1.0` |
+| `tracing` | `0.1.44` | `0.1.45` |
+| `tracing-attributes` | `0.1.31` | `0.1.32` |
+| `tracing-core` | `0.1.36` | `0.1.37` |
+| `trybuild` | `1.0.125` | `1.0.128` |
+| `walkdir` | `2.5.1` | `3.1.1` |
+| `wasip2` | `1.0.4+wasi-0.2.12`, `2.0.2+wasi-0.2.12` | `2.0.2+wasi-0.2.12` |
+| `wasm-encoder` | `0.262.0`, `0.263.0` | `0.262.0`, `0.264.0` |
+| `wasm-streams` | `0.6.0` | `0.7.1` |
+| `wasmparser` | `0.262.0`, `0.263.0` | `0.262.0`, `0.264.0` |
+| `windows-core` | `0.62.2` | absent |
+| `windows-implement` | `0.60.2` | absent |
+| `windows-interface` | `0.59.3` | absent |
+| `windows-link` | `0.2.1` | `0.100.0`, `0.101.0`, `0.2.1` |
+| `windows-registry` | `0.6.1` | absent |
+| `windows-result` | `0.4.1` | absent |
+| `windows-strings` | `0.5.1` | absent |
+| `windows-sys` | `0.52.0`, `0.61.2` | `0.101.0`, `0.52.0`, `0.59.0`, `0.61.2` |
+| `wit-bindgen` | `0.57.1`, `0.63.0`, `0.64.1` | `0.63.0`, `0.64.1` |
+| `worker` | `0.8.5` | `0.9.0` |
+| `worker-macros` | `0.8.7` | `0.9.0` |
+| `worker-sys` | `0.8.7` | `0.9.0` |
+| `zerocopy` | `0.8.64` | `0.8.66` |
+| `zerocopy-derive` | `0.8.64` | `0.8.66` |
+| `zlib-rs` | absent | `0.6.10` |
+
+The complete retained table contains **65 older stable entries and zero prereleases**. Every entry has an actual owning requirement that admits the retained version and excludes the independently queried cutoff latest (`retained-constraints.json`, `pre-regression-integrity.log`). All are named in the previously reviewed source audit; this checkpoint makes no new retained-version decision. Final acceptance of the coherent retained-version scope remains a later maintainer obligation. The full JSON retains exact requirement/kind/cfg/optional/default-feature/explicit-feature declarations and observed incoming edges per root. “Unselected” below means absent from these inspected normal/build and provider-owner graphs, not absent from every possible feature/test/OS graph: in particular, PNG’s old inflater remains the separately owned core test dependency.
+
+| Package | Retained | Cutoff latest | Actual source owners | Inspected selection |
+| --- | --- | --- | --- | --- |
+| `allocator-api2` | `0.2.22` | `0.4.0` | `hashbrown 0.17.2` | Selected |
+| `bit-set` | `0.8.0` | `0.11.1` | `fancy-regex 0.21.0` | Selected |
+| `bit-vec` | `0.8.0` | `0.10.2` | `bit-set 0.8.0` | Selected |
+| `bitflags` | `1.3.2` | `2.13.2` | `fastly-sys 0.13.3` | Selected |
+| `block-buffer` | `0.9.0` | `0.12.2` | `sha2 0.9.9` | Selected |
+| `brotli` | `9.1.5` | `9.1.6` | `auctioneer-config-data 0.1.0`, `compression-codecs 0.4.49`, `edgezero-adapter-cloudflare 0.1.0`, `edgezero-adapter-fastly 0.1.0`, `edgezero-core 0.1.0` | Selected |
+| `cpufeatures` | `0.2.17` | `0.3.2` | `sha2 0.9.9` | Unselected |
+| `darling` | `0.20.11` | `0.24.1` | `derive_builder_core 0.20.2` | Selected |
+| `darling` | `0.23.0` | `0.24.1` | `validator_derive 0.20.1` | Selected |
+| `darling_core` | `0.20.11` | `0.24.1` | `darling 0.20.11`, `darling_macro 0.20.11` | Selected |
+| `darling_core` | `0.23.0` | `0.24.1` | `darling 0.23.0`, `darling_macro 0.23.0` | Selected |
+| `darling_macro` | `0.20.11` | `0.24.1` | `darling 0.20.11` | Selected |
+| `darling_macro` | `0.23.0` | `0.24.1` | `darling 0.23.0` | Selected |
+| `digest` | `0.9.0` | `0.11.3` | `sha2 0.9.9` | Selected |
+| `downcast-rs` | `1.2.1` | `2.0.2` | `fastly 0.13.3` | Selected |
+| `email_address` | `0.2.10` | `0.3.0` | `jsonschema 0.66.1` | Selected |
+| `fs4` | `0.13.1` | `1.1.1` | `edgezero-cli 0.1.0` | Selected |
+| `generic-array` | `0.14.9` | `1.4.5` | `block-buffer 0.9.0`, `digest 0.9.0` | Selected |
+| `getrandom` | `0.2.17` | `0.4.4` | `ring 0.17.14` | Unselected |
+| `itertools` | `0.13.0` | `0.16.0` | `fastly 0.13.3` | Selected |
+| `libsqlite3-sys` | `0.40.0` | `0.41.0` | `rusqlite 0.43.0` | Selected |
+| `lock_api` | `0.4.14` | `0.5.0` | `parking_lot 0.12.5` | Selected |
+| `matchit` | `0.7.3` | `0.9.2` | `worker 0.9.0` | Selected |
+| `matchit` | `0.8.4` | `0.9.2` | `axum 0.8.9` | Selected |
+| `miniz_oxide` | `0.8.9` | `0.9.1` | `png 0.18.1` | Unselected |
+| `num-bigint` | `0.4.8` | `0.5.1` | `jsonschema 0.66.1` | Selected |
+| `num-modular` | `0.6.5` | `0.7.0` | `num-order 1.2.0` | Selected |
+| `object` | `0.39.1` | `0.41.1` | `ar_archive_writer 0.5.5` | Selected |
+| `opaque-debug` | `0.3.1` | `0.4.0` | `sha2 0.9.9` | Selected |
+| `parking_lot` | `0.12.5` | `0.13.0` | `referencing 0.66.1` | Selected |
+| `parking_lot_core` | `0.9.12` | `0.10.0` | `parking_lot 0.12.5` | Selected |
+| `quinn-udp` | `0.5.16` | `0.6.3` | `quinn 0.11.12` | Unselected |
+| `redox_syscall` | `0.5.18` | `0.10.0` | `parking_lot_core 0.9.12` | Unselected |
+| `rusqlite` | `0.43.0` | `0.44.0` | `edgezero-adapter-spin 0.1.0` | Selected |
+| `sha2` | `0.9.9` | `0.11.3` | `fastly 0.13.3` | Selected |
+| `syn` | `1.0.109` | `3.0.10` | `fastly-macros 0.13.3`, `spin-macro 8.0.0` | Selected |
+| `syn` | `2.0.119` | `3.0.10` | `async-stream-impl 0.3.6`, `darling_core 0.20.11`, `darling_core 0.23.0`, `darling_macro 0.20.11`, `darling_macro 0.23.0`, `derive_builder_core 0.20.2`, `derive_builder_macro 0.20.2`, `jni-sys-macros 0.4.1`, `strum_macros 0.28.0`, `thiserror-impl 1.0.69`, `validator_derive 0.20.1`, `zerocopy-derive 0.8.66` | Selected |
+| `thiserror` | `1.0.69` | `2.0.21` | `fastly 0.13.3` | Selected |
+| `thiserror-impl` | `1.0.69` | `2.0.21` | `thiserror 1.0.69` | Selected |
+| `tower-http` | `0.6.11` | `0.7.1` | `reqwest 0.13.5` | Selected |
+| `wasi` | `0.11.1+wasi-snapshot-preview1` | `0.14.7+wasi-0.2.4` | `getrandom 0.2.17`, `mio 1.2.6` | Unselected |
+| `wasip3` | `0.10.0+wasi-0.3.2` | `0.12.0+wasi-0.3.2` | `spin-sdk 8.0.0` | Selected |
+| `wasm-encoder` | `0.262.0` | `0.264.0` | `wasm-metadata 0.262.0`, `wit-component 0.262.0` | Selected |
+| `wasm-metadata` | `0.262.0` | `0.264.0` | `wit-bindgen-rust 0.63.0`, `wit-component 0.262.0` | Selected |
+| `wasmparser` | `0.262.0` | `0.264.0` | `wasm-encoder 0.262.0`, `wasm-metadata 0.262.0`, `wit-component 0.262.0`, `wit-parser 0.262.0` | Selected |
+| `windows-link` | `0.2.1` | `0.101.0` | `parking_lot_core 0.9.12`, `windows-sys 0.61.2` | Unselected |
+| `windows-link` | `0.100.0` | `0.101.0` | `jni 0.22.5` | Unselected |
+| `windows-sys` | `0.52.0` | `0.101.0` | `colored 3.1.1`, `errno 0.3.15`, `quinn-udp 0.5.16`, `ring 0.17.14`, `rustix 1.1.6`, `rustls-platform-verifier 0.7.1`, `tempfile 3.27.0`, `winapi-util 0.1.11` | Unselected |
+| `windows-sys` | `0.59.0` | `0.101.0` | `fs4 0.13.1` | Unselected |
+| `windows-sys` | `0.61.2` | `0.101.0` | `mio 1.2.6`, `simple_logger 5.2.0`, `socket2 0.6.7`, `stacker 0.1.25`, `tokio 1.54.2` | Unselected |
+| `windows-targets` | `0.52.6` | `0.53.5` | `windows-sys 0.52.0`, `windows-sys 0.59.0` | Unselected |
+| `windows_aarch64_gnullvm` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `windows_aarch64_msvc` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `windows_i686_gnu` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `windows_i686_gnullvm` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `windows_i686_msvc` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `windows_x86_64_gnu` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `windows_x86_64_gnullvm` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `windows_x86_64_msvc` | `0.52.6` | `0.53.1` | `windows-targets 0.52.6` | Unselected |
+| `wit-bindgen` | `0.63.0` | `0.64.1` | `fastly-sys 0.13.3`, `wasip3 0.10.0+wasi-0.3.2` | Selected |
+| `wit-bindgen-core` | `0.63.0` | `0.64.1` | `wit-bindgen-rust 0.63.0`, `wit-bindgen-rust-macro 0.63.0` | Selected |
+| `wit-bindgen-rust` | `0.63.0` | `0.64.1` | `wit-bindgen-rust-macro 0.63.0` | Selected |
+| `wit-bindgen-rust-macro` | `0.63.0` | `0.64.1` | `wit-bindgen 0.63.0` | Selected |
+| `wit-component` | `0.262.0` | `0.264.0` | `wit-bindgen-rust 0.63.0` | Selected |
+| `wit-parser` | `0.262.0` | `0.264.0` | `wit-bindgen-core 0.63.0`, `wit-component 0.262.0` | Selected |
+
+### Actual prepared compiler assertion RED
+
+Executed unchanged after all holds and graph/source/feature checks:
+
+```sh
+cargo test --locked -p auctioneer-provider --test schema_source_conformance tests::explicit_unevaluated_reference_memo_stays_in_search_context -- --exact --nocapture
+```
+
+Compilation succeeded in **1m 32s**, selecting active `vendor/jsonschema-macros-core` 0.66.1. Exactly **1 test** dispatched. At `crates/auctioneer-provider/tests/schema_source_conformance.rs:2975:13`, the successful-expansion assertion failed with:
+
+```text
+boolean-only unevaluated reference expansion must remain supported: :: core :: compile_error ! { "explicit cache lowering: unknown reference memo operation" }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1187 filtered out
+EXIT: 101
+```
+
+Complete receipt: `compiler-regression-red.log`. The non-explicit object expansion and actual `key_evaluated` AST-call positive necessarily passed before this first explicit-expansion failure; the array control and later ambient-absence assertions were not reached. This is the intended dispatched assertion RED, not an unused-patch, resolution or compilation failure. No ownership compatibility repair was applied. A subsequent compiler-closure change invalidates this result and requires the RED/repair/GREEN sequence again.
+
+The owner retained the six previously classified runtime atomic deprecation warnings and ordinary archive-data warnings. No unrelated API prerequisite blocked this owner. The first private script-preparation attempt failed on sandbox access to the owned `.git` evidence path; its dependent invocation found the missing script (exit 127). Honest escalation corrected that setup. The initial graph census checker also stopped on the newly introduced `jsonschema-graph` discovery name; a fresh independent complete-population query established cutoff latest 0.66.1, and the completed range/owner check passed. These setup/checker failures are distinct from the target assertion RED.
+
+At this checkpoint, compatibility repair/GREEN, final compiler packet/identity acceptance, resolved dependency/N1 packet and migration, parser/API/provider migrations, complete compiler/source/resource controls, guest execution, artifact packaging, hosted CI, scheduled TLS exercises and publication remain **NOT RUN** here. Current incomplete resource premises remain incomplete. No thresholds, workloads, frozen captures, final completeness gates or dependency/N1 premises were changed.
+
+Final checkpoint self-review used the ownership wrapper. `git diff --check` and `rustfmt --edition 2024 --check --config skip_children=true crates/auctioneer-provider/tests/schema_source_conformance.rs` exited **0** (`whitespace.log`, `regression-format.log`). The unfrozen [concrete repair proposal](edgezero101-compiler-repair-packet.md) records source-derived conditional fields/helpers, scalar representation/lifecycle, operation arities, evaluation maps/cuts/borrows, reset/Drop behavior and independent owner controls for planning/specification and quality review. It changes no repair code or final premise identity. An initial Markdown structure check caught a predicate’s pipe characters inside a table; the prose spelling was corrected without source/test changes.
+
+Proposal self-review corrected an inaccurate “existing counted probe” label: existing cache controls compile macro fixtures and expose callback/verdict seams, while `Catalog::check_generated_source` is compile-only. The proposal now names those actual owners, gives a concrete optional new test-only private-support probe mechanism, and records canonical vendor-gate/execution ordering as a planning concern rather than bypassing an unaccepted repaired identity. No such new harness or test was implemented.
+
+## Task 4 reviewed ownership repair checkpoint (2026-12-20)
+
+The reviewed within-scope compiler repair and bounded functional controls are implemented without final identity-reader or N1 migration. The [unfrozen actual repair packet](edgezero101-compiler-repair-packet.md#actual-implementation-checkpoint) binds the exact third patch/member hashes, full ordered 300-file replay, source/call/ownership correspondence, actual commands/counts and limits. Original prepared assertion RED is retained; the unchanged owner now passes. Final bound results: prepared regression 1 passed; cache owner 19 passed (17 retained + 2 new); five native children returned 25 exact lifecycle/semantic control groups; functional refusals 5 passed; metadata/lock negatives 1 + 3 passed; runner cleanup/tail controls 2 + 1 + 1 passed; source isolation 16 passed; focused formatting/whitespace passed.
+
+Canonical source qualification intentionally still refuses the new working third-patch hash. Full prescribed and additional owner-only strict Clippy are blocked by upgrade compiler/lint compatibility in workspace libraries; no suppression or unrelated fix was applied. No complete source/resource/provider qualification, final tuple acceptance, commit or remote action is claimed. All frozen packets, old artifacts/snapshots/nested locks, unchanged first two patches/regex and fifteen other Task 2 inputs retain their bytes. A new final-tuple review/maintainer decision is still required before its active bindings move; resolved dependency/N1 remains separate.
+
+
+### Compiled-schema callback correction (2026-12-20)
+
+Actual implementation specification review found missing complementary real-schema callback controls. The existing cache owner now adds three tests and two ordinary fake-bidder cache JSON data fixtures: object/properties and array/prefixItems top-reference schemas with unevaluated members/items refused. Explicit-cache, non-explicit and independently constructed runtime validators assert literal allow/refuse verdicts and independently source-justified zero/one callback counts across format/type errors, extras, empties, in-place mutations/removals, new calls and interleaved contexts. Count guards reset per thread through genuine callback panics; count/payload checks outside the catch plus two independent negatives prevent vacuous panic success. The [actual unfrozen packet](edgezero101-compiler-repair-packet.md#complementary-compiled-schema-coverage-correction-2026-12-20) binds fixture/test hashes and source-order justification.
+
+`cache-correction-complete-green.log`: exit 0, **22 passed / 0 failed/ignored/filtered** (17 retained + 2 AST + 3 compiled-schema cases). `cache-correction-isolation.log`: **16 passed**; `cache-correction-fixture-gate.log`: **203 raw fixtures / 56 files, all budgeted** with no allowance change; final rustfmt check exited 0. The original 19-case source lines are retained. Initial post-repair count failures and the missed formatted-row edit are retained as test correction receipts, never as the upstream compiler RED. Compiler/lowerer/third patch, held graph, prepared regression, five native children/25 direct groups, canonical refusal and final bindings remain unchanged. No prepared owner rerun was needed for this test/data-only correction; actual implementation review and new final tuple acceptance remain pending. Rust/API preparation is paused and no parent-stack integration, commit or remote action occurred.
+
+
+### Actual quality-review verification corrections (2026-12-20)
+
+The [unfrozen actual packet](edgezero101-compiler-repair-packet.md#actual-quality-review-corrections-2026-12-20) binds fixes for two Important verification findings: one selected absolute Rust compiler/full identity consistently drives functional metadata/build/reporting, and the scoped panic-clear child proves retained scoped before-state on the same context before removal. Canonical compiler-layout bodies remain unchanged apart from three internal visibility declarations. Bounded root reads and independent root-file symlink/oversize refusals close the related input guard omission with existing caps.
+
+Final affected results: lifecycle **1 passed / 358 filtered**, five native children completed **25 groups**; functional/compiler/input refusals **8 passed / 351 filtered**; canonical command and pin controls **1 passed each**; source isolation **16 passed**; targeted formatting passed. Canonical standalone controls dispatched four: two declaration negatives passed and two positives still refused the unaccepted third-patch SHA (exit101). The packet references exact commands, actual compiler provenance and final source/receipt hashes; no full sysroot/resource qualification is inferred. Lowerer/third patch, graph/lock/features, prepared regression, 22-case cache owner/fixtures, frozen inputs and final readers/N1 are unchanged. No commit, parent integration or remote action occurred; specification and same quality re-review remain pending.
+
+
+### Remaining functional bounded-read correction (2026-12-20)
+
+Specification re-review passed compiler identity and scoped lifecycle fixes, then identified unbounded root manifest/lock and child-lock rereads inside the functional helper. The [actual unfrozen packet](edgezero101-compiler-repair-packet.md#remaining-bounded-read-correction-2026-12-20) records that finding and its narrow correction: root parsing/seeding uses captured borrowed bounded bytes; child-lock capture/final correspondence uses the existing bounded regular reader and source cap. Every other Rust owner/canonical reader remains unchanged. Final focused refusals passed **8 / 0** (351 filtered), lifecycle passed **1 / 0** (358 filtered), and five real native children returned all **25 groups**; formatting passed. Current source/command/compiler/child receipts are bound separately from earlier historical receipts. Compiler/third patch, graph/lock/features, prepared regression, cache22 source/fixtures, frozen inputs and final reader/N1 gates remain unchanged. Specification and quality re-review remain pending; no unrelated suite, Rust/API mutation, stack integration, commit or remote action occurred.
+
+## Task 4 Rust/API and HTTP-date compatibility checkpoint (2026-12-20)
+
+This phase follows the compiler-repair checkpoint's passed specification/quality re-reviews. It uses a fresh `upgrade-run/task4-compatibility/phase-input-sha256.json` baseline; the old statement that fifteen other Task 2 inputs were unchanged does not apply across these newly authorized Rust edits. Current phase scope is 59 source files plus the two unfrozen evidence updates and one design-only diagnostic proposal. Frozen packets/inventory/base/parent records, complete vendor/compiler/regex/archive/patch/snapshot/nested-lock bytes, root lock, tool selection, dependencies/features and all independent numerical/oracle gates remain unchanged.
+
+Rust correspondence is narrow: eight `fetch_update` aliases become `try_update` with identical closures, success/failure ordering and result handling, as verified in selected sysroot source and Context7. Sixty-two obsolete Drop-only `missing_trait_methods` expectations across 43 files are removed syntactically; final census proves 122 original minus 62 = 60 retained expectations, with no replacement trait expectations. Five redundant iterator must_use attributes plus two subsequently reached source-iterator attributes are removed; Iterator's own must_use contract remains. Seven clearly typed Option map/default expressions use the same closure/default through map_or_default: GVL archive filename, config-data endpoint fields, privacy aliases, two exchange restriction/granularity maps, CLI live-version map and provider captured bidder rows. Two single-field patterns remove only redundant rest syntax. No Result/custom map or unrelated integration rewrite is adopted.
+
+Root Clippy policy adds only `definition_in_module_root` and `rest_pattern_accessible_field` beside existing cosmetic exceptions, preserving established module ownership and explicit ignored fields. The separately named `assert_is_empty` policy preserves boolean emptiness assertions and avoids adding collection-wide Debug/PartialEq/failure output for large, sensitive or AST values. It is newly reached here, not claimed introduced by this upgrade or reproduced at base. These are specific policies, never blanket warning/cap-lints. Legitimate new-owner diagnostics use imports, canonical visitor parameter names, checked counters, typed JSON numbers and bounded helper factoring. Narrow expectations retain required regular-file-only input refusal, exclusive owned directory creation, intentional structured test provenance output and decimal Gregorian year readability.
+
+The CLI first used naive `OffsetDateTime::parse(raw, &Rfc2822).unix_timestamp()` under the existing error context. `http-date-naive-red.log` dispatched 3/0passed/3failed (exit101): the fixed collector reached all 67 rows and retained its aggregate mismatches; the depth loop passed depth31 then failed at32, so later rows were unreached; the adjacent loop first failed at numeric -2400, with later rows unreached. `freshness-naive-red.log` dispatched4, 2passed/2failed: both wide-Expires cases failed prematurely at parse rather than the independent lifetime guard. These are actual pre-compatibility divergences, not rewritten oracles.
+
+The owner-local lexical/year helper now preserves the approved grammar: local weekday agreement; original year windows/extended years/leading zeroes; checked 400-year mapped calendar reconstruction; second60 mapped59; validated sub-24-hour numeric offsets; UT/military-zero zones exceptJ; and an iterative one-pass checked-depth escaped-byte comment suffix with constant auxiliary storage. Original local/UTC bounds, including upper epoch8210266876799 and year0000 crossing intoUTCyear-1, remain. Trailing whitespace, comments between date tokens, spacing after the seconds colon and malformed suffixes refuse. No large-dates/parser dependency/range/freshness-consumer widening is added. All seven original date/freshness test bodies are byte-identical; every fixed/depth/adjacent row now reaches success. Maintenance ClientBuilder selects tls_backend_rustls explicitly and retains certificate/hostname checks, redirect behavior, timeout and bounded decoding/growth.
+
+### Actual affected execution
+
+Exact commands/results/rosters are retained in `commands.json` and named logs below. Commands inherit the private retained target and two build jobs. Source prerequisite values in published command descriptions are represented by `<verified private checkout>`; `prerequisites.json` binds their actual path, official repository, both documented commit objects and all five independently pinned catalog tree/blob roots. No external source script runs.
+
+| Exact command or owning selection | Result / retained log |
+| --- | --- |
+| `cargo test --locked -p auctioneer-runtime --lib` | `runtime-lib.log`: 273 passed. |
+| `cargo test --locked -p auctioneer-provider --lib registry::` | `provider-registry-lib.log`: 30 passed, 1235 filtered. |
+| `cargo test --locked -p auctioneer-gvl-schema --all-targets` | `gvl-schema-all-targets.log`: empty lib0 plus integration66 passed. Final change afterward is one rustfmt-only line wrap, checked below. |
+| `cargo test --locked -p auctioneer-config --features build-support --lib build_catalog::` | `config-catalog-lib.log`: 48 passed, 398 filtered. |
+| `cargo test --locked -p auctioneer-privacy --lib resolve::tests::` | `privacy-resolve-lib.log`: 36 passed, 260 filtered. |
+| `cargo test --locked -p auctioneer-exchange --lib run::tests::` | `exchange-run-lib.log`: 15 passed, 316 filtered. |
+| `cargo test --locked -p auctioneer-exchange --test targeting_prefix` | `exchange-targeting-prefix.log`: 28 passed, no filtered/ignored. |
+| `cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli http_date_` | `http-date-final.log`: 3 passed, 173 filtered; all67+5+16 rows reached. |
+| Same CLI lane, `freshness_` | `freshness-final.log`: 4 passed, 172 filtered. |
+| `cargo test --locked -p auctioneer-cli --bin auctioneer-cli maintenance::gvl::` | `gvl-default-final.log`: 30 passed, 811 filtered. |
+| Same GVL owner with `--no-default-features` | `gvl-no-default-final.log`: 30 passed, 146 filtered. |
+| No-default CLI `bidders::source::tests::bounded_reads_` | `cli-bounded-reads.log`: 2 passed, 174 filtered. |
+| `env AUCTIONEER__BIDDER__SOURCE_DIR=<verified private checkout> cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli` | `cli-no-default-prerequisite-final.log`: 176 passed, 0 failed/ignored/filtered. |
+| Same complete CLI bin with defaults | `cli-default-prerequisite-final.log`: 783 passed, 55 failed, 3 ignored, no filtered; exit101. Remaining failures are later active SDK/resource reader/synthetic-fixture preconditions, not their deeper negative assertions. |
+| `cargo clippy --locked -p auctioneer-cli --bin auctioneer-cli --tests -- -D warnings` | `cli-strict-clippy-final.log`: exit0. |
+| Strict provider cache/build/source test-owner Clippy | `provider-strict-clippy-final.log`: exit0; exact command in refreshed repair packet. |
+| `env -u TRYBUILD cargo test --locked -p auctioneer-macros --all-targets` | `macros-all-targets.log`: unit23pass; conformance2pass/1fail, five diagnostic mismatches among26; all5positives compile/all21negatives reject. |
+
+Default CLI failures retain their exact shared prerequisites: `bidders/resources/records/mod.rs:1517` expects the reviewed old SDK source while metadata selects the new official SDK source; resource report/current-source fixtures refuse `ResourceInput`; SDK archive/script owners refuse `sdk_identity`. The missing source-checkout variable was a separate setup failure in both initial full lanes (no-default175/1; default782/56/3ignored). Supplying the verified immutable prerequisite removes exactly that failure. No fixture, reader, capture, threshold or final premise is migrated to conceal the remaining55. No pre-existing/external correctness claim is made.
+
+The exact approved chrono/time guard block passes (`chrono-time-guards.log`): neither CLI normal/build feature lane contains chrono; the all-target inverse tree has worker as its only direct parent; no root enables time/large-dates. `cli-tree.txt` and `time-features.txt` retain full outputs. Existing TLS root/lock receipts remain unchanged with the graph. Raw JSON gate stays203fixtures/56files, all budgeted, no allowance change. Final focused rustfmt checks all58Rust phase files and `git diff --check` passes. Initial check found only one GVL line-wrap formatting correction; its failed receipt stays historical.
+
+### Refreshed repair source evidence and limits
+
+The [unfrozen repair packet](edgezero101-compiler-repair-packet.md#task-4-compatibility-receipt-refresh-2026-12-20) binds current helper/cache/source hashes: cache22pass, exact original regression1pass/1196filtered, five native children25groups, functional/compiler/input refusals8pass/351filtered, source isolation16pass. Canonical standalone controls still dispatch4: two negatives pass, two positives refuse the unaccepted third-patch SHA. Original preparedRED and frozen artifacts stay unchanged; current visitor spelling is explicitly cosmetic. The bare-name exact-filter attempt dispatched0 and is setup-only despite its original filename.
+
+The new [five-pair diagnostic proposal](edgezero101-compiler-diagnostic-proposal.md) records exact sources/error invariants, proposed expected-data hashes/path-only normalization, closed rosters, tool-selection ownership, alternatives and validation. It installs no pair/harness and needs independent document review plus the required explicit user decision before migration.
+
+`compatibility-scope-final.json`, `functional-receipts-final.json`, `rust-adaptations.json` and final integrity/ownership receipts bind this phase separately from historical checkpoints. Newly reached lint/compile setup failures are retained, not called intended RED. No full workspace/provider/hosted matrix or full source/resource qualification is claimed. Final compiler tuple decision/binding, dependency/N1, later active readers, provider tooling/guest execution, parent-stack refresh and complete CI remain separate. No commit, integration, remote write or publication occurred.
+
+## Final source and diagnostic documentary freeze (2026-12-20)
+
+Actual Rust/API specification review PASSED with no findings; actual code quality review PASSED with no Critical/Important/Minor findings. Independent diagnostic document review APPROVED with no blocking issues and verified all15hashes, exact substitutions/finalLF, original26sources/21stderr, unchanged error headings, closed26roster and selected trybuild path feasibility. Its advisory is retained explicitly: all five preferred normalized outputs must independently equal proposed bytes; trybuild GREEN alone is insufficient.
+
+The [final repaired source packet](edgezero101-compiler-repair-packet.md#final-frozen-decision-scope-and-bindings) and separate [diagnostic design](edgezero101-compiler-diagnostic-proposal.md) are frozen documentary candidates awaiting explicit decisions. The compiler request permits only the exact repaired tuple and corresponding source/hash-reader adoption; it expressly excludes new numeric/resource applicability, coefficient approval, N1 and complete qualification. Conditional source/schema applicability and common-incompleteness readers retain their semantic gates. The diagnostic request is a separate five-pair design approval before implementation, with protected originals and exact preferred-output proof.
+
+Only these two packets and this dated verification append change in the freeze. Private `upgrade-run/task4-final-packet-freeze/` receipts record fresh before/final/staged/committed document hashes, execution HEAD, exact three-document index/commit scope, current source matrix, all other working-input preservation and protected original/base/parent records. The docs-only commit is identified in its external committed receipt; no coherent source commit, parent merge, remote action or publication is authorized here.
+
+Earlier source/receipt hashes remain historical rather than being restamped as current. Both older frozen Rust/std and staged compiler packets remain byte-identical, including their historical proposed/pending language. Actual code/graph/lock/features/compiler/patches/fixtures/readers/N1 and all numerical/oracle gates are unchanged. No product command is rerun for this docs-only freeze; current failures and incomplete resource/qualification scope remain exactly as recorded above. Fresh document consistency/links/anchors/fences/tables/newline, source/protected-input, staged/committed scope and ownership checks supply the documentary verification.
