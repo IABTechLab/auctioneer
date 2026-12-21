@@ -178,6 +178,10 @@ mod tests {
                 mask.exclude(&[0]),
                 Err(GeneralMembershipError::IndexOutOfScope)
             );
+            assert_eq!(
+                mask.restrict_to(&[0, 0, 0, 0]),
+                Err(GeneralMembershipError::IndexOutOfScope)
+            );
             assert_eq!(&*mask.entries, &[true; 3]);
             assert!(matches!(
                 mask.finish(),

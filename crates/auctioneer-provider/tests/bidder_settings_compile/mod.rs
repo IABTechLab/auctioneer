@@ -778,6 +778,7 @@ mod tests {
                     json!({"settings": {"require_banner": "false"}}),
                     json!({"settings": {"blocked_domains": [1]}}),
                     json!({"settings": {"threshold": null}}),
+                    json!({"settings": {"credential_reference": null}}),
                     json!({"settings": {"credential_reference": "x".repeat(129)}})
                 ] {
                     serde_json::from_value::<ModulePolicy>(json!({"general_settings": {"fake_general_settings": invalid}}))

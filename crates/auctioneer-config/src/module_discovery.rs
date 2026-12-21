@@ -267,7 +267,11 @@ pub(crate) mod test_support {
             for role in [Role::Enrichment, Role::Analytics, Role::General] {
                 fs::create_dir_all(root.join("src").join(role.name())).unwrap();
             }
-            fs::write(root.join("Cargo.toml"), "[features]\nfake_feature = []\n").unwrap();
+            fs::write(
+                root.join("Cargo.toml"),
+                "[features]\nfake_feature = []\ntest-support = []\n",
+            )
+            .unwrap();
             Self {
                 _owner: owner,
                 root,
@@ -394,27 +398,139 @@ mod tests {
 
     #[test]
     fn module_contract_refusals_do_not_depend_on_effective_activation() {
-        let changes: &[fn(&mut serde_json::Value)] = &[
-            |row| row["role"] = json!("analytics"),
-            |row| row["stages"] = json!([]),
-            |row| row["stages"] = json!(["bidder_request", "bidder_request"]),
-            |row| row["adapters"] = json!([]),
-            |row| row["adapters"] = json!(["axum", "axum"]),
-            |row| row["required_feature"] = json!("test-support"),
-            |row| row["resource_contract"] = json!(""),
-            |row| row["recipient"] = json!({"vendor_id": 1_u16, "purposes": [1_u8]}),
-            |row| row["endpoint"] = json!({"fields": {"region": "Region"}}),
-            |row| row["settings"] = json!({"fields": {}}),
-            |row| row["settings"] = json!({"fields": {"bad-key": "optional_bool"}}),
-            |row| row["unknown"] = json!(true),
+        type Change = fn(&mut serde_json::Value);
+        let changes: &[(Change, &str)] = &[
+            (
+                |row| row["role"] = json!("analytics"),
+                "module identity differs from production owner",
+            ),
+            (
+                |row| row["stages"] = json!([]),
+                "module stage declarations invalid",
+            ),
+            (
+                |row| row["stages"] = json!(["bidder_request", "bidder_request"]),
+                "module stage declarations invalid",
+            ),
+            (
+                |row| row["adapters"] = json!([]),
+                "module adapter declarations invalid",
+            ),
+            (
+                |row| row["adapters"] = json!(["axum", "axum"]),
+                "module adapter declarations invalid",
+            ),
+            (
+                |row| row["required_feature"] = json!("test-support"),
+                "module feature is not a serving capability",
+            ),
+            (
+                |row| row["resource_contract"] = json!(""),
+                "module resource contract identity invalid",
+            ),
+            (
+                |row| row["recipient"] = json!({"vendor_id": 1_u16, "purposes": [1_u8]}),
+                "local General cannot declare a recipient or transport",
+            ),
+            (
+                |row| row["endpoint"] = json!({"fields": {"region": "Region"}}),
+                "local General cannot declare a recipient or transport",
+            ),
+            (
+                |row| row["settings"] = json!({"fields": {}}),
+                "module settings declaration invalid",
+            ),
+            (
+                |row| row["settings"] = json!({"fields": {"bad-key": "optional_bool"}}),
+                "module settings declaration invalid",
+            ),
+            (
+                |row| row["unknown"] = json!(true),
+                "invalid module manifest",
+            ),
         ];
         assert_eq!(changes.len(), 12);
-        for change in changes {
+        for (change, expected) in changes {
             let fixture = Fixture::new();
             let owner = fixture.add(Role::General, "fake_guard");
             scan(fixture.root()).unwrap();
             Fixture::edit(&owner, Role::General, change);
-            scan(fixture.root()).expect_err("invalid declarations must refuse before activation");
+            assert_eq!(scan(fixture.root()).unwrap_err(), *expected);
+        }
+    }
+
+    #[test]
+    fn reference_only_owner_cannot_retain_executable_source() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_reference");
+        scan(fixture.root()).unwrap();
+        Fixture::edit(&owner, Role::General, |row| row["factory"] = json!(false));
+        assert_eq!(
+            scan(fixture.root()).unwrap_err(),
+            "reference-only module cannot own executable code"
+        );
+    }
+
+    #[test]
+    fn transmitting_owner_requires_its_own_valid_recipient() {
+        for role in [Role::Enrichment, Role::Analytics] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(role, "fake_recipient");
+            scan(fixture.root()).unwrap();
+            Fixture::edit(&owner, role, |row| {
+                row.as_object_mut().unwrap().remove("recipient");
+            });
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "transmitting module requires a recipient"
+            );
+        }
+    }
+
+    #[test]
+    fn recipient_requirements_refuse_each_invalid_dimension_independently() {
+        for recipient in [
+            json!({"vendor_id": 0_u16, "purposes": [1_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": []}),
+            json!({"vendor_id": 1_u16, "purposes": [1_u8, 1_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": [0_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": [11_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": [1_u8], "legitimate_interests": [1_u8, 1_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": [1_u8], "legitimate_interests": [0_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": [1_u8], "special_features": [1_u8, 1_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": [1_u8], "special_features": [0_u8]}),
+            json!({"vendor_id": 1_u16, "purposes": [1_u8], "special_features": [13_u8]}),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::Enrichment, "fake_recipient");
+            scan(fixture.root()).unwrap();
+            Fixture::edit(&owner, Role::Enrichment, |row| row["recipient"] = recipient);
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "module recipient requirements invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn transmitting_endpoint_refusal_is_not_shadowed_by_general_transport_rules() {
+        for endpoint in [
+            json!({"fields": {}}),
+            json!({"fields": {"bad-key": "Region"}}),
+            json!({"fields": {"region": "Host"}}),
+            json!({"fields": {"region": "Region", "other": "Region"}}),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::Analytics, "fake_endpoint");
+            Fixture::edit(&owner, Role::Analytics, |row| {
+                row["endpoint"] = json!({"fields": {"region": "Region"}});
+            });
+            scan(fixture.root()).unwrap();
+            Fixture::edit(&owner, Role::Analytics, |row| row["endpoint"] = endpoint);
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "module endpoint declaration invalid"
+            );
         }
     }
 
@@ -499,8 +615,14 @@ mod tests {
     fn a_role_owner_symlink_is_never_followed() {
         use std::os::unix::fs::symlink;
         let fixture = Fixture::new();
-        let outside = tempfile::tempdir().unwrap();
-        symlink(outside.path(), fixture.root().join("src/general/fake_link")).unwrap();
-        scan(fixture.root()).expect_err("linked owners cannot escape source identity");
+        let outside = Fixture::new();
+        let valid = outside.add(Role::General, "fake_link");
+        scan(outside.root()).unwrap();
+        let link = fixture.root().join("src/general/fake_link");
+        symlink(valid, &link).unwrap();
+        assert_eq!(
+            scan(fixture.root()).unwrap_err(),
+            format!("{}: symlink input", link.display())
+        );
     }
 }
