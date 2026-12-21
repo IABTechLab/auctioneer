@@ -419,12 +419,30 @@ authorization still refuses activation/work; selecting a name grants none.
 ### Concrete configuration boundary (implementation, 2026-12-18)
 
 The shared root becomes `OperatorPolicy<Settings, Modules>` with two required
-type parameters and one optional, object-only `modules: Option<Modules>` field.
+type parameters and one optional, object-only `modules: Option<Box<Modules>>` field.
 There is no default type argument, retired wire reader or alternate policy
 root. Omission means no module configuration; explicit `null` is invalid.
 Existing bidder settings and bidder wire encoding do not change. Core composes
 the second parameter from provider-owned, generated role settings; config never
 depends upward on a factory, host SDK, core or exchange.
+
+Maintainer-confirmed representation correction, 2026-12-20: the Box keeps
+growth of concrete role-settings maps out of every root stored in the HTTP
+future; it does not make the module payload free. The pointee stays owned by
+the typed config and charged through the existing runtime-config parse/
+validation/retention allowance, not the future's now-smaller inline layout.
+Bind the fresh SDK extractor at pinned `cfcbfd2` to its one consuming typed
+deserialization followed by borrowed validation; success moves the owner and
+refusal drops it. The separate in-place API can retain old and replacement
+pointees simultaneously: test that overlap, success/failure cleanup and
+omission without adopting the fresh-path population for replacement.
+Actual extraction rejection/peak controls retain the unchanged combined
+byte/node charges. Expanded compiled settings widths, all auxiliary config
+consumers and their owner overlap still need the same explicit funding
+relation before activation; observed spare margin is not a source bound.
+Recapture the changed GNU future leaves independently and keep each exact
+non-GNU pin conditional on its own compiler witness. No host layout or
+production cost getter supplies another target's expected value.
 
 `auctioneer_config::modules::ModulePolicy<E, A, G>` owns ordered
 `enrichment: Vec<String>` and `analytics: Vec<String>` lists plus the closed
@@ -452,6 +470,11 @@ All objects reject positional arrays, null sections and unknown fields. The
 shared `Validate` traversal checks every supplied settings aggregate, even for
 inactive components, and checks each activation list independently using the
 existing activity component-name byte bound and Unicode simple-fold equality.
+Each of the seven lists has a maintainer-approved limit of 128 entries,
+checked before any per-name scan or pairwise fold. This is a semantic list
+bound after deserialization, not an allocation cap or a combined seven-list
+limit. Test 128 accepted and 129 distinct, otherwise-valid names refused for
+each list independently, plus all seven lists simultaneously at 128.
 Empty/whitespace-padded/control-containing names and duplicates within a list
 are invalid. One General identity in different declared stages remains valid;
 stage support and compiled eligibility are checked by effective admission, not
@@ -661,7 +684,7 @@ it through one owning contextual projection, not a general merge-patch:
   before committing. On refusal or exhaustion discard the entire proposal,
   preserve the preceding request byte-for-byte and continue under the
   existing RTD failure policy. No mutation followed by rollback is allowed.
-- Commit before `group_by_bidder`, which snapshots the request, and before
+- Commit before step 5's single post-hook root snapshot and before
   `materialize_per_bidder` and its projection charge. Each
   later module sees its own authorized contextual projection; each receiver
   inherits the accepted ordinary site context through the existing root
@@ -698,23 +721,41 @@ existing bounded post-collection processing pass, as specified below.
 | --- | --- | --- | --- |
 | Entrypoint | Excluded: route/authentication/HTTP input precede recipient privacy and remain host/admission responsibilities. | No General access to raw HTTP, headers, trusted settings or admission controls. | Existing host/admission errors; no General invocation. |
 | Raw auction request | Excluded: parsing/normalization occur before the authorized typed stage. | No raw JSON/bytes mutation or second decoder. | Existing malformed-input behavior, unchanged. |
-| Processed auction request (`processed_auction_request`) | Exchange after its one privacy resolution and existing denial checks, before RTD; projected normalized media/blocking facts and original requested bidder-entry indices. | Keep; typed blocking additions/fill; intersect/exclude original bidder-entry membership; or reject auction. | Whole auction on explicit rejection or invalid/unperformable required action. |
+| Processed auction request (`processed_auction_request`) | Exchange after its one privacy resolution and existing denial checks, before RTD; projected normalized media/blocking facts and original requested bidder-entry indices. | Keep; typed blocking additions/fill; intersect/exclude original bidder-entry membership; or explicitly reject auction. | Only a valid explicit rejection rejects the auction; callback errors/timeouts discard the invocation's entire transaction. Engine capacity/window guards remain separate below. |
 | Bidder request (`bidder_request`) | After receiver scrubbing and legacy projection, immediately before a repeated receiver construction-limit check and `schema::admit`, credentials and bidder serialization; only this receiver's projected facts and existing impression indices. Requires #69's approved amendment of the #268 receipt below. | Keep; receiver-local typed blocking additions/fill; or reject that bidder request. No bidder-parameter or request-identity rewrite. | That requested receiver's request, including all its later adapter chunks; valid independent receivers remain. |
-| Raw bidder response (`raw_bidder_response`) | After the owning adapter's bounded `make_bids` decoding, before normal bid validation, in the existing response-processing pass. The name is PBS terminology, not a raw-body grant. | Keep/reject existing decoded candidate indices using projected domain/category/taxonomy/media/attribute/deal facts; never edit/create a bid. | A valid subset mask drops only selected candidates; invalid action/error drops this receiver's candidate scope. |
-| All processed bid responses (`all_processed_bid_responses`) | After normal validation of the batch, before existing winner/deal/tie selection; declared bounded facts and stable indices of valid candidates. | Keep/reject a subset, preserving order/attribution; or reject auction. No candidate addition, resurrection, price/currency or winner rewrite. | Selected candidates; whole auction on explicit rejection or invalid aggregate action. |
-| Auction response (`auction_response`) | After engine selection, before final serialization/egress or outcome-dependent side effects; approved bounded final-response facts, not unrestricted creatives. | Keep the engine result or reject auction. No replacement winner, bid edits, arbitrary extension or response-header mutation. | Whole auction; no second reducer or replacement winner. |
+| Raw bidder response (`raw_bidder_response`) | After the owning adapter's bounded `make_bids` decoding, before normal bid validation, in the existing response-processing pass. The name is PBS terminology, not a raw-body grant. | Keep/reject existing decoded candidate indices using projected domain/category/taxonomy/media/attribute/deal facts; never edit/create a bid. | Only a valid subset mask drops candidates. Callback errors/timeouts discard all staged changes and preserve this receiver's input. |
+| All processed bid responses (`all_processed_bid_responses`) | After normal validation of the batch, before existing winner/deal/tie selection; declared bounded facts and stable indices of valid candidates. | Keep/reject a subset, preserving order/attribution. No auction rejection, candidate addition, resurrection, price/currency or winner rewrite. | Only a valid mask removes selected candidates. Callback errors/timeouts discard the complete staged mask and keep the existing candidates. |
+| Auction response (`auction_response`) | Supported after engine selection, before serialization; approved bounded final-response facts, not unrestricted creatives. | Observation only. No rejection, replacement winner, bid edit, arbitrary extension or response-header mutation. | None. Callback errors/timeouts produce a fixed engine-owned warning without changing the engine result. |
 | Exitpoint | Excluded: final HTTP writing/completion is the host's immutable boundary. | No General wire/header rewrite or post-response task. Analytics owns its separate declared post-response role. | Existing egress/abandonment semantics, unchanged. |
 
 #### Differences from PBS
 
 The table above, not PBS execution behavior, is #69's test oracle. Against
-PBS `d7f8515b`, these are deliberate differences within the maintainer-confirmed
-typed/local/fail-closed contract:
+PBS `d7f8515b`, aggregate/final rejection and callback error/timeout rejection
+are no longer deliberate differences: the reviewed PBS alignment removes
+them. A callback error/timeout discards that invocation's complete staged
+change, leaves the current request/candidate owner byte-identical, emits a
+fixed engine-owned warning and continues. A provider-returned
+`CapacityUnavailable` is such a callback error; it cannot impersonate an
+engine admission/funding failure.
 
-- Auctioneer permits aggregate/final-response rejection; PBS does not mark
-  `all_processed_bid_responses` or `auction_response` rejectable.
-- Auctioneer errors, timeout and capacity failures reject the declared scope;
-  PBS generally records hook failure and continues without its mutation.
+Review correction, 2026-12-20: the following outcomes distinguish the three
+cases rather than conflating every error with an explicit rejection:
+
+| Case | Required outcome |
+| --- | --- |
+| (a) Invalid/unperformable staged action, including conflicting taxonomy, ignored action refusal or prospective limit overflow | Proposed for review: discard the whole invocation's staged transaction, warn with a fixed engine-owned classification and continue on the last committed owner. Never partially apply a patch or treat a tainted transaction as valid. |
+| (b) Engine-detected insufficient funding/capacity or an unpreservable protected bidder window | Retain the already approved fail-closed declared scope. Check before invocation and retain the existing post-call window/dispatch fences; a callback error cannot suppress them. Missing activation capabilities remain activation refusals, not successful skips. |
+| (c) Denied, absent or unevaluable mandatory General fact | Proposed for review: do not construct the view or invoke the hook; warn with a fixed engine-owned classification and continue without its change. No protected value is copied, and receiver scrubbing remains independently mandatory. |
+
+The original deadline-expiry outcome wins in every case. An ordinary callback
+timeout is not permission to ignore that cutoff or the independently checked
+bidder window. Cases (a)/(c) are explicit contract proposals for REVIEWER
+challenge, not a new runtime behavior or a waiver of the earlier case-(b)
+approval. Independent controls must vary every case alone, preserve sibling
+commits, and prove byte identity when an invocation is discarded.
+
+The retained differences are:
 - Auctioneer evaluates `transmitUfpd`, `transmitPreciseGeo` and `transmitTid`
   for the compiled module name and every declared stage view; PBS checks the
   first two against its hook code for request-updater payloads.
@@ -747,7 +788,7 @@ new growth; the current #268 receipt does not already certify it.
 before a hook reads them or targets them for modification. They are currently
 preserved in flattened maps, not already validated typed inputs. A present
 malformed/null, wrong-shaped or out-of-range value is not absent or empty:
-refuse the affected atomic patch and take that stage's fail-closed scope,
+refuse the affected atomic patch and apply case (a)'s atomic-discard outcome,
 without overwriting it, guessing its meaning or committing other patch fields.
 Do not reject unrelated untouched fields merely to construct this projection.
 
@@ -815,8 +856,9 @@ The caller consumes `finish(self) -> Result<GeneralSelection<'a>,
 GeneralMembershipError>`. Only successful finish exposes the immutable
 `indices()` iterator, which yields retained original indices in original
 order without allocation. Failure provides no selection; the owner discards
-the complete staged action and applies the existing stage-specific rejection
-scope. The closed errors are `TooManyIndices` and `IndexOutOfScope`; no
+the complete staged action and applies the explicit case-(a) outcome above,
+not an implicit auction or receiver rejection. The closed errors are
+`TooManyIndices` and `IndexOutOfScope`; no
 provider text or input values are exposed. Processed-request and candidate
 stage interfaces remain distinct even though they reuse this primitive.
 The primitive does not implement blocking changes, choose a winner, invoke a
@@ -839,15 +881,18 @@ fn bidder_request(&self, facts: &BidderFacts<'_>,
 fn raw_bidder_response(&self, facts: &RawResponseFacts<'_>,
     actions: &mut dyn RawResponseActions) -> Result<(), GeneralError>;
 fn all_processed_bid_responses(&self, facts: &AggregateFacts<'_>,
-    actions: &mut dyn AggregateActions) -> Result<AuctionDecision, GeneralError>;
+    actions: &mut dyn AggregateActions) -> Result<(), GeneralError>;
 fn auction_response(&self, facts: &FinalFacts<'_>)
-    -> Result<AuctionDecision, GeneralError>;
+    -> Result<(), GeneralError>;
 ```
 
 There is no default-success method. An unimplemented stage returns
 `GeneralError::UnsupportedStage`; generated stage membership must refuse
 unsupported invocation before construction. `AuctionDecision` is `Continue`
 or `RejectAuction`; `ReceiverDecision` is `Continue` or `RejectReceiver`.
+Only the processed request returns `AuctionDecision`. Aggregate returns only
+mask operations plus a fixed error; final has no action sink and returns only
+unit or a fixed error. No compatibility method retains late-stage rejection.
 The other fixed errors are `MissingRequiredFact`, `InvalidAction`,
 `TaxonomyConflict` and `CapacityUnavailable`, never provider text.
 `GeneralFactory<S>` is `for<'cfg> fn(Option<&'cfg S>) ->
@@ -1088,7 +1133,8 @@ each atomic hook commit, before another hook or schema admission sees it.
 This enforces the existing `max_nodes`, `MAX_CONSTRUCTION_DEPTH` and
 `max_serialized_bytes` on the entire grown request, not just its patch. Stage
 and validate the bounded patch/prospective result before committing; any
-overflow or refusal discards that receiver scope without dispatch. The
+overflow or refusal discards that hook's complete prospective transaction
+under case (a), preserving the already-funded prior receiver request. The
 outbound sink's existing byte/call caps remain, but do not substitute for
 this post-hook node/depth/byte check. Pass the same supplemented limits used
 by receiver scrubbing into the post-hook check; the unsupplemented context
@@ -1101,7 +1147,7 @@ to another module, the root snapshot or projection charging, with the fixed
 writer-view exception in the protected-data proposal. Its staging/scratch is
 already funded. Overflow in RTD discards that entire uncommitted patch and
 continues with the last authorized committed request. Overflow in processed
-General takes the declared fail-closed whole-auction outcome. Do not defer
+General uses case (a)'s proposed discard/warn/continue outcome. Do not defer
 either check to survivor scrubbing, whose current error is auction-wide and
 cannot implement RTD patch discard. Deadline precedence below still applies.
 
@@ -1139,7 +1185,7 @@ vendor. General's disclosure does **not** contain bidder `pass_id` or
 resolved regulatory restrictions, the three General activity results and
 the explicit General-role/name host ceilings:
 
-- `deny_ids = !transmitUfpd || !host.allow_ids || ccpa || lmt || coppa`.
+- `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || ccpa || lmt || coppa`.
 - `deny_user_fpd = !transmitUfpd || !host.allow_user_fpd || coppa`.
 - `deny_tid = !transmitTid || !host.allow_tid`.
 - Geo is `RemoveAll` for COPPA, otherwise `Coarsen` if precise-geo activity
@@ -1155,7 +1201,7 @@ decision itself vendor-dependent. The concrete domain mapping is:
 | Protected disclosure domain | Required permission / projection |
 | --- | --- |
 | User FPD | `transmitUfpd` plus the existing user-FPD classification, COPPA restriction and host user-FPD ceiling. |
-| Identifiers | `transmitUfpd` plus the existing identifier classification, independent CCPA/LMT/COPPA restrictions and host ID ceiling; no implicit vendor-derived grant. |
+| Identifiers | The local `deny_ids` formula above, including both host user-FPD and ID ceilings and independent CCPA/LMT/COPPA restrictions; no bidder `pass_id` term or implicit vendor-derived grant. |
 | Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, independent CCPA/LMT/COPPA restrictions and host geo ceiling. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
 | Transaction IDs | `transmitTid` plus the existing request/source/impression TID classification and host TID ceiling. |
 
@@ -1164,6 +1210,14 @@ enrichment/analytics declarations, the existing `ufpd` requirement covers both
 user FPD and identifiers; `precise_geo` covers geo/IP and `transaction_ids`
 covers TIDs. It is a requirement group, never a joint permission grant:
 independent host ID/user-FPD ceilings and domain restrictions still apply.
+For recipient `ufpd = "required"`, both effective domain permissions must be
+available before construction: ordinary user FPD **and** identifiers, not
+either one. This does not invent mandatory presence of every possible field;
+the provider's separately declared required input facts still govern presence.
+`optional` keeps each permitted domain independently minimized; `omit`
+supplies neither. Recipient controls include all four independent permission
+combinations, CCPA/LMT denying only IDs, each host ceiling separately, and
+no-construction/no-secret/no-I/O assertions on the required split case.
 No unimplemented `identifiers` key is accepted. General's proposed exact-fact
 map below replaces its class-only requirements, not these independent
 disclosure decisions.
@@ -1176,7 +1230,7 @@ because the role is General: each is optional unless explicitly required by
 that stage's definition. Undeclared access is unavailable. For mandatory
 precision/identity, a coarsened or removed value does not satisfy the required
 fact. Denied, absent or unevaluable mandatory facts produce the stage's
-fail-closed rejection before invocation; optional facts are omitted or
+explicit case-(c) non-invocation outcome above; optional facts are omitted or
 coarsened exactly as their classification permits and the module runs on the
 minimized view. Build the view by selecting permitted fields before copying,
 not by copying everything and scrubbing afterward. An absent activity rule
@@ -1192,7 +1246,11 @@ No new activity name or implicit vendor identity is introduced.
 Item 13 additionally requires this exact positive oracle: on GDPR-applies
 traffic without any bidder-vendor consent, independently allowed local
 processed-General activities and host ceilings expose declared present ID
-and exact geo facts. Denying either local ceiling withholds only its domain.
+and exact geo facts. Denying the user-FPD ceiling withholds both user FPD
+and identifiers, even if the ID ceiling alone allows. Denying only the ID
+ceiling withholds IDs without suppressing otherwise permitted user FPD.
+Include this split as its own item-13 control, independently of activity,
+CCPA/LMT/COPPA and the bidder vendor result.
 The bidder-stage view still withholds anything denied to that receiver.
 No bidder `pass_id`/`pass_geo` result decides the local positive control.
 Test protected-reader/string-writer composition using the fixed original
@@ -1258,8 +1316,8 @@ an allowed-input inventory, not a second disclosure-classification table:
 | Fact | Typed source / shared authorization owner |
 | --- | --- |
 | `user_keywords` | `User::keywords`, `FieldId::UserKeywords`; the compiled user-FPD delegate and its activity/regulatory/host ceilings. |
-| `user_id`, `buyer_uid` | `User::{id,buyeruid}`, `FieldId::{UserId,UserBuyeruid}`; the existing ID rule, not only user-FPD permission. |
-| `device_advertising_id` | `Device::ifa`, `FieldId::DeviceIfa`; the existing ID rule. |
+| `user_id`, `buyer_uid` | `User::{id,buyeruid}`, `FieldId::{UserId,UserBuyeruid}`; the local `deny_ids` formula in Local data permission, including both host ceilings, never the bidder's `pass_id`. |
+| `device_advertising_id` | `Device::ifa`, `FieldId::DeviceIfa`; that same local `deny_ids` formula, intersected with the receiver restriction at bidder stage. |
 | `user_coordinates`, `device_coordinates` | The corresponding typed `Geo::{lat,lon}`, their parent field and `GeoLat`/`GeoLon` descriptors, shared `GeoMode` and coordinate transform. |
 | `device_ipv4`, `device_ipv6` | `Device::{ip,ipv6}`, `DeviceIp`/`DeviceIpv6` descriptors, shared IP transformation and configured keep bits. |
 | `source_tid`, `impression_tids` | The same exact `Source::tid` and `ImpExt::tid` ownership selected by `scrub::fields::tid`, through a shared read/clear field binding; never a duplicated independent TID path list. |
@@ -1332,18 +1390,52 @@ do not reveal a prior protected reader's membership changes. Prior permitted
 blocking additions may remain visible, since protected-reading owners cannot
 make them. Scope validation and reserved writer capacity use that same fixed
 baseline, not the retained membership mask; actions still intersect the
-current mask and can never resurrect an entry. This prevents owner A's
-protected-dependent exclusion from becoming owner B's input for new strings.
+current mask and can never resurrect an entry. This closes that
+processed-stage input channel; it is not a receiver-stage or analytics
+noninterference claim.
 Do not reorder modules or rerun discovery to obtain this view.
+
+Additional proposed channel gates for review, 2026-12-20:
+
+- A receiver-stage blocking writer must not coexist with an active General
+  owner declaring any protected read. Reject that activation combination
+  before construction, using immutable owner capabilities across all of each
+  active owner's declared stages, including inactive stages and optional
+  facts. Do not condition this gate on observed protected values or presumed
+  statelessness. This closes a writer remembering the processed baseline,
+  observing survivor-dependent receiver invocations, then encoding another
+  receiver's exclusion in strings. No fresh-instance funding exception or
+  unenforced ban on interior mutability substitutes for this capability gate.
+- Treat analytics' truthful outcome and actual counts as derived disclosure,
+  not harmless unprotected bookkeeping. Before constructing any summary,
+  require that recipient's declared access and immutable privacy/host
+  authorization to permit every protected domain and precision declared by
+  the active General owners that can affect routing. Derive this conservative
+  requirement from declarations, not observed predicates or whether a secret
+  value changed a count. If it cannot be established, do not construct/invoke
+  that analytics recipient, resolve credentials or dispatch. Do not substitute
+  inaccurate baseline counts or move the data into diagnostics. The bounded
+  owned authorization for this gate must be funded and retained across the
+  existing post-response handoff; no raw protected payload is retained.
+
+These are explicit proposal restrictions, not shipped checks. Item 13 must
+prove the receiver-writer combination refusal before any factory call and
+the independent analytics-recipient permitted/denied cases before summary
+construction. Activation remains unavailable until these gates are approved,
+implemented and qualified in this same PR. They cannot be deferred as an
+unmentioned residual channel.
 
 The remaining proposed information flows are routing outcomes: protected
 readers may narrow current membership, later protected readers may see that
 narrowed scope, and each surviving receiver sees its own inclusion or
-absence. These outcomes are not permission to publish identifiers or derived
+absence; an analytics recipient can observe truthful derived outcomes/counts
+only through the separately authorized gate above. These outcomes are not
+permission to publish identifiers or derived
 identifying strings. Item 13 must test a protected reader followed by a
 string writer, including different read permissions, reversed ordering and
 already-excluded original indices. Final approval of this proposal covers
-these explicitly listed routing effects as well as the owner-wide write ban.
+these explicitly listed routing effects, both channel gates and the
+owner-wide write ban.
 
 Do not retain protected payloads in
 the module instance, `OwnBlockingState`, response facts, diagnostics or
@@ -1378,15 +1470,18 @@ A response already accepted by transport is not dropped solely because the
 original network cutoff elapsed while a sibling was pending. Network waits
 remain bounded by that cutoff; ordinary bounded response finalization may
 follow it, just as today. Hook work cannot reset time, introduce I/O, change
-outbound tmax, or survive operation abandonment. Capacity/work failure rejects
-the declared scope rather than treating an unfinished check as passed.
+outbound tmax, or survive operation abandonment. Engine-owned capacity/work
+admission failure retains case (b)'s declared scope; a callback error/timeout
+instead discards its transaction and continues, never impersonating that
+engine guard. Missing work qualification still refuses activation.
 Request-stage work must preserve the validated bidder window or fail closed.
 Only actually invoked enrichment selects the enrichment-only `tmax` rule below.
 
 #### Client outcomes and analytics
 
-Whole-auction General rejection, invalid action or inability to execute a
-required check after admission returns HTTP **200** with the admitted request
+Valid explicit processed-request General rejection, or an engine-owned
+required-capacity/window failure in that whole-auction scope, returns HTTP
+**200** with the admitted request
 `id`, empty `seatbid` and fixed `nbr = 0` (Unknown Error); it contains no
 module-supplied message or sensitive reason. Omit `cur`; retain only ordinary
 truthful, visibility-authorized response metadata/statuses in `ext`, with no
@@ -1406,10 +1501,11 @@ by name; this contract does not amend them:
 
 | Case | Status | `seatbid` | `nbr` | `cur` | `ext` |
 | --- | --- | --- | --- | --- | --- |
-| Explicit whole-auction General rejection or fail-closed whole-auction failure | `200` | `[]` | Unknown Error (`0`) | omitted | Ordinary permitted response metadata and independently truthful prior diagnostics only; no General reason text, fabricated upstream row or winner-only output. |
+| Valid explicit processed-request rejection or engine-owned fail-closed whole-auction capacity/window failure | `200` | `[]` | Unknown Error (`0`) | omitted | Ordinary permitted response metadata and independently truthful prior diagnostics only; no General reason text, fabricated upstream row or winner-only output. |
 | General masks/receiver drops leave no dispatch: E.5 "No live bidders (all dropped by split / privacy / limits before dispatch)" | `200` | `[]` | `NoBidInvalidRequest` | omitted | `ext.warnings` per dropped bidder, using a fixed bounded engine-owned General-policy rejection classification for General drops; ordinary permitted metadata remains. |
 | Valid response masks/drop actions leave no bids after dispatch: E.5 "Live bidders, responded with no bids" | `200` | `[]` | unset | omitted | No General diagnostic row; retain independently truthful prior errors/warnings and ordinary permitted metadata under their existing rules. |
-| Fail-closed receiver/candidate-scope drop after dispatch leaves no bids: same E.5 "Live bidders, responded with no bids" shape | `200` | `[]` | unset | omitted | Fixed bounded engine-owned per-receiver General-failure warning plus ordinary truthful permitted metadata/prior diagnostics; no fabricated upstream seatnonbid. |
+| Engine-owned fail-closed receiver-scope capacity failure leaves no bids after dispatch: same E.5 "Live bidders, responded with no bids" shape | `200` | `[]` | unset | omitted | Fixed bounded engine-owned per-receiver warning plus ordinary truthful permitted metadata/prior diagnostics; no fabricated upstream seatnonbid. |
+| Callback error/timeout, or a discarded/uninvoked hook under cases (a)/(c) | Existing engine outcome | Existing engine result | Existing engine reason | Existing engine currency | Fixed bounded warning only; preserve the current input and any earlier committed hook effects. No implicit auction/candidate rejection. |
 
 A rejected bidder request is not dispatched; a dropped candidate is absent
 from selection and `seatbid`. Preserve independent valid siblings and normal
@@ -1424,10 +1520,12 @@ live bidder actually transport-failed, retain E.5's "Live bidders, all
 transport-failed" result and its real errors rather than relabeling it as
 General rejection. A no-op hook does not overwrite an unchanged no-bid reason.
 
-The same fixed warning accompanies a fail-closed response-scope drop when
-valid siblings remain; those siblings keep their normal result. A valid filter
-dropping all candidates adds no failure warning. Invalid aggregate/final
-actions remain whole-auction failures, not this receiver-only row.
+Engine-owned capacity failures retain their declared scope and valid siblings.
+A valid filter dropping all candidates adds no failure warning. Callback
+errors/timeouts discard their staged change, not the receiver or auction.
+An invalid aggregate action follows case (a); the final hook exposes no
+action or veto. Never relabel a hook error as a funding failure or erase
+an earlier valid commit.
 
 For request-stage General work, sample the original cutoff before invocation
 and after the bounded synchronous call, before exposing a result. If the
@@ -1444,8 +1542,9 @@ completion, authorized analytics may observe their bounded outcome category
 and actual admitted/attempted/successful/failed counts under its existing
 post-response contract. A pre-dispatch rejection has zero attempts. No
 analytics starts for malformed input or an incomplete/abandoned response.
-Outcome-dependent notices or other irreversible winner side effects cannot
-precede the final General auction-response decision.
+The final General stage observes the selected result but has no veto over
+winner side effects. Those side effects remain under the engine's existing
+selection, authorization and egress rules; observation creates no new gate.
 
 #### Reference fit controls
 
@@ -1499,8 +1598,9 @@ request decision into its post-response lifetime, without a second resolution.
 
 Only declared capabilities are bound. Missing mandatory capabilities reject
 activation. Transient exhaustion skips only optional RTD or analytics work;
-General instead rejects its declared scope with the outcomes above. It cannot
-turn an unexecuted required guard into an allow.
+General engine-capacity/window failure instead rejects its declared scope
+under case (b). This is distinct from a callback error or the proposed
+case-(a)/(c) non-commit outcomes; none grants additional data access.
 Analytics requires an explicit response-completion signal and bounded host
 post-response execution, timing, transport and funding capabilities on each
 adapter and embedded host. Compilation or a provider's separate API does not
@@ -1733,10 +1833,11 @@ and [implementation notes](https://github.com/InteractiveAdvertisingBureau/openr
 ## Failure, state and resource isolation
 
 All three non-bidder roles are optional to enable. Invalid configuration fails
-policy acceptance. A configured General guard/filter fails closed for its
-declared auction/request/candidate scope and uses the fixed outcomes above;
-the rule below for continuing after RTD or
-analytics failure does not turn a General failure into an allow.
+policy acceptance. General callback errors/timeouts discard that invocation's
+complete transaction and continue; the explicit case-(a)/(c) proposals govern
+invalid actions and missing facts. Engine-owned capacity/window failures keep
+the approved case-(b) scope and original deadline precedence. A provider error
+cannot forge either an explicit request rejection or an engine funding fault.
 At runtime, denial, unavailable capacity, timeout, invalid output or a returned
 module/transport error records a bounded terminal status and discards that
 module's uncommitted output. An enrichment failure continues with the last
@@ -1928,7 +2029,9 @@ those controls.
     overwrites or partially commits a publisher restriction.
     For processed-General commits, independently test each installed whole-
     request node/depth/byte boundary and one beyond before visibility, with
-    whole-auction fail-closed results; RTD overflow controls remain in item 4.
+    case (a)'s complete discard, fixed warning and unchanged-input result;
+    retain separate engine-capacity/window refusal controls. RTD overflow
+    controls remain in item 4.
     Prove no raw access, unsupported I/O/secrets, alias instances,
     consent/plan changes or legacy
     stage aliases are accepted. Exercise a local module with no TCF vendor on
@@ -1961,7 +2064,9 @@ those controls.
     capacity failure before/after dispatch, response-scope failure with/without
     a valid sibling, valid all-drop masks without failure warnings, and exact
     deadline expiry versus still-live minimum-window exhaustion both with and
-    without RTD. No guard becomes a skip; original deadline expiry wins.
+    without RTD. Engine-owned case-(b) guards never become successful skips;
+    preserve the distinct callback and case-(a)/(c) non-commit outcomes.
+    Original deadline expiry wins.
     Named `NoBidInvalidRequest` wire assertions follow #286's OpenRTB value
     correction, not the older erroneous literal 7; this PR does not
     perform that runtime repair or claim it has landed.
@@ -1971,7 +2076,9 @@ those controls.
     and verify plan/deal/tie order, invalid mask refusal, exact-once ownership
     and zero hook invocation/fanout changes when disabled. Use the single
     feature-gated fake_general and owner-local resource/response conformance;
-    no unfinished required filter becomes an allow. #85 composes these controls.
+    no unfinished engine-owned capacity/window guard becomes an allow.
+    Discarded callbacks and case-(a)/(c) skips must retain the independently
+    scrubbed receiver and earlier valid commits. #85 composes these controls.
 
 ## Roadmap alignment and the 50-bidder goal
 

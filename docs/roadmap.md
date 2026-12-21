@@ -563,14 +563,15 @@ the separate CoreConfigRoot ModulePolicy composition pin. The concrete
 receipt diff still needs current-head review, including run_locals' pinned
 run_auction prefix and the other exact-body pins; preserve all obligations.
 Discover participation once, preserve per-bidder privacy denials before
-processed-General, then run General/RTD before taking the root snapshot,
-sampling/cap projection charge and materialization. Do not rebuild aliases
-or derive a second receiver/impression selection. Processed
-General and RTD commits stage/check the whole prospective request before
-visibility: overflow rejects the General auction scope or discards only the
-RTD patch, respectively. Receiver checks use the same supplemented limits
-as scrubbing; absent limits/reservations refuse module activation rather than
-relying on optional bidder-schema or credential checks.
+processed-General, then run General/RTD, sampling and bidder cap, the single
+post-hook root snapshot, supplement admission, projection charging and
+materialization, in that order. Do not rebuild aliases or derive a second
+receiver/impression selection. General and RTD stage/check the whole
+prospective request before visibility. RTD overflow discards its patch;
+the General invalid-action proposal discards that invocation's transaction,
+warns and continues on the last committed request. Receiver checks use the
+same supplemented limits as scrubbing; absent limits/reservations refuse
+module activation rather than relying on optional schema/credential checks.
 Response hooks stay on the bounded synchronous pass after batch collection,
 not per-completion fanout or per-candidate wall-clock expiry. Whole-auction
 General rejection yields HTTP 200 with the request id, empty seatbid and
@@ -578,9 +579,13 @@ fixed nbr 0, omitted cur and ordinary truthful permitted metadata only.
 Valid masks/drops leaving no bidders or bids retain Appendix E.5's named
 no-live-bidders or live-bidders-no-bids rows, including fixed engine-owned
 per-bidder warnings before dispatch and no invented upstream seatnonbid.
-Fail-closed response-scope drops add only fixed engine-owned per-receiver
-warnings and keep the live-bidders-no-bids shape when empty; valid masks add
-no failure warning. Required General work never becomes an exhaustion skip.
+Hook errors/timeouts discard the complete staged invocation and continue,
+with fixed engine-owned warnings and unchanged request/candidate inputs.
+Aggregate hooks return masks only; the supported final stage is observation-
+only, with no auction veto. Invalid-action and missing-mandatory-fact
+outcomes are explicit review proposals in the contract. Engine-detected
+capacity/window failures retain their approved fail-closed scope; a callback
+error is not such a guard failure. Valid masks add no failure warning.
 The original request deadline wins on expiry; while still live, failure to
 preserve the shared minimum bidder window rejects the declared General scope.
 Only invoked enrichment changes outbound tmax, computed at construction

@@ -15,7 +15,8 @@ pub enum Access {
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataAccess {
-    /// Shared requirement group for user FPD and identifiers, not a joint grant.
+    /// Shared requirement group, not a joint permission grant. Required needs
+    /// both user-FPD and identifier authorization; optional minimizes each.
     #[serde(default)]
     pub ufpd: Access,
     #[serde(default)]
