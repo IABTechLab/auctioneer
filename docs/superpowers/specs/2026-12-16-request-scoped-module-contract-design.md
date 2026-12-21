@@ -632,7 +632,7 @@ projection and receiver-permission contract. It excludes request/impression
 identities, bidder/alias selection, auction structure, consent, privacy
 signals, account identity, credentials, limits and deadlines. Blocking fields
 and eligible-bidder masks belong to General's closed write set below, not RTD.
-The minimal contextual mapping below is proposed for this PR;
+The minimal contextual mapping below is approved for this PR;
 [#59](https://github.com/IABTechLab/auctioneer/issues/59),
 [#81](https://github.com/IABTechLab/auctioneer/issues/81) and, for identity,
 [#94](https://github.com/IABTechLab/auctioneer/issues/94) retain every other
@@ -651,13 +651,15 @@ consent, secrets, notification URLs and bidder-private payloads. Broader fields
 require #86's reviewed permission contract; framework activation grants none
 automatically.
 
-### Minimal contextual enrichment mapping (proposed, 2026-12-20)
+### Minimal contextual enrichment mapping (approved, 2026-12-21)
 
 Maintainer direction, 2026-12-19: bring one minimal contextual FPD mapping
 into this same PR for review and then implementation, rather than leaving
-every enrichment patch deferred. This section is the proposed concrete
-contract; its written review/approval precedes semantic implementation. It
-does not add an external provider, a default endpoint, or a permission grant.
+every enrichment patch deferred. On 2026-12-21 the maintainer directly
+confirmed this concrete fill-only mapping after the OpenRTB/PBS comparison,
+including the corrected post-hook snapshot sentence. This approves semantic
+implementation under the existing tests-first, privacy and funding gates,
+not an external provider, a default endpoint, or a permission grant.
 
 Use only `site.content.context`, whose integer meaning is defined by
 [OpenRTB 2.6 Content](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/21109db/2.6.md#objectcontent)
@@ -778,11 +780,11 @@ The retained differences are:
 - Auctioneer's decoded-response rejection covers that requested receiver's
   candidate set across its adapter chunks; PBS's raw-response rejection covers
   the individual adapter HTTP response. Independent receivers still survive.
-- The pending round-3 General privacy amendment below additionally checks
+- The approved round-3 General privacy amendment below additionally checks
   user SF1 opt-in and unusable consent on enforced traffic, unlike PBS's
-  activity-only module-payload checks. This is an explicit proposed
-  difference, not a vendor-consent requirement or a claim of implementation;
-  obtain direct confirmation before using it as the runtime test oracle.
+  activity-only module-payload checks. The maintainer directly confirmed
+  this deliberate difference on 2026-12-21; it is not a vendor-consent
+  requirement, an OpenRTB mandate or a claim of implementation.
 - Auctioneer whole-auction rejection uses fixed Unknown Error, not the
   module-supplied no-bid reason used by PBS. Its dispatch-based E.5 rule also
   differs from PBS when every bidder-request hook rejects or a processed
@@ -1194,13 +1196,15 @@ installed funding and limits; absent mandatory owners never imply spare space.
 
 #### Local data permission
 
-Round-3 written amendment, 2026-12-21, pending direct maintainer confirmation:
-REVIEWER reports the maintainer chose the user-level TCF checks below.
-CREATOR has asked for direct confirmation of that choice, the pre-exemption
-CCPA input and absent host-ceiling refusal before semantic implementation.
-This replaces the earlier local-formula draft in this same spec; it adds no
-second policy path. The already-approved activity/host intersection and
-absence of an invented recipient vendor remain unchanged.
+Round-3 written amendment, directly approved 2026-12-21: after the
+OpenRTB/PBS comparison the maintainer confirmed the user-only TCF guards,
+pre-exemption CCPA input and absent host-ceiling refusal below. These are
+Auctioneer safeguards, not claims of identical PBS module behavior or legal
+compliance merely from OpenRTB conformance. This replaces the earlier
+local-formula draft in this same spec; it adds no second policy path.
+The approved activity/host intersection and absence of an invented recipient
+vendor remain unchanged. Exact protected-view bindings and their funding/
+implementation still require the separate written review.
 
 Local General declares no recipient vendor and requires no invented TCF vendor
 consent merely to execute trusted compiled code. Evaluate the existing
@@ -1210,7 +1214,7 @@ request's restrictions with the General-role/name host ceiling. Reuse the
 bidder path's compiled field classification and independent CCPA, LMT and COPPA
 restrictions, not a second list of protected fields or another bidder's TCF
 vendor. General's disclosure does **not** contain the bidder's vendor-derived
-`pass_id` or `pass_geo` result. The proposed composition separately honors
+`pass_id` or `pass_geo` result. The approved composition separately honors
 the originating request's user-level consent usability and SF1 opt-in, without
 vendor declaration, vendor exception or basic-enforcement shortcuts.
 Reuse the privacy-owned resolved `enforcement_active`, `consent_usable`,
@@ -1246,8 +1250,8 @@ decision itself vendor-dependent. The concrete domain mapping is:
 | Protected disclosure domain | Required permission / projection |
 | --- | --- |
 | User FPD | `transmitUfpd` plus the existing user-FPD classification, COPPA restriction and host user-FPD ceiling. |
-| Identifiers | The local `deny_ids` formula above, including both host ceilings, pre-exemption CCPA/LMT/COPPA restrictions and proposed unusable-consent denial; no bidder `pass_id` result or implicit vendor-derived grant. |
-| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, pre-exemption CCPA/LMT/COPPA restrictions, host geo ceiling and proposed user-SF1 restriction. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
+| Identifiers | The local `deny_ids` formula above, including both host ceilings, pre-exemption CCPA/LMT/COPPA restrictions and approved unusable-consent denial; no bidder `pass_id` result or implicit vendor-derived grant. |
+| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, pre-exemption CCPA/LMT/COPPA restrictions, host geo ceiling and approved user-SF1 restriction. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
 | Transaction IDs | `transmitTid` plus the existing request/source/impression TID classification and host TID ceiling. |
 
 These are four disclosure domains, not four `DataAccess` fields. For
@@ -1501,7 +1505,7 @@ construction. Activation remains unavailable until these approved gates are
 implemented and qualified in this same PR. They cannot be deferred as an
 unmentioned residual channel.
 
-The remaining proposed information flows are routing outcomes: protected
+The remaining approved information flows are routing outcomes: protected
 readers may narrow current membership, later protected readers may see that
 narrowed scope, and each surviving receiver sees its own inclusion or
 absence; an analytics recipient can observe truthful derived outcomes/counts
@@ -1517,8 +1521,8 @@ The direct channel-gate approval covers
 these restrictions on the explicitly listed routing effects. Exact view
 bindings and all implementation/funding still require current-head review.
 
-Proposed residual-flow clarification, 2026-12-21, pending direct maintainer
-confirmation rather than inferred from the earlier gate approval: a protected
+Approved residual-flow clarification, directly confirmed 2026-12-21 after
+the OpenRTB/PBS comparison, not inferred from the earlier gate approval: a protected
 processed rejection can suppress later RTD invocation; data-dependent General
 execution time can affect the construction instant and outbound millisecond
 `tmax`; fixed caller-visible General drop warnings/outcomes reflect the
@@ -1530,8 +1534,10 @@ cannot prevent a provider from violating the ban through a process-global
 must reject that state; this API does not claim engine-enforced isolation of
 hostile compiled code or formal cross-request noninterference. Retain the
 cross-request-state and payload bans and both mandatory channel gates.
-Do not activate the proposed protected views under an unapproved residual
-assumption; the maintainer may instead require an additional gate.
+This accepts only these narrow residuals; it is not blanket security-risk
+acceptance or approval of the complete proposed protected-view binding.
+Do not activate those views until their remaining written review, funding
+and implementation gates close.
 
 Do not retain protected payloads in
 the module instance, `OwnBlockingState`, response facts, diagnostics or

@@ -25,6 +25,8 @@ The complete PR is now code-bearing; the earlier docs-only validation is
 historical evidence only. No local Cargo/test/Clippy/proof runs are authorized:
 use hosted RED/GREEN and the unchanged full GitHub matrix. Publication of
 implementation checkpoints requires the maintainer's publication approval.
+The later 2026-12-21 decision below permits exactly one compile-only macOS
+layout capture; it does not permit local tests, Clippy or proof execution.
 
 Amendment, 2026-12-18: #282 merged the original planning documents as
 `5ef23969aa82c5d66d987a64e0b72ec7a30661b1`. Its post-merge review withdrew
@@ -61,21 +63,19 @@ Later decisions amend that initial approval rather than pretending commit
 | 2026-12-20; direct maintainer confirmation during round-2 CREATOR repairs | Cap each of the seven module order lists at 128 entries, before per-name/Unicode-duplicate validation. Store the one policy field as `Option<Box<Modules>>` while accounting for its pointee and concurrent parse/replacement owners. This does not approve a local Cargo run or new resource reservation. |
 | 2026-12-20; subsequent direct maintainer confirmation during this repair | Approve invalid-action discard/warn/continue and denied/absent/unevaluable mandatory-fact non-invocation/warn/continue. Keep engine funding/capacity/window failures fail-closed, including post-call fences and original deadline precedence. |
 | 2026-12-20; subsequent direct maintainer confirmation of both channel protections | Refuse protected-reader/receiver-stage blocking-writer co-activation. Permit truthful derived analytics counts/outcomes only when that recipient is authorized for every declared protected routing domain/precision; otherwise construct no summary and perform no credential lookup or dispatch. This does not approve new numeric funding, local Cargo or merge. |
+| 2026-12-21; direct maintainer `ok` following the four-choice OpenRTB/PBS comparison | Permit one compile-only macOS layout capture, no local tests/Clippy/proofs. Confirm user-only TCF guards, pre-exemption CCPA and absent-host-ceiling refusal; approve fill-only `site.content.context` with the corrected post-hook snapshot order; accept only the documented bounded routing/timing and trusted-code residuals while retaining payload/cross-request-state bans. This does not approve new funding, the whole GeneralData/analytics precision packet, current-head PR acceptance or merge. |
 
 The linked reviews record decisions relayed from the maintainer, not formal
 approval of this revised head. The later runtime-scope amendment authorizes
 implementation in #287, but not new numeric limits or merging without
 current-head review/user gates.
 
-Round-3 pending confirmations, 2026-12-21: REVIEWER reports approval of the
-fill-only contextual mapping (conditional on the corrected post-hook snapshot
-sentence), the stricter user-level TCF rules for General and one local
-compile-only macOS layout capture. CREATOR has requested direct confirmation
-before using those as implementation/execution authority. Also confirm the
-pre-exemption CCPA input, absent host-ceiling refusal and the newly enumerated
-residual flows. The previously directly confirmed decisions above and the two
-round-2 channel gates remain approved; none of these pending confirmations
-authorizes local tests, Clippy, proofs, new funding or merge.
+Round-3 confirmations, 2026-12-21: the maintainer directly confirmed these
+four choices after the source comparison. The former approval-record,
+TCF-input, residual-scope and capture-permission questions are closed.
+The exact GeneralData bindings and conservative analytics class/precision
+proposal still require their written review/approval; no unapproved view is
+activated. All earlier direct outcome/channel decisions remain intact.
 
 This plan covers [#43](https://github.com/IABTechLab/auctioneer/issues/43),
 under [#22](https://github.com/IABTechLab/auctioneer/issues/22). Its implementable
@@ -685,8 +685,11 @@ substitute or scope amendment was used.
 Maintainer scope extension, 2026-12-19; concrete proposal dated 2026-12-20 UTC:
 finish one minimal contextual enrichment mapping and typed protected-data
 General request views in this same PR. Amend/review the existing spec rather
-than introducing a second contract. The proposal is not yet approval of its
-exact fields, merge policy, declaration cutover or output restriction.
+than introducing a second contract. The contextual mapping now has direct
+approval dated 2026-12-21. The
+protected GeneralData proposal still requires approval of its exact bindings,
+declaration cutover and remaining precision mapping; do not infer that from
+the separate local-privacy and residual-scope decisions.
 
 Advisory document review, 2026-12-20 UTC: mapping, privacy/binding and
 internal-consistency re-reviews found no remaining concrete blocker after
@@ -698,8 +701,12 @@ evidence. Bounded document checks passed for 3 documents, 37 local links,
 11 anchors and 13 tables; the authoring check passed for 4 guides and 8
 documented Cargo commands without executing those commands.
 
+- [x] Obtain direct approval of the existing spec's `site.content.context`
+  fill-only mapping, including the corrected post-hook snapshot sentence.
+  Confirmed 2026-12-21 after the OpenRTB/PBS comparison; implementation,
+  tests-first controls, privacy/funding and full CI remain required.
 - [ ] Obtain written-contract review and maintainer approval of the existing
-  spec's `site.content.context` fill-only mapping and `GeneralData` extension.
+  spec's `GeneralData` extension.
   Resolve the owner-wide prohibition on every `add_blocking` call for an
   owner with any declared protected requirement, including numeric additions
   and inactive stages. Review fixed pre-General writer views and the explicit
@@ -904,10 +911,10 @@ source-proof manifest, recognizers and completion/refusal controls.
   restriction, including inactive stages and optional-absent requirements.
   The local General composition must have no bidder vendor terms: pin the
   explicit activity/regulatory/host formula in the specification. On GDPR-
-  applies traffic without any bidder-vendor consent, the proposed positive
+  applies traffic without any bidder-vendor consent, the positive
   fixes usable consent and user SF1 opt-in alongside independently allowed
-  local activities/host ceilings. After direct confirmation of the pending
-  privacy amendment, vary missing SF1, unusable consent, out-of-scope traffic,
+  local activities/host ceilings. Under the directly approved local-privacy
+  amendment, vary missing SF1, unusable consent, out-of-scope traffic,
   pre-exemption CCPA with `nosale: ["*"]` and absence of the host-ceiling
   source independently. A denied recipient still cannot receive those facts
   at its receiver stage. These use the one resolved privacy decision, not
@@ -997,7 +1004,7 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   a constant-output writer is not an acceptable oracle. Keep the proposed routing
   effects subject to the protected-view contract's approval.
 
-- [ ] After the written mapping is approved, add the closed `ContentContext`,
+- [ ] Implement the approved mapping with the closed `ContentContext`,
   `ContextualFacts` and `ContextualPatch` to the provider's enrichment contract.
   Implement its one engine-owned applier in the exchange's enrichment owner;
   retain `Site::other` as the current representation rather than expanding
@@ -1098,9 +1105,10 @@ existing run `50451357184`, attempt 2, after `e3c55df` finished. Do not push
 a new head while that would cancel the historical run's shared PR-ref
 concurrency group. Record actual completion/failure before releasing the new
 tests-first batch. No new job, target, mutation PR or acceptance waiver is
-part of this sequencing. The one compile-only macOS witness still requires
-direct confirmation of its narrow local-Cargo exception; no local product
-execution was performed in preparing these changes.
+part of this sequencing. At that checkpoint the one compile-only macOS
+witness still required direct confirmation; the 2026-12-21 decision above
+subsequently granted that narrow exception. It does not permit local tests,
+Clippy or proofs.
 
 Subsequent hosted verification at `26104e8`: strict Clippy job
 `156571596060` produced precisely the two intended late-result `E0308`
@@ -1141,8 +1149,33 @@ isolated-run requirement is satisfied without a static-only amendment.
   GNU exact-layout correspondence at `e566050`. No new job or test target
   was added. Later document/code heads still require their own full matrix;
   this completed checkpoint does not waive future verification.
-- [ ] Obtain the separate direct compile-only macOS exception before that
+- [x] Obtain the separate direct compile-only macOS exception before that
   witness; no local tests, Clippy or source proofs are authorized.
+  Directly confirmed 2026-12-21 after the four-choice source comparison.
+- [x] Perform that one authorized capture against clean head `e99327d`.
+  The default-feature core library compiled successfully for
+  `aarch64-apple-darwin` with Rust 1.98.1. Independent DWARF leaves are
+  14,432 / 4,008 / 1,040 / 32 bytes, plus the unchanged 256-byte refusal-body
+  source bound: 19,768 total owner bytes. Record the full witness and give
+  macOS its own exact pin; unwitnessed targets retain their prior branch.
+  No local test, Clippy or proof execution occurred. The updated tests still
+  need their applicable hosted checks; compilation is not runtime acceptance.
+
+The subsequent `e99327d` secure job `156918486895` failed the allocation
+fixture's expected malformed-config assertion after SDK `DeadlineExceeded`:
+`21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+4.61s`, exit 101. The first two module-refusal rows had already reached
+their expected validation failures. This is not called pre-existing or
+waived. The allocation-only probe now installs the existing SDK monotonic
+clock hook with a fixed per-probe instant, asserting that same instant
+through both App and admitted RequestContext before measurement.
+Keep the original extraction timeout/caps and every refusal/peak assertion;
+do not increase a deadline, serialize the suite, retry a failed assertion or
+accept DeadlineExceeded as the expected validation category. Allocation
+observations do not establish latency adequacy. The pinned SDK's bounded
+read uses this injected clock before/after readiness and during extraction;
+real deadline enforcement is unchanged. Hosted verification of this
+test-fixture repair remains required; no extra local Cargo run is authorized.
 - [ ] Deliver the confirmed live discard/skip/fence and protected-channel
   gates under Tasks 7-9 before claiming whole-feature acceptance.
 

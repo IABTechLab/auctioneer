@@ -193,15 +193,17 @@ mod tests {
             blob
         );
         assert_eq!(row["effective_limits"]["max_config_json_nodes"], 8_192_u32);
-        let native_owners = if cfg!(all(
-            target_arch = "x86_64",
-            target_os = "linux",
-            target_env = "gnu"
-        )) {
-            // Independent hosted compiler witness, not this resource report.
-            // See docs/testing/evidence/provider-policy-layout-20261219.md.
-            14_432_u64 + 4_008 + 1_040 + 256 + 32
-        } else {
+        #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+        // Independent hosted GNU witness, not this resource report.
+        let native_owners = 14_432_u64 + 4_008 + 1_040 + 256 + 32;
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        // Independent compile-only macOS witness in provider-policy-layout-20261219.md.
+        let native_owners = 14_432_u64 + 4_008 + 1_040 + 256 + 32;
+        #[cfg(not(any(
+            all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"),
+            all(target_arch = "aarch64", target_os = "macos")
+        )))]
+        let native_owners = {
             // Preserve other targets' oracle pending their own compiler witness.
             // See docs/testing/evidence/edgezero-v1-implementation-20261214.md.
             19_160_u64 + 96 + 448 + 40
