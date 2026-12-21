@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(cases.len(), 14_usize);
         let digest = "a".repeat(64_usize);
         let identity = json!({"auctioneer_commit":"a".repeat(40_usize),
-            "edgezero_pin":"cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+            "edgezero_pin":"05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
             "artifact_sha256":digest,"source_sha256":digest,
             "build_features":["spin","auctioneer-config-data/test-harness-override"],
             "target":"wasm32-wasip2","runtime_version":{"major":3_u32,"minor":0_u32,"patch":0_u32},

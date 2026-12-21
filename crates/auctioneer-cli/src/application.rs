@@ -102,14 +102,15 @@ mod config_contract {
     use clap::Parser as _;
     use edgezero_core::app::Hooks;
     use edgezero_core::app_config::{
-        AppConfigLoadOptions, AppConfigMeta as _, load_app_config_with_options,
+        AppConfigLoadOptions, AppConfigMeta, SecretField, load_app_config_with_options,
     };
     use edgezero_core::blob_envelope::BlobEnvelope;
     use serde::Deserialize as _;
     use serde_json::json;
-    use std::collections::BTreeSet;
+    use std::borrow::Cow;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::iter;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::{env, fs};
     use validator::Validate as _;
@@ -795,6 +796,334 @@ mod config_contract {
             envelope.verify().is_err(),
             "a changed payload must fail integrity"
         );
+    }
+
+    // These SDK entry points read process-wide environment. Each parent
+    // runs the fixture in a cleared child process, with no provider credentials.
+    const LOCAL_CASE_ENV: &str = "AUCTIONEER__TEST__LOCAL_SDK_CASE";
+    const LOCAL_CANARY: &str = "private-local-sdk-canary-284";
+
+    fn local_sdk_probe(case: &str) {
+        let output = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "application::config_contract::disposable_local_sdk_probe",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(LOCAL_CASE_ENV, case)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(!stdout.contains(LOCAL_CANARY));
+        assert!(!stderr.contains(LOCAL_CANARY));
+        assert!(output.status.success(), "{case}: {stdout}\n{stderr}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    struct LocalProject {
+        owner: tempfile::TempDir,
+        manifest: PathBuf,
+        config: PathBuf,
+    }
+
+    impl LocalProject {
+        fn new() -> Self {
+            let owner = tempfile::tempdir().unwrap();
+            let root = owner.path();
+            let mut manifest: toml::Value =
+                toml::from_str(include_str!("../../../edgezero.toml")).unwrap();
+            manifest["adapters"]
+                .as_table_mut()
+                .unwrap()
+                .retain(|name, _| name == "axum");
+            let manifest_path = root.join("edgezero.toml");
+            fs::write(&manifest_path, toml::to_string(&manifest).unwrap()).unwrap();
+            let crate_dir = root.join("crates/auctioneer-adapter-axum");
+            fs::create_dir_all(&crate_dir).unwrap();
+            fs::write(
+                crate_dir.join("Cargo.toml"),
+                "[package]\nname = 'auctioneer-adapter-axum'\nversion = '0.0.0'\n",
+            )
+            .unwrap();
+            fs::write(
+                crate_dir.join("axum.toml"),
+                "# fictional operator content\n[adapter]\ncrate = 'auctioneer-adapter-axum'\ncrate_dir = '.'\nhost = '127.0.0.1'\nport = 9876\n",
+            )
+            .unwrap();
+            // A declared manifest must win over an ambient conventional path.
+            fs::write(root.join("axum.toml"), "# unrelated ambient file\n").unwrap();
+            let config = root.join("auctioneer.toml");
+            fs::write(&config, "schema_version = 1\n").unwrap();
+            Self {
+                owner,
+                manifest: manifest_path,
+                config,
+            }
+        }
+
+        fn root(&self) -> &Path {
+            self.owner.path()
+        }
+
+        fn provision(&self, dry_run: bool) -> super::ProvisionArgs {
+            let mut args = super::ProvisionArgs::default();
+            args.adapter = "axum".to_owned();
+            args.manifest.clone_from(&self.manifest);
+            args.local = true;
+            args.dry_run = dry_run;
+            args
+        }
+
+        fn push(&self) -> super::ConfigPushArgs {
+            let mut args = super::ConfigPushArgs::default();
+            args.adapter = "axum".to_owned();
+            args.manifest.clone_from(&self.manifest);
+            args.app_config = Some(self.config.clone());
+            args.local = true;
+            args.no_env = true;
+            args.no_diff = true;
+            args.yes = true;
+            args
+        }
+
+        fn rewrite_manifest(&self, edit: impl FnOnce(&mut toml::Value)) {
+            let mut manifest: toml::Value =
+                toml::from_str(&fs::read_to_string(&self.manifest).unwrap()).unwrap();
+            edit(&mut manifest);
+            fs::write(&self.manifest, toml::to_string(&manifest).unwrap()).unwrap();
+        }
+    }
+
+    fn local_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn visit(root: &Path, path: &Path, rows: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for row in fs::read_dir(path).unwrap() {
+                let entry = row.unwrap();
+                let kind = entry.file_type().unwrap();
+                assert!(!kind.is_symlink(), "ordinary snapshot never follows links");
+                if kind.is_dir() {
+                    visit(root, &entry.path(), rows);
+                } else {
+                    rows.insert(
+                        entry.path().strip_prefix(root).unwrap().to_path_buf(),
+                        fs::read(entry.path()).unwrap(),
+                    );
+                }
+            }
+        }
+        let mut rows = BTreeMap::new();
+        visit(root, root, &mut rows);
+        rows
+    }
+
+    fn provision_local_control() {
+        let fixture = LocalProject::new();
+        let env_path = fixture.root().join(".edgezero/.env");
+        fs::create_dir_all(env_path.parent().unwrap()).unwrap();
+        let custom = format!("# fictional custom content\nFAKE_PRIVATE_VALUE={LOCAL_CANARY}\n");
+        fs::write(&env_path, &custom).unwrap();
+        let before = local_files(fixture.root());
+        assert_eq!(
+            super::run(super::Command::Provision(fixture.provision(true))),
+            0_i32
+        );
+        assert_eq!(local_files(fixture.root()), before);
+        assert_eq!(
+            super::run(super::Command::Provision(fixture.provision(false))),
+            0_i32
+        );
+        let env_after = fs::read_to_string(&env_path).unwrap();
+        assert!(
+            env_after
+                .strip_prefix("# edgezero-provision: v1\n")
+                .unwrap()
+                .starts_with(&custom)
+        );
+        assert!(
+            env_after
+                .contains("EDGEZERO__STORES__CONFIG__AUCTIONEER_CONFIG__NAME=auctioneer_config")
+        );
+        for path in [
+            "edgezero.toml",
+            "axum.toml",
+            "crates/auctioneer-adapter-axum/axum.toml",
+        ] {
+            assert_eq!(
+                fs::read(fixture.root().join(path)).unwrap(),
+                before[&PathBuf::from(path)]
+            );
+        }
+        assert_eq!(
+            super::run(super::Command::Provision(fixture.provision(false))),
+            0_i32
+        );
+        assert_eq!(fs::read_to_string(env_path).unwrap(), env_after);
+    }
+
+    #[derive(serde::Deserialize, serde::Serialize, validator::Validate)]
+    struct RequiredSecretControl {
+        api_token: String,
+    }
+
+    impl AppConfigMeta for RequiredSecretControl {
+        fn secret_fields() -> Vec<SecretField> {
+            use edgezero_core::app_config::SecretKind;
+            use edgezero_core::app_config::{SecretField, SecretPathSegment};
+            vec![SecretField {
+                kind: SecretKind::KeyInDefault,
+                optional: false,
+                path: vec![SecretPathSegment::Field(Cow::Borrowed("api_token"))],
+            }]
+        }
+    }
+
+    fn typed_local_config_control() {
+        let fixture = LocalProject::new();
+        assert_eq!(
+            super::run(super::Command::Config(super::ConfigCommand::Push(
+                fixture.push()
+            ))),
+            0_i32
+        );
+        let store = fixture
+            .root()
+            .join(".edgezero/local-config-auctioneer_config.json");
+        let before = fs::read(&store).unwrap();
+        let outer: serde_json::Value = serde_json::from_slice(&before).unwrap();
+        let envelope: BlobEnvelope =
+            serde_json::from_str(outer["auctioneer_config"].as_str().unwrap()).unwrap();
+        envelope.verify().unwrap();
+        assert_eq!(
+            envelope.data,
+            json!({
+                "account_defaults": {}, "accounts": {}, "bidders": {}, "features": {},
+                "host": {"resource_limits": {}}, "schema_version": 1_u32
+            })
+        );
+        assert_eq!(
+            envelope.sha256,
+            "6aa4c01132d4dd3425c13e28cab5c2fb1fec177d6303f1b3e3a863b08adc7778"
+        );
+        fs::write(
+            &fixture.config,
+            "schema_version = 1\n[host.resource_limits]\ndefault_tmax_ms = 1500\n",
+        )
+        .unwrap();
+        let mut diff = super::ConfigDiffArgs::default();
+        diff.adapter = "axum".to_owned();
+        diff.manifest.clone_from(&fixture.manifest);
+        diff.app_config = Some(fixture.config.clone());
+        diff.local = true;
+        diff.no_env = true;
+        diff.exit_code = true;
+        assert_eq!(
+            super::run(super::Command::Config(super::ConfigCommand::Diff(diff))),
+            1_i32
+        );
+        assert_eq!(fs::read(&store).unwrap(), before);
+        assert_eq!(
+            super::run(super::Command::Config(super::ConfigCommand::Push(
+                fixture.push()
+            ))),
+            0_i32
+        );
+        assert_ne!(fs::read(&store).unwrap(), before);
+
+        // Auctioneer's metadata remains empty. This synthetic model owns only
+        // SDK required-secret admission; it does not add a production secret.
+        let mut validate = ConfigValidateArgs::default();
+        validate.manifest.clone_from(&fixture.manifest);
+        validate.app_config = Some(fixture.config.clone());
+        validate.no_env = true;
+        fs::write(&fixture.config, "api_token = 'fake_required_key'\n").unwrap();
+        edgezero_cli::run_config_validate_typed::<RequiredSecretControl>(&validate).unwrap();
+        fixture.rewrite_manifest(|manifest| {
+            assert!(
+                manifest["stores"]
+                    .as_table_mut()
+                    .unwrap()
+                    .remove("secrets")
+                    .is_some()
+            );
+        });
+        fs::write(&fixture.config, format!("api_token = '{LOCAL_CANARY}'\n")).unwrap();
+        let after_push = fs::read(&store).unwrap();
+        let error = edgezero_cli::run_config_validate_typed::<RequiredSecretControl>(&validate)
+            .expect_err("a declared required-secret model needs a secret store");
+        assert!(error.contains("[stores.secrets]"));
+        assert!(!error.contains(LOCAL_CANARY));
+        assert_eq!(fs::read(&store).unwrap(), after_push);
+    }
+
+    fn local_path_refusal_control() {
+        for path in ["../outside/axum.toml", "/fictional-outside/axum.toml"] {
+            let fixture = LocalProject::new();
+            edgezero_cli::run_provision(&fixture.provision(true)).unwrap();
+            fixture.rewrite_manifest(|manifest| {
+                manifest["adapters"]["axum"]["adapter"]["manifest"] = path.into();
+            });
+            let before = local_files(fixture.root());
+            let error = edgezero_cli::run_provision(&fixture.provision(true))
+                .expect_err("an unsafe declared path refuses before staging");
+            assert!(error.contains("project-relative") || error.contains("traversal"));
+            assert!(!error.contains(LOCAL_CANARY));
+            assert_eq!(local_files(fixture.root()), before);
+        }
+        let missing = tempfile::tempdir().unwrap();
+        let mut args = super::ProvisionArgs::default();
+        args.adapter = "axum".to_owned();
+        args.local = true;
+        args.manifest = missing.path().join("missing.toml");
+        edgezero_cli::run_provision(&args).expect_err("no ambient manifest fallback");
+        assert!(fs::read_dir(missing.path()).unwrap().next().is_none());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let fixture = LocalProject::new();
+            let outside = tempfile::tempdir().unwrap();
+            let target = outside.path().join("outside.env");
+            fs::write(&target, LOCAL_CANARY).unwrap();
+            let selected = fixture
+                .root()
+                .join("crates/auctioneer-adapter-axum/axum.toml");
+            assert!(selected.is_file());
+            fs::remove_file(&selected).unwrap();
+            symlink(&target, &selected).unwrap();
+            let error = edgezero_cli::run_provision(&fixture.provision(true))
+                .expect_err("staging cannot follow an adapter-manifest symlink");
+            assert!(error.contains("symlink"));
+            assert!(!error.contains(LOCAL_CANARY));
+            assert_eq!(fs::read_to_string(&target).unwrap(), LOCAL_CANARY);
+        }
+    }
+
+    #[test]
+    fn local_provision_preserves_declared_paths_custom_content_and_dry_run() {
+        local_sdk_probe("provision");
+    }
+
+    #[test]
+    fn local_typed_config_preserves_envelopes_and_required_secret_refusals() {
+        local_sdk_probe("config");
+    }
+
+    #[test]
+    fn local_commands_refuse_unsafe_paths_without_changing_targets() {
+        local_sdk_probe("paths");
+    }
+
+    #[test]
+    #[ignore = "spawned only by the three cleared-environment local SDK controls"]
+    fn disposable_local_sdk_probe() {
+        match env::var(LOCAL_CASE_ENV).unwrap().as_str() {
+            "provision" => provision_local_control(),
+            "config" => typed_local_config_control(),
+            "paths" => local_path_refusal_control(),
+            _ => panic!("unknown disposable local SDK control"),
+        }
     }
 
     // The SDK reads the process environment; children preserve libtest isolation

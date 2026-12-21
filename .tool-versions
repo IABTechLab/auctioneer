@@ -4,4 +4,4 @@ rust 1.100.1
 spin 4.1.0
 viceroy 0.22.0
 wasmtime 48.0.2
-worker-build 0.8.5
+worker-build 0.9.0

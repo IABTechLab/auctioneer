@@ -221,8 +221,7 @@ impl TestProxyClient {
     fn record(&self, url: &str, body: Body) {
         let sent_bytes = body
             .into_bytes()
-            .map(|buffered| buffered.to_vec())
-            .unwrap_or_default();
+            .map_or_default(|buffered| buffered.to_vec());
         self.locked().push(Dispatched {
             url: url.to_owned(),
             body: sent_bytes,
@@ -1895,8 +1894,7 @@ pub fn no_outbound_capability_maps_to_fanout_unavailable_and_500() {
         let bytes = body
             .into_bytes_bounded(WIDE_CAP)
             .await
-            .map(|buffered| buffered.to_vec())
-            .unwrap_or_default();
+            .map_or_default(|buffered| buffered.to_vec());
         drop(terminal);
         (status, content_type, bytes)
     });

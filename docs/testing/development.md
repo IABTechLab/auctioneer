@@ -26,20 +26,20 @@ The field-metadata compiler tests require `rust-src` with the pinned toolchain:
 their diagnostics include standard-library source excerpts. CI installs the same
 component; do not regenerate snapshots to compensate for missing Rust sources.
 
-The current EdgeZero dependency selects the official `v1.0.0` tag at
+The current EdgeZero dependency selects the official `v1.0.1` tag at
 `https://github.com/IABTechLab/edgezero`, resolved to
-`cfcbfd2f41934176bef8f1c48b5a91a927a42e28`. The tag and resolved commit must both
-match the [approved source contract](../superpowers/specs/2026-12-12-edgezero-v1-alignment-design.md#2-frozen-inputs-and-source-selection).
+`05dabecf17dcaddb4a2afb1471faf8811b7adbaa`. The tag and resolved commit must both
+match the [approved source contract](../superpowers/specs/2026-12-17-edgezero101-dependency-upgrade-design.md#sdk-identity-and-unavoidable-upstream-constraints).
 A missing object or moved tag blocks acquisition; do not silently select
 another revision. Resolve the actual fetched checkout for
 SDK-dependent tests rather than guessing Cargo's cache directory:
 
 ```sh
 set -euo pipefail
-pin=cfcbfd2f41934176bef8f1c48b5a91a927a42e28
+pin=05dabecf17dcaddb4a2afb1471faf8811b7adbaa
 metadata=$(mktemp)
 cargo metadata --locked --offline --format-version 1 > "$metadata"
-manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#$pin" '
+manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#$pin" '
   [.packages[] | select(.name == "edgezero-cli")]
   | if length == 1 and .[0].source == $source
       and (.[0].manifest_path | type == "string")
@@ -114,6 +114,20 @@ Its older SDK pin is not a current-source reproduction instruction; use the
 [current source/SDK ownership index](resource-proof-ownership.md) and
 the commands above for the current tree. Fetching dependencies alone does not
 requalify historical results for another executable.
+
+### Axum Local Store Format
+
+Auctioneer declares JSON-backed config and environment-backed secrets, with no
+KV or record stores. The SDK upgrade retains those config files and the native
+startup-snapshot contract; restart the intended artifact after a typed config
+push. Do not delete `.edgezero` or rewrite operator state for this upgrade.
+
+The selected SDK's optional redb record reader refuses old optional-string
+record tables as upgrade-required and preserves the database. That unselected
+branch is not an Auctioneer migration test or an automatic conversion. An
+operator with custom record-store declarations must retain the original file
+and backup, and arrange an explicit supported export/import migration before
+using the new reader. See the [source audit](evidence/edgezero101-source-audit.md#four-adapters-and-optional-stores).
 
 ### Edit
 

@@ -594,7 +594,8 @@ mod tests {
         }
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         {
-            14_432 + 4_008 + 1_040 + 256 + 32
+            // Current compiler witness: edgezero101-native-layout-20261221.md.
+            14_288 + 4_008 + 1_040 + 256 + 32
         }
         #[cfg(not(any(
             all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"),

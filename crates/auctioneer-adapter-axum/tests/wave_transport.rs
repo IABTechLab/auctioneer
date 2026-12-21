@@ -58,6 +58,7 @@
 mod tests {
     use async_trait::async_trait;
     use auctioneer_core::host_primitives::{EdgeZeroFanout, SystemClock, axum_production_strategy};
+    use auctioneer_exchange::fanout::{TransportError, TransportErrorKind};
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderFanout as _, FanoutError, OversizeOrigin, TimeoutCause,
         TmaxSource,
@@ -996,6 +997,48 @@ mod tests {
             let gate = StreamGate::new(1);
             let fanout = wave_fanout_with_gate(executor, Arc::clone(&gate));
             assert_post_headers_cancellation(&fanout).await;
+            assert_healthy_wave_reuses_gate(&fanout, &gate).await;
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn truncated_native_framing_refuses_only_its_original_slot_and_releases_the_gate() {
+        with_local_scheduler(|executor| async move {
+            let good = start_fixture(ResponseMode::Complete).await;
+            let bad = start_fixture(ResponseMode::RawComplete(
+                b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 3\r\nconnection: close\r\n\r\n{}".to_vec(),
+            ))
+            .await;
+            let gate = StreamGate::new(2);
+            let fanout = wave_fanout_with_gate(executor, Arc::clone(&gate));
+            let results = timeout(
+                READ_TIMEOUT,
+                fanout.send_all(
+                    vec![
+                        call_to(good.port, Duration::from_secs(3)),
+                        call_to(bad.port, Duration::from_secs(3)),
+                    ],
+                    deadline(),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(results.len(), 2);
+            assert!(results[0].result.as_ref().unwrap().body_equals(RESPONSE_BODY.as_bytes()));
+            assert!(
+                matches!(
+                    results[1].result,
+                    Err(FanoutError::Transport(TransportError {
+                        kind: TransportErrorKind::Initial
+                    }))
+                ),
+                "SDK body-read failures retain their typed transport reason: {:?}",
+                results[1].result
+            );
+            assert_eq!(good.requests_seen.load(Ordering::SeqCst), 1);
+            assert_eq!(bad.requests_seen.load(Ordering::SeqCst), 1);
             assert_healthy_wave_reuses_gate(&fanout, &gate).await;
         })
         .await;

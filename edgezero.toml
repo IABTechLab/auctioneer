@@ -219,6 +219,8 @@ level = "info"
 echo_stdout = true
 
 [adapters.spin.adapter]
+# Preserve hosted config selection; --local explicitly selects SQLite.
+cloud = true
 crate = "crates/auctioneer-adapter-spin"
 manifest = "crates/auctioneer-adapter-spin/spin.toml"
 

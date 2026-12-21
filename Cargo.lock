@@ -400,6 +400,7 @@ dependencies = [
  "auctioneer-provider",
  "auctioneer-runtime",
  "base64",
+ "brotli",
  "bytes",
  "cookie",
  "edgezero-adapter-axum",

@@ -383,8 +383,7 @@ mod tests {
             .response_mut()
             .body_mut()
             .as_bytes()
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default();
+            .map_or_default(<[u8]>::to_vec);
         drop(envelope);
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }

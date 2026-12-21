@@ -856,11 +856,11 @@ mod tests {
         assert_eq!(
             sdk_sources,
             [
-                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
             ]
         );
         let sdk = sdk_sources[0].rsplit_once('#').unwrap().1;
-        assert_eq!(sdk, "cfcbfd2f41934176bef8f1c48b5a91a927a42e28");
+        assert_eq!(sdk, "05dabecf17dcaddb4a2afb1471faf8811b7adbaa");
         let compiler = build.compiler_verbose;
         check_baseline_identity(&git, &repository.base, &lock, sdk, &compiler)
             .await
@@ -908,6 +908,11 @@ mod tests {
         let repository = Repository::new();
         let git = Git::open(repository.root()).await.unwrap();
         for (selector, revision, source) in [
+            (
+                serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.1"}),
+                "05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
+            ),
             (
                 serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0"}),
                 "cfcbfd2f41934176bef8f1c48b5a91a927a42e28",

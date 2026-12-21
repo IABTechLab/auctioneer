@@ -899,7 +899,12 @@ fn resolved_sdk_revision(
             return Err(Error::ResourceInput);
         }
         ("rev", declared_revision, declared_revision)
-    } else if dependency.get("tag").and_then(toml::Value::as_str) == Some("v1.0.0")
+    } else if dependency.get("tag").and_then(toml::Value::as_str) == Some("v1.0.1")
+        && repository == "https://github.com/IABTechLab/edgezero"
+    {
+        ("tag", "v1.0.1", "05dabecf17dcaddb4a2afb1471faf8811b7adbaa")
+    } else if matches!(mode, SdkIdentityMode::Historical)
+        && dependency.get("tag").and_then(toml::Value::as_str) == Some("v1.0.0")
         && repository == "https://github.com/IABTechLab/edgezero"
     {
         ("tag", "v1.0.0", "cfcbfd2f41934176bef8f1c48b5a91a927a42e28")
@@ -1170,13 +1175,13 @@ mod tests {
     fn sdk_pair() -> (serde_json::Value, serde_json::Value) {
         (
             serde_json::json!({"workspace": {"dependencies": {"edgezero-core": {
-                "git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0"
+                "git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.1"
             }}}}),
             serde_json::json!({"version": 4, "package": [
                 {"name": "edgezero-core", "version": "0.1.0",
-                 "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"},
+                 "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"},
                 {"name": "edgezero-adapter-axum", "version": "0.1.0",
-                 "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"},
+                 "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"},
                 {"name": "unrelated", "version": "1.0.0"}
             ]}),
         )
@@ -1208,7 +1213,7 @@ mod tests {
         let (mut manifest, mut lock) = sdk_pair();
         assert_eq!(
             resolve_pair(&manifest, &lock).unwrap(),
-            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
         );
         manifest["workspace"]["dependencies"]["edgezero-core"] = serde_json::json!({
             "git": "https://github.com/IABTechLab/edgezero.git",
@@ -1268,16 +1273,16 @@ mod tests {
         let (mut manifest, mut lock) = sdk_pair();
         manifest["workspace"]["dependencies"]["edgezero-core"] = serde_json::json!({
             "git": "https://github.com/IABTechLab/edgezero",
-            "rev": "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            "rev": "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
         });
         for package in lock["package"].as_array_mut().unwrap().iter_mut().take(2) {
             package["source"] = serde_json::json!(
-                "git+https://github.com/IABTechLab/edgezero?rev=cfcbfd2f41934176bef8f1c48b5a91a927a42e28#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "git+https://github.com/IABTechLab/edgezero?rev=05dabecf17dcaddb4a2afb1471faf8811b7adbaa#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
             );
         }
         assert_eq!(
             resolve_pair_for(&manifest, &lock, SdkIdentityMode::Historical).unwrap(),
-            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
         );
         assert_eq!(
             resolve_pair(&manifest, &lock),
@@ -1290,8 +1295,8 @@ mod tests {
         let (manifest, lock) = sdk_pair();
         for (dependency, source) in [
             (
-                serde_json::json!({"git": "https://github.com/IABTechLab/edgezero.git", "tag": "v1.0.0"}),
-                "git+https://github.com/IABTechLab/edgezero.git?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+                serde_json::json!({"git": "https://github.com/IABTechLab/edgezero.git", "tag": "v1.0.1"}),
+                "git+https://github.com/IABTechLab/edgezero.git?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
             ),
             (
                 serde_json::json!({"git": "https://github.com/unrelated/edgezero", "rev": "ea2549fb13728debf5afc34da2e70593061aa05f"}),
@@ -1308,7 +1313,7 @@ mod tests {
         ] {
             assert_eq!(
                 resolve_pair(&manifest, &lock).unwrap(),
-                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
             );
             let mut changed_manifest = manifest.clone();
             changed_manifest["workspace"]["dependencies"]["edgezero-core"] = dependency;
@@ -1338,22 +1343,22 @@ mod tests {
         for dependency in [
             serde_json::json!({"git": "https://github.com/IABTechLab/edgezero"}),
             serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": 1_u32}),
-            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0", "rev": 1_u32}),
-            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.0", "branch": false}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.1", "rev": 1_u32}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.1", "branch": false}),
             serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "rev": "ea2549fb13728debf5afc34da2e70593061aa05f", "branch": "main"}),
             serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "branch": "main"}),
             serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "rev": "ea2549f"}),
             serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "rev": 1_u32}),
-            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.1"}),
-            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero.git", "tag": "v1.0.0"}),
-            serde_json::json!({"git": "https://github.com/unrelated/edgezero", "tag": "v1.0.0"}),
-            serde_json::json!({"tag": "v1.0.0"}),
-            serde_json::json!({"git": false, "tag": "v1.0.0"}),
-            serde_json::json!("v1.0.0"),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero", "tag": "v1.0.2"}),
+            serde_json::json!({"git": "https://github.com/IABTechLab/edgezero.git", "tag": "v1.0.1"}),
+            serde_json::json!({"git": "https://github.com/unrelated/edgezero", "tag": "v1.0.1"}),
+            serde_json::json!({"tag": "v1.0.1"}),
+            serde_json::json!({"git": false, "tag": "v1.0.1"}),
+            serde_json::json!("v1.0.1"),
         ] {
             assert_eq!(
                 resolve_pair(&manifest, &lock).unwrap(),
-                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
             );
             let mut changed = manifest.clone();
             changed["workspace"]["dependencies"]["edgezero-core"] = dependency;
@@ -1390,13 +1395,13 @@ mod tests {
         let (manifest, lock) = sdk_pair();
         assert_eq!(
             resolve_pair(&manifest, &lock).unwrap(),
-            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
         );
         let mut renamed = lock.clone();
         renamed["package"][1]["name"] = serde_json::json!("renamed-sdk");
         assert_eq!(
             resolve_pair(&manifest, &renamed).unwrap(),
-            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
         );
         for replacement in [
             serde_json::json!({}),
@@ -1408,7 +1413,7 @@ mod tests {
         ] {
             assert_eq!(
                 resolve_pair(&manifest, &lock).unwrap(),
-                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
             );
             assert_eq!(
                 resolve_pair(&manifest, &replacement),
@@ -1418,7 +1423,7 @@ mod tests {
         for key in ["name", "source"] {
             assert_eq!(
                 resolve_pair(&manifest, &lock).unwrap(),
-                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
             );
             let mut changed = lock.clone();
             assert!(
@@ -1434,16 +1439,17 @@ mod tests {
             );
         }
         for source in [
-            "git+https://github.com/unrelated/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
-            "git+https://github.com/IABTechLab/edgezero?rev=cfcbfd2f41934176bef8f1c48b5a91a927a42e28#cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#ea2549fb13728debf5afc34da2e70593061aa05f",
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2",
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#CFCBFD2F41934176BEF8F1C48B5A91A927A42E28",
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#gfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
+            "git+https://github.com/unrelated/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
+            "git+https://github.com/IABTechLab/edgezero?rev=05dabecf17dcaddb4a2afb1471faf8811b7adbaa#05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#ea2549fb13728debf5afc34da2e70593061aa05f",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabec",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05DABECF17DCADDB4A2AFB1471FAF8811B7ADBAA",
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#g5dabecf17dcaddb4a2afb1471faf8811b7adbaa",
         ] {
             assert_eq!(
                 resolve_pair(&manifest, &lock).unwrap(),
-                "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
             );
             let mut changed = renamed.clone();
             changed["package"][1]["source"] = serde_json::json!(source);
@@ -1461,6 +1467,50 @@ mod tests {
             ),
             Err(super::Error::ResourceInput)
         );
+    }
+
+    #[test]
+    fn current_sdk_identity_refuses_reviewed_prior_release_but_historical_keeps_its_binding() {
+        let (manifest, lock) = sdk_pair();
+        assert_eq!(
+            resolve_pair(&manifest, &lock).unwrap(),
+            "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+        );
+        let mut historical_manifest = manifest.clone();
+        historical_manifest["workspace"]["dependencies"]["edgezero-core"]["tag"] =
+            serde_json::json!("v1.0.0");
+        let mut historical_lock = lock.clone();
+        for package in historical_lock["package"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .take(2)
+        {
+            package["source"] = serde_json::json!(
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            );
+        }
+        assert_eq!(
+            resolve_pair_for(
+                &historical_manifest,
+                &historical_lock,
+                SdkIdentityMode::Historical
+            )
+            .unwrap(),
+            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+        );
+        assert_eq!(
+            resolve_pair(&historical_manifest, &historical_lock),
+            Err(super::Error::ResourceInput)
+        );
+        for path in [0_usize, 1] {
+            let mut changed = historical_lock.clone();
+            changed["package"][path]["source"] = lock["package"][path]["source"].clone();
+            assert_eq!(
+                resolve_pair_for(&historical_manifest, &changed, SdkIdentityMode::Historical),
+                Err(super::Error::ResourceInput)
+            );
+        }
     }
 
     struct ReportFixture {

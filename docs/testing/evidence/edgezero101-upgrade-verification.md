@@ -726,3 +726,145 @@ Seven new inline real-helper controls use json! inputs,25 ordinary Number compar
 Private `upgrade-run/task4-dependency-adoption/` retains the fresh baseline, captured source preimages, phase-only diff, exact commands/logs/rosters, current hashes and protected-input/ownership checks. All other2771inputs,300compiler members/archive/three patches, root manifest/lock/tool/features,5frozen packets,18protected records and prior audit/adoption receipts remain unchanged. The index stays empty at X4; no source commit, parent integration, remote action or whole CI/provider/physical qualification claim occurs. Actual-code specification and quality review remain pending; later Task5/6 and full CI owners are separate.
 
 The full-document local-link check failed on11 unchanged captured-preimage references under the former auctioneer-bidder path, including historical line anchors; they do not resolve in the current renamed tree. The failed receipt and exact preimage correspondence are retained. New supplement/verification links are checked separately. This is neither a passing whole-document check nor an executed exact-base reproduction or CI/document waiver; historical references remain preserved for independent review.
+
+
+## Task 5 common consumer checkpoint (2026-12-21)
+
+This working-tree checkpoint follows committed SDK/source checkpoint
+`20e8bec8f2644dab2900eeb0261e71614bf4ce8b` and the reviewed local stack
+refresh `b17b4b98f9964a961ed641026f21b2d9ddecae19`. The latter's ordered
+parents are that SDK checkpoint and PR #287 parent
+`2e35b4ae233484233bf8197009fe0491f86ac468`. Its 26 inherited paths were
+read back exactly, including both disjoint overlap unions. The original
+implementation-base record, sealed Task 4 packets/receipts and historical
+archives remain unchanged. This is not a publication-head receipt or approval.
+
+Active Axum resource output, CLI resource/qualification readers/current
+fixtures, SDK locator and current acquisition guides now bind the independently
+authenticated official SDK release. Historical mode retains both reviewed
+release pairs and the existing correctly bound full-revision baselines.
+Current mode accepts only the new canonical tag/source pair. Independent
+repository, selector, tag, commit, missing, duplicate, mixed and malformed
+population controls remain; old captures were not repinned.
+
+The application still dispatches typed validate/diff/push through
+`SdkAuctioneerAppConfig`, and untyped provision remains appropriate while its
+independently checked secret metadata is empty. Disposable cleared-child Axum
+controls exercise declared paths, exact custom before-state preservation after
+the documented provision header, dry-run byte preservation, idempotence,
+independent envelope digest, explicit diff exit-code behavior and no-write
+readback. A synthetic required-secret model tests missing-store refusal and
+redacted diagnostics without adding a production secret. Missing manifest,
+absolute/traversal and symlink controls refuse without changing their targets.
+The Axum startup-snapshot fixture now supplies valid declared temporary adapter
+package/manifest metadata; every original before/update/restart/isolation
+assertion remains. Its earlier missing-manifest strict-local refusal was
+captured with actual child diagnostics before that repair.
+
+The required worker-build transition uses the existing workspace tool table.
+The exact worker-build archive SHA-256, authenticated against crates.io, is
+`bdcd75703783317d833b09c6724d5e4f642ad23804d8d14e3ac362e990c7cab7`.
+Its shim imports `WorkerEntrypoint` from `cloudflare:workers`, and its bundler
+preserves `cloudflare:*` runtime imports. Existing Wrangler major 4 resolved
+4.160.1 for an isolated, credential-free probe. Both
+`npx --yes wrangler@4 deploy --dry-run` and
+`npx --yes wrangler@4 dev --local --ip 127.0.0.1 --port PORT`
+accepted the existing 2023-05-01 compatibility date and unchanged
+`enable_weak_ref`, `enable_request_signal`, `cache_option_enabled` flags;
+the local runtime returned HTTP 200 / `module-import-ok`. Probe configuration
+and output directories were private, with no deployment/store write, and the
+task-owned runtime process was gracefully stopped and awaited.
+This is import/configuration/local-runtime support, not Auctioneer Worker
+packaging, scheduling-refusal execution or Cloudflare qualification.
+[Worker-build source](https://crates.io/crates/worker-build/0.9.0) and
+[Workers compatibility policy](https://developers.cloudflare.com/workers/configuration/compatibility-dates/)
+remain the upstream owners. No other provider/Node/Actions tool changed.
+
+Spin now explicitly selects its documented hosted configuration target with
+`adapter.cloud = true`; `--local` retains SQLite separation. Current guides
+record that boundary and the applicable Axum JSON/env versus optional redb
+record-store boundary, without deleting or converting operator state.
+
+Generated strict Brotli controls first passed on the selected SDK: a standard
+stream is accepted, an otherwise-within-cap large-window extension refuses as
+`Decode(Brotli)`, and independently over-window/decoder-memory cases retain
+their typed precedence. The encoder uses one test-only inherited workspace
+dependency; the lock changes only the core workspace-package dev edge.
+All 441 resolved feature vectors are identical, with only that dev edge
+different in the core node. Ten preserved-root normal/build/default/guest
+graph rosters match exactly; two standalone core graphs were also recorded.
+No new package, source, version, backend or runtime/guest edge is admitted.
+
+Header controls distinguish strict string-constructor refusal from the SDK's
+intentional explicit-byte preservation, then prove invalid LF survives the
+bounded metadata sink and refuses at HTTP preflight. Existing opaque/debug
+header controls remain. Native truncated-body framing refuses only its
+original call slot with the SDK's typed Transport/Initial category, preserves
+the healthy sibling and recovers the stream gate. This raw TCP owner proves
+body framing/slot cleanup, not a raw-header rejection hidden by a transport.
+Spin completion and Cloudflare rejected-waitUntil branches remain source-audited
+provider behavior requiring actual guest/host execution; façade or import-probe
+success does not execute those branches.
+
+The [new native compiler witness](edgezero101-native-layout-20261221.md)
+supplies independent current macOS leaves. Only three witnessed macOS
+assertion/citation branches adopt them; GNU/unwitnessed branches and the old
+provider-layout record remain unchanged. Object layout is not stack,
+allocator, physical, guest, numeric-adequacy or permission evidence.
+
+Strict owner lint additionally found actual new-Rust map/default diagnostics
+in existing tests and opt-in conformance helpers. Eleven observed chains now
+use the equivalent helper with original closure bodies/default types intact.
+Each closure is noncapturing (or a function item); empty Vec/String defaults
+are allocation-free/inert, with no owned Drop capture or side-effectful Default
+whose ordering changes. No policy allowance, cap, oracle or assertion changed.
+
+Actual runs retained their first outcomes: baseline default CLI was
+783 passed / 55 failed / 3 ignored, rooted in old current-source preconditions;
+core audit was 19/1 at the old macOS literal. New disposable tests initially
+had incorrect header-prefix/diff-flag assumptions. New header/framing tests
+initially expected unsupported categories, and new test imports/lint details
+needed correction. These were fixture/compiler corrections, not fabricated
+upstream REDs or production-error-map changes. Private auditor/editor matcher
+refusals and all logs remain distinguishable from product results.
+
+| Executed command or owning selection | Executed result |
+| --- | --- |
+| `cargo fetch --locked`; migrated SDK locator with literal single-record import; `bash -n` locator | exit 0 each |
+| `cargo test --locked -p auctioneer-config --features build-support --lib` | 453 passed |
+| Core `--test config_parse_factor`; provider `--lib bidder_settings::` and `--lib general` | 22 / 5 / 26 passed |
+| Core `--lib config::validation::`; `--lib auction::audit::`; `--lib outbound::` | 28 / 20 / 67 passed |
+| Core `--test codec_pins --test edgezero_fanout` | 18 + 2 passed |
+| Core `--test resolve_runtime_config --test runtime_config_failclosed` | 7 + 19 passed |
+| Core `--test usersync_reference --test usersync_resources` | 18 + 2 passed |
+| Core `--lib handlers::auction::` | 26 passed |
+| Axum `--lib envelope::tests::`; `--test cancellation`; `--test wave_transport` | 24 / 3 / 15 passed |
+| Axum `--features insecure-bidders --test privacy_wire`; `--test resource_profile` | 1 / 15 passed |
+| CLI `--bin auctioneer-cli maintenance::gvl::` | 30 passed |
+| CLI default bin | 842 passed / 4 parent-driven probe ignores |
+| CLI `--test qualification_harness --test qualification_evidence --test bidders_resources` | 8 + 5 + 13 passed |
+| CLI `--no-default-features --all-targets` | 266 passed across 9 owners; 0 ignored |
+| CLI live-resource unit owner; its three local SDK parent controls | 148 / 3 passed |
+| Core node-budget owner; seven other changed integration owners | 5 / 43 passed |
+| Core `--features conformance-suite --test fanout_conformance` | 35 passed |
+| Strict CLI `--bin auctioneer-cli --tests`; core `--lib --tests`; Axum `--lib --test wave_transport --test resource_profile` | `cargo clippy --locked ... -- -D warnings`: exit 0 each |
+
+Every filtered/test owner had a nonzero actual roster; the opt-in conformance
+target explicitly enabled its required feature. The fourth CLI ignore is
+`application::config_contract::disposable_local_sdk_probe`, driven by
+`local_provision_preserves_declared_paths_custom_content_and_dry_run`,
+`local_typed_config_preserves_envelopes_and_required_secret_refusals` and
+`local_commands_refuse_unsafe_paths_without_changing_targets`.
+Each successful parent invokes that exact ignored selector in a cleared child
+environment and asserts successful status plus `1 passed`; all three parents
+executed. The original three environment-probe owners remain unchanged.
+The ignored item is not counted as direct default-bin dispatch.
+
+Private `upgrade-run/task5-consumers/` retains separate post-stack baseline,
+preimages, exact commands/logs/rosters, source hashes, capture and graph records,
+and protected-input comparisons. No consumer commit, push, PR, provider
+deployment, store write or cleanup occurs at this checkpoint. Full hosted
+source/provider/guest/resource/TLS/final-publication-head verification remains
+separate. Fastly local provision/push/diff is still blocked on the unanswered
+layout/design decision: its root layout, shared guards and original acceptance
+remain intact. Common consumer progress is not Task 5 or whole-upgrade completion.

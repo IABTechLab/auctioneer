@@ -11,7 +11,7 @@ pub mod sdk;
 #[cfg(test)]
 mod recovery;
 
-const SDK_PIN: &str = "cfcbfd2f41934176bef8f1c48b5a91a927a42e28";
+const SDK_PIN: &str = "05dabecf17dcaddb4a2afb1471faf8811b7adbaa";
 const OVERRIDE_FEATURE: &str = "auctioneer-config-data/test-harness-override";
 
 #[derive(Deserialize)]
@@ -686,7 +686,7 @@ mod tests {
 
     fn identity() -> Value {
         json!({"auctioneer_commit":"a".repeat(40_usize),
-            "edgezero_pin":"cfcbfd2f41934176bef8f1c48b5a91a927a42e28",
+            "edgezero_pin":"05dabecf17dcaddb4a2afb1471faf8811b7adbaa",
             "artifact_sha256":"a".repeat(64_usize),"source_sha256":"a".repeat(64_usize),
             "build_features":["spin","auctioneer-config-data/test-harness-override"],"target":"wasm32-wasip2",
             "runtime_version":{"major":3_usize,"minor":0_usize,"patch":0_usize},"harness_sha256":"a".repeat(64_usize),

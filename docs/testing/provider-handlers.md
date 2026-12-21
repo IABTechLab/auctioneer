@@ -40,9 +40,9 @@ The SDK archive tests are ordinary Rust unit tests, including in workspace
 explicit `EDGEZERO_SDK_ROOT`, or discover the dependency checkout through locked,
 offline Cargo metadata. A missing or invalid root fails rather than skips.
 The checkout must come from the official
-[IABTechLab/edgezero `v1.0.0` release](https://github.com/IABTechLab/edgezero/tree/cfcbfd2f41934176bef8f1c48b5a91a927a42e28)
-at exactly `cfcbfd2f41934176bef8f1c48b5a91a927a42e28`, with lock source
-`git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28`. Follow the
+[IABTechLab/edgezero `v1.0.1` release](https://github.com/IABTechLab/edgezero/tree/05dabecf17dcaddb4a2afb1471faf8811b7adbaa)
+at exactly `05dabecf17dcaddb4a2afb1471faf8811b7adbaa`, with lock source
+`git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa`. Follow the
 [fresh-checkout bootstrap](development.md#fresh-checkout) before offline runs;
 an empty cache cannot fetch a Git revision in offline mode.
 Historical evidence retains the SDK revision it actually exercised; this
@@ -248,6 +248,13 @@ or rebuild a production artifact. Production builds must omit the override
 feature and all fixture environment variables.
 
 ### Spin Handoff
+
+The current root application manifest explicitly sets
+`[adapters.spin.adapter].cloud = true`, preserving the hosted config target
+previously inferred from its deploy command. An isolated hosted manifest must
+retain that explicit selector. `--local` selects SQLite for local controls;
+its success does not establish hosted readback.
+
 
 The application `edgezero.toml` selects **release**, but committed `spin.toml`
 points to `../../target/wasm32-wasip2/wasm-release/...`. Setting
