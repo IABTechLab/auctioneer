@@ -1601,7 +1601,7 @@ request decision into its post-response lifetime, without a second resolution.
 Only declared capabilities are bound. Missing mandatory capabilities reject
 activation. Transient exhaustion skips only optional RTD or analytics work;
 General engine-capacity/window failure instead rejects its declared scope
-under case (b). This is distinct from a callback error or the proposed
+under case (b). This is distinct from a callback error or the approved
 case-(a)/(c) non-commit outcomes; none grants additional data access.
 Analytics requires an explicit response-completion signal and bounded host
 post-response execution, timing, transport and funding capabilities on each
