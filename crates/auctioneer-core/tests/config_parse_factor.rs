@@ -290,7 +290,7 @@ mod tests {
         }))
         .unwrap();
         let invalid_wire = serde_json::to_string(&json!({
-            "schema_version": 2_u64, "modules": {"value": 13_u64}
+            "modules": {"value": 13_u64}, "schema_version": 2_u64
         }))
         .unwrap();
         assert!(
@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn production_resolution_funds_supplied_module_refusal_and_cleanup() {
-        let names: Vec<_> = (0..128)
+        let names: Vec<_> = (0_usize..128)
             .map(|index| format!("fake_module_{index}"))
             .collect();
         let complete = json!({

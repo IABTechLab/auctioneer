@@ -289,7 +289,7 @@ mod tests {
             (true, "auction_response"),
         ];
         assert_eq!(lists.len(), 7);
-        let names: Vec<_> = (0..129)
+        let names: Vec<_> = (0_usize..129)
             .map(|index| format!("fake_module_{index}"))
             .collect();
         for (general, field) in lists {
