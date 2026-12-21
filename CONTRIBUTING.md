@@ -1,77 +1,23 @@
-# Contributing
+# Contribution Terms (IPR)
 
-Auctioneer is under heavy development and is not yet stable. We are not accepting outside contributions or pull requests at this time.
+**Read this before filing any issues and Pull Requests..**
 
-The guidance below is for current project maintainers. Changes are made under Apache-2.0. Read
-[AGENTS.md](AGENTS.md), [crate conventions](crates/AGENTS.md) and
-[development and test ownership](docs/testing/development.md) before starting.
+By submitting a contribution to this repository (including a pull request, issue, comment, or other material), you agree, on behalf of yourself and any entity you represent, that:
 
-## Scope And Design
+**(a) Copyright.** Your contribution is licensed to IAB Tech Lab under the license as described in LICENSE,md file in this repository. For example, it is Creative Commons Attribution 3.0 or 4.0 License for specifications and guidance documents and for software code in the repository, the Apache License 2.0, and may be used, modified, and made available to the public under that license.
 
-Search `IABTechLab/auctioneer` issues before opening another one. Features and
-substantial changes need an issue describing the problem, intended behavior,
-affected adapters, privacy/resource effects and acceptance criteria. Small
-fixes link an existing issue when available; they do not require an artificial
-tracking issue.
+**(b) Patents.** You grant IAB Tech Lab and each implementer of the this Specification and/or Software a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable license under any patent claims owned or controlled by you or your affiliates that are necessarily infringed by implementing the portions of the Specification that incorporate your contribution, to make, have made, use, sell, offer to sell, import, and otherwise distribute implementations of the Specification and /or Software. This license terminates as to any party that asserts a patent infringement claim against an implementation of the Specification.
 
-New behavior and public/configuration contract changes need a reviewed design
-under `docs/superpowers/specs/` and an implementation plan where appropriate.
-Review claims about existing behavior against actual code. Record review
-findings, their resolution and remaining limits; agent review does not replace
-maintainer approval. Documentation-only changes and behavior-preserving
-refactors need no separate spec unless their scope or risk warrants one.
+**(c) Authority.** You have the right to submit the contribution and grant these licenses, including, if you are contributing on behalf of your employer, your employer's authorization.
 
-Keep one PR focused on one outcome. Do not reformat unrelated code or broaden
-dependencies and public APIs merely to make implementation easier. Keep
-bidder-specific protocols and fixtures with the bidder; shared behavior uses
-synthetic test inputs and the shared fake.
+**(d) IAB Tech Lab members.** If you are an IAB Tech Lab member, your contributions remain subject to the [IAB Tech Lab IPR Policy,](https://iabtechlab.com/ipr-iab-techlab/acknowledge-ipr/) which controls in the event of any conflict with these terms.
 
-## Tracking Work
+If you cannot agree to these terms, please do not submit a contribution and contact support@iabtechlab.com instead.
 
-The [GitHub issues](https://github.com/IABTechLab/auctioneer/issues) are the
-backlog of record. Use an existing or reviewed new epic for every remaining
-task, story or bug, and native blocking relationships for unconditional
-prerequisites. Specs, plans and evidence retain technical contracts and results;
-they do not replace issue status or create another local backlog.
+Licensing of the repository:  Full terms are described in LICENSE.md
 
-The local `ISSUES.md` ledger is retired. Its remaining work was reconciled in
-[#26](https://github.com/IABTechLab/auctioneer/issues/26); resolved entries remain
-available in the [historical ledger](https://github.com/IABTechLab/auctioneer/blob/58bca6101759d044986838549bb8cb1894a8976b/ISSUES.md).
-Older dated records may still name that historical file. Do not recreate it or
-rewrite frozen captures to change their recorded names.
+**Do not file anything you consider confidential. This repository is public. Rate cards, deal terms, client names and inventory data filed here are public the moment you press submit. Anonymise your examples.**
 
-Issues belong to this repository and use the existing organization-wide board.
-The [shared project policy](.github/PROJECT.md) is the only local reference for
-its IDs, fields, issue types and status transitions. Preserve another project's
-items and metadata. Ask before changing shared fields or workflows.
+## Code of conduct
 
-Use fictional examples and sanitized test data. Do not publish credentials,
-customer data, raw consent/identifiers or private vulnerability details in an
-issue, PR, review or verification transcript.
-
-## Verification And Review
-
-Run the smallest relevant loop first, then affected integration, conformance
-and adapter checks. Use the development guide for commands and the actual
-workflows for the complete matrix. Native checks are not proof of guest
-execution, resource fit or a successful deployment.
-
-In the PR, link the relevant issue/design and report exact commands, executed
-test counts and unresolved failures. Clearly label checks that were blocked
-or not run. A CI job that never started is not a passing check.
-
-Review the actual commit and base, check the full affected code paths and
-support findings with reproducible evidence. Draft findings locally first;
-publishing a review, applying fixes and updating project state are separate
-actions. Do not silently modify an author's branch while reviewing it.
-
-## Commits And Publication
-
-Use a short, imperative, sentence-case subject without semantic prefixes or
-bracketed tags. Do not add generated footers, agent bylines or co-author
-trailers. Keep source, documentation, license notices and approved changes
-together without unrelated metadata churn.
-
-Do not commit, push, create a PR or deploy while the user has placed that
-action on hold. Changing a branch's scope or completing local verification
-does not remove the hold.
+Participation is governed by CODE_OF_CONDUCT.md. Debate the specification, not the people commenting on it.
