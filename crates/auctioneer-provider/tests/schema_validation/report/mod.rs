@@ -12020,8 +12020,8 @@ mod tests {
             )),
         ));
         let mut recaptured = build.clone();
-        assert!(recaptured.rustc_verbose.contains("release: 1.98.1\n"));
-        recaptured.rustc_verbose = recaptured.rustc_verbose.replace("1.98.1", "1.99.0");
+        assert!(recaptured.rustc_verbose.contains("release: 1.100.1\n"));
+        recaptured.rustc_verbose = recaptured.rustc_verbose.replace("1.100.1", "1.99.0");
         let mut recaptured_manifest = manifest.clone();
         recaptured_manifest["build"]["compiler_verbose"] = json!(recaptured.rustc_verbose);
         let mut recaptured_binding = view.binding().clone();

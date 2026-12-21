@@ -82,10 +82,6 @@ mod alloc_track {
         u64::try_from(delta).expect("measured work must not free pre-existing inputs")
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Measurement {
         fn drop(&mut self) {
             MEASURING.with(|active| active.set(false));

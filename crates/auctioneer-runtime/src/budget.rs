@@ -1183,7 +1183,7 @@ const fn add(a: u64, b: u64) -> Result<u64, BudgetError> {
 pub const NORMALIZATION_IMPLICIT_NODES: u64 = 30;
 
 /// Maximum pinned `serde_json` wire width across `i64`, `u64` and finite `f64` numbers.
-/// `serde_json` 1.0.150 writes floats through `zmij` 1.0.21's 24-byte buffer;
+/// `serde_json` 1.0.157 writes floats through `zmij` 1.0.23's 24-byte buffer;
 /// serializer dependency changes require requalification of this lexical bound.
 pub const MAX_NUMBER_WIRE_BYTES: u64 = 24;
 

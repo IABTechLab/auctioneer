@@ -143,7 +143,10 @@ fn request_at<'a>(requested: &Request<'a>, workspace: &'a Path) -> Request<'a> {
     }
 }
 
-fn build_target<'a>(requested: &'a str, compiler: &'a str) -> Result<(&'a str, &'a str), String> {
+pub(super) fn build_target<'a>(
+    requested: &'a str,
+    compiler: &'a str,
+) -> Result<(&'a str, &'a str), String> {
     let mut hosts = compiler
         .lines()
         .filter_map(|line| line.strip_prefix("host: "));
@@ -753,7 +756,7 @@ fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn verify_compiler_pin(tool_versions: &str, compiler: &str) -> Result<String, String> {
+pub(super) fn verify_compiler_pin(tool_versions: &str, compiler: &str) -> Result<String, String> {
     let mut pin = None;
     for line in tool_versions.lines() {
         let mut words = line.split_whitespace();
@@ -817,7 +820,7 @@ fn validate_request(request: &Request<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn sanitize(command: &mut Command, compiler: &Path, target_dir: &Path) {
+pub(super) fn sanitize(command: &mut Command, compiler: &Path, target_dir: &Path) {
     command
         .env("RUSTC", compiler)
         .env("CARGO_TARGET_DIR", target_dir)

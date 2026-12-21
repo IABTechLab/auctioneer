@@ -75,10 +75,6 @@ impl ScratchDir {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         let _cleanup = fs::remove_dir_all(&self.0);
@@ -525,10 +521,6 @@ struct ChildGuard {
     finished: bool,
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         if !self.finished {

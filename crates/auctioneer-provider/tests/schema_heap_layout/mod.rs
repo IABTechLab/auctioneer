@@ -70,7 +70,7 @@ pub(crate) fn arc_layout_with_header(
 }
 
 pub(crate) fn native_arc_value_layout(payload: Layout) -> Result<Layout, LayoutError> {
-    // Rust 1.98.1 alloc/sync.rs:388-413: repr(C) strong/weak atomics, then
+    // Rust 1.100.1 alloc/sync.rs:394-425: repr(C, align(2)) atomics, then
     // data; arcinner_layout_for_value_layout extends and pads that header.
     arc_value_layout_with_header(payload, NativeField::of::<[AtomicUsize; 2]>())
 }

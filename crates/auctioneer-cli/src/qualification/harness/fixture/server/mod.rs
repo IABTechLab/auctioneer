@@ -114,10 +114,6 @@ impl Server {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for Server {
     fn drop(&mut self) {
         if let Some(shutdown) = self.lifecycle.shutdown.take() {
@@ -295,10 +291,6 @@ struct Connection {
 }
 
 struct Guard(Arc<Connection>);
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for Guard {
     fn drop(&mut self) {
         // No guard is dropped while either mutex is held by a request future.
@@ -680,10 +672,6 @@ mod tests {
     }
 
     struct Held<'a>(&'a Hold);
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Held<'_> {
         fn drop(&mut self) {
             let _previous = self.0.active.fetch_sub(1, Ordering::AcqRel);

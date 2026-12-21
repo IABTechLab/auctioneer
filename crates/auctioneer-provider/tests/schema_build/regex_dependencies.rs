@@ -108,7 +108,7 @@ impl ResolvedRegexDependencies {
         )
     }
 
-    /// Extracts the seven N1/U1 runtime packages and their exact direct edges.
+    /// Extracts the six N1/U1 runtime packages and their exact direct edges.
     /// Uses the same retained metadata, lock and manifest binding as `registry`;
     /// package identities and features remain DATA, not premise approval.
     ///
@@ -124,7 +124,6 @@ impl ResolvedRegexDependencies {
             &[
                 "jsonschema",
                 "jsonschema-value",
-                "num-cmp",
                 "num-traits",
                 "outref",
                 "serde_json",
@@ -132,7 +131,6 @@ impl ResolvedRegexDependencies {
             ],
             &[
                 ("jsonschema", "jsonschema-value"),
-                ("jsonschema-value", "num-cmp"),
                 ("jsonschema-value", "num-traits"),
                 ("jsonschema-value", "serde_json"),
                 ("uuid-simd", "outref"),
@@ -1242,7 +1240,6 @@ mod tests {
         let packages = json!([
             {"name":"jsonschema","id":"jsonschema-id","version":"0.62.0"},
             {"name":"jsonschema-value","id":"jsonschema-value-id","version":"0.62.0"},
-            {"name":"num-cmp","id":"num-cmp-id","version":"0.1.0"},
             {"name":"num-traits","id":"num-traits-id","version":"0.2.19"},
             {"name":"outref","id":"outref-id","version":"0.5.2"}
         ]);
@@ -1254,10 +1251,8 @@ mod tests {
             {"id":"outref-id","features":[],"deps":[]},
             {"id":"num-traits-id","features":["std","i128","default"],"deps":[]},
             {"id":"jsonschema-value-id","features":["serde_json","macros","default"],"deps":[
-                {"name":"num_cmp","pkg":"num-cmp-id","dep_kinds":[{"kind":null,"target":null}]},
                 {"name":"num_traits","pkg":"num-traits-id","dep_kinds":[{"kind":null,"target":null}]},
                 {"name":"serde_json","pkg":"serde-json-id","dep_kinds":[{"kind":null,"target":null}]}]},
-            {"id":"num-cmp-id","features":[],"deps":[]},
             {"id":"jsonschema-id","features":["macros"],"deps":[
                 {"name":"jsonschema_value","pkg":"jsonschema-value-id","dep_kinds":[{"kind":null,"target":null}]}]}
         ]);
@@ -1275,7 +1270,6 @@ mod tests {
             {"name":"outref","version":"0.5.2","checksum":"5555555555555555555555555555555555555555555555555555555555555555"},
             {"name":"jsonschema-value","version":"0.62.0","checksum":"2222222222222222222222222222222222222222222222222222222222222222"},
             {"name":"jsonschema","version":"0.62.0","checksum":"1111111111111111111111111111111111111111111111111111111111111111"},
-            {"name":"num-cmp","version":"0.1.0","checksum":"3333333333333333333333333333333333333333333333333333333333333333"}
         ]);
         for mut package in locked.as_array().unwrap().iter().cloned() {
             package["source"] = json!("registry+https://github.com/rust-lang/crates.io-index");
@@ -1300,13 +1294,6 @@ mod tests {
                 "0.62.0",
                 "2222222222222222222222222222222222222222222222222222222222222222",
                 &["default", "macros", "serde_json"][..],
-            ),
-            (
-                "num-cmp",
-                "num-cmp-id",
-                "0.1.0",
-                "3333333333333333333333333333333333333333333333333333333333333333",
-                &[][..],
             ),
             (
                 "num-traits",
@@ -1357,7 +1344,7 @@ mod tests {
     }
 
     #[test]
-    fn helper_runtime_registry_projects_seven_packages_without_widening_scalar_registry() {
+    fn helper_runtime_registry_projects_six_packages_without_widening_scalar_registry() {
         let (mut metadata, mut lock_document) = helper_runtime_registry_fixture();
         let lock = toml::to_string(&lock_document).unwrap();
         let dependencies = inspect_with_lock(&metadata, &lock).unwrap();
@@ -1436,7 +1423,6 @@ mod tests {
         for name in [
             "jsonschema",
             "jsonschema-value",
-            "num-cmp",
             "num-traits",
             "outref",
             "serde_json",
@@ -1496,7 +1482,7 @@ mod tests {
             }
         }
         // Only Cargo dependency names, never package names or lock keys, are normalized.
-        for name in ["jsonschema-value", "num-cmp", "num-traits", "uuid-simd"] {
+        for name in ["jsonschema-value", "num-traits", "uuid-simd"] {
             let mut changed = metadata.clone();
             fixture_row_mut(&mut changed["packages"], "name", name)["name"] =
                 json!(name.replace('-', "_"));
@@ -1519,7 +1505,6 @@ mod tests {
         for (name, id) in [
             ("jsonschema", "jsonschema-id"),
             ("jsonschema-value", "jsonschema-value-id"),
-            ("num-cmp", "num-cmp-id"),
             ("num-traits", "num-traits-id"),
             ("outref", "outref-id"),
             ("serde_json", "serde-json-id"),
@@ -1703,12 +1688,6 @@ mod tests {
             (
                 "jsonschema-value",
                 "jsonschema-value-id",
-                "num-cmp",
-                "num_cmp",
-            ),
-            (
-                "jsonschema-value",
-                "jsonschema-value-id",
                 "num-traits",
                 "num_traits",
             ),
@@ -1763,7 +1742,6 @@ mod tests {
         for (name, id) in [
             ("jsonschema", "jsonschema-id"),
             ("jsonschema-value", "jsonschema-value-id"),
-            ("num-cmp", "num-cmp-id"),
             ("num-traits", "num-traits-id"),
             ("outref", "outref-id"),
             ("serde_json", "serde-json-id"),
@@ -1809,7 +1787,6 @@ mod tests {
         for name in [
             "jsonschema",
             "jsonschema-value",
-            "num-cmp",
             "num-traits",
             "outref",
             "serde_json",
@@ -1885,6 +1862,55 @@ mod tests {
             dependencies.helper_runtime_registry(&missing),
             Err(RegistryRefusal::Binding)
         );
+    }
+
+    #[test]
+    fn helper_runtime_registry_excludes_unrelated_old_comparator_population() {
+        let (mut metadata, mut lock_document) = helper_runtime_registry_fixture();
+        let before_lock = toml::to_string(&lock_document).unwrap();
+        let before = inspect_with_lock(&metadata, &before_lock)
+            .unwrap()
+            .helper_runtime_registry(&registry_manifest(&before_lock))
+            .unwrap();
+        assert_eq!(before.packages, expected_helper_runtime_packages());
+        assert!(!before.packages.contains_key("num-cmp"));
+        assert!(
+            metadata["packages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["name"] != "num-cmp")
+        );
+        metadata["packages"].as_array_mut().unwrap().push(json!({
+            "name":"num-cmp","id":"unrelated-comparator-id","version":"0.1.0",
+            "source":"registry+https://github.com/rust-lang/crates.io-index"
+        }));
+        metadata["resolve"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id":"unrelated-comparator-id","features":[],"deps":[]
+            }));
+        lock_document["package"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name":"num-cmp","version":"0.1.0",
+                "source":"registry+https://github.com/rust-lang/crates.io-index",
+                "checksum":"3333333333333333333333333333333333333333333333333333333333333333"
+            }));
+        let lock = toml::to_string(&lock_document).unwrap();
+        let projected = inspect_with_lock(&metadata, &lock)
+            .unwrap()
+            .helper_runtime_registry(&registry_manifest(&lock))
+            .unwrap();
+        assert_eq!(projected.packages, expected_helper_runtime_packages());
+        assert!(!projected.packages.contains_key("num-cmp"));
+        assert_eq!(
+            projected.lock_sha256,
+            hex::encode(Sha256::digest(lock.as_bytes()))
+        );
+        assert_ne!(projected.lock_sha256, before.lock_sha256);
     }
 
     #[test]

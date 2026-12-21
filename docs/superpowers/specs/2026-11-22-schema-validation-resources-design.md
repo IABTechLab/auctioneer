@@ -10,6 +10,28 @@ Implementation plan: [Shared Schema Validation Bounds](../plans/2026-11-23-schem
 
 **Approval supplement, 2026-12-15:** The maintainer directly approved the two narrow wrapper applicability rows in section7.2.5, their one-time shared-view transfer and the missing-owner replacement for the contradictory whole-report Incomplete characterization ([CREATOR record of the direct decision](https://github.com/IABTechLab/auctioneer/pull/268#issuecomment-7727403370)). This supersedes only the earlier pending-decision wording for those scopes. The existing H/T numbers, partial/P1 controls, exact source joins and final CommonSourceComplete gates remain. It does not approve an additional check-profile boundary, any unrelated assertion change, target qualification or merging.
 
+**Rust/std applicability decision, 2026-12-20:** The maintainer approved the
+conditional Rust/std packet X at immutable commit
+9566d698ea5b5dad1e5519b4ad6309153b454455,
+[docs/testing/evidence/edgezero101-rust-std-premise-packet.md](../../testing/evidence/edgezero101-rust-std-premise-packet.md),
+as recorded in the [explicit decision](https://github.com/IABTechLab/auctioneer/issues/284#issuecomment-7893536278).
+Its release/source/profile and current-citation matrices now supply the
+reviewed Rust 1.100.1 applicability basis at official source commit
+20ddd01716a87c0fcf06ae4752d85a4abc15bcdf, including the audited changed scalar
+retain, conditional SVE dispatch, Box clone, LazyLock, moved I/O and std-bundled
+hashbrown paths. Earlier Rust citations and numeric approvals below retain
+their original historical basis; this dated supplement records the new
+technical-tuple decision instead of rewriting that history.
+
+Only the packet's conditional Rust/std scope is approved. All coefficients,
+caps, coverage/ownership partitions, failure/unwind rules, source/type/backend/
+effective-profile joins and final five CommonSourceComplete gates remain.
+Uncovered paths stay incomplete; actual artifact facts remain
+ArtifactAbiPanicLayoutAndFrames=Unavailable and TargetIncomplete, with no
+qualification, fit, funding or serving authority. Compiler and resolved-
+dependency/N1 packets remain separate and unapproved. Approval remains
+documentary: no executable flag, review pin or source interpreter is added.
+
 ## 1. Objective
 
 **Maintainer decision, 2026-12-15 (final oracle and profile batch):** The maintainer directly approved all three recommended changes: replace the stale two-expiry-site oracle with the exact Budget-entry/Native-entry/Native-exit roster; synchronize canonical coordinator expectations with the already-approved two-E/six-transfer owner-adapter additions; and keep the common formulas conditional on the supported effective compiler/std profile, with actual artifact-profile certification in #72-#75 as specified in section7.2.5. Preserve the independent raw20-effect/51-transfer and7H+13E controls; canonical expectations become22/57 and7H+15E using unchanged E coefficients. This supersedes earlier pending-decision statements for these three points only. It changes no runtime operation, coefficient, limit, reservation, token policy or final CommonSourceComplete gate, and authorizes neither qualification nor merging.
@@ -560,6 +582,12 @@ I1 prefixes `(s,e)=(0,1)/(1,1)/(2,0)` retain iterator/map ceilings `(1,0)/(2,195
 N1's whole comparison/classification literal rows are the table above; test all supported operators/literals/Number variants and the signedness, negative-zero/fractional, finite 2^64, tuple continuation, exponent/non-exponent and both cleanup routes. Remove only the former unimplemented per-stage arithmetic prescriptions, not existing behavioral assertions or boundary coverage. Every helper has independent technical identity/features/profile/type/site/missing-constant/zero-population/overflow refusals. A new helper, unknown component or incompatible ownership cannot inherit a loose row.
 
 **Decision gate (numeric decision complete, 2026-12-08).** J1 and the whole-helper/coordinator rows were approved in the recorded joint packet. All actual source/operand/type/capture/ownership and covered-by joins still need implementation. The coordinator rows' named Incomplete reasons must be discharged or explicitly re-scoped by a reviewed contract amendment; numeric approval does not close them. Bind and apply approved effects only through the existing premise/partition/source owners. The five final CommonSourceComplete derivations and every target/serving refusal stay unchanged.
+
+#### Conditional dependency-source adoption (2026-12-21)
+
+The [frozen resolved dependency/N1 packet](../../testing/evidence/edgezero101-resolved-dependency-premise-packet.md), locally frozen in X4, received an [explicit maintainer decision](https://github.com/IABTechLab/auctioneer/issues/284#issuecomment-7921071005). Its current held scalar7/helper6 source, features and nine required edges replace only the former dependency identity basis within that packet's strict source profiles. The new in-crate comparison route is admitted only for the existing five known callees, borrowed ordinary Number, temporary explicit u64 zero/one and nonborrowed bool; signed widening/debug checks and float reversal are included in its whole-operation basis. Draft4 retains its authenticated formatter/String ownership composition. Prior tables, approvals and captures above remain historical and byte-identical; their old numeric approval does not transfer by identity alone.
+
+The comparison and Draft4 componentwise ceilings, every other coefficient/cap, independence and covered-by/source-multiplicity joins remain unchanged. Direct literal runtime controls complement the source audit; they do not measure allocator/drop costs. Value Display's new buffer, RawValue revalidation/scratch, new multipleOf/numeric_check, binary-search property dispatch and expanded memo effects gain no free N1/S2/common coverage. Unknown literal/type/helper and incomplete common-source gates continue to refuse. Numeric adequacy stays not_evaluated; effective P, target layout/frames, allocator implementation, physical fit and provider/guest qualification retain their separate unavailable/unqualified owners. The detailed staged execution record belongs in the upgrade verification evidence, not in new coefficients or an acceptance flag.
 
 ### 7.3. Shape Correspondence And Attempts
 

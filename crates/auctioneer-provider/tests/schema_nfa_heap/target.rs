@@ -1,6 +1,6 @@
 //! Conditional target requested heap for the selected retained NFA owners.
 //! The producer must bind the supplied layouts and fresh compiler-produced NFA
-//! topology to the pinned source, std features, Rust 1.98.1 and target ABI.
+//! topology to the pinned source, std features, Rust 1.100.1 and target ABI.
 //! Excludes constructor peaks, other programs, caches, work, stack and physical
 //! memory. Native topology is structural input, never a target layout witness.
 
@@ -278,7 +278,7 @@ impl<'a> TargetLayout<'a> {
     }
 
     fn request(&self, bytes: usize, alignment: usize) -> Result<usize, TargetHeapError> {
-        // Rust 1.98.1 core/alloc/layout.rs:77-97: maximum size is
+        // Rust 1.100.1 core/alloc/layout.rs:59-97: maximum size is
         // target isize::MAX + 1 - alignment, including rounded-up padding.
         let padding = alignment
             .checked_sub(1)
@@ -294,7 +294,7 @@ impl<'a> TargetLayout<'a> {
     }
 
     fn arc(&self, name: &str) -> Result<usize, TargetHeapError> {
-        // Rust 1.98.1 alloc/sync.rs:388-413: repr(C, align(2)), two
+        // Rust 1.100.1 alloc/sync.rs:394-425: repr(C, align(2)), two
         // Atomic<usize> counters, followed by the aligned payload and tail pad.
         let atomic = self.facts[type_name::<AtomicUsize>()];
         let payload = self.facts[name];
@@ -318,7 +318,7 @@ impl<'a> TargetLayout<'a> {
             return Ok(0);
         }
         let field = self.facts[name];
-        // Rust 1.98.1 alloc/raw_vec/mod.rs:158-171,503-524. On monotonic
+        // Rust 1.100.1 alloc/raw_vec/mod.rs:168-176,524-555. On monotonic
         // append paths cap <= max(2*high_water, MIN_NON_ZERO_CAP), before shrink.
         let minimum = if field.bytes == 1 {
             8

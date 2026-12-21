@@ -117,10 +117,6 @@ fn bounded_child_output(
 /// Reap the child on every exit, and terminate its own process group on Unix.
 struct ChildGuard(process::Child);
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         // Cargo may exit while a compiler descendant still owns the target slot.
@@ -199,10 +195,6 @@ impl TargetPool {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for TargetPool {
     fn drop(&mut self) {
         let _cleanup = fs::remove_dir_all(&self.root);
@@ -214,10 +206,6 @@ struct TargetLease {
     path: PathBuf,
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for TargetLease {
     fn drop(&mut self) {
         let mut available = self
@@ -301,10 +289,6 @@ impl Harness {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for Harness {
     fn drop(&mut self) {
         let _cleanup_fixture = fs::remove_dir_all(&self.fixture_dir);

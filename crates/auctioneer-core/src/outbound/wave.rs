@@ -1717,10 +1717,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for FinalizingDriver {
         fn drop(&mut self) {
             self.control

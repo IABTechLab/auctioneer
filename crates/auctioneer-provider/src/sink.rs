@@ -138,10 +138,6 @@ impl CallReservation<'_> {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for CallReservation<'_> {
     fn drop(&mut self) {
         if !self.committed {

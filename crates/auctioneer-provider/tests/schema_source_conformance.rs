@@ -2903,6 +2903,89 @@ mod tests {
     use std::{fs, hint, path::Path, str};
 
     #[test]
+    fn explicit_unevaluated_reference_memo_stays_in_search_context() {
+        use quote::quote;
+        use syn::visit_mut::{self, VisitMut};
+
+        struct MemoCalls(BTreeSet<String>);
+        #[expect(
+            clippy::missing_trait_methods,
+            reason = "Syn visitors inherit traversal for nodes they do not inspect"
+        )]
+        impl VisitMut for MemoCalls {
+            fn visit_expr_call_mut(&mut self, i: &mut syn::ExprCall) {
+                if let syn::Expr::Path(path) = i.func.as_ref()
+                    && path
+                        .path
+                        .segments
+                        .first()
+                        .is_some_and(|part| part.ident == "__ref_memo")
+                {
+                    self.0
+                        .insert(path.path.segments.last().unwrap().ident.to_string());
+                }
+                visit_mut::visit_expr_call_mut(self, i);
+            }
+        }
+
+        // These schemas were supported before the upstream memo optimization.
+        // Internal unevaluated-keyword tracking is required even with evaluate=false.
+        for (expected_memo, schema) in [
+            (
+                "key_evaluated",
+                json!({"type":"object", "$ref":"#/$defs/base",
+                "$defs":{"base":{"properties":{"a":{}}}}, "unevaluatedProperties":false}),
+            ),
+            (
+                "item_evaluated",
+                json!({"type":"array", "$ref":"#/$defs/base",
+                "$defs":{"base":{"prefixItems":[{}]}}, "unevaluatedItems":false}),
+            ),
+        ] {
+            let literal = syn::LitStr::new(&schema.to_string(), proc_macro2::Span::call_site());
+            let baseline = jsonschema_macros_core::expand(
+                quote! {
+                    schema = #literal, draft = Draft202012,
+                    pattern_options = { engine = regex },
+                    methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+                },
+                quote! { struct UnevaluatedMemoProbe; },
+            );
+            let mut baseline_syntax: syn::File = syn::parse2(baseline.clone()).unwrap();
+            assert!(
+                super::reject_compiler_errors(&mut baseline_syntax).is_ok(),
+                "non-explicit boolean-only expansion must succeed: {baseline}"
+            );
+            let mut baseline_calls = MemoCalls(BTreeSet::new());
+            baseline_calls.visit_file_mut(&mut baseline_syntax);
+            assert!(
+                baseline_calls.0.contains(expected_memo),
+                "non-explicit output must call the intended {expected_memo} memo operation"
+            );
+
+            let expanded = jsonschema_macros_core::expand(
+                quote! {
+                    schema = #literal, draft = Draft202012,
+                    pattern_options = { engine = regex, cache = explicit },
+                    methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+                },
+                quote! { struct UnevaluatedMemoProbe; },
+            );
+            let mut syntax: syn::File = syn::parse2(expanded.clone()).unwrap();
+            assert!(
+                super::reject_compiler_errors(&mut syntax).is_ok(),
+                "boolean-only unevaluated reference expansion must remain supported: {expanded}"
+            );
+            let mut calls = MemoCalls(BTreeSet::new());
+            calls.visit_file_mut(&mut syntax);
+            assert!(
+                calls.0.is_empty(),
+                "reference memo calls must use the caller-owned context"
+            );
+        }
+    }
+
+    #[test]
     fn schema_selection_fake_compile_error_ast_guard() {
         let mut positive = syn::parse_quote! {
             fn fake_positive() { let _ = "compile_error!(fake text)"; }
@@ -2972,7 +3055,7 @@ mod tests {
         )))
         .unwrap();
         let (compiler, target) = native_layout_build_identity(&build).unwrap();
-        assert!(compiler.lines().any(|line| line == "release: 1.98.1"));
+        assert!(compiler.lines().any(|line| line == "release: 1.100.1"));
         Identity {
             engine_version: "0.4.19".to_owned(),
             archive_sha256: source.archive_sha256,

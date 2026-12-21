@@ -56,7 +56,7 @@ pub(super) fn emit_root_module<E: ValueEmitter>(
     let evaluation_import =
         evaluation_body.map(|_| quote! { use jsonschema::__private::evaluation as __eval; });
     let ref_memo_import = ctx
-        .keeps_ref_results()
+        .uses_ref_memo()
         .then(|| quote! { use jsonschema::__private::ref_memo as __ref_memo; });
     let evaluate_fn = evaluation_body.map(|body| {
         quote! {
@@ -205,6 +205,9 @@ pub(super) fn emit_root_module<E: ValueEmitter>(
             RefResultsKey::Instance => quote! { __ref_memo::clear(); },
             RefResultsKey::InstanceAndScope { .. } => quote! { __ref_memo::clear_in_scope(); },
         });
+    }
+    if ctx.kept_evaluation_calls > 0 {
+        run_clears.push(quote! { __ref_memo::clear_evaluated(); });
     }
     let run_clears = quote! { #(#run_clears)* };
 
@@ -406,11 +409,22 @@ pub(super) fn emit_root_module<E: ValueEmitter>(
     } else {
         quote! {}
     };
+    // A kept evaluation result depends on the dynamic scope once any code looks a target up in it.
+    let keeps_evaluated_results = ctx.kept_evaluation_calls > 0;
+    let evaluation_in_scope = keeps_evaluated_results && !ctx.looked_up_stacks.is_empty();
+    let evaluation_scope = keeps_evaluated_results.then(|| {
+        if evaluation_in_scope {
+            quote! { fn __evaluation_scope() -> usize { __dynamic_scope() } }
+        } else {
+            quote! { fn __evaluation_scope() -> usize { 0 } }
+        }
+    });
     // The anchors any resource puts on the dynamic stacks, which are all a lookup can find there.
-    let dynamic_scope = matches!(
-        ctx.ref_results_key,
-        RefResultsKey::InstanceAndScope { calls } if calls > 0
-    )
+    let dynamic_scope = (evaluation_in_scope
+        || matches!(
+            ctx.ref_results_key,
+            RefResultsKey::InstanceAndScope { calls } if calls > 0
+        ))
     .then(|| {
         let names: BTreeSet<&str> = ctx
             .dynamic_anchor_bindings_cache
@@ -624,7 +638,7 @@ pub(super) fn emit_root_module<E: ValueEmitter>(
     let run_is_valid_body = if regex_used {
         quote! {
             let valid = is_valid(instance);
-            if !__unfinished::met() {
+            if !__unfinished::reached_unfinished_match() {
                 return valid;
             }
             __unfinished::is_valid(is_valid, instance)
@@ -641,7 +655,7 @@ pub(super) fn emit_root_module<E: ValueEmitter>(
         let body = if regex_used {
             quote! {
                 let error = { #first };
-                if !__unfinished::met() {
+                if !__unfinished::reached_unfinished_match() {
                     return error;
                 }
                 __unfinished::validate(
@@ -669,7 +683,7 @@ pub(super) fn emit_root_module<E: ValueEmitter>(
         let body = if regex_used {
             quote! {
                 let found = { #all };
-                if !__unfinished::met() {
+                if !__unfinished::reached_unfinished_match() {
                     return found;
                 }
                 __unfinished::collect_errors(
@@ -718,6 +732,7 @@ pub(super) fn emit_root_module<E: ValueEmitter>(
 
             #recursive_stack
             #dynamic_scope
+            #evaluation_scope
             #uri_cache_defs
             #(#regex_helpers)*
             pub(super) fn initialize_regexes() -> bool {

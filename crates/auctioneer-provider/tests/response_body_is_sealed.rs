@@ -180,10 +180,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Probe {
         fn drop(&mut self) {
             // Best effort: a leaked tempdir is noise, a panic in Drop

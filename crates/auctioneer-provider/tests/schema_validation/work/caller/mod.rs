@@ -2621,8 +2621,9 @@ fn live_identity_gate() -> syn::Block {
                         .binary_search_by_key(&base.as_str(), |binding| binding.bidder).ok()
                         .and_then(|index| ctx.bidder_bindings.get(index))
                         .filter(|binding| !binding.implementation.is_empty())
-                        .map(|binding| source.restrictions(bidder.as_str(), binding.implementation))
-                        .unwrap_or_default();
+                        .map_or_default(|binding| {
+                            source.restrictions(bidder.as_str(), binding.implementation)
+                        });
                     decision.restrict(ceilings);
                 }
                 decision
@@ -8703,6 +8704,154 @@ pub(super) mod tests {
                 allocated_error_map_control(run),
             ),
         ]
+    }
+
+    fn restriction_value_controls() -> [(&'static str, syn::Expr); 3] {
+        [
+            (
+                "changed implementation filter",
+                syn::parse_quote! {
+                    fake_binding.filter(|binding| binding.implementation.is_empty())
+                        .map_or_default(|binding| {
+                            source.restrictions(bidder.as_str(), binding.implementation)
+                        })
+                },
+            ),
+            (
+                "base identity operand",
+                syn::parse_quote! {
+                    fake_binding.filter(|binding| !binding.implementation.is_empty())
+                        .map_or_default(|binding| {
+                            source.restrictions(base.as_str(), binding.implementation)
+                        })
+                },
+            ),
+            (
+                "different default branch",
+                syn::parse_quote! {
+                    fake_binding.filter(|binding| !binding.implementation.is_empty())
+                        .map_or_else(|| fake_restrictions(), |binding| {
+                            source.restrictions(bidder.as_str(), binding.implementation)
+                        })
+                },
+            ),
+        ]
+    }
+
+    fn restriction_ownership_controls() -> [(&'static str, syn::Expr); 3] {
+        [
+            (
+                "duplicated restriction call",
+                syn::parse_quote! {
+                    fake_binding.filter(|binding| !binding.implementation.is_empty())
+                        .map_or_default(|binding| {
+                            source.restrictions(bidder.as_str(), binding.implementation);
+                            source.restrictions(bidder.as_str(), binding.implementation)
+                        })
+                },
+            ),
+            (
+                "reversed restriction operands",
+                syn::parse_quote! {
+                    fake_binding.filter(|binding| !binding.implementation.is_empty())
+                        .map_or_default(|binding| {
+                            source.restrictions(binding.implementation, bidder.as_str())
+                        })
+                },
+            ),
+            (
+                "owned bidder capture",
+                syn::parse_quote! {
+                    fake_binding.filter(|binding| !binding.implementation.is_empty())
+                        .map_or_default(|binding| {
+                            let bidder = bidder.clone();
+                            source.restrictions(bidder.as_str(), binding.implementation)
+                        })
+                },
+            ),
+        ]
+    }
+
+    fn replace_restriction_tail(block: &mut syn::Block, replacement: syn::Expr) {
+        struct ReplaceTail {
+            replacement: syn::Expr,
+            changed: usize,
+        }
+        impl VisitMut for ReplaceTail {
+            fn visit_local_mut(&mut self, i: &mut syn::Local) {
+                visit_mut::visit_local_mut(self, i);
+                if !matches!(&i.pat, syn::Pat::Ident(pattern) if pattern.ident == "ceilings") {
+                    return;
+                }
+                let original = &mut i.init.as_mut().unwrap().expr;
+                let syn::Expr::MethodCall(call) = original.as_ref() else {
+                    panic!("original restriction default method");
+                };
+                assert_eq!(call.method, "map_or_default");
+                let syn::Expr::MethodCall(filter) = call.receiver.as_ref() else {
+                    panic!("original implementation filter");
+                };
+                assert_eq!(filter.method, "filter");
+                let mut replacement = self.replacement.clone();
+                let syn::Expr::MethodCall(changed) = &mut replacement else {
+                    panic!("changed restriction default method");
+                };
+                let syn::Expr::MethodCall(changed_filter) = changed.receiver.as_mut() else {
+                    panic!("changed implementation filter");
+                };
+                assert_eq!(changed_filter.method, "filter");
+                assert_eq!(
+                    changed_filter.receiver.to_token_stream().to_string(),
+                    "fake_binding"
+                );
+                changed_filter.receiver = filter.receiver.clone();
+                assert_ne!(
+                    original.to_token_stream().to_string(),
+                    replacement.to_token_stream().to_string()
+                );
+                **original = replacement;
+                self.changed = self.changed.checked_add(1).unwrap();
+            }
+        }
+        let mut visitor = ReplaceTail {
+            replacement,
+            changed: 0,
+        };
+        visitor.visit_block_mut(block);
+        assert_eq!(visitor.changed, 1, "one original restriction tail");
+    }
+
+    #[test]
+    fn restriction_default_alias_refuses_changed_values_and_ownership() {
+        let context = context();
+        let rows = sources();
+        let borrowed = borrowed_sources(&rows);
+        let parsed = super::ParsedSources::new(&context, &borrowed).unwrap();
+        let original = super::match_rules(&parsed).unwrap();
+        assert_eq!(
+            super::derive_matched_caller(&parsed, &original),
+            Ok(expected())
+        );
+        for (label, replacement) in restriction_value_controls()
+            .into_iter()
+            .chain(restriction_ownership_controls())
+        {
+            let mut changed = super::match_rules(&parsed).unwrap();
+            let anchor = existing(SourceRole::ExchangeRun, "run_auction");
+            let function = changed.iter_mut().find(|row| row.anchor == anchor).unwrap();
+            replace_restriction_tail(&mut function.body, replacement);
+            assert_eq!(
+                super::run_locals(&changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                ))),
+                "independent restriction refusal: {label}"
+            );
+            assert_eq!(
+                super::derive_matched_caller(&parsed, &original),
+                Ok(expected())
+            );
+        }
     }
 
     fn requested_key_group_controls(original: &super::ParsedSources) -> [RequestedKeyControl; 4] {

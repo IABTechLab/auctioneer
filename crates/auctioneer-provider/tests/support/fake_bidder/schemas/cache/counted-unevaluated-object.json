@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "$ref": "#/$defs/base",
+  "$defs": {
+    "base": {
+      "properties": {
+        "a": {
+          "type": "string",
+          "format": "counted"
+        }
+      }
+    }
+  },
+  "unevaluatedProperties": false
+}

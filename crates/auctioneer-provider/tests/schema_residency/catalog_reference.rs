@@ -132,13 +132,11 @@ impl SourceSnapshot {
     }
 
     /// Every consumed regular-file witness, in repository-relative path order.
-    #[must_use]
     pub fn witnesses(&self) -> impl ExactSizeIterator<Item = &Witness> {
         self.files.values().map(|file| &file.witness)
     }
 
     /// Borrow the verified object bytes without exposing mutable snapshot state.
-    #[must_use]
     pub fn files(&self) -> impl ExactSizeIterator<Item = &SourceFile> {
         self.files.values()
     }

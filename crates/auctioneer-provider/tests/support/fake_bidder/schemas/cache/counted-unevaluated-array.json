@@ -1,0 +1,15 @@
+{
+  "type": "array",
+  "$ref": "#/$defs/base",
+  "$defs": {
+    "base": {
+      "prefixItems": [
+        {
+          "type": "string",
+          "format": "counted"
+        }
+      ]
+    }
+  },
+  "unevaluatedItems": false
+}

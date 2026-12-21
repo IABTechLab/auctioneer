@@ -20,15 +20,362 @@ mod tests {
 
     const ROOT: &str = include_str!("../../../../Cargo.toml");
     const LOCK: &str = include_str!("../../../../Cargo.lock");
-    const ARCHIVE_SHA256: &str = "e869997df6b45ae196cfa9261861bd21f0b6cc786fc12e8e041e2f0ccf8690f7";
+    const ARCHIVE_SHA256: &str = "294c4e3f8facc9cfdfb8782e7f63eb2748be44098fd41fa4e6642f01d1954517";
     const TYPE_CHECK_SHA256: &str =
         "e4effb81dba65a019282d7089a38d3911e41bfc93df4dc0fdae701108bbe6112";
     const INITIALIZATION_SHA256: &str =
-        "eb480a90d12ad44be2d4292d9ac486c7d0967c3722fe089782d5368a8ab4b40c";
+        "44ee94d90bb602d2e294696077975f312df1aa62c883e6d89934d4b2743b21fb";
     const EXPLICIT_CACHE_PATCH: &str =
-        "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch";
+        "jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch";
     const EXPLICIT_CACHE_PATCH_SHA256: &str =
-        "3a2176665de3cb2a51d4992e71de5b3181c819586e17cc7de637647737589992";
+        "f1e6a556a917a41c08b792ec44df56b30db394f34b11734a0c86379b1aa3b000";
+
+    fn memo_control_expansion(schema: &Json) -> syn::File {
+        use quote::quote;
+        let schema_literal = syn::LitStr::new(&schema.to_string(), proc_macro2::Span::call_site());
+        syn::parse2(jsonschema_macros_core::expand(quote! {
+            schema = #schema_literal, draft = Draft202012,
+            pattern_options = { engine = regex, cache = explicit },
+            methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+        }, quote! { pub struct GeneratedControl; })).unwrap()
+    }
+
+    fn reference_scalar_probe() -> proc_macro2::TokenStream {
+        use quote::quote;
+        quote! {
+                let mut cache = new_search_cache().unwrap();
+                let mut first = serde_json::json!("A");
+                let other = serde_json::json!("other");
+                let address = (&first).identity().unwrap();
+                assert!(__ref_memo_is_valid(target, &first, &mut cache));
+                let serial = cache.__ref_memo.scalar_scopes.as_ref().unwrap().opened;
+                assert!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().open.is_empty());
+                first = serde_json::json!("B");
+                assert_eq!((&first).identity(), Some(address));
+                assert!(!__ref_memo_is_valid(target, &first, &mut cache));
+                assert_eq!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().opened, serial + 1);
+                let (a, opened) = __ref_memo_key(&first, &mut cache).unwrap();
+                assert!(opened);
+                let (same, opened) = __ref_memo_key(&first, &mut cache).unwrap();
+                assert!(!opened && a == same);
+                let (_, opened) = __ref_memo_key(&other, &mut cache).unwrap(); assert!(opened);
+                let (again, opened) = __ref_memo_key(&first, &mut cache).unwrap(); assert!(opened && again != a);
+                assert_eq!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().open.len(), 3);
+                for _ in 0..3 { __ref_memo_end_scalar(&mut cache); }
+                assert!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().open.is_empty());
+                cases.push("scalar-last-open-and-reused-address");
+                // A seeded hit exercises both nested reuse and an outer hit's normal-return pop.
+                let (key, opened) = __ref_memo_key(&first, &mut cache).unwrap(); assert!(opened);
+                cache.__ref_memo.results.get_or_insert_with(std::collections::HashMap::new).insert((target as usize, key), true);
+                CALLS.store(0, Ordering::SeqCst);
+                assert!(__ref_memo_is_valid(target, &first, &mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+                assert_eq!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().open.len(), 1);
+                __ref_memo_end_scalar(&mut cache);
+                let next = cache.__ref_memo.scalar_scopes.as_ref().unwrap().opened + 1;
+                cache.__ref_memo.results.as_mut().unwrap().insert((target as usize, __MemoKey::Scalar(next)), true);
+                assert!(__ref_memo_is_valid(target, &first, &mut cache));
+                assert!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().open.is_empty());
+                assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+                cases.push("scalar-hit-pop");
+        }
+    }
+
+    fn reference_lifecycle_probe(scoped: bool) -> syn::ItemFn {
+        use quote::quote;
+        let scalar_probe = reference_scalar_probe();
+        syn::parse2(quote! {
+            pub(super) fn run_control() -> Vec<&'static str> {
+                use jsonschema::json::Node as _;
+                use std::sync::atomic::{AtomicUsize, Ordering};
+                static CALLS: AtomicUsize = AtomicUsize::new(0);
+                fn target(value: &__Value, cache: &mut __SearchCache) -> bool {
+                    CALLS.fetch_add(1, Ordering::SeqCst);
+                    let extra = value.get("extra").and_then(__Value::as_u64).unwrap_or(15);
+                    cache.__ref_memo.visits = cache.__ref_memo.visits.wrapping_add(u32::try_from(extra).unwrap());
+                    value.get("valid").and_then(__Value::as_bool).unwrap_or_else(|| value.as_str() == Some("A"))
+                }
+                fn scope(cache: &mut __SearchCache) -> usize { __ref_memo_scope(&[7_usize], cache) }
+                let mut cases = Vec::new();
+                for start in [0_u32, u32::MAX - 7] {
+                for (extra, retained) in [(14_u32, false), (15, true), (16, true)] {
+                    let value = serde_json::json!({"extra":extra,"valid":false});
+                    let mut cache = new_search_cache().unwrap();
+                    cache.__ref_memo.visits = start;
+                    CALLS.store(0, Ordering::SeqCst);
+                    assert!(!__ref_memo_is_valid(target, &value, &mut cache));
+                    assert_eq!(cache.__ref_memo.results.is_some(), retained);
+                    assert!(!__ref_memo_is_valid(target, &value, &mut cache));
+                    assert_eq!(CALLS.load(Ordering::SeqCst), if retained { 1 } else { 2 });
+                    CALLS.store(0, Ordering::SeqCst);
+                    assert!(!__ref_memo_is_valid_in_scope(target, &value, scope, &mut cache));
+                    assert_eq!(cache.__ref_memo.scoped_results.is_some(), retained);
+                    assert!(!__ref_memo_is_valid_in_scope(target, &value, scope, &mut cache));
+                    assert_eq!(CALLS.load(Ordering::SeqCst), if retained { 1 } else { 2 });
+                }
+                }
+                cases.push("reference-15-16-17");
+                #scalar_probe
+                // Retain a genuine result on this same context before testing its removal.
+                let retained_value = serde_json::json!({"extra":15,"valid":true});
+                let retained_scope_id = scope(&mut cache);
+                let before_calls = CALLS.load(Ordering::SeqCst);
+                if #scoped {
+                    assert!(__ref_memo_is_valid_in_scope(target, &retained_value, scope, &mut cache));
+                    assert!(cache.__ref_memo.scoped_results.as_ref().is_some_and(|rows| !rows.is_empty()));
+                    assert!(__ref_memo_is_valid_in_scope(target, &retained_value, scope, &mut cache));
+                } else {
+                    assert!(__ref_memo_is_valid(target, &retained_value, &mut cache));
+                    assert!(cache.__ref_memo.results.as_ref().is_some_and(|rows| !rows.is_empty()));
+                    assert!(__ref_memo_is_valid(target, &retained_value, &mut cache));
+                }
+                assert_eq!(CALLS.load(Ordering::SeqCst), before_calls + 1);
+                fn panic_target(_: &__Value, _: &mut __SearchCache) -> bool { panic!("known callback panic"); }
+                let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if #scoped { __ref_memo_is_valid_in_scope(panic_target, &first, scope, &mut cache) }
+                    else { __ref_memo_is_valid(panic_target, &first, &mut cache) }
+                }));
+                let payload = caught.unwrap_err();
+                assert!(payload.downcast_ref::<&str>() == Some(&"known callback panic")
+                    || payload.downcast_ref::<String>().is_some_and(|message| message == "known callback panic"));
+                if #scoped { assert!(cache.__ref_memo.scoped_results.as_ref().is_some_and(|rows| !rows.is_empty())); }
+                else { assert!(cache.__ref_memo.results.as_ref().is_some_and(|rows| !rows.is_empty())); }
+                assert_eq!(scope(&mut cache), retained_scope_id);
+                assert!(!cache.__ref_memo.scalar_scopes.as_ref().unwrap().open.is_empty());
+                let opened = cache.__ref_memo.scalar_scopes.as_ref().unwrap().opened;
+                assert!(entry_is_valid(&serde_json::json!({"value":1}), &mut cache));
+                assert!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().open.is_empty());
+                assert_eq!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().opened, opened);
+                if #scoped { assert!(cache.__ref_memo.scoped_results.is_none()); }
+                else { assert!(cache.__ref_memo.results.is_none()); }
+                cases.push("panic-next-entry-reset");
+                let visits = cache.__ref_memo.visits;
+                let scope_id = scope(&mut cache);
+                __ref_memo_clear(&mut cache); __ref_memo_clear_in_scope(&mut cache);
+                assert_eq!(cache.__ref_memo.visits, visits);
+                assert_eq!(scope(&mut cache), scope_id);
+                assert_eq!(cache.__ref_memo.scalar_scopes.as_ref().unwrap().opened, opened);
+                let owned = std::rc::Rc::new(cache);
+                let witness = std::rc::Rc::downgrade(&owned);
+                drop(owned); assert!(witness.upgrade().is_none());
+                let independent = new_search_cache().unwrap();
+                assert!(independent.__ref_memo.results.is_none() && independent.__ref_memo.scoped_results.is_none()
+                    && independent.__ref_memo.scalar_scopes.is_none());
+                cases.push("context-drop-and-independent-owner");
+                cases
+            }
+        }).unwrap()
+    }
+
+    fn evaluated_schema_probe(array_case: bool, dynamic: bool) -> proc_macro2::TokenStream {
+        use quote::quote;
+        quote! {
+                let mut first=super::GeneratedControl::new_search_cache().unwrap();
+                let mut second=super::GeneratedControl::new_search_cache().unwrap();
+                if #array_case {
+                    for (mut value, expected) in [(serde_json::json!([1]),true),(serde_json::json!([1,2]),false)] {
+                        assert_eq!(super::GeneratedControl::is_valid(&value,&mut first),expected);
+                        assert_eq!(super::GeneratedControl::is_valid(&value,&mut second),expected);
+                        value.as_array_mut().unwrap().push(serde_json::json!(3));
+                        assert!(!super::GeneratedControl::is_valid(&value,&mut first));
+                    }
+                } else {
+                    for (mut value, expected) in [(serde_json::json!({"a":1}),true),(serde_json::json!({"b":2}),false)] {
+                        assert_eq!(super::GeneratedControl::is_valid(&value,&mut first),expected);
+                        assert_eq!(super::GeneratedControl::is_valid(&value,&mut second),expected);
+                        value["uncovered"]=serde_json::json!(3);
+                        assert!(!super::GeneratedControl::is_valid(&value,&mut first));
+                    }
+                }
+                if #dynamic {
+                    assert!(super::GeneratedControl::is_valid(&serde_json::json!({"scoped":{"a":1}}),&mut first));
+                    assert!(!super::GeneratedControl::is_valid(&serde_json::json!({"scoped":{"b":1}}),&mut first));
+                }
+                cases.push("schema-verdict-mutation-and-interleaving");
+        }
+    }
+
+    fn evaluated_lifecycle_probe(array_case: bool, dynamic: bool) -> syn::ItemFn {
+        use quote::quote;
+        let verdict_probe = evaluated_schema_probe(array_case, dynamic);
+        syn::parse2(quote! {
+            pub(super) fn run_control() -> Vec<&'static str> {
+                use std::sync::atomic::{AtomicUsize, Ordering};
+                static CALLS: AtomicUsize = AtomicUsize::new(0);
+                fn key_target(value: &__Value, _: &__Map, key: &str, cache: &mut __SearchCache) -> bool {
+                    CALLS.fetch_add(1, Ordering::SeqCst);
+                    cache.__ref_memo.visits = cache.__ref_memo.visits.wrapping_add(u32::try_from(value["extra"].as_u64().unwrap()).unwrap());
+                    if key == "cut" { __ref_memo_cut(cache); }
+                    key != "bad"
+                }
+                fn item_target(value: &__Value, _: &[__Value], _: usize, item: &__Value, cache: &mut __SearchCache) -> bool {
+                    CALLS.fetch_add(1, Ordering::SeqCst);
+                    cache.__ref_memo.visits = cache.__ref_memo.visits.wrapping_add(u32::try_from(value[0].as_u64().unwrap()).unwrap());
+                    if item == "cut" { __ref_memo_cut(cache); }
+                    item.as_bool().unwrap_or(false)
+                }
+                let mut cases = Vec::new();
+                for start in [0_u32, u32::MAX - 7] {
+                for (extra, retained) in [(14_u32, false), (15, true), (16, true)] {
+                    let object = serde_json::json!({"extra":extra});
+                    let array = serde_json::json!([extra,false,true,"cut"]);
+                    let mut cache = new_search_cache().unwrap();
+                    cache.__ref_memo.visits = start;
+                    CALLS.store(0, Ordering::SeqCst);
+                    assert!(!__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"bad",7,&mut cache));
+                    assert_eq!(cache.__ref_memo.key_results.is_some(),retained);
+                    assert!(!__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"bad",7,&mut cache));
+                    assert_eq!(CALLS.load(Ordering::SeqCst),if retained {1} else {2});
+                    CALLS.store(0, Ordering::SeqCst);
+                    assert!(!__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),1,&array[1],7,&mut cache));
+                    assert_eq!(cache.__ref_memo.item_results.is_some(),retained);
+                    assert!(!__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),1,&array[1],7,&mut cache));
+                    assert_eq!(CALLS.load(Ordering::SeqCst),if retained {1} else {2});
+                }
+                }
+                cases.push("evaluated-15-16-17");
+                let mut cache = new_search_cache().unwrap();
+                let object = serde_json::json!({"extra":15});
+                let array = serde_json::json!([15,false,true,"cut"]);
+                cache.__ref_memo.cuts = u32::MAX;
+                CALLS.store(0,Ordering::SeqCst);
+                assert!(__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"good",7,&mut cache));
+                let calls = CALLS.load(Ordering::SeqCst);
+                assert!(__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"good",7,&mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst),calls);
+                assert!(__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"cut",7,&mut cache));
+                assert!(__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"cut",7,&mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst),calls+2);
+                assert!(!cache.__ref_memo.key_results.as_ref().unwrap().values().any(|names| names.contains_key("cut")));
+                assert!(__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),2,&array[2],7,&mut cache));
+                let calls=CALLS.load(Ordering::SeqCst);
+                assert!(__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),2,&array[2],7,&mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst),calls);
+                assert!(!__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),3,&array[3],7,&mut cache));
+                assert!(!__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),3,&array[3],7,&mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst),calls+2);
+                cases.push("cut-refuses-retention");
+                let calls=CALLS.load(Ordering::SeqCst);
+                assert!(__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"other",7,&mut cache));
+                assert!(__ref_memo_key_evaluated(key_target,&object,object.as_object().unwrap(),"good",8,&mut cache));
+                let other=serde_json::json!({"extra":15});
+                assert!(__ref_memo_key_evaluated(key_target,&other,other.as_object().unwrap(),"good",7,&mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst),calls+3);
+                fn other_key(value: &__Value, object: &__Map, name: &str, cache: &mut __SearchCache) -> bool {
+                    !key_target(value,object,name,cache)
+                }
+                let calls=CALLS.load(Ordering::SeqCst);
+                assert!(!__ref_memo_key_evaluated(other_key,&object,object.as_object().unwrap(),"good",7,&mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst),calls+1);
+                let same_item=serde_json::json!(true);
+                let calls=CALLS.load(Ordering::SeqCst);
+                assert!(__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),0,&same_item,11,&mut cache));
+                assert!(__ref_memo_item_evaluated(item_target,&array,array.as_array().unwrap(),1,&same_item,11,&mut cache));
+                assert_eq!(CALLS.load(Ordering::SeqCst),calls+2);
+                cases.push("name-scope-container-index-separation");
+                let visits=cache.__ref_memo.visits; let cuts=cache.__ref_memo.cuts;
+                assert!(cache.__ref_memo.key_results.is_some() && cache.__ref_memo.item_results.is_some());
+                __ref_memo_clear_evaluated(&mut cache);
+                assert!(cache.__ref_memo.key_results.is_none() && cache.__ref_memo.item_results.is_none());
+                assert_eq!(cache.__ref_memo.visits,visits); assert_eq!(cache.__ref_memo.cuts,cuts);
+                cases.push("evaluated-clear-keeps-counters");
+                #verdict_probe
+                cases
+            }
+        }).unwrap()
+    }
+
+    #[test]
+    #[expect(
+        clippy::print_stdout,
+        reason = "retain structured functional compiler/source/lock provenance in the test receipt"
+    )]
+    fn generated_memo_lifecycle_controls_execute_on_held_graph() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (fixture, scoped) in [("revisited.json", false), ("scoped-revisited.json", true)] {
+            let schema: Json = serde_json::from_slice(
+                &fs::read(
+                    root.join("tests/support/fake_bidder/schemas/cache")
+                        .join(fixture),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let result = schema_build::execute_generated_control(
+                memo_control_expansion(&schema),
+                reference_lifecycle_probe(scoped),
+                &[
+                    "reference-15-16-17",
+                    "scalar-last-open-and-reused-address",
+                    "scalar-hit-pop",
+                    "panic-next-entry-reset",
+                    "context-drop-and-independent-owner",
+                ],
+            )
+            .unwrap();
+            println!("functional reference receipt {fixture}: {result}");
+        }
+        for (schema, array_case, dynamic) in [
+            (
+                json!({"type":"object","$ref":"#/$defs/base","$defs":{"base":{"properties":{"a":{}}}},"unevaluatedProperties":false}),
+                false,
+                false,
+            ),
+            (
+                json!({"type":"array","$ref":"#/$defs/base","$defs":{"base":{"prefixItems":[{}]}},"unevaluatedItems":false}),
+                true,
+                false,
+            ),
+            (
+                json!({"$dynamicAnchor":"node","type":"object","$ref":"#/$defs/base",
+                "$defs":{"base":{"properties":{"a":{},"scoped":{"$dynamicRef":"#node"}}}},
+                "unevaluatedProperties":false}),
+                false,
+                true,
+            ),
+        ] {
+            let expanded = memo_control_expansion(&schema);
+            if dynamic {
+                let text = quote::quote!(#expanded).to_string();
+                assert!(
+                    text.contains("fn __evaluation_scope") && text.contains("fn __dynamic_scope")
+                );
+            }
+            let result = schema_build::execute_generated_control(
+                expanded,
+                evaluated_lifecycle_probe(array_case, dynamic),
+                &[
+                    "evaluated-15-16-17",
+                    "cut-refuses-retention",
+                    "name-scope-container-index-separation",
+                    "evaluated-clear-keeps-counters",
+                    "schema-verdict-mutation-and-interleaving",
+                ],
+            )
+            .unwrap();
+            println!("functional evaluated receipt array={array_case}: {result}");
+        }
+    }
+
+    #[test]
+    fn generated_functional_harness_reports_runtime_assertion_failure() {
+        let probe = syn::parse_quote! {
+            pub(super) fn run_control() -> Vec<&'static str> {
+                panic!("known functional runtime assertion refusal");
+            }
+        };
+        let error = schema_build::execute_generated_control(
+            memo_control_expansion(&json!({})),
+            probe,
+            &["must-run"],
+        )
+        .unwrap_err();
+        assert!(error.starts_with("child failed:"), "{error}");
+        assert!(
+            error.contains("known functional runtime assertion refusal"),
+            "{error}"
+        );
+    }
 
     // Source tables fix accepts/refusals; lexical inputs distinguish JSON
     // refusals from schema refusals independently of the generated validator.
@@ -247,7 +594,7 @@ mod tests {
     fn compiler_metadata_requires_the_exact_local_package_and_manifest() {
         let vendor = Path::new("/reviewed/compiler");
         let original = json!({"packages": [{
-            "name": "jsonschema-macros-core", "version": "0.62.0",
+            "name": "jsonschema-macros-core", "version": "0.66.1",
             "source": null, "manifest_path": "/reviewed/compiler/Cargo.toml"
         }, {"name": "unrelated"}]});
         assert_eq!(
@@ -309,7 +656,7 @@ mod tests {
             .join("../..")
             .canonicalize()
             .unwrap();
-        let raw = fs::read(workspace.join("vendor/jsonschema-macros-core-0.62.0.crate")).unwrap();
+        let raw = fs::read(workspace.join("vendor/jsonschema-macros-core-0.66.1.crate")).unwrap();
         assert_eq!(hex::encode(Sha256::digest(&raw)), ARCHIVE_SHA256);
         let mut archive = tar::Archive::new(GzDecoder::new(raw.as_slice()));
         let mut files = BTreeMap::new();
@@ -319,7 +666,7 @@ mod tests {
             let relative = entry
                 .path()
                 .unwrap()
-                .strip_prefix("jsonschema-macros-core-0.62.0")
+                .strip_prefix("jsonschema-macros-core-0.66.1")
                 .unwrap()
                 .to_owned();
             assert!(!relative.as_os_str().is_empty());
@@ -363,11 +710,11 @@ mod tests {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let patch = workspace.join("vendor/patches").join(patch_name);
         let checksum = match patch_name {
-            "jsonschema-macros-core-0.62.0-type-check.patch" => {
+            "jsonschema-macros-core-0.66.1-type-check.patch" => {
                 "66ff2840a027d5a1b311ff68b66eeb0fd7a9220febb0e58a62109b54257632c5"
             }
-            "jsonschema-macros-core-0.62.0-regex-initialization.patch" => {
-                "781eed59d8ccabdbd0f848ba34f3a434899cc0508080927294878cae056cd4d6"
+            "jsonschema-macros-core-0.66.1-regex-initialization.patch" => {
+                "3e3e0a2265efab8f09526546279cda9e080fefbc53270ee3c7fa804cf570eef0"
             }
             EXPLICIT_CACHE_PATCH => EXPLICIT_CACHE_PATCH_SHA256,
             _ => panic!("unreviewed portable patch: {patch_name}"),
@@ -425,7 +772,7 @@ mod tests {
     fn portable_type_check_patch_recreates_the_reviewed_object_schema_file() {
         assert_portable_patch_recreates_historical_file(
             "src/codegen/object_schema.rs",
-            "jsonschema-macros-core-0.62.0-type-check.patch",
+            "jsonschema-macros-core-0.66.1-type-check.patch",
             TYPE_CHECK_SHA256,
         );
     }
@@ -434,7 +781,7 @@ mod tests {
     fn portable_regex_initialization_patch_recreates_the_reviewed_emit_root_file() {
         assert_portable_patch_recreates_historical_file(
             "src/codegen/emit_root.rs",
-            "jsonschema-macros-core-0.62.0-regex-initialization.patch",
+            "jsonschema-macros-core-0.66.1-regex-initialization.patch",
             INITIALIZATION_SHA256,
         );
     }
@@ -458,8 +805,8 @@ mod tests {
         );
         fs::write(temporary.path().join("LICENSE"), license).unwrap();
         for patch in [
-            "jsonschema-macros-core-0.62.0-type-check.patch",
-            "jsonschema-macros-core-0.62.0-regex-initialization.patch",
+            "jsonschema-macros-core-0.66.1-type-check.patch",
+            "jsonschema-macros-core-0.66.1-regex-initialization.patch",
         ] {
             apply_portable_compiler_patch(temporary.path(), patch);
         }

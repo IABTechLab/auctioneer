@@ -2,7 +2,7 @@
 
 ## Schema Compiler
 
-`jsonschema-macros-core/` contains the published 0.62.0 package from
+`jsonschema-macros-core/` contains the published 0.66.1 package from
 [Stranger6667/jsonschema](https://github.com/Stranger6667/jsonschema), with three
 separate compiler patches. It is excluded from the Auctioneer workspace and patched through
 the root manifest. It generates the controlled-native validators and the
@@ -11,8 +11,8 @@ qualify guest serving.
 
 The adjacent original `.crate` archive is retained for offline provenance
 verification. Its SHA-256 is
-`e869997df6b45ae196cfa9261861bd21f0b6cc786fc12e8e041e2f0ccf8690f7`.
-Its source revision is `24280ebc025661f9743d969c7ea51122e21f205a`.
+`294c4e3f8facc9cfdfb8782e7f63eb2748be44098fd41fa4e6642f01d1954517`.
+Its source revision is `0399b89fe0145d6be90492f513d6319b44d479bf`.
 All 298 published members are preserved. The upstream MIT license, fetched
 from that source revision, is added because the published package omits it.
 
@@ -26,7 +26,7 @@ Restoring the existing maintained type check prevents that arm from granting
 validation. No schema, coercion rule, runtime compiler or Auctioneer type prefilter
 is introduced. The extra check must be included in work/code-size qualification.
 
-Version 0.62.0 separates validity checks from phase-ordered errors. Its typed
+Version 0.62.0 introduced validity checks separate from phase-ordered errors. Its typed
 dispatch repairs some forbidden-type arms, but the unchanged numeric-union
 fixture fails to compile without the independent type-check patch. The rebase
 keeps the declared type check separate while preserving the new error phases.
@@ -50,13 +50,15 @@ shared regex constructors and returns `None` on a cached constructor error.
 Non-opted-in output keeps the existing ABI. The existing `syn` dependency
 enables structured mutable AST traversal for this isolated lowering pass.
 
-Version 0.62.0 also adds reference-result memoization and evaluation methods.
+Version 0.62.0 introduced reference-result memoization and evaluation methods.
 Explicit mode keeps the new memo results, visit counter and dynamic-scope
 identities inside the validator-specific context, preserving upstream
 container-identity keys and the sixteen-visit retention threshold. It does not
 call the runtime's thread-local memo helpers. Its boolean-only method contract
 now explicitly requires `evaluate = false`; opted-in evaluation is refused.
 Memo ownership does not establish a resource or work bound for recursive schemas.
+
+The compiler also emits internal unevaluated-reference memo calls in boolean-only mode. The reviewed ownership repair lowers the closed key/item memo operations into the same caller-owned context, with conditional maps/counters, scalar activation keys and next-entry unwind recovery matching the authenticated runtime source. Unknown operations, wrong arities and operations outside their emitted group still refuse. No evaluation method is added to the explicit-cache ABI. The [final source packet](../docs/testing/evidence/edgezero101-compiler-repair-packet.md) and [source/hash adoption decision](https://github.com/IABTechLab/auctioneer/issues/284#issuecomment-7903514577) do not establish numeric/resource applicability, coefficients, N1 or complete qualification.
 
 This patch changes exactly seven existing members: `Cargo.toml`,
 `Cargo.toml.orig`, `src/codegen.rs`, `src/context.rs`, `src/lib.rs`, and
@@ -92,18 +94,18 @@ the complete schema compatibility set, and target/resource qualification.
 ## Upgrades
 
 The portable changes are
-[`patches/jsonschema-macros-core-0.62.0-type-check.patch`](patches/jsonschema-macros-core-0.62.0-type-check.patch),
-[`patches/jsonschema-macros-core-0.62.0-regex-initialization.patch`](patches/jsonschema-macros-core-0.62.0-regex-initialization.patch),
-and [`patches/jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch`](patches/jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch).
+[`patches/jsonschema-macros-core-0.66.1-type-check.patch`](patches/jsonschema-macros-core-0.66.1-type-check.patch),
+[`patches/jsonschema-macros-core-0.66.1-regex-initialization.patch`](patches/jsonschema-macros-core-0.66.1-regex-initialization.patch),
+and [`patches/jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch`](patches/jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch).
 Their SHA-256 values match the portable compiler replay test pins:
 
 - Type-check: `66ff2840a027d5a1b311ff68b66eeb0fd7a9220febb0e58a62109b54257632c5`.
-- Regex initialization: `781eed59d8ccabdbd0f848ba34f3a434899cc0508080927294878cae056cd4d6`.
-- Explicit cache: `3a2176665de3cb2a51d4992e71de5b3181c819586e17cc7de637647737589992`.
+- Regex initialization: `3e3e0a2265efab8f09526546279cda9e080fefbc53270ee3c7fa804cf570eef0`.
+- Explicit cache: `f1e6a556a917a41c08b792ec44df56b30db394f34b11734a0c86379b1aa3b000`.
 
-The original 0.58.6 and 0.61.2 archives, unversioned compiler patches and
-versioned 0.61.2 patches remain historical artifacts. They are not the active
-compiler pins. Published 0.62.0 snapshots
+The original 0.58.6, 0.61.2 and 0.62.0 archives, unversioned compiler patches and
+versioned 0.61.2 and 0.62.0 patches remain historical artifacts. They are not the active
+compiler pins. Published 0.66.1 snapshots
 come unchanged from its original archive, not from recapturing patched output.
 
 Integration tests replay them in order against fresh published source and
@@ -116,12 +118,12 @@ For a new upstream version, retain the new original package and its checksum,
 refresh the expanded source, then rebase all three patches in order. From the repository root:
 
 ```sh
-git apply --check --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.62.0-type-check.patch
-git apply --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.62.0-type-check.patch
-git apply --check --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.62.0-regex-initialization.patch
-git apply --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.62.0-regex-initialization.patch
-git apply --check --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch
-git apply --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch
+git apply --check --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.66.1-type-check.patch
+git apply --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.66.1-type-check.patch
+git apply --check --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.66.1-regex-initialization.patch
+git apply --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.66.1-regex-initialization.patch
+git apply --check --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch
+git apply --directory=vendor/jsonschema-macros-core vendor/patches/jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch
 ```
 
 Update the exact version, archive and patched-file pins only in that reviewed

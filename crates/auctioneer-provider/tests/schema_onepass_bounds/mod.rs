@@ -95,7 +95,7 @@ pub(crate) fn retained_tables_with_word(
     }
     // Locked onepass.rs:725-726 shrinks both buffers before success; its
     // Transition(u64) and transparent u32 StateID occupy eight/four bytes.
-    // Rust 1.98.1 Vec::shrink_to_fit -> RawVec::shrink_unchecked -> Global
+    // Rust 1.100.1 Vec::shrink_to_fit -> RawVec::shrink_unchecked -> Global
     // requests exactly len * width on success (failure diverges). This is
     // not a generic Vec promise, constructor peak, inline DFA or shared NFA.
     if !matches!(word.bytes, 4 | 8) || word.alignment != word.bytes {

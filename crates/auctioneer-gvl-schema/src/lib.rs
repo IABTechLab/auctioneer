@@ -1272,10 +1272,7 @@ pub fn select_retained_versions(
 /// Propagates the underlying `std::fs` error when a rename, removal,
 /// or parent-directory fsync fails.
 pub fn recover_gvl_archive(archive_dir: &Path) -> io::Result<()> {
-    let mut old_name = archive_dir
-        .file_name()
-        .map(OsStr::to_os_string)
-        .unwrap_or_default();
+    let mut old_name = archive_dir.file_name().map_or_default(OsStr::to_os_string);
     old_name.push(".old");
     let old_dir = archive_dir.with_file_name(old_name);
     match (archive_dir.exists(), old_dir.exists()) {

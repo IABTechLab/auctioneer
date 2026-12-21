@@ -102,10 +102,6 @@ impl Default for AuctionDisclosureScope {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for AuctionDisclosureScope {
     fn drop(&mut self) {
         self.finish(CompletionStatus::Cancelled);
@@ -650,10 +646,6 @@ mod tests {
 
     struct HeldResource(&'static str);
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for HeldResource {
         fn drop(&mut self) {
             EVENTS.with(|events| events.borrow_mut().push(self.0));

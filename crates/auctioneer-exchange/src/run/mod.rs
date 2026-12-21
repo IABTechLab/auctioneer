@@ -175,8 +175,9 @@ pub async fn run_auction(
                     .ok()
                     .and_then(|index| ctx.bidder_bindings.get(index))
                     .filter(|binding| !binding.implementation.is_empty())
-                    .map(|binding| source.restrictions(bidder.as_str(), binding.implementation))
-                    .unwrap_or_default();
+                    .map_or_default(|binding| {
+                        source.restrictions(bidder.as_str(), binding.implementation)
+                    });
                 decision.restrict(ceilings);
             }
             decision
@@ -1707,7 +1708,7 @@ fn apply_targeting(
     let media_type_granularity: BTreeMap<&str, PriceGranularity> = targeting_cfg
         .and_then(|t| t.other.get("mediatypepricegranularity"))
         .and_then(serde_json::Value::as_object)
-        .map(|m| {
+        .map_or_default(|m| {
             let mut out: BTreeMap<&str, PriceGranularity> = BTreeMap::new();
             for (key, scope) in [
                 ("banner", PriceGranularityScope::Banner),
@@ -1720,8 +1721,7 @@ fn apply_targeting(
                 }
             }
             out
-        })
-        .unwrap_or_default();
+        });
     // Prefix resolution: request-level > account-level >
     // default `"hb"`. `truncate_target_attribute` comes from the
     // account when set; `build_keys` falls back to `MAX_KEY_LENGTH`

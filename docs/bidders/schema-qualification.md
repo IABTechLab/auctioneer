@@ -39,7 +39,7 @@ the selected validators for separately funded native admission. New guest
 publications remain excluded. The checkpoint narrative below predates this
 amendment and is not a statement that the formal engine gate has passed.
 
-**Status: patched compiler under qualification.** The current 0.62.0 compiler
+**Status: patched compiler under qualification.** The current 0.66.1 compiler
 retains the approved numeric-type, initialization and explicit-cache patches;
 complete engine and resource certification remain pending. Normal native
 serving uses the separately funded tested-reservation contract from the

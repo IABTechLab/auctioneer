@@ -164,10 +164,6 @@ impl AsyncWrite for TrackedIo {
 struct Driver {
     task: ManagedTask,
 }
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for Driver {
     fn drop(&mut self) {
         self.task.abort();

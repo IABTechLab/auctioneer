@@ -275,7 +275,58 @@ mod tests {
         names
     }
 
+    fn owned_conformance_fixture(owner: &Path, value: &str) -> bool {
+        let path = Path::new(value);
+        let parts: Vec<_> = path.components().collect();
+        let [
+            Component::Normal(tests),
+            Component::Normal(conformance),
+            Component::Normal(lane),
+            Component::Normal(file),
+        ] = parts.as_slice()
+        else {
+            return false;
+        };
+        if *tests != "tests"
+            || *conformance != "conformance"
+            || (*lane != "pass" && *lane != "fail")
+            || Path::new(file)
+                .extension()
+                .is_none_or(|extension| extension != "rs")
+            || parts
+                .iter()
+                .copied()
+                .map(Component::as_os_str)
+                .collect::<PathBuf>()
+                .as_os_str()
+                != value
+            || !fs::symlink_metadata(owner).is_ok_and(|metadata| metadata.is_dir())
+        {
+            return false;
+        }
+        let mut current = owner.to_owned();
+        for (index, part) in parts.iter().enumerate() {
+            current.push(part);
+            let Ok(metadata) = fs::symlink_metadata(&current) else {
+                return false;
+            };
+            if (index == 3 && !metadata.is_file()) || (index != 3 && !metadata.is_dir()) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn references(stream: TokenStream, names: &ProductionNames, found: &mut BTreeSet<String>) {
+        references_in_owner(stream, names, found, None);
+    }
+
+    fn references_in_owner(
+        stream: TokenStream,
+        names: &ProductionNames,
+        found: &mut BTreeSet<String>,
+        crate_root: Option<&Path>,
+    ) {
         let tokens: Vec<_> = stream.into_iter().collect();
         for (start, token) in tokens.iter().enumerate() {
             if !matches!(token, TokenTree::Ident(word) if word == "use") {
@@ -321,7 +372,9 @@ mod tests {
         }
         for token in tokens {
             match token {
-                TokenTree::Group(group) => references(group.stream(), names, found),
+                TokenTree::Group(group) => {
+                    references_in_owner(group.stream(), names, found, crate_root);
+                }
                 TokenTree::Ident(ident) => {
                     let name = ident.to_string();
                     if names.constructors.contains(&name) {
@@ -334,46 +387,61 @@ mod tests {
                     }
                 }
                 TokenTree::Literal(token_literal) => {
-                    let Ok(literal) = syn::parse_str::<syn::Lit>(&token_literal.to_string()) else {
-                        continue;
-                    };
-                    let value = if let syn::Lit::Str(value) = literal {
-                        value.value()
-                    } else if let syn::Lit::ByteStr(value) = literal {
-                        String::from_utf8_lossy(&value.value()).into_owned()
-                    } else if let syn::Lit::CStr(value) = literal {
-                        value.value().to_string_lossy().into_owned()
-                    } else {
-                        continue;
-                    };
-                    text_references(&value, names, found);
-                    if names.contains_identity(&value) || names.constructors.contains(&value) {
-                        found.insert(value.clone());
-                    }
-                    let query = value
-                        .split_once('?')
-                        .map_or(value.as_str(), |(_, query)| query);
-                    for (_, parameter) in form_urlencoded::parse(query.as_bytes()) {
-                        if names.contains_identity(parameter.as_ref()) {
-                            found.insert(parameter.into_owned());
-                        }
-                    }
-                    if value.contains('/') || value.contains('\\') {
-                        for component in value.split(['/', '\\']) {
-                            let stem = component.split('.').next().unwrap();
-                            if names.contains_identity(stem) {
-                                found.insert(stem.into());
-                            }
-                        }
-                    }
-                    // Embedded Rust/JSON fixtures may themselves contain quoted
-                    // identities. Tokenize those rather than matching prose words.
-                    if let Ok(nested) = value.parse::<TokenStream>() {
-                        references(nested, names, found);
-                    }
+                    literal_references(&token_literal, names, found, crate_root);
                 }
                 TokenTree::Punct(_) => (),
             }
+        }
+    }
+
+    fn literal_references(
+        token_literal: &proc_macro2::Literal,
+        names: &ProductionNames,
+        found: &mut BTreeSet<String>,
+        crate_root: Option<&Path>,
+    ) {
+        let Ok(literal) = syn::parse_str::<syn::Lit>(&token_literal.to_string()) else {
+            return;
+        };
+        let value = if let syn::Lit::Str(value) = literal {
+            value.value()
+        } else if let syn::Lit::ByteStr(value) = literal {
+            String::from_utf8_lossy(&value.value()).into_owned()
+        } else if let syn::Lit::CStr(value) = literal {
+            value.value().to_string_lossy().into_owned()
+        } else {
+            return;
+        };
+        // Only filename identity heuristics depend on the owned path.
+        // Query, structured and nested data checks always consume the literal.
+        let fixture_path = crate_root.is_some_and(|root| owned_conformance_fixture(root, &value));
+        if !fixture_path {
+            identity_text(&value, names, found);
+        }
+        structured_text_references(&value, names, found);
+        if names.contains_identity(&value) || names.constructors.contains(&value) {
+            found.insert(value.clone());
+        }
+        let query = value
+            .split_once('?')
+            .map_or(value.as_str(), |(_, query)| query);
+        for (_, parameter) in form_urlencoded::parse(query.as_bytes()) {
+            if names.contains_identity(parameter.as_ref()) {
+                found.insert(parameter.into_owned());
+            }
+        }
+        if !fixture_path && (value.contains('/') || value.contains('\\')) {
+            for component in value.split(['/', '\\']) {
+                let stem = component.split('.').next().unwrap();
+                if names.contains_identity(stem) {
+                    found.insert(stem.into());
+                }
+            }
+        }
+        // Embedded Rust/JSON fixtures may themselves contain quoted
+        // identities. Tokenize those rather than matching prose words.
+        if let Ok(nested) = value.parse::<TokenStream>() {
+            references_in_owner(nested, names, found, crate_root);
         }
     }
 
@@ -420,6 +488,14 @@ mod tests {
 
     fn text_references(text: &str, names: &ProductionNames, found: &mut BTreeSet<String>) {
         identity_text(text, names, found);
+        structured_text_references(text, names, found);
+    }
+
+    fn structured_text_references(
+        text: &str,
+        names: &ProductionNames,
+        found: &mut BTreeSet<String>,
+    ) {
         if let Ok(document) = serde_json::from_str::<Value>(text) {
             json_references(&document, names, found);
         }
@@ -541,10 +617,12 @@ mod tests {
         let crates = owner.parent().unwrap();
         let names = production_names(&owner.join("src/bidders"));
         let mut files = Vec::new();
+        let mut component_roots = Vec::new();
         for entry in fs::read_dir(crates).unwrap() {
             let path = entry.unwrap().path();
             if path != owner && path.join("Cargo.toml").is_file() {
                 component_files(&path, &mut files);
+                component_roots.push(path);
             }
         }
         component_files(&crates.parent().unwrap().join(".github"), &mut files);
@@ -572,12 +650,16 @@ mod tests {
             let source = fs::read_to_string(&path).unwrap();
             let mut found = BTreeSet::new();
             match path.extension().unwrap().to_str().unwrap() {
-                "rs" => references(
+                "rs" => references_in_owner(
                     source
                         .parse()
                         .unwrap_or_else(|error| panic!("parse {}: {error}", path.display())),
                     &names,
                     &mut found,
+                    component_roots
+                        .iter()
+                        .find(|root| path.starts_with(root))
+                        .map(PathBuf::as_path),
                 ),
                 "json" => {
                     if let Ok(value) = serde_json::from_str::<Value>(&source) {
@@ -660,6 +742,231 @@ mod tests {
         }
         assert!(owned_test_targets(
             &toml::toml! { [[test]] name = "fake_contract" path = "tests/contract.rs" }.into()
+        ));
+    }
+
+    fn owned_fixture_context() -> tempfile::TempDir {
+        let owner = tempfile::tempdir().unwrap();
+        let directory = owner.path().join("tests/conformance/fail");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("supplier.rs"),
+            quote::quote!(
+                fn fixture() {}
+            )
+            .to_string(),
+        )
+        .unwrap();
+        owner
+    }
+
+    fn fixture_names() -> ProductionNames {
+        ProductionNames {
+            identities: BTreeSet::from(["supplier".to_owned()]),
+            constructors: BTreeSet::from(["SupplierBidder".to_owned()]),
+        }
+    }
+
+    fn classified_fixture_literal(owner: &Path, value: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        references_in_owner(
+            quote::quote!(const CASE: &str = #value;),
+            &fixture_names(),
+            &mut found,
+            Some(owner),
+        );
+        found
+    }
+
+    #[test]
+    fn owned_fixture_literal_keeps_overlapping_query_metadata_checked() {
+        let owner = owned_fixture_context();
+        let ordinary = "tests/conformance/fail/supplier.rs";
+        assert!(owned_conformance_fixture(owner.path(), ordinary));
+        assert!(classified_fixture_literal(owner.path(), ordinary).is_empty());
+        let overlap = "tests/conformance/fail/control?bidder=supplier&source=.rs";
+        fs::write(
+            owner.path().join(overlap),
+            quote::quote!(
+                fn fixture() {}
+            )
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            fs::symlink_metadata(owner.path().join(overlap))
+                .unwrap()
+                .is_file()
+        );
+        assert!(owned_conformance_fixture(owner.path(), overlap));
+        assert_eq!(
+            classified_fixture_literal(owner.path(), overlap),
+            BTreeSet::from(["supplier".to_owned()]),
+            "a regular owned filename cannot hide query metadata on the same literal"
+        );
+        assert!(classified_fixture_literal(owner.path(), ordinary).is_empty());
+    }
+
+    #[test]
+    fn owned_fixture_literals_require_complete_regular_crate_paths() {
+        let owner = owned_fixture_context();
+        let valid = "tests/conformance/fail/supplier.rs";
+        assert!(owned_conformance_fixture(owner.path(), valid));
+        assert!(classified_fixture_literal(owner.path(), valid).is_empty());
+        let pass = "tests/conformance/pass/supplier.rs";
+        fs::create_dir_all(owner.path().join("tests/conformance/pass")).unwrap();
+        fs::write(
+            owner.path().join(pass),
+            quote::quote!(
+                fn fixture() {}
+            )
+            .to_string(),
+        )
+        .unwrap();
+        assert!(owned_conformance_fixture(owner.path(), pass));
+        assert!(classified_fixture_literal(owner.path(), pass).is_empty());
+        for malformed in [
+            "supplier",
+            "./tests/conformance/fail/supplier.rs",
+            "tests//conformance/fail/supplier.rs",
+            "tests/conformance/fail/../supplier.rs",
+            "tests/conformance/other/supplier.rs",
+            "src/supplier.rs",
+            "tests/conformance/fail/missing_supplier.rs",
+            "tests/conformance/fail/supplier.stderr",
+        ] {
+            assert!(
+                !owned_conformance_fixture(owner.path(), malformed),
+                "{malformed}"
+            );
+        }
+        for refused in [
+            "supplier",
+            "./tests/conformance/fail/supplier.rs",
+            "tests//conformance/fail/supplier.rs",
+            "tests/conformance/fail/../supplier.rs",
+            "tests/conformance/other/supplier.rs",
+            "src/supplier.rs",
+            "tests/conformance/fail/supplier.stderr",
+        ] {
+            assert_eq!(
+                classified_fixture_literal(owner.path(), refused),
+                BTreeSet::from(["supplier".to_owned()]),
+                "{refused}"
+            );
+        }
+        let absolute = owner.path().join(valid);
+        assert!(!owned_conformance_fixture(
+            owner.path(),
+            absolute.to_str().unwrap()
+        ));
+        assert!(!classified_fixture_literal(owner.path(), absolute.to_str().unwrap()).is_empty());
+        let foreign = tempfile::tempdir().unwrap();
+        assert!(!owned_conformance_fixture(foreign.path(), valid));
+        assert_eq!(
+            classified_fixture_literal(foreign.path(), valid),
+            BTreeSet::from(["supplier".to_owned()])
+        );
+        let file = owner.path().join(valid);
+        assert!(file.is_file());
+        fs::remove_file(&file).unwrap();
+        assert!(!owned_conformance_fixture(owner.path(), valid));
+        assert!(!classified_fixture_literal(owner.path(), valid).is_empty());
+        fs::create_dir_all(&file).unwrap();
+        assert!(!owned_conformance_fixture(owner.path(), valid));
+        assert!(!classified_fixture_literal(owner.path(), valid).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_fixture_literals_refuse_symlink_files_and_ancestors() {
+        use std::os::unix::fs::symlink;
+        let owner = owned_fixture_context();
+        let valid = "tests/conformance/fail/supplier.rs";
+        assert!(owned_conformance_fixture(owner.path(), valid));
+        let file = owner.path().join(valid);
+        let saved = file.with_extension("saved");
+        fs::rename(&file, &saved).unwrap();
+        symlink(&saved, &file).unwrap();
+        assert!(!owned_conformance_fixture(owner.path(), valid));
+        assert!(!classified_fixture_literal(owner.path(), valid).is_empty());
+        assert!(
+            fs::symlink_metadata(&file)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        fs::remove_file(&file).unwrap();
+        fs::rename(&saved, &file).unwrap();
+        assert!(owned_conformance_fixture(owner.path(), valid));
+        let directory = owner.path().join("tests/conformance");
+        let moved = owner.path().join("tests/saved");
+        fs::rename(&directory, &moved).unwrap();
+        symlink(&moved, &directory).unwrap();
+        assert!(!owned_conformance_fixture(owner.path(), valid));
+        assert!(!classified_fixture_literal(owner.path(), valid).is_empty());
+        let aliases = tempfile::tempdir().unwrap();
+        let alias = aliases.path().join("owner");
+        symlink(owner.path(), &alias).unwrap();
+        assert!(!owned_conformance_fixture(&alias, valid));
+    }
+
+    #[test]
+    fn owned_fixture_literals_keep_source_contents_and_other_guards_checked() {
+        let owner = owned_fixture_context();
+        let valid = "tests/conformance/fail/supplier.rs";
+        let names = fixture_names();
+        for source in [
+            quote::quote!(
+                use bidder::supplier;
+            ),
+            quote::quote!(
+                fn fixture() {
+                    let _ = SupplierBidder;
+                }
+            ),
+            quote::quote!(
+                const OWNER: &str = "supplier";
+            ),
+        ] {
+            assert!(classified_fixture_literal(owner.path(), valid).is_empty());
+            fs::write(owner.path().join(valid), source.to_string()).unwrap();
+            let mut files = Vec::new();
+            component_files(owner.path(), &mut files);
+            assert_eq!(files, vec![owner.path().join(valid)]);
+            let mut found = BTreeSet::new();
+            references_in_owner(
+                fs::read_to_string(&files[0]).unwrap().parse().unwrap(),
+                &names,
+                &mut found,
+                Some(owner.path()),
+            );
+            assert_eq!(found.len(), 1);
+        }
+        for embedded in [
+            serde_json::json!({"implementation":"supplier"}).to_string(),
+            toml::toml! { implementation = "supplier" }.to_string(),
+            quote::quote!(
+                use bidder::supplier;
+            )
+            .to_string(),
+        ] {
+            let mut found = BTreeSet::new();
+            references_in_owner(
+                quote::quote!(const CASE: &str = #valid; const DATA: &str = #embedded;),
+                &names,
+                &mut found,
+                Some(owner.path()),
+            );
+            assert_eq!(found, BTreeSet::from(["supplier".to_owned()]));
+        }
+        let source = quote::quote!(const CASE: &str = #valid; include!("private.rs"););
+        assert_eq!(handwired_modules(&source.to_string()), ["include!"]);
+        assert!(owned_test_targets(
+            &toml::toml! { [[test]] name = "fake_contract" path = "tests/contract.rs" }.into(),
+        ));
+        assert!(!owned_test_targets(
+            &toml::toml! { [[test]] name = "fake_contract" path = "../foreign/contract.rs" }.into(),
         ));
     }
 

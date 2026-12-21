@@ -624,10 +624,6 @@ impl Future for CountedSleep<'_> {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for CountedSleep<'_> {
     fn drop(&mut self) {
         if !self.completed {

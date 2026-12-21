@@ -14,14 +14,41 @@ fn test_panic(value: &str) -> bool {
 }
 
 #[cfg(test)]
+use std::cell::Cell;
+
+#[cfg(test)]
+thread_local! {
+    static FORMAT_CALLS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+fn counted_format(value: &str) -> bool {
+    FORMAT_CALLS.with(|calls| {
+        let count = calls
+            .get()
+            .expect("a counted validation owns the callback counter");
+        calls.set(Some(count.checked_add(1).unwrap()));
+    });
+    assert_ne!(
+        value, "panic",
+        "deliberately injected counted callback panic"
+    );
+    value == "allowed"
+}
+
+#[cfg(test)]
 mod tests {
+    use quote::quote;
     use serde_json::json;
+    use std::any::Any;
+    use std::cell::Cell;
     use std::collections::BTreeSet;
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::fs;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
     use std::path::Path;
     use std::process::Command;
     use std::sync::Barrier;
-    use std::thread;
+    use std::thread::{self, LocalKey};
     use syn::visit_mut::{self, VisitMut};
 
     fn expanded(schema: &serde_json::Value, options: &str) -> syn::File {
@@ -108,6 +135,252 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn inline_control_items(syntax: &syn::File) -> impl Iterator<Item = &syn::Item> {
+        syntax
+            .items
+            .iter()
+            .filter_map(|candidate| {
+                let syn::Item::Mod(module) = candidate else {
+                    return None;
+                };
+                module.content.as_ref().map(|(_, items)| items)
+            })
+            .flatten()
+    }
+
+    fn expected_memo_functions(expected: &BTreeSet<&str>) -> BTreeSet<String> {
+        let mut expected_functions = BTreeSet::new();
+        if expected.contains("results") {
+            expected_functions.extend([
+                "__ref_memo_key",
+                "__ref_memo_end_scalar",
+                "__ref_memo_clear_scalar",
+                "__ref_memo_clear",
+                "__ref_memo_clear_in_scope",
+                "__ref_memo_is_valid",
+                "__ref_memo_is_valid_in_scope",
+            ]);
+        }
+        if expected.contains("scopes") {
+            expected_functions.insert("__ref_memo_scope");
+        }
+        if expected.contains("key_results") {
+            expected_functions.extend([
+                "__ref_memo_clear_evaluated",
+                "__ref_memo_cut",
+                "__ref_memo_key_evaluated",
+                "__ref_memo_item_evaluated",
+            ]);
+        }
+        expected_functions.into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn reference_and_evaluated_memo_state_is_conditional_and_context_owned() {
+        use quote::quote;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let refs: serde_json::Value = serde_json::from_slice(
+            &fs::read(root.join("tests/support/fake_bidder/schemas/cache/revisited.json")).unwrap(),
+        )
+        .unwrap();
+        let evaluated = json!({"type":"object", "$ref":"#/$defs/base",
+            "$defs":{"base":{"properties":{"a":{}}}}, "unevaluatedProperties":false});
+        let mut mixed: serde_json::Value = serde_json::from_slice(
+            &fs::read(root.join("tests/support/fake_bidder/schemas/cache/scoped-revisited.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            mixed["$defs"]["node"]
+                .as_object_mut()
+                .unwrap()
+                .remove("additionalProperties"),
+            Some(json!(false))
+        );
+        mixed["$defs"]["node"]["unevaluatedProperties"] = json!(false);
+        mixed["unevaluatedProperties"] = json!(false);
+        for (schema, expected) in [
+            (json!({"type":"string"}), BTreeSet::new()),
+            (
+                refs,
+                BTreeSet::from([
+                    "visits",
+                    "results",
+                    "scoped_results",
+                    "scopes",
+                    "scalar_scopes",
+                ]),
+            ),
+            (
+                evaluated,
+                BTreeSet::from(["visits", "key_results", "item_results", "cuts"]),
+            ),
+            (
+                mixed,
+                BTreeSet::from([
+                    "visits",
+                    "results",
+                    "scoped_results",
+                    "scalar_scopes",
+                    "scopes",
+                    "key_results",
+                    "item_results",
+                    "cuts",
+                ]),
+            ),
+        ] {
+            let literal = syn::LitStr::new(&schema.to_string(), proc_macro2::Span::call_site());
+            let syntax: syn::File = syn::parse2(jsonschema_macros_core::expand(
+                quote! { schema = #literal, draft = Draft202012,
+                    pattern_options = { engine = regex, cache = explicit },
+                    methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+                }, quote! { struct MemoGroups; },
+            )).unwrap();
+            let memo: Vec<_> = inline_control_items(&syntax)
+                .filter_map(|item| {
+                    let syn::Item::Struct(definition) = item else {
+                        return None;
+                    };
+                    (definition.ident == "__RefMemo").then_some(definition)
+                })
+                .collect();
+            assert_eq!(memo.len(), usize::from(!expected.is_empty()));
+            let fields: BTreeSet<_> = memo
+                .iter()
+                .flat_map(|item| item.fields.iter())
+                .map(|field| field.ident.as_ref().unwrap().to_string())
+                .collect();
+            let functions: BTreeSet<_> = inline_control_items(&syntax)
+                .filter_map(|item| {
+                    let syn::Item::Fn(function) = item else {
+                        return None;
+                    };
+                    function
+                        .sig
+                        .ident
+                        .to_string()
+                        .starts_with("__ref_memo_")
+                        .then(|| function.sig.ident.to_string())
+                })
+                .collect();
+            assert_eq!(functions, expected_memo_functions(&expected));
+            assert_eq!(
+                fields,
+                expected.into_iter().map(str::to_owned).collect(),
+                "{schema}"
+            );
+        }
+    }
+
+    #[derive(Default)]
+    struct ClosedMemoCalls {
+        errors: Vec<String>,
+        callbacks: usize,
+        memo: bool,
+    }
+    impl VisitMut for ClosedMemoCalls {
+        fn visit_macro_mut(&mut self, i: &mut syn::Macro) {
+            if i.path
+                .segments
+                .last()
+                .is_some_and(|part| part.ident == "compile_error")
+            {
+                self.errors
+                    .push(i.parse_body::<syn::LitStr>().unwrap().value());
+            }
+            visit_mut::visit_macro_mut(self, i);
+        }
+        fn visit_expr_call_mut(&mut self, i: &mut syn::ExprCall) {
+            if matches!(i.func.as_ref(), syn::Expr::Path(path)
+                if path.path.segments.iter().map(|part| part.ident.to_string()).eq(["crate","target"]))
+            {
+                self.callbacks = self.callbacks.checked_add(1).unwrap();
+            }
+            visit_mut::visit_expr_call_mut(self, i);
+        }
+        fn visit_item_struct_mut(&mut self, i: &mut syn::ItemStruct) {
+            self.memo |= i.ident == "__RefMemo";
+            visit_mut::visit_item_struct_mut(self, i);
+        }
+    }
+    fn inspect_closed_memo(
+        schema: &serde_json::Value,
+        callback: &proc_macro2::TokenStream,
+    ) -> ClosedMemoCalls {
+        let schema_literal = syn::LitStr::new(&schema.to_string(), proc_macro2::Span::call_site());
+        let mut syntax: syn::File = syn::parse2(jsonschema_macros_core::expand(
+            quote! {
+                schema=#schema_literal,draft=Draft202012,validate_formats=true,
+                formats={"named" => #callback},pattern_options={engine=regex,cache=explicit},
+                methods={is_valid=true,validate=false,iter_errors=false,evaluate=false}
+            },
+            quote! { struct ClosedMemo; },
+        ))
+        .unwrap();
+        let mut result = ClosedMemoCalls::default();
+        result.visit_file_mut(&mut syntax);
+        result
+    }
+
+    #[test]
+    fn closed_memo_lowering_rejects_unknown_wrong_arity_and_unemitted_operations() {
+        use quote::quote;
+        let mut refs: serde_json::Value = serde_json::from_slice(
+            &fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/support/fake_bidder/schemas/cache/revisited.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        refs["$defs"]["node"]["properties"]["value"] = json!({"type":"string","format":"named"});
+        let evaluated = json!({"type":"object","$ref":"#/$defs/base",
+            "$defs":{"base":{"properties":{"a":{"type":"string","format":"named"}}}},"unevaluatedProperties":false});
+        for (schema, operations) in [
+            (
+                refs,
+                vec![
+                    quote!(::__ref_memo::clear),
+                    quote!(::__ref_memo::clear_in_scope),
+                    quote!(::__ref_memo::is_valid),
+                    quote!(::__ref_memo::is_valid_in_scope),
+                ],
+            ),
+            (
+                evaluated,
+                vec![
+                    quote!(::__ref_memo::clear_evaluated),
+                    quote!(::__ref_memo::cut),
+                    quote!(::__ref_memo::key_evaluated),
+                    quote!(::__ref_memo::item_evaluated),
+                ],
+            ),
+        ] {
+            let positive = inspect_closed_memo(&schema, &quote!(crate::target));
+            assert!(positive.errors.is_empty() && positive.callbacks > 0 && positive.memo);
+            let unknown = inspect_closed_memo(&schema, &quote!(::__ref_memo::unknown));
+            assert_eq!(
+                unknown.errors,
+                ["explicit cache lowering: unknown reference memo operation"]
+            );
+            for callback in operations {
+                let negative = inspect_closed_memo(&schema, &callback);
+                assert_eq!(
+                    negative.errors,
+                    ["explicit cache lowering: unexpected reference memo arity"]
+                );
+            }
+        }
+        let plain = json!({"type":"string","format":"named"});
+        let positive = inspect_closed_memo(&plain, &quote!(crate::target));
+        assert!(positive.errors.is_empty() && positive.callbacks > 0 && !positive.memo);
+        let missing = inspect_closed_memo(&plain, &quote!(::__ref_memo::scope));
+        assert_eq!(
+            missing.errors,
+            ["explicit cache lowering: reference memo operation outside emitted group"]
+        );
     }
 
     #[test]
@@ -774,5 +1047,405 @@ mod tests {
                 });
             }
         });
+    }
+
+    struct FormatCallGuard {
+        counter: &'static LocalKey<Cell<Option<usize>>>,
+    }
+
+    impl FormatCallGuard {
+        fn new() -> Self {
+            super::FORMAT_CALLS.with(|calls| {
+                assert_eq!(
+                    calls.get(),
+                    None,
+                    "no counter may leak from another validation"
+                );
+                calls.set(Some(0));
+            });
+            Self {
+                counter: &super::FORMAT_CALLS,
+            }
+        }
+
+        fn count(&self) -> usize {
+            self.counter.with(|calls| calls.get().unwrap())
+        }
+    }
+
+    impl Drop for FormatCallGuard {
+        fn drop(&mut self) {
+            self.counter.with(|calls| calls.set(None));
+        }
+    }
+
+    fn assert_counted(
+        expected: bool,
+        expected_calls: usize,
+        context: (&str, &serde_json::Value),
+        validate: impl FnOnce() -> bool,
+    ) {
+        let calls = FormatCallGuard::new();
+        assert_eq!(validate(), expected, "independent schema verdict");
+        assert_eq!(
+            calls.count(),
+            expected_calls,
+            "real format callback invocations: {context:?}"
+        );
+    }
+
+    fn panic_message(payload: &(dyn Any + Send)) -> &str {
+        payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap()
+    }
+
+    fn assert_counted_panic(validate: impl FnOnce() -> bool) {
+        let observed = Cell::new(None);
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            let calls = FormatCallGuard::new();
+            let payload = catch_unwind(AssertUnwindSafe(validate)).unwrap_err();
+            observed.set(Some(calls.count()));
+            resume_unwind(payload);
+        }));
+        super::FORMAT_CALLS.with(|calls| assert_eq!(calls.get(), None));
+        assert_eq!(
+            observed.get(),
+            Some(1),
+            "the registered callback must run once before panic"
+        );
+        let payload = panic.unwrap_err();
+        let message = panic_message(payload.as_ref());
+        assert!(
+            message.contains("deliberately injected counted callback panic"),
+            "panic must come from the registered counted format callback"
+        );
+    }
+
+    fn counted_runtime(schema: &serde_json::Value) -> jsonschema::Validator {
+        jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_format("counted", crate::counted_format)
+            .should_validate_formats(true)
+            .build(schema)
+            .unwrap()
+    }
+
+    fn assert_counted_call_correspondence(schema: &serde_json::Value, operation: &str) {
+        use quote::quote;
+        #[derive(Default)]
+        struct Calls {
+            callback: usize,
+            memo: usize,
+            operation: String,
+        }
+        impl VisitMut for Calls {
+            fn visit_expr_call_mut(&mut self, i: &mut syn::ExprCall) {
+                if let syn::Expr::Path(path) = i.func.as_ref() {
+                    let names: Vec<_> = path
+                        .path
+                        .segments
+                        .iter()
+                        .map(|part| part.ident.to_string())
+                        .collect();
+                    if names == ["crate", "counted_format"] {
+                        self.callback = self.callback.checked_add(1).unwrap();
+                    }
+                    if names.last() == Some(&self.operation) {
+                        self.memo = self.memo.checked_add(1).unwrap();
+                    }
+                }
+                visit_mut::visit_expr_call_mut(self, i);
+            }
+        }
+        for explicit in [false, true] {
+            let schema_literal =
+                syn::LitStr::new(&schema.to_string(), proc_macro2::Span::call_site());
+            let cache = explicit.then(|| quote!(cache = explicit,));
+            let mut syntax: syn::File = syn::parse2(jsonschema_macros_core::expand(
+                quote! { schema=#schema_literal,draft=Draft202012,validate_formats=true,
+                    formats={"counted" => crate::counted_format},
+                    pattern_options={engine=regex,#cache},
+                    methods={is_valid=true,validate=false,iter_errors=false,evaluate=false}
+                },
+                quote! { struct CountedCallCorrespondence; },
+            ))
+            .unwrap();
+            let mut calls = Calls {
+                operation: if explicit {
+                    format!("__ref_memo_{operation}")
+                } else {
+                    operation.to_owned()
+                },
+                ..Calls::default()
+            };
+            calls.visit_file_mut(&mut syntax);
+            assert_eq!(
+                calls.callback, 1,
+                "one actual registered string-format call site"
+            );
+            assert!(
+                calls.memo > 0,
+                "the actual {operation} i must be present before interpreting counts"
+            );
+        }
+    }
+
+    #[jsonschema::validator(
+        path = "tests/support/fake_bidder/schemas/cache/counted-unevaluated-object.json", draft = Draft202012,
+        validate_formats = true, formats = { "counted" => crate::counted_format },
+        pattern_options = { engine = regex, cache = explicit },
+        methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+    )]
+    struct CountedObject;
+
+    #[jsonschema::validator(
+        path = "tests/support/fake_bidder/schemas/cache/counted-unevaluated-object.json", draft = Draft202012,
+        validate_formats = true, formats = { "counted" => crate::counted_format },
+        pattern_options = { engine = regex },
+        methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+    )]
+    struct DefaultCountedObject;
+
+    #[jsonschema::validator(
+        path = "tests/support/fake_bidder/schemas/cache/counted-unevaluated-array.json", draft = Draft202012,
+        validate_formats = true, formats = { "counted" => crate::counted_format },
+        pattern_options = { engine = regex, cache = explicit },
+        methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+    )]
+    struct CountedArray;
+
+    #[jsonschema::validator(
+        path = "tests/support/fake_bidder/schemas/cache/counted-unevaluated-array.json", draft = Draft202012,
+        validate_formats = true, formats = { "counted" => crate::counted_format },
+        pattern_options = { engine = regex },
+        methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+    )]
+    struct DefaultCountedArray;
+
+    fn check_counted_object(
+        value: &serde_json::Value,
+        expected: bool,
+        expected_calls: usize,
+        cache: &mut CountedObjectSearchCache,
+        runtime: &jsonschema::Validator,
+    ) {
+        assert_counted(expected, expected_calls, ("explicit object", value), || {
+            CountedObject::is_valid(value, cache)
+        });
+        assert_counted(expected, expected_calls, ("default object", value), || {
+            DefaultCountedObject::is_valid(value)
+        });
+        assert_counted(expected, expected_calls, ("runtime", value), || {
+            runtime.is_valid(value)
+        });
+    }
+
+    fn check_counted_array(
+        value: &serde_json::Value,
+        expected: bool,
+        expected_calls: usize,
+        cache: &mut CountedArraySearchCache,
+        runtime: &jsonschema::Validator,
+    ) {
+        assert_counted(expected, expected_calls, ("explicit array", value), || {
+            CountedArray::is_valid(value, cache)
+        });
+        assert_counted(expected, expected_calls, ("default array", value), || {
+            DefaultCountedArray::is_valid(value)
+        });
+        assert_counted(expected, expected_calls, ("runtime", value), || {
+            runtime.is_valid(value)
+        });
+    }
+
+    #[test]
+    fn compiled_unevaluated_object_references_match_literal_runtime_and_default_verdicts() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "support/fake_bidder/schemas/cache/counted-unevaluated-object.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            schema,
+            json!({"type":"object","$ref":"#/$defs/base","$defs":{"base":{"properties":{"a":{"type":"string","format":"counted"}}}},"unevaluatedProperties":false})
+        );
+        assert_counted_call_correspondence(&schema, "key_evaluated");
+        let runtime = counted_runtime(&schema);
+        let mut cache = CountedObject::new_search_cache().unwrap();
+        // The compiler runs typed/unevaluated checks before the untyped $ref
+        // (codegen/object_schema.rs). Runtime keyword priorities likewise put
+        // unevaluated before $ref. Extra members/items therefore refuse with
+        // zero format calls; admitted strings reach exactly one callback.
+        for (value, expected, calls) in [
+            (json!({"a":"allowed"}), true, 1),
+            (json!({"a":"denied"}), false, 1),
+            (json!({"a":7_i32}), false, 0),
+            (json!({"a":"allowed","extra":true}), false, 0),
+            (json!({"extra":true}), false, 0),
+            (json!({}), true, 0),
+            (json!([]), false, 0),
+        ] {
+            check_counted_object(&value, expected, calls, &mut cache, &runtime);
+        }
+        let mut value = json!({"a":"allowed"});
+        for (replacement, expected, calls) in [
+            (json!("allowed"), true, 1),
+            (json!("denied"), false, 1),
+            (json!(7_i32), false, 0),
+            (json!("allowed"), true, 1),
+        ] {
+            value["a"] = replacement;
+            check_counted_object(&value, expected, calls, &mut cache, &runtime);
+        }
+        assert_eq!(
+            value.as_object_mut().unwrap().remove("a"),
+            Some(json!("allowed"))
+        );
+        check_counted_object(&value, true, 0, &mut cache, &runtime);
+        assert_eq!(
+            value
+                .as_object_mut()
+                .unwrap()
+                .insert("extra".to_owned(), json!(true)),
+            None
+        );
+        check_counted_object(&value, false, 0, &mut cache, &runtime);
+        assert_eq!(
+            value.as_object_mut().unwrap().remove("extra"),
+            Some(json!(true))
+        );
+        check_counted_object(&value, true, 0, &mut cache, &runtime);
+        let mut other = CountedObject::new_search_cache().unwrap();
+        for _ in 0_usize..2 {
+            check_counted_object(&json!({"a":"allowed"}), true, 1, &mut cache, &runtime);
+            check_counted_object(&json!({"a":"denied"}), false, 1, &mut other, &runtime);
+            check_counted_object(&json!({"a":"denied"}), false, 1, &mut cache, &runtime);
+            check_counted_object(&json!({"a":"allowed"}), true, 1, &mut other, &runtime);
+        }
+    }
+
+    #[test]
+    fn compiled_unevaluated_array_references_match_literal_runtime_and_default_verdicts() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "support/fake_bidder/schemas/cache/counted-unevaluated-array.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            schema,
+            json!({"type":"array","$ref":"#/$defs/base","$defs":{"base":{"prefixItems":[{"type":"string","format":"counted"}]}},"unevaluatedItems":false})
+        );
+        assert_counted_call_correspondence(&schema, "item_evaluated");
+        let runtime = counted_runtime(&schema);
+        let mut cache = CountedArray::new_search_cache().unwrap();
+        // The compiler runs typed/unevaluated checks before the untyped $ref
+        // (codegen/object_schema.rs). Runtime keyword priorities likewise put
+        // unevaluated before $ref. Extra members/items therefore refuse with
+        // zero format calls; admitted strings reach exactly one callback.
+        for (value, expected, calls) in [
+            (json!(["allowed"]), true, 1),
+            (json!(["denied"]), false, 1),
+            (json!([7_i32]), false, 0),
+            (json!(["allowed", true]), false, 0),
+            (json!([]), true, 0),
+            (json!({}), false, 0),
+        ] {
+            check_counted_array(&value, expected, calls, &mut cache, &runtime);
+        }
+        let mut value = json!(["allowed"]);
+        for (replacement, expected, calls) in [
+            (json!("allowed"), true, 1),
+            (json!("denied"), false, 1),
+            (json!(7_i32), false, 0),
+            (json!("allowed"), true, 1),
+        ] {
+            value[0] = replacement;
+            check_counted_array(&value, expected, calls, &mut cache, &runtime);
+        }
+        assert_eq!(value.as_array().unwrap().len(), 1);
+        value.as_array_mut().unwrap().push(json!(true));
+        check_counted_array(&value, false, 0, &mut cache, &runtime);
+        assert_eq!(value.as_array_mut().unwrap().pop(), Some(json!(true)));
+        check_counted_array(&value, true, 1, &mut cache, &runtime);
+        assert_eq!(value.as_array_mut().unwrap().pop(), Some(json!("allowed")));
+        check_counted_array(&value, true, 0, &mut cache, &runtime);
+        let mut other = CountedArray::new_search_cache().unwrap();
+        for _ in 0_usize..2 {
+            check_counted_array(&json!(["allowed"]), true, 1, &mut cache, &runtime);
+            check_counted_array(&json!(["denied"]), false, 1, &mut other, &runtime);
+            check_counted_array(&json!(["denied"]), false, 1, &mut cache, &runtime);
+            check_counted_array(&json!(["allowed"]), true, 1, &mut other, &runtime);
+        }
+    }
+
+    #[test]
+    fn counted_schema_callbacks_reset_after_panics_in_all_three_validation_paths() {
+        let wrong_count = catch_unwind(|| {
+            assert_counted_panic(|| {
+                panic!("deliberately injected counted callback panic");
+            });
+        })
+        .unwrap_err();
+        assert!(panic_message(wrong_count.as_ref()).contains("registered callback must run once"));
+        let wrong_payload = catch_unwind(|| {
+            assert_counted_panic(|| {
+                assert!(crate::counted_format("allowed"));
+                panic!("unrelated test assertion panic");
+            });
+        })
+        .unwrap_err();
+        assert!(
+            panic_message(wrong_payload.as_ref())
+                .contains("panic must come from the registered counted format callback")
+        );
+        let object: serde_json::Value = serde_json::from_str(include_str!(
+            "support/fake_bidder/schemas/cache/counted-unevaluated-object.json"
+        ))
+        .unwrap();
+        let array: serde_json::Value = serde_json::from_str(include_str!(
+            "support/fake_bidder/schemas/cache/counted-unevaluated-array.json"
+        ))
+        .unwrap();
+        let object_runtime = counted_runtime(&object);
+        let array_runtime = counted_runtime(&array);
+        let mut object_cache = CountedObject::new_search_cache().unwrap();
+        let mut array_cache = CountedArray::new_search_cache().unwrap();
+        let object_panic = json!({"a":"panic"});
+        let array_panic = json!(["panic"]);
+        assert_counted_panic(|| CountedObject::is_valid(&object_panic, &mut object_cache));
+        assert_counted_panic(|| DefaultCountedObject::is_valid(&object_panic));
+        assert_counted_panic(|| object_runtime.is_valid(&object_panic));
+        assert_counted_panic(|| CountedArray::is_valid(&array_panic, &mut array_cache));
+        assert_counted_panic(|| DefaultCountedArray::is_valid(&array_panic));
+        assert_counted_panic(|| array_runtime.is_valid(&array_panic));
+        check_counted_object(
+            &json!({"a":"denied"}),
+            false,
+            1,
+            &mut object_cache,
+            &object_runtime,
+        );
+        check_counted_object(
+            &json!({"a":"allowed"}),
+            true,
+            1,
+            &mut object_cache,
+            &object_runtime,
+        );
+        check_counted_array(
+            &json!(["denied"]),
+            false,
+            1,
+            &mut array_cache,
+            &array_runtime,
+        );
+        check_counted_array(
+            &json!(["allowed"]),
+            true,
+            1,
+            &mut array_cache,
+            &array_runtime,
+        );
     }
 }

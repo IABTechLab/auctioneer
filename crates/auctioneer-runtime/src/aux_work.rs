@@ -271,7 +271,7 @@ impl AuxWorkDerived {
     ) -> Result<AuxWorkReservation<'a>, AuxWorkError> {
         budget
             .in_use
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 held.checked_add(self.peak_bytes)
                     .filter(|total| *total <= budget.limit)
             })
@@ -642,10 +642,6 @@ impl AuxWorkReservation<'_> {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for AuxWorkReservation<'_> {
     fn drop(&mut self) {
         self.budget

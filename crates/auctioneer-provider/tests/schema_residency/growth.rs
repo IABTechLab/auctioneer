@@ -1985,8 +1985,7 @@ mod metadata_reconstruction_source {
             let macros: Vec<String> = manifest
                 .endpoint
                 .as_ref()
-                .map(|endpoint| endpoint.fields.values().cloned().collect())
-                .unwrap_or_default();
+                .map_or_default(|endpoint| endpoint.fields.values().cloned().collect());
             for (name, mut definition) in manifest.definitions {
                 definition.insert("implementation".into(), manifest.key.clone().into());
                 if let Some(feature) = &manifest.required_feature {

@@ -1529,18 +1529,18 @@ mod tests {
         for (name, version, checksum) in [
             (
                 "serde",
-                "1.0.229",
-                "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+                "1.0.230",
+                "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
             ),
             (
                 "serde_core",
-                "1.0.229",
-                "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+                "1.0.230",
+                "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
             ),
             (
                 "serde_json",
-                "1.0.150",
-                "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+                "1.0.157",
+                "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
             ),
             (
                 "itoa",

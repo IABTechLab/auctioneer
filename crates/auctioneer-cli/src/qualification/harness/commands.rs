@@ -567,10 +567,6 @@ mod tests {
         released: Arc<AtomicBool>,
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for CleanupBarrier {
         fn drop(&mut self) {
             if let Some(sender) = self.entered.take() {
