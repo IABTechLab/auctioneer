@@ -1050,12 +1050,12 @@ mod tests {
                 "config store extraction failed: Validation at runtime",
             );
         }
-        let mut oversized = complete;
-        oversized["enrichment"]
+        let mut oversized_modules = complete;
+        oversized_modules["enrichment"]
             .as_array_mut()
             .unwrap()
             .push(json!("fake_module_extra"));
-        let oversized = json!({"schema_version": 1_u64, "modules": oversized});
+        let oversized = json!({"schema_version": 1_u64, "modules": oversized_modules});
         let structural: AuctioneerAppConfig = serde_json::from_value(oversized.clone()).unwrap();
         structural
             .validate()
