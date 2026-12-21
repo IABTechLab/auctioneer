@@ -1039,14 +1039,14 @@ config units passed 450 and provider units passed 1,257 with the unchanged
 nine environmental ignores. These are supplied hosted results for that
 head, not acceptance of later commits or the still-unfinished runtime work.
 
-The direct maintainer confirmation in this repair authorizes only the
+At the tests-only checkpoint, direct maintainer confirmation authorized the
 128-entry-per-list and out-of-line Box choices, with pointee funding. Tests-
 first commits `6b16ff9` and `bc2c628` add independent seven-list boundaries,
 all-lists-at-cap acceptance, exact reserved/undeclared feature refusals,
 root-layout independence, late-stage unit-result typing, retained pointee/
 replacement cleanup and production extraction/refusal funding controls.
-Their intended hosted failures are not yet observed; do not label them RED
-or implement the dependent production cutover before the actual run.
+Their intended hosted failures had not yet been observed at that checkpoint.
+The subsequent run and dependent cutover are recorded below.
 
 The six cancelled jobs at isolated rename head `4d08d0e` were rerun through
 existing run `50451357184`, attempt 2, after `e3c55df` finished. Do not push
@@ -1077,13 +1077,31 @@ isolated-run requirement is satisfied without a static-only amendment.
 - [x] Obtain independent cap/layout assertion RED and exact late-result API RED.
 - [ ] Verify the subsequent early count guard, Box field and unit-result
   trait/fake/compiler-consumer hard cut with the unchanged assertions.
-- [ ] Capture changed GNU owner leaves independently in the existing CLI job,
-  refresh only witnessed exact pins, remove the temporary diagnostic, and
-  obtain complete current-head GREEN. No new job or test target is added.
+- [x] Capture changed GNU owner leaves independently in the existing CLI job,
+  refresh only witnessed exact pins and remove the temporary diagnostic.
+  Job `156580503901` at `b6719fa` records a 14,432-byte HTTP future,
+  4,008-byte PreparedState, 1,040-byte FundedFailure and 32-byte Arc owner.
+  The source-bounded 256-byte refusal body is unchanged. The independent
+  owner sum is 19,768, before the unchanged 800/32 audit/wire terms.
+  The concrete optional Box is 8 bytes and its pointee is 216; heap ownership
+  stays in config parse/retention funding. The evidence document preserves
+  the exact tree/archive identity and live-log snapshot limitations.
+- [ ] Obtain complete current-head GREEN for the cap/Box/API changes and
+  GNU exact-layout correspondence. No new job or test target is added.
 - [ ] Obtain the separate direct compile-only macOS exception before that
   witness; no local tests, Clippy or source proofs are authorized.
 - [ ] Deliver the confirmed live discard/skip/fence and protected-channel
   gates under Tasks 7-9 before claiming whole-feature acceptance.
+
+Production cutover `b6719fa` adds the early per-list count guard, changes
+the single policy field to an optional Box, and makes aggregate/final
+General results unit-valued throughout trait, canonical fake and compiler
+consumer. The directly confirmed discard/skip outcomes and both channel
+protections remain required in the unfinished live stage executor.
+Both strict-Clippy jobs at that head refused a shadowed binding in the new
+allocator test; the follow-up uses a distinct module-value name without
+changing assertions, lint policy or production behavior. Full hosted
+verification is pending, not inferred from the successful layout capture.
 
 Compiler-source verification repair, 2026-12-19: retain the complete ordinary
 and development dispatch. The existing job at `2d00f3e` passed 1,174 ordinary

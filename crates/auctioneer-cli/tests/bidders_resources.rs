@@ -200,7 +200,7 @@ mod tests {
         )) {
             // Independent hosted compiler witness, not this resource report.
             // See docs/testing/evidence/provider-policy-layout-20261219.md.
-            15_056_u64 + 4_008 + 1_040 + 256 + 32
+            14_432_u64 + 4_008 + 1_040 + 256 + 32
         } else {
             // Preserve other targets' oracle pending their own compiler witness.
             // See docs/testing/evidence/edgezero-v1-implementation-20261214.md.

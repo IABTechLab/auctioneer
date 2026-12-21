@@ -155,3 +155,63 @@ identifies the captured tree, not the later tree's emitted artifact. Exact
 post-repair hosted assertions remain required to check correspondence. The
 temporary diagnostic is removed; all earlier target/feature limitations and
 the pending macOS witness remain explicit.
+
+## Out-Of-Line Module Policy Capture
+
+Recorded 2026-12-21 UTC after the approved `Option<Box<Modules>>` cutover.
+The temporary capture ran in the existing CLI job
+[156580503901](https://github.com/IABTechLab/auctioneer/actions/runs/50742386564/job/156580503901).
+PR head `b6719fa9526d401ad46096864fd7a9f04996b457` and synthetic checkout
+`7698bd6e937113bebd96475e2524039fe428925c` share tree
+`ac4817fce6b58e718072612fe3a9d8720c7f3d4a`. Compiler, GNU host, reader,
+lock hash and selected-library override are unchanged from the captures above.
+Cargo again reports empty core features, opt-level 0, profile debuginfo 0,
+debug assertions and overflow checks enabled, a non-test library and
+`fresh: false`.
+
+The unique Cargo-reported archive has SHA-256
+`af1bfa3bb945786d1b226db2e735a071ef262da1f17506ebdadf16510cc806ed`.
+The job API reports the capture step successful. The retrieved live log
+snapshot ends during DWARF output, without the completion marker; it is not
+a complete-output audit. The capture refuses reader diagnostics before
+printing any records. These visible records provide the independent leaves:
+
+| Compiler owner | Byte size | Alignment |
+| --- | ---: | ---: |
+| Qualified HTTP `auction_inner::{async_fn_env#0}` | 14,432 | 8 |
+| `PreparedState` | 4,008 | 8 |
+| `FundedFailure` | 1,040 | 8 |
+| `ArcInner<AuctionBudget>` | 32 | 8 |
+| Concrete `OperatorPolicy` | 1,048 | 8 |
+| Concrete module-policy pointee | 216 | 8 |
+| Concrete `Option<Box<ModulePolicy>>` | 8 | 8 |
+
+For example, the `handlers::auction::auction_inner` linkage record at
+DIE `0x10950` refers to coroutine DIE `0xe803`; its name is at
+`0xe804`, byte size 14,432 at `0xe808`, and alignment 8 at `0xe80a`.
+Five visible coroutine structure records agree. This is not the unrelated
+`__auction_inner` wrapper or a result inferred from a failed budget test.
+The module-policy pointee at DIE `0x67c72` reports 216 bytes at
+`0x67c77`; the optional Box at `0x53c4b` reports 8 bytes at
+`0x53c50`. Both retain alignment 8.
+
+With the unchanged independent 256-byte refusal-body bound, the exact
+owner sum is `14_432 + 4_008 + 1_040 + 32 + 256 = 19_768`.
+The unchanged audit/scope and wire-shape terms give
+`800 + 32 + 19_768 = 20_600`. Only the two GNU/Linux owner-leaf
+oracles are refreshed from those records. This does not attribute the
+coroutine's padding or infer a count of simultaneously resident policies.
+
+The 216-byte pointee remains typed-config parse/retention storage; moving
+the Box does not transfer that charge into an unaccounted owner. Existing
+allocator controls exercise omission, pointee retention/drop, successful
+replacement overlap, preserved ownership on failed replacement and combined
+production extraction/refusal funding. Those observations do not establish
+a complete source upper bound, expanded-settings funding or activation.
+No workload cap, ceiling, reservation or accounting equation changes.
+
+The temporary diagnostic is removed after this capture. Actual current-head
+tests must still verify correspondence in each existing feature graph.
+The earlier GNU-only and incomplete-output limitations remain, and the
+separate macOS witness is still pending explicit permission. No other target
+inherits this GNU observation, and no existing exact assertion is removed.
