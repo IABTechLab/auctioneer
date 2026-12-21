@@ -226,7 +226,7 @@ pub trait GeneralModule: Send + Sync {
     /// Restrict the authorized processed request before RTD/projection charging.
     ///
     /// # Errors
-    /// Refuses the whole auction scope; no staged action may be committed.
+    /// Reports callback failure; discard this invocation's entire staged action.
     fn processed_auction_request(
         &self,
         facts: &ProcessedFacts<'_>,
@@ -236,7 +236,7 @@ pub trait GeneralModule: Send + Sync {
     /// Restrict only this receiver after scrub/legacy projection and before schema.
     ///
     /// # Errors
-    /// Refuses this receiver, including all its later request chunks.
+    /// Reports callback failure; discard staged additions and keep this receiver.
     fn bidder_request(
         &self,
         facts: &BidderFacts<'_>,
@@ -246,7 +246,7 @@ pub trait GeneralModule: Send + Sync {
     /// Select only decoded candidates from this requested receiver.
     ///
     /// # Errors
-    /// Refuses this receiver's candidate scope, preserving independent receivers.
+    /// Reports callback failure; discard the staged mask and keep input candidates.
     fn raw_bidder_response(
         &self,
         facts: &RawResponseFacts<'_>,
@@ -256,18 +256,18 @@ pub trait GeneralModule: Send + Sync {
     /// Restrict validated candidates without overriding normal winner selection.
     ///
     /// # Errors
-    /// Refuses the whole auction scope; no staged action may be committed.
+    /// Reports callback failure; discard this mask and retain the existing input.
     fn all_processed_bid_responses(
         &self,
         facts: &AggregateFacts<'_>,
         actions: &mut dyn AggregateActions,
-    ) -> Result<AuctionDecision, GeneralError>;
+    ) -> Result<(), GeneralError>;
 
-    /// Keep or reject the engine result before serialization/egress.
+    /// Observe the engine result before serialization, without mutation or veto.
     ///
     /// # Errors
-    /// Refuses the whole auction scope without producing a replacement response.
-    fn auction_response(&self, facts: &FinalFacts<'_>) -> Result<AuctionDecision, GeneralError>;
+    /// Reports callback failure without changing the selected engine result.
+    fn auction_response(&self, facts: &FinalFacts<'_>) -> Result<(), GeneralError>;
 }
 
 /// Owner-typed construction after authorization and funding, never during validation.
