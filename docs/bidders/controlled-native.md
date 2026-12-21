@@ -97,7 +97,7 @@ does not grant native schema admission to an over-ceiling context.
 Focused acceptance commands, from the active worktree:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test native_schema_resources
+cargo test --locked -p auctioneer-provider --test native_schema_resources
 cargo test --locked -p auctioneer-core --features conformance-suite --test native_bidder_onboarding
 cargo test --locked -p auctioneer-core --features conformance-suite,insecure-bidders --test native_bidder_onboarding
 cargo test --locked -p auctioneer-adapter-axum --lib envelope::tests::

@@ -1,4 +1,5 @@
-//! Bidder framework.
+//! Pure provider owner for bidders, enrichment, analytics and General hooks.
+//! Compiled discovery and contracts do not grant runtime activation.
 
 pub mod analytics;
 pub mod bidder;

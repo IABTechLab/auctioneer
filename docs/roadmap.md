@@ -557,10 +557,15 @@ are declared per stage; protected access is otherwise optional. Processed
 blocking/membership changes commit before RTD and projection-charge
 reservation. Separately funded receiver-local blocking runs after scrub/
 legacy projection and before repeated node/depth/byte checks and schema
-admission. #69 needs maintainer approval of the four-seam #268 receipt
-amendment for processed-General, enrichment, enrichment tmax computation and
-bidder-request hooks, including run_locals' pinned run_auction prefix and the
-other exact-body pins. Preserve all existing proof obligations. Processed
+admission. The four-seam #268 receipt amendment for processed-General,
+enrichment, enrichment tmax and bidder-request hooks is authorized, as is
+the separate CoreConfigRoot ModulePolicy composition pin. The concrete
+receipt diff still needs current-head review, including run_locals' pinned
+run_auction prefix and the other exact-body pins; preserve all obligations.
+Discover participation once, preserve per-bidder privacy denials before
+processed-General, then run General/RTD before taking the root snapshot,
+sampling/cap projection charge and materialization. Do not rebuild aliases
+or derive a second receiver/impression selection. Processed
 General and RTD commits stage/check the whole prospective request before
 visibility: overflow rejects the General auction scope or discards only the
 RTD patch, respectively. Receiver checks use the same supplemented limits

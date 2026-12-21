@@ -46,6 +46,27 @@ where
     Ok(reference)
 }
 
+/// Decode a supplied reference without treating null as omission.
+/// Generated optional module fields handle omission through their field default.
+///
+/// # Errors
+/// Returns the same fixed diagnostic and reference bounds as bidder settings.
+pub fn deserialize_non_null_secret_reference<'de, D>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error>
+where
+    D: ::serde::Deserializer<'de>,
+{
+    use ::serde::{Deserialize as _, de::Error as _};
+
+    const ERROR: &str = "invalid credential reference";
+    let reference = String::deserialize(deserializer).map_err(|_error| D::Error::custom(ERROR))?;
+    if !is_valid_secret_reference(&reference) {
+        return Err(D::Error::custom(ERROR));
+    }
+    Ok(Some(reference))
+}
+
 /// Check the typed representation without allocating another tree or buffer.
 /// The outer config extractor separately funds and caps the original bytes.
 ///
@@ -64,7 +85,10 @@ pub fn ensure_limits<T: ::serde::Serialize>(settings: &T) -> Result<(), &'static
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_CREDENTIAL_REFERENCE_BYTES, deserialize_optional_secret_reference};
+    use super::{
+        MAX_CREDENTIAL_REFERENCE_BYTES, deserialize_non_null_secret_reference,
+        deserialize_optional_secret_reference,
+    };
     use serde::de::value::{Error, StrDeserializer};
     use serde_json::json;
     use std::iter::once;
@@ -73,6 +97,38 @@ mod tests {
     struct Reference {
         #[serde(default, deserialize_with = "deserialize_optional_secret_reference")]
         value: Option<String>,
+    }
+
+    #[derive(Debug, ::serde::Deserialize)]
+    struct NonNullReference {
+        #[serde(default, deserialize_with = "deserialize_non_null_secret_reference")]
+        value: Option<String>,
+    }
+
+    #[test]
+    fn supplied_non_null_reference_keeps_omission_and_shared_bounds_distinct() {
+        let absent: NonNullReference = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(absent.value, None);
+        for value in ["fake_reference".to_owned(), "\u{00e9}".repeat(64)] {
+            let decoded: NonNullReference =
+                serde_json::from_value(json!({"value": value})).unwrap();
+            assert_eq!(decoded.value.as_deref(), Some(value.as_str()));
+        }
+        for value in [
+            json!(null),
+            json!(""),
+            json!("x".repeat(129)),
+            json!("private-reference-canary\n"),
+            json!(false),
+            json!(7_i32),
+            json!(["private-reference-canary"]),
+            json!({"private-reference-canary": true}),
+        ] {
+            let error =
+                serde_json::from_value::<NonNullReference>(json!({"value": value})).unwrap_err();
+            assert!(error.is_data());
+            assert_eq!(error.to_string(), "invalid credential reference");
+        }
     }
 
     #[test]

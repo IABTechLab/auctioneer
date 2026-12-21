@@ -15,6 +15,7 @@ pub enum Access {
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataAccess {
+    /// Shared requirement group for user FPD and identifiers, not a joint grant.
     #[serde(default)]
     pub ufpd: Access,
     #[serde(default)]
@@ -55,6 +56,7 @@ mod tests {
             json!({"ufpd": null}),
             json!({"ufpd": "Required"}),
             json!({"ufpd": "allow"}),
+            json!({"identifiers": "optional"}),
             json!({"unknown": "omit"}),
         ] {
             let error = serde_json::from_value::<DataAccess>(invalid)

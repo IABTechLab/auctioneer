@@ -1,4 +1,5 @@
-//! Discover implementations only in the crate's committed `src/bidders` root.
+//! Discover bidders, enrichment, analytics and General hooks from committed role roots.
+//! Roots are `src/{bidders,enrichment,analytics,general}`; serving admission is separate.
 
 use auctioneer_config::bidder_discovery as build_discovery;
 use auctioneer_config::schema_staging::BuildContext;

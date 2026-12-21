@@ -444,7 +444,9 @@ fn compiled_enabled<'a>(
 #[cfg(test)]
 mod tests {
     use super::{BidderConfigurationError, BidderOverrides, validate_bidder_configuration};
-    use crate::config::{policy::OperatorPolicy, policy_host::resolve_policy_host};
+    use crate::config::{
+        EffectiveConfigError, policy::OperatorPolicy, policy_host::resolve_policy_host,
+    };
     use crate::test_support::boot_parity_fixture::profile_for_adapter;
     use auctioneer_config_data::types::{
         AccountConfig, BidderImplementationBinding, BidderInfo, BidderMetadataDeclaration,
@@ -675,7 +677,7 @@ mod tests {
             ));
             assert!(matches!(
                 super::validate_compiled_operator_policy(&policy, host, account),
-                Err(crate::config::EffectiveConfigError::Malformed(message))
+                Err(EffectiveConfigError::Malformed(message))
                     if message == "operator policy module execution unavailable"
             ));
             no_callbacks();
