@@ -69,6 +69,7 @@ pub struct ReceiverFacts<'a> {
 pub struct RequestedEntryFacts<'a> {
     pub original_index: usize,
     pub receiver: ReceiverFacts<'a>,
+    /// Original `ImpressionFacts::original_index`, not a stage-slice position.
     pub impression_index: usize,
 }
 
@@ -77,6 +78,7 @@ pub struct RequestedEntryFacts<'a> {
 pub struct CandidateFacts<'a> {
     pub original_index: usize,
     pub receiver: ReceiverFacts<'a>,
+    /// Original `ImpressionFacts::original_index`, not a stage-slice position.
     pub impression_index: usize,
     pub media: MediaType,
     pub advertiser_domains: Option<&'a [&'a str]>,
@@ -144,10 +146,12 @@ pub enum BlockingAddition<'a> {
         values: &'a [&'a str],
     },
     BannerTypes {
+        /// Original `ImpressionFacts::original_index`, not a stage-slice position.
         impression_index: usize,
         values: &'a [i64],
     },
     MediaAttributes {
+        /// Original `ImpressionFacts::original_index`, not a stage-slice position.
         impression_index: usize,
         media: AttributeMedia,
         values: &'a [i64],

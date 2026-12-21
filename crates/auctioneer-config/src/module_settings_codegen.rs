@@ -342,7 +342,7 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
         .collect::<Vec<_>>();
     let decoders = entries.iter().map(|(_, kind)| match kind {
         SettingKind::OptionalSecretReference => quote! {
-            #[serde(deserialize_with = "crate::bidder_settings::deserialize_optional_secret_reference")]
+            #[serde(deserialize_with = "crate::bidder_settings::deserialize_non_null_secret_reference")]
         },
         SettingKind::OptionalString | SettingKind::OptionalI64 | SettingKind::OptionalBool | SettingKind::OptionalStringList => quote! {
             #[serde(deserialize_with = "super::super::optional_value")]

@@ -31,6 +31,7 @@ impl<'a> GeneralMembership<'a> {
     }
 
     /// Intersect with original indices; a refusal must invalidate the whole stage.
+    /// Uses population times list-length comparisons without allocating scratch.
     ///
     /// # Errors
     /// Refuses overlength lists and indices outside the original population.
@@ -48,8 +49,11 @@ impl<'a> GeneralMembership<'a> {
     /// Refuses overlength lists and indices outside the original population.
     pub fn exclude(&mut self, indices: &[usize]) -> Result<(), GeneralMembershipError> {
         self.validate_indices(indices)?;
-        for (index, retained) in self.entries.iter_mut().enumerate() {
-            *retained &= !indices.contains(&index);
+        // Validate the complete list before changing any entry; duplicates are idempotent.
+        for index in indices {
+            if let Some(retained) = self.entries.get_mut(*index) {
+                *retained = false;
+            }
         }
         Ok(())
     }

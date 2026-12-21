@@ -1,6 +1,6 @@
 [package]
 name = "auctioneer-provider"
-description = "Bidder implementations, registration, and bounded protocol transformations for Auctioneer."
+description = "Pure provider contracts, implementations, and discovery for Auctioneer bidders, enrichment, analytics, and General hooks."
 authors = { workspace = true }
 edition = { workspace = true }
 license = { workspace = true }

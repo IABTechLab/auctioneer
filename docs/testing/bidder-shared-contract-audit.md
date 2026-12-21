@@ -24,7 +24,7 @@ Unexpected status code: {status}. Run with request.debug = 1 for more info
 The missing terminal period is intentional. The gate accepts an error function,
 not a protocol enum, configurable response builder or alternate parsing API.
 
-All paths below are relative to `crates/auctioneer-bidder/src/bidders/`.
+All paths below are relative to `crates/auctioneer-provider/src/bidders/`.
 Codes are public bidder error codes, not HTTP statuses.
 
 | Response Path | Gate Reuse | Error Contract / Reason For Nonreuse |

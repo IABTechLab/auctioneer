@@ -55,11 +55,11 @@ focused local checks diagnose changes without duplicating its heavy jobs.
 | --- | --- |
 | Selection | `Cargo.toml`, `Cargo.lock`, `.tool-versions`: reviewed requirement/SDK/tool changes and complete resolution; `crates/auctioneer-cli/Cargo.toml`: remove `chrono` while preserving the existing time feature/range boundary; do not enable `large-dates`. Preserve feature forwarding and local workspace metadata. |
 | Compiler patch | `vendor/jsonschema-macros-core/`, new authentic `vendor/jsonschema-macros-core-0.66.1.crate`, three versioned patches under `vendor/patches/`, `vendor/README.md`: current source and replay contract. Retain historical archives/patches. |
-| Compiler controls | `crates/auctioneer-bidder/tests/schema_vendor/mod.rs`, `schema_build/mod.rs`, `schema_build/schema_regex_vendor/mod.rs`, `schema_build_cases/mod.rs`, `schema_compiler_controls.rs`, `schema_matchers/mod.rs`, `schema_residency/descriptor.rs`, `schema_source_conformance.rs`, `schema_build/compiler_layout.rs` and `schema_residency/program_construction.rs`: active compiler/layout/release gates and synthetic controls; adapt only after the source-premise audit. |
-| Reviewed resource premises | `crates/auctioneer-bidder/tests/schema_validation/{operations/premises/mod.rs,handoff/source/mod.rs,report/mod.rs}`: merged #47's registry, helper-runtime, feature/checksum and Rust-release bindings, including the handoff's independent `assert_registry_projection` literal oracle; and `crates/auctioneer-bidder/tests/schema_build/regex_dependencies.rs::helper_runtime_registry`: live N1/U1 package and edge projection. Retain independent refusal controls. The target N1 implementation/coverage change requires planning re-review and a new maintainer decision. |
-| Synthetic registry fixtures | `crates/auctioneer-bidder/tests/schema_build/regex_dependencies.rs`: classify its fake old-version/checksum fixtures separately from the live reviewed `helper_runtime_registry` package list/edge contract above. Metadata extraction must observe the actual graph. |
+| Compiler controls | `crates/auctioneer-provider/tests/schema_vendor/mod.rs`, `schema_build/mod.rs`, `schema_build/schema_regex_vendor/mod.rs`, `schema_build_cases/mod.rs`, `schema_compiler_controls.rs`, `schema_matchers/mod.rs`, `schema_residency/descriptor.rs`, `schema_source_conformance.rs`, `schema_build/compiler_layout.rs` and `schema_residency/program_construction.rs`: active compiler/layout/release gates and synthetic controls; adapt only after the source-premise audit. |
+| Reviewed resource premises | `crates/auctioneer-provider/tests/schema_validation/{operations/premises/mod.rs,handoff/source/mod.rs,report/mod.rs}`: merged #47's registry, helper-runtime, feature/checksum and Rust-release bindings, including the handoff's independent `assert_registry_projection` literal oracle; and `crates/auctioneer-provider/tests/schema_build/regex_dependencies.rs::helper_runtime_registry`: live N1/U1 package and edge projection. Retain independent refusal controls. The target N1 implementation/coverage change requires planning re-review and a new maintainer decision. |
+| Synthetic registry fixtures | `crates/auctioneer-provider/tests/schema_build/regex_dependencies.rs`: classify its fake old-version/checksum fixtures separately from the live reviewed `helper_runtime_registry` package list/edge contract above. Metadata extraction must observe the actual graph. |
 | Compiler diagnostics | `crates/auctioneer-macros/tests/conformance/fail/*.stderr`: Task 4 Step 5's reviewed, versioned diagnostic-expectation contract; preserve historical captures and rejection semantics. |
-| Current source citations | `crates/auctioneer-runtime/src/{auction_budget,bidder_credentials,bounded_json,budget}.rs`; `crates/auctioneer-bidder/tests/schema_{heap_layout,nfa_heap,onepass_bounds,onepass_construction,pool_heap}/` and `schema_nfa_heap/target.rs`: re-read cited dependency/std bodies and update current citations only when the new source supports the premise. |
+| Current source citations | `crates/auctioneer-runtime/src/{auction_budget,bidder_credentials,bounded_json,budget}.rs`; `crates/auctioneer-provider/tests/schema_{heap_layout,nfa_heap,onepass_bounds,onepass_construction,pool_heap}/` and `schema_nfa_heap/target.rs`: re-read cited dependency/std bodies and update current citations only when the new source supports the premise. |
 | SDK/decoder identity | `crates/auctioneer-core/tests/codec_pins.rs`, `crates/auctioneer-cli/tests/qualification_harness.rs`, `.github/workflows/scripts/test/locate-pinned-sdk.sh`: new canonical source and independently audited decoder/parser tuple. |
 | Core/runtime compatibility | `crates/auctioneer-core/src/{config,handlers,outbound,auction}/`, `crates/auctioneer-runtime/src/`, and existing owner-local tests: change only code implicated by the endpoint audit or actual diagnostics. Preserve portable logic, funding and privacy. |
 | CLI/archive compatibility | `crates/auctioneer-cli/src/{application.rs,maintenance/gvl/mod.rs,qualification/harness/commands.rs,qualification/harness/providers/mod.rs,bidders/resources/mod.rs,bidders/resources/review.rs,bidders/resources/records/mod.rs}`, `crates/auctioneer-config-data/build.rs`: actual API/source/codec consumers. |
@@ -428,9 +428,9 @@ cargo test --locked -p auctioneer-cli --no-default-features --bin auctioneer-cli
   separately so an expected failure does not prevent the others:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test schema_source_conformance native_layout_candidates_bind_the_helper_census_without_allocating_queries
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
+cargo test --locked -p auctioneer-provider --test schema_source_conformance native_layout_candidates_bind_the_helper_census_without_allocating_queries
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
 ```
 
   **Stage A, first Rust refusals:** record the native-layout assertion in
@@ -467,8 +467,8 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   the whole old/new pair with the same value. Run:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance reviewed_std_premises_reject_a_different_compiler_release
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance reviewed_std_premises_reject_a_different_compiler_release
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
 ```
 
   Expected: nonzero dispatched cases, an observed current-build release RED
@@ -866,8 +866,8 @@ fi
   With the Task 2 Rust/std gates already migrated, run:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
 ```
 
   **Stage C1, independent handoff oracle:** after earlier descriptor/source
@@ -930,9 +930,9 @@ cargo test --locked -p auctioneer-gvl-schema --all-targets
   assertions. Repeat all three staged owning checks:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test schema_source_conformance native_layout_candidates_bind_the_helper_census_without_allocating_queries
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
+cargo test --locked -p auctioneer-provider --test schema_source_conformance native_layout_candidates_bind_the_helper_census_without_allocating_queries
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance actual_sources_are_consumed_inside_the_bound_window
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance current_source_covers_every_discovered_owner
 ```
 
   Expected: nonzero owning cases pass after their specific observed refusals
@@ -942,10 +942,10 @@ cargo test --locked -p auctioneer-bidder --features insecure-bidders --test sche
   their admitted-release fixtures, not just three selected callers:
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test schema_source_conformance schema_residency::program_construction::
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance schema_residency::program_construction::
-cargo test --locked -p auctioneer-bidder --test schema_source_conformance schema_validation::operations::premises::
-cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance schema_validation::operations::premises::
+cargo test --locked -p auctioneer-provider --test schema_source_conformance schema_residency::program_construction::
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance schema_residency::program_construction::
+cargo test --locked -p auctioneer-provider --test schema_source_conformance schema_validation::operations::premises::
+cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance schema_validation::operations::premises::
 ```
 
   Expected: every filter dispatches nonzero module cases and passes; the
@@ -1049,7 +1049,7 @@ bash .github/workflows/scripts/test/verify-schema-core-secure.sh
 bash .github/workflows/scripts/test/verify-schema-metadata-secure.sh
 bash .github/workflows/scripts/test/verify-schema-core-development.sh
 bash .github/workflows/scripts/test/verify-schema-metadata-development.sh
-cargo test --locked -p auctioneer-bidder --test test_isolation
+cargo test --locked -p auctioneer-provider --test test_isolation
 ```
 
   Preserve the schema script's six explicitly separate source probes: four
