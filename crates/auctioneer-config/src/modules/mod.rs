@@ -322,6 +322,18 @@ mod tests {
                 }
             }
         }
+        let mut combined = json!({"general": {}});
+        for (general, field) in lists {
+            if general {
+                combined["general"][field] = json!(&names[..128]);
+            } else {
+                combined[field] = json!(&names[..128]);
+            }
+        }
+        let combined: Policy = serde_json::from_value(combined).unwrap();
+        combined
+            .validate()
+            .expect("the cap is per list, never an aggregate module count");
     }
 
     #[test]
