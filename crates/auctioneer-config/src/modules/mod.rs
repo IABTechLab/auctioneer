@@ -255,7 +255,7 @@ mod tests {
     use super::{GeneralStage, ModulePolicy};
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, error::Category, json};
-    use validator::{Validate, ValidationError, ValidationErrors};
+    use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKind};
 
     #[derive(Deserialize, Serialize)]
     #[serde(deny_unknown_fields)]
@@ -276,6 +276,53 @@ mod tests {
     }
 
     type Policy = ModulePolicy<FakeSettings, FakeSettings, FakeSettings>;
+
+    #[test]
+    fn every_module_order_list_accepts_128_and_refuses_129_independently() {
+        let lists = [
+            (false, "enrichment"),
+            (false, "analytics"),
+            (true, "processed_auction_request"),
+            (true, "bidder_request"),
+            (true, "raw_bidder_response"),
+            (true, "all_processed_bid_responses"),
+            (true, "auction_response"),
+        ];
+        assert_eq!(lists.len(), 7);
+        let names: Vec<_> = (0..129)
+            .map(|index| format!("fake_module_{index}"))
+            .collect();
+        for (general, field) in lists {
+            for length in [128, 129] {
+                let value = json!(&names[..length]);
+                let wire = if general {
+                    json!({"general": {(field): value}})
+                } else {
+                    json!({(field): value})
+                };
+                let policy: Policy = serde_json::from_value(wire).unwrap();
+                let result = policy.validate();
+                if length == 128 {
+                    result.expect("128 otherwise-valid distinct names are accepted");
+                } else {
+                    let errors = result.expect_err("the list count alone must refuse 129 names");
+                    let fields = if general {
+                        let Some(ValidationErrorsKind::Struct(stages)) =
+                            errors.errors().get("general")
+                        else {
+                            panic!("the independent General list must be the refusal owner");
+                        };
+                        stages.field_errors()
+                    } else {
+                        errors.field_errors()
+                    };
+                    assert_eq!(fields.len(), 1);
+                    assert_eq!(fields[field].len(), 1);
+                    assert_eq!(fields[field][0].code, "module_order_invalid");
+                }
+            }
+        }
+    }
 
     #[test]
     fn defaults_do_not_require_default_settings_or_serialize_null_sections() {

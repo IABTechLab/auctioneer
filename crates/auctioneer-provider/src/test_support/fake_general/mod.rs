@@ -393,6 +393,26 @@ mod tests {
     }
 
     #[test]
+    fn late_stage_contracts_have_no_auction_rejection_result() {
+        let fake = FakeGeneral::default();
+        let mut actions = Actions::default();
+        let aggregate: Result<(), GeneralError> = fake.all_processed_bid_responses(
+            &AggregateFacts {
+                candidates: &[],
+                blocking_states: &[],
+            },
+            &mut actions,
+        );
+        let final_result: Result<(), GeneralError> =
+            fake.auction_response(&FinalFacts { selected: &[] });
+        assert_eq!(aggregate, Ok(()));
+        assert_eq!(final_result, Ok(()));
+        assert_eq!(actions.blocks, 0);
+        assert!(actions.selected.is_empty());
+        assert!(actions.excluded.is_empty());
+    }
+
+    #[test]
     fn each_stage_preserves_its_independent_fixed_error() {
         let processed = |_facts: &ProcessedFacts<'_>, _actions: &mut dyn ProcessedActions| {
             Err(GeneralError::InvalidAction)
