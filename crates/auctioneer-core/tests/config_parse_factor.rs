@@ -238,11 +238,87 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use auctioneer_config::policy::AccountPolicy;
+    use auctioneer_config::policy::{AccountPolicy, OperatorPolicy as GenericPolicy};
     use auctioneer_config_data::activity::{Activity, ActivityOverride, Condition, Rule};
     use auctioneer_core::config::{AccountPrivacyOverride, validate_effective};
+    use serde::{Deserialize, Serialize};
+    use std::alloc::Layout;
     use std::collections::BTreeMap;
-    use validator::Validate as _;
+    use validator::Validate;
+
+    #[derive(Deserialize, Serialize, Validate)]
+    #[serde(deny_unknown_fields)]
+    struct ScalarModule {
+        value: u64,
+    }
+
+    type ScalarPolicy = GenericPolicy<ScalarModule, ScalarModule>;
+
+    #[test]
+    fn supplied_module_pointee_is_owned_and_released_by_its_policy_root() {
+        let omitted_wire = serde_json::to_string(&json!({"schema_version": 1_u64})).unwrap();
+        let supplied_wire = serde_json::to_string(&json!({
+            "schema_version": 1_u64, "modules": {"value": 7_u64}
+        }))
+        .unwrap();
+        let omitted_measurement = Measurement::start();
+        let omitted: ScalarPolicy = serde_json::from_str(&omitted_wire).unwrap();
+        assert!(omitted.modules.is_none());
+        assert_eq!(omitted_measurement.snapshot().retained, 0);
+        drop(omitted);
+        assert_eq!(omitted_measurement.finish().retained, 0);
+
+        let supplied_measurement = Measurement::start();
+        let supplied: ScalarPolicy = serde_json::from_str(&supplied_wire).unwrap();
+        assert_eq!(supplied.modules.as_ref().unwrap().value, 7);
+        assert_eq!(
+            supplied_measurement.snapshot().retained,
+            u64::try_from(Layout::new::<ScalarModule>().size()).unwrap()
+        );
+        drop(supplied);
+        assert_eq!(supplied_measurement.finish().retained, 0);
+    }
+
+    #[test]
+    fn replacement_module_roots_overlap_and_failed_replacement_preserves_the_owner() {
+        let initial_wire = serde_json::to_string(&json!({
+            "schema_version": 1_u64, "modules": {"value": 7_u64}
+        }))
+        .unwrap();
+        let replacement_wire = serde_json::to_string(&json!({
+            "schema_version": 1_u64, "modules": {"value": 11_u64}
+        }))
+        .unwrap();
+        let invalid_wire = serde_json::to_string(&json!({
+            "schema_version": 2_u64, "modules": {"value": 13_u64}
+        }))
+        .unwrap();
+        assert!(
+            invalid_wire.find("modules").unwrap() < invalid_wire.find("schema_version").unwrap()
+        );
+        let bytes = u64::try_from(Layout::new::<ScalarModule>().size()).unwrap();
+        let measurement = Measurement::start();
+        let mut root: ScalarPolicy = serde_json::from_str(&initial_wire).unwrap();
+        ScalarPolicy::deserialize_in_place(
+            &mut Deserializer::from_str(&replacement_wire),
+            &mut root,
+        )
+        .unwrap();
+        assert_eq!(root.modules.as_ref().unwrap().value, 11);
+        assert_eq!(measurement.snapshot().retained, bytes);
+        assert!(measurement.snapshot().peak >= bytes.checked_mul(2).unwrap());
+        let error = ScalarPolicy::deserialize_in_place(
+            &mut Deserializer::from_str(&invalid_wire),
+            &mut root,
+        )
+        .expect_err("replacement fails after the new module payload was decoded");
+        assert!(error.is_data());
+        drop(error);
+        assert_eq!(root.modules.as_ref().unwrap().value, 11);
+        assert_eq!(measurement.snapshot().retained, bytes);
+        drop(root);
+        assert_eq!(measurement.finish().retained, 0);
+    }
 
     #[test]
     fn activity_validation_does_not_materialize_effective_config_per_account() {
@@ -371,7 +447,7 @@ mod tests {
     use edgezero_core::router::RouterService;
     use edgezero_core::store_registry::{ConfigRegistry, ConfigStoreBinding, StoreRegistry};
     use futures::executor::block_on;
-    use serde_json::{Value, json};
+    use serde_json::{Deserializer, Value, json};
 
     const STORE_ID: &str = "auctioneer_runtime";
     // Different from STORE_ID to exercise the production binding's default-key lookup.
@@ -939,6 +1015,55 @@ mod tests {
             );
         }
         assert!(detail.contains(reason), "expected {reason}, got {detail}");
+    }
+
+    #[test]
+    fn production_resolution_funds_supplied_module_refusal_and_cleanup() {
+        let names: Vec<_> = (0..128)
+            .map(|index| format!("fake_module_{index}"))
+            .collect();
+        let complete = json!({
+            "enrichment": names,
+            "analytics": names,
+            "general": {
+                "processed_auction_request": names,
+                "bidder_request": names,
+                "raw_bidder_response": names,
+                "all_processed_bid_responses": names,
+                "auction_response": names
+            },
+            "request_timing": {
+                "minimum_bidder_window_ms": 17_u64,
+                "construction_allowance_ms": 29_u64
+            },
+            "analytics_timing": {"total_lifetime_ms": 31_u64},
+            "enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}
+        });
+        for modules in [json!({}), complete.clone()] {
+            let data = json!({"schema_version": 1_u64, "modules": modules});
+            let structural: AuctioneerAppConfig = serde_json::from_value(data.clone()).unwrap();
+            structural
+                .validate()
+                .expect("the semantic activation refusal must be reached");
+            assert_production_error(
+                &Fixture::new(&envelope(&data)),
+                "config store extraction failed: Validation at runtime",
+            );
+        }
+        let mut oversized = complete;
+        oversized["enrichment"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("fake_module_extra"));
+        let oversized = json!({"schema_version": 1_u64, "modules": oversized});
+        let structural: AuctioneerAppConfig = serde_json::from_value(oversized.clone()).unwrap();
+        structural
+            .validate()
+            .expect_err("129 otherwise-valid names violate structural policy");
+        assert_production_error(&Fixture::new(&envelope(&oversized)), "Validation");
+
+        let later_failure = json!({"modules": {}, "schema_version": 2_u64});
+        assert_production_error(&Fixture::new(&envelope(&later_failure)), "Deserialization");
     }
 
     #[test]
