@@ -568,7 +568,7 @@ post-hook root snapshot, supplement admission, projection charging and
 materialization, in that order. Do not rebuild aliases or derive a second
 receiver/impression selection. General and RTD stage/check the whole
 prospective request before visibility. RTD overflow discards its patch;
-the General invalid-action proposal discards that invocation's transaction,
+the approved General invalid-action rule discards that invocation's transaction,
 warns and continues on the last committed request. Receiver checks use the
 same supplemented limits as scrubbing; absent limits/reservations refuse
 module activation rather than relying on optional schema/credential checks.

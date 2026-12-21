@@ -196,7 +196,7 @@ post-hook root snapshot, supplement admission, projection charging and
 materialization, in that order. Do not rebuild aliases or derive a second
 receiver/impression selection. General and RTD stage/check the whole
 prospective request before visibility. RTD overflow discards its patch;
-the General invalid-action proposal discards that invocation's transaction,
+the approved General invalid-action rule discards that invocation's transaction,
 warns and continues on the last committed request. Receiver checks use the
 same supplemented limits as scrubbing; absent limits/reservations refuse
 module activation rather than relying on optional schema/credential checks.
@@ -1100,8 +1100,10 @@ consumer. The directly confirmed discard/skip outcomes and both channel
 protections remain required in the unfinished live stage executor.
 Both strict-Clippy jobs at that head refused a shadowed binding in the new
 allocator test; the follow-up uses a distinct module-value name without
-changing assertions, lint policy or production behavior. Full hosted
-verification is pending, not inferred from the successful layout capture.
+changing assertions, lint policy or production behavior. The subsequent
+strict workspace lint also found the same issue in the combined-list test;
+its wire value likewise receives a distinct name. Full hosted verification
+is pending, not inferred from the successful layout capture.
 
 Compiler-source verification repair, 2026-12-19: retain the complete ordinary
 and development dispatch. The existing job at `2d00f3e` passed 1,174 ordinary
