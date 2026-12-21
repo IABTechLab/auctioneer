@@ -667,8 +667,17 @@ mod tests {
                 ),
                 Err(super::PolicyValidationError::ModulesUnavailable)
             );
-            super::validate_compiled_operator_policy(&policy, host, account)
-                .expect_err("the CLI/SDK path must not accept then ignore module configuration");
+            assert!(matches!(
+                super::validate_compiled_policy(&policy, host, account),
+                Err(super::CompiledPolicyError::Policy(
+                    super::PolicyValidationError::ModulesUnavailable
+                ))
+            ));
+            assert!(matches!(
+                super::validate_compiled_operator_policy(&policy, host, account),
+                Err(crate::config::EffectiveConfigError::Malformed(message))
+                    if message == "operator policy module execution unavailable"
+            ));
             no_callbacks();
         }
     }
