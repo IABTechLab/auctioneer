@@ -744,15 +744,16 @@ cases rather than conflating every error with an explicit rejection:
 
 | Case | Required outcome |
 | --- | --- |
-| (a) Invalid/unperformable staged action, including conflicting taxonomy, ignored action refusal or prospective limit overflow | Proposed for review: discard the whole invocation's staged transaction, warn with a fixed engine-owned classification and continue on the last committed owner. Never partially apply a patch or treat a tainted transaction as valid. |
+| (a) Invalid/unperformable staged action, including conflicting taxonomy, ignored action refusal or prospective limit overflow | Discard the whole invocation's staged transaction, warn with a fixed engine-owned classification and continue on the last committed owner. Never partially apply a patch or treat a tainted transaction as valid. |
 | (b) Engine-detected insufficient funding/capacity or an unpreservable protected bidder window | Retain the already approved fail-closed declared scope. Check before invocation and retain the existing post-call window/dispatch fences; a callback error cannot suppress them. Missing activation capabilities remain activation refusals, not successful skips. |
-| (c) Denied, absent or unevaluable mandatory General fact | Proposed for review: do not construct the view or invoke the hook; warn with a fixed engine-owned classification and continue without its change. No protected value is copied, and receiver scrubbing remains independently mandatory. |
+| (c) Denied, absent or unevaluable mandatory General fact | Do not construct the view or invoke the hook; warn with a fixed engine-owned classification and continue without its change. No protected value is copied, and receiver scrubbing remains independently mandatory. |
 
 The original deadline-expiry outcome wins in every case. An ordinary callback
 timeout is not permission to ignore that cutoff or the independently checked
-bidder window. Cases (a)/(c) are explicit contract proposals for REVIEWER
-challenge, not a new runtime behavior or a waiver of the earlier case-(b)
-approval. Independent controls must vary every case alone, preserve sibling
+bidder window. The maintainer directly approved cases (a)/(c) during the
+2026-12-20 round-2 repair, retaining the earlier case-(b) outcome. This is
+contract approval, not a claim that its runtime wiring has landed.
+Independent controls must vary every case alone, preserve sibling
 commits, and prove byte identity when an invocation is discarded.
 
 The retained differences are:
@@ -1147,7 +1148,7 @@ to another module, the root snapshot or projection charging, with the fixed
 writer-view exception in the protected-data proposal. Its staging/scratch is
 already funded. Overflow in RTD discards that entire uncommitted patch and
 continues with the last authorized committed request. Overflow in processed
-General uses case (a)'s proposed discard/warn/continue outcome. Do not defer
+General uses case (a)'s approved discard/warn/continue outcome. Do not defer
 either check to survivor scrubbing, whose current error is auction-wide and
 cannot implement RTD patch discard. Deadline precedence below still applies.
 
@@ -1395,7 +1396,8 @@ processed-stage input channel; it is not a receiver-stage or analytics
 noninterference claim.
 Do not reorder modules or rerun discovery to obtain this view.
 
-Additional proposed channel gates for review, 2026-12-20:
+Additional channel gates, directly approved by the maintainer during this
+2026-12-20 round-2 repair:
 
 - A receiver-stage blocking writer must not coexist with an active General
   owner declaring any protected read. Reject that activation combination
@@ -1418,10 +1420,10 @@ Additional proposed channel gates for review, 2026-12-20:
   owned authorization for this gate must be funded and retained across the
   existing post-response handoff; no raw protected payload is retained.
 
-These are explicit proposal restrictions, not shipped checks. Item 13 must
+These are approved contract restrictions, not shipped checks. Item 13 must
 prove the receiver-writer combination refusal before any factory call and
 the independent analytics-recipient permitted/denied cases before summary
-construction. Activation remains unavailable until these gates are approved,
+construction. Activation remains unavailable until these approved gates are
 implemented and qualified in this same PR. They cannot be deferred as an
 unmentioned residual channel.
 
@@ -1433,9 +1435,9 @@ only through the separately authorized gate above. These outcomes are not
 permission to publish identifiers or derived
 identifying strings. Item 13 must test a protected reader followed by a
 string writer, including different read permissions, reversed ordering and
-already-excluded original indices. Final approval of this proposal covers
-these explicitly listed routing effects, both channel gates and the
-owner-wide write ban.
+already-excluded original indices. The direct channel-gate approval covers
+these restrictions on the explicitly listed routing effects. Exact view
+bindings and all implementation/funding still require current-head review.
 
 Do not retain protected payloads in
 the module instance, `OwnBlockingState`, response facts, diagnostics or
@@ -1444,8 +1446,8 @@ derived state. The engine may retain only the accepted membership/rejection
 outcome and independently bounded non-identifying bookkeeping. Selection can
 depend on authorized facts;
 this is a closed-output contract, not a claim of formal noninterference.
-This additional restriction is part of the proposed review/approval, not an
-already approved behavior change.
+The channel restrictions above are directly approved contract requirements,
+not evidence of an activated or qualified runtime implementation.
 
 Before invocation, require all mandatory facts, privacy and role/name host
 ceilings, funded projection/action/state storage and the existing timing
@@ -1834,7 +1836,7 @@ and [implementation notes](https://github.com/InteractiveAdvertisingBureau/openr
 
 All three non-bidder roles are optional to enable. Invalid configuration fails
 policy acceptance. General callback errors/timeouts discard that invocation's
-complete transaction and continue; the explicit case-(a)/(c) proposals govern
+complete transaction and continue; the approved case-(a)/(c) outcomes govern
 invalid actions and missing facts. Engine-owned capacity/window failures keep
 the approved case-(b) scope and original deadline precedence. A provider error
 cannot forge either an explicit request rejection or an engine funding fault.

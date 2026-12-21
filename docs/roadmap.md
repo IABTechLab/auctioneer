@@ -582,8 +582,9 @@ per-bidder warnings before dispatch and no invented upstream seatnonbid.
 Hook errors/timeouts discard the complete staged invocation and continue,
 with fixed engine-owned warnings and unchanged request/candidate inputs.
 Aggregate hooks return masks only; the supported final stage is observation-
-only, with no auction veto. Invalid-action and missing-mandatory-fact
-outcomes are explicit review proposals in the contract. Engine-detected
+only, with no auction veto. Invalid staged actions discard/warn/continue;
+missing mandatory facts prevent invocation with a fixed warning. These
+case-(a)/(c) outcomes are maintainer-approved, not live wiring. Engine-detected
 capacity/window failures retain their approved fail-closed scope; a callback
 error is not such a guard failure. Valid masks add no failure warning.
 The original request deadline wins on expiry; while still live, failure to
