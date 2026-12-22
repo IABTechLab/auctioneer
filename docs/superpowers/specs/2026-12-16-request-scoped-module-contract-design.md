@@ -316,16 +316,41 @@ test uses the reader and the third descriptor. Never mutate a descriptor or
 add receiver-write capability to the leak-test writer between invocations.
 The descriptors' stage maps and explicit write flags use the reviewed
 declaration below; they are test data, not aliases or named serving instances.
-The child additionally admits one immutable `fake_analytics` and one
-`fake_enrichment` definition, generated as forwarders to their respective
-canonical fake APIs. Analytics declares optional `ufpd` and `precise_geo`,
-with `transaction_ids = omit`; its recipient identity/purposes/SF1 facts use
-the existing synthetic consent fixture and must be independently permitted
-in its positive. Enrichment is the contextual, no-protected-input fake, with
-an explicit recipient declaration and all data-access classes omitted.
+The child additionally admits immutable `fake_analytics_recipient` and
+`fake_enrichment_recipient` definitions. These distinct keys never duplicate
+the canonical `test_support` manifests' `fake_analytics`/`fake_enrichment`
+identities. Each child forwarder converts its own concrete generated settings
+to the canonical fake's borrowed `FakeAnalyticsSettingsView` or
+`FakeEnrichmentSettingsView`, plus its closed owned request-local program,
+then calls `create_analytics_with_program` or `create_enrichment_with_program`.
+The canonical fake owns those explicit test-only APIs and semantic validators;
+do not pass another catalog's generated type, use raw settings maps or add
+another implementation. Analytics declares optional `ufpd` and `precise_geo`,
+with `transaction_ids = omit`. Enrichment is the contextual,
+no-protected-input fake with all data-access classes omitted.
 These two recipients exercise the representative ID-ceiling and host-fetch
 cases. The full declaration/per-fact matrix uses inline privacy units, not
 extra immutable catalogs or mutated descriptors.
+
+Both child recipients declare vendor ID 8, consent purposes `[1]`, no
+legitimate-interest purposes and special features `[1]`. Their consent is
+the committed `auctioneer-privacy/tests/data/tcf_v2/valid_full_consent.txt`.
+The new copied-core module, not the unchanged older settings cases, owns a
+matching `GvlStore::for_test`/`Gcl::for_test` fixture following exchange's
+`tests/auction_support::consent_authorities`: GVL specification 3, the parsed
+consent's vendor-list version, vendor 8 with purposes 1 through 10 and SF1,
+and a live matching CMP record. Hold authorization time at
+2026-08-29T12:00:00Z and GCL expiry at 2027-01-01T00:00:00Z. Supply those
+stores through actual `AuctionServices.gvl_store`/`gcl` and direct-exchange
+context arguments; `GvlStore::baked()` cannot stand in for them. Copy only
+that data fixture into the new child's test module, counting its bytes within
+the existing source-copy bound; use ordinary test-support APIs, not Rust
+source imports or changes to the original 32 cases/resource oracles.
+For the SF1-only pair use privacy's existing test-support `valid_core_spec`,
+`encode_core` and `with_minimal_dv`: set purposes 1 through 11, vendor-consent
+range 1 through 6000 and SF1 `[1]`, assert byte equality of the encoded
+positive with the committed fixture, then clear only `special_feature_optins`
+for the negative. Do not mutate a resolved effective grant to model this case.
 
 Name the build route, rather than assuming the scanner resolves one key to
 another source folder: the existing provider `generated_settings` target uses
@@ -370,10 +395,14 @@ The program contains only bounded typed test actions, including conditional
 exclusion of one checked original index or receiver rejection. Closed
 predicates are `Always`, `Absent`, `Present` and `PresentWithPrecision` over
 one named `GeneralFact`; precision predicates are valid only for geo/IP.
-The required-fact denial's negative program uses unconditional on-invoke
-rejection (or a test-failing invoke sentinel), so even wrongful invocation
-with the fact omitted fails. Its positive retains the present-with-Exact
-predicate. Do not infer non-invocation from an engine warning alone.
+The required-fact denial uses `Always` rejection both for its permitted
+positive (receiver rejected) and its denied negative (receiver dispatched,
+case-(c) warning). Change only the host geo ceiling between them, so wrongful
+invocation with an omitted fact also fails. Hold the processed-stage program
+at the same no-op in this receiver-stage pair. Keep a separate
+`PresentWithPrecision(Exact)` positive and optional-exact/coarse pair;
+those do not substitute for the `Always` positive. Do not infer non-invocation
+from an engine warning alone; no alternate invoke-sentinel program is needed.
 Response programs use the existing raw/aggregate subset actions, fixed
 callback-error/ignored-taint controls and final-observation predicates over
 the typed selected-candidate count. Final has no action or veto: a mismatched
@@ -392,6 +421,16 @@ callback controls remain the standalone forwarding-unit-test seam; the
 generated runtime path uses the program seam and must demonstrate non-noop
 effects. There is still one capable fake implementation, not a second trait
 implementation per synthetic key.
+
+Each canonical recipient program also provides `ForbidConstruction`, with a
+distinct fixed test-only panic payload in its constructor and no global
+counter. Each no-factory negative (ID denial, derived SF1 denial or false
+host fetch) uses that program. Pair it with an authorized run using the same
+manifest/settings/program and only the denied permission restored: test-only
+`catch_unwind` must observe that exact payload, not just any panic. The
+negative must complete normally with no sentinel, summary/input, credential
+lookup or I/O. Retain an authorized non-sentinel positive with real delivery
+or patch effect as well; a constructor panic alone does not prove dispatch.
 
 The existing `generated_settings` target owns composed cases through
 `generated_settings_contract_uses_actual_apis_with_only_fake_declarations`,
@@ -422,19 +461,22 @@ their representative composed controls; it does not defer any required case.
 
 | Control group | Complete matrix owner | Composed owner / fixture |
 | --- | --- | --- |
-| Local General activities, user TCF/SF1, pre-exemption CCPA, LMT/COPPA and host data ceilings | Inline `auctioneer-privacy/src/module_decision.rs` units beside the General evaluator, using its real resolved-privacy inputs | Copied-core General reader, with all other inputs permitted |
+| Local General activities, user TCF/SF1, pre-exemption CCPA, LMT/COPPA and host data ceilings | Inline `auctioneer-privacy/src/module_decision.rs` units beside the General evaluator, using its real resolved-privacy inputs | Copied-core reader cases `local_general_gdpr_without_bidder_consent_reads_exact`, `local_general_optional_exact_observed_coarse`, `local_general_required_exact_denial_skips_always`, `local_general_required_exact_permitted_runs_always` and `local_general_required_exact_precision_predicate_rejects`; hold other inputs permitted |
 | Fact presence, exact/coarse/required/optional and unchanged/full-width transforms | Inline exchange `src/general/view.rs` units over closed requirements and resolved disclosures | Copied-core reader's optional-exact observed as coarse, plus required-exact skip |
-| Per-fact derived-analytics reader/recipient declarations and independent grants | Inline privacy `module_decision.rs` gate units over neutral closed declarations and effective grants, with no provider/exchange dependency | Copied-core `fake_analytics`: recipient-only ID ceiling flip, with exact geo and all other required grants fixed/permitted |
+| Per-fact derived-analytics reader/recipient declarations and independent grants | Inline privacy `module_decision.rs` gate units over neutral closed declarations and effective grants, plus recipient-evaluator SF1 derivation units using real resolved TCF/GVL | Copied-core `fake_analytics_recipient`: recipient-only ID ceiling flip and `analytics_derived_sf1_optin_controls_summary`; the latter changes only encoded user SF1 and uses the actual derived grant |
 | All five General stage calls, scoped discard/failure/masks and final observation | Owning executor units plus the existing copied-core test module | Reader and writer together cover request stages; writer's three response declarations/programs cover raw, aggregate and final after real collection |
-| General/RTD/analytics host execution/fetch denial and co-activation ordering | Inline privacy/admission units plus the same copied-core module | The explicit reader, receiver writer and two canonical recipient fixtures; forbidden factory/secret/I/O controls |
+| General/RTD/analytics host execution/fetch denial and co-activation ordering | Inline privacy/admission units plus the same copied-core module | The reader, receiver writer and two distinct child recipient definitions forwarding to canonical owners; paired forbidden-construction positives and no-secret/no-I/O negatives |
 | Absent General source versus present source with no General answer | Direct-exchange case and core-service case in copied `generated_general_modules`, respectively | Direct case builds public `AuctionPlan` from the child catalog with the same checked module plan/funding and calls `run_auction`; it does not extract a private `PreparedAuction` plan |
 
 The absent-source case asserts the projected body (`id`, empty `seatbid`,
 `nbr`, omitted `cur`) and fixed log, not an HTTP status it never receives.
 The present/no-answer core-service case uses normal preparation/run/projection.
-Both vary only the host source/answer from a funded positive and require no
-factory/dispatch. HTTP 200 belongs to existing core handler rendering controls
-for that same fixed no-bid projection; require one shared rendering path,
+Each varies only the host source/answer from a funded positive and requires
+no factory/dispatch. The absent-source positive is itself a direct
+`run_auction` call with `Some(source)` and the identical checked plan/funding,
+not a core-versus-exchange comparison. HTTP 200 belongs to item 13's planned
+explicit-rejection handler assertion for that shared fixed no-bid projection,
+not a claim that today's handler already covers `nbr = 0`. Use one rendering path,
 not a separate missing-source HTTP implementation or a claim that the normal
 handler supplied `None`. Direct-exchange controls exercise that public entry
 point's checks, not a fabricated successful core admission.
@@ -449,7 +491,7 @@ response declaration; do not invent an impossible response input to test it.
 | Bidder | Existing `Bidder` | `bidder.toml` | `auctioneer-provider/src/bidders/<key>/`, migrated from `auctioneer-bidder` | Existing bidder discovery/index rules, relocated with their owner | Bidder-specific authorized request/settings; sealed response | Budgeted requests, bids, bounded errors | Existing bidder execution | Existing bidder/alias activity, regulatory and host ceiling | Existing auction cutoff and tmax rules, with the enrichment-only adjustment below | Existing bidder error/no-bid/partial-result semantics |
 | Enrichment | Planned `EnrichmentProvider` | `enrichment.toml` | `auctioneer-provider/src/enrichment/<key>/` | Committed-folder generated role wiring into existing indexes | Authorized typed view/settings; sealed response | Budgeted requests and sealed typed patch | Exchange hook after privacy, before projection | `Rtd`, `enrichUfpd`, recipient vendor/purposes, applicable regulations and host ceiling | Original cutoff, module allowance and protected minimum bidder window | Discard uncommitted patch; continue with last authorized committed data |
 | Analytics | Planned `AnalyticsProvider` | `analytics.toml` | `auctioneer-provider/src/analytics/<key>/` | Committed-folder generated role wiring into existing indexes | Funded authorized outcome summary/settings | Budgeted delivery plan and bounded status | After response completion under admitted host owner | `Analytics`, `reportAnalytics`, same resolved recipient decision and host ceiling | Finite total post-response deadline and host lifetime; no response wait | Best effort; release its owner; completed response remains unchanged |
-| General | Planned stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Stage-specific projected request, receiver, candidate-set or response facts | Enumerated typed request restrictions, keep/reject masks or auction rejection; no arbitrary merge | Supported PBS-mapped stages below | `General` activity/data-access projection and host ceiling; local code has no recipient vendor | Original cutoff for request work; qualified bounded synchronous response pass after collection; no I/O or new tmax rule | Fixed no-bid for explicit processed rejection or auction-scoped engine case-(b) failure; valid receiver rejection/masks affect only their scope. Callback errors and cases (a)/(c) discard or skip with a fixed warning and continue; preserve valid siblings. |
+| General | Planned stage-specific `GeneralModule` operations | `general.toml` | `auctioneer-provider/src/general/<key>/` | Committed-folder generated stage/role wiring into existing indexes | Stage-specific projected request, receiver, candidate-set or response facts | Enumerated typed request restrictions, keep/reject masks or auction rejection; no arbitrary merge | Supported PBS-mapped stages below | `General` activity/data-access projection and host ceiling; local code has no recipient vendor | Original cutoff for request work; qualified bounded synchronous response pass after collection; no I/O or new tmax rule | Fixed no-bid for explicit processed rejection or auction-scoped engine case-(b) failure; valid receiver rejection/masks affect only their scope. Callback errors and cases (a)/(c) discard or skip with a fixed warning and continue; preserve valid siblings. Host execution denial skips the owner with the fixed operator-only WARN, not a wire warning. |
 
 
 ## Discovery, identity and activation
@@ -894,6 +936,7 @@ cases rather than conflating every error with an explicit rejection:
 | (b) Engine-detected insufficient funding/capacity, an unpreservable protected bidder window, or missing General host-ceiling capability | Retain the fail-closed declared scope. Missing General host capability has the auction-scope specialization below. Check before invocation and retain the existing post-call window/dispatch fences; a callback error cannot suppress them. Activation refusals are not successful skips. |
 | (c) Denied, absent or unevaluable mandatory General fact | Do not construct the view or invoke the hook; warn with a fixed engine-owned classification and continue without its change. No protected value is copied, and receiver scrubbing remains independently mandatory. |
 | Missing General host-ceiling capability at request-time activation: absent source or no role/name answer | Case (b), auction scope: refuse activation before any General factory/view/hook or bidder dispatch and return the existing fixed no-bid response. This is not case (c), a permissive default or a successful skip. Existing deadline expiry retains precedence. |
+| Present General answer with `allow_fetch = false` | Skip the owner at every stage, with no factory/view/hook and no new wire diagnostic; continue the normal auction and emit the operator-only `general_host_execution_denied` WARN under the host-answer ordering below. This is not case (c). |
 
 The original deadline-expiry outcome wins in every case. An ordinary callback
 timeout is not permission to ignore that cutoff or the independently checked
@@ -1404,33 +1447,47 @@ actually takes the missing-capability refusal.
 2026-12-22 decision reported by REVIEWER in review 6466194990 supersedes the
 ignored-flag proposal: a present General answer with `allow_fetch = false`
 skips that owner for the request before any factory, view or hook. Continue
-the auction with one bounded engine-owned warning classification
-`general_host_execution_denied` per skipped owner, distinct from case (c)
-and `general_host_ceiling_unavailable`; no module text/protected values.
+the auction with one operator-log WARN `general_host_execution_denied` per
+skipped owner, with no `ext.warnings` entry for that skip. The fixed message
+is distinct from case (c) and `general_host_ceiling_unavailable`; it includes
+no owner/request name, module text or protected value.
 For RTD/analytics a false answer refuses that recipient's work before input/
 summary construction, credentials or dispatch. This is an extension to
 implement in the non-bidder evaluator, not an already-existing recipient gate.
 The report is attributed as such; direct confirmation is still requested.
 
-For review, resolve the request's immutable host answers after ordinary
-identity/config/resource-capability admission and the original expiry check,
-but before General co-activation, views, factories or derived-summary work.
+Review correction, 2026-12-22: enforce the receiver-writer/protected-reader
+co-activation gate at policy construction, over operator-active owners'
+immutable declarations across all stages, without host input. Refuse through
+the existing `ModuleConfigError` contract at `modules.general`, before any
+host query or provider construction. The public checked module-plan
+constructor enforces the same rule; neither a direct exchange caller nor a
+host answer can admit this forbidden policy. This replaces the earlier
+unapproved request-time co-activation proposal, not an additional path.
+
+Resolve request host answers only after that policy/config/resource-capability
+admission and the original expiry check, before views/factories/summary work.
+Collect/check every General owner's answer before emitting any skip log.
 A missing General answer still has the whole-auction outcome above, not a
-skip. Missing RTD/analytics answers retain their recipient-work/activation
+skip: for A denied and B missing, emit only the one missing-capability WARN,
+not A's skip WARN. Missing RTD/analytics answers retain their recipient-work/activation
 refusal scope; they do not inherit General's whole-auction response.
 Remove host-skipped General owners from the request-eligible execution set
-for all stages; they count in neither the receiver-writer co-activation gate
-nor the General-read union for derived analytics. Use every declared stage/
+for all stages and from the per-request General-read union for derived
+analytics, but never from policy-time co-activation validation. Use every declared stage/
 optional fact of each remaining eligible owner. A case-(c) skip or absent
 optional value does not remove an otherwise eligible owner's declarations.
-Do not relax config qualification, funding or bounds because an owner is
-host-skipped. This ordering is an explicit implementation proposal for review,
-not an extra consequence attributed to the reported decision.
+Config/admission-time qualification, funding and bounds remain mandatory
+even for an owner later skipped. Do not acquire per-invocation view/action/
+state reservations for an owner that never runs; only already-funded fixed
+refusal bookkeeping may precede the gate. The channel/ordering details are
+written corrections for review, not extra reported maintainer decisions.
 Independently vary only `allow_fetch` with a present, otherwise permissive
 answer for each role. General has no construction/view/hook and its fixed
 warning; RTD/analytics have no construction/credential/I/O, and analytics no
-summary. Include the corresponding all-true positives and host-skipped
-reader/writer co-activation controls; preserve independent valid work and
+summary. Include corresponding all-true positives and prove that a host
+answer which would skip a reader or writer cannot lift policy-time refusal;
+no host query is reached for that invalid combination. Preserve independent valid work and
 RTD's no-invocation/no-new-tmax behavior.
 A legacy bidder caller's absent-ceiling behavior is not an alternative
 module path. Compose the local disclosure as follows:
@@ -1469,6 +1526,17 @@ the provider's separately declared required input facts still govern presence.
 supplies neither. Recipient controls include all four independent permission
 combinations, CCPA/LMT denying only IDs, each host ceiling separately, and
 no-construction/no-secret/no-I/O assertions on the required split case.
+The real recipient evaluator's inline controls under enforced SF1 are
+`recipient_exact_geo_requires_declared_sf1` and
+`recipient_exact_geo_requires_user_sf1_optin`: each starts from a granted
+vendor/purpose/GVL/host/activity positive, changes only the named declaration
+or parsed user opt-in, and asserts the exact grant is withheld. These are
+derivation controls, not the gate's injected-effective-grant matrix. Keep
+one copied-core `analytics_derived_sf1_optin_controls_summary` pair: hold
+General's host geo ceiling denied in both runs (so its optional IP is coarse),
+hold IDs and every other permission fixed, vary only user SF1 with recipient
+SF1 still declared, and require the derived-analytics gate to suppress the
+negative's summary/factory/credentials/I/O against its authorized positive.
 No unimplemented `identifiers` key is accepted. General's exact-fact
 map below replaces its class-only requirements, not these independent
 disclosure decisions.
@@ -1494,11 +1562,15 @@ requires a new reviewed recipient contract with the same vendor/purpose and
 host-ceiling rules as enrichment/analytics; this version refuses that capability.
 No new activity name or implicit vendor identity is introduced.
 
-Item 13 additionally requires this exact positive oracle: on GDPR-applies
+Item 13's named copied-core case
+`local_general_gdpr_without_bidder_consent_reads_exact` supplies this exact
+positive oracle: on GDPR-applies
 traffic without any bidder-vendor consent, independently allowed local
 processed-General activities and host ceilings expose declared present ID
 and exact geo facts when the originating consent is usable and the user's
-SF1 opt-in is present under enforced SF1. Vary missing SF1 opt-in separately
+SF1 opt-in is present under enforced SF1. The full formula matrix below is
+owned by the inline privacy evaluator units, not additional composed reader
+manifests. Vary missing SF1 opt-in separately
 from unusable consent: the former coarsens geo without independently denying
 IDs; the latter withholds IDs and coarsens geo when SF1 is enforced.
 Independently switch SF1 enforcement off while retaining GDPR enforcement:
@@ -1516,7 +1588,7 @@ each present-but-denied ceiling and of a present, explicit permissive answer.
 Denying the user-FPD ceiling withholds both user FPD
 and identifiers, even if the ID ceiling alone allows. Denying only the ID
 ceiling withholds IDs without suppressing otherwise permitted user FPD.
-Include this split as its own item-13 control, independently of activity,
+Include this split as its own evaluator-owned item-13 control, independently of activity,
 CCPA/LMT/COPPA and the bidder vendor result.
 The bidder-stage view still withholds anything denied to that receiver.
 No bidder `pass_id`/`pass_geo` result decides the local positive control.
@@ -1652,16 +1724,18 @@ not mutate a discovered descriptor or build a child per matrix row. Through
 the three fixed descriptors, keep representative real-admission cases for
 optional-exact observed as coarse and a mandatory-fact case-(c) non-invocation.
 For the coarse observation change only General's host `allow_precise_geo`
-to false, retaining `allow_fetch = true`, usable consent, allowed IDs and
+to false, retaining `allow_fetch = true`, usable consent, user SF1 opt-in
+under enforced SF1 (or explicitly unenforced SF1), allowed IDs and
 false CCPA/LMT/COPPA; use IPv4 keep bits below full width (the existing 24-bit
 setting suffices). Do not coarsen via a rule that also denies required user_id.
 The reader's conditional exclusion/rejection program observes the relevant
 present fact/precision via its allowed routing effect; denied mandatory facts
 instead leave the receiver dispatched with the fixed case-(c) warning. The
-negative receiver program would reject unconditionally if invoked, including
-with missing data; an absent required fact cannot hide a wrongful callback.
-Hold
-other predicates/scopes valid and compare an independently invoked positive.
+negative receiver program is `Always` rejection, including with missing data;
+an absent required fact cannot hide a wrongful callback. The corresponding
+permitted-fact run uses that identical program and must reject the receiver.
+Hold other predicates/scopes valid and change only `allow_precise_geo`;
+retain the separate precision-predicate positive as well.
 
 Round-4 declaration, approval reported for 2026-12-21 Pacific: the explicit write flag
 below defines the already-approved co-activation gate without overclassifying
@@ -1730,8 +1804,8 @@ Additional channel gates, directly approved by the maintainer during this
 - A receiver-stage blocking writer (an owner whose immutable `bidder_request`
   entry declares `may_add_blocking = true`) must not coexist with an active General
   owner declaring any protected read. Reject that activation combination
-  before construction, using immutable owner capabilities across all of each
-  active owner's declared stages, including inactive stages and optional
+  at policy construction with no host input, using immutable capabilities
+  across all of each operator-active owner's declared stages, including inactive stages and optional
   facts. Do not condition this gate on observed protected values or presumed
   statelessness. This closes a writer remembering the processed baseline,
   observing survivor-dependent receiver invocations, then encoding another
@@ -1931,6 +2005,7 @@ by name; this contract does not amend them:
 | Valid response masks/drop actions leave no bids after dispatch: E.5 "Live bidders, responded with no bids" | `200` | `[]` | unset | omitted | No General diagnostic row; retain independently truthful prior errors/warnings and ordinary permitted metadata under their existing rules. |
 | Engine-owned fail-closed receiver-scope capacity failure leaves no bids after dispatch: same E.5 "Live bidders, responded with no bids" shape | `200` | `[]` | unset | omitted | Fixed bounded engine-owned per-receiver warning plus ordinary truthful permitted metadata/prior diagnostics; no fabricated upstream seatnonbid. |
 | Callback error/timeout, or a discarded/uninvoked hook under cases (a)/(c) | Existing engine outcome | Existing engine result | Existing engine reason | Existing engine currency | Fixed bounded warning only; preserve the current input and any earlier committed hook effects. No implicit auction/candidate rejection. |
+| Host-denied General owner (`allow_fetch = false`) | Existing engine outcome | Existing engine result | Existing engine reason | Existing engine currency | Unchanged ordinary response metadata/diagnostics; no wire warning for this skip. Emit only the fixed operator-log WARN after confirming all General answers are present, as specified above. |
 
 A rejected bidder request is not dispatched; a dropped candidate is absent
 from selection and `seatbid`. Preserve independent valid siblings and normal
@@ -2014,6 +2089,11 @@ or the required host ceiling refuses the work. Embedded hosts that cannot
 provide a recipient ceiling refuse the affected activation; they do not fall
 back to activity-only permission. On GDPR-enforced traffic, no activity rules
 and no vendor consent must deny before construction, credentials or dispatch.
+A present recipient answer with `allow_fetch = false` likewise refuses RTD
+or analytics before provider/input/summary construction, credentials or I/O.
+The non-bidder evaluator must implement this extension, with a true positive
+and a false-only negative for each role. Missing recipient answers keep this
+recipient-work/activation scope, not General's whole-auction outcome.
 
 Resolve permission before constructing projected input, patch workspace,
 analytics summary/payload, looking up credentials or dispatching I/O. Only
@@ -2357,7 +2437,11 @@ those controls.
 3. Under GDPR enforcement, no activity rules and no recipient vendor consent
    produce no input/summary/payload construction, credential lookup or dispatch.
    Independently vary vendor/purpose permission, US opt-outs, COPPA, LMT and the
-   recipient host ceiling. Missing identity or required facts deny. Positive
+   recipient host ceiling, including false `allow_fetch` for both roles.
+   Under enforced SF1, the two named recipient-evaluator controls independently
+   remove its SF1 declaration or the user's opt-in from a granted positive;
+   assert the derived exact grant is withheld, not just a downstream gate
+   supplied a denied grant. Missing identity or required facts deny. Positive
    controls prove authorized, funded construction and dispatch actually occur.
    #69 and #98 carry this requirement for enrichment and analytics. Local
    General instead uses its declared activity/projection/host ceiling without
@@ -2459,14 +2543,18 @@ those controls.
     controls remain in item 4.
     Prove no raw access, unsupported I/O/secrets, alias instances,
     consent/plan changes or legacy
-    stage aliases are accepted. Exercise a local module with no TCF vendor on
-    GDPR traffic. Independently vary `transmitUfpd`, `transmitPreciseGeo`,
-    `transmitTid`, each CCPA/LMT/COPPA restriction and each host-ceiling
-    dimension; test the actual classified user FPD, identifiers,
-    geo/IP and TID fields, optional omission/coarsening before construction
-    and exact missing/denied mandatory-fact refusal. Include positive access
-    controls, taxonomy/context fields unaffected by an unrelated denial and
-    required precision not satisfied by a coarse substitute.
+    stage aliases are accepted. Follow the coverage table: the complete
+    local-formula matrix varies `transmitUfpd`, `transmitPreciseGeo`,
+    `transmitTid`, TCF/SF1, CCPA/LMT/COPPA and each host ceiling in privacy's
+    inline units; the view builder owns all classified-field/presence/precision
+    variations. The copied-core reader runs the five named representative
+    cases in that table: GDPR without bidder consent exposes declared ID/exact
+    IP under usable consent and SF1; optional exact becomes observed coarse;
+    denied required exact skips the `Always` program; permitted required exact
+    invokes that same program and rejects; the fifth separately proves the
+    Exact-predicate positive. Do not require the fixed reader to expose undeclared TID or
+    user-keywords fields. Keep taxonomy/context-unaffected and coarse-substitute
+    controls in their full inline owner matrices, not as dropped requirements.
     Assert exact HTTP/id/seatbid/nbr/cur/ext for explicit whole-auction
     rejection versus E.5's no-live-bidders and live-bidders-no-bids rows;
     exercise processed masks, receiver drops and response masks separately.
