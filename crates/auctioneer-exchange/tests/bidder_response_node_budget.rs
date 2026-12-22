@@ -215,8 +215,7 @@ mod tests {
             let ext = resp
                 .ext
                 .as_ref()
-                .map(|value| serde_json::to_string(value).expect("ext serializes"))
-                .unwrap_or_default();
+                .map_or_default(|value| serde_json::to_string(value).expect("ext serializes"));
             (resp.seatbid.len(), ext)
         })
     }

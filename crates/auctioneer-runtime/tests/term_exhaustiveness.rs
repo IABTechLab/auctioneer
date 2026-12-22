@@ -43,6 +43,22 @@ mod tests {
         manifest["workspace"]["members"] = toml::Value::Array(vec![toml::Value::String(
             "crates/auctioneer-runtime".into(),
         )]);
+        let owner_manifest: toml::Value =
+            toml::from_str(&fs::read_to_string(owner.join("Cargo.toml")).unwrap()).unwrap();
+        // The scratch workspace has one owner, so inherit only its declarations.
+        manifest["workspace"]["dependencies"]
+            .as_table_mut()
+            .unwrap()
+            .retain(|name, _| {
+                ["dependencies", "dev-dependencies", "build-dependencies"]
+                    .into_iter()
+                    .any(|section| {
+                        owner_manifest
+                            .get(section)
+                            .and_then(|dependencies| dependencies.get(name)?.get("workspace"))
+                            == Some(&toml::Value::Boolean(true))
+                    })
+            });
         // Keep local patches bound to the real source tree, not an absent
         // directory in this deliberately runtime-only scratch workspace.
         for (_, registry) in manifest["patch"].as_table_mut().unwrap() {

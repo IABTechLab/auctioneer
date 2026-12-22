@@ -21,6 +21,7 @@ application = [
     "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:edgezero-cli",
     "dep:edgezero-core", "dep:edgezero-adapter-axum", "dep:log",
     "dep:auctioneer-privacy",
+    "dep:hex", "dep:serde", "dep:serde_json", "dep:sha2",
     "dep:auctioneer-core", "dep:tokio-rustls", "dep:rustls", "dep:url", "dep:validator", "dep:tar",
     "dep:auctioneer-config-data", "dep:auctioneer-adapter-axum", "dep:auctioneer-adapter-cloudflare",
     "dep:auctioneer-adapter-fastly", "dep:auctioneer-adapter-spin",
@@ -95,10 +96,10 @@ quote = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
-hex = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
+hex = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [[test]]
 name = "qualification_cli"

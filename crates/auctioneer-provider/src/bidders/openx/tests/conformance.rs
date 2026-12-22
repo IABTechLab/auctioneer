@@ -186,8 +186,7 @@ mod tests {
         let configs = expected
             .get("fledgeauctionconfigs")
             .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+            .map_or_default(Vec::as_slice);
         assert_eq!(decoded.auction_configs.len(), configs.len());
         for (actual, expected_config) in decoded.auction_configs.iter().zip(configs) {
             assert_eq!(expected_config["bidder"], "openx");

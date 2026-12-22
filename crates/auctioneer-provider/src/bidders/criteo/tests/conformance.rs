@@ -83,8 +83,7 @@ mod tests {
         let status = u16::try_from(mock["status"].as_u64().unwrap()).unwrap();
         let bytes = mock
             .get("body")
-            .map(|body| serde_json::to_vec(body).unwrap())
-            .unwrap_or_default();
+            .map_or_default(|body| serde_json::to_vec(body).unwrap());
         let decoded = CriteoBidder.make_bids(
             request,
             call.meta(),
@@ -158,8 +157,7 @@ mod tests {
         let configs = expected
             .get("fledgeAuctionConfigs")
             .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+            .map_or_default(Vec::as_slice);
         assert_eq!(response.auction_configs.len(), configs.len());
         for (actual_config, expected_config) in response.auction_configs.iter().zip(configs) {
             assert_eq!(actual_config.imp_id, expected_config["impid"]);
