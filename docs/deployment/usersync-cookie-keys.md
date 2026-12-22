@@ -120,13 +120,20 @@ The pinned
 opens the logical store and looks up the literal key. See
 [Fastly Secret Stores](https://www.fastly.com/documentation/guides/compute/edge-data-storage/working-with-secret-stores/).
 
-The local `fastly.toml` adds an env-backed item under the same default store.
+The canonical local `crates/auctioneer-adapter-fastly/fastly.toml` adds an
+env-backed item under the same default store.
 `AUCTIONEER__USERSYNC__COOKIE_KEYRING` is a documentary example host-env source for
 Viceroy only: it is **not** a new Auctioneer runtime config key, production binding,
 or direct handler environment lookup. No value is checked in. Viceroy uses an
 empty value when the env source is unset, which is not a valid signing keyring.
 Local settings do not provision production secrets. See the
 [Fastly manifest format](https://www.fastly.com/documentation/reference/compute/fastly-toml/).
+
+Existing operator root manifests require [manual migration](../testing/development.md#fastly-packaging-and-manual-migration).
+Retain service IDs, policy, comments, custom scripts/content and both health/keyring
+secret sources. For a file-backed store, review relative references against the
+new adapter manifest directory so they still name the intended external file.
+No automatic copy or secret-store reset is performed.
 
 Health fixtures must preserve `health_gvl_token` and its existing env source.
 Env snapshots/child-process fixtures should leave the new keyring env source

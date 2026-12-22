@@ -868,3 +868,20 @@ source/provider/guest/resource/TLS/final-publication-head verification remains
 separate. Fastly local provision/push/diff is still blocked on the unanswered
 layout/design decision: its root layout, shared guards and original acceptance
 remain intact. Common consumer progress is not Task 5 or whole-upgrade completion.
+
+## Fastly custom frontend local checkpoint (2026-12-22)
+
+Tasks 4–7 are recorded in the [Fastly compatibility checkpoint](edgezero101-fastly-custom-frontend.md).
+Focused results are helper10, CLI config25 (with actual cleared child dispatch),
+provider120, native/system49, Fastly manifest host4, qualification_harness8 and
+source/import20, all passed. Strict CLI cfg(test) Clippy, formatting and disposable
+package inspection/local links also passed. Earlier setup/test/lint failures remain
+in the separate private receipts; none is relabeled passing or intended RED.
+
+The selected compiler query and actual adapter Cargo build/copy executed, with
+exact emitted artifact identity recorded. This supplies no relocated vendor package
+or Viceroy guest acceptance. CI now owns the actual Other vendor build, nested
+package measurement/upload and canonical member inspection while retaining its
+original guest sequence, timeout and size ceiling. The complete current-head matrix,
+review/merge and all other existing final gates remain required. Frozen records,
+receipt-WASM byte equality, workloads and thresholds are unchanged.

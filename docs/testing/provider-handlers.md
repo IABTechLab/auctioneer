@@ -281,6 +281,12 @@ Never change the committed manifest or silently use its repository-local WASM.
 
 ### Fastly Managed Release
 
+Direct vendor packaging requires Python 3 and uses the adapter's Other frontend
+Cargo helper. See [packaging and manual migration](development.md#fastly-packaging-and-manual-migration)
+for frontend checks, annotation differences, the nested package path and manual
+operator/file-backed secret migration. This direct build is separate from the
+managed precompiled path below; its annotated output cannot replace receipt WASM.
+
 A standalone WASM, `pkg/` file or successful `auctioneer-cli build` is insufficient.
 Use the pinned SDK's **existing** build-app-cli and
 `package-application-release-fastly` actions/scripts, with `auctioneer-cli` as both
@@ -433,8 +439,9 @@ Spin's static manifest source. Cloudflare's build chain also needs its Worker
 shim/package tooling in the isolated adapter tree; a Rust WASM check alone is
 not a deployable Worker. Its committed commands are `wrangler build/deploy --cwd
 crates/auctioneer-adapter-cloudflare`; Spin's are `spin deploy --from
-crates/auctioneer-adapter-spin`; Fastly's root manifest has `fastly compute build/deploy`
-from the workspace root. These paths must resolve to the isolated
+crates/auctioneer-adapter-spin`; Fastly's canonical manifest is
+`crates/auctioneer-adapter-fastly/fastly.toml`, with direct vendor commands using
+`--dir crates/auctioneer-adapter-fastly` from the workspace root. These paths must resolve to the isolated
 staging tree through the selected manifest, never to committed runtime endpoints
 or a stale target. Managed SDK dispatch, not direct Fastly upload, owns deployment.
 

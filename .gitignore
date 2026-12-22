@@ -21,6 +21,7 @@ crates/auctioneer-config-data/data/.gvl_refresh.*/
 
 # Fastly's local CLI synchronization lock, not deployment configuration.
 /.fastly.toml.edgezero-lock
+/crates/auctioneer-adapter-fastly/.fastly.toml.edgezero-lock
 
 # env
 .env

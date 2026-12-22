@@ -176,17 +176,48 @@ targets as well as core units. Preserve individual binaries where boot gates
 or other process state would interfere. Grant loopback/process access only
 for tests that require it; permission failures are not correctness results.
 
-Run Fastly's vendor tooling from the workspace root, where `fastly.toml` selects
-the adapter binary explicitly:
+### Fastly Packaging And Manual Migration
+
+Install Python 3 in addition to the selected tools in `.tool-versions`; the
+adapter's Cargo helper uses only its standard library. From the workspace root:
 
 ```sh
-fastly compute build --package-name auctioneer
-fastly compute serve
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s crates/auctioneer-adapter-fastly/scripts -p build_package.py
+fastly compute build --dir crates/auctioneer-adapter-fastly --package-name auctioneer
+fastly compute serve --dir crates/auctioneer-adapter-fastly
 ```
 
-The package is `pkg/auctioneer.tar.gz`. Root invocation retains Cargo workspace
-inheritance without bypassing the vendor packager. The selected Fastly CLI and
-Viceroy versions come from `.tool-versions`; CI verifies their release checksums.
+The canonical manifest is `crates/auctioneer-adapter-fastly/fastly.toml`, and the
+vendor package is `crates/auctioneer-adapter-fastly/pkg/auctioneer.tar.gz`.
+The manifest uses Fastly's Other frontend with `python3 scripts/build_package.py`.
+Cargo keeps inherited workspace metadata; the helper checks the selected Rust
+release through Cargo and its selected compiler, binds metadata to the adapter
+package/bin, and copies only the current successful release WASIp1 artifact.
+Cargo's configured target directory and normal incremental builds remain valid.
+
+Other retains the common vendor script execution, timeout, WASM magic validation,
+annotation and packaging. It replaces the Rust frontend's CargoManifest parser,
+configurable toolchain constraint, legacy `.cargo/config` filename check and
+configured Rust-target check with the repository's compiler/target/artifact
+checks. User-specific Fastly Rust frontend configuration does not control this
+helper. Optional `processed-by` language is Other and `package_info` has an empty
+dependency inventory; Rust compiler provenance remains. These annotations do
+not establish equivalence with the former Rust frontend.
+
+Migration of an existing operator root manifest is manual. Review and retain
+service IDs, local policy, comments, custom scripts/content, unrelated entries,
+and environment-backed or externally file-backed secrets in the canonical adapter
+manifest. Review each relative file reference against the new manifest directory;
+update it deliberately to keep referring to the same external file. Do not
+blindly overwrite the adapter manifest with an old copy or reset operator stores.
+Remove the obsolete root manifest only after reviewing the migration. The legacy
+and adapter-local lock files are ignored while migration is performed.
+
+The selected Fastly CLI and Viceroy versions come from `.tool-versions`; CI verifies
+their release checksums, runs the actual guest controls and vendor build, and
+checks the nested package size/members. A direct SDK Cargo build does not prove
+vendor packaging. Managed qualification separately packs the exact receipt WASM;
+it never substitutes the rebuilt and annotated CI package.
 
 Read `required-features` before selecting conformance: Cargo can silently
 skip a target without them. Core's full conformance checkpoint includes:

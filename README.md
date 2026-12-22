@@ -80,6 +80,7 @@ Wasmtime to the reviewed EdgeZero toolset. A version declaration does not
 install a missing tool or its version-manager plugin.
 
 Rust builds every target; Node.js serves the browser and Worker tooling.
+Python 3 (standard library only) is required by the Fastly Cargo packaging helper.
 Fastly CLI and Spin package their adapters, and Viceroy runs the local Fastly
 guest controls. The pinned Wasmtime is required for selected-source WASIp1/P2
 schema execution tests, including the workspace test run. CI installs its
@@ -242,7 +243,7 @@ Run them from the workspace root.
 | ------------------- | --------------------------------------------------------- |
 | Axum                | `cargo run -p auctioneer-adapter-axum`                    |
 | Cloudflare Workers  | `wrangler dev --cwd crates/auctioneer-adapter-cloudflare` |
-| Fastly Compute@Edge | `fastly compute serve`                                    |
+| Fastly Compute@Edge | `fastly compute serve --dir crates/auctioneer-adapter-fastly`                                    |
 | Spin                | `spin up --from crates/auctioneer-adapter-spin`           |
 
 ### Configure a Mocktioneer destination
@@ -274,6 +275,12 @@ cannot represent. Omitted/null endpoint values inherit the base bidder setting.
 An enabled Mocktioneer requires a resolved endpoint; it has no compiled default.
 An empty endpoint is invalid.
 Impression parameters cannot override the selected destination.
+
+The canonical Fastly manifest is `crates/auctioneer-adapter-fastly/fastly.toml`.
+Build with `fastly compute build --dir crates/auctioneer-adapter-fastly --package-name auctioneer`;
+the package is `crates/auctioneer-adapter-fastly/pkg/auctioneer.tar.gz`.
+See [Fastly packaging and manual migration](docs/testing/development.md#fastly-packaging-and-manual-migration)
+for the custom frontend and existing operator settings.
 
 Validate and push the complete policy to local Fastly/Viceroy from the workspace
 root, then restart Viceroy to read the updated local config store:

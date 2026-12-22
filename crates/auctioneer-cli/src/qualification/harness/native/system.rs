@@ -38,7 +38,8 @@ const SOURCE_ROOTS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
     "edgezero.toml",
-    "fastly.toml",
+    "fastly.toml", // Absence watch: a legacy root manifest is source drift.
+    ".tool-versions",
     "crates",
     ".cargo",
 ];
@@ -1407,7 +1408,21 @@ mod tests {
         );
         write(root.path(), "Cargo.lock", b"# fixed fixture lock\n");
         write(root.path(), "edgezero.toml", b"[app]\nname=\"sample\"\n");
-        write(root.path(), "fastly.toml", b"manifest_version = 3\n");
+        write(
+            root.path(),
+            "crates/auctioneer-adapter-fastly/fastly.toml",
+            b"manifest_version = 3\n",
+        );
+        write(
+            root.path(),
+            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
+            b"# fictional build helper\n",
+        );
+        write(
+            root.path(),
+            ".tool-versions",
+            b"# fictional tool selection\n",
+        );
         write(
             root.path(),
             "crates/auctioneer-config-data/data/product-defaults.toml",
@@ -1424,7 +1439,11 @@ mod tests {
             "crates/sample/src/lib.rs",
             b"pub const VALUE: u8 = 1;\n",
         );
-        write(root.path(), ".gitignore", b"**/target/\n**/ignored.rs\n");
+        write(
+            root.path(),
+            ".gitignore",
+            b"**/target/\n**/ignored.rs\n**/bin/\n**/pkg/\n",
+        );
         root
     }
 
@@ -1556,37 +1575,134 @@ mod tests {
         supervisor.cleanup().await.unwrap();
     }
 
-    #[tokio::test]
-    async fn source_commit_accepts_the_tracked_fastly_manifest_and_refuses_its_removal() {
-        let supervisor = Supervisor::new();
-        let (root, initial) = repository(&supervisor).await;
-        let expected = Revision::try_from(initial.clone()).unwrap();
-        let manifest = root.path().join("fastly.toml");
-        let original = fs::read(&manifest).unwrap();
+    async fn assert_fastly_index_replacements(
+        root: &Path,
+        relative: &str,
+        initial: &str,
+        supervisor: &Supervisor,
+    ) {
+        let path = root.join(relative);
+        let ignore = root.join(".gitignore");
+        let original_ignore = fs::read(&ignore).unwrap();
+        for ignored in [false, true] {
+            if ignored {
+                let mut changed = original_ignore.clone();
+                changed.extend_from_slice(format!("/{relative}\n").as_bytes());
+                fs::write(&ignore, changed).unwrap();
+            }
+            local_git(supervisor, root, &["rm", "--cached", "--", relative]).await;
+            assert!(path.is_file(), "replacement bytes remain present");
+            if ignored {
+                local_git(supervisor, root, &["check-ignore", "--", relative]).await;
+            }
+            assert_eq!(
+                source_commit(root, Some(initial), supervisor)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "source_dirty"
+            );
+            local_git(supervisor, root, &["add", "-f", "--", relative]).await;
+            fs::write(&ignore, &original_ignore).unwrap();
+        }
+    }
+
+    async fn assert_fastly_source_binding(
+        root: &Path,
+        relative: &str,
+        initial: &str,
+        supervisor: &Supervisor,
+    ) {
+        let expected = Revision::try_from(initial.to_owned()).unwrap();
+        let path = root.join(relative);
+        let original = fs::read(&path).unwrap();
         assert_eq!(
-            local_git(&supervisor, root.path(), &["show", "HEAD:fastly.toml"]).await,
+            local_git(supervisor, root, &["show", &format!("HEAD:{relative}")]).await,
             original
         );
         assert!(
-            preparation::source_inventory(root.path())
+            preparation::source_inventory(root)
                 .unwrap()
                 .iter()
-                .any(|(path, digest)| path == "fastly.toml" && digest.is_some())
+                .any(|(name, digest)| name == relative && digest.is_some())
         );
         assert_eq!(
-            source_commit(root.path(), Some(&initial), &supervisor)
+            source_commit(root, Some(initial), supervisor)
                 .await
-                .expect("tracked Fastly manifest must not make clean source dirty"),
+                .unwrap(),
             expected
         );
-        fs::remove_file(&manifest).unwrap();
+        fs::write(&path, b"changed Fastly input").unwrap();
+        assert_eq!(
+            source_commit(root, Some(initial), supervisor)
+                .await
+                .unwrap_err()
+                .code,
+            "source_dirty"
+        );
+        fs::write(&path, &original).unwrap();
+        assert!(path.is_file());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            source_commit(root, Some(initial), supervisor)
+                .await
+                .unwrap_err()
+                .code,
+            "source_dirty"
+        );
+        fs::write(&path, &original).unwrap();
+        assert_fastly_index_replacements(root, relative, initial, supervisor).await;
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let external = outside.path().join("identical-input");
+            fs::write(&external, &original).unwrap();
+            assert!(path.is_file());
+            fs::remove_file(&path).unwrap();
+            symlink(&external, &path).unwrap();
+            source_commit(root, Some(initial), supervisor)
+                .await
+                .unwrap_err();
+            assert_eq!(fs::read(&external).unwrap(), original);
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, &original).unwrap();
+        };
+        assert_eq!(
+            source_commit(root, Some(initial), supervisor)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn source_commit_binds_fastly_manifest_helper_and_tool_inputs() {
+        let supervisor = Supervisor::new();
+        let (root, initial) = repository(&supervisor).await;
+        let expected = Revision::try_from(initial.clone()).unwrap();
+        for relative in [
+            ".tool-versions",
+            "crates/auctioneer-adapter-fastly/fastly.toml",
+            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
+        ] {
+            assert_fastly_source_binding(root.path(), relative, &initial, &supervisor).await;
+        }
+        assert!(!root.path().join("fastly.toml").exists());
+        assert!(
+            !preparation::source_inventory(root.path())
+                .unwrap()
+                .iter()
+                .any(|(name, _)| name == "fastly.toml")
+        );
+        write(root.path(), "fastly.toml", b"legacy root reappeared\n");
         assert_eq!(
             source_commit(root.path(), Some(&initial), &supervisor)
                 .await
-                .unwrap_err(),
-            HarnessError::new("source_dirty")
+                .unwrap_err()
+                .code,
+            "source_dirty"
         );
-        fs::write(&manifest, original).unwrap();
+        fs::remove_file(root.path().join("fastly.toml")).unwrap();
         assert_eq!(
             source_commit(root.path(), Some(&initial), &supervisor)
                 .await
@@ -1649,7 +1765,9 @@ mod tests {
             "Cargo.toml",
             "Cargo.lock",
             "edgezero.toml",
-            "fastly.toml",
+            ".tool-versions",
+            "crates/auctioneer-adapter-fastly/fastly.toml",
+            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
             "crates/auctioneer-config-data/data/product-defaults.toml",
             ".cargo/config.toml",
             "crates/sample/src/lib.rs",
@@ -1718,6 +1836,9 @@ mod tests {
         let supervisor = Supervisor::new();
         let (root, initial) = repository(&supervisor).await;
         for relative in [
+            "fastly.toml",
+            "crates/auctioneer-adapter-fastly/bin/main.wasm",
+            "crates/auctioneer-adapter-fastly/pkg/auctioneer.tar.gz",
             "crates/sample/src/untracked.rs",
             "crates/sample/src/ignored.rs",
             "crates/sample/src/target/module.rs",

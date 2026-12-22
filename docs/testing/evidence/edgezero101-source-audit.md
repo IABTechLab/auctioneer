@@ -400,3 +400,17 @@ The initial implementation-base record, central dependency/tool inputs, vendor/r
 ## Task 3 compiler staging checkpoint (2026-12-20)
 
 The [proposed compiler premise packet](edgezero101-compiler-premise-packet.md) records independent archive authentication, complete inventory/provenance, ordered three-patch source rebase, the separate unapplied reader/regression diffs and changed memo/call/layout applicability. Source/artifact/replay/syntax validation passed; target-source assertions, Cargo/compiler/provider suites and qualification were not run. All 17 reviewed uncommitted Task 2 input files and live compiler/regex identities remain unchanged. Compiler adoption requires independent review and a **new explicit maintainer decision**; the Rust/std packet does not grant it. The new unevaluated-reference memo ownership proposal is not pre-applied, and the existing acceptance/cost/refusal gates are preserved.
+
+## Fastly custom frontend source checkpoint (2026-12-22)
+
+The approved compatibility amendment now implements the adapter-owned canonical
+manifest and supported Other frontend helper. The [Fastly checkpoint](edgezero101-fastly-custom-frontend.md)
+binds selected-source behavior, compiler-query evidence, actual Cargo artifact
+selection, real disposable local SDK controls and unchanged managed receipt-WASM
+ownership. This supersedes the earlier local-manifest blocker for this scoped
+implementation; historical audit dispositions above retain their original context.
+Rust frontend preflights and optional annotation inventory are explicitly replaced,
+not claimed equivalent. Manual operator/file-backed secret migration is documented.
+Actual relocated vendor packaging, guest execution and final-head hosted acceptance
+remain separate pending CI obligations. No dependency/tool pins or frozen captures
+changed in this phase.
