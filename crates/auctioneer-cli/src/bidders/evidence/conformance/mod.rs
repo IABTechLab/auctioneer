@@ -442,7 +442,7 @@ mod tests {
                 target: "native-fixture".to_owned(),
                 features: vec!["test-support".to_owned()],
                 executable:
-                    "/fixture/target/native-fixture/debug/deps/schema_source_conformance-abc123"
+                    "/fixture/target/native-fixture/debug/build/auctioneer-provider/abc123/out/schema_source_conformance-abc123"
                         .into(),
                 executable_sha256: "a".repeat(64),
                 cargo_stdout_sha256: "b".repeat(64),

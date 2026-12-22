@@ -16,8 +16,48 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{ErrorKind, Read as _, Write as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, is_separator};
 use std::str::from_utf8;
+
+/// Read the actual profile from Cargo's package-isolated build output directory.
+///
+/// `PROFILE` can collapse custom profiles to `release`. This accepts only the
+/// absolute `<profile>/build/<package>/<hex>/out` tail and returns a borrowed
+/// profile name. It does not establish filesystem containment or receipt identity.
+///
+/// # Errors
+/// Returns an error for a different package, malformed tail or traversal.
+pub fn cargo_build_profile<'a>(out_dir: &'a Path, package: &str) -> Result<&'a str, &'static str> {
+    let invalid = "invalid Cargo build output directory";
+    if !out_dir.is_absolute()
+        || out_dir.to_str().is_none_or(|path| {
+            path.split(is_separator)
+                .any(|part| matches!(part, "." | ".."))
+        })
+        || out_dir.file_name().is_none_or(|name| name != "out")
+    {
+        return Err(invalid);
+    }
+    let hash_dir = out_dir.parent().ok_or(invalid)?;
+    let hash = hash_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(invalid)?;
+    let package_dir = hash_dir.parent().ok_or(invalid)?;
+    let build_dir = package_dir.parent().ok_or(invalid)?;
+    if hash.is_empty()
+        || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || package_dir.file_name().is_none_or(|name| name != package)
+        || build_dir.file_name().is_none_or(|name| name != "build")
+    {
+        return Err(invalid);
+    }
+    build_dir
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .ok_or(invalid)
+}
 
 const MAX_INPUT_BYTES: u64 = 1 << 20;
 // Source witnesses are provenance data, never executable membership authority.
@@ -1474,9 +1514,47 @@ mod tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
         fs,
-        path::PathBuf,
+        path::{Path, PathBuf},
         slice::from_ref,
     };
+
+    #[test]
+    fn cargo_build_profile_preserves_actual_custom_profile_and_refuses_other_shapes() {
+        for (path, expected) in [
+            (
+                "/fixture/target/debug/build/auctioneer-provider/a1/out",
+                "debug",
+            ),
+            (
+                "/fixture/target/wasm32-wasip2/wasm-release/build/auctioneer-provider/b2/out",
+                "wasm-release",
+            ),
+            (
+                "/fixture/target/custom-profile/build/auctioneer-provider/c3/out",
+                "custom-profile",
+            ),
+        ] {
+            assert_eq!(
+                super::cargo_build_profile(Path::new(path), "auctioneer-provider"),
+                Ok(expected)
+            );
+        }
+        for path in [
+            "/fixture/target/release/build/foreign/a1/out",
+            "/fixture/target/release/build/auctioneer-provider/not-hex/out",
+            "/fixture/target/release/build/auctioneer-provider/a1/wrong",
+            "/fixture/target/release/build/auctioneer-provider/a1/extra/out",
+            "/fixture/target/release/build/auctioneer-provider-a1/out",
+            "/fixture/target/release/build/auctioneer-provider/../a1/out",
+            "/fixture/target/release/build/auctioneer-provider/./a1/out",
+            "relative/release/build/auctioneer-provider/a1/out",
+        ] {
+            assert!(
+                super::cargo_build_profile(Path::new(path), "auctioneer-provider").is_err(),
+                "{path}"
+            );
+        }
+    }
 
     fn fake_snapshot() -> SchemaSnapshot {
         let bytes = serde_json::to_vec(&json!({
