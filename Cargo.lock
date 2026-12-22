@@ -305,6 +305,7 @@ dependencies = [
  "flate2",
  "fs2",
  "futures",
+ "getrandom 0.4.4",
  "hex",
  "http",
  "http-body-util",

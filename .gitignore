@@ -1,5 +1,7 @@
 # compiled output
 bin/
+# The CLI private build binary is Rust source.
+!/crates/auctioneer-cli/src/bin/
 pkg/
 target/
 # Cloudflare's local packager outputs, not application source.

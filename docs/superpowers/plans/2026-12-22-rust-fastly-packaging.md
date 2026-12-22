@@ -19,6 +19,7 @@ native/error utilities. Tool and dependency declarations remain sources of truth
 ## Task 1: Port the helper and its contracts
 
 **Files**
+- Modify: .gitignore (a narrow CLI src/bin source exception to the compiled-output rule).
 - Create: crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs.
 - Create: ordinary modules beneath that directory for build, artifact and install ownership.
 - Modify: crates/auctioneer-cli/Cargo.toml (explicit binary/default-run; only if necessary,
