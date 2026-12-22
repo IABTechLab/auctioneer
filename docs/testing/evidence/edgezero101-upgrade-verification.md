@@ -969,3 +969,42 @@ facts and their reviewed adoption are unchanged; this consumer-only correction
 does not recapture or requalify them. No guest, hosted, physical-memory or complete
 catalog qualification is claimed. Both forced live TLS runs remain unspent;
 no live GVL refresh was run.
+
+
+## 2026-12-22 Rust Fastly packaging integration
+
+Local source: `94f9160c0c0af332bfe0ffeb8d8d1f63118ffe1a` plus the Task 2
+integration patch, with the [reviewed helper unchanged](edgezero101-source-audit.md#2026-12-22-rust-fastly-packaging-supersession).
+Private `upgrade-run/rust-fastly-helper/task2/` retains exact argv,
+controlled environment, source hashes, stdout/stderr, exit statuses and rosters.
+Cargo used `--locked`, two jobs and the retained incremental target.
+
+| Executed command/check | Exit and actual result |
+| --- | --- |
+| Three migration RED selectors | 101; three parents failed at intended input/custom-script presence assertions |
+| `cargo test --locked -p auctioneer-cli --bin auctioneer-cli -- --list` | 0; 855 cases |
+| `cargo test --locked -p auctioneer-cli --bin auctioneer-cli -- application:: qualification::harness::providers::preparation:: qualification::harness::native::system:: --test-threads=1` | 0; 105 passed, 4 ignored, 746 filtered |
+| `cargo test --locked -p auctioneer-cli --test qualification_cli --test qualification_harness --test qualification_evidence` | 0; respectively 15, 8 and 5 passed; none filtered |
+| `CARGO_BUILD_TARGET=wasm32-wasip1 cargo test --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple` | 0; 21 passed; none filtered |
+| `cargo test --locked -p auctioneer-provider --test test_isolation` | 0; 20 passed; none filtered |
+| `cargo clippy --locked -p auctioneer-cli --bin auctioneer-cli --tests -- -D warnings` | 0 |
+| `cargo clippy --locked -p auctioneer-cli --no-default-features --bin auctioneer-fastly-build --tests -- -D warnings` | 0 |
+| `cargo run --locked -p auctioneer-cli --no-default-features -- --help`; `cargo metadata --locked --no-deps --format-version 1` | 0 each; operator default retained |
+| `bash scripts/check-raw-json-fixtures.sh`; `bash scripts/check-raw-json-fixtures-fixtures.sh` | 0 each; unchanged 215 fixtures/57 files; rejection controls passed |
+| `cargo fmt --all -- --check` | 0 |
+
+The 105 cases comprise 25 application, 49 native-system and 31 preparation cases.
+Five existing local SDK parents enforce cleared-environment child success; two
+own Fastly controls, including both secret fixture modes. The four ignored outer
+probes are not additional direct passes. Case names and all three RED parent
+selectors are retained; the nested RED child is not a fourth parent failure.
+
+Real Fastly packaging, Viceroy, measurement and the full new-head hosted matrix
+were not run locally. The green 25-job matrix at
+`d7b5e9c882ab0872ee36a7d8dc2f8de53a239717` remains historical for that head.
+No provider, container, deployment or refresh command ran here. Earlier entries
+retain their original bytes/scope, including then-unspent refresh statements.
+Both authorized forced runs were subsequently spent at the previous publication
+head. The original v224 archive comparison remains FAIL and its exception remains
+unapproved; old TLS evidence is not new-head execution. Final-head correspondence,
+dependency guards and full CI remain pending with their publication owners.

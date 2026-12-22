@@ -281,8 +281,8 @@ Never change the committed manifest or silently use its repository-local WASM.
 
 ### Fastly Managed Release
 
-Direct vendor packaging requires Python 3 and uses the adapter's Other frontend
-Cargo helper. See [packaging and manual migration](development.md#fastly-packaging-and-manual-migration)
+Direct vendor packaging uses the adapter's Other frontend with the native Rust
+Cargo helper in the existing CLI package. See [packaging and manual migration](development.md#fastly-packaging-and-manual-migration)
 for frontend checks, annotation differences, the nested package path and manual
 operator/file-backed secret migration. This direct build is separate from the
 managed precompiled path below; its annotated output cannot replace receipt WASM.

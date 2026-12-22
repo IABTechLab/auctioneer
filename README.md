@@ -80,7 +80,7 @@ Wasmtime to the reviewed EdgeZero toolset. A version declaration does not
 install a missing tool or its version-manager plugin.
 
 Rust builds every target; Node.js serves the browser and Worker tooling.
-Python 3 (standard library only) is required by the Fastly Cargo packaging helper.
+Fastly packaging uses the native Rust helper in the existing CLI package.
 Fastly CLI and Spin package their adapters, and Viceroy runs the local Fastly
 guest controls. The pinned Wasmtime is required for selected-source WASIp1/P2
 schema execution tests, including the workspace test run. CI installs its

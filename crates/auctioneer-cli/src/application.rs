@@ -908,7 +908,7 @@ mod config_contract {
                     "service_id = \"fictional-operator-service\"",
                 )
                 .replace(
-                    "python3 scripts/build_package.py",
+                    "cargo run --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple",
                     "false # fictional operator build",
                 )
                 .replace(
@@ -1334,6 +1334,13 @@ mod config_contract {
                 .root()
                 .join("crates/auctioneer-adapter-fastly/fastly.toml");
             let before = local_files(fixture.root());
+            let original: toml::Value =
+                toml::from_str(&fs::read_to_string(&selected).unwrap()).unwrap();
+            assert_eq!(
+                original["scripts"]["build"].as_str(),
+                Some("false # fictional operator build"),
+                "custom operator script must be present before provisioning"
+            );
             provision_fastly_fixture(&fixture);
             let (local, pushed) = push_diff_fastly_fixture(&fixture, &selected);
             let text = from_utf8(&pushed).unwrap();
@@ -1349,11 +1356,6 @@ mod config_contract {
                     "operator content was lost: {retained}"
                 );
             }
-            let original: toml::Value = toml::from_str(
-                from_utf8(&before[&PathBuf::from("crates/auctioneer-adapter-fastly/fastly.toml")])
-                    .unwrap(),
-            )
-            .unwrap();
             assert_eq!(
                 local["local_server"]["secret_stores"],
                 original["local_server"]["secret_stores"]

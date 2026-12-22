@@ -1415,9 +1415,22 @@ mod tests {
         );
         write(
             root.path(),
-            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
-            b"# fictional build helper\n",
+            "crates/auctioneer-cli/Cargo.toml",
+            b"[package]\nname=\"auctioneer-cli\"\nversion=\"0.0.0\"\n",
         );
+        // Helper modules are source-identity data; this fixture never compiles them.
+        for relative in [
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+        ] {
+            write(
+                root.path(),
+                relative,
+                b"// fictional Rust build helper input\n",
+            );
+        }
         write(
             root.path(),
             ".tool-versions",
@@ -1442,7 +1455,7 @@ mod tests {
         write(
             root.path(),
             ".gitignore",
-            b"**/target/\n**/ignored.rs\n**/bin/\n**/pkg/\n",
+            b"**/target/\n**/ignored.rs\n**/bin/\n!/crates/auctioneer-cli/src/bin/\n**/pkg/\n",
         );
         root
     }
@@ -1615,6 +1628,10 @@ mod tests {
     ) {
         let expected = Revision::try_from(initial.to_owned()).unwrap();
         let path = root.join(relative);
+        assert!(
+            path.is_file(),
+            "tracked Fastly input is present: {relative}"
+        );
         let original = fs::read(&path).unwrap();
         assert_eq!(
             local_git(supervisor, root, &["show", &format!("HEAD:{relative}")]).await,
@@ -1683,7 +1700,11 @@ mod tests {
         for relative in [
             ".tool-versions",
             "crates/auctioneer-adapter-fastly/fastly.toml",
-            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
+            "crates/auctioneer-cli/Cargo.toml",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
         ] {
             assert_fastly_source_binding(root.path(), relative, &initial, &supervisor).await;
         }
@@ -1767,12 +1788,17 @@ mod tests {
             "edgezero.toml",
             ".tool-versions",
             "crates/auctioneer-adapter-fastly/fastly.toml",
-            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
+            "crates/auctioneer-cli/Cargo.toml",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
             "crates/auctioneer-config-data/data/product-defaults.toml",
             ".cargo/config.toml",
             "crates/sample/src/lib.rs",
         ] {
             let path = root.path().join(relative);
+            assert!(path.is_file(), "tracked build input is present: {relative}");
             let original = fs::read(&path).unwrap();
             fs::write(&path, b"# CHANGED_BUILD_INPUT\n").unwrap();
             assert_eq!(
@@ -1781,16 +1807,27 @@ mod tests {
                     .unwrap_err(),
                 HarnessError::new("source_dirty")
             );
-            fs::write(&path, original).unwrap();
+            fs::write(&path, &original).unwrap();
+            assert!(
+                path.is_file(),
+                "restored build input is present: {relative}"
+            );
+            fs::remove_file(&path).unwrap();
+            assert_eq!(
+                source_commit(root.path(), Some(&initial), &supervisor)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "source_dirty"
+            );
+            fs::write(&path, &original).unwrap();
+            assert_eq!(
+                source_commit(root.path(), Some(&initial), &supervisor)
+                    .await
+                    .unwrap(),
+                Revision::try_from(initial.clone()).unwrap()
+            );
         }
-        fs::remove_file(root.path().join("crates/sample/src/lib.rs")).unwrap();
-        assert_eq!(
-            source_commit(root.path(), Some(&initial), &supervisor)
-                .await
-                .unwrap_err()
-                .code,
-            "source_dirty"
-        );
         supervisor.cleanup().await.unwrap();
     }
 

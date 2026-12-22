@@ -2127,7 +2127,11 @@ pub(super) mod tests {
             "crates/auctioneer-adapter-spin/spin.toml",
             ".tool-versions",
             "crates/auctioneer-adapter-fastly/fastly.toml",
-            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
+            "crates/auctioneer-cli/Cargo.toml",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
         ] {
             let destination = root.path().join(relative);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -2218,9 +2222,17 @@ pub(super) mod tests {
         for relative in [
             ".tool-versions",
             "crates/auctioneer-adapter-fastly/fastly.toml",
-            "crates/auctioneer-adapter-fastly/scripts/build_package.py",
+            "crates/auctioneer-cli/Cargo.toml",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
         ] {
             let path = plan.repo_root.join(relative);
+            assert!(
+                path.is_file(),
+                "tracked Fastly input is present: {relative}"
+            );
             let before = fs::read(&path).unwrap();
             assert!(
                 plan.source_files

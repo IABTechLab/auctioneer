@@ -32,4 +32,4 @@ env = "AUCTIONEER__USERSYNC__COOKIE_KEYRING"
 # Provisioning and rotation: docs/deployment/usersync-cookie-keys.md.
 
 [scripts]
-build = "python3 scripts/build_package.py"
+build = "cargo run --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple"

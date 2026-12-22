@@ -462,3 +462,27 @@ The search found no additional live legacy path reader in the CLI. The
 conformance executable reader already uses the isolated layout. This correction
 changes CLI consumers and their live fixtures only; core production, dependency,
 tool and frozen source/fact records are unchanged.
+
+
+## 2026-12-22 Rust Fastly packaging supersession
+
+The [approved Rust contract](../../superpowers/specs/2026-12-22-rust-fastly-packaging-design.md)
+supersedes earlier Python helper/prerequisite instructions. Reviewed helper commit
+`94f9160c0c0af332bfe0ffeb8d8d1f63118ffe1a` supplies unchanged
+[main.rs](../../../crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs),
+[artifact/mod.rs](../../../crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs),
+[build/mod.rs](../../../crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs),
+[install/mod.rs](../../../crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs)
+and the [CLI manifest](../../../crates/auctioneer-cli/Cargo.toml); the lockfile is unchanged.
+
+The [adapter manifest](../../../crates/auctioneer-adapter-fastly/fastly.toml)
+now selects the explicit native bootstrap; CI tests it without application
+features. Vendor packaging, Viceroy, canonical members, upload and size/time
+budgets are unchanged. Source fixtures bind the CLI manifest and every module,
+retaining independent mutation/removal/restoration, index-replacement/symlink
+refusals and legacy-root absence. Operator controls require the fictional custom
+script before provisioning and preserve inline/file-backed secrets afterward.
+The removed Python source remains in the Git parent; private
+`upgrade-run/rust-fastly-helper/task2/coverage-map.json` retains its ten
+methods/subcases mapped to 21 Rust tests. Current instructions use Rust packaging.
+See [scoped results](edgezero101-upgrade-verification.md#2026-12-22-rust-fastly-packaging-integration).

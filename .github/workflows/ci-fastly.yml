@@ -6,7 +6,7 @@
 # or that the package it emits fits the platform ceiling. This workflow
 # runs the vendor tool.
 #
-# The canonical adapter manifest uses Other with its Python 3 Cargo helper.
+# The canonical adapter manifest uses Other with its native Rust Cargo helper.
 # Cargo resolves inherited workspace metadata; the helper selects the exact guest.
 # Keep the vendor packager here; a Cargo-only build is not equivalent.
 #
@@ -69,13 +69,8 @@ jobs:
           toolchain: ${{ steps.rust-version.outputs.rust-version }}
 
       # fastly.toml's build script targets wasm32-wasip1.
-      - name: Verify Python 3 packaging prerequisite
-        run: python3 --version
-
       - name: Test the Cargo packaging helper
-        env:
-          PYTHONDONTWRITEBYTECODE: 1
-        run: python3 -m unittest discover -s crates/auctioneer-adapter-fastly/scripts -p build_package.py
+        run: cargo test --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple
 
       - name: Add the wasm32-wasip1 target
         run: rustup target add wasm32-wasip1

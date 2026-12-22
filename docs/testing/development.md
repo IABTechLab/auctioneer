@@ -178,20 +178,29 @@ for tests that require it; permission failures are not correctness results.
 
 ### Fastly Packaging And Manual Migration
 
-Install Python 3 in addition to the selected tools in `.tool-versions`; the
-adapter's Cargo helper uses only its standard library. From the workspace root:
+Install the selected tools in `.tool-versions`. Fastly's native Rust packaging
+helper belongs to the existing CLI package and needs no application features.
+From the workspace root:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s crates/auctioneer-adapter-fastly/scripts -p build_package.py
+cargo test --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple
 fastly compute build --dir crates/auctioneer-adapter-fastly --package-name auctioneer
 fastly compute serve --dir crates/auctioneer-adapter-fastly
 ```
 
 The canonical manifest is `crates/auctioneer-adapter-fastly/fastly.toml`, and the
 vendor package is `crates/auctioneer-adapter-fastly/pkg/auctioneer.tar.gz`.
-The manifest uses Fastly's Other frontend with `python3 scripts/build_package.py`.
-Cargo keeps inherited workspace metadata; the helper checks the selected Rust
-release through Cargo and its selected compiler, binds metadata to the adapter
+The manifest uses Fastly's Other frontend with this explicit native bootstrap:
+
+```sh
+cargo run --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple
+```
+
+The explicit host target overrides an ambient Cargo guest target. The helper
+selects its explicit WASIp1 release build independently, without application
+startup or normal Fastly CLI dispatch. Cargo keeps inherited workspace metadata;
+the helper checks the selected Rust release through Cargo and its selected
+compiler, binds metadata to the adapter
 package/bin, and copies only the current successful release WASIp1 artifact.
 Cargo's configured target directory and normal incremental builds remain valid.
 
