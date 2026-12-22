@@ -885,3 +885,43 @@ package measurement/upload and canonical member inspection while retaining its
 original guest sequence, timeout and size ceiling. The complete current-head matrix,
 review/merge and all other existing final gates remain required. Frozen records,
 receipt-WASM byte equality, workloads and thresholds are unchanged.
+
+
+## GNU capture and bounded oracle adoption (2026-12-22)
+
+The [standalone GNU witness](edgezero101-native-layout-20261222-gnu.md) records
+one default-feature, non-test core-library compile/read on clean source
+`9a24af053dd363acfb1fdd0218d7f2cdc84fa3d5`, tree
+`7576041ab6f4e6b54dcd8270120c98d378d892ea`: compile/read exit 0, zero tests.
+It binds the official image/tool/component/source authentication, actual
+195-package graph, complete archive/raw reader stream and all nine independent
+owner leaves. Separate SPEC-FACT then fresh QUALITY-FACT reviews passed on
+that exact packet without findings/gaps. Historical pending labels and failed
+preparatory/mapping/helper generations are preserved in their original receipts.
+
+The later change adopts the verified 14,288-byte GNU auction_inner future in
+only the existing CLI and Axum independent test branches; other verified terms
+and independent arithmetic remain intact. The prior Mac checkpoint above stays
+historical: its GNU-unchanged statement describes that earlier phase. Mac and
+unwitnessed branches, the core macOS-only exact audit branch, all production
+code, workloads, node limits, margins, ceilings and frozen evidence are unchanged.
+
+Before adoption, source `9a24af0` CI used synthetic merge
+`5ff5d762586ece719971e3a746a799b3c34fd7c7` with that exact tree. CLI job
+`157528437582` ran 13 resource cases (12 passed / 1 failed); default/insecure
+workspace jobs `157528437282` / `157528437866` each ran 24 Axum envelope cases
+(20 passed / 4 failed) and 13 CLI resource cases (12 / 1). Those assertion
+failures triggered independent GNU measurement and supplied no owner leaf.
+Evidence-parent job `157528437452` failed with
+`bidder_evidence_operation_failed`; the precise child cause is unconfirmed.
+These historical CI receipts are retained separately from the GNU fact packet.
+
+Adoption verification passed `cargo fmt --all -- --check`, staged/unstaged
+whitespace (exit 0), all six added local links/anchors and exact source-scope
+checks. Source test rosters remain 13 CLI / 24 Axum; zero tests ran. Exact
+commands, outputs, rosters and source hashes are retained under private
+`upgrade-run/gnu-oracle-adoption/`. No broad Cargo test repeat or Mac test result
+is claimed as GNU acceptance. Actual post-adoption
+GNU test/support execution, evidence parents and complete final-head CI remain
+pending through the existing owners; this object-layout witness alone does
+not qualify allocator/stack/physical/guest/N1/serving or complete resources.

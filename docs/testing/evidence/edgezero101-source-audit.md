@@ -414,3 +414,22 @@ not claimed equivalent. Manual operator/file-backed secret migration is document
 Actual relocated vendor packaging, guest execution and final-head hosted acceptance
 remain separate pending CI obligations. No dependency/tool pins or frozen captures
 changed in this phase.
+
+
+## GNU native layout source addendum (2026-12-22)
+
+The [GNU compiler witness](edgezero101-native-layout-20261222-gnu.md) binds the
+clean `9a24af053dd363acfb1fdd0218d7f2cdc84fa3d5` source/tree, locked public
+dependencies, official image/components/rust-src and authenticated reader to
+one default non-test core-library compile. Independent specification-fact then
+fresh quality-fact review passed on the same frozen packet. All complete GNU
+owner copies and numeric Box/Option/operator chains agree; the 14,288-byte
+auction_inner future and each adjacent leaf were read independently, with
+256/32 source constants kept separate from DWARF facts.
+
+Only the later two existing GNU test oracle branches and current citations
+adopt those leaves. The capture did not execute that later test/support graph;
+its actual GNU CI execution and final-head qualification remain pending.
+Earlier Mac/provider-policy captures and all prior source-audit observations
+above retain their original scope and bytes. No production layout/formula,
+dependency/tool, workload, limit, margin or serving/guest/physical proof changed.
