@@ -298,20 +298,77 @@ serving catalog and policy must still refuse this identity with test support
 enabled. The standalone fixture is not its still-required generated catalog,
 engine stage implementation, qualification or funding receipt.
 
-Test-only multi-owner exception, 2026-12-21: the isolated synthetic-root
-harness may declare `fake_general_reader` and `fake_general_writer` as two
-distinct immutable definitions bound to that same canonical implementation.
-Generate both descriptors/settings/factories through the existing scanner
-and typed wrappers; do not hand-list factories or add a replacement fake,
-production identity, alias, named instance or handwritten source import.
-Each descriptor has its own declared stages/facts and request-local controls;
-do not mutate one descriptor between invocations to simulate two owners.
-The writer has no protected requirements; the reader has the requirements
-under test. This narrowly permits the two-owner privacy and co-activation
-controls, not multiple canonical fake implementations. The canonical fake
-retains its one adjacent manifest; additional manifests exist only in the
-isolated synthetic input. Prove that neither identity is admitted or linked
-by serving discovery, with and without test support.
+Test-only multi-owner exception, corrected 2026-12-21 Pacific: the isolated
+synthetic-root harness may declare three distinct immutable definitions over
+the one canonical implementation: `fake_general_reader`,
+`fake_general_writer` and `fake_general_receiver_writer`. The reader declares
+the protected requirements under test and no blocking writes. The second
+declares only processed-stage blocking writes, with no protected requirements;
+the third declares receiver-stage blocking writes, with no protected
+requirements. The leak tests use the first pair; the pre-construction refusal
+test uses the reader and the third descriptor. Never mutate a descriptor or
+add receiver-write capability to the leak-test writer between invocations.
+The descriptors' stage maps and explicit write flags use the proposed
+declaration below; they are test data, not aliases or named serving instances.
+
+Name the build route, rather than assuming the scanner resolves one key to
+another source folder: the existing provider `schema_compiler_controls`
+settings owner uses `BuildWorkspace::with_prepared_crates` to prepare its
+isolated child source root, including the unchanged exchange/privacy source
+closure. Generate each synthetic `src/general/<key>/mod.rs` forwarder with
+`quote!`, validate it with `syn::parse2`, and write its fixture manifest before
+the child's existing build step runs the same scanner/settings/factory
+renderers. Each forwarder imports the canonical fake through its ordinary
+crate API and exposes normal owner-typed factory/validation signatures.
+Generated source wiring is permitted; handwritten `#[path]`, `include!`,
+source copies, a manifest implementation-path alias and a handwritten factory
+table are not. The canonical fake retains its one adjacent manifest; the
+additional manifests exist only in the disposable synthetic child input.
+The normal source root, serving indexes and test-support builds never scan
+or link those synthetic definitions. Prove all three names fail normal
+serving discovery/admission with and without test support, independently of
+positive construction in the isolated child.
+
+The child provider uses its normal `crate::module_settings` namespace and
+`GeneralRegistration` type, all generated from that child's synthetic input.
+Do not ask an unchanged renderer with hard-coded settings paths to emit a
+second namespaced map in the ordinary library. Build the actual exchange
+library with test support against that same child provider. The compiled
+consumer must link only Cargo-reported artifacts from this child's exact
+source/lock/features, including exchange and provider; outer-workspace rlibs,
+another catalog's settings and cross-library type casts cannot substitute.
+Keep the existing child source/output/scratch/deadline bounds and offline
+lock verification unchanged. The synthetic library is test input, never a
+serving publication or an alternate loader.
+
+The instance-control seam is test-only
+`test_support::fake_general::create_general_with_program`: a forwarder converts
+its own borrowed generated settings into a closed, owned `FakeGeneralProgram`
+and calls that canonical constructor through the normal generated factory.
+The program contains only bounded typed test actions, such as a checked
+original exclusion index and roster-derived blocking behavior; it has no raw
+JSON, arbitrary expression or host access. Its state belongs to that request's
+instance. Do not try to smuggle borrowed closures through the settings-only
+`GeneralFactory`, use global/thread-local hooks, downcast an instance after
+construction or substitute a handwritten runtime registry. Existing borrowed
+callback controls remain the standalone forwarding-unit-test seam; the
+generated runtime path uses the program seam and must demonstrate non-noop
+effects. There is still one capable fake implementation, not a second trait
+implementation per synthetic key.
+
+The existing provider `schema_compiler_controls` settings owner owns the
+generated-catalog composition cases in `tests/bidder_settings_compile/`.
+Extend its existing bounded compiled-consumer path to link the actual child
+exchange library and call the production executor with the child catalog's
+normally admitted plan. This is an external consumer, not a provider-library
+dependency on exchange; do not create a normal dependency cycle. The
+consumer's reader/writer and co-activation controls must prove non-noop
+configured instances through the generated factories, the actual executor
+and nonzero case/dispatch markers. Existing exchange `tests/run_auction`
+independently owns engine-stage, failure and fake-based conformance without
+recompiling private source. Compiler-only construction or standalone callback
+forwarding cannot substitute for the consumer's composed execution. Add no
+Cargo test target, CI job, helper crate or cross-crate private-source import.
 
 ### Provider comparison
 
@@ -764,6 +821,7 @@ cases rather than conflating every error with an explicit rejection:
 | (a) Invalid/unperformable staged action, including conflicting taxonomy, ignored action refusal or prospective limit overflow | Discard the whole invocation's staged transaction, warn with a fixed engine-owned classification and continue on the last committed owner. Never partially apply a patch or treat a tainted transaction as valid. |
 | (b) Engine-detected insufficient funding/capacity or an unpreservable protected bidder window | Retain the already approved fail-closed declared scope. Check before invocation and retain the existing post-call window/dispatch fences; a callback error cannot suppress them. Missing activation capabilities remain activation refusals, not successful skips. |
 | (c) Denied, absent or unevaluable mandatory General fact | Do not construct the view or invoke the hook; warn with a fixed engine-owned classification and continue without its change. No protected value is copied, and receiver scrubbing remains independently mandatory. |
+| Missing General host-ceiling capability at request-time activation: absent source or no role/name answer | Case (b), auction scope: refuse activation before any General factory/view/hook or bidder dispatch and return the existing fixed no-bid response. This is not case (c), a permissive default or a successful skip. Existing deadline expiry retains precedence. |
 
 The original deadline-expiry outcome wins in every case. An ordinary callback
 timeout is not permission to ignore that cutoff or the independently checked
@@ -1229,9 +1287,23 @@ For General, `ccpa` is the pre-exemption
 `bidder_decision` using a module name. Bidder `nosale` exceptions,
 including `["*"]`, cannot exempt General. The host-ceiling source must be
 present in `AuctionContext::host_restrictions` and supply the General
-role/name decision; `None` refuses General activation before a factory or
-view is constructed. A legacy bidder caller's absent-ceiling behavior is
-not an alternative module path. Compose the local disclosure as follows:
+role/name decision. For this packet's interface review, extend the
+privacy-owned `HostRestrictionSource` with
+`module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions>`:
+this is a required method with no default body. Only the existing module-role
+components (`General`, `Rtd`, `Analytics`) are valid for it; bidder lookup
+retains its existing separate method. Each source must explicitly implement
+its module support; do not delegate an unknown module name to the bidder
+method. The standalone unrestricted source must explicitly return its
+intended module ceilings rather than inherit an all-true fallback.
+An absent source or a present source returning `None` for General refuses
+request-time activation under the case-(b), auction-scope row above, before
+any General factory/view/hook or bidder dispatch. A present `Some` answer
+with denied data ceilings instead feeds the normal optional minimization and
+mandatory-fact case-(c) rules. The missing-capability refusal applies even
+when no protected facts are declared; it is not inferred from a value lookup.
+A legacy bidder caller's absent-ceiling behavior is not an alternative
+module path. Compose the local disclosure as follows:
 
 - `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || ccpa || lmt || coppa || gdpr_user_ids_denied`.
 - `deny_user_fpd = !transmitUfpd || !host.allow_user_fpd || coppa`.
@@ -1299,11 +1371,18 @@ and exact geo facts when the originating consent is usable and the user's
 SF1 opt-in is present under enforced SF1. Vary missing SF1 opt-in separately
 from unusable consent: the former coarsens geo without independently denying
 IDs; the latter withholds IDs and coarsens geo when SF1 is enforced.
+Independently switch SF1 enforcement off while retaining GDPR enforcement:
+with usable consent but no SF1 opt-in, exact geo passes; with unusable
+consent, IDs are withheld but exact geo still passes. Keep all other local
+activities/ceilings permissive and the exact fact present in both controls,
+so dropping `sf1_enforced` cannot satisfy the same expectations.
 Keep an out-of-scope control so an unusable string alone does not become a
 new denial. Test CCPA with `nosale: ["*"]` and otherwise permissive
 activities/host decisions; General still withholds IDs and coarsens geo.
-An absent host-ceiling source refuses activation before any factory/view;
-test absence independently of each present-but-denied ceiling.
+An absent host-ceiling source and a present source returning no General
+answer independently refuse activation with the stated case-(b) outcome
+before any factory/view/hook or bidder dispatch. Test both independently of
+each present-but-denied ceiling and of a present, explicit permissive answer.
 Denying the user-FPD ceiling withholds both user FPD
 and identifiers, even if the ID ceiling alone allows. Denying only the ID
 ceiling withholds IDs without suppressing otherwise permitted user FPD.
@@ -1321,6 +1400,11 @@ roster; both configured orders must leave the writer's received roster and
 derived string at the original baseline. A separate sensitivity control
 supplies the narrowed roster directly and requires a different string.
 This proves the writer can detect that leak rather than passing vacuously.
+In each composed order also prove that the reader actually committed its
+exclusion: the selected original entry is not dispatched and its fixed
+General-drop warning is present. Assert the reader was invoked and that the
+pre-General baseline included that entry. A skipped/tainted/noop reader or
+an entry already absent before this invocation is not the positive oracle.
 
 #### Typed protected request facts (proposed, 2026-12-20)
 
@@ -1415,14 +1499,34 @@ The same distinction holds when rounded coordinates happen to equal their
 input: precision records the applied authorization/transform, not an inferred
 number of significant digits.
 
+Item-13 unchanged-value controls hold disclosure at `Coarsen`: an already-
+rounded coordinate pair (for example 51.5/-0.12) and an already-masked IPv4
+value (for example 192.0.2.0 with 24 keep bits) each independently refuse
+required exact access under case (c), but produce a coarse-tagged fact for
+optional exact access. Verify before-state presence and equality of the
+transformed numeric/address value; equality must not upgrade its precision.
+Separately use full-width IPv4 and IPv6 keep bits: optional coarse access
+omits the fact and required coarse access refuses. These are distinct from
+malformed/absent data and from receiver-denial controls.
+
+Round-4 declaration proposal, 2026-12-21 Pacific: the explicit write flag
+below defines the already-approved co-activation gate without overclassifying
+mask-only owners. Its concrete representation is part of this still-proposed
+protected-view packet, not an independently approved runtime change.
+
 Replace General's separate `stages: Vec<GeneralStage>` and class-only
 `data_access` with one build-time map from `GeneralStage` to
-`GeneralStageInputs { facts: Vec<GeneralFactRequirement> }`. A requirement
+`GeneralStageInputs { facts: Vec<GeneralFactRequirement>, may_add_blocking: bool }`.
+A requirement
 names one closed fact, `access = "optional" | "required"`, and, for the four
 geo/IP facts only, required `precision = "exact" | "coarse"`. Other facts
 forbid precision. A stage entry with no facts declares no protected access.
-Response-stage entries must have no protected requirements. Refuse unknown
-facts, duplicate facts, contradictory precisions, omitted/invalid access,
+Response-stage entries must have no protected requirements. The write flag
+is required explicitly for every declared stage, with no default or legacy
+inference. `true` is allowed only for the two request stages; response stages
+require `false`. Refuse a descriptor combining any protected requirement
+with any `true` write flag, even across different or operator-inactive stages.
+Refuse unknown facts, duplicate facts, contradictory precisions, omitted/invalid access,
 old General `data_access`, and the old stage-list form. Operator settings
 cannot change these immutable requirements. Enrichment/analytics keep their
 separate reviewed recipient declarations and class requirements.
@@ -1430,8 +1534,8 @@ separate reviewed recipient declarations and class requirements.
 The generated `GeneralRegistration` retains key, resource contract and
 borrowed factory, but replaces its old stage slice/data-access fields with
 one `stages: &'static [GeneralStageRegistration]`, each containing its stage
-and exact fact requirements. Derive stage support, validation and invocation
-from this same map, through `quote!`/`syn`; no second list or compatibility
+and exact fact requirements plus the explicit write flag. Derive stage support,
+validation and invocation from this same map, through `quote!`/`syn`; no second list or compatibility
 reader remains. Configuration still does not construct a provider or grant
 access. Reuse the existing synthetic compiler consumers and literal oracles
 to prove independent owners/stages/requiredness and the retired forms'
@@ -1440,16 +1544,22 @@ refusal; do not remove their prior borrowing or serving-exclusion assertions.
 Prevent the new reads from becoming an unrestricted output channel: an owner
 with any protected-fact requirement at any stage may keep/reject and, at the
 processed stage, restrict existing membership, but cannot call `add_blocking`
-at either request stage. The engine taints and refuses that stage's whole
-transaction on such a call, even if its optional facts happened to be absent
-or this particular stage declares none. The restriction is owner-wide so
+at either request stage. The engine taints and discards that stage's whole
+transaction under case (a) on such a call, even if its optional facts happened
+to be absent or this particular stage declares none. The restriction is owner-wide so
 cross-stage state cannot turn an earlier protected read into a later string
 write. Derive this prohibition from every immutable declared stage, even if
-an operator did not activate that stage. Owners with no protected requirements
-retain the existing blocking write set.
+an operator did not activate that stage. An owner without protected requirements
+can write only at stages declaring `may_add_blocking = true`; an undeclared
+`add_blocking` also taints the whole invocation under case (a), even if the
+callback ignores the returned error. No observed-call inference can grant a
+capability. A stage with `false` may still keep/reject or mask within its
+ordinary scope. Thus mask-only receiver owners can coexist with protected
+readers, rather than being overclassified as blocking writers.
 
 Cross-owner correction for review, 2026-12-20: preserve configured execution
-order, but give every string-writing processed owner the **pre-General,
+order, but give every owner whose processed stage declares
+`may_add_blocking = true` the **pre-General,
 post-privacy participation view**. Its requested entries and impression roster
 do not reveal a prior protected reader's membership changes. Prior permitted
 blocking additions may remain visible, since protected-reading owners cannot
@@ -1463,7 +1573,8 @@ Do not reorder modules or rerun discovery to obtain this view.
 Additional channel gates, directly approved by the maintainer during this
 2026-12-20 round-2 repair:
 
-- A receiver-stage blocking writer must not coexist with an active General
+- A receiver-stage blocking writer (an owner whose immutable `bidder_request`
+  entry declares `may_add_blocking = true`) must not coexist with an active General
   owner declaring any protected read. Reject that activation combination
   before construction, using immutable owner capabilities across all of each
   active owner's declared stages, including inactive stages and optional
@@ -1484,8 +1595,25 @@ Additional channel gates, directly approved by the maintainer during this
   owned authorization for this gate must be funded and retained across the
   existing post-response handoff; no raw protected payload is retained.
 
-Proposed class/precision binding for this gate, 2026-12-21, for the same
-written protected-view review: any declared General coordinate or IP read,
+Proposed per-fact recipient binding for this gate, corrected 2026-12-21
+Pacific, for the same written protected-view review:
+
+| General routing input | Required analytics declaration and effective authorization |
+| --- | --- |
+| `user_id`, `buyer_uid`, `device_advertising_id` | `ufpd != omit` and effective identifier permission. User-FPD permission alone is insufficient. |
+| `user_keywords` | `ufpd != omit` and effective user-FPD permission. |
+| `source_tid`, `impression_tids` | `transaction_ids != omit` and effective TID permission. |
+| Any coordinate or IP fact, exact or coarse | `precise_geo != omit` and effective exact-geo/IP permission, as expanded below. |
+
+Require the conjunction for every declared routing fact, not a single
+class-level allow bit or permission to copy one value. Existing recipient
+requiredness rules remain independent: a required `ufpd` declaration still
+needs both user-FPD and ID authorization. For this gate, optional and required
+access each need the specified effective permission; neither permits a denied
+summary. Recipient authorization uses its existing vendor/purpose/SF1 and
+host/activity/regulatory composition, never General's vendorless local formula.
+
+Any declared General coordinate or IP read,
 whether exact or coarse, requires the analytics recipient's
 `precise_geo != omit` and an effective authorization permitting exact
 geo/IP. Coarse-only permission does not satisfy this conservative initial
@@ -1497,8 +1625,19 @@ coarse-only grant each suppress summary construction independently; an
 authorized positive must first prove the other declared routing domains
 are permitted too. This proposal does not claim the binding is implemented
 or separately approved by the earlier channel-gate decision.
+Independently pair an active ID reader with an analytics recipient whose
+`ufpd` declaration is optional and whose user FPD is permitted but IDs are
+denied (for example under LMT). Require no summary/factory, credential lookup
+or dispatch; change only ID authorization for the corresponding positive.
+Also vary TID declaration and effective TID permission independently. A
+counts-only recipient of a coarse geo reader still needs the exact-capable
+grant, including recipient SF1 declaration and user opt-in when enforced by
+its existing evaluator. These conservative consequences belong to the
+pending packet decision, not an implied earlier approval.
 
-These are approved contract restrictions, not shipped checks. Item 13 must
+The two abstract channel restrictions are approved, not shipped checks;
+their concrete write-flag and per-fact binding proposals still require this
+packet's approval. Item 13 must
 prove the receiver-writer combination refusal before any factory call and
 the independent analytics-recipient permitted/denied cases before summary
 construction. Activation remains unavailable until these approved gates are
@@ -1515,8 +1654,12 @@ identifying strings. Item 13 must test a protected reader followed by a
 string writer, including different read permissions, reversed ordering and
 already-excluded original indices. Bind the two synthetic immutable owners
 to the canonical fake, and use roster-dependent writes plus the independent
-sensitivity control above. The receiver-writer refusal uses those same
-two owners with a separately declared receiver-stage write capability.
+sensitivity control above, and verify the reader's committed exclusion in
+each composed order. The receiver-writer refusal uses the distinct third
+`fake_general_receiver_writer` descriptor, with the explicit immutable
+`bidder_request.may_add_blocking = true` capability; the processed-only
+writer's descriptor never changes. Also prove a mask-only receiver owner
+with that flag false can coexist with the reader.
 The direct channel-gate approval covers
 these restrictions on the explicitly listed routing effects. Exact view
 bindings and all implementation/funding still require current-head review.
@@ -1530,9 +1673,16 @@ permitted routing decisions. These are timing and caller/routing residuals,
 not permission to publish protected payloads or identifying strings. Compiled
 module code is trusted, not sandboxed: `&self` and per-request factories
 cannot prevent a provider from violating the ban through a process-global
-`static` or equivalent cross-request state. Provider review/qualification
-must reject that state; this API does not claim engine-enforced isolation of
-hostile compiled code or formal cross-request noninterference. Retain the
+`static`, equivalent cross-request state or within-request, cross-stage
+instance state beyond the explicitly typed, bounded blocking state permitted
+under [Closed typed changes and cross-stage state](#closed-typed-changes-and-cross-stage-state).
+Provider review/qualification must
+reject such state, including non-identifying bits derived from protected
+reads that influence a later response mask; interior mutability is not an
+exception. This is review-enforced trusted-code policy, not a new allowed
+routing residual or a choice to retain protected-derived state. This API
+does not claim engine-enforced isolation of hostile compiled code or formal
+cross-request noninterference. Retain the
 cross-request-state and payload bans and both mandatory channel gates.
 This accepts only these narrow residuals; it is not blanket security-risk
 acceptance or approval of the complete proposed protected-view binding.
@@ -1554,8 +1704,14 @@ ceilings, funded projection/action/state storage and the existing timing
 window. Keep the same original recipient decision; no second GDPR parse or
 fictitious vendor is permitted. Add independent positive/denial/coarsening,
 missing-fact, wrong-stage, old-form and forbidden-output controls to item 13.
-Retain the original five-stage acceptance; no protected request state survives
-to the three response stages.
+Retain the original five-stage acceptance. Response views expose no protected
+request facts; across stages the owner may retain only the typed blocking
+state allowed under
+[Closed typed changes and cross-stage state](#closed-typed-changes-and-cross-stage-state),
+not any additional
+protected-derived request state. The retention rule is review-enforced as
+specified in the trusted-code paragraph, not an engine guarantee inferred
+from `&self` or from the absence of a response-view field.
 
 #### Response processing and timing
 
@@ -2178,7 +2334,10 @@ those controls.
     and verify plan/deal/tie order, invalid mask refusal, exact-once ownership
     and zero hook invocation/fanout changes when disabled. Use the single
     canonical fake_general implementation with the narrowly permitted
-    synthetic reader/writer descriptors and owner-local resource/response conformance;
+    three immutable synthetic descriptors through the specified generated
+    harness/program seam and owner-local resource/response conformance.
+    Apply the local-formula, unchanged-transform, declared-write,
+    committed-reader-exclusion and per-fact analytics controls specified above;
     no unfinished engine-owned capacity/window guard becomes an allow.
     Discarded callbacks and case-(a)/(c) skips must retain the independently
     scrubbed receiver and earlier valid commits. #85 composes these controls.
