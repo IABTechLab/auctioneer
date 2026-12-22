@@ -1187,7 +1187,7 @@ fn source_tree(root: &Path) -> Result<BTreeMap<PathBuf, String>, String> {
     Ok(files)
 }
 
-fn source_inputs(
+pub(crate) fn source_inputs(
     workspace: &Path,
     package: &Value,
 ) -> Result<(Value, BTreeMap<PathBuf, String>), String> {
@@ -1589,6 +1589,23 @@ fn debug_producers(
     Ok(producers)
 }
 
+/// Disposable archive construction shared by source-authentication controls.
+#[cfg(test)]
+pub(crate) fn fixture_archive(prefix: &str, members: &BTreeMap<PathBuf, Vec<u8>>) -> Vec<u8> {
+    use flate2::{Compression, write::GzEncoder};
+    let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    for (path, source) in members {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(u64::try_from(source.len()).unwrap());
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, Path::new(prefix).join(path), source.as_slice())
+            .unwrap();
+    }
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1980,64 +1997,87 @@ mod tests {
         assert_eq!(report["qualified_types"], json!(["regex_syntax::hir::Hir"]));
     }
 
+    fn fictional_archive(source: &[u8]) -> Vec<u8> {
+        fixture_archive(
+            "fake_crate-0.0.0",
+            &BTreeMap::from([(PathBuf::from("src/lib.rs"), source.to_vec())]),
+        )
+    }
+
     #[test]
     fn compiler_layout_archive_verification_refuses_corrupt_archive_and_source() {
-        use flate2::{Compression, write::GzEncoder};
         let temporary = tempfile::tempdir().unwrap();
-        let root = temporary
-            .path()
-            .join("registry/src/fake_index/fake_crate-0.0.0");
-        let cache = temporary.path().join("registry/cache/fake_index");
+        let workspace = temporary.path().canonicalize().unwrap();
+        let root = workspace.join("registry/src/fake_index/fake_crate-0.0.0");
+        let cache = workspace.join("registry/cache/fake_index");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(&cache).unwrap();
         let source = b"fake archived source bytes";
         fs::write(root.join("src/lib.rs"), source).unwrap();
-        let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
-        let mut header = tar::Header::new_gnu();
-        header.set_size(u64::try_from(source.len()).unwrap());
-        header.set_mode(0o644);
-        header.set_cksum();
-        archive
-            .append_data(
-                &mut header,
-                "fake_crate-0.0.0/src/lib.rs",
-                source.as_slice(),
-            )
-            .unwrap();
-        let archive_bytes = archive.into_inner().unwrap().finish().unwrap();
+        let archive_bytes = fictional_archive(source);
         let path = cache.join("fake_crate-0.0.0.crate");
         fs::write(&path, &archive_bytes).unwrap();
         let package = json!({"name":"fake_crate", "version":"0.0.0",
+            "manifest_path":root.join("Cargo.toml"),
             "source":"registry+https://github.com/rust-lang/crates.io-index"});
         let lock = json!({"version":4_u8, "package":[{"name":"fake_crate", "version":"0.0.0",
             "source":package["source"], "checksum":digest(&archive_bytes)}]});
-        fs::write(
-            temporary.path().join("Cargo.lock"),
-            toml::to_string(&lock).unwrap(),
-        )
-        .unwrap();
-        let verify = || {
-            verify_registry(
-                temporary.path(),
-                &package,
-                &root,
-                &source_tree(&root).unwrap(),
-            )
-        };
-        verify().unwrap();
-        fs::write(root.join("src/lib.rs"), b"fake corrupt source").unwrap();
+        let lock_path = workspace.join("Cargo.lock");
+        fs::write(&lock_path, toml::to_string(&lock).unwrap()).unwrap();
+        let verify = || source_inputs(&workspace, &package);
+        let before = verify().unwrap();
+        assert_eq!(before.1.len(), 1);
         assert_eq!(
-            verify().unwrap_err(),
-            "compiler layout source differs from locked crate archive"
+            before.1[Path::new("src/lib.rs")],
+            "c22bbe39ff0eb5b452bcc9dafee2615644ba0c7049a80b3f5e25fbc07817fce0"
         );
-        fs::write(root.join("src/lib.rs"), source).unwrap();
+        for mutation in ["missing", "additional", "changed"] {
+            assert_eq!(verify().unwrap(), before);
+            match mutation {
+                "missing" => fs::remove_file(root.join("src/lib.rs")).unwrap(),
+                "additional" => fs::write(root.join("src/extra.rs"), b"fake extra").unwrap(),
+                _ => fs::write(root.join("src/lib.rs"), b"fake corrupt source").unwrap(),
+            }
+            assert_eq!(
+                verify().unwrap_err(),
+                if mutation == "missing" {
+                    "compiler layout empty source tree"
+                } else {
+                    "compiler layout source differs from locked crate archive"
+                }
+            );
+            if mutation == "additional" {
+                fs::remove_file(root.join("src/extra.rs")).unwrap();
+            }
+            fs::write(root.join("src/lib.rs"), source).unwrap();
+        }
+        assert_eq!(verify().unwrap(), before);
         fs::write(&path, b"fake corrupt archive").unwrap();
         assert_eq!(
             verify().unwrap_err(),
             "compiler layout archive checksum mismatch"
         );
+        fs::write(&path, &archive_bytes).unwrap();
+        assert_eq!(verify().unwrap(), before);
         fs::remove_file(&path).unwrap();
         verify().unwrap_err();
+        fs::write(&path, &archive_bytes).unwrap();
+        assert_eq!(verify().unwrap(), before);
+        // Coherent lock/archive/install drift passes authentication, but cannot
+        // replace an independently reviewed complete-member oracle.
+        let changed = b"fake coordinated source drift";
+        fs::write(root.join("src/lib.rs"), changed).unwrap();
+        let changed_archive = fictional_archive(changed);
+        fs::write(&path, &changed_archive).unwrap();
+        let mut changed_lock = lock;
+        changed_lock["package"][0]["checksum"] = json!(digest(&changed_archive));
+        fs::write(&lock_path, toml::to_string(&changed_lock).unwrap()).unwrap();
+        let after = verify().unwrap();
+        assert_ne!(before, after);
+        assert_ne!(
+            after.1[Path::new("src/lib.rs")],
+            "c22bbe39ff0eb5b452bcc9dafee2615644ba0c7049a80b3f5e25fbc07817fce0"
+        );
     }
 
     #[test]

@@ -10,8 +10,9 @@ use auctioneer_runtime::bounded_json::{
 };
 use serde::Deserialize;
 use serde::de::value::{MapAccessDeserializer, StringDeserializer};
-use serde::de::{DeserializeSeed, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::value::RawValue;
+use serde::de::{
+    DeserializeSeed, EnumAccess, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 use serde_json::{Map, Value};
 use std::fmt;
 use std::marker::PhantomData;
@@ -85,6 +86,8 @@ pub(crate) fn decode_source_with_policy(
     let (work, typed_bytes) = reserve_work(bytes.len())?;
     let _: usize = work;
     let mut session = Session {
+        source: bytes,
+        capture_end: 0,
         typed: SharedDecodeBudget::new(max_nodes, typed_bytes),
         policy,
         prefilter,
@@ -170,7 +173,9 @@ impl CandidateFailure {
     }
 }
 
-struct Session {
+struct Session<'source> {
+    source: &'source [u8],
+    capture_end: usize,
     typed: SharedDecodeBudget,
     policy: CandidatePolicy,
     prefilter: fn(&Bid) -> bool,
@@ -182,11 +187,11 @@ struct Session {
     failures: Vec<CandidateFailure>,
 }
 
-impl Session {
-    fn candidate<E: DeError>(&mut self, raw: &RawValue) -> Result<Option<Bid>, E> {
+impl Session<'_> {
+    fn candidate<E: DeError>(&mut self, raw: &str) -> Result<Option<Bid>, E> {
         let mut extension_failure = false;
         let parsed = from_slice_shared_seed_within(
-            raw.get().as_bytes(),
+            raw.as_bytes(),
             &mut self.typed,
             CandidateSeed {
                 policy: self.policy,
@@ -204,18 +209,171 @@ impl Session {
                 } else {
                     // Standard DTO errors and every structural refusal roll
                     // back the whole source, regardless of earlier successes.
-                    self.source_failure = Some(failure);
+                    self.source_failure.get_or_insert(failure);
                     Err(E::custom("invalid bidder response candidate"))
                 }
             }
         }
     }
 
-    fn field<E: DeError>(&mut self, raw: &RawValue) -> Result<Value, E> {
-        from_slice_shared_within(raw.get().as_bytes(), &mut self.typed).map_err(|error| {
-            self.source_failure = Some(failure_kind(&error));
+    fn field<E: DeError>(&mut self, raw: &str) -> Result<Value, E> {
+        from_slice_shared_within(raw.as_bytes(), &mut self.typed).map_err(|error| {
+            self.source_failure.get_or_insert(failure_kind(&error));
             E::custom("invalid bidder response field")
         })
+    }
+}
+
+// This private protocol is bound to authenticated selected dependency sources by
+// schema_source_conformance. It creates no RawValue and exposes no raw output.
+const CAPTURE_TOKEN: &str = "$serde_json::private::RawValue";
+
+struct CaptureSeed<'a, 'source> {
+    source: &'source [u8],
+    boundary: &'a mut usize,
+    failure: &'a mut Option<CandidateFailure>,
+}
+
+impl<'de> DeserializeSeed<'de> for CaptureSeed<'_, 'de> {
+    type Value = &'de str;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        // A syntax error before visitor dispatch has no structural provenance.
+        deserializer.deserialize_newtype_struct(CAPTURE_TOKEN, self)
+    }
+}
+
+struct BorrowedText;
+
+impl<'de> DeserializeSeed<'de> for BorrowedText {
+    type Value = &'de str;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+#[expect(
+    clippy::missing_trait_methods,
+    reason = "only borrowed string events are admitted"
+)]
+impl<'de> Visitor<'de> for BorrowedText {
+    type Value = &'de str;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("borrowed source text")
+    }
+
+    fn visit_borrowed_str<E: DeError>(self, v: &'de str) -> Result<Self::Value, E> {
+        Ok(v)
+    }
+}
+
+fn capture_range(
+    source_start: usize,
+    source_len: usize,
+    start: usize,
+    len: usize,
+    boundary: usize,
+) -> Option<usize> {
+    let source_end = source_start.checked_add(source_len)?;
+    let end = start.checked_add(len)?;
+    let offset = start.checked_sub(source_start)?;
+    if len == 0 || boundary > source_len || offset < boundary || end > source_end {
+        return None;
+    }
+    end.checked_sub(source_start)
+}
+
+impl CaptureSeed<'_, '_> {
+    fn refuse<E: DeError>(&mut self) -> E {
+        self.failure.get_or_insert(CandidateFailure::RawCapture);
+        E::custom("invalid bidder response source capture")
+    }
+}
+
+macro_rules! refuse_capture_scalar {
+    ($($method:ident($value:ident: $ty:ty)),* $(,)?) => {
+        $(fn $method<E: DeError>(mut self, $value: $ty) -> Result<Self::Value, E> {
+            let _ = $value;
+            Err(self.refuse())
+        })*
+    };
+}
+
+impl<'de> Visitor<'de> for CaptureSeed<'_, 'de> {
+    type Value = &'de str;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a borrowed source capture protocol")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<Self::Value, A::Error> {
+        // Complete the exact synthetic map before committing the monotone range.
+        let protocol = (|| {
+            if map.next_key_seed(BorrowedText)? != Some(CAPTURE_TOKEN) {
+                return Err(A::Error::custom("invalid capture key"));
+            }
+            let text = map.next_value_seed(BorrowedText)?;
+            if map.next_key_seed(BorrowedText)?.is_some() {
+                return Err(A::Error::custom("extra capture entry"));
+            }
+            Ok(text)
+        })();
+        let text = protocol.map_err(|_error| self.refuse::<A::Error>())?;
+        let end = capture_range(
+            self.source.as_ptr().addr(),
+            self.source.len(),
+            text.as_ptr().addr(),
+            text.len(),
+            *self.boundary,
+        )
+        .ok_or_else(|| self.refuse::<A::Error>())?;
+        *self.boundary = end;
+        Ok(text)
+    }
+
+    refuse_capture_scalar! {
+        visit_bool(value: bool),
+        visit_i8(value: i8), visit_i16(value: i16), visit_i32(value: i32),
+        visit_i64(value: i64), visit_i128(value: i128),
+        visit_u8(value: u8), visit_u16(value: u16), visit_u32(value: u32),
+        visit_u64(value: u64), visit_u128(value: u128),
+        visit_f32(value: f32), visit_f64(value: f64), visit_char(value: char),
+        visit_str(value: &str), visit_borrowed_str(value: &'de str),
+        visit_string(value: String), visit_bytes(value: &[u8]),
+        visit_borrowed_bytes(value: &'de [u8]), visit_byte_buf(value: Vec<u8>),
+    }
+
+    fn visit_none<E: DeError>(mut self) -> Result<Self::Value, E> {
+        Err(self.refuse())
+    }
+    fn visit_unit<E: DeError>(mut self) -> Result<Self::Value, E> {
+        Err(self.refuse())
+    }
+    fn visit_some<D: serde::Deserializer<'de>>(
+        mut self,
+        _decoder: D,
+    ) -> Result<Self::Value, D::Error> {
+        Err(self.refuse())
+    }
+    fn visit_newtype_struct<D: serde::Deserializer<'de>>(
+        mut self,
+        _decoder: D,
+    ) -> Result<Self::Value, D::Error> {
+        Err(self.refuse())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(mut self, _seq: A) -> Result<Self::Value, A::Error> {
+        Err(self.refuse())
+    }
+    fn visit_enum<A: EnumAccess<'de>>(mut self, _data: A) -> Result<Self::Value, A::Error> {
+        Err(self.refuse())
     }
 }
 
@@ -583,11 +741,11 @@ fn recognized<E: DeError>(seen: &mut u8, bit: u8, field: &'static str) -> Result
     Ok(())
 }
 
-struct ResponseSeed<'a> {
-    session: &'a mut Session,
+struct ResponseSeed<'a, 'source> {
+    session: &'a mut Session<'source>,
 }
 
-impl<'de> DeserializeSeed<'de> for ResponseSeed<'_> {
+impl<'de> DeserializeSeed<'de> for ResponseSeed<'_, 'de> {
     type Value = BidResponse;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
@@ -602,7 +760,7 @@ impl<'de> DeserializeSeed<'de> for ResponseSeed<'_> {
     clippy::missing_trait_methods,
     reason = "deserialize_map admits only an object; Serde defaults refuse other shapes"
 )]
-impl<'de> Visitor<'de> for ResponseSeed<'_> {
+impl<'de> Visitor<'de> for ResponseSeed<'_, 'de> {
     type Value = BidResponse;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -620,6 +778,14 @@ impl<'de> Visitor<'de> for ResponseSeed<'_> {
         };
         let mut seen = 0;
         while let Some(key) = map.next_key::<String>()? {
+            // These direct member names are outside the captured value. The
+            // source visitor therefore owns the reserved-key observation.
+            if key == CAPTURE_TOKEN {
+                self.session
+                    .source_failure
+                    .get_or_insert(CandidateFailure::RawCapture);
+                return Err(A::Error::custom("invalid bidder response source member"));
+            }
             match key.as_str() {
                 "id" => {
                     recognized(&mut seen, 1, "id")?;
@@ -641,12 +807,20 @@ impl<'de> Visitor<'de> for ResponseSeed<'_> {
                 }
                 "ext" => {
                     recognized(&mut seen, 16, "ext")?;
-                    let raw: &RawValue = map.next_value()?;
+                    let raw = map.next_value_seed(CaptureSeed {
+                        source: self.session.source,
+                        boundary: &mut self.session.capture_end,
+                        failure: &mut self.session.source_failure,
+                    })?;
                     let value = self.session.field(raw)?;
                     response.ext = (!value.is_null()).then_some(value);
                 }
                 _ => {
-                    let raw: &RawValue = map.next_value()?;
+                    let raw = map.next_value_seed(CaptureSeed {
+                        source: self.session.source,
+                        boundary: &mut self.session.capture_end,
+                        failure: &mut self.session.source_failure,
+                    })?;
                     let value = self.session.field(raw)?;
                     let _replaced = response.other.insert(key, value);
                 }
@@ -659,11 +833,11 @@ impl<'de> Visitor<'de> for ResponseSeed<'_> {
     }
 }
 
-struct SeatsSeed<'a> {
-    session: &'a mut Session,
+struct SeatsSeed<'a, 'source> {
+    session: &'a mut Session<'source>,
 }
 
-impl<'de> DeserializeSeed<'de> for SeatsSeed<'_> {
+impl<'de> DeserializeSeed<'de> for SeatsSeed<'_, 'de> {
     type Value = Vec<SeatBid>;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
@@ -678,7 +852,7 @@ impl<'de> DeserializeSeed<'de> for SeatsSeed<'_> {
     clippy::missing_trait_methods,
     reason = "deserialize_seq admits only the seat array; Serde defaults refuse other shapes"
 )]
-impl<'de> Visitor<'de> for SeatsSeed<'_> {
+impl<'de> Visitor<'de> for SeatsSeed<'_, 'de> {
     type Value = Vec<SeatBid>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -696,11 +870,11 @@ impl<'de> Visitor<'de> for SeatsSeed<'_> {
     }
 }
 
-struct SeatSeed<'a> {
-    session: &'a mut Session,
+struct SeatSeed<'a, 'source> {
+    session: &'a mut Session<'source>,
 }
 
-impl<'de> DeserializeSeed<'de> for SeatSeed<'_> {
+impl<'de> DeserializeSeed<'de> for SeatSeed<'_, 'de> {
     type Value = SeatBid;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
@@ -715,7 +889,7 @@ impl<'de> DeserializeSeed<'de> for SeatSeed<'_> {
     clippy::missing_trait_methods,
     reason = "deserialize_map admits only a seat object; Serde defaults refuse other shapes"
 )]
-impl<'de> Visitor<'de> for SeatSeed<'_> {
+impl<'de> Visitor<'de> for SeatSeed<'_, 'de> {
     type Value = SeatBid;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -731,6 +905,14 @@ impl<'de> Visitor<'de> for SeatSeed<'_> {
         };
         let mut seen = 0;
         while let Some(key) = map.next_key::<String>()? {
+            // These direct member names are outside the captured value. The
+            // source visitor therefore owns the reserved-key observation.
+            if key == CAPTURE_TOKEN {
+                self.session
+                    .source_failure
+                    .get_or_insert(CandidateFailure::RawCapture);
+                return Err(A::Error::custom("invalid bidder response source member"));
+            }
             match key.as_str() {
                 "seat" => {
                     recognized(&mut seen, 1, "seat")?;
@@ -747,7 +929,11 @@ impl<'de> Visitor<'de> for SeatSeed<'_> {
                     })?;
                 }
                 _ => {
-                    let raw: &RawValue = map.next_value()?;
+                    let raw = map.next_value_seed(CaptureSeed {
+                        source: self.session.source,
+                        boundary: &mut self.session.capture_end,
+                        failure: &mut self.session.source_failure,
+                    })?;
                     let value = self.session.field(raw)?;
                     let _replaced = seat.other.insert(key, value);
                 }
@@ -760,11 +946,11 @@ impl<'de> Visitor<'de> for SeatSeed<'_> {
     }
 }
 
-struct BidsSeed<'a> {
-    session: &'a mut Session,
+struct BidsSeed<'a, 'source> {
+    session: &'a mut Session<'source>,
 }
 
-impl<'de> DeserializeSeed<'de> for BidsSeed<'_> {
+impl<'de> DeserializeSeed<'de> for BidsSeed<'_, 'de> {
     type Value = Vec<Bid>;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
@@ -779,7 +965,7 @@ impl<'de> DeserializeSeed<'de> for BidsSeed<'_> {
     clippy::missing_trait_methods,
     reason = "deserialize_seq admits only the bid array; Serde defaults refuse other shapes"
 )]
-impl<'de> Visitor<'de> for BidsSeed<'_> {
+impl<'de> Visitor<'de> for BidsSeed<'_, 'de> {
     type Value = Vec<Bid>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -788,7 +974,11 @@ impl<'de> Visitor<'de> for BidsSeed<'_> {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let mut bids = Vec::new();
-        while let Some(raw) = seq.next_element::<&RawValue>()? {
+        while let Some(raw) = seq.next_element_seed(CaptureSeed {
+            source: self.session.source,
+            boundary: &mut self.session.capture_end,
+            failure: &mut self.session.source_failure,
+        })? {
             // No raw span survives this immediate typed call. Only successes
             // occupy Bid slots; compact refusals stay session-owned until commit.
             if let Some(bid) = self.session.candidate::<A::Error>(raw)? {
@@ -814,7 +1004,8 @@ mod tests {
     use auctioneer_runtime::bounded_json::{
         BoundedJsonError, ProprietaryJsonError, count_json_nodes,
     };
-    use serde::de::DeserializeSeed;
+    use serde::de::value::Error as EventError;
+    use serde::de::{DeserializeSeed, MapAccess};
     use serde::ser::SerializeMap as _;
     use serde::{Serialize, Serializer};
     use serde_json::value::RawValue;
@@ -830,6 +1021,251 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[global_allocator]
     static COUNTING_ALLOC: alloc_track::CountingAllocator = alloc_track::CountingAllocator;
+
+    enum TextEvent<'de> {
+        Borrowed(&'de str),
+        Owned(String),
+    }
+
+    struct CaptureEvents<'de> {
+        key: Option<TextEvent<'de>>,
+        value: Option<TextEvent<'de>>,
+        incomplete: bool,
+        extra: bool,
+    }
+
+    impl<'de> CaptureEvents<'de> {
+        fn valid(text: &'de str) -> Self {
+            Self {
+                key: Some(TextEvent::Borrowed(super::CAPTURE_TOKEN)),
+                value: Some(TextEvent::Borrowed(text)),
+                incomplete: false,
+                extra: false,
+            }
+        }
+    }
+
+    impl<'de> MapAccess<'de> for CaptureEvents<'de> {
+        type Error = EventError;
+        fn next_key_seed<S: DeserializeSeed<'de>>(
+            &mut self,
+            seed: S,
+        ) -> Result<Option<S::Value>, Self::Error> {
+            use serde::de::Error as _;
+            if let Some(key) = self.key.take() {
+                return deliver_text(seed, key).map(Some);
+            }
+            if self.incomplete {
+                return Err(Self::Error::custom("fictional incomplete map"));
+            }
+            if self.extra {
+                return deliver_text(seed, TextEvent::Borrowed("fictional extra")).map(Some);
+            }
+            Ok(None)
+        }
+        fn next_value_seed<S: DeserializeSeed<'de>>(
+            &mut self,
+            seed: S,
+        ) -> Result<S::Value, Self::Error> {
+            use serde::de::Error as _;
+            deliver_text(
+                seed,
+                self.value
+                    .take()
+                    .ok_or_else(|| Self::Error::custom("fictional missing value"))?,
+            )
+        }
+    }
+
+    fn deliver_text<'de, S: DeserializeSeed<'de>>(
+        seed: S,
+        event: TextEvent<'de>,
+    ) -> Result<S::Value, EventError> {
+        use serde::de::value::{BorrowedStrDeserializer, StringDeserializer};
+        match event {
+            TextEvent::Borrowed(text) => seed.deserialize(BorrowedStrDeserializer::new(text)),
+            TextEvent::Owned(text) => seed.deserialize(StringDeserializer::new(text)),
+        }
+    }
+
+    fn altered_capture_events<'de>(
+        source: &'de str,
+        foreign: &'de str,
+        case: &str,
+    ) -> CaptureEvents<'de> {
+        let mut events = CaptureEvents::valid(source.get(2..3).expect("ASCII source span"));
+        match case {
+            "foreign" => events.value = Some(TextEvent::Borrowed(foreign)),
+            "empty" => {
+                events.value = Some(TextEvent::Borrowed(
+                    source.get(2..2).expect("ASCII source span"),
+                ));
+            }
+            "overlap" => {
+                events.value = Some(TextEvent::Borrowed(
+                    source.get(0..3).expect("ASCII source span"),
+                ));
+            }
+            "repeat" => {
+                events.value = Some(TextEvent::Borrowed(
+                    source.get(0..1).expect("ASCII source span"),
+                ));
+            }
+            "owned key" => events.key = Some(TextEvent::Owned(super::CAPTURE_TOKEN.to_owned())),
+            "owned payload" => events.value = Some(TextEvent::Owned("1".to_owned())),
+            "wrong key" => events.key = Some(TextEvent::Borrowed("fictional wrong")),
+            "missing key" => events.key = None,
+            "missing value" => events.value = None,
+            "incomplete" => events.incomplete = true,
+            "extra" => events.extra = true,
+            _ => assert!(matches!(case, "boundary" | "out of order")),
+        }
+        events
+    }
+
+    #[test]
+    fn private_capture_events_refuse_without_advancing_boundary_or_refilling_spent_ledger() {
+        use super::{CandidatePolicy, CaptureSeed, Session};
+        use auctioneer_runtime::bounded_json::SharedDecodeBudget;
+        use serde::de::Visitor as _;
+        let source = String::from("0 1 2");
+        let foreign = String::from("1");
+        for case in [
+            "foreign",
+            "empty",
+            "overlap",
+            "repeat",
+            "out of order",
+            "owned key",
+            "owned payload",
+            "wrong key",
+            "missing key",
+            "missing value",
+            "incomplete",
+            "extra",
+            "boundary",
+        ] {
+            let mut session = Session {
+                source: source.as_bytes(),
+                capture_end: 0,
+                typed: SharedDecodeBudget::new(9, 9),
+                policy: CandidatePolicy::OptionalExtension,
+                prefilter: |_bid| true,
+                source_failure: None,
+                failures: Vec::new(),
+            };
+            // Real successful protocol and counted consumption establish spent before-state.
+            let first = CaptureSeed {
+                source: session.source,
+                boundary: &mut session.capture_end,
+                failure: &mut session.source_failure,
+            }
+            .visit_map(CaptureEvents::valid(
+                source.get(0..1).expect("ASCII source span"),
+            ))
+            .unwrap();
+            let _: Value = session.field::<serde_json::Error>(first).unwrap();
+            assert_eq!(session.capture_end, 1);
+            assert_eq!(session.typed.remaining_nodes(), 8);
+            assert_eq!(session.typed.remaining_bytes(), 8);
+            if case == "out of order" {
+                CaptureSeed {
+                    source: session.source,
+                    boundary: &mut session.capture_end,
+                    failure: &mut session.source_failure,
+                }
+                .visit_map(CaptureEvents::valid(
+                    source.get(4..5).expect("ASCII source span"),
+                ))
+                .unwrap();
+                assert_eq!(session.capture_end, 5);
+            }
+            let events = altered_capture_events(&source, &foreign, case);
+            if case == "boundary" {
+                session.capture_end = source.len() + 1;
+            }
+            let boundary = session.capture_end;
+            CaptureSeed {
+                source: session.source,
+                boundary: &mut session.capture_end,
+                failure: &mut session.source_failure,
+            }
+            .visit_map(events)
+            .expect_err(case);
+            assert_eq!(session.capture_end, boundary, "{case}");
+            assert_eq!(session.typed.remaining_nodes(), 8, "{case}");
+            assert_eq!(session.typed.remaining_bytes(), 8, "{case}");
+            assert_eq!(
+                session.source_failure,
+                Some(CandidateFailure::RawCapture),
+                "{case}"
+            );
+            // A later successful protocol cannot erase the earlier observation.
+            session.capture_end = 1;
+            CaptureSeed {
+                source: session.source,
+                boundary: &mut session.capture_end,
+                failure: &mut session.source_failure,
+            }
+            .visit_map(CaptureEvents::valid(
+                source.get(2..3).expect("ASCII source span"),
+            ))
+            .unwrap();
+            assert_eq!(session.source_failure, Some(CandidateFailure::RawCapture));
+        }
+    }
+
+    #[test]
+    fn private_capture_checked_addresses_refuse_each_boundary_independently() {
+        use super::capture_range;
+        assert_eq!(capture_range(10, 5, 12, 1, 1), Some(3));
+        for args in [
+            (usize::MAX, 1, usize::MAX, 1, 0),
+            (10, 5, usize::MAX, 1, 1),
+            (10, 5, 9, 1, 1),
+            (10, 5, 12, 0, 1),
+            (10, 5, 14, 2, 1),
+            (10, 5, 12, 1, 6),
+            (10, 5, 12, 1, 3),
+        ] {
+            assert_eq!(
+                capture_range(args.0, args.1, args.2, args.3, args.4),
+                None,
+                "{args:?}"
+            );
+        }
+        assert_eq!(capture_range(10, 5, 14, 1, 4), Some(5));
+    }
+
+    #[test]
+    fn private_capture_nonmap_owned_observations_are_structural_but_previsitor_syntax_is_not() {
+        use super::CaptureSeed;
+        use serde::de::Visitor as _;
+        let source = String::from("1");
+        let mut boundary = 0;
+        let mut failure = None;
+        let result: Result<_, EventError> = CaptureSeed {
+            source: source.as_bytes(),
+            boundary: &mut boundary,
+            failure: &mut failure,
+        }
+        .visit_string("fictional owned".into());
+        result.unwrap_err();
+        assert_eq!(failure, Some(CandidateFailure::RawCapture));
+        assert_eq!(boundary, 0);
+        // Malformed input fails in the selected parser before any private event.
+        let mut syntax_failure = None;
+        let mut decoder = serde_json::Deserializer::from_slice(b"[");
+        CaptureSeed {
+            source: b"[",
+            boundary: &mut boundary,
+            failure: &mut syntax_failure,
+        }
+        .deserialize(&mut decoder)
+        .unwrap_err();
+        assert_eq!(syntax_failure, None);
+        assert_eq!(boundary, 0);
+    }
 
     fn good_bid(id: &str) -> Value {
         json!({"id":id, "impid":"fake_imp", "price":1_i32})
@@ -1010,13 +1446,15 @@ mod tests {
             let raw: &RawValue = serde_json::from_str(&body).unwrap();
             for allowance in [nodes, nodes - 1] {
                 let mut session = Session {
+                    source: body.as_bytes(),
+                    capture_end: 0,
                     typed: SharedDecodeBudget::new(allowance, body.len()),
                     policy: CandidatePolicy::OptionalExtension,
                     prefilter: |_bid| true,
                     source_failure: None,
                     failures: Vec::new(),
                 };
-                let result: Result<_, serde_json::Error> = session.candidate(raw);
+                let result: Result<_, serde_json::Error> = session.candidate(raw.get());
                 assert_eq!(session.typed.remaining_nodes(), 0);
                 assert_eq!(session.typed.remaining_bytes(), 0);
                 if allowance == nodes {
@@ -1055,15 +1493,15 @@ mod tests {
     fn standard_source_visitors_build_the_exact_funded_output_types() {
         // Check the seeds' actual outputs, not aliases that could drift apart.
         assert_eq!(
-            TypeId::of::<<ResponseSeed<'static> as DeserializeSeed<'static>>::Value>(),
+            TypeId::of::<<ResponseSeed<'static, 'static> as DeserializeSeed<'static>>::Value>(),
             TypeId::of::<BidResponse>(),
         );
         assert_eq!(
-            TypeId::of::<<SeatSeed<'static> as DeserializeSeed<'static>>::Value>(),
+            TypeId::of::<<SeatSeed<'static, 'static> as DeserializeSeed<'static>>::Value>(),
             TypeId::of::<SeatBid>(),
         );
         assert_eq!(
-            TypeId::of::<<SeatsSeed<'static> as DeserializeSeed<'static>>::Value>(),
+            TypeId::of::<<SeatsSeed<'static, 'static> as DeserializeSeed<'static>>::Value>(),
             TypeId::of::<Vec<SeatBid>>(),
         );
         assert_eq!(
@@ -1379,13 +1817,15 @@ mod tests {
         .expect("raw fixture span");
         for (nodes, bytes) in [(8, raw.get().len()), (256, 0)] {
             let mut session = Session {
+                source: raw.get().as_bytes(),
+                capture_end: 0,
                 typed: SharedDecodeBudget::new(nodes, bytes),
                 policy: CandidatePolicy::OptionalExtension,
                 prefilter: |_bid| true,
                 source_failure: None,
                 failures: Vec::new(),
             };
-            let result: Result<_, serde_json::Error> = session.candidate(raw);
+            let result: Result<_, serde_json::Error> = session.candidate(raw.get());
             result.expect_err("structural exhaustion cannot become a local extension refusal");
             assert!(session.failures.is_empty());
             assert_eq!(
