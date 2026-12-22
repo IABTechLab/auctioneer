@@ -925,3 +925,47 @@ is claimed as GNU acceptance. Actual post-adoption
 GNU test/support execution, evidence parents and complete final-head CI remain
 pending through the existing owners; this object-layout witness alone does
 not qualify allocator/stack/physical/guest/N1/serving or complete resources.
+
+## 2026-12-22 remaining Cargo reader correction
+
+This local checkpoint is based on
+`d584c11581c875d8aae58462abaf47147c37058b` plus the retained
+`upgrade-run/remaining-cargo-readers` patches and receipts. It corrects native
+executable and config-data library selection for Cargo 1.100's isolated output,
+and the ordinary-bin alias used by the guarded Fastly transfer. No tool,
+dependency, workload, ceiling or qualification policy changed.
+
+| Executed owner/check | Exit and actual result |
+| --- | --- |
+| Three initial current-layout inline regressions | 101; 0 passed, 3 failed, 849 filtered |
+| Native/config correction before alias correction | 101; 2 passed, 1 independently isolated alias failure, 849 filtered |
+| Authentic ordinary-bin alias regression | 101; 0 passed, 1 failed, 854 filtered |
+| CLI binary native evidence and provider artifact inline owners | 0; 54 passed, 801 filtered |
+| CLI `bidders_evidence`, with the two existing real-producer skips | 0; 17 passed, 2 filtered |
+| CLI `qualification_evidence` and `qualification_harness` | 0; respectively 5 and 8 passed, none filtered |
+| Strict CLI `--bin auctioneer-cli --tests` Clippy with `-D warnings` | 0 |
+| Provider `test_isolation`, including independent rejection controls | 0; 20 passed, none filtered |
+| Raw JSON fixture budget and rejection scripts | 0 each; unchanged 215 fixtures across 57 files; all rejection cases behaved |
+
+The exact existing
+`tests::controlled_native_acceptance_requires_all_producers_but_never_completes_the_full_catalog`
+also ran once from a fresh private no-hardlinks clone with the candidate overlay,
+selected macOS toolchain, retained SDK/Prebid prerequisites, offline Cargo and
+two build jobs. It passed: 1 test, 18 filtered, 842.67 seconds of test execution
+(906.49 seconds including compilation). Its assertions require all four exact
+native dispatch receipts and the existing refusal/replay/current-input controls.
+The two native Rust owners remain byte-identical to that executed snapshot.
+The subsequent provider-only ordinary-bin correction has its own final inline,
+public-contract and lint receipts; the native producer result does not cover
+that later provider change. The local clone transport copied a Git-object
+superset; tracked candidate bytes were independently matched, and clone Git
+object data is excluded from publication artifacts.
+
+The earlier hashed-bin-alias fixtures and successful checks are retained as
+superseded attempts. The failed d584 GNU CI native producer exposed only a
+generic operation failure; these independent reader reproductions do not identify
+its failed child. New-head GNU CI remains pending. The historical 9a24 GNU core
+facts and their reviewed adoption are unchanged; this consumer-only correction
+does not recapture or requalify them. No guest, hosted, physical-memory or complete
+catalog qualification is claimed. Both forced live TLS runs remain unspent;
+no live GVL refresh was run.

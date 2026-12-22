@@ -433,3 +433,32 @@ its actual GNU CI execution and final-head qualification remain pending.
 Earlier Mac/provider-policy captures and all prior source-audit observations
 above retain their original scope and bytes. No production layout/formula,
 dependency/tool, workload, limit, margin or serving/guest/physical proof changed.
+
+## 2026-12-22 remaining Cargo artifact readers
+
+A further current-source audit found two remaining live CLI readers of Cargo's
+pre-1.100 output layout: native evidence executables and managed provider
+config-data libraries. The native reader and retained receipt fixtures now bind
+the selected package, explicit target, debug profile and matching unit/filename
+hash under `build/<package>/<hash>/out`. Config-data metadata and host libraries
+use the corresponding isolated release output; guest libraries may be isolated
+or promoted to the release root. Existing source, feature and profile proofs
+remain required.
+
+The retained genuine `fastly-custom-frontend/actual-cargo-3.stdout` (SHA-256
+`1332734cea592ae8639c021d00808b8f231abdd5f3cb52884d340a4961c48eee`)
+records isolated host and WASIp1 config-data pairs. Its empty guest features
+supply layout evidence, not the managed override-feature proof. Current retained
+Fastly files separately establish that ordinary binary output is
+`build/auctioneer-adapter-fastly/<16-hex-unit>/out/auctioneer_adapter_fastly.wasm`,
+without a filename hash. Both the promoted file and this output currently have
+one link and equal bytes; this is not evidence of a live two-link failure.
+The existing two-link transfer branch now checks that exact alias shape through
+at most 10,000 package-unit entries, retaining ownership, identity, link-count,
+digest, symlink and transfer guards. Inline controls cover that branch using
+disposable hard links.
+
+The search found no additional live legacy path reader in the CLI. The
+conformance executable reader already uses the isolated layout. This correction
+changes CLI consumers and their live fixtures only; core production, dependency,
+tool and frozen source/fact records are unchanged.

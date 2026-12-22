@@ -6,7 +6,7 @@ use auctioneer_cli::native_control::io::{file_digest, parse_json, sha256};
 use auctioneer_cli::native_control::process::{CommandOutput, ProcessSpec, Supervisor};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::str::from_utf8;
 
 const BUILD_CAP: usize = 16 << 20;
@@ -110,7 +110,9 @@ pub(super) fn build_fixture(plan: Plan, directory: &Path, target: &str) -> Build
             .collect(),
         executable: directory
             .join(target)
-            .join("debug/deps")
+            .join("debug/build")
+            .join(plan.selection().package)
+            .join("abc123/out")
             .join(format!("{}-abc123", plan.selection().target)),
         executable_sha256: "a".repeat(64),
         cargo_stdout_sha256: "b".repeat(64),
@@ -228,18 +230,31 @@ struct CargoProfile {
 }
 
 fn artifact_path(path: &Path, target: &str, directory: &Path, plan: Plan) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Some(hash_dir) = parent.parent() else {
+        return false;
+    };
+    let Some(hash) = hash_dir.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let selection = plan.selection();
+    let package = directory
+        .join(target)
+        .join("debug/build")
+        .join(selection.package);
     path.is_absolute()
-        && path.parent() == Some(directory.join(target).join("debug/deps").as_path())
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                name.strip_prefix(plan.selection().target)
-                    .and_then(|suffix| suffix.strip_prefix('-'))
-                    .is_some_and(|suffix| {
-                        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
-            })
+        && path.to_str().is_some_and(|raw| {
+            !raw.split(is_separator)
+                .any(|part| matches!(part, "." | ".."))
+        })
+        && parent.file_name().is_some_and(|name| name == "out")
+        && hash_dir.parent() == Some(package.as_path())
+        && !hash.is_empty()
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && path.file_name().and_then(|name| name.to_str())
+            == Some(format!("{}-{hash}", selection.target).as_str())
 }
 
 fn executable(
@@ -638,7 +653,7 @@ mod tests {
         json!({"reason":"compiler-artifact", "manifest_path":root.join("crates").join(selection.package).join("Cargo.toml"),
             "target":{"name":selection.target,"kind":[selection.kind],"src_path":root.join("crates").join(selection.package).join(selection.source)},
             "profile":{"test":true},"features":selection.compiled_features,
-            "executable":directory.join("native-fixture/debug/deps").join(format!("{}-abc123", selection.target))})
+            "executable":directory.join("native-fixture/debug/build").join(selection.package).join("abc123/out").join(format!("{}-abc123", selection.target))})
     }
 
     fn messages(rows: &[serde_json::Value]) -> Vec<u8> {
@@ -738,6 +753,93 @@ mod tests {
             ),
             Err(Refusal::BuildOutput)
         );
+    }
+
+    #[test]
+    fn every_build_target_identity_component_is_independently_bound() {
+        let root = Path::new("/fixture/workspace");
+        let directory = root.join("target");
+        for plan in PLANS {
+            let good = artifact(root, &directory, plan);
+            let finished = json!({"reason":"build-finished","success":true});
+            executable(
+                &messages(&[good.clone(), finished.clone()]),
+                root,
+                "native-fixture",
+                &directory,
+                plan,
+            )
+            .unwrap();
+            for (field, value) in [
+                ("kind", json!(["bin"])),
+                ("name", json!("foreign")),
+                ("src_path", json!("/foreign/source.rs")),
+            ] {
+                let mut bad = good.clone();
+                assert_ne!(bad["target"][field], value);
+                bad["target"][field] = value;
+                assert_eq!(
+                    executable(
+                        &messages(&[bad, finished.clone()]),
+                        root,
+                        "native-fixture",
+                        &directory,
+                        plan
+                    ),
+                    Err(Refusal::BuildOutput),
+                    "{field}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn current_isolated_executables_bind_all_plan_paths_and_retained_metadata() {
+        let root = Path::new("/fixture/workspace");
+        let directory = root.join("target");
+        let mut checked = 0_u32;
+        for plan in PLANS {
+            let selection = plan.selection();
+            let good = build_fixture(plan, &directory, "native-fixture");
+            verify_build_metadata(&good, &directory, "native-fixture", plan).unwrap();
+            let package = selection.package;
+            let name = selection.target;
+            for relative in [
+                format!("native-fixture/debug/deps/{name}-abc123"),
+                format!("native-fixture/debug/build/foreign/abc123/out/{name}-abc123"),
+                format!("native-fixture/debug/build/{package}/def456/out/{name}-abc123"),
+                format!("native-fixture/debug/build/{package}/abc123/out/{name}-def456"),
+                format!("native-fixture/release/build/{package}/abc123/out/{name}-abc123"),
+                format!("debug/build/{package}/abc123/out/{name}-abc123"),
+                format!("foreign/debug/build/{package}/abc123/out/{name}-abc123"),
+                format!("native-fixture/debug/build/{package}/abc123/other/{name}-abc123"),
+                format!("native-fixture/debug/build/{package}/abc123/out/../out/{name}-abc123"),
+                format!("native-fixture/debug/build/{package}/abc123/./out/{name}-abc123"),
+                format!("native-fixture/debug/build/{package}/not-hex/out/{name}-not-hex"),
+            ] {
+                let mut bad = good.clone();
+                bad.executable = directory.join(relative);
+                assert_ne!(bad.executable.as_os_str(), good.executable.as_os_str());
+                assert_eq!(
+                    verify_build_metadata(&bad, &directory, "native-fixture", plan),
+                    Err(Refusal::BuildOutput)
+                );
+                let mut row = artifact(root, &directory, plan);
+                row["executable"] = json!(bad.executable);
+                assert_eq!(
+                    executable(
+                        &messages(&[row, json!({"reason":"build-finished","success":true})]),
+                        root,
+                        "native-fixture",
+                        &directory,
+                        plan
+                    ),
+                    Err(Refusal::BuildOutput)
+                );
+                checked = checked.checked_add(1).unwrap();
+            }
+        }
+        assert_eq!(checked, 44);
     }
 
     #[test]

@@ -166,37 +166,34 @@ fn config_library(preparation: &Preparation, message: &CargoMessage) -> Result<C
     }
     let library = library_file.ok_or(HarnessError::new("artifact_identity"))?;
     let metadata = metadata_file.ok_or(HarnessError::new("artifact_identity"))?;
-    let metadata_name = metadata
-        .file_name()
-        .ok_or(HarnessError::new("artifact_identity"))?;
     let metadata_stem = metadata
         .file_stem()
         .and_then(OsStr::to_str)
         .ok_or(HarnessError::new("artifact_identity"))?;
-    if !metadata_stem
+    let hash = metadata_stem
         .strip_prefix("libauctioneer_config_data-")
-        .is_some_and(|hash| preparation::hex(hash, 16))
-    {
-        return Err(HarnessError::new("artifact_identity"));
-    }
+        .filter(|hash| preparation::hex(hash, 16))
+        .ok_or(HarnessError::new("artifact_identity"))?;
     let guest = preparation
         .target_dir
         .join(&preparation.target)
         .join(&preparation.profile);
-    let host = preparation
-        .target_dir
-        .join(&preparation.profile)
-        .join("deps");
-    let guest_library = guest.join("libauctioneer_config_data.rlib");
-    let guest_metadata = guest.join("deps").join(metadata_name);
-    let host_metadata = host.join(metadata_name);
-    let host_library = host.join(format!("{metadata_stem}.rlib"));
-    let identity = if library.as_os_str() == guest_library.as_os_str()
-        && metadata.as_os_str() == guest_metadata.as_os_str()
+    let host = preparation.target_dir.join(&preparation.profile);
+    let relative = Path::new("build")
+        .join("auctioneer-config-data")
+        .join(hash)
+        .join("out");
+    let guest_output = guest.join(&relative);
+    let host_output = host.join(&relative);
+    let metadata_name = format!("{metadata_stem}.rmeta");
+    let library_name = format!("{metadata_stem}.rlib");
+    let identity = if metadata.as_os_str() == guest_output.join(&metadata_name).as_os_str()
+        && (library.as_os_str() == guest_output.join(&library_name).as_os_str()
+            || library.as_os_str() == guest.join("libauctioneer_config_data.rlib").as_os_str())
     {
         ConfigLibrary::Guest
-    } else if library.as_os_str() == host_library.as_os_str()
-        && metadata.as_os_str() == host_metadata.as_os_str()
+    } else if metadata.as_os_str() == host_output.join(&metadata_name).as_os_str()
+        && library.as_os_str() == host_output.join(&library_name).as_os_str()
     {
         ConfigLibrary::Host
     } else {
@@ -308,7 +305,7 @@ mod cargo_promotion {
     use rustix::process::geteuid;
     use sha2::{Digest as _, Sha256};
     use std::fs::{self, File, FileTimes};
-    use std::io::{Read as _, Seek as _, Write as _};
+    use std::io::{ErrorKind, Read as _, Seek as _, Write as _};
     use std::os::unix::fs::MetadataExt as _;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -406,43 +403,7 @@ mod cargo_promotion {
         if header.get(..4) != Some(b"\0asm".as_slice()) {
             return Err(INVALID);
         }
-        let deps = primary.parent().ok_or(INVALID)?.join("deps");
-        preparation::check_chain(
-            &plan.target_dir,
-            deps.strip_prefix(&plan.target_dir)
-                .map_err(|_error| INVALID)?,
-        )
-        .map_err(|_error| INVALID)?;
-        let mut candidate = None;
-        for (index, entry_result) in fs::read_dir(&deps).map_err(|_error| INVALID)?.enumerate() {
-            // Retain the provider filesystem inventory's existing entry ceiling.
-            if index >= 10_000 {
-                return Err(INVALID);
-            }
-            let entry = entry_result.map_err(|_error| INVALID)?;
-            let alias_path = entry.path();
-            // Shared mounts can report dirent inode hints in a different namespace from stat.
-            let metadata = fs::symlink_metadata(&alias_path).map_err(|_error| INVALID)?;
-            if (metadata.dev(), metadata.ino()) != original.identity {
-                continue;
-            }
-            let entry_name = entry.file_name();
-            if candidate.is_some()
-                || !entry_name
-                    .to_str()
-                    .and_then(|stem| stem.strip_prefix("auctioneer_adapter_fastly-"))
-                    .and_then(|suffix| suffix.strip_suffix(".wasm"))
-                    .is_some_and(|hash| preparation::hex(hash, 16))
-            {
-                return Err(INVALID);
-            }
-            let file = open_output(&alias_path)?;
-            if state(&file)? != original {
-                return Err(INVALID);
-            }
-            candidate = Some((alias_path, file));
-        }
-        let (alias_path, alias) = candidate.ok_or(INVALID)?;
+        let (alias_path, alias) = cargo_alias(plan, original)?;
         let result = Promotion {
             source,
             alias,
@@ -453,6 +414,61 @@ mod cargo_promotion {
         };
         result.check()?;
         Ok(result)
+    }
+
+    fn cargo_alias(plan: &Preparation, original: FileState) -> Result<(PathBuf, File)> {
+        let units = plan
+            .target_dir
+            .join("wasm32-wasip1/release/build/auctioneer-adapter-fastly");
+        preparation::check_chain(
+            &plan.target_dir,
+            units
+                .strip_prefix(&plan.target_dir)
+                .map_err(|_error| INVALID)?,
+        )
+        .map_err(|_error| INVALID)?;
+        let mut candidate = None;
+        for (index, entry_result) in fs::read_dir(&units).map_err(|_error| INVALID)?.enumerate() {
+            // Inspect at most the existing inventory ceiling of unit entries.
+            // Each admitted unit has exactly one possible Cargo output alias.
+            if index >= 10_000 {
+                return Err(INVALID);
+            }
+            let entry = entry_result.map_err(|_error| INVALID)?;
+            let entry_name = entry.file_name();
+            if !entry_name
+                .to_str()
+                .is_some_and(|hash| preparation::hex(hash, 16))
+            {
+                continue;
+            }
+            let alias_path = entry.path().join("out/auctioneer_adapter_fastly.wasm");
+            let metadata = match fs::symlink_metadata(&alias_path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(_error) => return Err(INVALID),
+            };
+            // Shared mounts can report dirent inode hints in a different namespace from stat.
+            if (metadata.dev(), metadata.ino()) != original.identity {
+                continue;
+            }
+            if candidate.is_some() {
+                return Err(INVALID);
+            }
+            preparation::check_chain(
+                &plan.target_dir,
+                alias_path
+                    .strip_prefix(&plan.target_dir)
+                    .map_err(|_error| INVALID)?,
+            )
+            .map_err(|_error| INVALID)?;
+            let file = open_output(&alias_path)?;
+            if state(&file)? != original {
+                return Err(INVALID);
+            }
+            candidate = Some((alias_path, file));
+        }
+        candidate.ok_or(INVALID)
     }
 
     impl Promotion<'_> {
@@ -1435,7 +1451,7 @@ pub(super) mod tests {
                     "src_path":plan.repo_root.join("crates/auctioneer-config-data/src/lib.rs")},
                 "features":["test-harness-override"],
                 "filenames":[guest.join("libauctioneer_config_data.rlib"),
-                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta")],
+                    guest.join("build/auctioneer-config-data/1111111111111111/out/libauctioneer_config_data-1111111111111111.rmeta")],
                 "profile":{"opt_level":"3","debug_assertions":false,"test":false},"fresh":false}),
             json!({"reason":"compiler-artifact","target":{"name":format!("auctioneer_adapter_{provider}")},
                 "features":[provider],"filenames":[artifact],"profile":{"opt_level":"3","debug_assertions":false,"test":false},"fresh":false}),
@@ -1588,13 +1604,104 @@ pub(super) mod tests {
                 "src_path":plan.repo_root.join("crates/auctioneer-config-data/src/lib.rs")},
             "features":[],
             "filenames":[
-                plan.target_dir.join("release/deps/libauctioneer_config_data-2222222222222222.rlib"),
-                plan.target_dir.join("release/deps/libauctioneer_config_data-2222222222222222.rmeta")
+                plan.target_dir.join("release/build/auctioneer-config-data/2222222222222222/out/libauctioneer_config_data-2222222222222222.rlib"),
+                plan.target_dir.join("release/build/auctioneer-config-data/2222222222222222/out/libauctioneer_config_data-2222222222222222.rmeta")
             ],
             "profile":{"opt_level":"0","debug_assertions":false,"test":false},"fresh":false
         }));
         rows[2]["target"] = json!({"name":format!("auctioneer-adapter-{}", plan.provider),"kind":["bin"],"crate_types":["bin"]});
         rows
+    }
+
+    #[tokio::test]
+    async fn current_config_units_accept_promoted_or_isolated_guest_libraries() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let artifact = plan
+            .target_dir
+            .join("wasm32-wasip1/release/auctioneer-adapter-fastly.wasm");
+        let mut rows = mixed_config_messages(&plan, &artifact);
+        assert_eq!(
+            select_artifact(&plan, &json_lines(&rows)).unwrap().path,
+            artifact
+        );
+        rows[0]["filenames"][0] = json!(plan.target_dir.join("wasm32-wasip1/release/build/auctioneer-config-data/1111111111111111/out/libauctioneer_config_data-1111111111111111.rlib"));
+        assert_eq!(
+            select_artifact(&plan, &json_lines(&rows)).unwrap().path,
+            artifact
+        );
+        let valid = rows;
+        let mut checked = 0_u32;
+        for row in [0_usize, 1] {
+            for (from, to) in [
+                ("/auctioneer-config-data/", "/foreign/"),
+                ("/out/", "/wrong/"),
+                ("/out/", "/./out/"),
+                ("/out/", "/out/../out/"),
+                ("/release/", "/debug/"),
+                ("/out/libauctioneer_config_data-", "/out/libforeign-"),
+            ] {
+                let mut changed = valid.clone();
+                for file in changed[row]["filenames"].as_array_mut().unwrap() {
+                    let before = file.as_str().unwrap();
+                    let after = before.replace(from, to);
+                    assert_ne!(before, after);
+                    *file = json!(after);
+                }
+                assert_eq!(
+                    select_artifact(&plan, &json_lines(&changed)).unwrap_err(),
+                    HarnessError::new("artifact_identity")
+                );
+                checked = checked.checked_add(1).unwrap();
+            }
+            let hash = if row == 0 {
+                "1111111111111111"
+            } else {
+                "2222222222222222"
+            };
+            for needle in [format!("/{hash}/"), format!("-{hash}.")] {
+                let mut changed = valid.clone();
+                for file in changed[row]["filenames"].as_array_mut().unwrap() {
+                    *file = json!(
+                        file.as_str()
+                            .unwrap()
+                            .replace(&needle, &needle.replace(hash, "3333333333333333"))
+                    );
+                }
+                assert_eq!(
+                    select_artifact(&plan, &json_lines(&changed)).unwrap_err(),
+                    HarnessError::new("artifact_identity")
+                );
+                checked = checked.checked_add(1).unwrap();
+            }
+        }
+        for row in [0_usize, 1] {
+            let mut changed = valid.clone();
+            let hash = if row == 0 {
+                "1111111111111111"
+            } else {
+                "2222222222222222"
+            };
+            let parent = if row == 0 {
+                plan.target_dir.join("wasm32-wasip1/release")
+            } else {
+                plan.target_dir.join("release")
+            };
+            changed[row]["filenames"] = json!([
+                if row == 0 {
+                    parent.join("libauctioneer_config_data.rlib")
+                } else {
+                    parent.join(format!("deps/libauctioneer_config_data-{hash}.rlib"))
+                },
+                parent.join(format!("deps/libauctioneer_config_data-{hash}.rmeta"))
+            ]);
+            assert_eq!(
+                select_artifact(&plan, &json_lines(&changed)).unwrap_err(),
+                HarnessError::new("artifact_identity")
+            );
+        }
+        assert_eq!(checked, 16);
+        supervisor.cleanup().await.unwrap();
     }
 
     #[tokio::test]
@@ -1625,6 +1732,7 @@ pub(super) mod tests {
             let mut rows = mixed_config_messages(&plan, &artifact);
             assert_eq!(rows[0]["target"]["name"], "auctioneer_config_data");
             assert_eq!(rows[0]["features"], json!(["test-harness-override"]));
+            select_artifact(&plan, &json_lines(&rows)).unwrap();
             let removed = rows.remove(0);
             assert_eq!(removed["features"], json!(["test-harness-override"]));
             assert_eq!(removed["target"]["name"], "auctioneer_config_data");
@@ -1700,7 +1808,9 @@ pub(super) mod tests {
         let supervisor = process::Supervisor::new();
         let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
         let guest = plan.target_dir.join("wasm32-wasip1/release");
-        let host = plan.target_dir.join("release/deps");
+        let host = plan
+            .target_dir
+            .join("release/build/auctioneer-config-data/2222222222222222/out");
         let artifact = guest.join("auctioneer-adapter-fastly.wasm");
         let valid = mixed_config_messages(&plan, &artifact);
         assert_eq!(
@@ -1714,14 +1824,14 @@ pub(super) mod tests {
                 0,
                 json!([
                     guest.join("libauctioneer_config_data.rlib"),
-                    guest.join("deps/libauctioneer_config_data-not-a-hash.rmeta")
+                    guest.join("build/auctioneer-config-data/1111111111111111/out/libauctioneer_config_data-not-a-hash.rmeta")
                 ]),
             ),
             (
                 0,
                 json!([
                     guest.join("libauctioneer_config_data.rlib"),
-                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta"),
+                    guest.join("build/auctioneer-config-data/1111111111111111/out/libauctioneer_config_data-1111111111111111.rmeta"),
                     guest.join("unrecognized.txt")
                 ]),
             ),
@@ -1730,7 +1840,7 @@ pub(super) mod tests {
                 json!([
                     guest.join("libauctioneer_config_data.rlib"),
                     guest.join("libauctioneer_config_data.rlib"),
-                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta")
+                    guest.join("build/auctioneer-config-data/1111111111111111/out/libauctioneer_config_data-1111111111111111.rmeta")
                 ]),
             ),
             (
@@ -1744,7 +1854,7 @@ pub(super) mod tests {
                 1,
                 json!([
                     host.join("libauctioneer_config_data-2222222222222222.rlib"),
-                    guest.join("deps/libauctioneer_config_data-1111111111111111.rmeta")
+                    guest.join("build/auctioneer-config-data/1111111111111111/out/libauctioneer_config_data-1111111111111111.rmeta")
                 ]),
             ),
             (
@@ -1785,7 +1895,7 @@ pub(super) mod tests {
             let mut changed = valid.clone();
             let filenames = json!([
                 parent.join("libauctioneer_config_data.rlib"),
-                parent.join("deps/libauctioneer_config_data-1111111111111111.rmeta")
+                parent.join("build/auctioneer-config-data/1111111111111111/out/libauctioneer_config_data-1111111111111111.rmeta")
             ]);
             assert_ne!(changed[0]["filenames"], filenames);
             changed[0]["filenames"] = filenames;
@@ -2030,10 +2140,107 @@ pub(super) mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn isolated_promotion_refuses_other_units_packages_legacy_paths_and_directory_links() {
+        use std::os::unix::fs::symlink;
+        let supervisor = process::Supervisor::new();
+        for mutation in [
+            "invalid_unit",
+            "package",
+            "legacy",
+            "unit_link",
+            "output_link",
+        ] {
+            let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+            let (primary, alias, rows) = promoted_fastly_bin(&plan);
+            let selected = select_artifact(&plan, &json_lines(&rows)).unwrap();
+            drop(cargo_promotion::inspect(&plan, &selected, 1).unwrap());
+            let output = alias.parent().unwrap();
+            let unit = output.parent().unwrap();
+            let package = unit.parent().unwrap();
+            let retained = match mutation {
+                "invalid_unit" => {
+                    let moved = package.join("not-a-unit-hash");
+                    fs::rename(unit, &moved).unwrap();
+                    moved.join("out").join(alias.file_name().unwrap())
+                }
+                "package" => {
+                    let moved = package.parent().unwrap().join("foreign-package");
+                    fs::rename(package, &moved).unwrap();
+                    moved
+                        .join("0123456789abcdef/out")
+                        .join(alias.file_name().unwrap())
+                }
+                "legacy" => {
+                    let moved = primary
+                        .parent()
+                        .unwrap()
+                        .join("deps/auctioneer_adapter_fastly-0123456789abcdef.wasm");
+                    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+                    fs::rename(&alias, &moved).unwrap();
+                    moved
+                }
+                "unit_link" => {
+                    let moved = package.join("held-unit");
+                    fs::rename(unit, &moved).unwrap();
+                    symlink(&moved, unit).unwrap();
+                    moved.join("out").join(alias.file_name().unwrap())
+                }
+                _ => {
+                    assert_eq!(mutation, "output_link");
+                    let moved = unit.join("held-output");
+                    fs::rename(output, &moved).unwrap();
+                    symlink(&moved, output).unwrap();
+                    moved.join(alias.file_name().unwrap())
+                }
+            };
+            let before = promoted_output_state(&[&primary, &retained]);
+            assert_eq!(
+                capture(&plan, &json_lines(&rows), 1, &supervisor)
+                    .await
+                    .unwrap_err(),
+                HarnessError::new("artifact_identity"),
+                "{mutation}"
+            );
+            assert_eq!(
+                promoted_output_state(&[&primary, &retained]),
+                before,
+                "{mutation}"
+            );
+        }
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn isolated_promotion_keeps_the_existing_unit_inventory_ceiling() {
+        let supervisor = process::Supervisor::new();
+        let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
+        let (_primary, alias, rows) = promoted_fastly_bin(&plan);
+        let units = alias.parent().unwrap().parent().unwrap().parent().unwrap();
+        for index in 0..9_999_u32 {
+            fs::create_dir_all(units.join(format!("{index:016x}"))).unwrap();
+        }
+        let selected = select_artifact(&plan, &json_lines(&rows)).unwrap();
+        drop(cargo_promotion::inspect(&plan, &selected, 1).unwrap());
+        fs::create_dir_all(units.join("000000000000ffff")).unwrap();
+        assert!(matches!(
+            cargo_promotion::inspect(&plan, &selected, 1),
+            Err(HarnessError {
+                code: "artifact_identity",
+                ..
+            })
+        ));
+        supervisor.cleanup().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn capture_cargo_bin_promotion_refuses_malformed_same_inode_alias_names() {
         use std::os::unix::fs::MetadataExt as _;
         let supervisor = process::Supervisor::new();
         for name in [
+            "auctioneer_adapter_fastly-0123456789abcdef.wasm",
+            "auctioneer_adapter_fastly.wat",
             "auctioneer_adapter_fastly-0123456789abcdeG.wasm",
             "auctioneer_adapter_fastly-0123456789abcde.wasm",
             "auctioneer_adapter_fastly-0123456789abcdef.wat",
@@ -2076,7 +2283,7 @@ pub(super) mod tests {
         fs::rename(&build.artifact, &primary).unwrap();
         let alias = plan
             .target_dir
-            .join("wasm32-wasip1/release/deps/auctioneer_adapter_fastly-0123456789abcdef.wasm");
+            .join("wasm32-wasip1/release/build/auctioneer-adapter-fastly/0123456789abcdef/out/auctioneer_adapter_fastly.wasm");
         fs::create_dir_all(alias.parent().unwrap()).unwrap();
         fs::hard_link(&primary, &alias).unwrap();
         let mut rows = mixed_config_messages(plan, &primary);
@@ -2105,7 +2312,7 @@ pub(super) mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn capture_cargo_bin_promotion_preserves_bytes_mtime_and_the_deps_alias() {
+    async fn capture_cargo_bin_promotion_preserves_bytes_mtime_and_the_isolated_alias() {
         use std::os::unix::fs::MetadataExt as _;
         let supervisor = process::Supervisor::new();
         let (_source, _work, plan) = preparation::tests::prepared("fastly", &supervisor).await;
