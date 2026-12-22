@@ -302,18 +302,23 @@ Test-only multi-owner exception, corrected 2026-12-21 Pacific: the isolated
 synthetic-root harness may declare three distinct immutable definitions over
 the one canonical implementation: `fake_general_reader`,
 `fake_general_writer` and `fake_general_receiver_writer`. The reader declares
-the protected requirements under test and no blocking writes. The second
-declares only processed-stage blocking writes, with no protected requirements;
+the protected requirements under test and no blocking writes. Fix its processed
+stage to required `user_id` plus optional-exact `device_ipv4`, and its receiver
+stage to required-exact `device_ipv4`; the full matrix is inline builder-unit
+coverage, not more manifests. The second
+declares processed-stage blocking writes plus `bidder_request` with
+`may_add_blocking = false`, with no protected requirements; its receiver stage
+can keep or return `RejectReceiver`, but never write.
 the third declares receiver-stage blocking writes, with no protected
 requirements. The leak tests use the first pair; the pre-construction refusal
 test uses the reader and the third descriptor. Never mutate a descriptor or
 add receiver-write capability to the leak-test writer between invocations.
-The descriptors' stage maps and explicit write flags use the proposed
+The descriptors' stage maps and explicit write flags use the reviewed
 declaration below; they are test data, not aliases or named serving instances.
 
 Name the build route, rather than assuming the scanner resolves one key to
-another source folder: the existing provider `schema_compiler_controls`
-settings owner uses `BuildWorkspace::with_prepared_crates` to prepare its
+another source folder: the existing provider `generated_settings` target uses
+`BuildWorkspace::with_prepared_crates` to prepare its
 isolated child source root, including the unchanged exchange/privacy source
 closure. Generate each synthetic `src/general/<key>/mod.rs` forwarder with
 `quote!`, validate it with `syn::parse2`, and write its fixture manifest before
@@ -324,6 +329,12 @@ Generated source wiring is permitted; handwritten `#[path]`, `include!`,
 source copies, a manifest implementation-path alias and a handwritten factory
 table are not. The canonical fake retains its one adjacent manifest; the
 additional manifests exist only in the disposable synthetic child input.
+This is a narrow exception to the normal `test_support/`-root rule above:
+the child may generate them under its own `src/general/` solely to exercise
+the normal serving scanner and admission. Refusal outside that child is by
+absence from the normal catalog, not a special `fake_` name blacklist. The
+same names are deliberately admitted inside the child after the real module
+cutover and all normal gates; do not bypass core admission to admit them.
 The normal source root, serving indexes and test-support builds never scan
 or link those synthetic definitions. Prove all three names fail normal
 serving discovery/admission with and without test support, independently of
@@ -332,11 +343,9 @@ positive construction in the isolated child.
 The child provider uses its normal `crate::module_settings` namespace and
 `GeneralRegistration` type, all generated from that child's synthetic input.
 Do not ask an unchanged renderer with hard-coded settings paths to emit a
-second namespaced map in the ordinary library. Build the actual exchange
-library with test support against that same child provider. The compiled
-consumer must link only Cargo-reported artifacts from this child's exact
-source/lock/features, including exchange and provider; outer-workspace rlibs,
-another catalog's settings and cross-library type casts cannot substitute.
+second namespaced map in the ordinary library. Use the existing copied-core-test route below so core, exchange and provider
+all compile against that child's exact source/lock/features; outer-workspace
+rlibs, another catalog's settings and cross-library type casts cannot substitute.
 Keep the existing child source/output/scratch/deadline bounds and offline
 lock verification unchanged. The synthetic library is test input, never a
 serving publication or an alternate loader.
@@ -345,8 +354,14 @@ The instance-control seam is test-only
 `test_support::fake_general::create_general_with_program`: a forwarder converts
 its own borrowed generated settings into a closed, owned `FakeGeneralProgram`
 and calls that canonical constructor through the normal generated factory.
-The program contains only bounded typed test actions, such as a checked
-original exclusion index and roster-derived blocking behavior; it has no raw
+The program contains only bounded typed test actions, including conditional
+exclusion of one checked original index (or receiver rejection) only when a
+named closed `GeneralFact` is present with an expected `Precision`. String
+facts use presence only; a precision predicate is valid only for geo/IP.
+It also supports roster-derived blocking behavior and a construction sentinel
+that fails the test if a forbidden factory runs. These effects observe
+invocation/precision through dispatch and fixed warnings, not through global
+call counters or protected values written to diagnostics. It has no raw
 JSON, arbitrary expression or host access. Its state belongs to that request's
 instance. Do not try to smuggle borrowed closures through the settings-only
 `GeneralFactory`, use global/thread-local hooks, downcast an instance after
@@ -356,19 +371,29 @@ generated runtime path uses the program seam and must demonstrate non-noop
 effects. There is still one capable fake implementation, not a second trait
 implementation per synthetic key.
 
-The existing provider `schema_compiler_controls` settings owner owns the
-generated-catalog composition cases in `tests/bidder_settings_compile/`.
-Extend its existing bounded compiled-consumer path to link the actual child
-exchange library and call the production executor with the child catalog's
-normally admitted plan. This is an external consumer, not a provider-library
-dependency on exchange; do not create a normal dependency cycle. The
-consumer's reader/writer and co-activation controls must prove non-noop
-configured instances through the generated factories, the actual executor
-and nonzero case/dispatch markers. Existing exchange `tests/run_auction`
-independently owns engine-stage, failure and fake-based conformance without
-recompiling private source. Compiler-only construction or standalone callback
-forwarding cannot substitute for the consumer's composed execution. Add no
-Cargo test target, CI job, helper crate or cross-crate private-source import.
+The existing `generated_settings` target owns composed cases through
+`generated_settings_contract_uses_actual_apis_with_only_fake_declarations`,
+not the separate `schema_compiler_controls` target. Reuse its existing child
+closure containing core/exchange/privacy and its bounded
+`cargo test -p auctioneer-core --test generated_settings_contract` route.
+Add `tests/support/generated_general_modules.rs` beside that owner's existing
+support cases, copy it into the child's
+`tests/generated_general_modules/mod.rs`, and declare it with ordinary `mod`
+in the existing copied contract root. This adds no Cargo test target or
+handwritten source import. Core's existing dev-dependencies enable both
+provider and exchange test support. The tests must call the real core
+configuration/admission APIs and production exchange executor after their
+module cutover; today's `ModulesUnavailable` is not an admitted plan.
+Extend `EXPECTED_TESTS`/`reconcile_tests` with every new literal case name
+while preserving all old cases and zero/missing/duplicate-case refusals.
+Update the filtered resource-run census only for those added names; retain
+the original allocation oracles and child source/output/scratch/time bounds.
+The existing `bidder_settings_compile` module still owns narrower compiler
+consumers; its no-feature, provider-only build is not the runtime route.
+General composition/stage controls use the copied-core route rather than
+assuming ordinary exchange `tests/run_auction` has a discovered General owner.
+Compiler-only construction or standalone callback forwarding cannot substitute
+for real core admission/generated-factory/executor acceptance.
 
 ### Provider comparison
 
@@ -819,7 +844,7 @@ cases rather than conflating every error with an explicit rejection:
 | Case | Required outcome |
 | --- | --- |
 | (a) Invalid/unperformable staged action, including conflicting taxonomy, ignored action refusal or prospective limit overflow | Discard the whole invocation's staged transaction, warn with a fixed engine-owned classification and continue on the last committed owner. Never partially apply a patch or treat a tainted transaction as valid. |
-| (b) Engine-detected insufficient funding/capacity or an unpreservable protected bidder window | Retain the already approved fail-closed declared scope. Check before invocation and retain the existing post-call window/dispatch fences; a callback error cannot suppress them. Missing activation capabilities remain activation refusals, not successful skips. |
+| (b) Engine-detected insufficient funding/capacity, an unpreservable protected bidder window, or missing General host-ceiling capability | Retain the fail-closed declared scope. Missing General host capability has the auction-scope specialization below. Check before invocation and retain the existing post-call window/dispatch fences; a callback error cannot suppress them. Activation refusals are not successful skips. |
 | (c) Denied, absent or unevaluable mandatory General fact | Do not construct the view or invoke the hook; warn with a fixed engine-owned classification and continue without its change. No protected value is copied, and receiver scrubbing remains independently mandatory. |
 | Missing General host-ceiling capability at request-time activation: absent source or no role/name answer | Case (b), auction scope: refuse activation before any General factory/view/hook or bidder dispatch and return the existing fixed no-bid response. This is not case (c), a permissive default or a successful skip. Existing deadline expiry retains precedence. |
 
@@ -828,6 +853,13 @@ timeout is not permission to ignore that cutoff or the independently checked
 bidder window. The maintainer directly approved cases (a)/(c) during the
 2026-12-20 round-2 repair, retaining the earlier case-(b) outcome. This is
 contract approval, not a claim that its runtime wiring has landed.
+Later 2026-12-21 Pacific decision, reported by REVIEWER in review 6454984462:
+the maintainer selected the whole-auction fixed no-bid plus fixed operator
+log for missing General host capability, not skipping General. That extends
+case (b)'s causes and is distinct from the earlier approval of capacity/window
+outcomes. The report assumes the explicit all-true production answer below.
+CREATOR has requested direct confirmation of this relayed decision before
+semantic implementation; it is not attributed as a direct answer here.
 Independent controls must vary every case alone, preserve sibling
 commits, and prove byte identity when an invocation is discarded.
 
@@ -1225,7 +1257,7 @@ Each processed-General commit and each RTD commit separately stages its
 complete prospective normalized request, then runs the same installed
 whole-request construction node/depth/byte check before making it visible
 to another module, the root snapshot or projection charging, with the fixed
-writer-view exception in the protected-data proposal. Its staging/scratch is
+writer-view exception in the protected-data design. Its staging/scratch is
 already funded. Overflow in RTD discards that entire uncommitted patch and
 continues with the last authorized committed request. Overflow in processed
 General uses case (a)'s approved discard/warn/continue outcome. Do not defer
@@ -1260,6 +1292,8 @@ pre-exemption CCPA input and absent host-ceiling refusal below. These are
 Auctioneer safeguards, not claims of identical PBS module behavior or legal
 compliance merely from OpenRTB conformance. This replaces the earlier
 local-formula draft in this same spec; it adds no second policy path.
+The later host-method shape and whole-auction/operator-log decision are
+recorded separately below; this earlier approval did not include them.
 The approved activity/host intersection and absence of an invented recipient
 vendor remain unchanged. Exact protected-view bindings and their funding/
 implementation still require the separate written review.
@@ -1287,21 +1321,40 @@ For General, `ccpa` is the pre-exemption
 `bidder_decision` using a module name. Bidder `nosale` exceptions,
 including `["*"]`, cannot exempt General. The host-ceiling source must be
 present in `AuctionContext::host_restrictions` and supply the General
-role/name decision. For this packet's interface review, extend the
+role/name decision. Extend the
 privacy-owned `HostRestrictionSource` with
 `module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions>`:
 this is a required method with no default body. Only the existing module-role
 components (`General`, `Rtd`, `Analytics`) are valid for it; bidder lookup
-retains its existing separate method. Each source must explicitly implement
+retains its existing separate method; `module_restrictions` returns `None`
+for `Component::Bidder`. Each source must explicitly implement
 its module support; do not delegate an unknown module name to the bidder
-method. The standalone unrestricted source must explicitly return its
-intended module ceilings rather than inherit an all-true fallback.
+method. The standalone `UnrestrictedHostRestrictions` explicitly returns
+`Some(HostRestrictions { allow_fetch: true, allow_ids: true,
+allow_precise_geo: true, allow_user_fpd: true, allow_tid: true })` for
+`General`, `Rtd` and `Analytics`, not an inherited fallback. Production's
+registered handler supplies that source through `Some(services.restrictions)`;
+the absent/`None` General refusals are therefore direct-exchange/custom-host
+cases, not the ordinary standalone path. This explicit production answer is
+a condition of the later no-bid decision reported by REVIEWER.
 An absent source or a present source returning `None` for General refuses
 request-time activation under the case-(b), auction-scope row above, before
 any General factory/view/hook or bidder dispatch. A present `Some` answer
 with denied data ceilings instead feeds the normal optional minimization and
 mandatory-fact case-(c) rules. The missing-capability refusal applies even
 when no protected facts are declared; it is not inferred from a value lookup.
+On this host-capability refusal emit exactly one engine-owned WARN message,
+`general_host_ceiling_unavailable`, with no interpolated module/request name,
+protected value, consent, payload or provider text. It distinguishes the
+operator failure from explicit General rejection while leaving their fixed
+wire shape identical. Item 13 independently asserts the log and wire outcome
+for absent source and absent General answer, plus original deadline precedence.
+For review, interpret `allow_fetch` as a network-operation ceiling: ignore
+it for local, no-I/O General, while applying every data ceiling above. This
+never authorizes General I/O. RTD/analytics retain their existing fetch gate.
+Independently vary only `allow_fetch` for a present General answer and require
+unchanged local invocation/data decisions. This final flag interpretation is
+CREATOR's proposed clarification, not part of the reported maintainer answer.
 A legacy bidder caller's absent-ceiling behavior is not an alternative
 module path. Compose the local disclosure as follows:
 
@@ -1339,7 +1392,7 @@ the provider's separately declared required input facts still govern presence.
 supplies neither. Recipient controls include all four independent permission
 combinations, CCPA/LMT denying only IDs, each host ceiling separately, and
 no-construction/no-secret/no-I/O assertions on the required split case.
-No unimplemented `identifiers` key is accepted. General's proposed exact-fact
+No unimplemented `identifiers` key is accepted. General's exact-fact
 map below replaces its class-only requirements, not these independent
 disclosure decisions.
 
@@ -1401,18 +1454,25 @@ derived string at the original baseline. A separate sensitivity control
 supplies the narrowed roster directly and requires a different string.
 This proves the writer can detect that leak rather than passing vacuously.
 In each composed order also prove that the reader actually committed its
-exclusion: the selected original entry is not dispatched and its fixed
-General-drop warning is present. Assert the reader was invoked and that the
-pre-General baseline included that entry. A skipped/tainted/noop reader or
+exclusion: use a receiver with exactly one original receiver/impression entry;
+that receiver is not dispatched and its fixed General-drop warning is present.
+Assert invocation through the conditional program effect and prove the
+pre-General baseline included that sole entry. A skipped/tainted/noop reader or
 an entry already absent before this invocation is not the positive oracle.
 
-#### Typed protected request facts (proposed, 2026-12-20)
+#### Typed protected request facts (design approval reported, 2026-12-21)
 
 Maintainer direction, 2026-12-19: extend General with reviewed typed
 protected-data views in this PR rather than deferring positive-access
-acceptance. This proposal replaces the initial class-only General declaration
-and restricted request records after written review/approval; it does not
-authorize implementation merely by describing it.
+acceptance. REVIEWER reports the maintainer approved the exact packet at
+`df703c7` in two later 2026-12-21 Pacific answers (review 6454984462): typed
+per-stage facts and their hard cut, write flags/owner-wide ban, per-fact
+analytics binding including exact-capable geo, fixed pre-General writer view,
+and shared view construction/precision rules. Record that as reported
+approval, not a direct CREATOR-session answer or runtime verification.
+CREATOR has asked the maintainer to confirm that report before semantic
+implementation. Test/harness corrections below remain implementation
+obligations, not part of an inferred waiver or a second compatibility path.
 
 Add `data: Option<&'a GeneralData<'a>>` to `ProcessedFacts` and `BidderFacts`.
 No response stage gains this member. `None` means this stage declares no
@@ -1508,11 +1568,21 @@ transformed numeric/address value; equality must not upgrade its precision.
 Separately use full-width IPv4 and IPv6 keep bits: optional coarse access
 omits the fact and required coarse access refuses. These are distinct from
 malformed/absent data and from receiver-denial controls.
+Own the full precision/presence/requiredness matrix as inline unit tests in
+the exchange view builder (`src/general/view.rs`), passing closed
+`GeneralFactRequirement` values directly to that private builder. These do
+not mutate a discovered descriptor or build a child per matrix row. Through
+the three fixed descriptors, keep representative real-admission cases for
+an optional coarse observation and a mandatory-fact case-(c) non-invocation.
+The reader's conditional exclusion/rejection program observes the relevant
+present fact/precision via its allowed routing effect; denied mandatory facts
+instead leave the receiver dispatched with the fixed case-(c) warning. Hold
+other predicates/scopes valid and compare an independently invoked positive.
 
-Round-4 declaration proposal, 2026-12-21 Pacific: the explicit write flag
+Round-4 declaration, approval reported for 2026-12-21 Pacific: the explicit write flag
 below defines the already-approved co-activation gate without overclassifying
-mask-only owners. Its concrete representation is part of this still-proposed
-protected-view packet, not an independently approved runtime change.
+mask-only owners. Its concrete representation is included in the reported
+protected-view approval above, not a separate runtime or funding approval.
 
 Replace General's separate `stages: Vec<GeneralStage>` and class-only
 `data_access` with one build-time map from `GeneralStage` to
@@ -1595,8 +1665,8 @@ Additional channel gates, directly approved by the maintainer during this
   owned authorization for this gate must be funded and retained across the
   existing post-response handoff; no raw protected payload is retained.
 
-Proposed per-fact recipient binding for this gate, corrected 2026-12-21
-Pacific, for the same written protected-view review:
+Per-fact recipient binding for this gate, design approval reported for
+2026-12-21 Pacific in the same protected-view packet:
 
 | General routing input | Required analytics declaration and effective authorization |
 | --- | --- |
@@ -1623,21 +1693,26 @@ recipient key rather than inventing a coarse-only key or inferring precision
 from data values. A denied declaration, a denied effective grant and a
 coarse-only grant each suppress summary construction independently; an
 authorized positive must first prove the other declared routing domains
-are permitted too. This proposal does not claim the binding is implemented
-or separately approved by the earlier channel-gate decision.
+are permitted too. The reported packet approval, not the earlier abstract
+channel-gate approval alone, covers this binding; no implementation is claimed.
 Independently pair an active ID reader with an analytics recipient whose
 `ufpd` declaration is optional and whose user FPD is permitted but IDs are
-denied (for example under LMT). Require no summary/factory, credential lookup
-or dispatch; change only ID authorization for the corresponding positive.
+denied only by that recipient's host `allow_ids = false`. Keep General's own
+host answer, LMT/CCPA/COPPA, recipient user-FPD/geo/TID permissions and all
+other inputs unchanged. Require no summary/factory, credential lookup
+or dispatch; change only that recipient ID ceiling for the corresponding
+positive. Keep request-wide LMT as a separate policy case, not the independent
+recipient-ID oracle.
 Also vary TID declaration and effective TID permission independently. A
 counts-only recipient of a coarse geo reader still needs the exact-capable
 grant, including recipient SF1 declaration and user opt-in when enforced by
 its existing evaluator. These conservative consequences belong to the
-pending packet decision, not an implied earlier approval.
+reported packet decision, not an implied earlier channel-gate approval.
 
 The two abstract channel restrictions are approved, not shipped checks;
-their concrete write-flag and per-fact binding proposals still require this
-packet's approval. Item 13 must
+their concrete write-flag and per-fact bindings have the separately reported
+packet approval. Direct confirmation, implementation and qualification are
+still required. Item 13 must
 prove the receiver-writer combination refusal before any factory call and
 the independent analytics-recipient permitted/denied cases before summary
 construction. Activation remains unavailable until these approved gates are
@@ -1657,9 +1732,10 @@ to the canonical fake, and use roster-dependent writes plus the independent
 sensitivity control above, and verify the reader's committed exclusion in
 each composed order. The receiver-writer refusal uses the distinct third
 `fake_general_receiver_writer` descriptor, with the explicit immutable
-`bidder_request.may_add_blocking = true` capability; the processed-only
-writer's descriptor never changes. Also prove a mask-only receiver owner
-with that flag false can coexist with the reader.
+`bidder_request.may_add_blocking = true` capability; the processed writer's
+descriptor never changes. Its already-declared receiver stage has that flag
+false and supplies the mask-only coexistence positive, including a valid
+`RejectReceiver` effect with an independently surviving sibling.
 The direct channel-gate approval covers
 these restrictions on the explicitly listed routing effects. Exact view
 bindings and all implementation/funding still require current-head review.
@@ -1684,8 +1760,14 @@ routing residual or a choice to retain protected-derived state. This API
 does not claim engine-enforced isolation of hostile compiled code or formal
 cross-request noninterference. Retain the
 cross-request-state and payload bans and both mandatory channel gates.
+Later 2026-12-21 Pacific decision, reported by REVIEWER in review 6454984462:
+retain this review-enforced within-request cross-stage restriction rather
+than constructing a fresh instance per stage. `OwnBlockingState` remains
+engine-held/passed through the typed response facts; the decision does not
+permit arbitrary instance state or protected-derived response-mask bits.
+Direct confirmation of that relayed decision has been requested.
 This accepts only these narrow residuals; it is not blanket security-risk
-acceptance or approval of the complete proposed protected-view binding.
+acceptance; the separately reported protected-view design approval is above.
 Do not activate those views until their remaining written review, funding
 and implementation gates close.
 
@@ -1738,7 +1820,8 @@ Only actually invoked enrichment selects the enrichment-only `tmax` rule below.
 #### Client outcomes and analytics
 
 Valid explicit processed-request General rejection, or an engine-owned
-required-capacity/window failure in that whole-auction scope, returns HTTP
+required-capacity/window failure or missing General host-ceiling capability
+in that whole-auction scope, returns HTTP
 **200** with the admitted request
 `id`, empty `seatbid` and fixed `nbr = 0` (Unknown Error); it contains no
 module-supplied message or sensitive reason. Omit `cur`; retain only ordinary
@@ -1759,7 +1842,7 @@ by name; this contract does not amend them:
 
 | Case | Status | `seatbid` | `nbr` | `cur` | `ext` |
 | --- | --- | --- | --- | --- | --- |
-| Valid explicit processed-request rejection or engine-owned fail-closed whole-auction capacity/window failure | `200` | `[]` | Unknown Error (`0`) | omitted | Ordinary permitted response metadata and independently truthful prior diagnostics only; no General reason text, fabricated upstream row or winner-only output. |
+| Valid explicit processed-request rejection, engine-owned fail-closed whole-auction capacity/window failure, or missing General host-ceiling capability | `200` | `[]` | Unknown Error (`0`) | omitted | Ordinary permitted response metadata and independently truthful prior diagnostics only; no General reason text, fabricated upstream row or winner-only output. Missing host capability additionally emits the fixed operator-only log specified above, never a new wire reason. |
 | General masks/receiver drops leave no dispatch: E.5 "No live bidders (all dropped by split / privacy / limits before dispatch)" | `200` | `[]` | `NoBidInvalidRequest` | omitted | `ext.warnings` per dropped bidder, using a fixed bounded engine-owned General-policy rejection classification for General drops; ordinary permitted metadata remains. |
 | Valid response masks/drop actions leave no bids after dispatch: E.5 "Live bidders, responded with no bids" | `200` | `[]` | unset | omitted | No General diagnostic row; retain independently truthful prior errors/warnings and ordinary permitted metadata under their existing rules. |
 | Engine-owned fail-closed receiver-scope capacity failure leaves no bids after dispatch: same E.5 "Live bidders, responded with no bids" shape | `200` | `[]` | unset | omitted | Fixed bounded engine-owned per-receiver warning plus ordinary truthful permitted metadata/prior diagnostics; no fabricated upstream seatnonbid. |
@@ -2336,8 +2419,10 @@ those controls.
     canonical fake_general implementation with the narrowly permitted
     three immutable synthetic descriptors through the specified generated
     harness/program seam and owner-local resource/response conformance.
-    Apply the local-formula, unchanged-transform, declared-write,
-    committed-reader-exclusion and per-fact analytics controls specified above;
+    Apply the declared-write, committed-reader-exclusion and per-fact analytics
+    controls through that route; the complete local-formula and unchanged-
+    transform matrix belongs to the private view builder's inline units,
+    with representative admitted optional/mandatory cases composed above;
     no unfinished engine-owned capacity/window guard becomes an allow.
     Discarded callbacks and case-(a)/(c) skips must retain the independently
     scrubbed receiver and earlier valid commits. #85 composes these controls.
