@@ -65,6 +65,7 @@ Later decisions amend that initial approval rather than pretending commit
 | 2026-12-20; subsequent direct maintainer confirmation of both channel protections | Refuse protected-reader/receiver-stage blocking-writer co-activation. Permit truthful derived analytics counts/outcomes only when that recipient is authorized for every declared protected routing domain/precision; otherwise construct no summary and perform no credential lookup or dispatch. This does not approve new numeric funding, local Cargo or merge. |
 | 2026-12-21; direct maintainer `ok` following the four-choice OpenRTB/PBS comparison | Permit one compile-only macOS layout capture, no local tests/Clippy/proofs. Confirm user-only TCF guards, pre-exemption CCPA and absent-host-ceiling refusal; approve fill-only `site.content.context` with the corrected post-hook snapshot order; accept only the documented bounded routing/timing and trusted-code residuals while retaining payload/cross-request-state bans. This does not approve new funding, the whole GeneralData/analytics precision packet, current-head PR acceptance or merge. |
 | Later 2026-12-21 Pacific; maintainer decisions reported by REVIEWER in [review 6454984462](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6454984462) | Reported approval of the exact `df703c7` protected-view design: per-stage typed facts/hard cut, explicit write flags and owner-wide ban, per-fact analytics binding including exact-capable geo, fixed pre-General writer view, and shared construction/precision rules. Also report whole-auction fixed no-bid plus fixed operator log for missing General host capability, conditioned on the standalone all-true module answer; and review-enforced cross-stage state rather than per-stage fresh instances. This is attributed to REVIEWER, not fabricated as a direct answer here. CREATOR has requested direct confirmation before semantic implementation; test/harness corrections and numeric funding are not waived. |
+| 2026-12-22 Pacific; maintainer decision reported by REVIEWER in [review 6466194990](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6466194990) | A present General answer with `allow_fetch = false` skips that owner before factory/view/hook, warns and continues. RTD/analytics false refuses their work before construction/credentials/I/O. This supersedes the ignored-flag proposal; record it as reported pending direct confirmation. Post-skip channel-gate ordering below is CREATOR's explicit proposal, not attributed as an extra maintainer decision. |
 
 The linked reviews record decisions relayed from the maintainer, not formal
 approval of this revised head. The later runtime-scope amendment authorizes
@@ -103,9 +104,17 @@ the selected receiver has one entry. The processed writer also declares a
 non-writing receiver stage for the coexistence positive. Vary recipient-only
 `allow_ids` for the ID oracle, not request-wide LMT. Record the later reported
 host/state/design decisions without upgrading them to direct confirmation.
-The only still-proposed host detail is ignoring `allow_fetch` for no-I/O
-General while retaining all its data ceilings; the maintainer has been asked
-to choose that interpretation or execution refusal.
+That checkpoint's ignored-`allow_fetch` proposal is superseded by the later
+reported skip decision above. Direct confirmation of the reported decisions
+is still requested; no semantic implementation is authorized by attribution.
+
+Round-6 coverage correction, 2026-12-22: use the specification's one coverage
+table. Privacy owns the local-formula and per-fact analytics matrices; exchange
+owns the view matrix; copied-core cases cover representative composition,
+all five stages and role fetch refusals. Add the two canonical recipient
+fixtures to the same child-only exception, not extra per-matrix catalogs.
+The public-exchange absent-source case belongs to that same copied module
+but asserts projected body/log, not an HTTP status or a private core plan.
 
 This plan covers [#43](https://github.com/IABTechLab/auctioneer/issues/43),
 under [#22](https://github.com/IABTechLab/auctioneer/issues/22). Its implementable
@@ -739,8 +748,9 @@ documented Cargo commands without executing those commands.
   approval of the exact `df703c7` `GeneralData` design, with its scope and
   attribution in the decision table above. This records the report, not
   direct confirmation, runtime implementation or whole-PR approval.
-- [ ] Obtain the requested direct confirmation of that approval report before
-  the semantic cutover; settle the remaining General `allow_fetch` meaning.
+- [ ] Obtain direct confirmation of the approval and later host-skip reports
+  before the semantic cutover; review the explicit post-host-skip channel
+  ordering below. Do not retain the now-superseded ignored-flag proposal.
   Resolve the owner-wide prohibition on every `add_blocking` call for an
   owner with any declared protected requirement, including numeric additions
   and inactive stages. Review fixed pre-General writer views and the explicit
@@ -962,8 +972,10 @@ CI remains required. The effective runtime validator retains
 - [ ] Supply generated instances through the canonical fake's test-only
   `create_general_with_program` seam. Its forwarder converts its own typed
   settings into a closed, owned, request-local `FakeGeneralProgram`: conditional
-  checked-index exclusion or receiver rejection when a named closed fact is
-  present with the expected precision; presence-only predicates for strings;
+  checked-index exclusion or receiver rejection with closed `Always`,
+  `Absent`, `Present` or `PresentWithPrecision` predicates. The case-(c)
+  negative rejects unconditionally on invocation, including when the denied
+  fact is omitted; the positive keeps its present-with-Exact predicate.
   roster-derived blocking; and a forbidden-construction sentinel. Dispatch
   and fixed warnings observe the reader's condition, not a `static` counter.
   No global/thread-local callbacks,
@@ -973,7 +985,8 @@ CI remains required. The effective runtime validator retains
 - [ ] Fix the three immutable synthetic descriptors: reader with protected
   requirements/no writes, processed writer with no protected inputs and an
   additional `bidder_request` stage with `may_add_blocking = false`,
-  and a distinct receiver-stage writer. The leak controls use the first pair;
+  all three response stages with no facts/false write flags, and a distinct
+  receiver-stage writer. The leak controls use the first pair;
   the co-activation refusal uses reader plus receiver writer. Never mutate a
   descriptor between runs. The `generated_settings` copied-core-test owner
   supplies all generated-catalog composition controls through real core
@@ -988,6 +1001,24 @@ CI remains required. The effective runtime validator retains
   `device_ipv4`, and its receiver facts to required-exact `device_ipv4`.
   Use that same map for all composed runs; other requirement/precision
   combinations belong to the inline view-builder matrix.
+- [ ] Add response modes to that same canonical fake program: valid raw and
+  aggregate subset masks, callback-error/ignored-invalid-action controls,
+  and a final typed selected-count expectation with a fixed error on mismatch
+  and unit success on match. Final has no action/veto. Vary actual facts as
+  well as expectations so a no-op cannot satisfy both outcomes. Run these
+  response declarations after real batch collection with valid candidates,
+  both with/without independent siblings; preserve normal selection and
+  the single decoded charge.
+- [ ] In the same child-only fixture exception generate one `fake_analytics`
+  and one `fake_enrichment` manifest/forwarder to their canonical owners.
+  Analytics declares optional ufpd/precise_geo and omits transaction_ids;
+  enrichment is the contextual fake with all protected classes omitted.
+  Both have explicit recipients using the existing synthetic consent fixture.
+  Keep analytics' exact geo/other grants permitted for the representative ID
+  ceiling flip. Their full declaration matrix is inline privacy coverage,
+  not more manifests. Prove normal-source exclusion for all five fixture
+  identities; the copied-core child admits them through its normal scanner
+  and the implemented core gates. Add no target/job or replacement fake.
 - [ ] Extend the child `EXPECTED_TESTS`/`reconcile_tests` oracle with every
   new literal composed case name, preserving all 32 existing cases and the
   zero/missing/duplicate-report refusal controls. Pin the new literal total
@@ -1004,6 +1035,10 @@ source-proof manifest, recognizers and completion/refusal controls.
 The private minimized view builder belongs in exchange `src/general/view.rs`
 under its ordinary `general` module; its full fact/requiredness/precision
 matrix is inline unit coverage, not another conformance target.
+Privacy's `src/module_decision.rs` owns the General local evaluator and
+derived-analytics gate; inline units there vary real resolved TCF/regulatory/
+activity/host inputs and neutral closed reader/recipient declarations/grants.
+The view builder consumes resolved disclosure and does not re-evaluate TCF.
 
 - [ ] Extend the existing recipient evaluator and host restrictions for all
   roles, using General's local activity mapping without a fictional vendor.
@@ -1031,10 +1066,16 @@ matrix is inline unit coverage, not another conformance target.
   Run the full matrix as inline private view-builder units taking closed
   `GeneralFactRequirement` values directly; do not mutate a discovered
   descriptor or build a child per combination. Keep only representative
-  admitted optional-coarse and required-exact case-(c) paths in the fixed
+  admitted optional-exact observed as coarse and required-exact case-(c) paths in the fixed
   catalog. The conditional fake program's routing effect proves the fact and
   precision observed; the required skip has a fixed warning and no effect,
   with an independently invoked positive under the same declaration.
+  Coarsen the representative reader only through General's host
+  `allow_precise_geo = false`, with `allow_fetch = true`, usable consent,
+  IDs allowed and false CCPA/LMT/COPPA. Use IPv4 keep bits below 32 (the
+  existing 24-bit setting). The required user_id must remain available.
+  For the required-exact negative, configure unconditional on-invoke rejection
+  so a wrong call with no fact is as observable as one with a coarse fact.
   The local General composition must have no bidder vendor terms: pin the
   explicit activity/regulatory/host formula in the specification. On GDPR-
   applies traffic without any bidder-vendor consent, the positive
@@ -1048,6 +1089,9 @@ matrix is inline unit coverage, not another conformance target.
   Also hold GDPR enforced but switch SF1 enforcement off: usable consent
   without the opt-in permits exact geo; unusable consent withholds IDs but
   permits exact geo. Vary no other ceiling/activity in those two cases.
+  The full local-formula matrix is inline beside the privacy evaluator, not
+  in the view builder. Keep representative admitted formula-to-view cases in
+  the copied-core module; do not drop either level's original controls.
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly
@@ -1062,9 +1106,34 @@ matrix is inline unit coverage, not another conformance target.
   or custom-host cases, not the normal handler's explicit source. Assert fixed
   no-bid wire fields plus exactly one operator WARN
   `general_host_ceiling_unavailable`, without module/request/consent/payload
-  text; retain deadline precedence and distinguish explicit rejection's log.
-  Once its interpretation is confirmed, independently vary only `allow_fetch`
-  in a present General answer to pin the local-only/no-network distinction.
+  text. The absent source is a named direct-public-exchange case in the copied
+  General support module, building `AuctionPlan` from the child catalog via
+  checked module-plan/funding APIs, not extracting private PreparedAuction
+  state. It checks projected body fields/log and no factory/dispatch, not
+  HTTP status. The present/no-answer case uses normal core services. Existing
+  handler controls own HTTP 200 for the shared fixed no-bid projection.
+  Original expiry is checked first and emits no host-capability/host-skip
+  diagnostic when it wins; explicit rejection has no missing-capability WARN.
+- [ ] Implement the reported `allow_fetch` rule after direct confirmation.
+  With a present false General answer, skip that owner for the whole request
+  before factory/view/hook; continue with fixed engine warning
+  `general_host_execution_denied`, distinct from case (c) and the missing-source
+  WARN. RTD/analytics false refuses work before input/summary/credentials/I/O;
+  do not describe this as an existing non-bidder gate. Use immutable original
+  decisions rather than a later host/config read.
+  Proposed ordering: ordinary identity/config/resource-capability admission
+  and original expiry first, then host answers/skips, then co-activation and
+  derived-analytics declaration unions over request-eligible General owners.
+  A host-skipped owner counts in neither union and runs no stage; case-(c)
+  skips/optional absence do not remove eligible owners' declarations.
+  Missing General host answers still fail the auction; missing RTD/analytics
+  answers retain their recipient-work/activation refusal scope. Skipping does not excuse
+  unqualified config, absent funding or bounds. Independently flip only the
+  host fetch flag for all three roles, with true positives and forbidden
+  factory/view/secret/I/O negatives; analytics also forbids summary creation.
+  Test co-activation with a host-skipped protected reader/writer, valid siblings
+  and RTD's unchanged tmax when not invoked. This ordering needs review rather
+  than being silently attributed to the reported host decision.
 - [ ] Refuse fold-equal host and request aliases against every compiled module
   identity, including inactive, target-excluded and reference-only definitions.
   Refuse module/public-bidder identity collisions at discovery. Reuse one
@@ -1226,15 +1295,26 @@ General/Analytics contracts and isolated harness.
   Aggregate returns masks only and final is supported observation only;
   neither hook can reject the auction. Callback errors/timeouts discard the
   entire staged transaction and retain the existing input with a fixed warning.
-  Independently test (a) invalid/ignored-taint actions, (b) engine funding/window
-  failures, (c) each denied/absent/unevaluable mandatory fact and original
-  deadline precedence. Retain E.5 distinctions and earlier valid commits.
+  Independently test (a) invalid/ignored-taint actions, (b) engine capacity
+  failures, and the existing post-collection timing rules. Case-(c) protected
+  requirements apply to request stages only; response declarations must refuse
+  such requirements at discovery, not invent an impossible response fact.
+  Preserve the request-stage mandatory-fact matrix, original expiry precedence,
+  E.5 distinctions and earlier valid commits. The writer's actual response
+  entries/programs in the copied-core fixture exercise all three stages.
 - [ ] Produce only the authorized minimal analytics summary with its immutable
   request decision. Transfer a separately funded bounded owner after successful
   response completion, never a borrowed request/result or delayed response.
   Under the protected-view design whose approval is reported above, authorize derived routing counts/outcome
   against every declared protected input before summary construction; test
   independent recipient allow/deny, no-secret/no-I/O denial and truthful counts.
+  Run the complete per-fact/declaration matrix inline beside privacy's gate,
+  passing neutral closed reader/recipient declarations and effective grants
+  directly. Include user_keywords, TIDs, coarse-declared geo and absent class
+  declarations there; the pinned reader/one recipient cannot instantiate every
+  combination. Keep the copied-core fake_analytics ID-ceiling flip as actual
+  generated core-admission/completion/gate acceptance, with its precise_geo
+  declaration/exact grant and all other permissions independently valid.
   The reported-approved precision binding requires the recipient's existing
   `precise_geo` declaration and effective exact-geo/IP permission for any
   declared geo/IP read, including a coarse read. Test a missing declaration,
