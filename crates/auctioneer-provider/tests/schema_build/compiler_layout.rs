@@ -428,6 +428,50 @@ fn package_by_id<'a>(metadata: &'a Value, requested_id: &Value) -> Result<&'a Va
     Ok(package)
 }
 
+fn preparation_receipts(
+    messages: &[u8],
+    metadata: &Value,
+    profile_dir: &Path,
+) -> Result<Vec<Value>, String> {
+    let mut receipts = Vec::new();
+    for line in from_utf8(messages)
+        .map_err(|error| error.to_string())?
+        .lines()
+    {
+        let row: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
+        if row["reason"] == "compiler-artifact" {
+            let filenames = row["filenames"]
+                .as_array()
+                .filter(|names| !names.is_empty())
+                .ok_or("compiler layout preparation filenames missing")?;
+            let mut candidate = false;
+            for filename in filenames {
+                let path = Path::new(
+                    filename
+                        .as_str()
+                        .ok_or("compiler layout preparation filename missing")?,
+                );
+                candidate |= path.starts_with(profile_dir.join("build"))
+                    && path
+                        .extension()
+                        .is_some_and(|extension| extension == "rlib");
+            }
+            if !candidate {
+                continue;
+            }
+            let owner = package_by_id(metadata, &row["package_id"])?;
+            let name = owner["name"]
+                .as_str()
+                .ok_or("compiler layout package name missing")?;
+            if !artifact_in(&row, profile_dir, name) {
+                return Err("invalid compiler layout preparation artifact".into());
+            }
+            receipts.push(row);
+        }
+    }
+    Ok(receipts)
+}
+
 fn prepare_graph(
     request: &Request<'_>,
     compiler: &Path,
@@ -460,22 +504,7 @@ fn prepare_graph(
             profile_dir: Some(&profile_dir),
         },
     )?;
-    let mut receipts = Vec::new();
-    for line in from_utf8(&output.stdout)
-        .map_err(|error| error.to_string())?
-        .lines()
-    {
-        let row: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
-        if row["reason"] == "compiler-artifact" {
-            let owner = package_by_id(metadata, &row["package_id"])?;
-            let name = owner["name"]
-                .as_str()
-                .ok_or("compiler layout package name missing")?;
-            if artifact_in(&row, &profile_dir, name) {
-                receipts.push(row);
-            }
-        }
-    }
+    let receipts = preparation_receipts(&output.stdout, metadata, &profile_dir)?;
     let nodes = metadata["resolve"]["nodes"]
         .as_array()
         .ok_or("compiler layout resolve nodes missing")?;
@@ -1567,6 +1596,7 @@ mod tests {
     use gimli::write::{EndianVec, RelocateWriter, Relocation as DebugRelocation};
     use object::write::{Object as WriteObject, Relocation as ObjectRelocation};
     use std::os::unix::fs::symlink;
+    use std::slice::from_ref;
 
     const FEATURES: &[&str] = &["std", "unicode"];
 
@@ -2504,6 +2534,135 @@ mod tests {
                 "filenames":[deps.join(format!("build/{}/a1/out/lib{name}-a1.rlib", name.replace('_', "-")))]}));
         }
         (json!({"id":"fake_engine_id", "deps":nodes}), receipts)
+    }
+
+    fn preparation_fixture() -> (PathBuf, Value, Value) {
+        let profile = PathBuf::from("/fixture/target/wasm32-unknown-unknown/wasm-release");
+        let metadata = json!({"packages":[{"id":"fixture-selected","name":"fake-selected"}]});
+        let row = json!({"reason":"compiler-artifact","package_id":"fixture-selected",
+            "manifest_path":"/fixture/crates/fake-selected/Cargo.toml",
+            "target":{"name":"fake_selected","kind":["lib"]},
+            "filenames":["/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-selected/a1/out/libfake_selected-a1.rlib"]});
+        (profile, metadata, row)
+    }
+
+    fn preparation_messages(rows: &[Value]) -> Vec<u8> {
+        rows.iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into_bytes()
+    }
+
+    #[test]
+    fn compiler_layout_preparation_receipts_ignore_unknown_outside_guest_profile() {
+        let (profile, metadata, selected) = preparation_fixture();
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(from_ref(&selected)),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let top_level = json!({"reason":"compiler-artifact","package_id":"fixture-selected",
+            "target":{"name":"fake_selected","kind":["lib"]},
+            "filenames":["/fixture/target/wasm32-unknown-unknown/wasm-release/libfake_selected.rlib",
+                "/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-selected/a1/out/libfake_selected-a1.rmeta"]});
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(&[selected.clone(), top_level]),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let outside = json!({"reason":"compiler-artifact","package_id":"fixture-unknown-host",
+            "manifest_path":"/fixture/registry/fake-host/Cargo.toml",
+            "target":{"name":"build-script-build","kind":["custom-build"]},
+            "filenames":["/fixture/target/wasm-release/build/fake-host/b2/out/build_script_build"]});
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(&[selected.clone(), outside]),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        for path in [
+            "/fixture/target/wasm-release/build/fake-host/b2/out/libfake_host-b2.rlib",
+            "/fixture/target/wasm32-wasip1/wasm-release/build/fake-host/b2/out/libfake_host-b2.rlib",
+            "/fixture/target/wasm32-unknown-unknown/release/build/fake-host/b2/out/libfake_host-b2.rlib",
+        ] {
+            let library = json!({"reason":"compiler-artifact","package_id":"fixture-unknown-host",
+                "target":{"name":"fake_host","kind":["lib"]},"filenames":[path]});
+            assert_eq!(
+                preparation_receipts(
+                    &preparation_messages(&[selected.clone(), library]),
+                    &metadata,
+                    &profile
+                )
+                .unwrap(),
+                from_ref(&selected),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn compiler_layout_preparation_receipts_refuse_unknown_guest_candidate() {
+        let (profile, metadata, selected) = preparation_fixture();
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(from_ref(&selected)),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let unknown = json!({"reason":"compiler-artifact","package_id":"fixture-unknown-guest",
+            "target":{"name":"fake_guest","kind":["lib"]},
+            "filenames":["/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-guest/b2/out/libfake_guest-b2.rlib"]});
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(&[selected, unknown]),
+                &metadata,
+                &profile
+            )
+            .unwrap_err(),
+            "compiler layout receipt package missing from metadata"
+        );
+    }
+
+    #[test]
+    fn compiler_layout_preparation_receipts_refuse_malformed_guest_candidates() {
+        let (profile, metadata, selected) = preparation_fixture();
+        assert_eq!(
+            preparation_receipts(
+                &preparation_messages(from_ref(&selected)),
+                &metadata,
+                &profile
+            )
+            .unwrap(),
+            from_ref(&selected)
+        );
+        let mut bad_name = selected.clone();
+        bad_name["target"]["name"] = Value::Null;
+        let mut bad_hash = selected.clone();
+        bad_hash["filenames"] = json!([
+            "/fixture/target/wasm32-unknown-unknown/wasm-release/build/fake-selected/a1/out/libfake_selected-b2.rlib"
+        ]);
+        for malformed in [bad_name, bad_hash] {
+            assert_eq!(
+                preparation_receipts(&preparation_messages(&[malformed]), &metadata, &profile)
+                    .unwrap_err(),
+                "invalid compiler layout preparation artifact"
+            );
+        }
     }
 
     #[test]
