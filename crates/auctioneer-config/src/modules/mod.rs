@@ -14,9 +14,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use validator::{Validate, ValidationError, ValidationErrors};
 
 mod access;
+mod general;
 mod timing;
 
 pub use access::{Access, DataAccess};
+pub use general::{
+    GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStageInputs,
+};
 pub use timing::{ModuleAnalyticsTiming, ModuleRequestTiming};
 
 const MAX_ORDERED_MODULES: usize = 128;

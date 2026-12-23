@@ -3,7 +3,9 @@
 use crate::bidder_settings_codegen::object_decoder;
 use crate::module_discovery::Discovery;
 use crate::module_manifest::{Adapter, Manifest, Role, SettingKind};
-use crate::modules::{Access, GeneralStage};
+use crate::modules::{
+    GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStage,
+};
 use proc_macro2::TokenStream;
 use quote::quote;
 use std::collections::BTreeSet;
@@ -109,17 +111,19 @@ fn render_general_registration(row: &Manifest) -> Result<TokenStream, syn::Error
     let owner = syn::parse_str::<syn::Ident>(&row.key)?;
     let key = row.key.as_str();
     let resource_contract = row.resource_contract.as_str();
-    let ufpd = declared_access(row.data_access.ufpd);
-    let precise_geo = declared_access(row.data_access.precise_geo);
-    let transaction_ids = declared_access(row.data_access.transaction_ids);
-    let stages = row.stages.iter().copied().map(general_stage);
+    let stages = row.stages.iter().map(|(stage, inputs)| {
+        let stage_tokens = general_stage(*stage);
+        let facts = inputs.facts.iter().copied().map(general_requirement);
+        let may_add_blocking = inputs.may_add_blocking;
+        quote! {
+            GeneralStageRegistration {
+                stage: #stage_tokens, facts: &[#(#facts),*], may_add_blocking: #may_add_blocking,
+            }
+        }
+    });
     Ok(quote! {
         GeneralRegistration {
             key: #key, resource_contract: #resource_contract,
-            data_access: {
-                use ::auctioneer_config::modules::{Access, DataAccess};
-                DataAccess { ufpd: #ufpd, precise_geo: #precise_geo, transaction_ids: #transaction_ids }
-            },
             stages: {
                 use ::auctioneer_config::modules::GeneralStage;
                 &[#(#stages),*]
@@ -137,12 +141,40 @@ fn render_general_registration(row: &Manifest) -> Result<TokenStream, syn::Error
     })
 }
 
-fn declared_access(access: Access) -> TokenStream {
-    match access {
-        Access::Omit => quote! { Access::Omit },
-        Access::Optional => quote! { Access::Optional },
-        Access::Required => quote! { Access::Required },
-    }
+fn general_requirement(requirement: GeneralFactRequirement) -> TokenStream {
+    let fact = match requirement.fact {
+        GeneralFact::UserKeywords => quote! { GeneralFact::UserKeywords },
+        GeneralFact::UserId => quote! { GeneralFact::UserId },
+        GeneralFact::BuyerUid => quote! { GeneralFact::BuyerUid },
+        GeneralFact::DeviceAdvertisingId => quote! { GeneralFact::DeviceAdvertisingId },
+        GeneralFact::UserCoordinates => quote! { GeneralFact::UserCoordinates },
+        GeneralFact::DeviceCoordinates => quote! { GeneralFact::DeviceCoordinates },
+        GeneralFact::DeviceIpv4 => quote! { GeneralFact::DeviceIpv4 },
+        GeneralFact::DeviceIpv6 => quote! { GeneralFact::DeviceIpv6 },
+        GeneralFact::SourceTid => quote! { GeneralFact::SourceTid },
+        GeneralFact::ImpressionTids => quote! { GeneralFact::ImpressionTids },
+    };
+    let access = match requirement.access {
+        GeneralFactAccess::Optional => quote! { GeneralFactAccess::Optional },
+        GeneralFactAccess::Required => quote! { GeneralFactAccess::Required },
+    };
+    let precision = match requirement.precision {
+        None => quote! { None },
+        Some(value) => {
+            let variant = match value {
+                GeneralPrecision::Exact => quote! { GeneralPrecision::Exact },
+                GeneralPrecision::Coarse => quote! { GeneralPrecision::Coarse },
+            };
+            quote! {{
+                use ::auctioneer_config::modules::GeneralPrecision;
+                Some(#variant)
+            }}
+        }
+    };
+    quote! {{
+        use ::auctioneer_config::modules::{GeneralFact, GeneralFactAccess, GeneralFactRequirement};
+        GeneralFactRequirement { fact: #fact, access: #access, precision: #precision }
+    }}
 }
 
 fn render_admission(
@@ -162,7 +194,7 @@ fn render_admission(
             let stages = rows
                 .iter()
                 .map(|row| {
-                    let values = row.stages.iter().copied().map(general_stage);
+                    let values = row.stages.keys().copied().map(general_stage);
                     quote! { &[#(#values),*] }
                 })
                 .collect::<Vec<_>>();

@@ -1,7 +1,7 @@
 //! Pure local policy contracts. The engine constructs, funds and commits stages.
 
 use crate::module_settings::general::SettingsMap;
-use auctioneer_config::modules::{DataAccess, GeneralStage};
+use auctioneer_config::modules::{GeneralFactRequirement, GeneralStage};
 use auctioneer_config_data::types::MediaType;
 
 /// Fixed failures; neither provider text nor rejected values cross this seam.
@@ -279,9 +279,16 @@ pub type GeneralFactory<S> = for<'cfg> fn(Option<&'cfg S>) -> Box<dyn GeneralMod
 pub struct GeneralRegistration {
     pub key: &'static str,
     pub resource_contract: &'static str,
-    pub data_access: DataAccess,
-    pub stages: &'static [GeneralStage],
+    pub stages: &'static [GeneralStageRegistration],
     /// Only the generated wrapper may select an owner's borrowed settings.
     /// The engine must establish every admission gate before construction.
     pub factory: for<'cfg> fn(Option<&'cfg SettingsMap>) -> Box<dyn GeneralModule + 'cfg>,
+}
+
+/// One immutable stage declaration, shared by admission and invocation.
+#[derive(Debug, serde::Serialize)]
+pub struct GeneralStageRegistration {
+    pub stage: GeneralStage,
+    pub facts: &'static [GeneralFactRequirement],
+    pub may_add_blocking: bool,
 }
