@@ -1119,7 +1119,7 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
   bounded ordered static linked-descriptor references, with private fields
   and no unchecked/default constructor or mutators. Apply the existing `GeneralStages::validate` rules
   first, returning the fixed modules.general/invalid pair on structural
-  failure. Share pure allocation-free `GeneralPlan::validate_activation`
+  failure. Share pure non-installing `GeneralPlan::validate_activation`
   across construction and generated policy admission, not a second conflict
   algorithm. Pin the
   conflict to `{ field: "modules.general", reason:
@@ -1137,7 +1137,9 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
   Factories borrow that state only inside `run`, never the caller's config.
   Charge plan buffers/settings and their overlap before copying under this
   task's unchanged independent-funding gate; no new numeric reserve is
-  authorized. Pure policy validation constructs none of that runtime storage.
+  authorized. Pure policy validation constructs none of that runtime storage;
+  retain its existing structural-validation error scratch funding, not a
+  zero-allocation claim for every error path.
   In the existing copied-core owner add
   `prepared_general_modules_outlive_authoring_settings`: prepare inside a
   config scope, drop it, then run and verify the original effects and cleanup
