@@ -130,6 +130,31 @@ fn distinct<T: Ord>(values: &[T]) -> bool {
     values.iter().collect::<BTreeSet<_>>().len() == values.len()
 }
 
+fn validate_stages(role: Role, row: &Manifest) -> Result<(), String> {
+    if (role == Role::General) == row.stages.is_empty() {
+        return Err("module stage declarations invalid".into());
+    }
+    if role != Role::General {
+        return Ok(());
+    }
+    if row.data_access.is_some() {
+        return Err("General class access declarations retired".into());
+    }
+    if row
+        .stages
+        .iter()
+        .any(|(stage, inputs)| !inputs.valid_for(*stage))
+    {
+        return Err("General stage input declarations invalid".into());
+    }
+    if row.stages.values().any(|inputs| !inputs.facts.is_empty())
+        && row.stages.values().any(|inputs| inputs.may_add_blocking)
+    {
+        return Err("General protected reader cannot add blocking".into());
+    }
+    Ok(())
+}
+
 /// Match Cargo's Unicode uppercasing and hyphen replacement for build flags.
 #[must_use]
 pub fn feature_environment_key(feature: &str) -> String {
@@ -200,9 +225,7 @@ fn validate(
     }) {
         return Err("module settings declaration invalid".into());
     }
-    if !distinct(&row.stages) || (role == Role::General) == row.stages.is_empty() {
-        return Err("module stage declarations invalid".into());
-    }
+    validate_stages(role, row)?;
     if role == Role::General {
         if row.recipient.is_some() || row.endpoint.is_some() {
             return Err("local General cannot declare a recipient or transport".into());
@@ -287,7 +310,10 @@ pub(crate) mod test_support {
                 "provenance": {"origin": "local"}
             });
             if role == Role::General {
-                row["stages"] = json!(["bidder_request", "raw_bidder_response"]);
+                row["stages"] = json!({
+                    "bidder_request": {"facts": [], "may_add_blocking": false},
+                    "raw_bidder_response": {"facts": [], "may_add_blocking": false}
+                });
             } else {
                 row["recipient"] = json!({"vendor_id": 1_u16, "purposes": [1_u8]});
             }
@@ -323,12 +349,15 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeSet;
     use std::fs;
+    use std::path::Path;
 
     fn stage_inputs(facts: serde_json::Value, may_add_blocking: bool) -> serde_json::Value {
-        json!({"facts": facts, "may_add_blocking": may_add_blocking})
+        let mut inputs = json!({"facts": [], "may_add_blocking": may_add_blocking});
+        inputs["facts"] = facts;
+        inputs
     }
 
-    fn set_general_stages(directory: &std::path::Path, stages: serde_json::Value) {
+    fn set_general_stages(directory: &Path, stages: serde_json::Value) {
         Fixture::edit(directory, Role::General, |row| row["stages"] = stages);
     }
 
@@ -549,6 +578,63 @@ mod tests {
     }
 
     #[test]
+    fn general_stage_maps_refuse_empty_unknown_and_incomplete_entries() {
+        for (stages, expected) in [
+            (json!({}), "module stage declarations invalid"),
+            (
+                json!({"unknown": {"facts": [], "may_add_blocking": false}}),
+                "invalid module manifest",
+            ),
+            (
+                json!({"bidder_request": {"may_add_blocking": false}}),
+                "invalid module manifest",
+            ),
+            (
+                json!({"bidder_request": {"facts": [], "may_add_blocking": "false"}}),
+                "invalid module manifest",
+            ),
+            (
+                json!({"bidder_request": {"facts": [], "may_add_blocking": false, "extra": true}}),
+                "invalid module manifest",
+            ),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_guard");
+            scan(fixture.root()).expect("the replacement map must first be valid");
+            set_general_stages(&owner, stages);
+            assert_eq!(scan(fixture.root()).unwrap_err(), expected);
+        }
+    }
+
+    #[test]
+    fn recipient_class_requirements_remain_independent_of_general_stage_maps() {
+        for role in [Role::Enrichment, Role::Analytics] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(role, "fake_recipient");
+            let initial = scan(fixture.root()).unwrap();
+            assert!(initial.manifests()["fake_recipient"].data_access.is_none());
+            let access = json!({
+                "ufpd": "required", "precise_geo": "optional", "transaction_ids": "omit"
+            });
+            Fixture::edit(&owner, role, |row| row["data_access"] = access.clone());
+            let declared = scan(fixture.root()).expect("recipient classes are not retired");
+            assert_eq!(
+                serde_json::to_value(&declared.manifests()["fake_recipient"].data_access).unwrap(),
+                access
+            );
+            Fixture::edit(&owner, role, |row| {
+                row["stages"] = json!({
+                    "bidder_request": {"facts": [], "may_add_blocking": false}
+                });
+            });
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "module stage declarations invalid"
+            );
+        }
+    }
+
+    #[test]
     fn role_membership_comes_from_each_fixed_folder_and_tracks_all_inputs() {
         let fixture = Fixture::new();
         let general = fixture.add(Role::General, "fake_local_guard");
@@ -653,13 +739,10 @@ mod tests {
                 |row| row["role"] = json!("analytics"),
                 "module identity differs from production owner",
             ),
-            (
-                |row| row["stages"] = json!([]),
-                "module stage declarations invalid",
-            ),
+            (|row| row["stages"] = json!([]), "invalid module manifest"),
             (
                 |row| row["stages"] = json!(["bidder_request", "bidder_request"]),
-                "module stage declarations invalid",
+                "invalid module manifest",
             ),
             (
                 |row| row["adapters"] = json!([]),

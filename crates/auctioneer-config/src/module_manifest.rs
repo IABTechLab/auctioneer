@@ -1,7 +1,8 @@
 //! Data-only declarations for non-bidder provider owners, never activation grants.
 
 use crate::bidder_manifest::{EndpointSchema, Provenance};
-use crate::modules::{DataAccess, GeneralStage};
+use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs};
+use crate::object::deserialize_optional_object;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -74,10 +75,14 @@ pub struct Manifest {
     pub required_feature: Option<String>,
     pub adapters: Vec<Adapter>,
     #[serde(default)]
-    pub stages: Vec<GeneralStage>,
+    pub stages: BTreeMap<GeneralStage, GeneralStageInputs>,
     pub resource_contract: String,
-    #[serde(default)]
-    pub data_access: DataAccess,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub data_access: Option<DataAccess>,
     pub recipient: Option<Recipient>,
     pub endpoint: Option<EndpointSchema>,
     pub settings: Option<SettingsSchema>,

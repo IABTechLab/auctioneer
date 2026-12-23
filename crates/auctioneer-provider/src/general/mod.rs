@@ -3,9 +3,9 @@
 pub use crate::general_contract::{
     AggregateActions, AggregateFacts, AttributeBlocks, AttributeMedia, AuctionDecision,
     BannerBlocks, BidderActions, BidderFacts, BlockingAddition, CandidateFacts, FinalFacts,
-    GeneralError, GeneralFactory, GeneralModule, GeneralRegistration, ImpressionFacts,
-    OwnBlockingState, ProcessedActions, ProcessedFacts, RawResponseActions, RawResponseFacts,
-    ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
+    GeneralError, GeneralFactory, GeneralModule, GeneralRegistration, GeneralStageRegistration,
+    ImpressionFacts, OwnBlockingState, ProcessedActions, ProcessedFacts, RawResponseActions,
+    RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
 };
 pub use crate::general_membership::{GeneralMembership, GeneralMembershipError, GeneralSelection};
 

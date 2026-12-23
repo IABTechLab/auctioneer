@@ -402,6 +402,23 @@ mod tests {
         assert_module_settings_consumer(&harness);
     }
 
+    fn primary_general_settings_stages() -> serde_json::Value {
+        serde_json::json!({
+            "processed_auction_request": {
+                "facts": [
+                    {"fact": "user_id", "access": "required"},
+                    {"fact": "device_ipv4", "access": "optional", "precision": "exact"}
+                ],
+                "may_add_blocking": false
+            },
+            "bidder_request": {
+                "facts": [{"fact": "source_tid", "access": "optional"}],
+                "may_add_blocking": false
+            },
+            "raw_bidder_response": {"facts": [], "may_add_blocking": false}
+        })
+    }
+
     fn write_module_settings_schema(provider: &Path) {
         for (role, key) in [
             ("enrichment", "fake_enrichment_settings"),
@@ -422,23 +439,21 @@ mod tests {
                 }}
             });
             if role == "general" {
-                manifest["stages"] = serde_json::json!([
-                    "processed_auction_request",
-                    "bidder_request",
-                    "raw_bidder_response"
-                ]);
-                manifest["data_access"] = serde_json::json!({
-                    "ufpd": "required", "precise_geo": "optional", "transaction_ids": "omit"
-                });
+                manifest["stages"] = primary_general_settings_stages();
             } else {
                 manifest["recipient"] = serde_json::json!({"vendor_id": 1_u16, "purposes": [1_u8]});
             }
             if key == "fake_sibling_settings" {
                 manifest["resource_contract"] = serde_json::json!("fake_sibling_contract");
-                manifest["data_access"] = serde_json::json!({
-                    "ufpd": "optional", "precise_geo": "omit", "transaction_ids": "required"
+                manifest["stages"] = serde_json::json!({
+                    "bidder_request": {
+                        "facts": [
+                            {"fact": "buyer_uid", "access": "optional"},
+                            {"fact": "impression_tids", "access": "required"}
+                        ],
+                        "may_add_blocking": false
+                    }
                 });
-                manifest["stages"] = serde_json::json!(["bidder_request"]);
             }
             fs::write(
                 directory.join(format!("{role}.toml")),
@@ -693,17 +708,33 @@ mod tests {
             let registration = &declared[0];
             assert_eq!(registration.key, "fake_general_settings");
             assert_eq!(registration.resource_contract, "fake_settings_contract");
-            assert_eq!(serde_json::to_value(&registration.data_access).unwrap(), json!({
-                "ufpd": "required", "precise_geo": "optional", "transaction_ids": "omit"
-            }));
             assert_eq!(serde_json::to_value(registration.stages).unwrap(), json!([
-                "processed_auction_request", "bidder_request", "raw_bidder_response"
+                {
+                    "stage": "processed_auction_request",
+                    "facts": [
+                        {"fact": "user_id", "access": "required"},
+                        {"fact": "device_ipv4", "access": "optional", "precision": "exact"}
+                    ],
+                    "may_add_blocking": false
+                },
+                {
+                    "stage": "bidder_request",
+                    "facts": [{"fact": "source_tid", "access": "optional"}],
+                    "may_add_blocking": false
+                },
+                {"stage": "raw_bidder_response", "facts": [], "may_add_blocking": false}
             ]));
             assert_eq!(declared[1].resource_contract, "fake_sibling_contract");
-            assert_eq!(serde_json::to_value(&declared[1].data_access).unwrap(), json!({
-                "ufpd": "optional", "precise_geo": "omit", "transaction_ids": "required"
-            }));
-            assert_eq!(serde_json::to_value(declared[1].stages).unwrap(), json!(["bidder_request"]));
+            assert_eq!(serde_json::to_value(declared[1].stages).unwrap(), json!([
+                {
+                    "stage": "bidder_request",
+                    "facts": [
+                        {"fact": "buyer_uid", "access": "optional"},
+                        {"fact": "impression_tids", "access": "required"}
+                    ],
+                    "may_add_blocking": false
+                }
+            ]));
             let no_construction: ModulePolicy = serde_json::from_value(json!({
                 "general": {"bidder_request": ["fake_general_settings"]},
                 "request_timing": {"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64},

@@ -784,6 +784,26 @@ documented Cargo commands without executing those commands.
   records remain request-data-free. Test forwarding through the real generated
   isolated factory path, not a second hand-listed fake catalog.
 
+General stage-input hard-cut checkpoint, 2026-12-22 Pacific: hosted secure
+job `158287520810` at tests-first head `4d96b826` ran
+`cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`.
+All six new declaration controls executed and failed at their intended
+assertions: the old reader rejected valid stage maps and accepted the retired
+stage list. Actual result: `test result: FAILED. 453 passed; 6 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 4.37s`, exit 101.
+This is functional RED, not the separate strict-Clippy helper failure.
+The implementation replaces the General list/class reader, preserves the
+recipient class model, and derives exact fact/requiredness/precision/write
+registrations and stage support from the same map. The existing compiler
+consumer retains both owners, semantic callbacks, settings borrowing and
+no-construction controls with literal new-format expectations. The six RED
+assertions are unchanged; two older list-refusal diagnostics move to the
+strict decoder's `invalid module manifest` category because lists no longer
+reach semantic validation. Additional adjacent controls cover the empty map,
+unknown/incomplete entries and unchanged recipient classes. Hosted GREEN,
+live protected views, admission/funding and executor acceptance remain open;
+the checkpoint does not complete Task 6 or authorize module activation.
+
 Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
 root, neutral ordered module model, strict production-root declarations and
 quote/syn settings/source generation are implemented. The existing settings
