@@ -505,6 +505,22 @@ mod tests {
     }
 
     #[test]
+    fn module_provenance_rejects_positional_toml_sequences() {
+        for role in [Role::Enrichment, Role::Analytics, Role::General] {
+            for declaration in [
+                "provenance = [\"local\"]",
+                "provenance = [\"local\", \"ignored\"]",
+            ] {
+                let fixture = Fixture::new();
+                let owner = fixture.add(role, "fake_owner");
+                scan(fixture.root()).expect("the adjacent provenance table must first pass");
+                set_raw_declaration(&owner, role, "provenance", declaration);
+                assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+            }
+        }
+    }
+
+    #[test]
     fn general_stage_inputs_preserve_exact_request_and_observation_declarations() {
         let fixture = Fixture::new();
         let owner = fixture.add(Role::General, "fake_guard");

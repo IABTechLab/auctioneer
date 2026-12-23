@@ -94,8 +94,9 @@ refusal. Cross-stage state remains subject to the existing review-enforced
 typed-state ban, not a newly allowed routing flow. At that checkpoint these
 were written packet repairs for REVIEWER challenge and the maintainer's
 concrete packet decision, not approval of the declaration/view cutover or
-numeric funding. The later direct confirmation below supersedes that pending
-decision; the approved outcome/channel rules remain unchanged.
+numeric funding. The later direct confirmation in the decision table above
+supersedes that pending decision; the approved outcome/channel rules remain
+unchanged.
 
 Round-5 corrections, 2026-12-21 Pacific: use the actual `generated_settings`
 copied-core-test route, not a provider-only `execute_consumer` extension.
@@ -732,9 +733,10 @@ finish one minimal contextual enrichment mapping and typed protected-data
 General request views in this same PR. Amend/review the existing spec rather
 than introducing a second contract. The contextual mapping now has direct
 approval dated 2026-12-21. The
-protected GeneralData design now has the separately reported approval above;
-do not infer it from the older local-privacy/residual decisions. Direct
-confirmation and all implementation/funding gates remain explicit.
+protected GeneralData design had only the separately reported approval at
+that checkpoint. The maintainer's later direct confirmation in the decision
+table above closed that prerequisite; all implementation/funding gates remain
+explicit and unchanged.
 
 Advisory document review, 2026-12-20 UTC: mapping, privacy/binding and
 internal-consistency re-reviews found no remaining concrete blocker after
@@ -845,6 +847,19 @@ read/write refusal, unknown requirement keys, exact refusal reasons and
 duplicate TOML tables. Existing legacy-list refusal controls remain; they do
 not provide a compatibility reader. No new target, job, dependency, limit,
 reservation, runtime activation or fixture-capture rewrite is authorized.
+
+Residual declaration review, 2026-12-23: guard the module provenance field's
+outer object using the existing decoder seam, with valid-first exact/trailing
+positional-TOML controls across all three roles. The bidder-owned `Provenance`,
+`Source`, `SourceTree` and `Artifact` types retain their current shared decoder;
+this does not claim recursive object-only provenance or change bidder parsing.
+Add a single-declaration codegen oracle for each of the five stages, comparing
+the sole emitted stage expression directly against a literal expectation.
+Unlike set membership with identical response payloads, that oracle detects a
+swapped response-stage mapping. Preserve all earlier writer/reader assertions
+and the compiled consumer's two owners. Publish the outer-provenance RED before
+the field guard, then require full current-head hosted GREEN. These controls
+and wording fixes do not deliver the still-open live executor/protected gates.
 
 Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
 root, neutral ordered module model, strict production-root declarations and

@@ -921,6 +921,48 @@ mod tests {
     }
 
     #[test]
+    fn general_single_stage_sources_preserve_the_declared_stage_correspondence() {
+        for (stage, expected) in [
+            (
+                "processed_auction_request",
+                quote! { GeneralStage::ProcessedAuctionRequest },
+            ),
+            ("bidder_request", quote! { GeneralStage::BidderRequest }),
+            (
+                "raw_bidder_response",
+                quote! { GeneralStage::RawBidderResponse },
+            ),
+            (
+                "all_processed_bid_responses",
+                quote! { GeneralStage::AllProcessedBidResponses },
+            ),
+            ("auction_response", quote! { GeneralStage::AuctionResponse }),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_observer");
+            Fixture::edit(&owner, Role::General, |row| {
+                row["stages"] = json!({
+                    (stage): {"facts": [], "may_add_blocking": false}
+                });
+            });
+            let generated = general_source(&fixture);
+            let stages = general_stage_entries(&generated.items);
+            assert_eq!(stages.elems.len(), 1);
+            let entry = &stages.elems[0];
+            assert_expression(field_expression(entry, "stage"), &expected);
+            assert!(
+                array_expression(field_expression(entry, "facts"))
+                    .elems
+                    .is_empty()
+            );
+            assert_expression(
+                field_expression(entry, "may_add_blocking"),
+                &quote! { false },
+            );
+        }
+    }
+
+    #[test]
     fn settings_free_owners_and_feature_adapter_exclusions_keep_exact_membership() {
         let fixture = Fixture::new();
         let plain = fixture.add(Role::General, "fake_plain");
