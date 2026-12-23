@@ -450,7 +450,7 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
 mod tests {
     use super::{Adapter, Role, render, render_sources};
     use crate::module_discovery::{scan, test_support::Fixture};
-    use quote::ToTokens as _;
+    use quote::{ToTokens as _, quote};
     use serde_json::json;
     use std::collections::BTreeSet;
     use std::path::Path;
@@ -480,7 +480,7 @@ mod tests {
             .unwrap()
     }
 
-    fn registration_keys(items: &[syn::Item]) -> Vec<String> {
+    fn registration_entries(items: &[syn::Item]) -> &syn::ExprArray {
         let registrations = items
             .iter()
             .filter_map(|item| {
@@ -502,6 +502,31 @@ mod tests {
             panic!("registration slice must have explicit entries");
         };
         array
+    }
+
+    fn value_expression(expression: &syn::Expr) -> &syn::Expr {
+        if let syn::Expr::Block(block) = expression {
+            let Some(syn::Stmt::Expr(value, None)) = block.block.stmts.last() else {
+                panic!("generated block must end in a value expression");
+            };
+            value
+        } else {
+            expression
+        }
+    }
+
+    fn array_expression(expression: &syn::Expr) -> &syn::ExprArray {
+        let syn::Expr::Reference(reference) = value_expression(expression) else {
+            panic!("registration slice must borrow a literal array");
+        };
+        let syn::Expr::Array(array) = &*reference.expr else {
+            panic!("registration slice must have explicit entries");
+        };
+        array
+    }
+
+    fn registration_keys(items: &[syn::Item]) -> Vec<String> {
+        registration_entries(items)
             .elems
             .iter()
             .map(|entry| {
@@ -524,6 +549,112 @@ mod tests {
                 name.value()
             })
             .collect()
+    }
+
+    fn field_expression<'a>(expression: &'a syn::Expr, name: &str) -> &'a syn::Expr {
+        let syn::Expr::Struct(record) = value_expression(expression) else {
+            panic!("generated registration must be a literal struct");
+        };
+        let matching = record
+            .fields
+            .iter()
+            .filter(|field| matches!(&field.member, syn::Member::Named(member) if member == name))
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1, "one explicit {name} field is required");
+        &matching[0].expr
+    }
+
+    fn assert_expression(actual: &syn::Expr, expected: &proc_macro2::TokenStream) {
+        assert_eq!(actual.to_token_stream().to_string(), expected.to_string());
+    }
+
+    fn general_stage_entries(items: &[syn::Item]) -> &syn::ExprArray {
+        let owners = registration_entries(items);
+        assert_eq!(owners.elems.len(), 1, "one synthetic owner is required");
+        array_expression(field_expression(&owners.elems[0], "stages"))
+    }
+
+    fn stage_entry<'a>(
+        stages: &'a syn::ExprArray,
+        expected: &proc_macro2::TokenStream,
+    ) -> &'a syn::Expr {
+        let matching = stages
+            .elems
+            .iter()
+            .filter(|entry| {
+                field_expression(entry, "stage")
+                    .to_token_stream()
+                    .to_string()
+                    == expected.to_string()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "one literal {expected} stage is required"
+        );
+        let syn::Expr::Struct(record) = matching[0] else {
+            panic!("stage registration must be a literal struct");
+        };
+        assert!(record.path.is_ident("GeneralStageRegistration"));
+        matching[0]
+    }
+
+    fn general_source(fixture: &Fixture) -> syn::File {
+        let found = scan(fixture.root()).unwrap();
+        let generated = render_sources(
+            &found,
+            fixture.root(),
+            Role::General,
+            Adapter::Axum,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        syn::parse2(generated.parse().unwrap()).unwrap()
+    }
+
+    fn assert_reader_registration(
+        requirement: &serde_json::Value,
+        expected_fact: &proc_macro2::TokenStream,
+        expected_access: &proc_macro2::TokenStream,
+        expected_precision: &proc_macro2::TokenStream,
+    ) {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_reader");
+        Fixture::edit(&owner, Role::General, |row| {
+            row["stages"] = json!({
+                "processed_auction_request": {"facts": [requirement], "may_add_blocking": false},
+                "bidder_request": {"facts": [], "may_add_blocking": false}
+            });
+        });
+        let generated = general_source(&fixture);
+        let stages = general_stage_entries(&generated.items);
+        assert_eq!(stages.elems.len(), 2);
+        let processed = stage_entry(stages, &quote! { GeneralStage::ProcessedAuctionRequest });
+        assert_expression(
+            field_expression(processed, "may_add_blocking"),
+            &quote! { false },
+        );
+        let facts = array_expression(field_expression(processed, "facts"));
+        assert_eq!(facts.elems.len(), 1);
+        let emitted = &facts.elems[0];
+        let syn::Expr::Struct(fact_record) = value_expression(emitted) else {
+            panic!("fact requirement must be a literal struct");
+        };
+        assert!(fact_record.path.is_ident("GeneralFactRequirement"));
+        assert_expression(field_expression(emitted, "fact"), expected_fact);
+        assert_expression(field_expression(emitted, "access"), expected_access);
+        assert_expression(field_expression(emitted, "precision"), expected_precision);
+        let bidder = stage_entry(stages, &quote! { GeneralStage::BidderRequest });
+        assert!(
+            array_expression(field_expression(bidder, "facts"))
+                .elems
+                .is_empty()
+        );
+        assert_expression(
+            field_expression(bidder, "may_add_blocking"),
+            &quote! { false },
+        );
     }
 
     fn assert_owner_source(module: &syn::ItemMod, plain: &Path, gated: &Path) {
@@ -657,6 +788,135 @@ mod tests {
                     vec![]
                 }
             );
+        }
+    }
+
+    #[test]
+    fn general_source_requirements_preserve_each_fact_access_and_precision_expression() {
+        for (fact, expected_fact, geo) in [
+            ("user_keywords", quote! { GeneralFact::UserKeywords }, false),
+            ("user_id", quote! { GeneralFact::UserId }, false),
+            ("buyer_uid", quote! { GeneralFact::BuyerUid }, false),
+            (
+                "device_advertising_id",
+                quote! { GeneralFact::DeviceAdvertisingId },
+                false,
+            ),
+            (
+                "user_coordinates",
+                quote! { GeneralFact::UserCoordinates },
+                true,
+            ),
+            (
+                "device_coordinates",
+                quote! { GeneralFact::DeviceCoordinates },
+                true,
+            ),
+            ("device_ipv4", quote! { GeneralFact::DeviceIpv4 }, true),
+            ("device_ipv6", quote! { GeneralFact::DeviceIpv6 }, true),
+            ("source_tid", quote! { GeneralFact::SourceTid }, false),
+            (
+                "impression_tids",
+                quote! { GeneralFact::ImpressionTids },
+                false,
+            ),
+        ] {
+            for (access, expected_access) in [
+                ("optional", quote! { GeneralFactAccess::Optional }),
+                ("required", quote! { GeneralFactAccess::Required }),
+            ] {
+                let precisions = if geo {
+                    vec![
+                        (
+                            Some("exact"),
+                            quote! {{
+                                use ::auctioneer_config::modules::GeneralPrecision;
+                                Some(GeneralPrecision::Exact)
+                            }},
+                        ),
+                        (
+                            Some("coarse"),
+                            quote! {{
+                                use ::auctioneer_config::modules::GeneralPrecision;
+                                Some(GeneralPrecision::Coarse)
+                            }},
+                        ),
+                    ]
+                } else {
+                    vec![(None, quote! { None })]
+                };
+                for (precision, expected_precision) in precisions {
+                    let mut requirement = json!({"fact": fact, "access": access});
+                    if let Some(value) = precision {
+                        requirement["precision"] = json!(value);
+                    }
+                    assert_reader_registration(
+                        &requirement,
+                        &expected_fact,
+                        &expected_access,
+                        &expected_precision,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn general_source_no_fact_writers_preserve_request_flags_and_all_stage_expressions() {
+        for (writer_stage, expected_writer, expected_other_request) in [
+            (
+                "processed_auction_request",
+                quote! { GeneralStage::ProcessedAuctionRequest },
+                quote! { GeneralStage::BidderRequest },
+            ),
+            (
+                "bidder_request",
+                quote! { GeneralStage::BidderRequest },
+                quote! { GeneralStage::ProcessedAuctionRequest },
+            ),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_writer");
+            Fixture::edit(&owner, Role::General, |row| {
+                row["stages"] = json!({
+                    "processed_auction_request": {"facts": [], "may_add_blocking": false},
+                    "bidder_request": {"facts": [], "may_add_blocking": false},
+                    "raw_bidder_response": {"facts": [], "may_add_blocking": false},
+                    "all_processed_bid_responses": {"facts": [], "may_add_blocking": false},
+                    "auction_response": {"facts": [], "may_add_blocking": false}
+                });
+                row["stages"][writer_stage]["may_add_blocking"] = json!(true);
+            });
+            let generated = general_source(&fixture);
+            let stages = general_stage_entries(&generated.items);
+            assert_eq!(stages.elems.len(), 5);
+            let writer = stage_entry(stages, &expected_writer);
+            assert!(
+                array_expression(field_expression(writer, "facts"))
+                    .elems
+                    .is_empty()
+            );
+            assert_expression(
+                field_expression(writer, "may_add_blocking"),
+                &quote! { true },
+            );
+            for expected_stage in [
+                expected_other_request,
+                quote! { GeneralStage::RawBidderResponse },
+                quote! { GeneralStage::AllProcessedBidResponses },
+                quote! { GeneralStage::AuctionResponse },
+            ] {
+                let observer = stage_entry(stages, &expected_stage);
+                assert!(
+                    array_expression(field_expression(observer, "facts"))
+                        .elems
+                        .is_empty()
+                );
+                assert_expression(
+                    field_expression(observer, "may_add_blocking"),
+                    &quote! { false },
+                );
+            }
         }
     }
 
