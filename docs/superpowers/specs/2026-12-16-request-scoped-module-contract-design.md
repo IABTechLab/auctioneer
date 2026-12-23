@@ -343,14 +343,39 @@ and a live matching CMP record. Hold authorization time at
 2026-08-29T12:00:00Z and GCL expiry at 2027-01-01T00:00:00Z. Supply those
 stores through actual `AuctionServices.gvl_store`/`gcl` and direct-exchange
 context arguments; `GvlStore::baked()` cannot stand in for them. Copy only
-that data fixture into the new child's test module, counting its bytes within
-the existing source-copy bound; use ordinary test-support APIs, not Rust
+that data fixture into the new child's test module through the existing
+fixture-copy helper. This preparation copy is outside `prepare_workspace`'s
+local `SOURCE_LIMIT` counter; do not claim that counter measures it. Preserve
+the existing child scratch/output/time guards and all original source-copy
+checks. Use ordinary test-support APIs, not Rust
 source imports or changes to the original 32 cases/resource oracles.
 For the SF1-only pair use privacy's existing test-support `valid_core_spec`,
 `encode_core` and `with_minimal_dv`: set purposes 1 through 11, vendor-consent
 range 1 through 6000 and SF1 `[1]`, assert byte equality of the encoded
 positive with the committed fixture, then clear only `special_feature_optins`
 for the negative. Do not mutate a resolved effective grant to model this case.
+
+Set General's representative fixtures explicitly, not through host defaults:
+request `regs.gdpr = 1`, `host.gdpr.enabled = true`,
+`host.gdpr.tcf2.enabled = true`, account GDPR enabled is Unset with no
+purpose/SF1 overrides or basic-enforcement entries. Purpose 2 uses Full with
+`enforce_purpose = Disabled` and `enforce_vendors = Disabled`, and SF1 is
+Enabled. Use the child's already discovered `fake_wire_base` definition
+(`fake_integer_probe` implementation), with its existing generated
+`fake_wire_parent`/`fake_wire_leaf` aliases, not the old direct-exchange
+helper's hand-registered `fake_fx`. Explicitly enable that base in the new
+test policy and provide its existing valid typed settings. It has no
+configured GVL ID; it is admitted because
+Purpose 2 is unenforced, not because vendor 0 passed a full vendor check.
+Set only its SF1 `vendor_exceptions` entry to `fake_wire_base`, so receiver-stage
+exact geo is permitted too. That bidder exception must not apply to local
+General or either module recipient. Keep all non-tested activities/host
+ceilings permissive and user SF1 opted in. The named no-bidder-consent
+positive clears only the encoded bidder vendor-consent set while retaining
+usable user consent/SF1; assert the resolved bidder ID is 0 and admission
+succeeds before checking the local General view. The other recipient/SF1
+pairs retain vendor-8 consent and enforce SF1 for that recipient without
+exceptions/basic downgrade. These are test policy inputs, not new defaults.
 
 Name the build route, rather than assuming the scanner resolves one key to
 another source folder: the existing provider `generated_settings` target uses
@@ -431,6 +456,13 @@ manifest/settings/program and only the denied permission restored: test-only
 negative must complete normally with no sentinel, summary/input, credential
 lookup or I/O. Retain an authorized non-sentinel positive with real delivery
 or patch effect as well; a constructor panic alone does not prove dispatch.
+Give only the feature-gated test sentinel function a scoped
+`#[expect(clippy::panic, reason = "test-only forbidden construction oracle")]`;
+the module-wide expect-used exemption is not a panic exemption. For analytics,
+the test thread drives the response-completion/post-response operation itself
+inside `catch_unwind`, including polling/cleanup, so the constructor's exact
+payload unwinds into that frame. No detached worker, swallowed-panic
+translation or production panic-recovery path substitutes for it.
 
 The existing `generated_settings` target owns composed cases through
 `generated_settings_contract_uses_actual_apis_with_only_fake_declarations`,
@@ -463,7 +495,7 @@ their representative composed controls; it does not defer any required case.
 | --- | --- | --- |
 | Local General activities, user TCF/SF1, pre-exemption CCPA, LMT/COPPA and host data ceilings | Inline `auctioneer-privacy/src/module_decision.rs` units beside the General evaluator, using its real resolved-privacy inputs | Copied-core reader cases `local_general_gdpr_without_bidder_consent_reads_exact`, `local_general_optional_exact_observed_coarse`, `local_general_required_exact_denial_skips_always`, `local_general_required_exact_permitted_runs_always` and `local_general_required_exact_precision_predicate_rejects`; hold other inputs permitted |
 | Fact presence, exact/coarse/required/optional and unchanged/full-width transforms | Inline exchange `src/general/view.rs` units over closed requirements and resolved disclosures | Copied-core reader's optional-exact observed as coarse, plus required-exact skip |
-| Per-fact derived-analytics reader/recipient declarations and independent grants | Inline privacy `module_decision.rs` gate units over neutral closed declarations and effective grants, plus recipient-evaluator SF1 derivation units using real resolved TCF/GVL | Copied-core `fake_analytics_recipient`: recipient-only ID ceiling flip and `analytics_derived_sf1_optin_controls_summary`; the latter changes only encoded user SF1 and uses the actual derived grant |
+| Per-fact derived-analytics reader/recipient declarations and independent grants | Inline privacy `module_decision.rs` gate units over neutral closed declarations/effective grants, plus recipient-evaluator SF1 units varying manifest declaration, GVL vendor declaration and user opt-in independently | Copied-core `fake_analytics_recipient`: recipient-only ID ceiling flip, `analytics_derived_sf1_optin_controls_summary` and `analytics_host_skipped_reader_leaves_read_union`; use actual derived grants |
 | All five General stage calls, scoped discard/failure/masks and final observation | Owning executor units plus the existing copied-core test module | Reader and writer together cover request stages; writer's three response declarations/programs cover raw, aggregate and final after real collection |
 | General/RTD/analytics host execution/fetch denial and co-activation ordering | Inline privacy/admission units plus the same copied-core module | The reader, receiver writer and two distinct child recipient definitions forwarding to canonical owners; paired forbidden-construction positives and no-secret/no-I/O negatives |
 | Absent General source versus present source with no General answer | Direct-exchange case and core-service case in copied `generated_general_modules`, respectively | Direct case builds public `AuctionPlan` from the child catalog with the same checked module plan/funding and calls `run_auction`; it does not extract a private `PreparedAuction` plan |
@@ -1460,10 +1492,47 @@ Review correction, 2026-12-22: enforce the receiver-writer/protected-reader
 co-activation gate at policy construction, over operator-active owners'
 immutable declarations across all stages, without host input. Refuse through
 the existing `ModuleConfigError` contract at `modules.general`, before any
-host query or provider construction. The public checked module-plan
-constructor enforces the same rule; neither a direct exchange caller nor a
-host answer can admit this forbidden policy. This replaces the earlier
+host query or provider construction. Name its single checked boundary:
+`auctioneer_provider::general::GeneralPlan::try_new(
+stages: &GeneralStages, registrations: &'static [GeneralRegistration])
+-> Result<GeneralPlan, ModuleConfigError>`,
+owned by provider's `src/general_plan.rs` and re-exported from `general`.
+It first applies the existing `GeneralStages::validate` list/identity rules,
+mapping structural failure to the fixed `modules.general` / `invalid` pair;
+then checks membership/stage support and the immutable capability conflict.
+The result owns bounded ordered lists of static linked descriptor references,
+not borrows of caller settings/stage vectors. It has private fields with no
+unchecked/default construction or mutators. Refuse
+that conflict with exact `{ field: "modules.general", reason:
+"protected_reader_receiver_writer_conflict" }`, distinct from unknown/stage
+refusals. Factor those checks into the same pure, allocation-free
+`GeneralPlan::validate_activation` used by generated policy validation and
+`try_new`, not two capability algorithms. Core adds `PolicyValidationError::Module(ModuleConfigError)`
+to preserve the exact static pair through its public validation error.
+`AuctionPlan`'s General slot accepts only this checked plan, never raw stage
+lists/descriptors; its existing unchecked bidder-only constructor cannot
+manufacture an active General plan. No public field, disabled default or
+direct-exchange path can bypass the check or resurrect a retired format.
+Qualification/funding remain separate prerequisites, not conferred by
+`GeneralPlan`. This replaces the earlier
 unapproved request-time co-activation proposal, not an additional path.
+
+Core moves the owned checked plan into `PreparedState.plan`. It separately
+projects only the active owners' typed settings into request-owned
+`RuntimeModuleSettings`, analogous to its existing `RuntimeBidderSettings`;
+factories borrow those owned settings only inside the consuming `run` future.
+No returned operation borrows the authoring `AuctioneerAppConfig`, and no
+self-referential field, unsafe lifetime extension or retained caller reference
+is introduced. Fund both the ordered plan buffers and settings projection
+before copying; keep that ownership and parse/projection overlap through the
+last stage and authorized analytics handoff. The existing Task-7 independent
+funding review still blocks activation: this specifies an owner, not a new
+reservation or numeric allowance. Pure policy validation does not construct
+those runtime buffers/settings or a provider. Add
+`prepared_general_modules_outlive_authoring_settings` to the copied-core
+cases: prepare inside a settings scope, drop that scope, then execute and
+observe the original configured effects/cleanup with independently retained
+host services. Do not change the public settings-first preparation API.
 
 Resolve request host answers only after that policy/config/resource-capability
 admission and the original expiry check, before views/factories/summary work.
@@ -1489,6 +1558,40 @@ summary. Include corresponding all-true positives and prove that a host
 answer which would skip a reader or writer cannot lift policy-time refusal;
 no host query is reached for that invalid combination. Preserve independent valid work and
 RTD's no-invocation/no-new-tmax behavior.
+Required copied-core cases, added to the existing `EXPECTED_TESTS` census:
+
+- `direct_general_plan_refuses_reader_receiver_writer` calls the public
+  `GeneralPlan::try_new` with the known child reader and receiver writer,
+  asserting the exact field/reason and no factory/host query. Its paired
+  `direct_general_plan_allows_reader_mask_only_writer` uses the processed
+  writer's non-writing receiver stage and must return the checked plan.
+  Core's independent policy negative matches `PolicyValidationError::Module`
+  carrying that same pair, not merely any rejection such as
+  `ModulesUnavailable`/unknown name.
+  Inline constructor cases also refuse independently duplicated names and
+  overlength lists with the exact structural `modules.general` / `invalid`
+  pair, each against a valid adjacent positive, so direct callers cannot
+  skip the existing shared list rules.
+- `general_host_mixed_denied_missing_prefers_unavailable` uses a valid policy
+  with the reader denied and processed writer's answer missing: exactly one
+  `general_host_ceiling_unavailable` WARN, zero
+  `general_host_execution_denied`, fixed no-bid and no factories/dispatch.
+  Vary answer order without changing that result.
+- `general_host_fetch_controls_same_program` pairs false/true answers using
+  the identical General constructor-sentinel program: false completes
+  normally and true catches the exact sentinel. A separate identical
+  `Always` processed-rejection program pair proves true rejects while false
+  skips and permits real bidder dispatch, with only the fixed operator skip
+  WARN and no wire skip warning. This proves construction and invocation
+  independently, rather than changing the program with the permission.
+- `analytics_host_skipped_reader_leaves_read_union` keeps the same protected
+  reader declaration and a recipient whose host denies only IDs but permits
+  its other declared domains. With General `allow_fetch = false`, the reader
+  is absent from the union and authorized summary/delivery must occur; flip
+  only that General flag to true and require no summary/factory/secrets/I/O.
+  Retain the same-program constructor oracle pair as well as actual delivery;
+  do not disable the reader in policy or silently grant the recipient IDs.
+
 A legacy bidder caller's absent-ceiling behavior is not an alternative
 module path. Compose the local disclosure as follows:
 
@@ -1526,11 +1629,17 @@ the provider's separately declared required input facts still govern presence.
 supplies neither. Recipient controls include all four independent permission
 combinations, CCPA/LMT denying only IDs, each host ceiling separately, and
 no-construction/no-secret/no-I/O assertions on the required split case.
-The real recipient evaluator's inline controls under enforced SF1 are
-`recipient_exact_geo_requires_declared_sf1` and
+When SF1 enforcement applies to the recipient without an exception/basic
+downgrade, exact-geo permission requires all three: its manifest SF1
+declaration, its GVL vendor record's SF1 declaration and the user's opt-in.
+A manifest is a requirement, never a substitute for the vendor's GVL entry
+or a privacy grant. The real recipient evaluator's inline controls are
+`recipient_exact_geo_requires_declared_sf1`,
+`recipient_exact_geo_requires_gvl_sf1` and
 `recipient_exact_geo_requires_user_sf1_optin`: each starts from a granted
-vendor/purpose/GVL/host/activity positive, changes only the named declaration
-or parsed user opt-in, and asserts the exact grant is withheld. These are
+vendor/purpose/GVL/host/activity positive under enforced SF1, changes only
+the manifest declaration, vendor 8's GVL `specialFeatures`, or parsed user
+opt-in respectively, and asserts the exact grant is withheld. These are
 derivation controls, not the gate's injected-effective-grant matrix. Keep
 one copied-core `analytics_derived_sf1_optin_controls_summary` pair: hold
 General's host geo ceiling denied in both runs (so its optional IP is coarse),
@@ -2438,8 +2547,9 @@ those controls.
    produce no input/summary/payload construction, credential lookup or dispatch.
    Independently vary vendor/purpose permission, US opt-outs, COPPA, LMT and the
    recipient host ceiling, including false `allow_fetch` for both roles.
-   Under enforced SF1, the two named recipient-evaluator controls independently
-   remove its SF1 declaration or the user's opt-in from a granted positive;
+   Under enforced SF1, the three named recipient-evaluator controls independently
+   remove the manifest SF1 declaration, GVL vendor SF1 entry or user opt-in
+   from a granted positive;
    assert the derived exact grant is withheld, not just a downstream gate
    supplied a denied grant. Missing identity or required facts deny. Positive
    controls prove authorized, funded construction and dispatch actually occur.
