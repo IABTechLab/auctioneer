@@ -324,6 +324,230 @@ mod tests {
     use std::collections::BTreeSet;
     use std::fs;
 
+    fn stage_inputs(facts: serde_json::Value, may_add_blocking: bool) -> serde_json::Value {
+        json!({"facts": facts, "may_add_blocking": may_add_blocking})
+    }
+
+    fn set_general_stages(directory: &std::path::Path, stages: serde_json::Value) {
+        Fixture::edit(directory, Role::General, |row| row["stages"] = stages);
+    }
+
+    #[test]
+    fn general_stage_inputs_preserve_exact_request_and_observation_declarations() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_guard");
+        let stages = json!({
+            "processed_auction_request": stage_inputs(json!([
+                {"fact": "user_id", "access": "required"},
+                {"fact": "device_ipv4", "access": "optional", "precision": "exact"}
+            ]), false),
+            "bidder_request": stage_inputs(json!([
+                {"fact": "device_ipv4", "access": "required", "precision": "exact"}
+            ]), false),
+            "raw_bidder_response": stage_inputs(json!([]), false),
+            "all_processed_bid_responses": stage_inputs(json!([]), false),
+            "auction_response": stage_inputs(json!([]), false)
+        });
+        set_general_stages(&owner, stages.clone());
+        let found = scan(fixture.root()).expect("the closed per-stage declaration is valid");
+        let declared = found.manifests().get("fake_guard").unwrap();
+        assert_eq!(serde_json::to_value(&declared.stages).unwrap(), stages);
+    }
+
+    #[test]
+    fn general_fact_inventory_accepts_each_access_and_geo_precision() {
+        for (fact, geo) in [
+            ("user_keywords", false),
+            ("user_id", false),
+            ("buyer_uid", false),
+            ("device_advertising_id", false),
+            ("user_coordinates", true),
+            ("device_coordinates", true),
+            ("device_ipv4", true),
+            ("device_ipv6", true),
+            ("source_tid", false),
+            ("impression_tids", false),
+        ] {
+            for access in ["optional", "required"] {
+                for precision in if geo {
+                    &["exact", "coarse"][..]
+                } else {
+                    &[""][..]
+                } {
+                    let fixture = Fixture::new();
+                    let owner = fixture.add(Role::General, "fake_guard");
+                    let mut requirement = json!({"fact": fact, "access": access});
+                    if geo {
+                        requirement["precision"] = json!(precision);
+                    }
+                    let stages = json!({
+                        "processed_auction_request": stage_inputs(json!([requirement]), false)
+                    });
+                    set_general_stages(&owner, stages.clone());
+                    let found = scan(fixture.root()).expect("each declared fact is supported");
+                    assert_eq!(
+                        serde_json::to_value(&found.manifests().get("fake_guard").unwrap().stages)
+                            .unwrap(),
+                        stages,
+                        "{fact}/{access}/{precision} must retain its exact declaration"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn general_fact_requirements_refuse_each_invalid_dimension() {
+        for facts in [
+            json!([{"fact": "unknown", "access": "optional"}]),
+            json!([{"access": "required"}]),
+            json!([{"fact": "user_id"}]),
+            json!([{"fact": "user_id", "access": "omit"}]),
+            json!([{"fact": "user_id", "access": "optional", "precision": "exact"}]),
+            json!([{"fact": "user_keywords", "access": "required", "precision": "coarse"}]),
+            json!([{"fact": "source_tid", "access": "optional", "precision": "exact"}]),
+            json!([{"fact": "user_coordinates", "access": "optional"}]),
+            json!([{"fact": "device_coordinates", "access": "required"}]),
+            json!([{"fact": "device_ipv4", "access": "optional"}]),
+            json!([{"fact": "device_ipv6", "access": "required"}]),
+            json!([{"fact": "device_ipv4", "access": "optional", "precision": "approximate"}]),
+            json!(["user_id"]),
+            json!([
+                {"fact": "user_id", "access": "optional"},
+                {"fact": "user_id", "access": "optional"}
+            ]),
+            json!([
+                {"fact": "device_ipv4", "access": "optional", "precision": "exact"},
+                {"fact": "device_ipv4", "access": "required", "precision": "coarse"}
+            ]),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_guard");
+            let valid = json!({
+                "processed_auction_request": stage_inputs(json!([
+                    {"fact": "user_id", "access": "required"}
+                ]), false)
+            });
+            set_general_stages(&owner, valid);
+            scan(fixture.root()).expect("the adjacent valid fact must pass first");
+            set_general_stages(
+                &owner,
+                json!({
+                    "processed_auction_request": stage_inputs(facts.clone(), false)
+                }),
+            );
+            assert!(
+                scan(fixture.root()).is_err(),
+                "invalid facts were accepted: {facts}"
+            );
+        }
+    }
+
+    #[test]
+    fn general_stage_write_capability_is_explicit_and_owner_wide() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_writer");
+        let valid = json!({
+            "processed_auction_request": stage_inputs(json!([]), true),
+            "bidder_request": stage_inputs(json!([]), false)
+        });
+        set_general_stages(&owner, valid.clone());
+        scan(fixture.root()).expect("a nonreading processed writer is valid");
+        set_general_stages(
+            &owner,
+            json!({
+                "bidder_request": stage_inputs(json!([]), true)
+            }),
+        );
+        scan(fixture.root()).expect("a nonreading receiver writer is valid");
+        let mut missing = valid;
+        missing["processed_auction_request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("may_add_blocking");
+        set_general_stages(&owner, missing);
+        assert!(
+            scan(fixture.root()).is_err(),
+            "the write flag has no default"
+        );
+        for stage in ["processed_auction_request", "bidder_request"] {
+            let mut stages = json!({
+                "processed_auction_request": stage_inputs(json!([
+                    {"fact": "user_id", "access": "optional"}
+                ]), false),
+                "bidder_request": stage_inputs(json!([]), false)
+            });
+            set_general_stages(&owner, stages.clone());
+            scan(fixture.root()).expect("the nonwriting reader is valid");
+            stages[stage]["may_add_blocking"] = json!(true);
+            set_general_stages(&owner, stages);
+            assert!(
+                scan(fixture.root()).is_err(),
+                "read/write conflict at {stage}"
+            );
+        }
+    }
+
+    #[test]
+    fn general_response_stages_refuse_protected_facts_and_blocking_writes() {
+        for stage in [
+            "raw_bidder_response",
+            "all_processed_bid_responses",
+            "auction_response",
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_observer");
+            let valid = json!({(stage): stage_inputs(json!([]), false)});
+            set_general_stages(&owner, valid);
+            scan(fixture.root()).expect("a response observer is valid");
+            set_general_stages(
+                &owner,
+                json!({(stage): stage_inputs(json!([
+                {"fact": "user_id", "access": "optional"}
+            ]), false)}),
+            );
+            assert!(scan(fixture.root()).is_err(), "response read at {stage}");
+            set_general_stages(&owner, json!({(stage): stage_inputs(json!([]), true)}));
+            assert!(scan(fixture.root()).is_err(), "response write at {stage}");
+        }
+    }
+
+    #[test]
+    fn general_legacy_stage_list_and_class_access_have_no_reader() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_guard");
+        set_general_stages(&owner, json!(["bidder_request"]));
+        assert!(
+            scan(fixture.root()).is_err(),
+            "legacy stage lists must be retired"
+        );
+        let valid = json!({"bidder_request": stage_inputs(json!([]), false)});
+        set_general_stages(&owner, valid);
+        scan(fixture.root()).expect("the replacement stage map must pass");
+        for data_access in [
+            json!({}),
+            json!({"ufpd": "omit"}),
+            json!({"ufpd": "optional"}),
+        ] {
+            let class_fixture = Fixture::new();
+            let class_owner = class_fixture.add(Role::General, "fake_guard");
+            set_general_stages(
+                &class_owner,
+                json!({
+                    "bidder_request": stage_inputs(json!([]), false)
+                }),
+            );
+            scan(class_fixture.root()).expect("the class-free replacement must pass");
+            Fixture::edit(&class_owner, Role::General, |row| {
+                row["data_access"] = data_access.clone();
+            });
+            assert!(
+                scan(class_fixture.root()).is_err(),
+                "every explicit legacy class field is forbidden: {data_access}"
+            );
+        }
+    }
+
     #[test]
     fn role_membership_comes_from_each_fixed_folder_and_tracks_all_inputs() {
         let fixture = Fixture::new();

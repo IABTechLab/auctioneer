@@ -980,8 +980,9 @@ the maintainer selected the whole-auction fixed no-bid plus fixed operator
 log for missing General host capability, not skipping General. That extends
 case (b)'s causes and is distinct from the earlier approval of capacity/window
 outcomes. The report assumes the explicit all-true production answer below.
-CREATOR has requested direct confirmation of this relayed decision before
-semantic implementation; it is not attributed as a direct answer here.
+The maintainer directly confirmed this decision on 2026-12-22 Pacific in the
+four-choice answer [recorded by CREATOR](https://github.com/IABTechLab/auctioneer/pull/287#issuecomment-7978648625).
+This closes confirmation only, not implementation or acceptance.
 Independent controls must vary every case alone, preserve sibling
 commits, and prove byte identity when an invocation is discarded.
 
@@ -1486,7 +1487,8 @@ no owner/request name, module text or protected value.
 For RTD/analytics a false answer refuses that recipient's work before input/
 summary construction, credentials or dispatch. This is an extension to
 implement in the non-bidder evaluator, not an already-existing recipient gate.
-The report is attributed as such; direct confirmation is still requested.
+The maintainer's later direct four-choice answer on 2026-12-22 Pacific
+confirms this rule; it does not establish runtime acceptance.
 
 Review correction, 2026-12-22: enforce the receiver-writer/protected-reader
 co-activation gate at policy construction, over operator-active owners'
@@ -1730,8 +1732,8 @@ per-stage facts and their hard cut, write flags/owner-wide ban, per-fact
 analytics binding including exact-capable geo, fixed pre-General writer view,
 and shared view construction/precision rules. Record that as reported
 approval, not a direct CREATOR-session answer or runtime verification.
-CREATOR has asked the maintainer to confirm that report before semantic
-implementation. Test/harness corrections below remain implementation
+The maintainer directly confirmed that exact packet in the 2026-12-22 Pacific
+four-choice answer recorded above. Test/harness corrections remain implementation
 obligations, not part of an inferred waiver or a second compatibility path.
 
 Add `data: Option<&'a GeneralData<'a>>` to `ProcessedFacts` and `BidderFacts`.
@@ -1980,8 +1982,8 @@ reported packet decision, not an implied earlier channel-gate approval.
 
 The two abstract channel restrictions are approved, not shipped checks;
 their concrete write-flag and per-fact bindings have the separately reported
-packet approval. Direct confirmation, implementation and qualification are
-still required. Item 13 must
+packet approval. Direct confirmation is now recorded; implementation and
+qualification remain required. Item 13 must
 prove the receiver-writer combination refusal before any factory call and
 the independent analytics-recipient permitted/denied cases before summary
 construction. Activation remains unavailable until these approved gates are
@@ -2034,7 +2036,8 @@ retain this review-enforced within-request cross-stage restriction rather
 than constructing a fresh instance per stage. `OwnBlockingState` remains
 engine-held/passed through the typed response facts; the decision does not
 permit arbitrary instance state or protected-derived response-mask bits.
-Direct confirmation of that relayed decision has been requested.
+The maintainer directly confirmed this state/lifetime decision in the
+2026-12-22 Pacific four-choice answer recorded above.
 This accepts only these narrow residuals; it is not blanket security-risk
 acceptance; the separately reported protected-view design approval is above.
 Do not activate those views until their remaining written review, funding

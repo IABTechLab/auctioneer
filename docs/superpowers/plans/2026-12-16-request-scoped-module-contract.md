@@ -66,6 +66,7 @@ Later decisions amend that initial approval rather than pretending commit
 | 2026-12-21; direct maintainer `ok` following the four-choice OpenRTB/PBS comparison | Permit one compile-only macOS layout capture, no local tests/Clippy/proofs. Confirm user-only TCF guards, pre-exemption CCPA and absent-host-ceiling refusal; approve fill-only `site.content.context` with the corrected post-hook snapshot order; accept only the documented bounded routing/timing and trusted-code residuals while retaining payload/cross-request-state bans. This does not approve new funding, the whole GeneralData/analytics precision packet, current-head PR acceptance or merge. |
 | Later 2026-12-21 Pacific; maintainer decisions reported by REVIEWER in [review 6454984462](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6454984462) | Reported approval of the exact `df703c7` protected-view design: per-stage typed facts/hard cut, explicit write flags and owner-wide ban, per-fact analytics binding including exact-capable geo, fixed pre-General writer view, and shared construction/precision rules. Also report whole-auction fixed no-bid plus fixed operator log for missing General host capability, conditioned on the standalone all-true module answer; and review-enforced cross-stage state rather than per-stage fresh instances. This is attributed to REVIEWER, not fabricated as a direct answer here. CREATOR has requested direct confirmation before semantic implementation; test/harness corrections and numeric funding are not waived. |
 | 2026-12-22 Pacific; maintainer decision reported by REVIEWER in [review 6466194990](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6466194990) | A present General answer with `allow_fetch = false` skips that owner before factory/view/hook, warns and continues. RTD/analytics false refuses their work before construction/credentials/I/O. This supersedes the ignored-flag proposal; record it as reported pending direct confirmation. The written correction below enforces co-activation at policy construction, not the earlier unapproved request-time proposal; only the analytics read union excludes host-skipped owners. |
+| 2026-12-22 Pacific; direct maintainer `ok` to CREATOR's explicit four-choice question, [record](https://github.com/IABTechLab/auctioneer/pull/287#issuecomment-7978648625) | Confirm the exact df703c7 protected-view packet, missing-General-host fixed no-bid/operator log, false host-fetch General skip/recipient refusal, and shared request-scoped instances under the reviewed cross-stage restrictions. This closes the direct-confirmation prerequisite below, not numeric funding, activation, full acceptance or merge. |
 
 The linked reviews record decisions relayed from the maintainer, not formal
 approval of this revised head. The later runtime-scope amendment authorizes
@@ -77,8 +78,8 @@ four choices after the source comparison. The former approval-record,
 TCF-input, residual-scope and capture-permission questions are closed.
 At that checkpoint the exact GeneralData bindings and conservative analytics
 mapping still awaited approval. The later reported decision above covers
-their design; direct confirmation of that report is requested before semantic
-implementation. No view is activated and earlier direct decisions stay intact.
+their design. The later direct four-choice confirmation above closes that
+prerequisite. No view is activated and earlier direct decisions stay intact.
 
 Round-4 packet corrections, 2026-12-21 Pacific: amend these same documents,
 not the runtime; that checkpoint still described the concrete packet as proposed.
@@ -749,8 +750,10 @@ documented Cargo commands without executing those commands.
   approval of the exact `df703c7` `GeneralData` design, with its scope and
   attribution in the decision table above. This records the report, not
   direct confirmation, runtime implementation or whole-PR approval.
-- [ ] Obtain direct confirmation of the approval and later host-skip reports
-  before the semantic cutover; review policy-time co-activation and the
+- [x] Obtain direct confirmation of the approval and later host-skip reports
+  before the semantic cutover. Confirmed by the maintainer's `ok`, recorded
+  above on 2026-12-22 Pacific; this is not runtime or full-PR acceptance.
+- [ ] Review policy-time co-activation and the
   separate host-skip analytics-union rules below. Do not retain the
   now-superseded ignored-flag or request-time co-activation proposals.
   Resolve the owner-wide prohibition on every `add_blocking` call for an
@@ -935,7 +938,7 @@ CI remains required. The effective runtime validator retains
   checkpoint or the complete feature matrix.
 - [ ] Use hosted tests-first refusal controls for unknown/duplicate identities,
   invalid settings/stages/order and any attempt to activate a harness factory.
-- [ ] After confirmation of the reported design approval, replace General's old
+- [ ] With the reported design approval now directly confirmed, replace General's old
   stage list/class-only access with the one stage-input map and explicit
   required `may_add_blocking` flag. Emit that same flag in each generated
   `GeneralStageRegistration`; no operator override or inferred legacy value.
@@ -1232,7 +1235,7 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
   today's handler does not already cover `nbr = 0` for missing support.
   Original expiry is checked first and emits no host-capability/host-skip
   diagnostic when it wins; explicit rejection has no missing-capability WARN.
-- [ ] Implement the reported `allow_fetch` rule after direct confirmation.
+- [ ] Implement the directly confirmed `allow_fetch` rule.
   With a present false General answer, skip that owner for the whole request
   before factory/view/hook; continue with one operator-log WARN
   `general_host_execution_denied` per skipped owner, no owner/request text
