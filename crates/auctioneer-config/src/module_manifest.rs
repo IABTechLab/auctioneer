@@ -1,9 +1,14 @@
 //! Data-only declarations for non-bidder provider owners, never activation grants.
 
+#![expect(
+    clippy::same_name_method,
+    reason = "Serde remote Self emits inherent field helpers for object-only decoding"
+)]
+
 use crate::bidder_manifest::{EndpointSchema, Provenance};
 use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs};
-use crate::object::deserialize_optional_object;
-use serde::{Deserialize, Serialize};
+use crate::object::{ObjectFields, deserialize_fields, deserialize_optional_object};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 /// The declared family fixes discovery and privacy identity.
@@ -38,7 +43,7 @@ pub enum Adapter {
 
 /// Immutable disclosure requirements; General must not invent a recipient.
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct Recipient {
     pub vendor_id: u16,
     pub purposes: Vec<u8>,
@@ -60,9 +65,45 @@ pub enum SettingKind {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct SettingsSchema {
     pub fields: BTreeMap<String, SettingKind>,
+}
+
+impl<'de> ObjectFields<'de> for Recipient {
+    fn deserialize_fields<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Recipient {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_fields(deserializer)
+    }
+}
+
+impl Serialize for Recipient {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> ObjectFields<'de> for SettingsSchema {
+    fn deserialize_fields<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SettingsSchema {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserialize_fields(deserializer)
+    }
+}
+
+impl Serialize for SettingsSchema {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
 }
 
 /// The qualified owner of resource facts is resolved separately, never this record.
@@ -84,6 +125,11 @@ pub struct Manifest {
     )]
     pub data_access: Option<DataAccess>,
     pub recipient: Option<Recipient>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub endpoint: Option<EndpointSchema>,
     pub settings: Option<SettingsSchema>,
     pub provenance: Provenance,

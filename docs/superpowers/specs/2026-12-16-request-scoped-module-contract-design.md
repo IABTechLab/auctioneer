@@ -1278,31 +1278,35 @@ enum BlockingAddition<'a> {
 }
 ```
 
-The initial General registration uses `general::registrations() -> &'static
+The General registration uses `general::registrations() -> &'static
 [GeneralRegistration]`, generated in deterministic key order from the same
 eligible discovery rows as settings. The descriptor fields are `key:
-&'static str`, `resource_contract: &'static str`, `data_access:
-auctioneer_config::modules::DataAccess`, `stages: &'static [GeneralStage]`
+&'static str`, `resource_contract: &'static str`,
+`stages: &'static [GeneralStageRegistration]`
 and `factory: for<'cfg> fn(Option<&'cfg
 module_settings::general::SettingsMap>) -> Box<dyn GeneralModule + 'cfg>`.
 There is one descriptor per linked owner, not per configured stage. Operator
 list order still determines invocation order. Empty discovery yields an
 empty slice; no handwritten registry or test-support owner enters serving
-discovery.
+discovery. Each stage registration contains `stage: GeneralStage`,
+`facts: &'static [GeneralFactRequirement]` and the explicit
+`may_add_blocking: bool`. This is the single stage-input declaration described
+below; the old class-access descriptor and bare stage list are retired.
 
 Each generated wrapper binds `owner::create_general` to
 `GeneralFactory<module_settings::general::owner::Settings>`, selecting only
 that entry's borrowed settings or `None`. Only the wrapper receives the
 aggregate General map; owner code receives its concrete settings. No default,
 clone, JSON round trip or constructor call occurs during validation. The
-existing `Access` and `DataAccess` declarations move verbatim into the common
-`auctioneer_config::modules` model so runtime metadata and build manifests
-share one type; remove the old build-only paths without compatibility aliases.
-Their existing declaration defaults are not timing defaults or permissions.
+shared `Access` and `DataAccess` declarations in
+`auctioneer_config::modules` apply to enrichment/analytics recipient classes,
+not General's exact fact requirements. There is no General class-access alias
+or build-only compatibility path. Recipient declaration defaults are not timing
+defaults or permissions.
 
 Descriptors are linked declarations, not qualification or resource receipts.
 The resource-contract string must resolve to its independently reviewed owner;
-data-access flags remain requirements rather than grants. Before calling a
+fact and recipient-class declarations remain requirements rather than grants. Before calling a
 factory, the engine must still check stage support, authorization, required
 facts, qualified host capacity and funding. `ModulesUnavailable` remains until
 that integration exists. Compiler controls must prove exact owner/lifetime

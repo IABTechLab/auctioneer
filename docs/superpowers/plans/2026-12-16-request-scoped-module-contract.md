@@ -91,10 +91,11 @@ independent unchanged-transform, SF1-unenforced, missing-role-answer and
 ID-denied analytics controls below. The role-aware host method has no default
 grant; missing General support is a case-(b), auction-scope activation
 refusal. Cross-stage state remains subject to the existing review-enforced
-typed-state ban, not a newly allowed routing flow. These are written packet
-repairs for REVIEWER challenge and the maintainer's concrete packet decision,
-not approval to implement the proposed declaration/view cutover or numeric
-funding. Existing approved outcome/channel rules remain unchanged.
+typed-state ban, not a newly allowed routing flow. At that checkpoint these
+were written packet repairs for REVIEWER challenge and the maintainer's
+concrete packet decision, not approval of the declaration/view cutover or
+numeric funding. The later direct confirmation below supersedes that pending
+decision; the approved outcome/channel rules remain unchanged.
 
 Round-5 corrections, 2026-12-21 Pacific: use the actual `generated_settings`
 copied-core-test route, not a provider-only `execute_consumer` extension.
@@ -106,8 +107,11 @@ non-writing receiver stage for the coexistence positive. Vary recipient-only
 `allow_ids` for the ID oracle, not request-wide LMT. Record the later reported
 host/state/design decisions without upgrading them to direct confirmation.
 That checkpoint's ignored-`allow_fetch` proposal is superseded by the later
-reported skip decision above. Direct confirmation of the reported decisions
-is still requested; no semantic implementation is authorized by attribution.
+reported skip decision above. At that checkpoint direct confirmation was still
+requested. The maintainer's later `ok`, recorded in the decision table, closes
+that prerequisite and authorizes the declaration hard cut, now implemented.
+Attribution alone was not approval; numeric funding and live acceptance remain
+separate gates and are not granted by that confirmation.
 
 Round-6 coverage correction, 2026-12-22: use the specification's one coverage
 table. Privacy owns the local-formula and per-fact analytics matrices; exchange
@@ -812,6 +816,35 @@ and the same validation predicate in the already gated discovery module;
 do not add public runtime helpers or lint allowances to hide that failure.
 The repair changes no assertion, feature declaration or validation outcome.
 Current-head hosted verification remains required.
+
+Declaration review repair, 2026-12-23: retain one object-only wire form for
+General stage inputs and fact requirements, recipient declarations and module
+settings schemas. The sibling module endpoint field must use the same
+existing object guard without changing bidder-owned endpoint parsing. First
+publish the positional-TOML controls on the unmodified decoder; each checks
+an adjacent valid table, an exact positional array and an array with trailing
+elements. Hosted RED is confirmed at `5a9084cd`, secure job `158830796226`:
+`cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`
+exited 101 with `test result: FAILED. 464 passed; 5 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 4.52s`. All five new families reached
+`unwrap_err()` on an accepted positional declaration, not a compile/setup
+failure; their trailing-element rows remain required in GREEN. Both new
+codegen cases and the strengthened discovery controls passed in that run.
+The subsequent repair uses `ObjectFields`/`deserialize_fields` with Serde's
+remote-Self field decoder for the four new DTOs, and
+`deserialize_optional_object` on only the module endpoint field. Field defaults
+and bidder-owned endpoint behavior remain unchanged. An absent module endpoint
+serializes by omission, like the adjacent optional object, so its JSON round-trip
+does not emit a null that the strict guard rejects. Add the adjacent three-role
+absence round-trip control identified during advisory source review; no existing
+assertion changes. Hosted GREEN remains required. Add literal `syn` expression
+oracles for all facts, both requiredness/precision modes, true/false write
+flags and all stage tokens. Keep the compiled consumer's two owners and
+all factory/lifetime assertions. Independently pin reverse cross-stage
+read/write refusal, unknown requirement keys, exact refusal reasons and
+duplicate TOML tables. Existing legacy-list refusal controls remain; they do
+not provide a compatibility reader. No new target, job, dependency, limit,
+reservation, runtime activation or fixture-capture rewrite is authorized.
 
 Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
 root, neutral ordered module model, strict production-root declarations and

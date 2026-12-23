@@ -368,6 +368,7 @@ mod tests {
     use super::{
         Adapter, Role, build_adapter, feature_environment_key, scan, test_support::Fixture,
     };
+    use crate::module_manifest::Manifest;
     use serde_json::json;
     use std::collections::BTreeSet;
     use std::fs;
@@ -381,6 +382,126 @@ mod tests {
 
     fn set_general_stages(directory: &Path, stages: serde_json::Value) {
         Fixture::edit(directory, Role::General, |row| row["stages"] = stages);
+    }
+
+    fn set_raw_declaration(directory: &Path, role: Role, field: &str, declaration: &str) {
+        Fixture::edit(directory, role, |row| {
+            assert!(row.as_object_mut().unwrap().remove(field).is_some());
+        });
+        let path = directory.join(format!("{}.toml", role.name()));
+        let remaining = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("{declaration}\n{remaining}")).unwrap();
+    }
+
+    #[test]
+    fn general_stage_inputs_reject_positional_toml_sequences() {
+        for declaration in [
+            "stages = { bidder_request = [[], false] }",
+            "stages = { bidder_request = [[], false, \"ignored\"] }",
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_guard");
+            scan(fixture.root()).expect("the adjacent stage table must first pass");
+            set_raw_declaration(&owner, Role::General, "stages", declaration);
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "invalid module manifest",
+                "a positional stage must not become a second wire form: {declaration}"
+            );
+        }
+    }
+
+    #[test]
+    fn general_fact_requirements_reject_positional_toml_sequences() {
+        for requirement in [
+            "[\"device_ipv4\", \"optional\", \"exact\"]",
+            "[\"device_ipv4\", \"optional\", \"exact\", \"ignored\"]",
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_guard");
+            set_general_stages(
+                &owner,
+                json!({"bidder_request": stage_inputs(json!([
+                    {"fact": "device_ipv4", "access": "optional", "precision": "exact"}
+                ]), false)}),
+            );
+            scan(fixture.root()).expect("the adjacent requirement table must first pass");
+            let declaration = format!(
+                "stages = {{ bidder_request = {{ facts = [{requirement}], may_add_blocking = false }} }}"
+            );
+            set_raw_declaration(&owner, Role::General, "stages", &declaration);
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "invalid module manifest",
+                "a positional fact must not become a second wire form: {requirement}"
+            );
+        }
+    }
+
+    #[test]
+    fn recipient_declarations_reject_positional_toml_sequences() {
+        for role in [Role::Enrichment, Role::Analytics] {
+            for declaration in [
+                "recipient = [1, [1], [], []]",
+                "recipient = [1, [1], [], [], \"ignored\"]",
+            ] {
+                let fixture = Fixture::new();
+                let owner = fixture.add(role, "fake_recipient");
+                scan(fixture.root()).expect("the adjacent recipient table must first pass");
+                set_raw_declaration(&owner, role, "recipient", declaration);
+                assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+            }
+        }
+    }
+
+    #[test]
+    fn settings_declarations_reject_positional_toml_sequences() {
+        for declaration in [
+            "settings = [{ probe = \"optional_bool\" }]",
+            "settings = [{ probe = \"optional_bool\" }, \"ignored\"]",
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_guard");
+            Fixture::edit(&owner, Role::General, |row| {
+                row["settings"] = json!({"fields": {"probe": "optional_bool"}});
+            });
+            scan(fixture.root()).expect("the adjacent settings table must first pass");
+            set_raw_declaration(&owner, Role::General, "settings", declaration);
+            assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+        }
+    }
+
+    #[test]
+    fn module_endpoint_declarations_reject_positional_toml_sequences() {
+        for role in [Role::Enrichment, Role::Analytics] {
+            for declaration in [
+                "endpoint = [{ region = \"Region\" }]",
+                "endpoint = [{ region = \"Region\" }, \"ignored\"]",
+            ] {
+                let fixture = Fixture::new();
+                let owner = fixture.add(role, "fake_recipient");
+                Fixture::edit(&owner, role, |row| {
+                    row["endpoint"] = json!({"fields": {"region": "Region"}});
+                });
+                scan(fixture.root()).expect("the adjacent endpoint table must first pass");
+                set_raw_declaration(&owner, role, "endpoint", declaration);
+                assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
+            }
+        }
+    }
+
+    #[test]
+    fn absent_module_endpoints_round_trip_through_manifest_serialization() {
+        for role in [Role::Enrichment, Role::Analytics, Role::General] {
+            let fixture = Fixture::new();
+            fixture.add(role, "fake_owner");
+            let found = scan(fixture.root()).unwrap();
+            let manifest = found.manifests().get("fake_owner").unwrap();
+            assert!(manifest.endpoint.is_none());
+            let serialized = serde_json::to_value(manifest).unwrap();
+            let restored: Manifest = serde_json::from_value(serialized).unwrap();
+            assert!(restored.endpoint.is_none());
+        }
     }
 
     #[test]
@@ -449,28 +570,68 @@ mod tests {
 
     #[test]
     fn general_fact_requirements_refuse_each_invalid_dimension() {
-        for facts in [
-            json!([{"fact": "unknown", "access": "optional"}]),
-            json!([{"access": "required"}]),
-            json!([{"fact": "user_id"}]),
-            json!([{"fact": "user_id", "access": "omit"}]),
-            json!([{"fact": "user_id", "access": "optional", "precision": "exact"}]),
-            json!([{"fact": "user_keywords", "access": "required", "precision": "coarse"}]),
-            json!([{"fact": "source_tid", "access": "optional", "precision": "exact"}]),
-            json!([{"fact": "user_coordinates", "access": "optional"}]),
-            json!([{"fact": "device_coordinates", "access": "required"}]),
-            json!([{"fact": "device_ipv4", "access": "optional"}]),
-            json!([{"fact": "device_ipv6", "access": "required"}]),
-            json!([{"fact": "device_ipv4", "access": "optional", "precision": "approximate"}]),
-            json!(["user_id"]),
-            json!([
-                {"fact": "user_id", "access": "optional"},
-                {"fact": "user_id", "access": "optional"}
-            ]),
-            json!([
-                {"fact": "device_ipv4", "access": "optional", "precision": "exact"},
-                {"fact": "device_ipv4", "access": "required", "precision": "coarse"}
-            ]),
+        for (facts, expected) in [
+            (
+                json!([{"fact": "unknown", "access": "optional"}]),
+                "invalid module manifest",
+            ),
+            (json!([{"access": "required"}]), "invalid module manifest"),
+            (json!([{"fact": "user_id"}]), "invalid module manifest"),
+            (
+                json!([{"fact": "user_id", "access": "omit"}]),
+                "invalid module manifest",
+            ),
+            (
+                json!([{"fact": "user_id", "access": "optional", "precision": "exact"}]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "user_keywords", "access": "required", "precision": "coarse"}]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "source_tid", "access": "optional", "precision": "exact"}]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "user_coordinates", "access": "optional"}]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "device_coordinates", "access": "required"}]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "device_ipv4", "access": "optional"}]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "device_ipv6", "access": "required"}]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "device_ipv4", "access": "optional", "precision": "approximate"}]),
+                "invalid module manifest",
+            ),
+            (json!(["user_id"]), "invalid module manifest"),
+            (
+                json!([
+                    {"fact": "user_id", "access": "optional"},
+                    {"fact": "user_id", "access": "optional"}
+                ]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([
+                    {"fact": "device_ipv4", "access": "optional", "precision": "exact"},
+                    {"fact": "device_ipv4", "access": "required", "precision": "coarse"}
+                ]),
+                "General stage input declarations invalid",
+            ),
+            (
+                json!([{"fact": "user_id", "access": "optional", "precison": "exact"}]),
+                "invalid module manifest",
+            ),
         ] {
             let fixture = Fixture::new();
             let owner = fixture.add(Role::General, "fake_guard");
@@ -487,8 +648,9 @@ mod tests {
                     "processed_auction_request": stage_inputs(facts.clone(), false)
                 }),
             );
-            assert!(
-                scan(fixture.root()).is_err(),
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                expected,
                 "invalid facts were accepted: {facts}"
             );
         }
@@ -517,24 +679,30 @@ mod tests {
             .unwrap()
             .remove("may_add_blocking");
         set_general_stages(&owner, missing);
-        assert!(
-            scan(fixture.root()).is_err(),
+        assert_eq!(
+            scan(fixture.root()).unwrap_err(),
+            "invalid module manifest",
             "the write flag has no default"
         );
-        for stage in ["processed_auction_request", "bidder_request"] {
+        for (read_stage, write_stage) in [
+            ("processed_auction_request", "processed_auction_request"),
+            ("processed_auction_request", "bidder_request"),
+            ("bidder_request", "processed_auction_request"),
+            ("bidder_request", "bidder_request"),
+        ] {
             let mut stages = json!({
-                "processed_auction_request": stage_inputs(json!([
-                    {"fact": "user_id", "access": "optional"}
-                ]), false),
+                "processed_auction_request": stage_inputs(json!([]), false),
                 "bidder_request": stage_inputs(json!([]), false)
             });
+            stages[read_stage]["facts"] = json!([{"fact": "user_id", "access": "optional"}]);
             set_general_stages(&owner, stages.clone());
             scan(fixture.root()).expect("the nonwriting reader is valid");
-            stages[stage]["may_add_blocking"] = json!(true);
+            stages[write_stage]["may_add_blocking"] = json!(true);
             set_general_stages(&owner, stages);
-            assert!(
-                scan(fixture.root()).is_err(),
-                "read/write conflict at {stage}"
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "General protected reader cannot add blocking",
+                "read/write conflict at {read_stage}/{write_stage}"
             );
         }
     }
@@ -557,9 +725,17 @@ mod tests {
                 {"fact": "user_id", "access": "optional"}
             ]), false)}),
             );
-            assert!(scan(fixture.root()).is_err(), "response read at {stage}");
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "General stage input declarations invalid",
+                "response read at {stage}"
+            );
             set_general_stages(&owner, json!({(stage): stage_inputs(json!([]), true)}));
-            assert!(scan(fixture.root()).is_err(), "response write at {stage}");
+            assert_eq!(
+                scan(fixture.root()).unwrap_err(),
+                "General stage input declarations invalid",
+                "response write at {stage}"
+            );
         }
     }
 
@@ -568,8 +744,9 @@ mod tests {
         let fixture = Fixture::new();
         let owner = fixture.add(Role::General, "fake_guard");
         set_general_stages(&owner, json!(["bidder_request"]));
-        assert!(
-            scan(fixture.root()).is_err(),
+        assert_eq!(
+            scan(fixture.root()).unwrap_err(),
+            "invalid module manifest",
             "legacy stage lists must be retired"
         );
         let valid = json!({"bidder_request": stage_inputs(json!([]), false)});
@@ -592,8 +769,9 @@ mod tests {
             Fixture::edit(&class_owner, Role::General, |row| {
                 row["data_access"] = data_access.clone();
             });
-            assert!(
-                scan(class_fixture.root()).is_err(),
+            assert_eq!(
+                scan(class_fixture.root()).unwrap_err(),
+                "General class access declarations retired",
                 "every explicit legacy class field is forbidden: {data_access}"
             );
         }
@@ -654,6 +832,19 @@ mod tests {
                 "module stage declarations invalid"
             );
         }
+    }
+
+    #[test]
+    fn duplicate_general_stage_tables_are_rejected_by_the_toml_reader() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_guard");
+        scan(fixture.root()).expect("the single table must first pass");
+        let path = owner.join("general.toml");
+        let mut input = fs::read_to_string(&path).unwrap();
+        assert!(input.contains("[stages.bidder_request]"));
+        input.push_str("\n[stages.bidder_request]\nfacts = []\nmay_add_blocking = false\n");
+        fs::write(path, input).unwrap();
+        assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
     }
 
     #[test]
