@@ -4,6 +4,7 @@ use crate::activity::{MAX_COMPONENT_NAME_BYTES, simple_fold_eq};
 use crate::build_catalog;
 use crate::endpoint_contract;
 use crate::module_manifest::{Adapter, Manifest, Role};
+use crate::modules::{GeneralFact, GeneralStage, GeneralStageInputs};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -130,6 +131,27 @@ fn distinct<T: Ord>(values: &[T]) -> bool {
     values.iter().collect::<BTreeSet<_>>().len() == values.len()
 }
 
+fn valid_stage_inputs(stage: GeneralStage, inputs: &GeneralStageInputs) -> bool {
+    let request_stage = matches!(
+        stage,
+        GeneralStage::ProcessedAuctionRequest | GeneralStage::BidderRequest
+    );
+    if !request_stage && (!inputs.facts.is_empty() || inputs.may_add_blocking) {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    inputs.facts.iter().all(|requirement| {
+        let geo = matches!(
+            requirement.fact,
+            GeneralFact::UserCoordinates
+                | GeneralFact::DeviceCoordinates
+                | GeneralFact::DeviceIpv4
+                | GeneralFact::DeviceIpv6
+        );
+        seen.insert(requirement.fact) && geo == requirement.precision.is_some()
+    })
+}
+
 fn validate_stages(role: Role, row: &Manifest) -> Result<(), String> {
     if (role == Role::General) == row.stages.is_empty() {
         return Err("module stage declarations invalid".into());
@@ -143,7 +165,7 @@ fn validate_stages(role: Role, row: &Manifest) -> Result<(), String> {
     if row
         .stages
         .iter()
-        .any(|(stage, inputs)| !inputs.valid_for(*stage))
+        .any(|(stage, inputs)| !valid_stage_inputs(*stage, inputs))
     {
         return Err("General stage input declarations invalid".into());
     }
