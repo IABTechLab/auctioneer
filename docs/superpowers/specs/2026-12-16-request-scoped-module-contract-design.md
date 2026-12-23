@@ -1505,7 +1505,7 @@ not borrows of caller settings/stage vectors. It has private fields with no
 unchecked/default construction or mutators. Refuse
 that conflict with exact `{ field: "modules.general", reason:
 "protected_reader_receiver_writer_conflict" }`, distinct from unknown/stage
-refusals. Factor those checks into the same pure, allocation-free
+refusals. Factor those checks into the same pure, non-installing
 `GeneralPlan::validate_activation` used by generated policy validation and
 `try_new`, not two capability algorithms. Core adds `PolicyValidationError::Module(ModuleConfigError)`
 to preserve the exact static pair through its public validation error.
@@ -1527,8 +1527,10 @@ is introduced. Fund both the ordered plan buffers and settings projection
 before copying; keep that ownership and parse/projection overlap through the
 last stage and authorized analytics handoff. The existing Task-7 independent
 funding review still blocks activation: this specifies an owner, not a new
-reservation or numeric allowance. Pure policy validation does not construct
-those runtime buffers/settings or a provider. Add
+reservation or numeric allowance. Pure policy validation constructs neither
+runtime plan/settings storage nor providers. Retain funding for its existing
+structural-validation error scratch; do not claim zero allocation on all
+validation/error paths. Add
 `prepared_general_modules_outlive_authoring_settings` to the copied-core
 cases: prepare inside a settings scope, drop that scope, then execute and
 observe the original configured effects/cleanup with independently retained
