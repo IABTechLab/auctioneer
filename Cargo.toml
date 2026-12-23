@@ -59,12 +59,12 @@ jsonschema-macros-core = "=0.66.1"
 # serialisation lock.
 testing_logger = "0.1"
 clap = { version = "4", features = ["derive"] }
-edgezero-adapter-axum = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-axum", tag = "v1.0.1", default-features = false }
-edgezero-adapter-cloudflare = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-cloudflare", tag = "v1.0.1", default-features = false }
-edgezero-adapter-fastly = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-fastly", tag = "v1.0.1", default-features = false }
-edgezero-adapter-spin = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-spin", tag = "v1.0.1", default-features = false }
-edgezero-cli = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-cli", tag = "v1.0.1", default-features = false }
-edgezero-core = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-core", tag = "v1.0.1", default-features = false }
+edgezero-adapter-axum = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-axum", tag = "v1.1.0", default-features = false }
+edgezero-adapter-cloudflare = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-cloudflare", tag = "v1.1.0", default-features = false }
+edgezero-adapter-fastly = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-fastly", tag = "v1.1.0", default-features = false }
+edgezero-adapter-spin = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-adapter-spin", tag = "v1.1.0", default-features = false }
+edgezero-cli = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-cli", tag = "v1.1.0", default-features = false }
+edgezero-core = { git = "https://github.com/IABTechLab/edgezero", package = "edgezero-core", tag = "v1.1.0", default-features = false }
 fastly = "=0.13.3"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # GVL-archive build gate: brotli-11 compressed-bundle pass in

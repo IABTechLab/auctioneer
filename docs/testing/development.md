@@ -26,20 +26,20 @@ The field-metadata compiler tests require `rust-src` with the pinned toolchain:
 their diagnostics include standard-library source excerpts. CI installs the same
 component; do not regenerate snapshots to compensate for missing Rust sources.
 
-The current EdgeZero dependency selects the official `v1.0.1` tag at
+The current EdgeZero dependency selects the official `v1.1.0` tag at
 `https://github.com/IABTechLab/edgezero`, resolved to
-`05dabecf17dcaddb4a2afb1471faf8811b7adbaa`. The tag and resolved commit must both
-match the [approved source contract](../superpowers/specs/2026-12-17-edgezero101-dependency-upgrade-design.md#sdk-identity-and-unavoidable-upstream-constraints).
+`bdda74c12e2a17390cf5104536a5643d769d6bf9`. The tag and resolved commit must both
+match the [approved source contract](../superpowers/specs/2026-12-23-edgezero110-target-amendment.md).
 A missing object or moved tag blocks acquisition; do not silently select
 another revision. Resolve the actual fetched checkout for
 SDK-dependent tests rather than guessing Cargo's cache directory:
 
 ```sh
 set -euo pipefail
-pin=05dabecf17dcaddb4a2afb1471faf8811b7adbaa
+pin=bdda74c12e2a17390cf5104536a5643d769d6bf9
 metadata=$(mktemp)
 cargo metadata --locked --offline --format-version 1 > "$metadata"
-manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#$pin" '
+manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#$pin" '
   [.packages[] | select(.name == "edgezero-cli")]
   | if length == 1 and .[0].source == $source
       and (.[0].manifest_path | type == "string")

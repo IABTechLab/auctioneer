@@ -1062,3 +1062,72 @@ The no-feature code, import wiring and raw JSON fixtures are unchanged; their
 earlier 22-case, 20-case and fixture-gate results retain their recorded scope and
 were not rerun. Wider owner/public suites were not repeated for this private
 parser correction. The new handoff records final hashes and the correction diff.
+
+## 2026-12-23 EdgeZero release target verification
+
+The [target amendment](../../superpowers/specs/2026-12-23-edgezero110-target-amendment.md)
+selects v1.1.0 at `bdda74c12e2a17390cf5104536a5643d769d6bf9`. This local,
+uncommitted checkpoint starts at `23e5d8147c69be8f09b19b82652a20e9de6874ba`.
+It does not claim hosted execution at a new publication commit.
+
+CREATOR's implementer executed these serialized checks using --locked, the
+retained incremental target and selected toolchain. The actual new SDK checkout
+was derived from locked metadata and its Git HEAD verified. Private
+upgrade-run/edgezero110/implementation records commands, environments, per-run
+tracked-diff SHA-256, raw log digests, exits and dispatched rosters.
+
+| Check | Executed command | Actual result |
+| --- | --- | --- |
+| identity-final | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli sdk_identity` | test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 848 filtered out; finished in 0.01s |
+| codec-pins | `cargo test --locked -p auctioneer-core --test codec_pins` | test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s |
+| config-sdk | `cargo test --locked -p auctioneer-core --lib config::sdk::tests::` | test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 686 filtered out; finished in 0.01s |
+| runtime-contracts-green | `cargo test --locked -p auctioneer-core --test edgezero_fanout --test resolve_runtime_config --test runtime_config_failclosed --test config_degradation_warning` | test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s; test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s; test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s; test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s |
+| config-parse-diagnostics | `cargo test --locked -p auctioneer-core --test config_parse_factor production_resolution_` | test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.24s |
+| resource-profile | `cargo test --locked -p auctioneer-adapter-axum --test resource_profile` | test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s |
+| qualification-public | `cargo test --locked -p auctioneer-cli --test qualification_harness --test qualification_cli --test qualification_evidence` | test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s; test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s; test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s |
+| fastly-helper | `cargo test --locked -p auctioneer-cli --no-default-features --features fastly-package-check --bin auctioneer-fastly-build --target aarch64-apple-darwin` | test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s |
+| historical-bindings | `cargo test --locked -p auctioneer-cli --bin auctioneer-cli -- bidders::resources::review::tests::baseline_sdk_pairs_remain_bound_to_both_frozen_blobs bidders::resources::review::tests::audit_identity_is_bound_to_baseline_lock_sdk_and_declared_compiler_independently bidders::resources::tests::compiled_source_identity_ --test-threads=1` | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 851 filtered out; finished in 5.96s |
+| typed-validation-final | `cargo test --locked -p auctioneer-core --test runtime_config_failclosed typed_sdk_validation_redacts_paths_and_values_before_runtime_refusal` | test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.01s |
+| clippy-core-tests-final | `cargo clippy --locked -p auctioneer-core --lib --tests -- -D warnings` | exit 0 |
+| clippy-cli-tests-final | `cargo clippy --locked -p auctioneer-cli --bin auctioneer-cli --tests -- -D warnings` | exit 0 |
+| clippy-axum-tests | `cargo clippy --locked -p auctioneer-adapter-axum --lib --tests -- -D warnings` | exit 0 |
+| format-check | `cargo fmt --all -- --check` | exit 0 |
+| locator-syntax | `bash -n .github/workflows/scripts/test/locate-pinned-sdk.sh` | exit 0 |
+
+The primary focused rosters total 157 cases; final identity eight and typed
+validation one are repeats. Required cases were not ignored. Clippy compiles
+tests; it does not execute their full suites.
+
+Before production migration, RED identity checks executed eight cases (two pass,
+six fail; 848 filtered). The independent previous-release current rejection also
+failed (one fail; 855 filtered), observing the old reader's v1.0.1 acceptance.
+The first runtime batch retained the expected diagnostic incompatibility:
+`config store extraction failed: Validation` replaces the old string ending
+` at runtime`. Only that expectation/comment and two matching reason literals
+in config_parse_factor changed; resource/cleanup/workload and status/no-bid
+assertions remain intact.
+
+Initial identity/codec/SDK checks used tracked patch
+`ee614519a8f45d959bf2fd58a83d4a9dda56b49dd6d790431945ebc800142067`.
+The succeeding runtime, allocation, profile, qualification, helper and historical
+binding checks used `eb508306406d09f49c349b5e6e92c8fd095d3a9da6e2ee910a8d1de82ff0c8ea`.
+Later edits only imported the diagnostic type, simplified test error extraction
+and made the synthetic lock-version integer explicit. Core strict Clippy passed
+at `5b99c5153f2105bda8ce89f19799ec167ecef7d5055476aa1b60437e26256d27`.
+Final CLI/Axum Clippy, formatting, identity and typed-validation checks passed
+at `5a713433727892e168728b612c6a3ba97260e2299c22a8c014a9729b3f2499f5`.
+These are full-index tracked-diff hashes over the starting commit. Subsequent
+documentation does not promote earlier checks to execution at a later head.
+
+Locked metadata has 441 package entries and 413 registry entries; every registry
+block is byte-identical to the starting lock. All ten SDK entries resolve to one
+official v1.1.0 source. Workspace metadata population and selected feature sets
+agree, after exact SDK-source normalization, with retained earlier full metadata.
+This is an advisory comparison of an historical acquisition superset, not
+binary/source equivalence or final nine-root normal/build graph acceptance.
+
+Full current-publication CI, final dependency guards and maintenance TLS source
+correspondence remain pending. Earlier 25-job matrices, compiler/layout witnesses
+and the two spent live refreshes retain their original scopes. No new provider,
+vendor, guest, container, deployment or IAB request ran. The accepted historical
+v224 exception and original failed byte comparison remain unchanged.

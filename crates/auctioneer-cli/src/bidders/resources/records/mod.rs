@@ -1517,7 +1517,7 @@ mod tests {
         assert_eq!(
             core_sources,
             [
-                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9"
             ]
         );
         let mut features = vec!["application".to_owned()];

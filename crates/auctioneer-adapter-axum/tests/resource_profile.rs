@@ -559,7 +559,7 @@ mod tests {
         let lock: toml::Value = toml::from_str(include_str!("../../../Cargo.lock")).unwrap();
         assert_eq!(
             profile["edgezero_pin"],
-            "05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+            "bdda74c12e2a17390cf5104536a5643d769d6bf9"
         );
         for sdk in ["edgezero-core", "edgezero-adapter-axum"] {
             let declaration = &manifest["workspace"]["dependencies"][sdk];
@@ -567,7 +567,7 @@ mod tests {
                 declaration["git"].as_str(),
                 Some("https://github.com/IABTechLab/edgezero")
             );
-            assert_eq!(declaration["tag"].as_str(), Some("v1.0.1"));
+            assert_eq!(declaration["tag"].as_str(), Some("v1.1.0"));
             assert!(declaration.get("rev").is_none());
             assert!(declaration.get("branch").is_none());
             let packages: Vec<_> = lock["package"]
@@ -580,7 +580,7 @@ mod tests {
             let source = packages[0]["source"].as_str().unwrap();
             assert_eq!(
                 source,
-                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9"
             );
             assert_eq!(
                 profile["edgezero_pin"].as_str(),

@@ -27,9 +27,9 @@ mod tests {
 
     /// The release identity every SDK package must resolve to, selected by
     /// package name or source provenance so renames cannot evade the check.
-    const EDGEZERO_REV: &str = "05dabecf17dcaddb4a2afb1471faf8811b7adbaa";
+    const EDGEZERO_REV: &str = "bdda74c12e2a17390cf5104536a5643d769d6bf9";
     const EDGEZERO_REPOSITORY: &str = "https://github.com/IABTechLab/edgezero";
-    const EDGEZERO_TAG: &str = "v1.0.1";
+    const EDGEZERO_TAG: &str = "v1.1.0";
 
     /// The tuple `Cargo.lock` must resolve. Every exact version here is
     /// upstream's: auctioneer asserts them, it does not declare them.
@@ -122,7 +122,7 @@ mod tests {
                 {
                     "name": "edgezero-core",
                     "version": "0.1.0",
-                    "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+                    "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9"
                 },
                 {
                     "name": "unrelated-package",
@@ -174,7 +174,7 @@ mod tests {
         fixture["package"][0]["name"] = serde_json::json!("renamed-sdk-package");
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][0]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#0123456789abcdef0123456789abcdef01234567"
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#0123456789abcdef0123456789abcdef01234567"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }
@@ -214,7 +214,7 @@ mod tests {
         let mut fixture = source_fixture();
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][0]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }
@@ -224,7 +224,7 @@ mod tests {
         let mut fixture = source_fixture();
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][0]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#ea2549fb13728debf5afc34da2e70593061aa05f"
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#ea2549fb13728debf5afc34da2e70593061aa05f"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }
@@ -234,7 +234,7 @@ mod tests {
         let mut fixture = source_fixture();
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][0]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#bdda74c12e2a17390cf5104536a5643d769d6bf9"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }
@@ -244,7 +244,7 @@ mod tests {
         let mut fixture = source_fixture();
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][0]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero?rev=05dabecf17dcaddb4a2afb1471faf8811b7adbaa#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+            "git+https://github.com/IABTechLab/edgezero?rev=bdda74c12e2a17390cf5104536a5643d769d6bf9#bdda74c12e2a17390cf5104536a5643d769d6bf9"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }
@@ -254,7 +254,7 @@ mod tests {
         let mut fixture = source_fixture();
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][0]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#0123456789abcdef0123456789abcdef01234567"
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#0123456789abcdef0123456789abcdef01234567"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }
@@ -276,7 +276,7 @@ mod tests {
         let mut fixture = source_fixture();
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][0]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero.git?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+            "git+https://github.com/IABTechLab/edgezero.git?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }
@@ -287,11 +287,11 @@ mod tests {
         fixture["package"].as_array_mut().expect("package array").push(serde_json::json!({
             "name": "edgezero-adapter-axum",
             "version": "0.1.0",
-            "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa"
+            "source": "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9"
         }));
         assert_eq!(fixture_issue(&fixture), Ok(()));
         fixture["package"][2]["source"] = serde_json::json!(
-            "git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#0123456789abcdef0123456789abcdef01234567"
+            "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#0123456789abcdef0123456789abcdef01234567"
         );
         assert_eq!(fixture_issue(&fixture), Err("wrong SDK source"));
     }

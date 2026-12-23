@@ -520,3 +520,38 @@ remain validated as part of the canonical path. Independent controls retain both
 required payloads while changing each selected header's format/version and prefix;
 valid USTAR split names and empty-prefix legacy/GNU headers remain accepted. The
 rebuilt checker still accepts the complete retained genuine vendor archive.
+
+## 2026-12-23 release target supersession
+
+The [target amendment](../../superpowers/specs/2026-12-23-edgezero110-target-amendment.md)
+selects official [EdgeZero v1.1.0](https://github.com/IABTechLab/edgezero/releases/tag/v1.1.0)
+at `bdda74c12e2a17390cf5104536a5643d769d6bf9`. Earlier records retain their
+original SDK endpoints and execution scopes.
+
+All six workspace declarations preserve their feature policy and select the new
+tag. Locked metadata resolves all ten SDK package entries to that official source.
+The lock retains 441 packages and all 413 registry blocks byte-for-byte, including
+versions, checksums and dependency edges. Non-source SDK lock changes remove only
+Spin's unused serde_json/thiserror edges and core's unused http-body edge. Seven
+unrelated Windows edge choices from the selective resolver were restored to the
+original blocks, accepted by locked metadata and focused compilation. The dated
+registry cutoff is unchanged.
+
+Current acquisition, resource-profile and qualification identities move together.
+Historical readers retain exactly bound v1.0.1, v1.0.0 and supported immutable
+revision inputs, with independent current-mode and crossed frozen-blob refusals.
+Auctioneer implements none of the changed custom CLI Adapter methods, and its
+public run_* wrappers retain their signatures and default-based argument behavior.
+
+The root and required-secret control explicitly retain empty validation-diagnostic
+metadata. Typed validation exposes no unregistered field path. The direct SDK
+extractor control accepts valid configuration, rejects semantic errors with a
+generic 503 without paths or chosen values, and preserves Auctioneer's malformed
+500. Three adjacent expected diagnostic strings follow that contract, retaining
+all deserialization, status, privacy/no-bid, allocation and cleanup assertions.
+No event, timing, delivery-compression or outbound destination opt-in is enabled.
+
+The [verification addendum](edgezero101-upgrade-verification.md#2026-12-23-edgezero-release-target-verification)
+distinguishes execution from this source audit. Historical captures, layouts and
+refreshes retain their original identities; none establishes new-source layout,
+provider execution or complete qualification.

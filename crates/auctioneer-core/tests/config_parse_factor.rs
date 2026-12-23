@@ -1050,7 +1050,7 @@ mod tests {
                 .expect("the semantic activation refusal must be reached");
             assert_production_error(
                 &Fixture::new(&envelope(&data)),
-                "config store extraction failed: Validation at runtime",
+                "config store extraction failed: Validation",
             );
         }
         let mut oversized_modules = complete;
@@ -1120,7 +1120,7 @@ mod tests {
                         "aliases": {"fake_private_alias_canary": "fake_unregistered_base"},
                     },
                 }),
-                "config store extraction failed: Validation at runtime",
+                "config store extraction failed: Validation",
             ),
         ] {
             if data.pointer("/host/aliases").is_some() {

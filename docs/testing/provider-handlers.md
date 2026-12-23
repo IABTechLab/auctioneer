@@ -40,11 +40,13 @@ The SDK archive tests are ordinary Rust unit tests, including in workspace
 explicit `EDGEZERO_SDK_ROOT`, or discover the dependency checkout through locked,
 offline Cargo metadata. A missing or invalid root fails rather than skips.
 The checkout must come from the official
-[IABTechLab/edgezero `v1.0.1` release](https://github.com/IABTechLab/edgezero/tree/05dabecf17dcaddb4a2afb1471faf8811b7adbaa)
-at exactly `05dabecf17dcaddb4a2afb1471faf8811b7adbaa`, with lock source
-`git+https://github.com/IABTechLab/edgezero?tag=v1.0.1#05dabecf17dcaddb4a2afb1471faf8811b7adbaa`. Follow the
+[IABTechLab/edgezero `v1.1.0` release](https://github.com/IABTechLab/edgezero/tree/bdda74c12e2a17390cf5104536a5643d769d6bf9)
+at exactly `bdda74c12e2a17390cf5104536a5643d769d6bf9`, with lock source
+`git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9`. Follow the
 [fresh-checkout bootstrap](development.md#fresh-checkout) before offline runs;
 an empty cache cannot fetch a Git revision in offline mode.
+The [release target amendment](../superpowers/specs/2026-12-23-edgezero110-target-amendment.md)
+records this SDK selection and preserves the existing validation gates.
 Historical evidence retains the SDK revision it actually exercised; this
 dependency update does not requalify those captures for a new executable.
 CI restores the Cargo cache and toolchain, fetches with `--locked`, installs

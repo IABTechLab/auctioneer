@@ -105,6 +105,7 @@ mod config_contract {
         AppConfigLoadOptions, AppConfigMeta, SecretField, load_app_config_with_options,
     };
     use edgezero_core::blob_envelope::BlobEnvelope;
+    use edgezero_core::config_diagnostics::ApprovedDiagnostic;
     use serde::Deserialize as _;
     use serde_json::json;
     use std::borrow::Cow;
@@ -1050,6 +1051,10 @@ mod config_contract {
     }
 
     impl AppConfigMeta for RequiredSecretControl {
+        fn validation_diagnostics() -> &'static [ApprovedDiagnostic] {
+            &[]
+        }
+
         fn secret_fields() -> Vec<SecretField> {
             use edgezero_core::app_config::SecretKind;
             use edgezero_core::app_config::{SecretField, SecretPathSegment};

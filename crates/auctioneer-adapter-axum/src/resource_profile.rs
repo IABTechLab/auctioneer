@@ -21,7 +21,7 @@ use sha2::{Digest as _, Sha256};
 use std::io::{self, Write as _};
 
 const MAX_OUTPUT_BYTES: usize = 0x8000;
-const EDGEZERO_PIN: &str = "05dabecf17dcaddb4a2afb1471faf8811b7adbaa";
+const EDGEZERO_PIN: &str = "bdda74c12e2a17390cf5104536a5643d769d6bf9";
 
 // Exhaustive destructuring makes new runtime terms a compile error here. The
 // original fields retain their owning types, including every integer width.
