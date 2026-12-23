@@ -98,3 +98,37 @@ native/error utilities. Tool and dependency declarations remain sources of truth
   Do not rerun either spent forced IAB refresh without a direct user decision.
 - [ ] Retain caches/evidence and preserve the original main state. No merge,
   approval, thread resolution or issue closure.
+
+## Task 4: Complete the CI archive-check port
+
+This corrects the remaining inline Python identified by the user. It completes
+the existing Python-removal scope and preserves the archive contract.
+
+**Files**
+- Modify: crates/auctioneer-cli/Cargo.toml (private optional archive-check feature).
+- Modify: crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs.
+- Create: an ordinary archive-check module beneath that binary.
+- Modify: .github/workflows/scripts/ci-fastly/measure-package.sh.
+- Modify: .github/workflows/ci-fastly.yml (feature-specific helper test dispatch).
+- Modify: the two existing source-binding fixtures in providers/preparation.rs
+  and qualification/harness/native/system.rs for the new module.
+- Append: the existing source-audit and verification records, and update current
+  development instructions for the new checker command.
+
+- [ ] Port every canonical-member, type, duplicate, byte-comparison and WASM
+  assertion from the full current Python block; retain shell measurement exactly.
+- [ ] Establish meaningful RED at verification behavior, then pass independent
+  positive and refusal tests, including missing/extra/duplicate members, unsafe
+  paths/types, altered canonical bytes, invalid WASM and malformed gzip/TAR.
+- [ ] Preserve no-feature helper tests/default CLI behavior; run feature-enabled
+  helper tests and strict Clippy with --locked and explicit host target.
+- [ ] Run affected source-binding controls, the source-import gate, fixture gate,
+  formatting and shell syntax checks; verify actual dispatch counts.
+- [ ] Confirm no Python remains in active Fastly scripts/workflow/helper code,
+  no registry identity or Cargo.lock change, and no application activation.
+- [ ] Freeze the exact diff and receipts; obtain SPEC then fresh QUALITY review.
+  Commit normally, push to the existing rebased PR and reply in the original
+  No python thread without resolving it.
+- [ ] Record the user's exact archive exception and independently check final-head
+  correspondence. Run final-head dependency guards and rely on CI for the full
+  prescribed matrix; make no further forced IAB refresh.

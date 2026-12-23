@@ -486,3 +486,37 @@ The removed Python source remains in the Git parent; private
 `upgrade-run/rust-fastly-helper/task2/coverage-map.json` retains its ten
 methods/subcases mapped to 21 Rust tests. Current instructions use Rust packaging.
 See [scoped results](edgezero101-upgrade-verification.md#2026-12-22-rust-fastly-packaging-integration).
+
+## 2026-12-22 CI archive-verification completion
+
+The remaining inline Python in measure-package.sh is replaced by the existing
+private helper's verify-package mode. Its fastly-package-check feature enables
+only the existing optional tar and flate2 dependencies. No dependency declaration,
+lockfile byte, operator default or application feature changes. The shell
+measurement/output/summary prefix and all size, time, upload, guest and vendor
+gates remain unchanged.
+
+The ordinary [package module](../../../crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs)
+streams both canonical files through fixed buffers without extracting members.
+It checks raw names, normalized directory duplicates, regular-file types, bytes,
+WASM magic/version and the complete gzip/TAR footer. Supported representations
+are ordinary/NUL and contiguous regular files with optional bare or slash-suffixed
+canonical directories. GNU/PAX extensions, sparse records, links, special types
+and lexical aliases refuse explicitly; this is narrower than Python's general
+TAR support. The retained genuine vendor archive uses the supported representation
+and passes the rebuilt checker from a disposable fixture CWD. That functional
+compatibility check is not a new vendor build or guest execution.
+
+Both preparation input loops and all three native source-fixture/watch loops
+include the new module. Existing independent mutation, removal, restoration,
+index-replacement, symlink and legacy-root controls remain. Historical source
+and evidence paragraphs above retain their original scope and bytes.
+
+### Prefix-format correction
+
+The checker requires every raw prefix byte to be zero whenever the locked TAR
+parser does not recognize exact USTAR magic/version. Recognized USTAR prefixes
+remain validated as part of the canonical path. Independent controls retain both
+required payloads while changing each selected header's format/version and prefix;
+valid USTAR split names and empty-prefix legacy/GNU headers remain accepted. The
+rebuilt checker still accepts the complete retained genuine vendor archive.

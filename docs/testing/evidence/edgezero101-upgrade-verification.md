@@ -1008,3 +1008,57 @@ Both authorized forced runs were subsequently spent at the previous publication
 head. The original v224 archive comparison remains FAIL and its exception remains
 unapproved; old TLS evidence is not new-head execution. Final-head correspondence,
 dependency guards and full CI remain pending with their publication owners.
+
+## 2026-12-22 CI archive-verification completion
+
+The inline measurement-script Python is now covered by the Rust removal. Source
+is 5ee13ec340a5deda2c2123c1f3e81d27c2165536 plus this scoped patch; private
+upgrade-run/fastly-package-check/implementation/ retains exact argv, environment,
+exit statuses, actual rosters, RED output, coverage mapping and source/patch hashes.
+Cargo used --locked, two jobs and the retained incremental target.
+
+| Executed command/check | Exit and actual result |
+| --- | --- |
+| Archive-verifier RED, package::tests:: | 101; 1 valid case passed and 6 refusal cases failed; 21 filtered |
+| Host helper tests with fastly-package-check, ambient WASIp1 target | 0; 30 passed, none filtered |
+| Host helper tests without archive feature, ambient WASIp1 target | 0; 22 passed, none filtered |
+| Preparation and native-system owner selectors | 0; 80 passed (31 + 49), 775 filtered, none ignored |
+| qualification_cli, qualification_evidence, qualification_harness | 0; respectively 15, 5 and 8 passed, none filtered |
+| Provider test_isolation | 0; 20 passed, none filtered |
+| Strict helper Clippy in both feature states; operator CLI with tests | 0 each |
+| Rebuilt checker against retained genuine vendor gzip/TAR | 0; both canonical members verified from disposable fixture files |
+| No-default operator help; metadata/default-run; archive feature tree | 0 each; application disabled, operator default retained |
+| Raw JSON fixture gate and rejection controls; formatting; script/workflow shell syntax; active Fastly Python scan | 0 each |
+
+Both helper graphs retain the original 21 executed cases. Enabled coverage adds
+eight archive cases and typed verification routing; disabled coverage adds one
+routing-refusal case. The coverage map records independent member, type, path,
+canonical-byte, WASM and compression/footer mutations, including extension records
+with both required payloads intact. Initial strict-lint findings were fixed before
+the final passing runs without lint allowances. Cargo.lock is byte-identical,
+preserving every package identity. Current application fixtures, the normal guest
+build/install modules and the narrow source ignore exception are unchanged.
+
+This is local functional archive compatibility, not new vendor packaging,
+Viceroy execution, hosted checks or complete qualification. Full final-head CI,
+dependency guards and historical refresh/source correspondence remain separately
+owned. No provider SDK, container, deployment or additional IAB refresh ran here.
+The user subsequently accepted the exact historical v224 exception in the
+[recorded decision](https://github.com/IABTechLab/auctioneer/pull/289#issuecomment-7982079602).
+The original archive comparison remains FAIL with an accepted exception. Committed
+archives and both spent refresh observations remain unchanged.
+
+### Prefix-format correction
+
+Private implementation/quality-prefix-fix records the QUALITY correction without
+changing the initial handoff, patch or receipts. The exact refusal regression
+first failed (1 case, 31 filtered), then passed after fallback prefixes were
+required to be empty. Final feature-enabled helper tests passed all 32 cases,
+retaining the initial 30 and adding independent prefix refusal/acceptance controls.
+Strict helper Clippy, rebuilt genuine-vendor archive verification and formatting
+passed; the two exact source-binding parents passed (853 filtered, none ignored).
+
+The no-feature code, import wiring and raw JSON fixtures are unchanged; their
+earlier 22-case, 20-case and fixture-gate results retain their recorded scope and
+were not rerun. Wider owner/public suites were not repeated for this private
+parser correction. The new handoff records final hashes and the correction diff.

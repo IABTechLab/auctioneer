@@ -2132,6 +2132,7 @@ pub(super) mod tests {
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs",
         ] {
             let destination = root.path().join(relative);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -2227,6 +2228,7 @@ pub(super) mod tests {
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs",
         ] {
             let path = plan.repo_root.join(relative);
             assert!(

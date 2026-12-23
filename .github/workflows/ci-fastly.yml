@@ -70,7 +70,7 @@ jobs:
 
       # fastly.toml's build script targets wasm32-wasip1.
       - name: Test the Cargo packaging helper
-        run: cargo test --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple
+        run: cargo test --locked --package auctioneer-cli --no-default-features --features fastly-package-check --bin auctioneer-fastly-build --target host-tuple
 
       - name: Add the wasm32-wasip1 target
         run: rustup target add wasm32-wasip1

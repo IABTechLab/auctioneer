@@ -183,7 +183,7 @@ helper belongs to the existing CLI package and needs no application features.
 From the workspace root:
 
 ```sh
-cargo test --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple
+cargo test --locked --package auctioneer-cli --no-default-features --features fastly-package-check --bin auctioneer-fastly-build --target host-tuple
 fastly compute build --dir crates/auctioneer-adapter-fastly --package-name auctioneer
 fastly compute serve --dir crates/auctioneer-adapter-fastly
 ```
@@ -195,6 +195,21 @@ The manifest uses Fastly's Other frontend with this explicit native bootstrap:
 ```sh
 cargo run --locked --package auctioneer-cli --no-default-features --bin auctioneer-fastly-build --target host-tuple
 ```
+
+CI checks the vendor archive without extraction using the same private binary:
+
+```sh
+cargo run --locked --package auctioneer-cli --no-default-features --features fastly-package-check --bin auctioneer-fastly-build --target host-tuple -- verify-package crates/auctioneer-adapter-fastly/pkg/auctioneer.tar.gz
+```
+
+Run this check from the workspace root after the vendor build. It compares both
+canonical manifest and guest files in fixed buffers and checks the WASM header.
+Supported TAR members are ordinary/NUL and contiguous regular files plus the
+two optional canonical directories (bare or single slash suffixed). GNU/PAX
+extensions, sparse records, links, special files and lexical aliases are refused;
+they are unnecessary for the vendor's short canonical names. Complete gzip
+checksums and the TAR footer are checked, including hidden trailing content.
+The private feature enables only the existing optional archive dependencies.
 
 The explicit host target overrides an ambient Cargo guest target. The helper
 selects its explicit WASIp1 release build independently, without application

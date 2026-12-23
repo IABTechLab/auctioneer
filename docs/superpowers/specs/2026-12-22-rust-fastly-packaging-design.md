@@ -124,3 +124,39 @@ new-head execution.
 
 No merge, formal approval, thread resolution, deployment, issue closure or
 operator-state migration is included in the Rust-helper authorization.
+
+## Completion: CI archive inspection without Python
+
+The inline Python in .github/workflows/scripts/ci-fastly/measure-package.sh is
+part of the approved Python removal and must also be replaced. Keep its shell
+size measurement, ceiling, GITHUB_OUTPUT and GITHUB_STEP_SUMMARY behavior.
+
+Add a verify-package mode to the existing private Rust helper, behind a private
+fastly-package-check feature that enables the CLI's existing optional tar and
+flate2 dependencies. Keep normal no-argument building, default CLI selection and
+application-feature activation unchanged. Add no package, version, source,
+dependency declaration or lockfile edge.
+
+The Rust checker reads the gzip/TAR package without extracting it. Preserve the
+canonical archive contract: exactly the manifest and WASM regular files at their
+existing auctioneer/ names; only the two existing directory names; no duplicate
+member names after trailing-slash normalization, foreign names, aliases, links
+or special files. Compare both members with their canonical build files and
+independently verify the WASM magic/version. Refuse malformed archive/compression
+and ambiguous metadata rather than accepting an alternate interpretation.
+Preserve valid vendor archives and record any unsupported format discovered
+before changing its contract. Stream payload comparison rather than allocating
+complete WASM copies.
+
+CI dispatches the archive-feature helper tests, and the existing measurement
+script invokes its verification mode with the explicit native host target.
+Preserve every vendor, guest, upload, size and time gate. Extend each existing
+source-binding fixture/watch to every new helper input. Keep historical evidence
+as originally recorded and append the correction and actual dispatch results.
+
+The user separately accepted the exact recorded v224 difference: both historical
+refresh observations removed only vendor 892, with the previously recorded
+baseline and observed hashes. The original comparison remains FAIL with an
+accepted exception; committed archives remain unchanged. This acceptance grants
+no additional refresh. Final-head source/dependency correspondence and current CI
+remain independent verification requirements.

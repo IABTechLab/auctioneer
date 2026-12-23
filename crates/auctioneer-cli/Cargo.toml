@@ -14,6 +14,8 @@ workspace = true
 
 [features]
 default = ["application"]
+# Private native CI archive inspection; independent of the application graph.
+fastly-package-check = ["dep:tar", "dep:flate2"]
 # Weak forwarding keeps maintenance tests independent of embedded application data.
 test-support = ["auctioneer-core?/test-support"]
 # Repair/reference commands must build without the embedded config build script.

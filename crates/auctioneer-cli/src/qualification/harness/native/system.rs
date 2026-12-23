@@ -1424,6 +1424,7 @@ mod tests {
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs",
         ] {
             write(
                 root.path(),
@@ -1705,6 +1706,7 @@ mod tests {
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs",
         ] {
             assert_fastly_source_binding(root.path(), relative, &initial, &supervisor).await;
         }
@@ -1793,6 +1795,7 @@ mod tests {
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
             "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs",
             "crates/auctioneer-config-data/data/product-defaults.toml",
             ".cargo/config.toml",
             "crates/sample/src/lib.rs",
