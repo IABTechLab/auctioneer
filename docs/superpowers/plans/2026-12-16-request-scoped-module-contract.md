@@ -823,9 +823,21 @@ settings schemas. The sibling module endpoint field must use the same
 existing object guard without changing bidder-owned endpoint parsing. First
 publish the positional-TOML controls on the unmodified decoder; each checks
 an adjacent valid table, an exact positional array and an array with trailing
-elements. These are expected functional RED, not executed evidence yet.
-Then bind the existing `ObjectFields`/`deserialize_fields` seam and require
-hosted GREEN with every assertion unchanged. Add literal `syn` expression
+elements. Hosted RED is confirmed at `5a9084cd`, secure job `158830796226`:
+`cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`
+exited 101 with `test result: FAILED. 464 passed; 5 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 4.52s`. All five new families reached
+`unwrap_err()` on an accepted positional declaration, not a compile/setup
+failure; their trailing-element rows remain required in GREEN. Both new
+codegen cases and the strengthened discovery controls passed in that run.
+The subsequent repair uses `ObjectFields`/`deserialize_fields` with Serde's
+remote-Self field decoder for the four new DTOs, and
+`deserialize_optional_object` on only the module endpoint field. Field defaults
+and bidder-owned endpoint behavior remain unchanged. An absent module endpoint
+serializes by omission, like the adjacent optional object, so its JSON round-trip
+does not emit a null that the strict guard rejects. Add the adjacent three-role
+absence round-trip control identified during advisory source review; no existing
+assertion changes. Hosted GREEN remains required. Add literal `syn` expression
 oracles for all facts, both requiredness/precision modes, true/false write
 flags and all stage tokens. Keep the compiled consumer's two owners and
 all factory/lifetime assertions. Independently pin reverse cross-stage

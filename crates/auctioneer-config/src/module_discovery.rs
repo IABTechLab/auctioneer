@@ -368,6 +368,7 @@ mod tests {
     use super::{
         Adapter, Role, build_adapter, feature_environment_key, scan, test_support::Fixture,
     };
+    use crate::module_manifest::Manifest;
     use serde_json::json;
     use std::collections::BTreeSet;
     use std::fs;
@@ -486,6 +487,20 @@ mod tests {
                 set_raw_declaration(&owner, role, "endpoint", declaration);
                 assert_eq!(scan(fixture.root()).unwrap_err(), "invalid module manifest");
             }
+        }
+    }
+
+    #[test]
+    fn absent_module_endpoints_round_trip_through_manifest_serialization() {
+        for role in [Role::Enrichment, Role::Analytics, Role::General] {
+            let fixture = Fixture::new();
+            fixture.add(role, "fake_owner");
+            let found = scan(fixture.root()).unwrap();
+            let manifest = found.manifests().get("fake_owner").unwrap();
+            assert!(manifest.endpoint.is_none());
+            let serialized = serde_json::to_value(manifest).unwrap();
+            let restored: Manifest = serde_json::from_value(serialized).unwrap();
+            assert!(restored.endpoint.is_none());
         }
     }
 
