@@ -804,6 +804,15 @@ unknown/incomplete entries and unchanged recipient classes. Hosted GREEN,
 live protected views, admission/funding and executor acceptance remain open;
 the checkpoint does not complete Task 6 or authorize module activation.
 
+The first implementation head `b372f911` exposed an author-owned feature-scope
+failure in Spin's existing secret-declaration test and all three guest checks:
+the two discovery-only methods were unused without `build-support`, and the
+unchanged warning policy refused the build. Keep the shared types data-only
+and the same validation predicate in the already gated discovery module;
+do not add public runtime helpers or lint allowances to hide that failure.
+The repair changes no assertion, feature declaration or validation outcome.
+Current-head hosted verification remains required.
+
 Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
 root, neutral ordered module model, strict production-root declarations and
 quote/syn settings/source generation are implemented. The existing settings

@@ -1,8 +1,6 @@
 //! Immutable, exact input requirements for local General stages.
 
-use super::GeneralStage;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 /// The closed protected-fact vocabulary; declarations never grant access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -18,15 +16,6 @@ pub enum GeneralFact {
     DeviceIpv6,
     SourceTid,
     ImpressionTids,
-}
-
-impl GeneralFact {
-    const fn is_geo(self) -> bool {
-        matches!(
-            self,
-            Self::UserCoordinates | Self::DeviceCoordinates | Self::DeviceIpv4 | Self::DeviceIpv6
-        )
-    }
 }
 
 /// Required facts gate invocation; optional facts may remain absent.
@@ -61,21 +50,4 @@ pub struct GeneralFactRequirement {
 pub struct GeneralStageInputs {
     pub facts: Vec<GeneralFactRequirement>,
     pub may_add_blocking: bool,
-}
-
-impl GeneralStageInputs {
-    pub(crate) fn valid_for(&self, stage: GeneralStage) -> bool {
-        let request_stage = matches!(
-            stage,
-            GeneralStage::ProcessedAuctionRequest | GeneralStage::BidderRequest
-        );
-        if !request_stage && (!self.facts.is_empty() || self.may_add_blocking) {
-            return false;
-        }
-        let mut seen = BTreeSet::new();
-        self.facts.iter().all(|requirement| {
-            seen.insert(requirement.fact)
-                && requirement.fact.is_geo() == requirement.precision.is_some()
-        })
-    }
 }
