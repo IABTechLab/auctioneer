@@ -861,6 +861,17 @@ and the compiled consumer's two owners. Publish the outer-provenance RED before
 the field guard, then require full current-head hosted GREEN. These controls
 and wording fixes do not deliver the still-open live executor/protected gates.
 
+Hosted residual RED at `11fc5b8c`, secure job `158925954558`, is confirmed:
+`cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`
+exited 101 with `test result: FAILED. 471 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 12.62s`. The sole failure reached
+`unwrap_err()` on accepted outer `provenance = ["local"]`; it was not a
+compiler/setup failure. The trailing row and later roles were not reached in
+RED and remain required in GREEN. The new single-stage correspondence case
+passed in that same run. The subsequent module-field-only repair uses
+`deserialize_object`, with no default, shared-type change or assertion change.
+Full repair-head hosted GREEN and independent acceptance remain required.
+
 Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
 root, neutral ordered module model, strict production-root declarations and
 quote/syn settings/source generation are implemented. The existing settings
