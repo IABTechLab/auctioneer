@@ -8,6 +8,7 @@ pub use crate::general_contract::{
     RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
 };
 pub use crate::general_membership::{GeneralMembership, GeneralMembershipError, GeneralSelection};
+pub use crate::general_plan::GeneralPlan;
 
 include!(concat!(env!("OUT_DIR"), "/module_general.rs"));
 

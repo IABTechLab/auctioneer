@@ -20,7 +20,7 @@ mod tests {
     use auctioneer_config_data::types::{BidderImplementationBinding, TriState};
     use auctioneer_exchange::AuctionError;
     use auctioneer_privacy::{
-        HostRestrictionSource, HostRestrictions, UnrestrictedHostRestrictions,
+        Component, HostRestrictionSource, HostRestrictions, UnrestrictedHostRestrictions,
     };
     use auctioneer_provider::BidderName;
     use serde_json::{Value, json};
@@ -72,6 +72,10 @@ mod tests {
                 UnrestrictedHostRestrictions
                     .restrictions(requested_bidder, canonical_implementation)
             }
+        }
+
+        fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
+            None
         }
     }
 

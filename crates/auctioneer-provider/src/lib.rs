@@ -20,6 +20,7 @@ pub mod finalize;
 pub mod general;
 mod general_contract;
 mod general_membership;
+mod general_plan;
 pub mod meta;
 mod module_config;
 pub mod module_settings;

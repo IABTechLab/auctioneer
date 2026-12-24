@@ -37,6 +37,9 @@ pub trait HostRestrictionSource {
         requested_bidder: &str,
         canonical_implementation: &str,
     ) -> HostRestrictions;
+
+    /// Explicit module-role support; absence is not inherited bidder permission.
+    fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions>;
 }
 
 /// Explicit standalone choice imposing no additional host restrictions.
@@ -52,6 +55,11 @@ impl HostRestrictionSource for UnrestrictedHostRestrictions {
             allow_user_fpd: true,
             allow_tid: true,
         }
+    }
+
+    fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
+        // Tests-first checkpoint: module support remains fail-closed.
+        None
     }
 }
 
@@ -127,7 +135,42 @@ mod tests {
     use super::{
         FetchDenial, HostRestrictionSource as _, HostRestrictions, UnrestrictedHostRestrictions,
     };
-    use crate::{AuctionPermissions, PrivacyContext};
+    use crate::{AuctionPermissions, Component, PrivacyContext};
+
+    #[test]
+    fn standalone_module_support_is_explicit_for_each_role_and_never_a_bidder_fallback() {
+        let source = UnrestrictedHostRestrictions;
+        assert_eq!(
+            source.restrictions("fake_bidder", "fake_implementation"),
+            HostRestrictions {
+                allow_fetch: true,
+                allow_ids: true,
+                allow_precise_geo: true,
+                allow_user_fpd: true,
+                allow_tid: true,
+            }
+        );
+        for component in [
+            Component::General("fake_owner"),
+            Component::Rtd("fake_owner"),
+            Component::Analytics("fake_owner"),
+        ] {
+            assert_eq!(
+                source.module_restrictions(component),
+                Some(HostRestrictions {
+                    allow_fetch: true,
+                    allow_ids: true,
+                    allow_precise_geo: true,
+                    allow_user_fpd: true,
+                    allow_tid: true,
+                })
+            );
+        }
+        assert_eq!(
+            source.module_restrictions(Component::Bidder("fake_owner")),
+            None
+        );
+    }
 
     #[test]
     fn host_ceilings_intersect_each_dimension_without_rewriting_gdpr() {

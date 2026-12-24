@@ -1204,6 +1204,38 @@ derived-analytics gate; inline units there vary real resolved TCF/regulatory/
 activity/host inputs and neutral closed reader/recipient declarations/grants.
 The view builder consumes resolved disclosure and does not re-evaluate TCF.
 
+Runtime delivery checkpoint, 2026-12-24: begin the still-open T01/T05 work,
+not another declaration-only repair. The first hosted tests-first batch adds
+14 inline checked-plan controls, 18 local-disclosure/derived-read controls,
+and one explicit standalone module-host support control. Counts are from the
+written case roster before execution, not observed successes. The checked
+plan has private owned order buffers, a shared non-installing admission API,
+and no provider construction or caller-settings lifetime. Its initial bodies
+remain explicitly fail-closed until hosted RED; this is not an active plan.
+The privacy boundary reuses resolved PrivacyContext/TCF/independent policies;
+its initial disclosure and analytics bodies also refuse pending RED. The
+declaration union contains no protected values and uses the single existing
+configuration types re-exported through config-data, not a new dependency or
+another configuration model. The host method is required, with no inherited
+bidder fallback; its initial standalone module answer is explicitly absent
+until the all-role positive is observed RED and implemented. Existing bidder
+ceiling behavior and all old assertions remain unchanged.
+
+Resource audit for that checkpoint confirms these separate live owners must
+be derived and reviewed before activation: plan buffers and active settings;
+one qualified instance per owner; pre-cap participation and fixed writer
+views; prospective request/action/scratch overlap; alias-scoped retained
+blocking state; response candidate/mask overlap; and post-response analytics
+handoff/lifetime. Use existing additive construction/catalog/context inputs,
+not a new pool or a guessed reserve. Inline layout funding does not cover
+buffer contents or factory pointees. String/list settings need their own
+source/destination bound; existing config factors cannot silently stand in
+for that derivation. Charge capacity, not merely length, where the owner can
+retain spare elements. The analytics owner must survive actual successful
+host egress and reserve destination while source storage is live; the
+handler's successful response construction is not that completion signal.
+This audit does not close the funding gate or authorize a numeric premise.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of
