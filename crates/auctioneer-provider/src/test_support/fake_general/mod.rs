@@ -238,6 +238,7 @@ mod tests {
             root: root(),
             impressions: &impressions,
             requested_entries: &entries,
+            data: None,
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
@@ -274,6 +275,7 @@ mod tests {
             receiver: receiver(),
             root: root(),
             impressions: &impressions,
+            data: None,
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
@@ -435,6 +437,7 @@ mod tests {
                     root: root(),
                     impressions: &[],
                     requested_entries: &[],
+                    data: None,
                 },
                 &mut actions
             ),
@@ -446,6 +449,7 @@ mod tests {
                     receiver: receiver(),
                     root: root(),
                     impressions: &[],
+                    data: None,
                 },
                 &mut actions
             ),
@@ -496,6 +500,7 @@ mod tests {
                     root: root(),
                     impressions: &[],
                     requested_entries: &[],
+                    data: None,
                 },
                 &mut actions
             ),
@@ -507,6 +512,7 @@ mod tests {
                     receiver: receiver(),
                     root: root(),
                     impressions: &[],
+                    data: None,
                 },
                 &mut actions
             ),

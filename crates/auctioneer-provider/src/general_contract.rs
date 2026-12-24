@@ -96,11 +96,62 @@ pub struct OwnBlockingState<'a> {
     pub impressions: &'a [ImpressionFacts<'a>],
 }
 
+/// Fixed protected request facts; the exchange builds this minimized view.
+/// Strings borrow canonical typed slots, never raw extensions or fallbacks.
+pub struct GeneralData<'a> {
+    pub user_keywords: Option<&'a str>,
+    pub user_id: Option<&'a str>,
+    pub buyer_uid: Option<&'a str>,
+    pub device_advertising_id: Option<&'a str>,
+    pub user_coordinates: Option<Coordinates>,
+    pub device_coordinates: Option<Coordinates>,
+    pub device_ipv4: Option<Ipv4Fact>,
+    pub device_ipv6: Option<Ipv6Fact>,
+    pub source_tid: Option<&'a str>,
+    pub impression_tids: &'a [ImpressionTid<'a>],
+}
+
+/// Supplied disclosure/transform provenance, never inferred from value equality.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Precision {
+    Exact,
+    Coarse,
+}
+
+/// A typed coordinate pair and its stage-specific precision.
+pub struct Coordinates {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub precision: Precision,
+}
+
+/// Typed IPv4 fact with its retained prefix width and supplied precision.
+pub struct Ipv4Fact {
+    pub address: std::net::Ipv4Addr,
+    pub keep_bits: u8,
+    pub precision: Precision,
+}
+
+/// Typed IPv6 fact with its retained prefix width and supplied precision.
+pub struct Ipv6Fact {
+    pub address: std::net::Ipv6Addr,
+    pub keep_bits: u8,
+    pub precision: Precision,
+}
+
+/// A canonical impression TID at its original scoped index, never renumbered.
+pub struct ImpressionTid<'a> {
+    pub original_index: usize,
+    pub value: &'a str,
+}
+
 /// Processed-request facts before RTD and projection charging.
 pub struct ProcessedFacts<'a> {
     pub root: RootBlocks<'a>,
     pub impressions: &'a [ImpressionFacts<'a>],
     pub requested_entries: &'a [RequestedEntryFacts<'a>],
+    /// `None` when no protected inputs are declared; otherwise a minimized view.
+    pub data: Option<&'a GeneralData<'a>>,
 }
 
 /// Only this receiver's already scrubbed/projected facts.
@@ -108,6 +159,8 @@ pub struct BidderFacts<'a> {
     pub receiver: ReceiverFacts<'a>,
     pub root: RootBlocks<'a>,
     pub impressions: &'a [ImpressionFacts<'a>],
+    /// `None` when no protected inputs are declared; otherwise a minimized view.
+    pub data: Option<&'a GeneralData<'a>>,
 }
 
 /// PBS-named raw response stage; no raw bytes or JSON are exposed.
@@ -291,4 +344,80 @@ pub struct GeneralStageRegistration {
     pub stage: GeneralStage,
     pub facts: &'static [GeneralFactRequirement],
     pub may_add_blocking: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::general::{
+        BidderFacts, Coordinates, GeneralData, ImpressionTid, Ipv4Fact, Ipv6Fact, Precision,
+        ProcessedFacts, ReceiverFacts, RootBlocks,
+    };
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::ptr;
+
+    #[test]
+    fn request_facts_borrow_protected_slots_without_reindexing() {
+        let user_id = String::from("canonical-user");
+        let tid = String::from("scoped-impression");
+        let impression_tids = [ImpressionTid {
+            original_index: 7,
+            value: &tid,
+        }];
+        let data = GeneralData {
+            user_keywords: None,
+            user_id: Some(&user_id),
+            buyer_uid: None,
+            device_advertising_id: None,
+            user_coordinates: Some(Coordinates {
+                latitude: 51.5,
+                longitude: -0.12,
+                precision: Precision::Coarse,
+            }),
+            device_coordinates: None,
+            device_ipv4: Some(Ipv4Fact {
+                address: Ipv4Addr::new(192, 0, 2, 0),
+                keep_bits: 24,
+                precision: Precision::Coarse,
+            }),
+            device_ipv6: Some(Ipv6Fact {
+                address: Ipv6Addr::LOCALHOST,
+                keep_bits: 128,
+                precision: Precision::Exact,
+            }),
+            source_tid: None,
+            impression_tids: &impression_tids,
+        };
+        let processed = ProcessedFacts {
+            root: RootBlocks {
+                advertiser_domains: None,
+                app_bundles: None,
+                categories: None,
+                taxonomy: None,
+            },
+            impressions: &[],
+            requested_entries: &[],
+            data: Some(&data),
+        };
+        let bidder = BidderFacts {
+            receiver: ReceiverFacts {
+                original_index: 7,
+                requested: "fake_alias",
+                canonical: "fake_bidder",
+            },
+            root: processed.root,
+            impressions: &[],
+            data: Some(&data),
+        };
+
+        for received in [processed.data.unwrap(), bidder.data.unwrap()] {
+            assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&data)));
+            assert!(ptr::eq(received.user_id.unwrap(), user_id.as_str()));
+            assert!(ptr::eq(
+                received.impression_tids,
+                impression_tids.as_slice()
+            ));
+            assert_eq!(received.impression_tids[0].original_index, 7);
+            assert!(ptr::eq(received.impression_tids[0].value, tid.as_str()));
+        }
+    }
 }

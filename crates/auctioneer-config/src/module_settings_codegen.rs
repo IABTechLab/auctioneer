@@ -802,8 +802,8 @@ mod tests {
                     } else {
                         None
                     };
-                    if let Some(kind) = kind {
-                        ordered.push(kind);
+                    if let Some(category) = kind {
+                        ordered.push(category);
                     }
                 }
             }

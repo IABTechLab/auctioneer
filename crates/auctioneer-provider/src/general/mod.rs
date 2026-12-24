@@ -2,10 +2,11 @@
 
 pub use crate::general_contract::{
     AggregateActions, AggregateFacts, AttributeBlocks, AttributeMedia, AuctionDecision,
-    BannerBlocks, BidderActions, BidderFacts, BlockingAddition, CandidateFacts, FinalFacts,
-    GeneralError, GeneralFactory, GeneralModule, GeneralRegistration, GeneralStageRegistration,
-    ImpressionFacts, OwnBlockingState, ProcessedActions, ProcessedFacts, RawResponseActions,
-    RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
+    BannerBlocks, BidderActions, BidderFacts, BlockingAddition, CandidateFacts, Coordinates,
+    FinalFacts, GeneralData, GeneralError, GeneralFactory, GeneralModule, GeneralRegistration,
+    GeneralStageRegistration, ImpressionFacts, ImpressionTid, Ipv4Fact, Ipv6Fact, OwnBlockingState,
+    Precision, ProcessedActions, ProcessedFacts, RawResponseActions, RawResponseFacts,
+    ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
 };
 pub use crate::general_membership::{GeneralMembership, GeneralMembershipError, GeneralSelection};
 pub use crate::general_plan::GeneralPlan;

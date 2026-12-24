@@ -1338,6 +1338,48 @@ the imported spelling; no alternate validator or weaker identity check is
 introduced. Core likewise imports its existing module-settings owner. All
 timing/callback order, checked arguments and behavioral expectations remain.
 
+Protected-view tests-first checkpoint, frozen before its first hosted run:
+the exact approved six public fact types and ten-slot `GeneralData` add
+`data` only to processed/request-receiver facts. Existing fake/compiler
+constructors explicitly supply `None`; response facts are unchanged. One
+new provider unit is `request_facts_borrow_protected_slots_without_reindexing`.
+The private exchange `general/view.rs` implementation is initially staged
+through the existing library's `cfg(test)` module, with a fail-closed
+`MissingRequiredFact` scaffold. This is not live hook execution, a second
+view implementation, authorization, funded activation or a new test target.
+Remove that staging gate only when the same implementation has its real
+funded production caller. The caller supplies prepaid TID workspace; keep
+request-data and temporary view borrows distinct, with no self-reference.
+Freeze these seventeen inline cases:
+
+- `declared_canonical_strings_are_borrowed_without_rewriting_input`
+- `declarations_select_exactly_one_of_ten_present_canonical_facts`
+- `required_strings_refuse_missing_empty_and_denied_slots_not_shadow_values`
+- `denied_optional_strings_are_omitted_without_suppressing_permitted_siblings`
+- `coordinate_presence_finiteness_and_ranges_gate_only_the_affected_fact`
+- `receiver_disclosure_intersects_local_grants_without_value_based_upgrades`
+- `unchanged_coarsened_coordinates_and_ip_never_satisfy_required_exact`
+- `receiver_coarsening_is_retained_even_when_local_permission_is_exact`
+- `coarse_declarations_force_the_shared_transform_under_exact_permission`
+- `malformed_missing_and_empty_ip_values_reject_required_and_omit_optional`
+- `coordinate_range_endpoints_remain_valid_exact_pairs`
+- `receiver_geo_intersection_preserves_parent_removal_and_ip_masking`
+- `full_width_ip_prefixes_are_never_mislabeled_as_coarse`
+- `coppa_removes_coordinate_parents_but_uses_the_existing_ip_mask`
+- `impression_tids_keep_original_scoped_indices_and_require_every_member`
+- `impression_tid_workspace_refuses_growth_beyond_its_prepaid_capacity`
+- `exact_ip_facts_retain_full_width_not_the_configured_coarsening_width`
+
+The source-review corrections retain all controls: independently deny the
+local disclosure against a permissive receiver as well as the reverse;
+test all nine geo intersections with literal expectations; inspect the
+workspace's unchanged pointer/capacity after both refusal and success.
+This roster does not substitute for compiled-field binding drift, allocation,
+real recipient evaluation, copied-core stage effects, or their later funded
+handler acceptance. All original Task-7 requirements remain open where the
+checkpoint does not deliver them. Actual hosted RED precedes semantic view
+implementation; preserve these cases for GREEN. No new premise or reserve.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of

@@ -754,6 +754,7 @@ mod tests {
                 receiver: general::ReceiverFacts { original_index: 3, requested: "fake_alias", canonical: "fake_bidder" },
                 root: general::RootBlocks { advertiser_domains: None, app_bundles: None, categories: None, taxonomy: None },
                 impressions: &[],
+                data: None,
             };
             let borrowed: ModulePolicy = serde_json::from_value(json!({
                 "general_settings": {

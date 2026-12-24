@@ -16,6 +16,8 @@ pub mod context;
 pub mod debug;
 pub mod error;
 pub mod fanout;
+#[cfg(test)]
+mod general;
 pub mod limits;
 pub mod module_timing;
 mod outcome;
