@@ -1253,6 +1253,11 @@ additional provider lint: GeneralPlan's Debug formatter parameter differed
 from its trait declaration. Restore the trait's `f` name without a waiver;
 the settings owner executed its unchanged 32/25 tests successfully before
 that strict-lint failure, not a whole-owner pass.
+The subsequent implementation at `a87b3446` exposed `shadow_reuse` in the
+local evaluator: name the resolved answer `ceilings`, distinct from the
+optional `host` argument. This is a binding-only correction, not a changed
+privacy formula or a lint waiver. The next core controls still require their
+own hosted observations before semantic cutover.
 
 Hosted privacy/host RED at that same head, workspace-insecure job
 `159075076949`, ran the unchanged full workspace command from test.yml,

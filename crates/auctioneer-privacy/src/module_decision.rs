@@ -80,8 +80,8 @@ impl PrivacyContext {
         name: &str,
         host: Option<HostRestrictions>,
     ) -> Result<GeneralDecision, MissingHostCeiling> {
-        let host = host.ok_or(MissingHostCeiling)?;
-        if !host.allow_fetch {
+        let ceilings = host.ok_or(MissingHostCeiling)?;
+        if !ceilings.allow_fetch {
             return Ok(GeneralDecision::HostSkipped);
         }
         let component = Component::General(name);
@@ -99,18 +99,18 @@ impl PrivacyContext {
             && (!self.consent_usable || !user_sf1_optin);
         Ok(GeneralDecision::Run(GeneralDisclosure {
             deny_ids: !transmit_ufpd
-                || !host.allow_user_fpd
-                || !host.allow_ids
+                || !ceilings.allow_user_fpd
+                || !ceilings.allow_ids
                 || ccpa
                 || self.independent.lmt
                 || self.independent.coppa
                 || gdpr_ids_denied,
-            deny_user_fpd: !transmit_ufpd || !host.allow_user_fpd || self.independent.coppa,
-            deny_tid: !transmit_tid || !host.allow_tid,
+            deny_user_fpd: !transmit_ufpd || !ceilings.allow_user_fpd || self.independent.coppa,
+            deny_tid: !transmit_tid || !ceilings.allow_tid,
             geo: if self.independent.coppa {
                 GeoMode::RemoveAll
             } else if !transmit_geo
-                || !host.allow_precise_geo
+                || !ceilings.allow_precise_geo
                 || ccpa
                 || self.independent.lmt
                 || sf1_exact_denied
