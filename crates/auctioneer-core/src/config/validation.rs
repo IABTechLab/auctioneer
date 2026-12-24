@@ -9,10 +9,10 @@ use auctioneer_config::{
     types::{AccountConfig, HostConfig, ResourceLimits},
     usersync::{validate_host_cookie, validate_priority_groups, validate_user_sync},
 };
-use auctioneer_provider::BidderSettings;
 use auctioneer_provider::{
     BidderConfigError, BidderConfigInput, RegistryDefinition, ValidatedRegistryPlan,
 };
+use auctioneer_provider::{BidderSettings, module_settings};
 use auctioneer_runtime::ResolvedIsolateLimits;
 use std::collections::{BTreeMap, BTreeSet};
 use validator::Validate as _;
@@ -138,8 +138,7 @@ fn validate_policy(
         .validate()
         .map_err(|_error| PolicyValidationError::Structure)?;
     if let Some(modules) = policy.modules.as_deref() {
-        auctioneer_provider::module_settings::validate_config(modules)
-            .map_err(PolicyValidationError::Module)?;
+        module_settings::validate_config(modules).map_err(PolicyValidationError::Module)?;
         return Err(PolicyValidationError::ModulesUnavailable);
     }
     let mut host = super::policy_host::requested_policy_host(product_host, &policy.host);

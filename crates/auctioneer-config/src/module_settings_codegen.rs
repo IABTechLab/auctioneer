@@ -57,6 +57,7 @@ pub fn render(
         use ::std::fmt::{Formatter, Result as FmtResult};
         use ::auctioneer_config::modules::ModulePolicy as SharedModulePolicy;
         use crate::ModuleConfigError;
+        use crate::general::{GeneralPlan, registrations as general_registrations};
         #callback_imports
         #decoder
         #optional
@@ -191,8 +192,8 @@ fn render_admission(
         let keys = rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>();
         if role == Role::General {
             memberships.push(quote! {
-                crate::general::GeneralPlan::validate_activation(
-                    &policy.general, crate::general::registrations()
+                GeneralPlan::validate_activation(
+                    &policy.general, general_registrations()
                 )?;
             });
         } else {
@@ -784,12 +785,14 @@ mod tests {
                     )
                     && let syn::Expr::Path(path) = call.func.as_ref()
                 {
-                    let kind = if path
+                    let segments = path
                         .path
                         .segments
                         .iter()
                         .map(|segment| segment.ident.to_string())
-                        .eq(["crate", "general", "GeneralPlan", "validate_activation"])
+                        .collect::<Vec<_>>();
+                    let kind = if segments == ["GeneralPlan", "validate_activation"]
+                        || segments == ["crate", "general", "GeneralPlan", "validate_activation"]
                     {
                         Some("general")
                     } else if path.path.is_ident("validate_timing") {
@@ -817,8 +820,8 @@ mod tests {
 
     fn assert_admission_call_census() {
         let general = quote! {
-            crate::general::GeneralPlan::validate_activation(
-                &policy.general, crate::general::registrations()
+            GeneralPlan::validate_activation(
+                &policy.general, general_registrations()
             )?;
         };
         let timing = quote! {
@@ -872,6 +875,24 @@ mod tests {
         );
     }
 
+    fn assert_general_admission_import(file: &syn::File) {
+        let expected = quote! {
+            use crate::general::{GeneralPlan, registrations as general_registrations};
+        };
+        let imports = file
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(item, syn::Item::Use(_))
+                    && item.to_token_stream().to_string() == expected.to_string()
+            })
+            .count();
+        assert_eq!(
+            imports, 1,
+            "the short call must bind to the shared checked owner"
+        );
+    }
+
     #[test]
     fn generated_general_admission_delegates_once_before_timing_and_owner_callbacks() {
         assert_admission_call_census();
@@ -885,6 +906,7 @@ mod tests {
             let found = scan(fixture.root()).unwrap();
             let generated =
                 syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+            assert_general_admission_import(&generated);
             let admission = generated
                 .items
                 .iter()
@@ -904,7 +926,7 @@ mod tests {
                 },
                 "nested admission or an early owner callback must not escape the census"
             );
-            let expected_path = quote! { crate::general::GeneralPlan::validate_activation };
+            let expected_path = quote! { GeneralPlan::validate_activation };
             let calls = admission
                 .block
                 .stmts
@@ -930,10 +952,7 @@ mod tests {
             );
             assert_eq!(calls[0].1.args.len(), 2);
             assert_expression(&calls[0].1.args[0], &quote! { &policy.general });
-            assert_expression(
-                &calls[0].1.args[1],
-                &quote! { crate::general::registrations() },
-            );
+            assert_expression(&calls[0].1.args[1], &quote! { general_registrations() });
             for statement in admission
                 .block
                 .stmts

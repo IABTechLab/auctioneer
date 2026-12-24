@@ -1330,6 +1330,14 @@ pointer borrows and two fallback literals in one range. Use the existing
 the 128/129 boundary, every test and the unchanged lint policy. Passing hosted
 execution remains required for the cutover, and modules stay unavailable.
 
+The cutover at `12ee6abe` exposed the strict `absolute_paths` lint in the
+generated call. Import the shared `GeneralPlan` and registration function,
+then pin that exact import plus the short checked call in the existing source
+control. Keep its original fully-qualified nested-call census in addition to
+the imported spelling; no alternate validator or weaker identity check is
+introduced. Core likewise imports its existing module-settings owner. All
+timing/callback order, checked arguments and behavioral expectations remain.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of
