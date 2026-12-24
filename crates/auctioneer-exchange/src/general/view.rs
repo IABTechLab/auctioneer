@@ -3,7 +3,7 @@
 use crate::scrub::decision::Disclosure;
 use auctioneer_config_data::modules::GeneralFactRequirement;
 use auctioneer_config_data::types::IpKeepBits;
-use auctioneer_openrtb::types::{bid_request::BidRequest, imp::Imp};
+use auctioneer_openrtb::types::bid_request::{BidRequest, Imp};
 use auctioneer_privacy::module_decision::GeneralDisclosure;
 use auctioneer_provider::general::{GeneralData, GeneralError, ImpressionTid};
 

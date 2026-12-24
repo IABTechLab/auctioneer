@@ -1380,6 +1380,14 @@ handler acceptance. All original Task-7 requirements remain open where the
 checkpoint does not deliver them. Actual hosted RED precedes semantic view
 implementation; preserve these cases for GREEN. No new premise or reserve.
 
+The initial `9ef02087` view checkpoint did not reach its behavioral RED:
+secure job `159237861831` failed compilation on the nonexistent
+`auctioneer_openrtb::types::imp` import. Use the existing `bid_request::Imp`
+owner, as the shared scrub accessor does. Strict lint also rejected long `std::net` field paths in the approved
+public record; import those same types. These are import-only repairs,
+not altered types, tests or valid RED evidence. All seventeen controls must
+execute against the unchanged scaffold before its semantic implementation.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of

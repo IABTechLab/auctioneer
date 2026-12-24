@@ -3,6 +3,7 @@
 use crate::module_settings::general::SettingsMap;
 use auctioneer_config::modules::{GeneralFactRequirement, GeneralStage};
 use auctioneer_config_data::types::MediaType;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// Fixed failures; neither provider text nor rejected values cross this seam.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -127,14 +128,14 @@ pub struct Coordinates {
 
 /// Typed IPv4 fact with its retained prefix width and supplied precision.
 pub struct Ipv4Fact {
-    pub address: std::net::Ipv4Addr,
+    pub address: Ipv4Addr,
     pub keep_bits: u8,
     pub precision: Precision,
 }
 
 /// Typed IPv6 fact with its retained prefix width and supplied precision.
 pub struct Ipv6Fact {
-    pub address: std::net::Ipv6Addr,
+    pub address: Ipv6Addr,
     pub keep_bits: u8,
     pub precision: Precision,
 }
