@@ -1,12 +1,12 @@
 //! Closed General disclosure and derived-routing authorization contracts.
 //!
-//! Temporary fail-closed evaluator bodies keep the inline positive controls RED.
-//! Runtime activation, host lookup, logging and recipient evaluation are not
-//! implemented here.
+//! Local disclosure reuses the originating resolved privacy state. These pure
+//! decisions do not query a host, construct a provider or authorize activation.
 
-use auctioneer_config_data::modules::{DataAccess, GeneralFact, GeneralFactRequirement};
+use auctioneer_config_data::modules::{Access, DataAccess, GeneralFact, GeneralFactRequirement};
 
-use crate::{HostRestrictions, PrivacyContext};
+use crate::resolve::SPECIAL_FEATURE_GEO;
+use crate::{Activity, Component, HostRestrictions, PrivacyContext};
 
 /// Resolved disclosure mode, not a coordinate/IP value or a transformation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,16 +74,52 @@ impl PrivacyContext {
     /// consent parse, factory, logging or I/O occurs here.
     ///
     /// # Errors
-    /// Missing host answers refuse activation. This TESTS-FIRST scaffold also
-    /// temporarily returns that refusal for every present answer; it deliberately
-    /// cannot issue a permissive disclosure before the positive controls go GREEN.
+    /// Returns a missing-capability error when no host answer was supplied.
     pub fn general_decision(
         &self,
         name: &str,
         host: Option<HostRestrictions>,
     ) -> Result<GeneralDecision, MissingHostCeiling> {
-        let _ = (self, name, host);
-        Err(MissingHostCeiling)
+        let host = host.ok_or(MissingHostCeiling)?;
+        if !host.allow_fetch {
+            return Ok(GeneralDecision::HostSkipped);
+        }
+        let component = Component::General(name);
+        let transmit_ufpd = self.activity_allow(Activity::TransmitUfpd, component);
+        let transmit_geo = self.activity_allow(Activity::TransmitPreciseGeo, component);
+        let transmit_tid = self.activity_allow(Activity::TransmitTid, component);
+        let ccpa = self.ccpa_should_enforce();
+        let gdpr_ids_denied = self.enforcement_active && !self.consent_usable;
+        let user_sf1_optin = self
+            .tcf
+            .as_deref()
+            .is_some_and(|tcf| tcf.special_feature_optins.contains(&SPECIAL_FEATURE_GEO));
+        let sf1_exact_denied = self.enforcement_active
+            && self.sf1_enforced
+            && (!self.consent_usable || !user_sf1_optin);
+        Ok(GeneralDecision::Run(GeneralDisclosure {
+            deny_ids: !transmit_ufpd
+                || !host.allow_user_fpd
+                || !host.allow_ids
+                || ccpa
+                || self.independent.lmt
+                || self.independent.coppa
+                || gdpr_ids_denied,
+            deny_user_fpd: !transmit_ufpd || !host.allow_user_fpd || self.independent.coppa,
+            deny_tid: !transmit_tid || !host.allow_tid,
+            geo: if self.independent.coppa {
+                GeoMode::RemoveAll
+            } else if !transmit_geo
+                || !host.allow_precise_geo
+                || ccpa
+                || self.independent.lmt
+                || sf1_exact_denied
+            {
+                GeoMode::Coarsen
+            } else {
+                GeoMode::Pass
+            },
+        }))
     }
 }
 
@@ -103,9 +139,10 @@ impl DerivedReadSet {
     /// absent values or case-(c) skips from the eligible owners' declarations.
     /// Coarse geo/IP reads also require exact-capable recipient authorization.
     #[must_use]
-    pub fn from_requirements<'a>(
-        requirements: impl IntoIterator<Item = &'a GeneralFactRequirement>,
-    ) -> Self {
+    pub fn from_requirements<'a, I>(requirements: I) -> Self
+    where
+        I: IntoIterator<Item = &'a GeneralFactRequirement>,
+    {
         let mut reads = Self {
             ids: false,
             user_fpd: false,
@@ -198,16 +235,27 @@ impl RecipientGrants {
 }
 
 /// Authorize derived routing only after ordinary recipient work and every
-/// declared General read domain are permitted. TESTS-FIRST scaffold: always
-/// refuse until the inline authorized-positive matrix drives implementation.
+/// declared General read domain are permitted. Required recipient declarations
+/// remain independent gates even when General declares no reads.
 #[must_use]
 pub fn derived_analytics_allowed(
     reads: DerivedReadSet,
     access: &DataAccess,
     grants: &RecipientGrants,
 ) -> bool {
-    let _ = (reads, access, grants);
-    false
+    let ids = !matches!(access.ufpd, Access::Omit) && grants.allow_ids;
+    let user_fpd = !matches!(access.ufpd, Access::Omit) && grants.allow_user_fpd;
+    let tids = !matches!(access.transaction_ids, Access::Omit) && grants.allow_tid;
+    let exact_geo =
+        !matches!(access.precise_geo, Access::Omit) && matches!(grants.geo, GeoMode::Pass);
+    grants.allow_work
+        && (!matches!(access.ufpd, Access::Required) || (ids && user_fpd))
+        && (!matches!(access.transaction_ids, Access::Required) || tids)
+        && (!matches!(access.precise_geo, Access::Required) || exact_geo)
+        && (!reads.ids || ids)
+        && (!reads.user_fpd || user_fpd)
+        && (!reads.tids || tids)
+        && (!reads.exact_geo || exact_geo)
 }
 
 #[cfg(test)]

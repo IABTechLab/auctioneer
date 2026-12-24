@@ -1236,6 +1236,56 @@ host egress and reserve destination while source storage is live; the
 handler's successful response construction is not that completion signal.
 This audit does not close the funding gate or authorize a numeric premise.
 
+Hosted checked-plan RED at `c77b368f7c94b040ec299080fab2456acf323218`,
+secure job `159075077205`, ran the unchanged command
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`.
+All 14 new checked-plan cases reached the intended fail-closed scaffold:
+`test result: FAILED. 1258 passed; 14 failed; 9 ignored; 0 measured; 0 filtered out; finished in 1.32s`.
+Each failed its valid adjacent construction/admission positive with the fixed
+`modules.general` / `invalid` error; there was no factory panic or compiler
+failure in this owner. Implement the checked plan without changing those tests.
+Privacy/host execution is a separate observation, recorded below. The hosted
+Clippy/guest owners also exposed three scaffold lint errors (two untyped
+discard bindings and an `impl Trait` parameter); correct them under unchanged
+warning policy, never count them as behavioral RED or waive them.
+The completed settings/exports/discovery compiler owners later exposed one
+additional provider lint: GeneralPlan's Debug formatter parameter differed
+from its trait declaration. Restore the trait's `f` name without a waiver;
+the settings owner executed its unchanged 32/25 tests successfully before
+that strict-lint failure, not a whole-owner pass.
+
+Hosted privacy/host RED at that same head, workspace-insecure job
+`159075076949`, ran the unchanged full workspace command from test.yml,
+including `--no-fail-fast`. All 18 new privacy and one host cases executed:
+15 disclosure/gate cases failed at their intended authorized-positive
+assertions and the explicit host case failed on `None` versus the required
+module answer. Missing-host refusal, the complete read-domain mapping and
+closed-grant getters passed. Actual privacy result:
+`test result: FAILED. 299 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s`.
+These are executed assertions, not the separate Clippy failures. Preserve all
+19 tests while implementing the exact approved local formulas and the derived
+gate. This does not implement the ordinary recipient evaluator or live views.
+
+The next core tests-first roster has two inline cases:
+`module_membership_refusal_preserves_exact_owner_error_before_unavailable`
+and `module_structure_refusal_precedes_membership_and_unavailable`. They cover
+all four existing public/compiled validation paths, exact module field/reason
+errors and structural precedence without activating modules. Introduce only
+the required error variant for typed expectations; the dispatcher remains
+unchanged until actual hosted RED. The original unavailable-path assertions
+remain intact at this checkpoint.
+
+The next single inline generator control is
+`generated_general_admission_delegates_once_before_timing_and_owner_callbacks`.
+It inspects the parsed checked-call path/arguments with empty and populated
+discovery and requires one shared GeneralPlan admission before timing and
+semantic callbacks. Freeze this one-case roster before its first hosted run.
+The generator still contains its old membership/stage algorithm until that
+control observes RED; its retirement is a hard cut, not a second validator.
+Its recursive census needs the existing syn package's separately gated native
+test visitor. That feature has not been enabled: the new control remains local
+pending explicit approval, independently of the runtime fixes and core tests.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of

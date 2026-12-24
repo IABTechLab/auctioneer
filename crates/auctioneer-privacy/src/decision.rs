@@ -57,9 +57,19 @@ impl HostRestrictionSource for UnrestrictedHostRestrictions {
         }
     }
 
-    fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
-        // Tests-first checkpoint: module support remains fail-closed.
-        None
+    fn module_restrictions(&self, component: Component<'_>) -> Option<HostRestrictions> {
+        match component {
+            Component::General(_) | Component::Rtd(_) | Component::Analytics(_) => {
+                Some(HostRestrictions {
+                    allow_fetch: true,
+                    allow_ids: true,
+                    allow_precise_geo: true,
+                    allow_user_fpd: true,
+                    allow_tid: true,
+                })
+            }
+            Component::Bidder(_) => None,
+        }
     }
 }
 

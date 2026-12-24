@@ -49,6 +49,8 @@ pub enum PolicyValidationError {
     #[error("operator policy module execution unavailable")]
     ModulesUnavailable,
     #[error(transparent)]
+    Module(#[from] auctioneer_provider::ModuleConfigError),
+    #[error(transparent)]
     Bidder(#[from] BidderConfigurationError),
 }
 
@@ -679,6 +681,97 @@ mod tests {
                 super::validate_compiled_operator_policy(&policy, host, account),
                 Err(EffectiveConfigError::Malformed(message))
                     if message == "operator policy module execution unavailable"
+            ));
+            no_callbacks();
+        }
+    }
+
+    #[test]
+    fn module_membership_refusal_preserves_exact_owner_error_before_unavailable() {
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for (modules, field) in [
+            (
+                json!({"enrichment": ["fake_missing_context"]}),
+                "modules.enrichment",
+            ),
+            (
+                json!({"analytics": ["fake_missing_metrics"]}),
+                "modules.analytics",
+            ),
+            (
+                json!({"general": {"bidder_request": ["fake_missing_guard"]}}),
+                "modules.general",
+            ),
+        ] {
+            let candidate = policy(json!({"schema_version": 1_i32, "modules": modules}));
+            let expected = auctioneer_provider::ModuleConfigError {
+                field,
+                reason: "unknown_module",
+            };
+            assert_eq!(
+                super::validate_effective_operator_policy(&candidate, host, account, &catalog),
+                Err(super::PolicyValidationError::Module(expected))
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &candidate,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Err(super::PolicyValidationError::Module(expected))
+            );
+            assert!(matches!(
+                super::validate_compiled_policy(&candidate, host, account),
+                Err(super::CompiledPolicyError::Policy(
+                    super::PolicyValidationError::Module(actual)
+                )) if actual == expected
+            ));
+            assert!(matches!(
+                super::validate_compiled_operator_policy(&candidate, host, account),
+                Err(EffectiveConfigError::Malformed(message))
+                    if message == format!("module configuration invalid: {field} (unknown_module)")
+            ));
+            no_callbacks();
+        }
+    }
+
+    #[test]
+    fn module_structure_refusal_precedes_membership_and_unavailable() {
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for names in [
+            json!(["fake_missing_guard", "FAKE_MISSING_GUARD"]),
+            json!([""]),
+        ] {
+            let candidate = policy(json!({
+                "schema_version": 1_i32,
+                "modules": {"general": {"bidder_request": names}}
+            }));
+            assert_eq!(
+                super::validate_effective_operator_policy(&candidate, host, account, &catalog),
+                Err(super::PolicyValidationError::Structure)
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &candidate,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Err(super::PolicyValidationError::Structure)
+            );
+            assert!(matches!(
+                super::validate_compiled_policy(&candidate, host, account),
+                Err(super::CompiledPolicyError::Policy(
+                    super::PolicyValidationError::Structure
+                ))
+            ));
+            assert!(matches!(
+                super::validate_compiled_operator_policy(&candidate, host, account),
+                Err(EffectiveConfigError::Malformed(message))
+                    if message == "operator policy structure invalid"
             ));
             no_callbacks();
         }

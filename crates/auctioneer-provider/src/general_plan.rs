@@ -30,10 +30,18 @@ impl GeneralPlan {
         registrations: &'static [GeneralRegistration],
     ) -> Result<Self, ModuleConfigError> {
         Self::validate_activation(stages, registrations)?;
-        // Tests-first checkpoint: no partially admitted plan can escape.
-        Err(ModuleConfigError {
-            field: "modules.general",
-            reason: "invalid",
+        let resolve = |names: &[String]| {
+            names
+                .iter()
+                .map(|name| linked_registration(name, registrations))
+                .collect::<Result<Vec<_>, ModuleConfigError>>()
+        };
+        Ok(Self {
+            processed_auction_request: resolve(&stages.processed_auction_request)?,
+            bidder_request: resolve(&stages.bidder_request)?,
+            raw_bidder_response: resolve(&stages.raw_bidder_response)?,
+            all_processed_bid_responses: resolve(&stages.all_processed_bid_responses)?,
+            auction_response: resolve(&stages.auction_response)?,
         })
     }
 
@@ -44,16 +52,39 @@ impl GeneralPlan {
     /// Returns the same fixed field/reason pair as checked construction.
     pub fn validate_activation(
         stages: &GeneralStages,
-        _registrations: &'static [GeneralRegistration],
+        registrations: &'static [GeneralRegistration],
     ) -> Result<(), ModuleConfigError> {
         stages.validate().map_err(|_error| ModuleConfigError {
             field: "modules.general",
             reason: "invalid",
         })?;
-        Err(ModuleConfigError {
-            field: "modules.general",
-            reason: "invalid",
-        })
+        let mut protected_reader = false;
+        let mut receiver_writer = false;
+        for (stage, names) in stages.entries() {
+            for name in names {
+                let owner = linked_registration(name, registrations)?;
+                if !owner.stages.iter().any(|entry| entry.stage == stage) {
+                    return Err(ModuleConfigError {
+                        field: "modules.general",
+                        reason: "unsupported_stage",
+                    });
+                }
+                // Instance capabilities apply across all stages of each active
+                // owner, even when only another stage is configured to run.
+                for capability in owner.stages {
+                    protected_reader |= !capability.facts.is_empty();
+                    receiver_writer |= capability.stage == GeneralStage::BidderRequest
+                        && capability.may_add_blocking;
+                }
+            }
+        }
+        if protected_reader && receiver_writer {
+            return Err(ModuleConfigError {
+                field: "modules.general",
+                reason: "protected_reader_receiver_writer_conflict",
+            });
+        }
+        Ok(())
     }
 
     /// Borrow checked declarations in operator order, never registration order.
@@ -69,10 +100,22 @@ impl GeneralPlan {
     }
 }
 
+fn linked_registration(
+    name: &str,
+    registrations: &'static [GeneralRegistration],
+) -> Result<&'static GeneralRegistration, ModuleConfigError> {
+    registrations
+        .iter()
+        .find(|owner| owner.key == name)
+        .ok_or(ModuleConfigError {
+            field: "modules.general",
+            reason: "unknown_module",
+        })
+}
+
 impl fmt::Debug for GeneralPlan {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("GeneralPlan")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GeneralPlan")
             .field(
                 "stage_entries",
                 &[
