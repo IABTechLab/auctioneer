@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn out_of_scope_does_not_add_tcf_denials_or_bypass_independent_host_ceiling() {
         let mut req = request(false);
-        req["regs"]["gdpr"] = json!(0);
+        req["regs"]["gdpr"] = json!(0_i32);
         req["user"]["consent"] = json!(null);
         let ctx = resolved(req, true);
         assert!(!ctx.enforcement_active);
@@ -674,7 +674,7 @@ mod tests {
     fn lmt_is_independent_of_user_fpd_and_tids() {
         assert_disclosure(run(&positive(), HOST), false, false, false, GeoMode::Pass);
         let mut req = request(true);
-        req["device"]["lmt"] = json!(1);
+        req["device"]["lmt"] = json!(1_i32);
         let ctx = resolved(req, true);
         assert!(ctx.independent.lmt);
         assert!(!ctx.ccpa_should_enforce() && !ctx.independent.coppa);
@@ -685,7 +685,7 @@ mod tests {
     fn coppa_removes_geo_parent_and_user_fpd_but_not_tids() {
         assert_disclosure(run(&positive(), HOST), false, false, false, GeoMode::Pass);
         let mut req = request(true);
-        req["regs"]["coppa"] = json!(1);
+        req["regs"]["coppa"] = json!(1_i32);
         let ctx = resolved(req, true);
         assert!(ctx.independent.coppa);
         assert!(!ctx.ccpa_should_enforce() && !ctx.independent.lmt);

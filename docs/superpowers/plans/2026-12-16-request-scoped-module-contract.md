@@ -1287,9 +1287,33 @@ discovery and requires one shared GeneralPlan admission before timing and
 semantic callbacks. Freeze this one-case roster before its first hosted run.
 The generator still contains its old membership/stage algorithm until that
 control observes RED; its retirement is a hard cut, not a second validator.
-Its recursive census needs the existing syn package's separately gated native
-test visitor. That feature has not been enabled: the new control remains local
-pending explicit approval, independently of the runtime fixes and core tests.
+Its recursive census uses the existing proc_macro2 token-tree API and syn
+call parsing; no new visitor feature, dependency or manifest change is needed.
+Controls count nested duplicate shared calls and early callbacks in either
+membership block, while excluding method calls, other namespaces and literals.
+The checked top-level call's position, arguments and immediately following
+timing checks remain independently asserted. Publish that control against the
+old generator first; publish its prepared shared-admission cutover only after
+the actual hosted failure is confirmed.
+
+Hosted observations at `3a195d21`, run `51480215075`, now close the first
+33-control primitive RED/GREEN sequence, not live execution or full acceptance.
+All 14 checked-plan, 18 disclosure/gate and one explicit-host controls executed
+and passed. The relevant workspace-insecure binary summaries are:
+`test result: ok. 315 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s`
+and
+`test result: ok. 1272 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.74s`.
+The same job `159090834738` confirmed the next exact core membership RED:
+`test result: FAILED. 694 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s`.
+Its first unknown-enrichment row returned `ModulesUnavailable` instead of the
+literal `modules.enrichment/unknown_module` expectation. Structural precedence
+already passed. The prepared fix calls the existing generated semantic
+validator after structure and preserves `ModulesUnavailable` for admitted
+modules; it does not activate them. Preserve all six original refusal rows,
+all four validation APIs, fixed diagnostic literals and no-callback assertions.
+The full matrix is not GREEN: native/guest strict lint also found three
+test-only integer suffix omissions. Correct only their suffixes, retaining
+the same values, tests, policy and warning settings. No local Cargo execution.
 
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.

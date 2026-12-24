@@ -761,6 +761,214 @@ mod tests {
         assert!(matches!(validators[0].vis, syn::Visibility::Public(_)));
     }
 
+    fn collect_admission_calls(stream: proc_macro2::TokenStream, ordered: &mut Vec<&'static str>) {
+        use proc_macro2::{Delimiter, TokenStream, TokenTree};
+        let tokens: Vec<_> = stream.into_iter().collect();
+        for (index, token) in tokens.iter().enumerate() {
+            let TokenTree::Group(group) = token else {
+                continue;
+            };
+            if group.delimiter() == Delimiter::Parenthesis
+                && let Some(mut start) = index.checked_sub(1)
+                && matches!(&tokens[start], TokenTree::Ident(_))
+            {
+                // Walk only the producer's ident(::ident)* call paths.
+                while let Some(previous) = start.checked_sub(3) {
+                    let [
+                        TokenTree::Ident(_),
+                        TokenTree::Punct(first),
+                        TokenTree::Punct(second),
+                    ] = &tokens[previous..start]
+                    else {
+                        break;
+                    };
+                    if first.as_char() != ':' || second.as_char() != ':' {
+                        break;
+                    }
+                    start = previous;
+                }
+                // A field's single ':' is not a namespace separator.
+                let prefix = &tokens[..start];
+                if !matches!(prefix.last(), Some(TokenTree::Punct(punct))
+                            if punct.as_char() == '.')
+                    && !matches!(prefix,
+                                [.., TokenTree::Punct(first), TokenTree::Punct(second)]
+                                if first.as_char() == ':' && second.as_char() == ':')
+                    && let Ok(call) = syn::parse2::<syn::ExprCall>(
+                        tokens[start..=index]
+                            .iter()
+                            .cloned()
+                            .collect::<TokenStream>(),
+                    )
+                    && let syn::Expr::Path(path) = call.func.as_ref()
+                {
+                    let kind = if path
+                        .path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .eq(["crate", "general", "GeneralPlan", "validate_activation"])
+                    {
+                        Some("general")
+                    } else if path.path.is_ident("validate_timing") {
+                        Some("timing")
+                    } else if path.path.is_ident("validate") {
+                        Some("owner")
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = kind {
+                        ordered.push(kind);
+                    }
+                }
+            }
+            // Descend here, not in a second pass, to retain source order.
+            collect_admission_calls(group.stream(), ordered);
+        }
+    }
+
+    fn admission_call_order(stream: proc_macro2::TokenStream) -> Vec<&'static str> {
+        let mut ordered = Vec::new();
+        collect_admission_calls(stream, &mut ordered);
+        ordered
+    }
+
+    fn assert_admission_call_census() {
+        let general = quote! {
+            crate::general::GeneralPlan::validate_activation(
+                &policy.general, crate::general::registrations()
+            )?;
+        };
+        let timing = quote! {
+            validate_timing(None, false, "enrichment")?;
+            validate_timing(None, false, "analytics")?;
+        };
+        let owner = quote! { validate(ModuleConfigInput { settings, enabled })?; };
+        assert_eq!(
+            admission_call_order(quote! { #general { if enabled { #general } } }),
+            ["general", "general"],
+            "a nested duplicate shared call must be counted"
+        );
+        assert_eq!(
+            admission_call_order(quote! {
+                #general
+                validate(ModuleConfigInput {
+                    settings,
+                    enabled: crate::general::GeneralPlan::validate_activation(
+                        &policy.general, crate::general::registrations()
+                    ).is_ok(),
+                })?;
+            }),
+            ["general", "owner", "general"],
+            "a duplicate shared call in a named callback-input field must be counted"
+        );
+        for membership in [
+            quote! { { if enabled { #owner } } {} },
+            quote! { {} { if enabled { #owner } } },
+        ] {
+            assert_eq!(
+                admission_call_order(quote! { #membership #general #timing }),
+                ["owner", "general", "timing", "timing"],
+                "a callback in either leading membership block must precede General"
+            );
+        }
+        assert!(
+            admission_call_order(quote! {
+                value.validate(input)?;
+                value.validate_timing(input)?;
+                value.validate_activation(input)?;
+                other_namespace::validate(input)?;
+                other_namespace::validate_timing(input)?;
+                other_namespace::GeneralPlan::validate_activation(input)?;
+                other_namespace::crate::general::GeneralPlan::validate_activation(input)?;
+                let _ = "crate::general::GeneralPlan::validate_activation()";
+                let _ = "validate_timing()";
+                let _ = "validate()";
+            })
+            .is_empty(),
+            "method calls, other namespaces and literal spellings are not admission calls"
+        );
+    }
+
+    #[test]
+    fn generated_general_admission_delegates_once_before_timing_and_owner_callbacks() {
+        assert_admission_call_census();
+        for populated in [false, true] {
+            let fixture = Fixture::new();
+            if populated {
+                fixture.add(Role::Enrichment, "fake_context");
+                fixture.add(Role::Analytics, "fake_metrics");
+                fixture.add(Role::General, "fake_guard");
+            }
+            let found = scan(fixture.root()).unwrap();
+            let generated =
+                syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+            let admission = generated
+                .items
+                .iter()
+                .find_map(|item| {
+                    let syn::Item::Fn(function) = item else {
+                        return None;
+                    };
+                    (function.sig.ident == "validate_config").then_some(function)
+                })
+                .expect("one generated policy admission entrypoint");
+            assert_eq!(
+                admission_call_order(admission.block.to_token_stream()),
+                if populated {
+                    vec!["general", "timing", "timing", "owner", "owner", "owner"]
+                } else {
+                    vec!["general", "timing", "timing"]
+                },
+                "nested admission or an early owner callback must not escape the census"
+            );
+            let expected_path = quote! { crate::general::GeneralPlan::validate_activation };
+            let calls = admission
+                .block
+                .stmts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, statement)| {
+                    let syn::Stmt::Expr(syn::Expr::Try(checked), Some(_)) = statement else {
+                        return None;
+                    };
+                    let syn::Expr::Call(call) = checked.expr.as_ref() else {
+                        return None;
+                    };
+                    (call.func.to_token_stream().to_string() == expected_path.to_string())
+                        .then_some((index, call))
+                })
+                .collect::<Vec<_>>();
+            // The two recipient-membership checks precede General; all timing
+            // and semantic callbacks follow its single checked-plan admission.
+            assert_eq!(
+                calls.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+                [2],
+                "General must delegate once before timing and callbacks"
+            );
+            assert_eq!(calls[0].1.args.len(), 2);
+            assert_expression(&calls[0].1.args[0], &quote! { &policy.general });
+            assert_expression(
+                &calls[0].1.args[1],
+                &quote! { crate::general::registrations() },
+            );
+            for statement in admission
+                .block
+                .stmts
+                .get(3..5)
+                .expect("both timing validators must follow shared admission")
+            {
+                let syn::Stmt::Expr(syn::Expr::Try(checked), Some(_)) = statement else {
+                    panic!("timing must immediately follow shared admission");
+                };
+                let syn::Expr::Call(call) = checked.expr.as_ref() else {
+                    panic!("expected timing validator call");
+                };
+                assert_expression(&call.func, &quote! { validate_timing });
+            }
+        }
+    }
+
     #[test]
     fn general_source_wiring_also_declares_one_registration_slice_even_when_empty() {
         for populated in [false, true] {
