@@ -137,7 +137,9 @@ fn validate_policy(
     policy
         .validate()
         .map_err(|_error| PolicyValidationError::Structure)?;
-    if policy.modules.is_some() {
+    if let Some(modules) = policy.modules.as_deref() {
+        auctioneer_provider::module_settings::validate_config(modules)
+            .map_err(PolicyValidationError::Module)?;
         return Err(PolicyValidationError::ModulesUnavailable);
     }
     let mut host = super::policy_host::requested_policy_host(product_host, &policy.host);
@@ -645,42 +647,78 @@ mod tests {
 
     #[test]
     fn configured_modules_refuse_in_every_effective_policy_entrypoint_until_wired() {
+        use super::PolicyValidationError;
+        use auctioneer_provider::ModuleConfigError;
         use validator::Validate as _;
         let catalog = catalog(infos());
         let host = auctioneer_config_data::product_host_default();
         let account = auctioneer_config_data::product_account_default();
         let capacity = limits();
-        for modules in [
-            json!({}),
-            json!({"enrichment": ["fake_context"]}),
-            json!({"analytics": ["fake_metrics"]}),
-            json!({"general": {"bidder_request": ["fake_guard"]}}),
-            json!({"general": {"auction_response": ["fake_guard"]}}),
-            json!({"general_settings": {}}),
+        for (modules, expected, diagnostic) in [
+            (
+                json!({}),
+                PolicyValidationError::ModulesUnavailable,
+                "operator policy module execution unavailable",
+            ),
+            (
+                json!({"enrichment": ["fake_context"]}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.enrichment",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.enrichment (unknown_module)",
+            ),
+            (
+                json!({"analytics": ["fake_metrics"]}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.analytics",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.analytics (unknown_module)",
+            ),
+            (
+                json!({"general": {"bidder_request": ["fake_guard"]}}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.general",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.general (unknown_module)",
+            ),
+            (
+                json!({"general": {"auction_response": ["fake_guard"]}}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.general",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.general (unknown_module)",
+            ),
+            (
+                json!({"general_settings": {}}),
+                PolicyValidationError::ModulesUnavailable,
+                "operator policy module execution unavailable",
+            ),
         ] {
             let policy = policy(json!({"schema_version": 1_i32, "modules": modules}));
             policy.validate().unwrap();
             assert_eq!(
                 super::validate_effective_operator_policy(&policy, host, account, &catalog),
-                Err(super::PolicyValidationError::ModulesUnavailable)
+                Err(expected)
             );
             assert_eq!(
                 super::validate_operator_policy(
                     &policy,
                     &context(host, account, &catalog, &capacity)
                 ),
-                Err(super::PolicyValidationError::ModulesUnavailable)
+                Err(expected)
             );
             assert!(matches!(
                 super::validate_compiled_policy(&policy, host, account),
-                Err(super::CompiledPolicyError::Policy(
-                    super::PolicyValidationError::ModulesUnavailable
-                ))
+                Err(super::CompiledPolicyError::Policy(actual)) if actual == expected
             ));
             assert!(matches!(
                 super::validate_compiled_operator_policy(&policy, host, account),
                 Err(EffectiveConfigError::Malformed(message))
-                    if message == "operator policy module execution unavailable"
+                    if message == diagnostic
             ));
             no_callbacks();
         }

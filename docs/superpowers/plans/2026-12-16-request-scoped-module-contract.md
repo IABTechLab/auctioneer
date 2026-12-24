@@ -1315,6 +1315,21 @@ The full matrix is not GREEN: native/guest strict lint also found three
 test-only integer suffix omissions. Correct only their suffixes, retaining
 the same values, tests, policy and warning settings. No local Cargo execution.
 
+The single generator control's hosted RED is confirmed at `46bda71f`, run
+`51490057234`, workspace-default job `159123386999`:
+`test result: FAILED. 472 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.23s`.
+Its synthetic recursive-census controls passed before the actual generated
+empty-catalog call sequence failed: `["timing", "timing"]` versus the literal
+`["general", "timing", "timing"]`. This is the required missing-shared-call
+failure, not setup or compilation failure. Retire the duplicate generator
+algorithm now and share checked GeneralPlan admission; preserve the control.
+The same run repeats the already-recorded core exact-error RED. Strict native
+and guest lint now reach nine provider-test diagnostics: seven implicit raw
+pointer borrows and two fallback literals in one range. Use the existing
+`ptr::from_ref` idiom and an explicit range type; preserve pointer identity,
+the 128/129 boundary, every test and the unchanged lint policy. Passing hosted
+execution remains required for the cutover, and modules stay unavailable.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of

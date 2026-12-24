@@ -321,8 +321,14 @@ mod tests {
             let plan = GeneralPlan::try_new(&stages, &COMPILED).unwrap();
             let actual = plan.for_stage(stage);
             assert_eq!(actual.len(), 2);
-            assert!(ptr::eq(actual[0], &COMPILED[1]));
-            assert!(ptr::eq(actual[1], &COMPILED[0]));
+            assert!(ptr::eq(
+                ptr::from_ref(actual[0]),
+                ptr::from_ref(&COMPILED[1])
+            ));
+            assert!(ptr::eq(
+                ptr::from_ref(actual[1]),
+                ptr::from_ref(&COMPILED[0])
+            ));
             for other in STAGES.into_iter().filter(|other| *other != stage) {
                 assert!(plan.for_stage(other).is_empty());
             }
@@ -387,7 +393,7 @@ mod tests {
 
     #[test]
     fn list_count_accepts_128_and_refuses_129_registered_owners() {
-        let compiled = (0..129)
+        let compiled = (0_u16..129)
             .map(|index| {
                 let key = Box::leak(format!("fake_owner_{index}").into_boxed_str());
                 registration(key, &PLAIN)
@@ -480,7 +486,10 @@ mod tests {
             GeneralStage::AuctionResponse,
         ] {
             assert_eq!(plan.for_stage(stage).len(), 1);
-            assert!(ptr::eq(plan.for_stage(stage)[0], &COMPILED[0]));
+            assert!(ptr::eq(
+                ptr::from_ref(plan.for_stage(stage)[0]),
+                ptr::from_ref(&COMPILED[0])
+            ));
         }
         assert!(plan.for_stage(GeneralStage::RawBidderResponse).is_empty());
         assert!(
@@ -501,10 +510,22 @@ mod tests {
         let bidder = plan.for_stage(GeneralStage::BidderRequest);
         assert_eq!(processed.len(), 2);
         assert_eq!(bidder.len(), 2);
-        assert!(ptr::eq(processed[0], &COMPILED[1]));
-        assert!(ptr::eq(processed[1], &COMPILED[0]));
-        assert!(ptr::eq(bidder[0], &COMPILED[0]));
-        assert!(ptr::eq(bidder[1], &COMPILED[1]));
+        assert!(ptr::eq(
+            ptr::from_ref(processed[0]),
+            ptr::from_ref(&COMPILED[1])
+        ));
+        assert!(ptr::eq(
+            ptr::from_ref(processed[1]),
+            ptr::from_ref(&COMPILED[0])
+        ));
+        assert!(ptr::eq(
+            ptr::from_ref(bidder[0]),
+            ptr::from_ref(&COMPILED[0])
+        ));
+        assert!(ptr::eq(
+            ptr::from_ref(bidder[1]),
+            ptr::from_ref(&COMPILED[1])
+        ));
     }
 
     #[test]

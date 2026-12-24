@@ -56,7 +56,6 @@ pub fn render(
     Ok(quote! {
         use ::std::fmt::{Formatter, Result as FmtResult};
         use ::auctioneer_config::modules::ModulePolicy as SharedModulePolicy;
-        use ::auctioneer_config::modules::GeneralStage;
         use crate::ModuleConfigError;
         #callback_imports
         #decoder
@@ -191,27 +190,10 @@ fn render_admission(
         let field = format!("modules.{}", role.name());
         let keys = rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>();
         if role == Role::General {
-            let stages = rows
-                .iter()
-                .map(|row| {
-                    let values = row.stages.keys().copied().map(general_stage);
-                    quote! { &[#(#values),*] }
-                })
-                .collect::<Vec<_>>();
             memberships.push(quote! {
-                {
-                    let supported: &[(&str, &[GeneralStage])] = &[#((#keys, #stages)),*];
-                    for (stage, names) in policy.general.entries() {
-                        for name in names {
-                            let Some((_, allowed)) = supported.iter().find(|(key, _)| *key == name.as_str()) else {
-                                return Err(ModuleConfigError { field: #field, reason: "unknown_module" });
-                            };
-                            if !allowed.contains(&stage) {
-                                return Err(ModuleConfigError { field: #field, reason: "unsupported_stage" });
-                            }
-                        }
-                    }
-                }
+                crate::general::GeneralPlan::validate_activation(
+                    &policy.general, crate::general::registrations()
+                )?;
             });
         } else {
             memberships.push(quote! {
