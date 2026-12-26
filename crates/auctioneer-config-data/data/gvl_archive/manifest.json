@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "generated_at": "2026-12-24T16:36:23.116847566Z",
+  "generated_at": "2026-12-25T16:36:18.553434517Z",
   "retention": {
     "max_age_days": 180
   },
@@ -9,8 +9,8 @@
     "path": "gcl.json",
     "sha256": "f1802c12f76c6bdc69e18cbd8dda599c01afd48b4d7d14483f8d7f465fcba396",
     "last_updated": "2026-12-24T16:00:26Z",
-    "fetched_at": "2026-12-24T16:36:20.654890341Z",
-    "cache_max_age_secs": 604704
+    "fetched_at": "2026-12-25T16:36:14.437544719Z",
+    "cache_max_age_secs": 516298
   },
   "entries": [
     {
@@ -28,8 +28,8 @@
       "last_updated": "2026-12-24T16:00:21Z",
       "path": "spec3/vendor-list-v191.json",
       "sha256": "e3eb82cc8f1df1676b780f0968eb3c22ee02a4b8b4ef6abf82612b901c1f6d12",
-      "fetched_at": "2026-12-24T16:36:20.328526093Z",
-      "cache_max_age_secs": 602684
+      "fetched_at": "2026-12-25T16:36:14.123511532Z",
+      "cache_max_age_secs": 516288
     },
     {
       "spec": 3,
