@@ -67,8 +67,8 @@ pub fn render(
         #decoder
         #optional
         #(#roles)*
-        /// Every declared module identity, independently of executable eligibility.
-        /// Namespace reservation does not grant serving activation.
+        #[doc = "Every declared module identity, independently of executable eligibility."]
+        #[doc = "Namespace reservation does not grant serving activation."]
         #[must_use]
         pub const fn identities() -> &'static [&'static str] {
             &[#(#identities),*]

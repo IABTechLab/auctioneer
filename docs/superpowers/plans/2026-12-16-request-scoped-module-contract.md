@@ -1590,6 +1590,17 @@ than cancelling this completed run or claiming its matrix was GREEN.
   config scope, drop it, then run and verify the original effects and cleanup
   with host services retained separately. Pin its literal census name; keep
   the settings-first preparation API and avoid self-referential/unsafe lifetimes.
+  Component progress, 2026-12-26; the complete caller/funding item stays open:
+  - [x] Implement the owned checked plan and shared non-installing activation
+    validator, including core's exact module error and generated callback order.
+  - [x] Verify all 21 private canonical view controls and eight prepaid mask
+    controls at `f7261720` (secure exchange: 363 passed, zero failed).
+  - [x] Verify selected typed settings survive the authoring scope for all
+    three roles through the actual compiler consumer at `f7261720` (25 passed,
+    zero failed), preserving strict decoding and the original stdout oracle.
+  - [ ] Install the checked plan/settings in funded PreparedState and consume
+    them through actual factories/live stages. Complete the independent
+    storage/overlap review before activation; no free reserve is implied.
 - [ ] Extend the existing recipient evaluator and host restrictions for all
   roles, using General's local activity mapping without a fictional vendor.
   Resolve authorization once; construct only permitted fields, never a raw
@@ -1824,9 +1835,30 @@ than cancelling this completed run or claiming its matrix was GREEN.
   warning allowance, source-proof waiver, resource or runtime activation change.
   - [x] Freeze and execute discovery/table/public-predicate/build/caller RED.
   - [x] Implement their single-table hard cut after the recorded failures.
-  - [ ] Verify all 36 actual copied-core cases, both consumer/build controls,
-    unchanged allocation variants and the complete hosted matrix at the fix.
-    Keep the enclosing namespace/Task-7 acceptance unchecked until GREEN.
+  - [x] Verify all 36 actual copied-core cases, both consumer/build controls,
+    and the unchanged allocation variants at `ae703eb2`, as recorded below.
+  - [ ] Verify the complete hosted matrix on the final lint-fixing head.
+    Keep the enclosing namespace/Task-7 acceptance unchecked until then.
+  At `ae703eb2`, strict hosted Clippy identified two needless raw-string
+  literals in the generated identity function's documentation. Quoted `///`
+  tokens were serialized as raw doc attributes. Emit the same two strings
+  through explicit plain `#[doc = "..."]` attributes, consistent with the
+  neighboring generator. Preserve the emitted function, table, predicates,
+  every assertion and the warning policy; no lint allowance is introduced.
+  Actual semantic GREEN at that head: secure job `160834521597` passed,
+  including all three named discovery/table controls and
+  `test result: ok. 476 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.65s`.
+  Its exchange binary retained all 363 cases with zero failures (2.78s), and
+  provider ran 1,274 cases with zero failures and the unchanged nine
+  environmental ignores (2.09s). Settings job `160834521572` executed
+  `test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s`
+  and `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 542.95s`.
+  That completed the actual reference-only alias controls, public predicate,
+  positive/negative real builds and unchanged 1/256/512-definition allocation
+  variants, with their original charge/peak/retained oracles. The same job's
+  later strict Clippy failed only on the two generated doc literals above;
+  do not describe that whole job or matrix as passing. Retain these executed
+  component results while rerunning unchanged full CI for the lexical repair.
 - [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,
