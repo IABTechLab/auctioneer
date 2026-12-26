@@ -48,7 +48,7 @@ fn metadata_slot<T: FieldMetadata>(
     let field = model
         .fields
         .iter()
-        .find(|field| field.name == field_name)
+        .find(|field| field.rust_name == field_name)
         .ok_or(GeneralError::InvalidAction)?;
     let child_matches = match (field.child, child) {
         (None, None) => true,
@@ -56,6 +56,7 @@ fn metadata_slot<T: FieldMetadata>(
         (None, Some(_)) | (Some(_), None) => false,
     };
     if model.wire_name != model_name
+        || field.name != field_name
         || field.flattened
         || field.storage != Storage::Typed
         || !child_matches
@@ -390,8 +391,8 @@ fn coordinates(
             None,
         )?;
     }
-    let maybe_latitude = bound_slot!(geo, Geo, Geo, lat, GeoLat).copied().flatten();
-    let maybe_longitude = bound_slot!(geo, Geo, Geo, lon, GeoLon).copied().flatten();
+    let latitude_slot = bound_slot!(geo, Geo, Geo, lat, GeoLat);
+    let longitude_slot = bound_slot!(geo, Geo, Geo, lon, GeoLon);
     if clear_object(SchemaId::Geo, disclosure) {
         return Ok(None);
     }
@@ -404,7 +405,11 @@ fn coordinates(
     let Some(precision) = precision(requirement, disclosure) else {
         return Ok(None);
     };
-    let Some((latitude, longitude)) = maybe_latitude.zip(maybe_longitude) else {
+    let Some((latitude, longitude)) = latitude_slot
+        .copied()
+        .flatten()
+        .zip(longitude_slot.copied().flatten())
+    else {
         return Ok(None);
     };
     if !latitude.is_finite()
@@ -472,7 +477,7 @@ fn ip(
             transformed_disclosure,
         ) {
             Action::Transform(selected_transform) if selected_transform == transform => {
-                masked_address(value, transform, disclosure)
+                masked_address(value, transform, transformed_disclosure)
             }
             Action::Keep => value.parse().ok(),
             Action::Transform(_) | Action::Remove(_) | Action::Visit(_) => None,

@@ -1472,6 +1472,28 @@ wire-only accessor lookup unchanged for its required RED. Do not interpret
 the interrupted previous matrix or these component passes as whole-feature
 acceptance.
 
+At `e8a2b9d1`, secure job `160790702404` reached the intended behavioral
+RED. All seventeen original view cases and the three owner/disposition/
+cleanup controls passed. The swapped-association control failed with
+`left: Ok(())` versus `right: Err(InvalidAction)`. All eight atomic-mask
+cases failed against the constructor scaffold. The existing command
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`
+reported:
+`test result: FAILED. 354 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s`.
+The field-metadata compiler conformance and immutable inventory steps passed.
+Native lint independently rejected one new `assert!(Result::is_ok())`;
+retain its positive check with `expect`, without weakening the lint policy.
+
+Following that executed RED, require the metadata record's actual Rust name
+and wire name to match the borrowed slot. Check coordinate bindings before
+omission but copy coordinate values only after disclosure permits them.
+Implement the one caller-prepaid selection transaction for both response
+sinks: validate scope/workspace, validate every operation before mutation,
+intersect restrictions without resurrection, taint after any invalid
+operation, and clear/discard on callback failure. Retain all frozen tests.
+These remain private test-staged components, not funded live integration;
+the next pushed head needs hosted GREEN and the unchanged complete matrix.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of

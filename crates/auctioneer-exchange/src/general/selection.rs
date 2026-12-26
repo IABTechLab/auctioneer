@@ -9,27 +9,68 @@ struct Selection<'scope, 'scratch> {
 }
 
 impl<'scope, 'scratch> Selection<'scope, 'scratch> {
-    fn new(_scope: &'scope [usize], _keep: &'scratch mut [bool]) -> Result<Self, GeneralError> {
-        Err(GeneralError::CapacityUnavailable)
+    fn new(scope: &'scope [usize], keep: &'scratch mut [bool]) -> Result<Self, GeneralError> {
+        if keep.len() != scope.len() {
+            return Err(GeneralError::CapacityUnavailable);
+        }
+        if scope
+            .iter()
+            .enumerate()
+            .any(|(index, value)| scope.iter().take(index).any(|earlier| earlier == value))
+        {
+            return Err(GeneralError::InvalidAction);
+        }
+        keep.fill(true);
+        Ok(Self {
+            scope,
+            keep,
+            refusal: None,
+        })
     }
 
-    fn restrict(&mut self, _indices: &[usize]) -> Result<(), GeneralError> {
-        self.refusal = Some(GeneralError::InvalidAction);
-        Err(GeneralError::InvalidAction)
+    fn validate_indices(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+        if let Some(error) = self.refusal {
+            return Err(error);
+        }
+        let invalid = indices.len() > self.scope.len()
+            || indices.iter().enumerate().any(|(index, value)| {
+                !self.scope.contains(value)
+                    || indices.iter().take(index).any(|earlier| earlier == value)
+            });
+        if invalid {
+            self.refusal = Some(GeneralError::InvalidAction);
+            return Err(GeneralError::InvalidAction);
+        }
+        Ok(())
     }
 
-    fn exclude_indices(&mut self, _indices: &[usize]) -> Result<(), GeneralError> {
-        self.refusal = Some(GeneralError::InvalidAction);
-        Err(GeneralError::InvalidAction)
+    fn restrict(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+        self.validate_indices(indices)?;
+        for (index, retained) in self.scope.iter().zip(self.keep.iter_mut()) {
+            *retained &= indices.contains(index);
+        }
+        Ok(())
     }
 
-    fn finish(self, _callback: Result<(), GeneralError>) -> Result<&'scratch [bool], GeneralError> {
+    fn exclude_indices(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+        self.validate_indices(indices)?;
+        for (index, retained) in self.scope.iter().zip(self.keep.iter_mut()) {
+            *retained &= !indices.contains(index);
+        }
+        Ok(())
+    }
+
+    fn finish(self, callback: Result<(), GeneralError>) -> Result<&'scratch [bool], GeneralError> {
         let Self {
-            scope: _scope,
-            keep: _keep,
-            refusal: _refusal,
+            scope: _,
+            keep,
+            refusal,
         } = self;
-        Err(GeneralError::InvalidAction)
+        if let Some(error) = refusal.or(callback.err()) {
+            keep.fill(false);
+            return Err(error);
+        }
+        Ok(keep)
     }
 }
 
@@ -93,7 +134,7 @@ mod tests {
             );
         }
         let mut scratch = [false; 4];
-        assert!(Selection::new(&SCOPE, &mut scratch).is_ok());
+        Selection::new(&SCOPE, &mut scratch).expect("the adjacent unique scope is admitted");
         assert_eq!(
             Selection::new(&[7, 2, 7, 4], &mut scratch).err(),
             Some(GeneralError::InvalidAction)
