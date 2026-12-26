@@ -952,7 +952,8 @@ fn imp_tid_impl() -> syn::ItemImpl {
         impl CanonicalTid for Imp {
             #[cfg(test)]
             fn canonical_tid(&self) -> Option<&str> {
-                self.ext.as_ref().and_then(|ext| ext.tid.as_deref())
+                let extension = self.ext.as_ref()?;
+                extension.tid.as_deref()
             }
 
             #[expect(

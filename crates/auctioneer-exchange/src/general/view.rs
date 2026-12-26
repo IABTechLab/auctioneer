@@ -25,6 +25,7 @@ struct ScopedImpression<'a> {
     impression: &'a Imp,
 }
 
+#[derive(Clone, Copy)]
 struct ViewInput<'request, 'scope> {
     request: &'request BidRequest,
     impressions: &'scope [ScopedImpression<'request>],
@@ -120,7 +121,7 @@ where
         impression_tids: &[],
     };
     tids.clear();
-    for requirement in requirements {
+    for &requirement in requirements {
         if let Err(error) = select_fact(&input, requirement, disclosure, &mut data, tids) {
             tids.clear();
             return Err(error);
@@ -151,7 +152,7 @@ fn binding(
 }
 
 fn require<T>(
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     value: Option<T>,
 ) -> Result<Option<T>, GeneralError> {
     if requirement.access == GeneralFactAccess::Required && value.is_none() {
@@ -162,7 +163,7 @@ fn require<T>(
 
 fn select_fact<'request, 'view>(
     input: &ViewInput<'request, '_>,
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
     data: &mut GeneralData<'view>,
     tids: &mut Vec<ImpressionTid<'request>>,
@@ -188,7 +189,7 @@ where
 
 fn select_strings<'request, 'view>(
     request: &'request BidRequest,
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
     data: &mut GeneralData<'view>,
 ) -> Result<(), GeneralError>
@@ -269,7 +270,7 @@ where
 
 fn select_geo(
     request: &BidRequest,
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
     data: &mut GeneralData<'_>,
 ) -> Result<(), GeneralError> {
@@ -349,7 +350,7 @@ fn string_fact(
     )
 }
 
-fn precision(requirement: &GeneralFactRequirement, disclosure: Disclosure) -> Option<Precision> {
+fn precision(requirement: GeneralFactRequirement, disclosure: Disclosure) -> Option<Precision> {
     let requested = requirement.precision?;
     let transformed = requested == GeneralPrecision::Coarse || disclosure.geo != GeoMode::Pass;
     if requested == GeneralPrecision::Exact
@@ -368,7 +369,7 @@ fn precision(requirement: &GeneralFactRequirement, disclosure: Disclosure) -> Op
 fn coordinates(
     geo: Option<&Geo>,
     parent: FieldId,
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
 ) -> Result<Option<Coordinates>, GeneralError> {
     binding(
@@ -389,8 +390,8 @@ fn coordinates(
             None,
         )?;
     }
-    let latitude = bound_slot!(geo, Geo, Geo, lat, GeoLat).copied().flatten();
-    let longitude = bound_slot!(geo, Geo, Geo, lon, GeoLon).copied().flatten();
+    let maybe_latitude = bound_slot!(geo, Geo, Geo, lat, GeoLat).copied().flatten();
+    let maybe_longitude = bound_slot!(geo, Geo, Geo, lon, GeoLon).copied().flatten();
     if clear_object(SchemaId::Geo, disclosure) {
         return Ok(None);
     }
@@ -403,7 +404,7 @@ fn coordinates(
     let Some(precision) = precision(requirement, disclosure) else {
         return Ok(None);
     };
-    let Some((latitude, longitude)) = latitude.zip(longitude) else {
+    let Some((latitude, longitude)) = maybe_latitude.zip(maybe_longitude) else {
         return Ok(None);
     };
     if !latitude.is_finite()
@@ -425,11 +426,13 @@ fn coordinates(
         | Action::Remove(_)
         | Action::Visit(_) => None,
     };
-    Ok(selected.map(|(latitude, longitude)| Coordinates {
-        latitude,
-        longitude,
-        precision,
-    }))
+    Ok(
+        selected.map(|(output_latitude, output_longitude)| Coordinates {
+            latitude: output_latitude,
+            longitude: output_longitude,
+            precision,
+        }),
+    )
 }
 
 fn requested_disclosure(precision: Precision, disclosure: Disclosure) -> Disclosure {
@@ -447,7 +450,7 @@ fn ip(
     raw: Option<&str>,
     field: FieldId,
     transform: Transform,
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
 ) -> Result<Option<(IpAddr, Precision)>, GeneralError> {
     binding(
@@ -480,7 +483,7 @@ fn ip(
 
 fn ipv4(
     raw: Option<&str>,
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
 ) -> Result<Option<Ipv4Fact>, GeneralError> {
     let selected = ip(
@@ -509,7 +512,7 @@ fn ipv4(
 
 fn ipv6(
     raw: Option<&str>,
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
 ) -> Result<Option<Ipv6Fact>, GeneralError> {
     let selected = ip(
@@ -538,7 +541,7 @@ fn ipv6(
 
 fn scoped_tids<'request>(
     impressions: &[ScopedImpression<'request>],
-    requirement: &GeneralFactRequirement,
+    requirement: GeneralFactRequirement,
     disclosure: Disclosure,
     tids: &mut Vec<ImpressionTid<'request>>,
 ) -> Result<(), GeneralError> {
@@ -1906,7 +1909,7 @@ mod tests {
         let mut accepted_tids = Vec::with_capacity(2);
         assert_eq!(accepted_tids.capacity(), 2);
         let accepted_storage = accepted_tids.as_ptr();
-        {
+        let selected_count = {
             let data = admitted(build_data(
                 ViewInput {
                     request: &req,
@@ -1921,8 +1924,9 @@ mod tests {
                 KEEP,
                 &mut accepted_tids,
             ));
-            assert_eq!(data.impression_tids.len(), 2)
+            data.impression_tids.len()
         };
+        assert_eq!(selected_count, 2);
         assert_eq!(accepted_tids.capacity(), 2);
         assert!(ptr::eq(accepted_tids.as_ptr(), accepted_storage));
     }

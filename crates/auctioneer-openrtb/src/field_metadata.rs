@@ -677,6 +677,7 @@ mod tests {
             Field::of::<String>("id", "first", false),
             Field::of::<String>("id", "second", false),
         ];
+        assert_eq!(FIELDS.len(), 2);
         assert_ne!(FIELDS[0].name, FIELDS[1].name);
         let _invalid = Model::new::<Root>("Duplicate", "fake::Duplicate", FIELDS);
     }

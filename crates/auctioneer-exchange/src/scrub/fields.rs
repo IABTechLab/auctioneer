@@ -659,7 +659,8 @@ impl CanonicalTid for Source {
 impl CanonicalTid for Imp {
     #[cfg(test)]
     fn canonical_tid(&self) -> Option<&str> {
-        self.ext.as_ref().and_then(|ext| ext.tid.as_deref())
+        let extension = self.ext.as_ref()?;
+        extension.tid.as_deref()
     }
 
     #[expect(
@@ -711,7 +712,7 @@ pub(crate) fn tid(req: &mut BidRequest, audit: &mut DisclosureAudit) {
 
 #[cfg(test)]
 mod tests {
-    use super::{CanonicalTid, Imp, Source};
+    use super::{CanonicalTid as _, Imp, Source};
     use crate::scrub::DisclosureAudit;
     use serde_json::{Value, json};
     use std::ptr;
@@ -773,11 +774,11 @@ mod tests {
             let mut audit = DisclosureAudit::default();
             imp.clear_canonical_tid(&mut audit);
             assert_eq!(imp.canonical_tid(), None);
-            let ext = imp.ext.as_ref().expect("preserved typed extension");
-            assert!(ext.tid.is_none());
-            assert!(!ext.other.contains_key("tid"));
+            let cleared_ext = imp.ext.as_ref().expect("preserved typed extension");
+            assert!(cleared_ext.tid.is_none());
+            assert!(!cleared_ext.other.contains_key("tid"));
             assert_eq!(
-                serde_json::to_value(ext).expect("cleared typed extension"),
+                serde_json::to_value(cleared_ext).expect("cleared typed extension"),
                 json!({"bidder": {"tid": "parameter"}, "Tid": "case-variant"})
             );
             assert_eq!(imp.other["tid"], json!("outside"));

@@ -372,7 +372,7 @@ mod tests {
         let ty: syn::Type = syn::parse_quote!(JsonField<Option<Box<Alias<u32>>>>);
         assert!(output.contains(&quote!(Field::of::<#ty>).to_string()));
         assert!(output.contains("Field :: of :: < < Owner as Trait > :: Associated >"));
-        assert!(output.contains("Field :: of :: < RenamedMap > (\"other\" , true)"));
+        assert!(output.contains("Field :: of :: < RenamedMap > (\"other\" , \"other\" , true)"));
         assert_eq!(output.matches("Storage :: Typed").count(), 1);
         assert!(!output.contains("RawJson"));
         assert!(!output.contains("JsonMap"));
@@ -418,7 +418,9 @@ mod tests {
             }
         })
         .to_string();
-        assert_eq!(output.matches("(\"same\" , false)").count(), 2);
+        assert_eq!(output.matches(", \"same\" , false)").count(), 2);
+        assert!(output.contains("Field :: of :: < String > (\"first\" , \"same\" , false)"));
+        assert!(output.contains("Field :: of :: < String > (\"second\" , \"same\" , false)"));
         assert_eq!(output.matches(", true)").count(), 2);
     }
 

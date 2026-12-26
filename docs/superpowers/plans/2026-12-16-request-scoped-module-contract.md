@@ -1447,6 +1447,19 @@ source file is authorized by this mechanical expansion. Hosted source-proof
 GREEN is still required. Delegated final review was unavailable at the agent
 quota; direct source inspection is not independent approval or execution.
 
+The first binding-checkpoint run at `659ab1a3` did not reach the intended
+swapped-association RED. Secure job `160783381292` stopped at two stale
+macro-output assertions (`22 passed; 2 failed`); selected-schema job
+`160783380990` also reported seventeen old two-argument `Field::of` calls in
+the existing metadata proof fixtures. Guest/native lint reported Copy-input
+conventions, shadow bindings, trait-import/Option-return style, the scoped
+workspace assertion's semicolon form, and one missing before-index length
+assertion. Correct these in one batch without changing the wire-only lookup
+or regression expectations. Preserve the two macro controls by pinning both
+Rust and wire names, add the independent length assertion, and keep the exact
+TID getter source pin synchronized with its equivalent `?` spelling. Setup,
+compilation and lint failures are not behavioral RED or full acceptance.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of
