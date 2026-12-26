@@ -9700,7 +9700,12 @@ pub(super) mod tests {
                         &mut branch.then_branch
                     }
                     syn::Stmt::Expr(syn::Expr::ForLoop(loop_), _) if index == 1 => &mut loop_.body,
-                    _ => panic!("canonical source branch or impression loop"),
+                    syn::Stmt::Local(_)
+                    | syn::Stmt::Item(_)
+                    | syn::Stmt::Expr(..)
+                    | syn::Stmt::Macro(_) => {
+                        panic!("canonical source branch or impression loop")
+                    }
                 };
                 assert_eq!(body.stmts.len(), 1);
                 assert_eq!(tokens(&body.stmts[0]), tokens(call));
