@@ -257,7 +257,7 @@ pub enum BidderConfigurationError {
     /// A shared name, map, override or settings bound is invalid.
     #[error("bidder configuration structure invalid")]
     Structure,
-    /// Distinct identities differ only in ASCII case.
+    /// Bidder identities differ only in ASCII case, or an alias collides with a module.
     #[error("bidder configuration namespace collision")]
     NamespaceCollision,
     /// A host alias does not target an eligible compiled base.
@@ -365,6 +365,12 @@ fn validate_namespace(
     aliases: &BTreeMap<String, String>,
     catalog: &ValidatedRegistryPlan,
 ) -> Result<(), BidderConfigurationError> {
+    if aliases
+        .keys()
+        .any(|name| module_settings::is_reserved_name(name))
+    {
+        return Err(BidderConfigurationError::NamespaceCollision);
+    }
     let mut folded = BTreeMap::new();
     for name in catalog
         .definitions()

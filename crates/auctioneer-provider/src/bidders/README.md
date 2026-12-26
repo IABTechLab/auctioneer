@@ -42,6 +42,17 @@ to core's single effective runtime-policy validator, used by the existing
 configuration CLI and serving policy acceptance.
 Request-local aliases retain their request-time binding and effective checks.
 
+Public definitions and aliases share a namespace with the discovered enrichment,
+analytics and General declarations. The provider build checks every public
+bidder declaration, not just linked factories. Module names stay reserved even
+when reference-only, feature-gated, off-adapter or inactive. Do not release a
+name by disabling its owner or by adding a second name list. Host policy
+validation and request alias resolution use the same generated identity table
+and activity-rule Unicode folding. A colliding alias refuses admission rather
+than falling back to a base, being dropped or becoming a warning; noncolliding
+aliases keep their existing settings and precedence rules. Namespace reservation
+alone does not qualify, fund or activate a module.
+
 Resource accounting must cover the declaration's derived settings flag, the optional
 function pointer added to each registration and validated definition, and the
 optional pointer stored alongside each constructor in the existing factory

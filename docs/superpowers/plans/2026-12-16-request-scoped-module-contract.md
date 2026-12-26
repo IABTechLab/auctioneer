@@ -1753,7 +1753,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   discovery guard scaffold and the source-output control; keep the build,
   host-alias and request-alias callers unwired until intended hosted RED.
   Reuse the existing copied-core settings workspace for a real build control:
-  after the copied-core contract succeeds, add a reference-only, off-adapter
+  after executing the copied-core contract, add a reference-only, off-adapter
   noncolliding General declaration and require a successful library build.
   Replace only that owned fixture with a reference-only `fake_wire_base`
   declaration, first asserting the public bidder definition is present, and
@@ -1794,6 +1794,39 @@ than cancelling this completed run or claiming its matrix was GREEN.
   exit/census. This batches independent failing branches into one hosted run;
   every original status/census assertion still executes on GREEN. On RED,
   label later resource variants not run rather than calling them passing.
+  Hosted RED at `8c5bb6ed`, 2026-12-26: secure job `160829440513`
+  executed the three source controls above with
+  `test result: FAILED. 473 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.64s`.
+  The two guards refused adjacent noncolliding inputs and the generated
+  unfiltered table was absent (0 versus 1 expected function), as intended.
+  Settings job `160829440519` compiled and ran the complete copied-core child:
+  `test result: FAILED. 32 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`.
+  All original 32 cases passed. Both policy cases accepted the collision and
+  both alias paths returned an admitted alias instead of BadInput. The real
+  subsequent noncolliding library build succeeded; the colliding reference
+  build also succeeded and failed the independent refusal assertion. The
+  ordinary generated consumer separately failed on its first reserved-role
+  identity. Outer target: `23 passed; 2 failed` (381.03s). These are executed
+  assertion failures, not missing symbols or failed setup. Later allocation
+  variants did not run at RED and are not credited as passing.
+  Implement one unfiltered identity table and bind its predicate directly,
+  without the empty-table scaffold. The provider build checks the full
+  unfiltered config-data public declarations before adapter/feature selection.
+  Core checks effective host aliases at its shared namespace boundary;
+  exchange checks both alias paths before unknown/disabled/fallback handling.
+  Reserved bounded names also refuse before an oversized base can trigger
+  host-row dropping; add that adjacent 65-byte synthetic base row to both
+  existing caller tests, retaining all previous rows/assertions and census.
+  Preserve existing name byte checks and noncolliding precedence/drop rules.
+  Update the bidder-authoring rules to explain reservation versus eligibility.
+  The same batch corrects the four exact strict-lint errors at the seed head:
+  a shadowed feature binding and three missing unit-closure semicolons. No
+  warning allowance, source-proof waiver, resource or runtime activation change.
+  - [x] Freeze and execute discovery/table/public-predicate/build/caller RED.
+  - [x] Implement their single-table hard cut after the recorded failures.
+  - [ ] Verify all 36 actual copied-core cases, both consumer/build controls,
+    unchanged allocation variants and the complete hosted matrix at the fix.
+    Keep the enclosing namespace/Task-7 acceptance unchecked until GREEN.
 - [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,

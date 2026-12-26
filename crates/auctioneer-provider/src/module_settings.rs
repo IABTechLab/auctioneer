@@ -9,7 +9,7 @@ include!(concat!(env!("OUT_DIR"), "/module_settings.rs"));
 /// This is namespace protection, not runtime eligibility or an activation grant.
 #[must_use]
 pub fn is_reserved_name(name: &str) -> bool {
-    identity_reserved(name, &[])
+    identity_reserved(name, identities())
 }
 
 fn identity_reserved(name: &str, identities: &[&str]) -> bool {

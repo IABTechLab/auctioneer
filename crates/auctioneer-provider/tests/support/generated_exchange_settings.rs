@@ -93,8 +93,9 @@ mod tests {
         let shadowed = Seen::default();
         let registry = registry_with_shadowed_name(&seen, &shadowed);
         assert!(auctioneer_provider::general::registrations().is_empty());
+        let oversized_base = "b".repeat(65);
         for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
-            for base in ["fake_fx", "fake_unknown"] {
+            for base in ["fake_fx", "fake_unknown", oversized_base.as_str()] {
                 for disabled_name in [None, Some(name), Some("fake_fx")] {
                     let request = serde_json::from_value(json!({
                         "id": "fake_alias_namespace", "imp": [],
@@ -141,8 +142,9 @@ mod tests {
         let registry = registry_with_shadowed_name(&seen, &shadowed);
         let request =
             serde_json::from_value(json!({"id": "fake_alias_namespace", "imp": []})).unwrap();
+        let oversized_base = "b".repeat(65);
         for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
-            for base in ["fake_fx", "fake_unknown"] {
+            for base in ["fake_fx", "fake_unknown", oversized_base.as_str()] {
                 for disabled_name in [None, Some(name), Some("fake_fx")] {
                     let disabled = disabled_name.into_iter().map(Into::into).collect();
                     let host = BTreeMap::from([(name.into(), base.into())]);

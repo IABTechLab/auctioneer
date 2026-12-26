@@ -21,6 +21,11 @@ pub fn render(
     features: &BTreeSet<String>,
 ) -> Result<String, syn::Error> {
     let decoder = object_decoder("a module settings object");
+    let identities = discovery
+        .manifests()
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
     let roles = [Role::Enrichment, Role::Analytics, Role::General]
         .into_iter()
         .map(|role| render_role(role, &discovery.linked(role, adapter, features)))
@@ -62,6 +67,12 @@ pub fn render(
         #decoder
         #optional
         #(#roles)*
+        /// Every declared module identity, independently of executable eligibility.
+        /// Namespace reservation does not grant serving activation.
+        #[must_use]
+        pub const fn identities() -> &'static [&'static str] {
+            &[#(#identities),*]
+        }
         pub type ModulePolicy = SharedModulePolicy<
             enrichment::SettingsMap, analytics::SettingsMap, general::SettingsMap>;
         #admission
@@ -747,16 +758,16 @@ mod tests {
         fixture.add(Role::General, "fake_general_linked");
         let reference = fixture.add(Role::General, "fake_general_reference");
         Fixture::edit(&reference, Role::General, |row| {
-            row["factory"] = json!(false)
+            row["factory"] = json!(false);
         });
         fs::remove_file(reference.join("mod.rs")).unwrap();
         let gated = fixture.add(Role::Analytics, "fake_analytics_gated");
         Fixture::edit(&gated, Role::Analytics, |row| {
-            row["required_feature"] = json!("fake_feature")
+            row["required_feature"] = json!("fake_feature");
         });
         let excluded = fixture.add(Role::Enrichment, "fake_rtd_excluded");
         Fixture::edit(&excluded, Role::Enrichment, |row| {
-            row["adapters"] = json!(["fastly"])
+            row["adapters"] = json!(["fastly"]);
         });
         let found = scan(fixture.root()).unwrap();
         assert_eq!(found.manifests().len(), 4);

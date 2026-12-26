@@ -93,15 +93,20 @@ impl Discovery {
     ///
     /// # Errors
     /// Returns a fixed diagnostic for a bidder/module identity collision.
-    pub fn validate_bidder_identities<'name, I>(&self, _bidders: I) -> Result<(), String>
+    pub fn validate_bidder_identities<'name, I>(&self, bidders: I) -> Result<(), String>
     where
         I: IntoIterator<Item = &'name str>,
     {
-        if self.manifests.is_empty() {
-            Ok(())
-        } else {
-            Err("module identity collides with public bidder identity".into())
+        for bidder in bidders {
+            if self
+                .manifests
+                .keys()
+                .any(|module| simple_fold_eq(module, bidder))
+            {
+                return Err("module identity collides with public bidder identity".into());
+            }
         }
+        Ok(())
     }
 
     /// Borrow eligible executable declarations without constructing providers.
@@ -423,8 +428,8 @@ mod tests {
                 Fixture::edit(&owner, role, |row| {
                     row["factory"] = json!(factory);
                     row["adapters"] = json!([adapter]);
-                    if let Some(feature) = feature {
-                        row["required_feature"] = json!(feature);
+                    if let Some(required_feature) = feature {
+                        row["required_feature"] = json!(required_feature);
                     }
                 });
                 if !factory {
