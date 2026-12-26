@@ -1663,6 +1663,49 @@ than cancelling this completed run or claiming its matrix was GREEN.
   user-keywords facts. Retain the separate Exact-predicate positive and
   every full inline matrix control; pin all actual added literal names in
   `EXPECTED_TESTS` before the first run, not from observed passes.
+  Ordinary-recipient batch, frozen 2026-12-26 before hosted execution:
+  add borrowed `modules::RecipientRequirements` in config and the closed
+  privacy-owned `PrivacyContext::recipient_decision` result for Rtd/Analytics.
+  These are compiled declarations and resolved grants, not another operator
+  configuration, consent decoder or activation path. Seed only deny/refusal
+  behavior so the real authorization positives fail at assertions first.
+  After confirmed hosted RED, reuse the existing full consent/LI legs and
+  publisher-restriction lookup without bidder-only exceptions or basic
+  downgrades. Intersect the original context's independent policies and actual
+  role/name activity/host ceilings; missing authority stays a fixed refusal.
+  Shape validation must have one allocation-free owner shared with discovery:
+  preserve its current nonzero vendor, nonempty consent-purpose list, distinct
+  IDs and existing purpose 1-10/special-feature 1-12 vocabulary. Delete the
+  discovery copy rather than retaining parallel predicates. No bound is added.
+  Move only the identical encoded-fixture resolution and enforcing-host setup
+  into privacy's existing testkit; retain every General input, assertion and
+  independent expected grant. Freeze these two config inline controls:
+  `recipient_requirements_preserve_existing_manifest_shape_boundaries` and
+  `recipient_requirements_borrow_the_complete_existing_vocabulary`.
+  Freeze these 17 inline privacy controls in the ordinary recipient owner:
+  `recipient_work_requires_real_vendor_consent_even_without_activity_rules`,
+  `recipient_host_fetch_is_an_independent_work_gate_for_both_roles`,
+  `recipient_data_ceilings_do_not_cross_authorize_domains`,
+  `recipient_exact_geo_requires_declared_sf1`,
+  `recipient_exact_geo_requires_user_sf1_optin`,
+  `recipient_exact_geo_requires_gvl_sf1`,
+  `recipient_work_requires_every_declared_purpose_and_gvl_basis`,
+  `recipient_legitimate_interest_requires_its_own_user_and_vendor_bits`,
+  `recipient_publisher_restrictions_cannot_be_bypassed_by_declared_basis`,
+  `recipient_activity_rules_match_the_actual_non_bidder_role`,
+  `recipient_work_cannot_use_bidder_only_consent_bypasses`,
+  `recipient_unavailable_identity_and_unsupported_role_never_mint_grants`,
+  `recipient_deleted_vendor_is_unevaluable_even_with_real_user_consent`,
+  `recipient_transmission_activities_withhold_only_their_own_domains`,
+  `recipient_independent_policies_survive_bidder_no_sale_exemptions`,
+  `recipient_sf1_permission_uses_the_resolved_enforcement_scope` and
+  `recipient_unusable_consent_cannot_inherit_out_of_scope_permissions`.
+  Use encoded consent and actual GVL/GCL resolution with a real authorized
+  positive, flipping each independent input rather than manufacturing grants.
+  Full default/insecure hosted workspace lanes execute privacy's inline units;
+  secure's dependent privacy build alone is not execution of these controls.
+  Preserve all existing targets, jobs, assertions, workload limits and funding.
+  This component cannot close the live recipient/caller/funding requirement.
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly

@@ -17,7 +17,7 @@ mod access;
 mod general;
 mod timing;
 
-pub use access::{Access, DataAccess};
+pub use access::{Access, DataAccess, RecipientRequirements};
 pub use general::{
     GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStageInputs,
 };

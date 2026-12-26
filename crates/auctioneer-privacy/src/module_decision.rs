@@ -3,7 +3,12 @@
 //! Local disclosure reuses the originating resolved privacy state. These pure
 //! decisions do not query a host, construct a provider or authorize activation.
 
-use auctioneer_config_data::modules::{Access, DataAccess, GeneralFact, GeneralFactRequirement};
+use auctioneer_config_data::modules::{
+    Access, DataAccess, GeneralFact, GeneralFactRequirement, RecipientRequirements,
+};
+
+mod recipient;
+pub use recipient::RecipientUnavailable;
 
 use crate::resolve::SPECIAL_FEATURE_GEO;
 use crate::{Activity, Component, HostRestrictions, PrivacyContext};
@@ -69,6 +74,21 @@ pub struct MissingHostCeiling;
     reason = "General local disclosure is separate from bidder legal-basis evaluation"
 )]
 impl PrivacyContext {
+    /// Evaluate an enrichment or analytics recipient against this resolved context.
+    /// Declarations alone never grant work or disclosure; no consent is reparsed.
+    ///
+    /// # Errors
+    /// Returns a fixed refusal for invalid declarations, unsupported roles,
+    /// missing host ceilings or unevaluable regulatory authority.
+    pub fn recipient_decision(
+        &self,
+        component: Component<'_>,
+        requirements: &RecipientRequirements<'_>,
+        host: Option<HostRestrictions>,
+    ) -> Result<RecipientGrants, RecipientUnavailable> {
+        recipient::evaluate(self, component, requirements, host)
+    }
+
     /// Evaluate local General access using the originating resolved privacy state
     /// and an immutable, already-collected host role/name answer. No host query,
     /// consent parse, factory, logging or I/O occurs here.
@@ -190,8 +210,8 @@ impl DerivedReadSet {
     }
 }
 
-/// Closed effective grants for an ordinary recipient. The actual recipient
-/// evaluator is not implemented by this scaffold; declarations never mint grants.
+/// Closed effective grants for an ordinary recipient. The checked evaluator
+/// remains fail-closed while its tests-first controls await execution.
 /// There is no public permissive constructor, default, field access or mutator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecipientGrants {
@@ -264,24 +284,18 @@ mod tests {
         Access, DataAccess, GeneralFact, GeneralFactAccess, GeneralFactRequirement,
         GeneralPrecision,
     };
-    use auctioneer_config_data::types::{
-        AccountConfig, EnforceAlgo, HostConfig, PurposeEnforcement, SpecialFeatureEnforcement,
-        TriState,
-    };
+    use auctioneer_config_data::types::{AccountConfig, HostConfig};
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use serde_json::{Value, json};
-    use time::macros::datetime;
 
     use super::{
         DerivedReadSet, GeneralDecision, GeneralDisclosure, GeoMode, MissingHostCeiling,
         RecipientGrants, derived_analytics_allowed,
     };
     use crate::ccpa::NoSale;
-    use crate::gcl::{CmpRecord, Gcl};
-    use crate::gvl::GvlStore;
     use crate::test_support::tc_encode::{encode_core, valid_core_spec, with_minimal_dv};
-    use crate::testkit::{AUTHORIZATION_NOW, CMP_ID, SPEC, TcfSpec, VendorSpec, gvl};
-    use crate::{Activity, Component, HostRestrictions, PrivacyContext, ResolveOptions};
+    use crate::testkit::{TcfSpec, VendorSpec, enforcing_host as host, resolve_request};
+    use crate::{Activity, Component, HostRestrictions, PrivacyContext};
 
     const NAME: &str = "fake_general_reader";
     const VENDOR: u16 = 8;
@@ -313,40 +327,6 @@ mod tests {
         })
     }
 
-    fn host(sf1: bool) -> HostConfig {
-        let mut host = HostConfig::default();
-        host.gdpr.enabled = true;
-        host.gdpr.default_value = "0".to_owned();
-        host.gdpr.tcf2.enabled = true;
-        host.gdpr.tcf2.purposes = (1_u8..=10)
-            .map(|id| {
-                (
-                    id,
-                    PurposeEnforcement {
-                        enforce_algo: EnforceAlgo::Full,
-                        enforce_purpose: TriState::Enabled,
-                        enforce_vendors: TriState::Enabled,
-                        vendor_exceptions: Vec::new(),
-                    },
-                )
-            })
-            .collect();
-        host.gdpr.tcf2.special_features.insert(
-            1,
-            SpecialFeatureEnforcement {
-                enforce: if sf1 {
-                    TriState::Enabled
-                } else {
-                    TriState::Disabled
-                },
-                vendor_exceptions: Vec::new(),
-            },
-        );
-        host.ccpa.enforce = true;
-        host.lmt.enforce = true;
-        host
-    }
-
     fn resolve(
         raw_request: Value,
         account: &AccountConfig,
@@ -355,32 +335,14 @@ mod tests {
     ) -> PrivacyContext {
         let request: BidRequest = serde_json::from_value(raw_request).expect("valid request JSON");
         let list = TcfSpec::default().vendor_list_version;
-        let store = GvlStore::for_test(vec![(
-            SPEC,
-            u32::from(list),
-            gvl(u32::from(list), &[VendorSpec::consenting(VENDOR, &[2, 4])]),
-        )]);
-        let gcl = Gcl::for_test(
-            vec![CmpRecord {
-                id: CMP_ID,
-                deleted_date: None,
-            }],
-            datetime!(2027-01-01 0:00:00 UTC),
-        );
-        PrivacyContext::resolve(
+        resolve_request(
             &request,
             account,
             host,
-            &store,
-            &gcl,
-            AUTHORIZATION_NOW,
-            ResolveOptions {
-                no_sale,
-                ..ResolveOptions::default()
-            },
+            no_sale,
+            list,
+            &[VendorSpec::consenting(VENDOR, &[2, 4])],
         )
-        .expect("valid resolved fixture")
-        .context
     }
 
     fn resolved(request: Value, sf1: bool) -> PrivacyContext {

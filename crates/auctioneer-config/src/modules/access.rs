@@ -25,9 +25,28 @@ pub struct DataAccess {
     pub transaction_ids: Access,
 }
 
+/// Borrowed compiled recipient requirements, not an operator settings object.
+/// These declarations cannot grant privacy permission or runtime activation.
+#[derive(Clone, Copy, Debug)]
+pub struct RecipientRequirements<'a> {
+    pub vendor_id: u16,
+    pub purposes: &'a [u8],
+    pub legitimate_interests: &'a [u8],
+    pub special_features: &'a [u8],
+}
+
+impl RecipientRequirements<'_> {
+    /// Whether the declaration fits the existing module-manifest vocabulary.
+    /// Evaluation still requires the resolved regulatory and host facts.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.vendor_id != 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Access, DataAccess};
+    use super::{Access, DataAccess, RecipientRequirements};
     use serde_json::json;
 
     #[test]
@@ -41,6 +60,92 @@ mod tests {
                 json!({"ufpd": "omit", "precise_geo": "omit", "transaction_ids": "omit"})
             );
         }
+    }
+
+    #[test]
+    fn recipient_requirements_preserve_existing_manifest_shape_boundaries() {
+        let valid = RecipientRequirements {
+            vendor_id: 8,
+            purposes: &[1, 4],
+            legitimate_interests: &[2],
+            special_features: &[1],
+        };
+        assert!(valid.is_valid());
+        for invalid in [
+            RecipientRequirements {
+                vendor_id: 0,
+                ..valid
+            },
+            RecipientRequirements {
+                purposes: &[],
+                ..valid
+            },
+            RecipientRequirements {
+                purposes: &[1, 1],
+                ..valid
+            },
+            RecipientRequirements {
+                purposes: &[0],
+                ..valid
+            },
+            RecipientRequirements {
+                purposes: &[11],
+                ..valid
+            },
+            RecipientRequirements {
+                legitimate_interests: &[2, 2],
+                ..valid
+            },
+            RecipientRequirements {
+                legitimate_interests: &[0],
+                ..valid
+            },
+            RecipientRequirements {
+                legitimate_interests: &[11],
+                ..valid
+            },
+            RecipientRequirements {
+                special_features: &[1, 1],
+                ..valid
+            },
+            RecipientRequirements {
+                special_features: &[0],
+                ..valid
+            },
+            RecipientRequirements {
+                special_features: &[13],
+                ..valid
+            },
+        ] {
+            assert!(
+                !invalid.is_valid(),
+                "invalid compiled requirements: {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn recipient_requirements_borrow_the_complete_existing_vocabulary() {
+        let purposes = (1_u8..=10).collect::<Vec<_>>();
+        let special_features = (1_u8..=12).collect::<Vec<_>>();
+        let requirements = RecipientRequirements {
+            vendor_id: u16::MAX,
+            purposes: &purposes,
+            legitimate_interests: &purposes,
+            special_features: &special_features,
+        };
+        assert!(requirements.is_valid());
+        assert_eq!(requirements.purposes.as_ptr(), purposes.as_ptr());
+        assert_eq!(
+            requirements.legitimate_interests.as_ptr(),
+            purposes.as_ptr()
+        );
+        assert_eq!(
+            requirements.special_features.as_ptr(),
+            special_features.as_ptr()
+        );
+        assert_eq!(requirements.purposes.len(), 10);
+        assert_eq!(requirements.special_features.len(), 12);
     }
 
     #[test]
