@@ -1525,6 +1525,21 @@ binding rather than adding a lint allowance. Retain every consumer assertion
 and require hosted GREEN at the fixing head; no core/runtime activation,
 funding, footprint or whole-feature acceptance follows from this projection.
 
+At `bd104db6`, secure job `160804334398` completed successfully. Every
+named view/mask control passed; the exchange binary reported
+`test result: ok. 363 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s`.
+Native strict lint, all three guest checks and all four application-artifact
+jobs also passed. These are component results, not complete feature delivery.
+Settings job `160804334342` executed all projection assertions and reached
+the original consumer success marker, but its strict stdout oracle correctly
+refused the additional progress line introduced by the new control. It
+reported `24 passed; 1 failed` at the exact-output comparison. Delete only
+that new progress print; retain the original exact-output assertion, success
+marker, exit-status check and every old/new behavioral assertion unchanged.
+Require current-head hosted GREEN, not an inferred pass from reaching the
+marker. Batch this repair with a normal merge of main's two archive refreshes
+through `898320ad`; preserve their artifact bytes and the additive history.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of

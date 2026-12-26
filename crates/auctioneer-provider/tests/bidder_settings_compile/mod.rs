@@ -831,7 +831,6 @@ mod tests {
             assert_eq!(format!("{analytics:?}"), "ModuleSettings(<redacted>)");
             let empty = auctioneer_provider::module_settings::general::SettingsMap::default();
             assert_eq!(serde_json::to_value(empty.project(|_| true)).unwrap(), json!({}));
-            println!("module settings projection controls passed");
         }
     }
 
