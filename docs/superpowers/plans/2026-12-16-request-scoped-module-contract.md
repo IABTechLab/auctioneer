@@ -1388,6 +1388,65 @@ public record; import those same types. These are import-only repairs,
 not altered types, tests or valid RED evidence. All seventeen controls must
 execute against the unchanged scaffold before its semantic implementation.
 
+Hosted protected-view RED is now confirmed at `1c9ad30c`, run
+`51527418062`, secure job `159245537754`. All seventeen frozen view cases
+executed and failed against the unchanged `MissingRequiredFact` scaffold:
+`test result: FAILED. 331 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s`.
+The prepaid-capacity control expected `CapacityUnavailable` and received the
+scaffold's `MissingRequiredFact`; the other cases reached their authorized
+positive-view assertions. This is behavioral RED, not a compiler failure.
+The same job confirms shared generator admission and exact core error GREEN:
+`test result: ok. 473 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.25s`
+and
+`test result: ok. 695 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s`.
+These are named binary results, not a full-matrix pass. The matrix also
+reported four exhaustive-match and one block-semicolon test lints. Preserve
+their behavior and assertions while correcting only the syntax.
+
+The semantic view checkpoint follows that executed RED. It selects canonical
+borrowed strings, intersects independent local/receiver dispositions, checks
+compiled descriptor shape/class bindings, and uses the existing action kernel
+and coordinate/IP transforms. TID reading and clearing share the typed Source
+and Imp owner binding; the source-preservation recognizer must follow those
+exact methods without retaining the old body as an alternate accepted path.
+The caller supplies the TID vector; selection never reserves or grows it and
+clears temporary entries on refusal. Keep this one private view test-staged
+until its funded live caller is implemented. Real recipient evaluation,
+allocation/overlap funding, action execution and post-egress analytics remain
+open. No Task-7 completion or whole-finding fix follows from this checkpoint.
+
+Accessor-binding repair, 2026-12-26: a descriptor's wire name alone cannot
+prove which Rust slot was borrowed when two same-shaped fields have swapped
+Serde renames. Extend the existing compiler-produced `Field` record with its
+actual `rust_name`, supplied by the same derive that resolves the wire name.
+The `Field::of` constructor takes both names; update all direct callers with
+no legacy overload or alternate metadata path. Preserve every existing wire,
+shape and graph assertion; the duplicate-wire control uses distinct Rust
+names so the new independent Rust-name guard cannot mask it. This changes
+static metadata layout, not the wire format, and supplies no free-storage or
+target-fit claim. All funded integration/overlap requirements remain open.
+
+Freeze `compiled_accessor_rejects_swapped_rust_to_wire_associations` before
+its first hosted run. Its two synthetic compiler records are present with
+literal associations `(id, buyeruid)` and `(buyeruid, id)`; each lookup must
+refuse as `InvalidAction`, not optional absence. Publish this control against
+the existing wire-only lookup, then apply the Rust/wire association check
+only after its intended hosted RED. Retain all seventeen original view cases
+for GREEN. Additional inline controls independently vary compiled owner,
+field, child declaration and disposition components, and verify a later
+fact refusal clears selected TIDs without reallocation.
+
+The same-owner TID extraction adds two exact mutation owners to the source
+receipt: `Source::clear_canonical_tid` and `Imp::clear_canonical_tid`. Its
+source census grows from eight to ten, retaining all original eight and all
+three removal rules. Pin the exact trait and both complete typed impls,
+including the read getters, before using either clear body. Refuse missing
+delegation or impression growth inside the new clear owner. No old-body
+fallback, missing-source exemption, weakened completion assertion or new
+source file is authorized by this mechanical expansion. Hosted source-proof
+GREEN is still required. Delegated final review was unavailable at the agent
+quota; direct source inspection is not independent approval or execution.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of

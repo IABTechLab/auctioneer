@@ -176,9 +176,9 @@ fn field_entry(field: &Field, interface: &Path) -> syn::Result<TokenStream> {
     let rust_name = LitStr::new(&ident.unraw().to_string(), ident.span());
     // A flattened map has no named wire slot; its name is diagnostic only.
     let name = if options.flattened {
-        rust_name
+        rust_name.clone()
     } else {
-        options.rename.unwrap_or(rust_name)
+        options.rename.unwrap_or_else(|| rust_name.clone())
     };
     validate_name(&name, "field")?;
     let flattened = options.flattened;
@@ -186,7 +186,7 @@ fn field_entry(field: &Field, interface: &Path) -> syn::Result<TokenStream> {
     let cfg = cfg_attributes(&field.attrs);
     Ok(quote! {
         #(#cfg)*
-        #interface::Field::of::<#ty>(#name, #flattened)
+        #interface::Field::of::<#ty>(#rust_name, #name, #flattened)
     })
 }
 
@@ -254,8 +254,8 @@ mod tests {
                             ::core::file!(), ":", ::core::line!(), ":", ::core::column!()
                         ),
                         &[
-                            ::auctioneer_openrtb::field_metadata::Field::of::<String>("id", false),
-                            ::auctioneer_openrtb::field_metadata::Field::of::<Option<Alias>>("ext", false),
+                            ::auctioneer_openrtb::field_metadata::Field::of::<String>("id", "id", false),
+                            ::auctioneer_openrtb::field_metadata::Field::of::<Option<Alias>>("ext", "ext", false),
                         ],
                     ));
             }
@@ -304,8 +304,8 @@ mod tests {
         })
         .to_string();
         assert!(output.contains("Model :: new :: < Self > (\"type\""));
-        assert!(output.contains("Field :: of :: < String > (\"match\" , false)"));
-        assert!(output.contains("Field :: of :: < i32 > (\"type\" , false)"));
+        assert!(output.contains("Field :: of :: < String > (\"match\" , \"match\" , false)"));
+        assert!(output.contains("Field :: of :: < i32 > (\"kind\" , \"type\" , false)"));
     }
 
     #[test]
@@ -320,8 +320,8 @@ mod tests {
             }
         })
         .to_string();
-        assert!(output.contains("(\"first\" , false)"));
-        assert!(output.contains("(\"second\" , false)"));
+        assert!(output.contains("(\"first\" , \"first\" , false)"));
+        assert!(output.contains("(\"second\" , \"second\" , false)"));
         expansion(quote! { #[serde(default)] struct Empty {} });
     }
 
@@ -334,9 +334,26 @@ mod tests {
             }
         })
         .to_string();
-        assert!(output.contains("Field :: of :: < MapAlias > (\"type\" , true)"));
+        assert!(output.contains("Field :: of :: < MapAlias > (\"type\" , \"type\" , true)"));
         assert!(!output.contains("not_a_wire_key"));
         assert_eq!(output.matches("Field :: of").count(), 1);
+    }
+
+    #[test]
+    fn swapped_wire_names_keep_each_actual_rust_field_identity() {
+        let output = expansion(quote! {
+            struct User {
+                #[serde(rename = "buyeruid")]
+                id: String,
+                #[serde(rename = "id")]
+                buyeruid: String,
+            }
+        })
+        .to_string();
+        assert_eq!(output.matches("Field :: of").count(), 2);
+        assert!(output.contains("Field :: of :: < String > (\"id\" , \"buyeruid\" , false)"));
+        assert!(output.contains("Field :: of :: < String > (\"buyeruid\" , \"id\" , false)"));
+        assert!(!output.contains("Field :: of :: < String > (\"id\" , \"id\" , false)"));
     }
 
     #[test]
@@ -440,7 +457,7 @@ mod tests {
             let ty: syn::Type = syn::parse2(tokens).expect("valid field type");
             let output = expansion(quote! { struct Request { value: #ty } }).to_string();
             let expected = quote! {
-                ::auctioneer_openrtb::field_metadata::Field::of::<#ty>("value", false)
+                ::auctioneer_openrtb::field_metadata::Field::of::<#ty>("value", "value", false)
             };
             assert!(output.contains(&expected.to_string()));
         }
@@ -452,7 +469,7 @@ mod tests {
             let parsed_type: syn::Type = syn::parse2(ty).expect("valid field type");
             let output = expansion(quote! { struct Request { value: #parsed_type } }).to_string();
             let expected = quote! {
-                ::auctioneer_openrtb::field_metadata::Field::of::<#parsed_type>("value", false)
+                ::auctioneer_openrtb::field_metadata::Field::of::<#parsed_type>("value", "value", false)
             };
             assert!(output.contains(&expected.to_string()));
         }

@@ -8,7 +8,8 @@ use super::{
     Ast, CallerAdmissionSource, CallerAst, CallerContract, CallerStackExpressions, CallerStackSite,
     CallerStorageRefusal, CallerUnit, CapExpression, OriginalCall, Owner, ParsedSources, Refusal,
     SourceAnchor, SourceRole, caller_anchor, context_anchor, free_rule, import_leaves, imports,
-    match_free, module, only, same, schema_storage_body, scope_gate, tokens,
+    literal_doc, match_free, module, only, same, same_impl_kind, schema_storage_body, scope_gate,
+    tokens, without_docs,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -477,6 +478,7 @@ fn field_bindings(parsed: &ParsedSources) -> Result<(), Refusal> {
             ("Map", "serde_json::Map"),
             ("Value", "serde_json::Value"),
             ("ChangeKind", "super::ChangeKind"),
+            ("DisclosureAudit", "super::DisclosureAudit"),
             ("Mutation", "super::value::Mutation"),
             ("AuctionError", "crate::AuctionError"),
         ],
@@ -614,7 +616,7 @@ fn mutation_sites(
         },
         RemovalSite {
             source: site(
-                source(CallerUnit::ScrubFields, "tid")?,
+                source(CallerUnit::ScrubFields, "Imp::clear_canonical_tid")?,
                 &syn::parse_quote!(other.remove("ext")),
             )?,
             rule: ImpRemoval::MalformedShadowExtRemove,
@@ -846,7 +848,7 @@ fn tid_scalar_sources(parsed: &ParsedSources) -> Result<Vec<MutationSource>, Ref
             CallerUnit::ScrubFields,
             "tid_option",
             syn::parse_quote! {
-                fn tid_option(slot: &mut Option<String>, audit: &mut super::DisclosureAudit) {
+                fn tid_option(slot: &mut Option<String>, audit: &mut DisclosureAudit) {
                     if slot.take().is_some() {
                         audit.record(ChangeKind::Tid);
                     }
@@ -858,7 +860,7 @@ fn tid_scalar_sources(parsed: &ParsedSources) -> Result<Vec<MutationSource>, Ref
             CallerUnit::ScrubFields,
             "tid_map",
             syn::parse_quote! {
-                fn tid_map(other: &mut Map<String, Value>, audit: &mut super::DisclosureAudit) {
+                fn tid_map(other: &mut Map<String, Value>, audit: &mut DisclosureAudit) {
                     if other.remove("tid").is_some() {
                         audit.record(ChangeKind::Tid);
                     }
@@ -869,28 +871,96 @@ fn tid_scalar_sources(parsed: &ParsedSources) -> Result<Vec<MutationSource>, Ref
 }
 
 fn tid_imp_sources(parsed: &ParsedSources) -> Result<Vec<MutationSource>, Refusal> {
-    Ok(vec![checked_function(
-        parsed,
-        CallerUnit::ScrubFields,
-        "tid",
-        syn::parse_quote! {
+    let owner = Owner::Caller(CallerUnit::ScrubFields);
+    let expected: syn::ItemTrait = syn::parse_quote! {
+        pub(crate) trait CanonicalTid {
+            #[cfg(test)]
+            fn canonical_tid(&self) -> Option<&str>;
+            fn clear_canonical_tid(&mut self, audit: &mut DisclosureAudit);
+        }
+    };
+    let actual = only(
+        parsed.file(owner)?.items.iter().filter_map(|item| {
+            if let syn::Item::Trait(declaration) = item
+                && declaration.ident == expected.ident
+            {
+                Some(declaration)
+            } else {
+                None
+            }
+        }),
+        owner,
+    )?;
+    let mut identity = actual.clone();
+    identity.attrs.retain(|attribute| !literal_doc(attribute));
+    for member in &mut identity.items {
+        if let syn::TraitItem::Fn(method) = member {
+            method.attrs.retain(|attribute| !literal_doc(attribute));
+        }
+    }
+    same(owner, &identity, &expected)?;
+    Ok(vec![
+        checked_function(
+            parsed,
+            CallerUnit::ScrubFields,
+            "tid",
+            syn::parse_quote! {
+                pub(crate) fn tid(req: &mut BidRequest, audit: &mut DisclosureAudit) {
+                    if let Some(source) = req.source.as_mut() {
+                        source.clear_canonical_tid(audit);
+                    }
+                    for imp in &mut req.imp {
+                        imp.clear_canonical_tid(audit);
+                    }
+                }
+            },
+        )?,
+        checked_tid_impl(parsed, "Source::clear_canonical_tid", source_tid_impl())?,
+        checked_tid_impl(parsed, "Imp::clear_canonical_tid", imp_tid_impl())?,
+    ])
+}
+
+fn source_tid_impl() -> syn::ItemImpl {
+    syn::parse_quote! {
+        impl CanonicalTid for Source {
+            #[cfg(test)]
+            fn canonical_tid(&self) -> Option<&str> {
+                self.tid.as_deref()
+            }
+
             #[expect(
                 clippy::unneeded_field_pattern,
-                reason = "exhaustive Source, Imp and ImpExt patterns enforce exact TID ownership when models grow"
+                reason = "exhaustive Source pattern enforces exact TID ownership when the model grows"
             )]
-            pub(crate) fn tid(req: &mut BidRequest, audit: &mut super::DisclosureAudit) {
-                if let Some(Source {
+            fn clear_canonical_tid(&mut self, audit: &mut DisclosureAudit) {
+                let Source {
                     fd: _,
                     tid,
                     pchain: _,
                     ext: _,
                     other,
-                }) = req.source.as_mut()
-                {
-                    tid_option(tid, audit);
-                    tid_map(other, audit);
-                }
-                for Imp {
+                } = self;
+                tid_option(tid, audit);
+                tid_map(other, audit);
+            }
+        }
+    }
+}
+
+fn imp_tid_impl() -> syn::ItemImpl {
+    syn::parse_quote! {
+        impl CanonicalTid for Imp {
+            #[cfg(test)]
+            fn canonical_tid(&self) -> Option<&str> {
+                self.ext.as_ref().and_then(|ext| ext.tid.as_deref())
+            }
+
+            #[expect(
+                clippy::unneeded_field_pattern,
+                reason = "exhaustive Imp and ImpExt patterns enforce exact TID ownership when models grow"
+            )]
+            fn clear_canonical_tid(&mut self, audit: &mut DisclosureAudit) {
+                let Imp {
                     id: _,
                     banner: _,
                     video: _,
@@ -901,28 +971,71 @@ fn tid_imp_sources(parsed: &ParsedSources) -> Result<Vec<MutationSource>, Refusa
                     secure: _,
                     ext,
                     other,
-                } in &mut req.imp
+                } = self;
+                if let Some(ImpExt {
+                    tid,
+                    prebid: _,
+                    bidder: _,
+                    other: ext_other,
+                }) = ext.as_mut()
                 {
-                    if let Some(ImpExt {
-                        tid,
-                        prebid: _,
-                        bidder: _,
-                        other: ext_other,
-                    }) = ext.as_mut()
-                    {
-                        tid_option(tid, audit);
-                        tid_map(ext_other, audit);
+                    tid_option(tid, audit);
+                    tid_map(ext_other, audit);
+                }
+                match other.get_mut("ext") {
+                    Some(Value::Object(shadow_ext)) => tid_map(shadow_ext, audit),
+                    Some(_) => {
+                        other.remove("ext");
+                        audit.record(ChangeKind::Malformed);
                     }
-                    match other.get_mut("ext") {
-                        Some(Value::Object(shadow_ext)) => tid_map(shadow_ext, audit),
-                        Some(_) => {
-                            other.remove("ext");
-                            audit.record(ChangeKind::Malformed);
-                        }
-                        None => {}
-                    }
+                    None => {}
                 }
             }
-        },
-    )?])
+        }
+    }
+}
+
+fn checked_tid_impl(
+    parsed: &ParsedSources,
+    name: &'static str,
+    expected: syn::ItemImpl,
+) -> Result<MutationSource, Refusal> {
+    let anchor = caller_anchor(CallerUnit::ScrubFields, name);
+    let actual = only(
+        parsed.file(anchor.owner)?.items.iter().filter_map(|item| {
+            if let syn::Item::Impl(implementation) = item
+                && tokens(&implementation.self_ty) == tokens(&expected.self_ty)
+                && same_impl_kind(implementation, &expected)
+            {
+                Some(implementation)
+            } else {
+                None
+            }
+        }),
+        anchor.owner,
+    )?;
+    // Match the whole typed impl, including the read getter and all members,
+    // before exposing its clear body as an Imp-preservation mutation owner.
+    same(
+        anchor.owner,
+        &without_docs(syn::Item::Impl(actual.clone())),
+        &without_docs(syn::Item::Impl(expected)),
+    )?;
+    let method = only(
+        actual.items.iter().filter_map(|member| {
+            if let syn::ImplItem::Fn(method) = member
+                && method.sig.ident == "clear_canonical_tid"
+            {
+                Some(method)
+            } else {
+                None
+            }
+        }),
+        anchor.owner,
+    )?;
+    Ok(MutationSource {
+        source: anchor,
+        signature: method.sig.clone().into(),
+        body: method.block.clone().into(),
+    })
 }

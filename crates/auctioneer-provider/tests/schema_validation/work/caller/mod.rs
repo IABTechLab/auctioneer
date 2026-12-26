@@ -9487,7 +9487,7 @@ pub(super) mod tests {
             &expected().original_impressions_upper
         );
         assert_eq!(receipt.imp_nodes_upper(), &expected().scoped_nodes_upper);
-        assert_eq!(receipt.sources().len(), 8);
+        assert_imp_preservation_source_roster(&receipt);
         assert_eq!(receipt.child_signatures().len(), 3);
         assert_eq!(
             receipt
@@ -9519,6 +9519,18 @@ pub(super) mod tests {
             ]
         );
         assert_eq!(
+            receipt
+                .removals()
+                .iter()
+                .map(|site| site.source.source())
+                .collect::<Vec<_>>(),
+            [
+                super::caller_anchor(CallerUnit::ScrubFields, "tid_option"),
+                super::caller_anchor(CallerUnit::ScrubFields, "tid_map"),
+                super::caller_anchor(CallerUnit::ScrubFields, "Imp::clear_canonical_tid"),
+            ]
+        );
+        assert_eq!(
             receipt.requested_identity().expression(),
             "decisions . get (& pbr . bidder)"
         );
@@ -9533,6 +9545,29 @@ pub(super) mod tests {
         let inputs = inspected.storage_coverage_inputs().unwrap();
         assert_eq!(inputs.imp_preservation(), &receipt);
         assert_imp_admission_correspondence(&receipt, &inspected, &admission);
+    }
+
+    fn assert_imp_preservation_source_roster(receipt: &super::CallerImpPreservation) {
+        assert_eq!(receipt.sources().len(), 10);
+        assert_eq!(
+            receipt
+                .sources()
+                .iter()
+                .map(|source| source.source)
+                .collect::<Vec<_>>(),
+            [
+                super::caller_anchor(CallerUnit::PrivacyProjection, "apply_legacy_projection"),
+                super::caller_anchor(CallerUnit::ScrubClassified, "apply_classified"),
+                super::caller_anchor(CallerUnit::ScrubClassified, "apply_classified_with_limits"),
+                super::caller_anchor(CallerUnit::ScrubClassified, "scope"),
+                super::caller_anchor(CallerUnit::ScrubClassified, "mutate"),
+                super::caller_anchor(CallerUnit::ScrubFields, "tid_option"),
+                super::caller_anchor(CallerUnit::ScrubFields, "tid_map"),
+                super::caller_anchor(CallerUnit::ScrubFields, "tid"),
+                super::caller_anchor(CallerUnit::ScrubFields, "Source::clear_canonical_tid"),
+                super::caller_anchor(CallerUnit::ScrubFields, "Imp::clear_canonical_tid"),
+            ]
+        );
     }
 
     fn assert_imp_admission_correspondence(
@@ -9567,7 +9602,7 @@ pub(super) mod tests {
         );
     }
     fn assert_imp_preservation_drifts(context: &ContextSources<'_>, rows: &[CallerSource]) {
-        let mutations: [(CallerUnit, &str, syn::Stmt, &str); 3] = [
+        let mutations: [(CallerUnit, &str, syn::Stmt, &str); 4] = [
             (
                 CallerUnit::PrivacyProjection,
                 "apply_legacy_projection",
@@ -9587,6 +9622,12 @@ pub(super) mod tests {
                 "mutate",
                 syn::parse_quote!(req.imp.clear();),
                 "wrong mutation target",
+            ),
+            (
+                CallerUnit::ScrubFields,
+                "Imp::clear_canonical_tid",
+                syn::parse_quote!(other.insert("added".to_owned(), Value::Bool(true));),
+                "grow impression in canonical clear",
             ),
         ];
         for (unit, name, statement, label) in mutations {
@@ -9624,7 +9665,67 @@ pub(super) mod tests {
                 );
             }
         }
+        assert_canonical_tid_delegation_drifts(context, rows);
         assert_missing_imp_support(context, rows);
+    }
+
+    fn assert_canonical_tid_delegation_drifts(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let calls: [syn::Stmt; 2] = [
+            syn::parse_quote!(source.clear_canonical_tid(audit);),
+            syn::parse_quote!(imp.clear_canonical_tid(audit);),
+        ];
+        for (index, call) in calls.iter().enumerate() {
+            for attempts in [0, 1] {
+                let mut inspected =
+                    super::inspect_caller_sources(context, &borrowed_sources(rows), attempts)
+                        .unwrap();
+                let admission = inspected.admission_stack_source().unwrap();
+                assert_eq!(
+                    inspected.imp_preservation_source(&admission).map(|_| ()),
+                    Ok(())
+                );
+                // Mutate only the admitted AST: digest refusal cannot mask a
+                // missing same-owner clear delegation.
+                let (_, file) = inspected
+                    .ast
+                    .sources
+                    .files
+                    .iter_mut()
+                    .find(|(owner, _)| *owner == Owner::Caller(CallerUnit::ScrubFields))
+                    .unwrap();
+                let original = function(file, "tid");
+                let mut replacement = original.clone();
+                let body = match &mut replacement.stmts[index] {
+                    syn::Stmt::Expr(syn::Expr::If(branch), _) if index == 0 => {
+                        &mut branch.then_branch
+                    }
+                    syn::Stmt::Expr(syn::Expr::ForLoop(loop_), _) if index == 1 => &mut loop_.body,
+                    _ => panic!("canonical source branch or impression loop"),
+                };
+                assert_eq!(body.stmts.len(), 1);
+                assert_eq!(tokens(&body.stmts[0]), tokens(call));
+                body.stmts.clear();
+                assert_ne!(tokens(&replacement), tokens(&original));
+                replace_function_body(file, "tid", &replacement);
+                assert_eq!(
+                    super::imp_preservation::project(
+                        &inspected.ast,
+                        inspected.contract.as_ref().unwrap(),
+                        &admission
+                    )
+                    .err(),
+                    Some(Refusal::SourceShape(CallerUnit::ScrubFields))
+                );
+                assert_eq!(
+                    inspected.imp_preservation_source(&admission).err(),
+                    Some(super::CallerStorageRefusal::PopulationSource)
+                );
+                assert_eq!(
+                    inspected.storage_coverage_inputs().err(),
+                    Some(super::CallerStorageRefusal::PopulationSource)
+                );
+            }
+        }
     }
 
     fn assert_missing_imp_support(context: &ContextSources<'_>, rows: &[CallerSource]) {
