@@ -1460,6 +1460,18 @@ Rust and wire names, add the independent length assertion, and keep the exact
 TID getter source pin synchronized with its equivalent `?` spelling. Setup,
 compilation and lint failures are not behavioral RED or full acceptance.
 
+At `28935ef0`, strict default Clippy job `160786003988`, all three WASM
+check jobs, and all four application-artifact jobs passed. Secure job
+`160786125403` then executed the macro units successfully but stopped in
+compiler conformance: four stderr snapshots retained the old single-line
+`Field::of` signature excerpt. All four still produced the required refusal
+diagnostics; update only those nine observed source-excerpt lines, preserving
+the exact error messages, help, spans and remaining expected output. Batch
+that repair with the frozen atomic-selection seed below, leaving the
+wire-only accessor lookup unchanged for its required RED. Do not interpret
+the interrupted previous matrix or these component passes as whole-feature
+acceptance.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of
@@ -1789,6 +1801,34 @@ changing those fourteen tests, then require full current-head hosted GREEN.
 **Owners:** exchange post-collection validation/selection/response passes,
 core completion handoff, existing host resource/lifetime owners and provider
 General/Analytics contracts and isolated harness.
+
+Atomic selection tests-first checkpoint, 2026-12-26: stage the one private
+`general/selection.rs` implementation through the same existing test-only
+module boundary as the protected view. It will back both response-mask sink
+traits, not add another registry, test target or copied auction framework.
+The caller supplies an exact-length prepaid boolean workspace and the
+immutable original-index scope. The component may only intersect/remove
+membership and may return a validated mask only after all actions and the
+callback succeed; ignored action errors taint the whole transaction. A
+failure clears its temporary mask, never commits a partial result. This
+component supplies no host timing, memory permit, work qualification,
+provider construction or actual response-stage activation. Those remain
+the unchanged live-caller obligations below. Freeze these inline controls
+before their first hosted run:
+
+- `unmodified_selection_preserves_original_scope_and_prepaid_storage`
+- `selection_requires_exact_workspace_and_unique_original_indices`
+- `repeated_restrictions_intersect_without_reordering_or_resurrection`
+- `ignored_invalid_restriction_taints_the_whole_transaction`
+- `ignored_invalid_exclusion_taints_even_after_a_valid_restriction`
+- `callback_failure_discards_a_valid_staged_mask`
+- `empty_restriction_is_a_valid_empty_mask_not_an_auction_rejection`
+- `raw_and_aggregate_sinks_share_the_same_original_index_mask`
+
+Publish against a fail-closed scaffold and require actual intended hosted
+RED before its semantic implementation. Preserve these controls for GREEN;
+they do not replace the copied-core three-stage execution, callback/fence,
+funding or no-I/O acceptance. No Task-9 completion follows from this seed.
 
 - [ ] Run bounded synchronous General hooks after collection at all three
   response stages, retaining the single decoded charge and normal selection.
