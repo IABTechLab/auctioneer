@@ -306,6 +306,28 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
             if errors.is_empty() { Ok(()) } else { Err(errors) }
         }
     };
+    let projection = if rows.is_empty() {
+        quote! {
+            pub fn project<F>(&self, _selected: F) -> Self
+            where F: Fn(&str) -> bool {
+                let Self {} = self;
+                Self {}
+            }
+        }
+    } else {
+        quote! {
+            pub fn project<F>(&self, selected: F) -> Self
+            where F: Fn(&str) -> bool {
+                Self {
+                    #(#keys: if selected(stringify!(#keys)) {
+                        self.#keys.clone()
+                    } else {
+                        None
+                    },)*
+                }
+            }
+        }
+    };
     Ok(quote! {
         pub mod #name {
             use ::std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -319,11 +341,7 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
                 #[doc = "The caller must admit the policy and fund the copy and its overlap first."]
                 #[doc = "This neither constructs providers nor grants runtime activation."]
                 #[must_use]
-                pub fn project<F>(&self, _selected: F) -> Self
-                where F: Fn(&str) -> bool {
-                    let _authoring_settings = self;
-                    Self::default()
-                }
+                #projection
             }
             impl<'de> ::serde::Deserialize<'de> for SettingsMap {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -403,7 +421,7 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
         pub mod #name {
             use ::std::fmt::{Debug, Formatter, Result as FmtResult};
             #secret_validation_import
-            #[derive(Default, ::serde::Serialize)]
+            #[derive(Clone, Default, ::serde::Serialize)]
             pub struct Settings {
                 #(#[serde(skip_serializing_if = "Option::is_none")] pub #fields: Option<#types>,)*
             }
@@ -419,7 +437,7 @@ fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
             impl ::validator::Validate for Settings {
                 fn validate(&self) -> Result<(), ::validator::ValidationErrors> { #validate }
             }
-            #[derive(::serde::Serialize)]
+            #[derive(Clone, ::serde::Serialize)]
             pub struct Entry { pub settings: Settings }
             impl<'de> ::serde::Deserialize<'de> for Entry {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

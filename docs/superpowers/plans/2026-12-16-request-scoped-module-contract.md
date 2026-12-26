@@ -1510,6 +1510,21 @@ Batch the observed `c03d4392` native/guest field-pattern lint repair with
 this seed. Return the prepaid mask directly through the consumed transaction
 instead of destructuring an unused field; no allowance or assertion changes.
 
+At `554f2048`, settings job `160799358836` executed the new consumer and
+confirmed its intended RED: `left: Object {}` versus the literal selected
+`fake_general_settings` object with threshold 7, two domains and its fake
+credential reference. The existing target reported
+`test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 568.17s`.
+The previous 32-case copied-core settings contract and all remaining
+compiler-consumer cases passed. This is assertion RED, not the separate
+generated scaffold's no-effect-binding Clippy failure. Following that RED,
+replace the scaffold with generated selected-entry copies, deriving Clone
+only on each concrete Settings/Entry. Empty compiled maps remain empty;
+nonempty maps test the selector before cloning. Remove the temporary
+binding rather than adding a lint allowance. Retain every consumer assertion
+and require hosted GREEN at the fixing head; no core/runtime activation,
+funding, footprint or whole-feature acceptance follows from this projection.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of
