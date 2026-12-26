@@ -181,7 +181,6 @@ fn scope_view_kernel(caller: &CallerWorkParts) -> Result<(), Refusal> {
     let mut kernels = caller.kernels.iter().filter_map(|application| {
         if let source::Kernel::BorrowedView {
             calls: kernel_calls,
-            ..
         } = &application.kernel
         {
             Some((application, kernel_calls))

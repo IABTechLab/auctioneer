@@ -1,10 +1,14 @@
 use crate::codegen::emit::ValueEmitter;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use referencing::Draft;
+use referencing::{Draft, Uri};
 use serde_json::{Map, Value};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    sync::Arc,
+};
 
-use crate::context::CompileContext;
+use crate::context::{CompileContext, Dialect};
 
 use super::super::{
     compile_schema,
@@ -26,6 +30,7 @@ fn cycle_guarded_dispatch(node_address: &TokenStream, call: &TokenStream) -> Tok
         {
             let __mark = (target as usize, #node_address);
             if __JSONSCHEMA_EVAL_MARK.with(|__marks| __marks.borrow().contains(&__mark)) {
+                __ref_memo::cut();
                 false
             } else {
                 __JSONSCHEMA_EVAL_MARK.with(|__marks| __marks.borrow_mut().push(__mark));
@@ -378,14 +383,6 @@ enum EvalKind {
 }
 
 impl EvalKind {
-    /// Arguments passed to an eval helper fn call.
-    fn call_args(self) -> TokenStream {
-        match self {
-            EvalKind::Key => quote! { instance, obj, key_str },
-            EvalKind::Item => quote! { instance, arr, idx, item },
-        }
-    }
-
     fn recursive_stack(self) -> proc_macro2::Ident {
         match self {
             EvalKind::Key => format_ident!("__JSONSCHEMA_RECURSIVE_KEY_EVAL_STACK"),
@@ -414,6 +411,43 @@ impl EvalKind {
         }
     }
 
+    /// A bound holding no member or item.
+    fn nothing(self) -> EvaluatedBound {
+        match self {
+            EvalKind::Key => EvaluatedBound::Names(BTreeSet::new()),
+            EvalKind::Item => EvaluatedBound::Prefix(0),
+        }
+    }
+
+    fn bounds<'a, E: ValueEmitter>(
+        self,
+        ctx: &'a mut CompileContext<'_, E>,
+    ) -> &'a mut HashMap<String, EvaluatedBound> {
+        match self {
+            EvalKind::Key => &mut ctx.key_evaluated_bounds,
+            EvalKind::Item => &mut ctx.item_evaluated_bounds,
+        }
+    }
+
+    /// The call of the evaluation-tracking helper `target`. A target reached along many paths would
+    /// otherwise run once per path for each member or item none of them evaluates.
+    fn kept_call<E: ValueEmitter>(
+        self,
+        ctx: &mut CompileContext<'_, E>,
+        target: &TokenStream,
+    ) -> TokenStream {
+        ctx.kept_evaluation_calls += 1;
+        let json = E::json_representation();
+        match self {
+            EvalKind::Key => quote! {
+                __ref_memo::key_evaluated::<#json, _>(#target, instance, obj, key_str, __evaluation_scope())
+            },
+            EvalKind::Item => quote! {
+                __ref_memo::item_evaluated::<#json, _>(#target, instance, arr, idx, item, __evaluation_scope())
+            },
+        }
+    }
+
     fn create_eval_fn<E: ValueEmitter>(
         self,
         ctx: &mut CompileContext<'_, E>,
@@ -437,6 +471,201 @@ impl EvalKind {
         };
         format_ident!("{}", name)
     }
+}
+
+/// The members or items an evaluation-tracking helper can report as evaluated, on any instance.
+#[derive(Clone)]
+pub(crate) enum EvaluatedBound {
+    /// Members with one of these names.
+    Names(BTreeSet<String>),
+    /// Items before this index.
+    Prefix(usize),
+    Any,
+}
+
+impl EvaluatedBound {
+    fn is_nothing(&self) -> bool {
+        match self {
+            EvaluatedBound::Names(names) => names.is_empty(),
+            EvaluatedBound::Prefix(length) => *length == 0,
+            EvaluatedBound::Any => false,
+        }
+    }
+
+    fn extend(&mut self, other: &EvaluatedBound) {
+        match (&mut *self, other) {
+            (EvaluatedBound::Names(names), EvaluatedBound::Names(other)) => {
+                names.extend(other.iter().cloned());
+            }
+            (EvaluatedBound::Prefix(length), EvaluatedBound::Prefix(other)) => {
+                *length = (*length).max(*other);
+            }
+            _ => *self = EvaluatedBound::Any,
+        }
+    }
+
+    fn add_names<'a>(&mut self, new: impl Iterator<Item = &'a String>) {
+        if let EvaluatedBound::Names(names) = self {
+            names.extend(new.cloned());
+        }
+    }
+
+    fn add_prefix(&mut self, new: usize) {
+        if let EvaluatedBound::Prefix(length) = self {
+            *length = (*length).max(new);
+        }
+    }
+
+    /// `call`, made only for a member or item within the bound.
+    fn filter(&self, call: TokenStream) -> TokenStream {
+        match self {
+            EvaluatedBound::Names(names) => quote! { (matches!(key_str, #(#names)|*) && #call) },
+            EvaluatedBound::Prefix(length) => quote! { (idx < #length && #call) },
+            EvaluatedBound::Any => call,
+        }
+    }
+}
+
+/// A subschema still to visit, with the resource and dialect it is in.
+struct PendingSubschema<'cfg> {
+    schema: &'cfg Value,
+    base_uri: Arc<Uri<String>>,
+    dialect: Dialect,
+}
+
+/// What the evaluation-tracking helper of the `$ref` target `resolved` can report as evaluated:
+/// every subschema it reaches in place, through any reference. A target reached along many paths
+/// is then entered only for the members or items it can evaluate, not once per path for each.
+fn evaluated_bound<'cfg, E: ValueEmitter>(
+    ctx: &mut CompileContext<'cfg, E>,
+    resolved: &ResolvedRef<'cfg>,
+    kind: EvalKind,
+) -> EvaluatedBound {
+    if let Some(bound) = kind.bounds(ctx).get(&resolved.location) {
+        return bound.clone();
+    }
+    let mut bound = kind.nothing();
+    let mut visited = HashSet::from([resolved.location.clone()]);
+    let mut pending = vec![PendingSubschema {
+        schema: resolved.schema,
+        base_uri: resolved.base_uri.clone(),
+        dialect: resolved.dialect.clone(),
+    }];
+    while let Some(subschema) = pending.pop() {
+        let Value::Object(schema) = subschema.schema else {
+            continue;
+        };
+        let dialect = subschema.dialect.clone();
+        let evaluates_any = ctx.with_schema_env(subschema.base_uri, subschema.dialect, |ctx| {
+            if own_evaluated(ctx, schema, kind, &mut bound) {
+                return true;
+            }
+            let in_place = ["allOf", "anyOf", "oneOf"]
+                .into_iter()
+                .filter_map(|keyword| schema.get(keyword).and_then(Value::as_array))
+                .flatten()
+                .chain(
+                    ["if", "then", "else"]
+                        .into_iter()
+                        .filter_map(|keyword| schema.get(keyword)),
+                )
+                .chain(
+                    ["dependentSchemas", "dependencies"]
+                        .into_iter()
+                        .filter_map(|keyword| schema.get(keyword).and_then(Value::as_object))
+                        .flat_map(Map::values),
+                );
+            for nested in in_place {
+                if let Value::Object(nested_object) = nested {
+                    pending.push(PendingSubschema {
+                        schema: nested,
+                        base_uri: resource_base_uri(ctx, nested_object),
+                        dialect: dialect.clone(),
+                    });
+                }
+            }
+            let Some(Value::String(reference)) = schema.get("$ref") else {
+                return false;
+            };
+            let Ok(referenced) = resolve_ref(ctx, reference) else {
+                return false;
+            };
+            if let Some(known) = kind.bounds(ctx).get(&referenced.location) {
+                bound.extend(known);
+            } else if visited.insert(referenced.location) {
+                pending.push(PendingSubschema {
+                    schema: referenced.schema,
+                    base_uri: referenced.base_uri,
+                    dialect: referenced.dialect,
+                });
+            }
+            false
+        });
+        if evaluates_any {
+            bound = EvaluatedBound::Any;
+            break;
+        }
+    }
+    kind.bounds(ctx)
+        .insert(resolved.location.clone(), bound.clone());
+    bound
+}
+
+/// Whether `schema` itself can evaluate any member or item; otherwise adds what it evaluates to
+/// `bound`.
+fn own_evaluated<E: ValueEmitter>(
+    ctx: &CompileContext<'_, E>,
+    schema: &Map<String, Value>,
+    kind: EvalKind,
+    bound: &mut EvaluatedBound,
+) -> bool {
+    if schema.contains_key("$recursiveRef") || schema.contains_key("$dynamicRef") {
+        return true;
+    }
+    match kind {
+        EvalKind::Key => {
+            if schema
+                .get("additionalProperties")
+                .is_some_and(|additional| additional.as_bool() != Some(false))
+                || schema
+                    .get("unevaluatedProperties")
+                    .is_some_and(|unevaluated| unevaluated.as_bool() != Some(false))
+                || schema.get("patternProperties").is_some_and(|patterns| {
+                    patterns
+                        .as_object()
+                        .is_none_or(|patterns| !patterns.is_empty())
+                })
+            {
+                return true;
+            }
+            if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
+                bound.add_names(properties.keys());
+            }
+        }
+        EvalKind::Item => {
+            match schema.get("items") {
+                None => {}
+                Some(Value::Array(tuple))
+                    if !matches!(ctx.draft, Draft::Draft202012 | Draft::Unknown)
+                        && !schema.contains_key("additionalItems") =>
+                {
+                    bound.add_prefix(tuple.len());
+                }
+                Some(_) => return true,
+            }
+            if schema.contains_key("contains")
+                || schema
+                    .get("unevaluatedItems")
+                    .is_some_and(|unevaluated| unevaluated.as_bool() != Some(false))
+            {
+                return true;
+            }
+            if let Some(prefix_items) = schema.get("prefixItems").and_then(Value::as_array) {
+                bound.add_prefix(prefix_items.len());
+            }
+        }
+    }
+    false
 }
 
 /// The code `f` gives in the resource `schema` is in. A subschema with an `$id` is a resource of
@@ -558,17 +787,17 @@ fn push_ref_dispatch<E: ValueEmitter>(
     kind: EvalKind,
     report: &mut Option<&mut ReportGuards>,
 ) {
-    let call_args = kind.call_args();
     if let Some(value @ Value::String(reference)) = schema.get("$ref") {
         if let Ok(resolved) = resolve_ref(ctx, reference) {
             if !kind.is_compiling(ctx, &resolved.location) {
-                let func_ident = kind.create_eval_fn(ctx, &resolved);
-                parts.push(report_guarded(
-                    ctx,
-                    report,
-                    quote! { #func_ident(#call_args) },
-                    |ctx| super::ref_::compile(ctx, value),
-                ));
+                let bound = evaluated_bound(ctx, &resolved, kind);
+                if !bound.is_nothing() {
+                    let func_ident = kind.create_eval_fn(ctx, &resolved);
+                    let call = kind.kept_call(ctx, &quote! { #func_ident });
+                    parts.push(report_guarded(ctx, report, bound.filter(call), |ctx| {
+                        super::ref_::compile(ctx, value)
+                    }));
+                }
             }
         }
     }
@@ -585,7 +814,7 @@ fn push_ref_dispatch<E: ValueEmitter>(
                     quote! { false }
                 } else {
                     let func_ident = kind.create_eval_fn(ctx, &resolved);
-                    quote! { #func_ident(#call_args) }
+                    kind.kept_call(ctx, &quote! { #func_ident })
                 };
                 if target_has_recursive_anchor {
                     // Ensure the recursive stack infrastructure is emitted even if
@@ -593,10 +822,9 @@ fn push_ref_dispatch<E: ValueEmitter>(
                     ctx.uses_recursive_ref = true;
                     let stack = kind.recursive_stack();
                     ctx.looked_up_stacks.insert(stack.to_string());
-                    let guarded = cycle_guarded_dispatch(
-                        &E::node_address(format_ident!("instance")),
-                        &quote! { target(#call_args) },
-                    );
+                    let call = kind.kept_call(ctx, &quote! { target });
+                    let guarded =
+                        cycle_guarded_dispatch(&E::node_address(format_ident!("instance")), &call);
                     let eval = quote! {
                         {
                             let __recursive_target = #stack.with(|stack| {
@@ -635,16 +863,15 @@ fn push_ref_dispatch<E: ValueEmitter>(
                     quote! { false }
                 } else {
                     let func_ident = kind.create_eval_fn(ctx, &resolved);
-                    quote! { #func_ident(#call_args) }
+                    kind.kept_call(ctx, &quote! { #func_ident })
                 };
                 if let Some(anchor_name) = dynamic_ref_anchor_name(reference, resolved.schema) {
                     ctx.uses_dynamic_ref = true;
                     let stack = kind.dynamic_stack();
                     ctx.looked_up_stacks.insert(stack.to_string());
-                    let guarded = cycle_guarded_dispatch(
-                        &E::node_address(format_ident!("instance")),
-                        &quote! { target(#call_args) },
-                    );
+                    let call = kind.kept_call(ctx, &quote! { target });
+                    let guarded =
+                        cycle_guarded_dispatch(&E::node_address(format_ident!("instance")), &call);
                     let eval = quote! {
                         {
                             let __dynamic_target = #stack.with(|stack| {

@@ -42,7 +42,7 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Input { path, message } => write!(f, "{}: {message}", path.display()),
-            Self::Manifest { path, .. } => {
+            Self::Manifest { path } => {
                 write!(f, "{}: invalid bidder manifest", path.display())
             }
             Self::Contract { key, message } => write!(f, "bidder {key}: {message}"),
@@ -617,10 +617,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _removed = fs::remove_dir_all(&self.0);

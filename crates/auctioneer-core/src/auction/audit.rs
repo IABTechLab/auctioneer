@@ -102,10 +102,6 @@ impl Default for AuctionDisclosureScope {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for AuctionDisclosureScope {
     fn drop(&mut self) {
         self.finish(CompletionStatus::Cancelled);
@@ -566,9 +562,9 @@ mod tests {
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         assert_eq!(
             additional,
-            // Independent macOS compiler leaves plus the refusal-body source bound.
-            // See docs/testing/evidence/provider-policy-layout-20261219.md.
-            14_432 + 4_008 + 1_040 + 256 + 32,
+            // Independent current macOS leaves plus the refusal-body source bound.
+            // See docs/testing/evidence/edgezero101-native-layout-20261221.md.
+            14_288 + 4_008 + 1_040 + 256 + 32,
             "reviewed macOS owner layout and unchanged refusal-body bound"
         );
     }
@@ -650,10 +646,6 @@ mod tests {
 
     struct HeldResource(&'static str);
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for HeldResource {
         fn drop(&mut self) {
             EVENTS.with(|events| events.borrow_mut().push(self.0));

@@ -69,6 +69,8 @@ path = "tests/native_bidder_onboarding.rs"
 required-features = ["conformance-suite"]
 
 [dev-dependencies]
+# Generates valid strict/large-window Brotli inputs beside the outbound owner.
+brotli = { workspace = true }
 auctioneer-core     = { workspace = true, features = ["test-support"] }
 auctioneer-config = { workspace = true, features = ["build-support"] }
 auctioneer-exchange = { workspace = true, features = ["test-support"] }

@@ -58,14 +58,14 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt as _;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::process::{self, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
@@ -117,10 +117,6 @@ fn bounded_child_output(
 /// Reap the child on every exit, and terminate its own process group on Unix.
 struct ChildGuard(process::Child);
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         // Cargo may exit while a compiler descendant still owns the target slot.
@@ -199,10 +195,6 @@ impl TargetPool {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for TargetPool {
     fn drop(&mut self) {
         let _cleanup = fs::remove_dir_all(&self.root);
@@ -214,10 +206,6 @@ struct TargetLease {
     path: PathBuf,
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for TargetLease {
     fn drop(&mut self) {
         let mut available = self
@@ -301,10 +289,6 @@ impl Harness {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for Harness {
     fn drop(&mut self) {
         let _cleanup_fixture = fs::remove_dir_all(&self.fixture_dir);
@@ -797,38 +781,115 @@ fn cargo_build_with_gvl_archive_dir(fixture_name: &str) -> (ExitStatus, String) 
     (output.status, stderr)
 }
 
+fn selected_build_output(
+    events: &[serde_json::Value],
+    manifest: &Path,
+    profile_dir: &Path,
+) -> io::Result<Option<PathBuf>> {
+    let mut ids = BTreeSet::new();
+    for event in events {
+        if event["reason"] == "compiler-artifact"
+            && event["manifest_path"].as_str().map(Path::new) == Some(manifest)
+            && event.get("target").and_then(|target| target.get("kind"))
+                == Some(&serde_json::json!(["lib"]))
+        {
+            ids.insert(
+                event["package_id"]
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("missing generated-output package ID"))?,
+            );
+        }
+    }
+    if ids.len() > 1 {
+        return Err(io::Error::other("ambiguous generated-output package"));
+    }
+    let Some(id) = ids.first() else {
+        return Ok(None);
+    };
+    let mut selected = None;
+    for event in events {
+        if event["reason"] != "build-script-executed" || event["package_id"] != *id {
+            continue;
+        }
+        let out_dir = PathBuf::from(
+            event["out_dir"]
+                .as_str()
+                .ok_or_else(|| io::Error::other("missing generated-output directory"))?,
+        );
+        if !owned_build_output(&out_dir, profile_dir) || selected.replace(out_dir).is_some() {
+            return Err(io::Error::other(
+                "invalid or ambiguous generated-output directory",
+            ));
+        }
+    }
+    Ok(selected)
+}
+
+fn owned_build_output(out_dir: &Path, profile_dir: &Path) -> bool {
+    let Some(hash_dir) = out_dir.parent() else {
+        return false;
+    };
+    let Some(hash) = hash_dir.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    out_dir.is_absolute()
+        && out_dir.to_str().is_some_and(|path| {
+            !path
+                .split(is_separator)
+                .any(|part| matches!(part, "." | ".."))
+        })
+        && out_dir.file_name().is_some_and(|name| name == "out")
+        && hash_dir.parent() == Some(profile_dir.join("build/auctioneer-config-data").as_path())
+        && !hash.is_empty()
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// Select this invocation's `OUT_DIR` from Cargo, not a stale feature's files.
 fn cargo_output(command: &mut Command, harness: &Harness) -> io::Result<process::Output> {
     *harness.generated.borrow_mut() = None;
     command.args(["--message-format=json", "--jobs", "2"]);
     let output = bounded_child_output(command, &harness.fixture_dir, CHILD_TIMEOUT)?;
-    for line in output.stdout.split(|byte| *byte == b'\n') {
-        let Ok(event) = serde_json::from_slice::<serde_json::Value>(line) else {
-            continue;
-        };
-        if event.get("reason").and_then(serde_json::Value::as_str) != Some("build-script-executed")
-        {
-            continue;
+    let events: Vec<serde_json::Value> = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect();
+    let args: Vec<_> = command.get_args().collect();
+    let argument = |flag: &str| {
+        args.windows(2).find_map(|pair| match pair {
+            [key, value] if *key == flag => Some(*value),
+            _ => None,
+        })
+    };
+    let target_root = argument("--target-dir").map_or(harness.target_dir.as_path(), Path::new);
+    let target = argument("--target").map(OsStr::to_os_string).or_else(|| {
+        command
+            .get_envs()
+            .find(|(key, _)| *key == "CARGO_BUILD_TARGET")
+            .map_or_else(
+                || env::var_os("CARGO_BUILD_TARGET"),
+                |(_, value)| value.map(OsStr::to_os_string),
+            )
+    });
+    let profile = argument("--profile").unwrap_or_else(|| {
+        if args.contains(&OsStr::new("--release")) {
+            OsStr::new("release")
+        } else {
+            OsStr::new("debug")
         }
-        let Some(out_dir) = event
-            .get("out_dir")
-            .and_then(serde_json::Value::as_str)
-            .map(PathBuf::from)
-        else {
-            continue;
-        };
-        let owner = out_dir
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(OsStr::to_str);
-        if owner
-            .and_then(|name| name.strip_prefix("auctioneer-config-data-"))
-            .is_some_and(|hash| {
-                !hash.is_empty() && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-        {
-            *harness.generated.borrow_mut() = Some(out_dir.join("generated.rs"));
+    });
+    let profile_dir = target
+        .map_or_else(|| target_root.to_owned(), |triple| target_root.join(triple))
+        .join(profile);
+    let manifest = command
+        .get_current_dir()
+        .unwrap_or_else(|| Path::new("."))
+        .join("crates/auctioneer-config-data/Cargo.toml");
+    if let Some(out_dir) = selected_build_output(&events, &manifest, &profile_dir)? {
+        if fs::canonicalize(&out_dir)? != out_dir {
+            return Err(io::Error::other("generated output is not canonical"));
         }
+        *harness.generated.borrow_mut() = Some(out_dir.join("generated.rs"));
     }
     Ok(output)
 }
@@ -855,7 +916,7 @@ fn read_build_directives(harness: &Harness) -> String {
         .and_then(|path| path.parent())
         .and_then(Path::parent)
         .expect("Cargo must report this build's output directory");
-    fs::read_to_string(directory.join("output")).expect("read build-script directives")
+    fs::read_to_string(directory.join("run/stdout")).expect("read build-script directives")
 }
 
 /// Copy selected build trees without Git state, target caches or symlinks.
@@ -1007,6 +1068,53 @@ mod tests {
         boolean, field, integer, map_entries, path_is, some, string, vector,
     };
     use super::*;
+
+    #[test]
+    fn cargo_output_selection_binds_owner_profile_shape_and_unique_receipt() {
+        let manifest = Path::new("/fixture/crates/auctioneer-config-data/Cargo.toml");
+        let profile = Path::new("/fixture/target/debug");
+        let artifact = serde_json::json!({"reason":"compiler-artifact", "manifest_path":manifest,
+            "package_id":"fixture-package", "target":{"kind":["lib"]}});
+        let output = serde_json::json!({"reason":"build-script-executed", "package_id":"fixture-package",
+            "out_dir":"/fixture/target/debug/build/auctioneer-config-data/a1/out"});
+        assert_eq!(
+            selected_build_output(&[artifact.clone(), output.clone()], manifest, profile).unwrap(),
+            Some(PathBuf::from(
+                "/fixture/target/debug/build/auctioneer-config-data/a1/out"
+            ))
+        );
+        selected_build_output(
+            &[artifact.clone(), output.clone(), output.clone()],
+            manifest,
+            profile,
+        )
+        .unwrap_err();
+        let mut foreign = output.clone();
+        foreign["package_id"] = serde_json::json!("foreign-package");
+        assert!(
+            selected_build_output(&[artifact.clone(), foreign], manifest, profile)
+                .unwrap()
+                .is_none()
+        );
+        for path in [
+            "/fixture/target/release/build/auctioneer-config-data/a1/out",
+            "/fixture/target/foreign-target/debug/build/auctioneer-config-data/a1/out",
+            "/fixture/target/debug/build/foreign/a1/out",
+            "/fixture/target/debug/build/auctioneer-config-data/nothex/out",
+            "/fixture/target/debug/build/auctioneer-config-data/a1/extra/out",
+            "/fixture/target/debug/build/auctioneer-config-data/../a1/out",
+            "/foreign/target/debug/build/auctioneer-config-data/a1/out",
+            "relative/debug/build/auctioneer-config-data/a1/out",
+        ] {
+            let mut bad = output.clone();
+            bad["out_dir"] = serde_json::json!(path);
+            assert!(
+                selected_build_output(&[artifact.clone(), bad], manifest, profile).is_err(),
+                "{path}"
+            );
+        }
+    }
+
     use std::collections::BTreeSet;
 
     #[test]

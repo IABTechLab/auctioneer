@@ -12,7 +12,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::process::{Command, ExitStatus};
 
 struct Harness {
@@ -20,6 +20,7 @@ struct Harness {
     target_dir: PathBuf,
     generated: RefCell<Option<PathBuf>>,
     settings_dependencies: RefCell<BTreeMap<String, BTreeSet<PathBuf>>>,
+    dependency_dirs: RefCell<BTreeSet<PathBuf>>,
 }
 
 impl Harness {
@@ -50,12 +51,77 @@ fn harness_dirs_with(label: &str, prepare: impl FnOnce(&Path)) -> Harness {
         workspace,
         generated: RefCell::new(None),
         settings_dependencies: RefCell::new(BTreeMap::new()),
+        dependency_dirs: RefCell::new(BTreeSet::new()),
     }
+}
+
+fn selected_build_output(
+    events: &[serde_json::Value],
+    manifest: &Path,
+    profile_dir: &Path,
+) -> io::Result<Option<PathBuf>> {
+    let mut ids = BTreeSet::new();
+    for event in events {
+        if event["reason"] == "compiler-artifact"
+            && event["manifest_path"].as_str().map(Path::new) == Some(manifest)
+            && event.get("target").and_then(|target| target.get("kind"))
+                == Some(&serde_json::json!(["lib"]))
+        {
+            ids.insert(
+                event["package_id"]
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("missing generated-output package ID"))?,
+            );
+        }
+    }
+    if ids.len() > 1 {
+        return Err(io::Error::other("ambiguous generated-output package"));
+    }
+    let Some(id) = ids.first() else {
+        return Ok(None);
+    };
+    let mut selected = None;
+    for event in events {
+        if event["reason"] != "build-script-executed" || event["package_id"] != *id {
+            continue;
+        }
+        let out_dir = PathBuf::from(
+            event["out_dir"]
+                .as_str()
+                .ok_or_else(|| io::Error::other("missing generated-output directory"))?,
+        );
+        if !owned_build_output(&out_dir, profile_dir) || selected.replace(out_dir).is_some() {
+            return Err(io::Error::other(
+                "invalid or ambiguous generated-output directory",
+            ));
+        }
+    }
+    Ok(selected)
+}
+
+fn owned_build_output(out_dir: &Path, profile_dir: &Path) -> bool {
+    let Some(hash_dir) = out_dir.parent() else {
+        return false;
+    };
+    let Some(hash) = hash_dir.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    out_dir.is_absolute()
+        && out_dir.to_str().is_some_and(|path| {
+            !path
+                .split(is_separator)
+                .any(|part| matches!(part, "." | ".."))
+        })
+        && out_dir.file_name().is_some_and(|name| name == "out")
+        && hash_dir.parent() == Some(profile_dir.join("build/auctioneer-provider").as_path())
+        && !hash.is_empty()
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn cargo_build_with_bidder_dir(harness: &Harness) -> (ExitStatus, String) {
     *harness.generated.borrow_mut() = None;
     harness.settings_dependencies.borrow_mut().clear();
+    harness.dependency_dirs.borrow_mut().clear();
     let output = harness
         .workspace
         .cargo("build", &["--lib", "--message-format=json"], true);
@@ -74,26 +140,25 @@ fn cargo_build_with_bidder_dir(harness: &Harness) -> (ExitStatus, String) {
             diagnostic.push_str(rendered);
         }
         record_dependency(harness, &event);
-        if event.get("reason").and_then(serde_json::Value::as_str) == Some("build-script-executed")
-            && let Some(out_dir) = event
-                .get("out_dir")
-                .and_then(serde_json::Value::as_str)
-                .map(PathBuf::from)
-            && out_dir
-                .parent()
-                .and_then(Path::file_name)
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_prefix("auctioneer-provider-"))
-                .is_some_and(|hash| {
-                    !hash.is_empty() && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-                })
-        {
-            assert!(
-                out_dir.starts_with(harness.workspace.target()),
-                "generated settings must belong to this child target directory",
-            );
-            *harness.generated.borrow_mut() = Some(out_dir.join("bidder_settings.rs"));
-        }
+    }
+    let events: Vec<serde_json::Value> = output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect();
+    if let Some(out_dir) = selected_build_output(
+        &events,
+        &harness.workspace.bidder().join("Cargo.toml"),
+        &harness.workspace.target().join("debug"),
+    )
+    .expect("current child build output must be unique and owned")
+    {
+        assert_eq!(
+            fs::canonicalize(&out_dir).expect("canonical child output"),
+            out_dir,
+            "generated settings must use the canonical child output directory",
+        );
+        *harness.generated.borrow_mut() = Some(out_dir.join("bidder_settings.rs"));
     }
     (output.status, diagnostic)
 }
@@ -120,6 +185,66 @@ fn write_endpoint_contract(bidder: &Path, key: &str, fields: &[(&str, &str)]) ->
 fn record_dependency(harness: &Harness, event: &serde_json::Value) {
     if event.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
         return;
+    }
+    if let Some(filenames) = event["filenames"].as_array() {
+        for filename in filenames.iter().filter_map(serde_json::Value::as_str) {
+            let path = Path::new(filename);
+            let Some(directory) = path.parent() else {
+                continue;
+            };
+            let Some(package) = directory
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+            else {
+                continue;
+            };
+            let Some(hash) = directory
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+            else {
+                continue;
+            };
+            let Some(name) = event
+                .get("target")
+                .and_then(|target| target.get("name"))
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            if matches!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some("rlib" | "so" | "dylib")
+            ) && directory
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::parent)
+                == Some(harness.workspace.target().join("debug/build").as_path())
+                && directory
+                    .file_name()
+                    .is_some_and(|component| component == "out")
+                && !hash.is_empty()
+                && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && path.file_stem().and_then(|stem| stem.to_str())
+                    == Some(format!("lib{name}-{hash}").as_str())
+            {
+                assert!(
+                    !package.is_empty(),
+                    "child dependency package must not be empty"
+                );
+                assert_eq!(
+                    fs::canonicalize(path).expect("canonical child dependency"),
+                    path,
+                    "child dependency must use its canonical artifact path",
+                );
+                harness
+                    .dependency_dirs
+                    .borrow_mut()
+                    .insert(directory.to_owned());
+            }
+        }
     }
     let Some(name @ ("serde" | "serde_json" | "auctioneer_provider" | "validator")) = event
         .get("target")
@@ -230,12 +355,25 @@ fn main() {
     compatibility_source
 }
 
-fn execute_consumer(harness: &Harness, source: &str, inputs: &[(&str, &Path)]) {
-    let directory = harness.target_dir.join("settings_consumers/consumer");
-    fs::create_dir_all(&directory).expect("create consumer directory");
+fn consumer_sources(directory: &Path, source: &str) -> (PathBuf, PathBuf) {
+    fs::create_dir_all(directory).expect("create consumer directory");
     let source_path = directory.join("main.rs");
     fs::write(&source_path, source).expect("write executable settings consumer");
-    let compatibility_source = compatibility_probe(&directory);
+    let compatibility_source = compatibility_probe(directory);
+    (source_path, compatibility_source)
+}
+
+fn add_dependency_search(command: &mut Command, harness: &Harness) {
+    for directory in harness.dependency_dirs.borrow().iter() {
+        command
+            .arg("-L")
+            .arg(format!("dependency={}", directory.display()));
+    }
+}
+
+fn execute_consumer(harness: &Harness, source: &str, inputs: &[(&str, &Path)]) {
+    let directory = harness.target_dir.join("settings_consumers/consumer");
+    let (source_path, compatibility_source) = consumer_sources(&directory, source);
     let dependencies = harness.settings_dependencies.borrow();
     let serde_libraries = dependencies.get("serde").expect("child must report serde");
     let json_libraries = dependencies
@@ -291,6 +429,7 @@ fn execute_consumer(harness: &Harness, source: &str, inputs: &[(&str, &Path)]) {
             &libraries,
             &[],
         );
+        add_dependency_search(&mut probe, harness);
         probe.arg("--emit=metadata");
         let compatibility = harness.workspace.command(&mut probe);
         if !compatibility.status.success() {
@@ -305,6 +444,7 @@ fn execute_consumer(harness: &Harness, source: &str, inputs: &[(&str, &Path)]) {
         compatible = true;
         let binary = attempt.join(format!("probe{}", env::consts::EXE_SUFFIX));
         let mut command = consumer_compiler(&attempt, &source_path, &binary, &libraries, inputs);
+        add_dependency_search(&mut command, harness);
         let compilation = harness.workspace.command(&mut command);
         assert!(
             compilation.status.success(),
@@ -364,6 +504,53 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cargo_output_selection_binds_owner_profile_shape_and_unique_receipt() {
+        let manifest = Path::new("/fixture/crates/auctioneer-provider/Cargo.toml");
+        let profile = Path::new("/fixture/target/debug");
+        let artifact = serde_json::json!({"reason":"compiler-artifact", "manifest_path":manifest,
+            "package_id":"fixture-package", "target":{"kind":["lib"]}});
+        let output = serde_json::json!({"reason":"build-script-executed", "package_id":"fixture-package",
+            "out_dir":"/fixture/target/debug/build/auctioneer-provider/a1/out"});
+        assert_eq!(
+            selected_build_output(&[artifact.clone(), output.clone()], manifest, profile).unwrap(),
+            Some(PathBuf::from(
+                "/fixture/target/debug/build/auctioneer-provider/a1/out"
+            ))
+        );
+        selected_build_output(
+            &[artifact.clone(), output.clone(), output.clone()],
+            manifest,
+            profile,
+        )
+        .unwrap_err();
+        let mut foreign = output.clone();
+        foreign["package_id"] = serde_json::json!("foreign-package");
+        assert!(
+            selected_build_output(&[artifact.clone(), foreign], manifest, profile)
+                .unwrap()
+                .is_none()
+        );
+        for path in [
+            "/fixture/target/release/build/auctioneer-provider/a1/out",
+            "/fixture/target/foreign-target/debug/build/auctioneer-provider/a1/out",
+            "/fixture/target/debug/build/foreign/a1/out",
+            "/fixture/target/debug/build/auctioneer-provider/nothex/out",
+            "/fixture/target/debug/build/auctioneer-provider/a1/extra/out",
+            "/fixture/target/debug/build/auctioneer-provider/../a1/out",
+            "/foreign/target/debug/build/auctioneer-provider/a1/out",
+            "relative/debug/build/auctioneer-provider/a1/out",
+        ] {
+            let mut bad = output.clone();
+            bad["out_dir"] = serde_json::json!(path);
+            assert!(
+                selected_build_output(&[artifact.clone(), bad], manifest, profile).is_err(),
+                "{path}"
+            );
+        }
+    }
+
     use proc_macro2::TokenStream;
 
     #[test]

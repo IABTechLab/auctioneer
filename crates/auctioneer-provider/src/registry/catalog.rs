@@ -254,22 +254,18 @@ impl ValidatedRegistryPlan {
         self.definitions.get(name)
     }
 
-    #[must_use]
     pub fn definitions(&self) -> impl ExactSizeIterator<Item = &RegistryDefinition> {
         self.definitions.values()
     }
 
-    #[must_use]
     pub fn base_names(&self) -> impl ExactSizeIterator<Item = &'static str> {
         self.bases.keys().copied()
     }
 
-    #[must_use]
     pub fn aliases(&self) -> impl ExactSizeIterator<Item = &RegistryAlias> {
         self.aliases.values()
     }
 
-    #[must_use]
     pub fn factory_keys(&self) -> impl ExactSizeIterator<Item = &'static str> {
         self.factories.keys().copied()
     }

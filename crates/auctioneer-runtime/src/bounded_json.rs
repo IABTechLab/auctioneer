@@ -228,7 +228,7 @@ const RAW_VALUE_SENTINEL: &str = "auctioneer-runtime/bounded_json: unbudgetable 
 
 /// The `serde_json` private raw-value marker a budgeted parse cannot honour.
 ///
-/// In pinned `serde_json` 1.0.150, both `&RawValue` and `Box<RawValue>` call
+/// In pinned `serde_json` 1.0.157, both `&RawValue` and `Box<RawValue>` call
 /// `deserialize_newtype_struct` with this same name. The deserializer captures
 /// a raw byte span instead of replaying the value. Object keys also reserve
 /// this name because `Value` can interpret them as an encoded raw value.

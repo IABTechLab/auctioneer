@@ -3,7 +3,9 @@
 
 use auctioneer_config::bidder_discovery as build_discovery;
 use auctioneer_config::schema_staging::BuildContext;
-use auctioneer_config::schema_staging_build::{BuildRequest, generate, write_snapshots};
+use auctioneer_config::schema_staging_build::{
+    BuildRequest, cargo_build_profile, generate, write_snapshots,
+};
 use auctioneer_config::{bidder_endpoint_codegen, bidder_settings_codegen};
 use auctioneer_config::{module_discovery, module_manifest::Role, module_settings_codegen};
 
@@ -105,13 +107,7 @@ fn stage_schemas(
     let enabled_refs: Vec<_> = enabled.iter().map(String::as_str).collect();
     // PROFILE may collapse custom release profiles to `release`; Cargo's output
     // directory retains the actual profile name used for this artifact.
-    let profile = out_dir
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .ok_or("missing actual staging build profile")?;
+    let profile = cargo_build_profile(out_dir, "auctioneer-provider")?;
     let target = env::var("TARGET")?;
     let flags = match env::var("CARGO_ENCODED_RUSTFLAGS") {
         Ok(value) => value,

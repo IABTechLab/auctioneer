@@ -222,8 +222,7 @@ fn load_bidders_from(
         let supported_endpoint_macros: Vec<String> = manifest
             .endpoint
             .as_ref()
-            .map(|endpoint| endpoint.fields.values().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|endpoint| endpoint.fields.values().cloned().collect());
         for (name, definition) in manifest.definitions {
             let mut parsed = parse_bidder_metadata(
                 &path,

@@ -371,24 +371,28 @@ mod tests {
         let rows = [
             (
                 runner::Plan::OnboardingSecure,
+                "auctioneer-core",
                 "native_bidder_onboarding",
                 &["conformance-suite", "test-support"][..],
                 "native_bidder_onboarding::cases::all_frozen_native_flows_use_generated_app_dispatch_and_fresh_activation_snapshots",
             ),
             (
                 runner::Plan::OnboardingInsecure,
+                "auctioneer-core",
                 "native_bidder_onboarding",
                 &["conformance-suite", "insecure-bidders", "test-support"][..],
                 "native_bidder_onboarding::cases::all_frozen_native_flows_use_generated_app_dispatch_and_fresh_activation_snapshots",
             ),
             (
                 runner::Plan::SchemaResources,
+                "auctioneer-provider",
                 "native_schema_resources",
                 &["test-support"][..],
                 "tests::cold_native_schema_reservations_cover_discovered_bindings_and_fresh_evaluations",
             ),
             (
                 runner::Plan::NativeHeadroom,
+                "auctioneer-adapter-axum",
                 "auctioneer_adapter_axum",
                 &[][..],
                 "envelope::tests::shipped_baked_budget_leaves_256_mib_headroom",
@@ -396,7 +400,7 @@ mod tests {
         ];
         let operations = rows
             .into_iter()
-            .map(|(plan, _, _, test)| {
+            .map(|(plan, _, _, _, test)| {
                 assert_eq!(plan.test_name(), test);
                 let stdout = format!("\nrunning 1 test\ntest {test} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.01s\n");
                 runner::Dispatch {
@@ -413,15 +417,17 @@ mod tests {
             .collect();
         let builds = rows
             .into_iter()
-            .map(|(plan, name, features, _)| runner::Build {
+            .map(|(plan, package, name, features, _)| runner::Build {
                 plan,
                 target: "native-fixture".to_owned(),
                 features: features
                     .iter()
                     .map(|feature| (*feature).to_owned())
                     .collect(),
-                executable: format!("/fixture/target/native-fixture/debug/deps/{name}-abc123")
-                    .into(),
+                executable: format!(
+                    "/fixture/target/native-fixture/debug/build/{package}/abc123/out/{name}-abc123"
+                )
+                .into(),
                 executable_sha256: "a".repeat(64),
                 cargo_stdout_sha256: "b".repeat(64),
             })

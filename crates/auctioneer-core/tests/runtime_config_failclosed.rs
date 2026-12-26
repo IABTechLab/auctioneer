@@ -55,6 +55,7 @@ mod tests {
     use crate::serving_catalog::passthrough_info;
     use crate::support::ctx_with_config;
     use async_trait::async_trait;
+    use auctioneer_core::config::SdkAuctioneerAppConfig;
     use auctioneer_core::config::runtime::{
         CONFIG_STATUS_HEADER, RuntimeConfigError, resolve_runtime_config,
     };
@@ -73,18 +74,56 @@ mod tests {
         BoundedStoreRead, ConfigStore, ConfigStoreError, ConfigStoreHandle, ConfigValue,
     };
     use edgezero_core::context::RequestContext;
+    use edgezero_core::error::StoreExtractionReason;
+    use edgezero_core::extractor::{AppConfig, FromRequest as _};
     use edgezero_core::http::{Response, StatusCode};
+    use edgezero_core::response::IntoResponse as _;
     use edgezero_core::store_registry::{ConfigRegistry, ConfigStoreBinding, StoreRegistry};
     use edgezero_core::time::{Deadline, MonotonicClock};
     use futures::executor::block_on;
     use http::{Method, Request, Uri};
-    use std::mem;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
+    use std::{mem, str};
     use time::OffsetDateTime;
 
     const STORE_ID: &str = "auctioneer_runtime";
+
+    #[test]
+    fn typed_sdk_validation_redacts_paths_and_values_before_runtime_refusal() {
+        config_funding::install();
+        let healthy = get_ctx("/info/bidders", Arc::new(HealthyStore));
+        assert!(
+            block_on(AppConfig::<SdkAuctioneerAppConfig>::from_request(&healthy)).is_ok(),
+            "the same typed SDK boundary accepts valid configuration"
+        );
+        let refused = get_ctx("/info/bidders", Arc::new(HostileAliasStore));
+        let error = block_on(AppConfig::<SdkAuctioneerAppConfig>::from_request(&refused))
+            .expect_err("typed semantic validation must refuse the hostile alias");
+        assert_eq!(
+            error.store_extraction_reason(),
+            Some(StoreExtractionReason::Validation)
+        );
+        assert!(error.validation_diagnostics().is_empty());
+        let response = error.into_response().expect("SDK refusal response");
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = block_on(response.into_body().into_bytes_bounded(WIDE_CAP)).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(body["error"].get("field_path").is_none());
+        assert_eq!(body["error"]["message"], "app config failed validation");
+        let wire = str::from_utf8(&bytes).unwrap();
+        for canary in [CANARY_ALIAS, CANARY_BASE, "runtime"] {
+            assert!(!wire.contains(canary), "SDK refusal exposed {canary}");
+        }
+        let classified = block_on(resolve_runtime_config(&refused))
+            .expect_err("the runtime owner must still refuse the typed config");
+        assert_eq!(classified.status_code().as_str(), "malformed_config");
+        assert_eq!(
+            classified.into_response().unwrap().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 
     #[test]
     fn pushed_alias_base_refusal_has_a_bounded_diagnostic() {

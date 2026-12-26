@@ -1004,6 +1004,118 @@ mod tests {
         );
     }
 
+    #[test]
+    fn non_ascii_headers_keep_string_and_explicit_byte_admission_distinct() {
+        use edgezero_core::http::HeaderValue;
+
+        for (value, ascii) in [("safe text", true), ("caf\u{e9}", false)] {
+            assert_eq!(HeaderValue::from_str(value).is_ok(), ascii);
+            let bytes = HeaderValue::from_bytes(value.as_bytes()).unwrap();
+            let request = outbound_request::request(
+                "POST".into(),
+                "https://a.example/rtb".into(),
+                vec![("x-fixture".into(), value.into())],
+                serde_json::to_vec(&serde_json::json!({})).unwrap(),
+                vec![],
+            )
+            .unwrap();
+            // The SDK header API explicitly takes bytes; valid opaque bytes
+            // must survive, rather than gaining an invented ASCII restriction.
+            let accepted = to_outbound(
+                BoundedOutboundRequest {
+                    request,
+                    policy: test_policy(),
+                    deadline: composed(),
+                },
+                &limits(),
+            )
+            .unwrap();
+            assert_eq!(
+                accepted.into_parts().headers["x-fixture"].as_bytes(),
+                bytes.as_bytes()
+            );
+        }
+        let invalid = "bad\nvalue";
+        HeaderValue::from_bytes(invalid.as_bytes()).expect_err("HTTP control bytes refuse");
+        let request = outbound_request::request(
+            "POST".into(),
+            "https://a.example/rtb".into(),
+            vec![("x-fixture".into(), invalid.into())],
+            serde_json::to_vec(&serde_json::json!({})).unwrap(),
+            vec![],
+        )
+        .expect("the bounded metadata sink preserves bytes until HTTP admission");
+        assert!(matches!(
+            to_outbound(
+                BoundedOutboundRequest {
+                    request,
+                    policy: test_policy(),
+                    deadline: composed(),
+                },
+                &limits(),
+            ),
+            Err(super::BoundedSlotError::Preflight)
+        ));
+    }
+
+    #[test]
+    fn strict_brotli_keeps_window_and_memory_refusals_independent() {
+        use brotli::{CompressorWriter, enc::BrotliEncoderParams};
+        use bytes::Bytes;
+        use edgezero_core::compression::decode_brotli_stream;
+        use edgezero_core::error::{
+            BadGatewayDecodeReason, BadGatewayReason, EdgeError, ResponseLimitReason,
+        };
+        use futures::{TryStreamExt as _, executor::block_on, stream};
+        use std::io::Write as _;
+
+        fn encode(large_window: bool, lgwin: i32) -> Vec<u8> {
+            let params = BrotliEncoderParams {
+                large_window,
+                lgwin,
+                ..BrotliEncoderParams::default()
+            };
+            let mut encoded = Vec::new();
+            let mut writer = CompressorWriter::with_params(&mut encoded, 4096, &params);
+            writer.write_all(b"fictional brotli response").unwrap();
+            drop(writer);
+            encoded
+        }
+
+        let decode = |bytes: Vec<u8>, memory| {
+            block_on(
+                decode_brotli_stream(Box::pin(stream::iter([Ok(Bytes::from(bytes))])), 16, memory)
+                    .try_collect::<Vec<_>>(),
+            )
+        };
+        let normal = encode(false, 16);
+        let decoded = decode(normal, 1_u64 << 25_i32).unwrap();
+        assert_eq!(decoded.concat(), b"fictional brotli response");
+        let extension = encode(true, 16);
+        assert_eq!(extension.first(), Some(&0x11));
+        assert!(matches!(
+            decode(extension.clone(), 1_u64 << 25_i32),
+            Err(EdgeError::BadGateway {
+                reason: BadGatewayReason::Decode(BadGatewayDecodeReason::Brotli),
+                ..
+            })
+        ));
+        assert!(matches!(
+            decode(encode(true, 17), 1_u64 << 25_i32),
+            Err(EdgeError::ResponseTooLarge {
+                reason: ResponseLimitReason::BrotliWindow,
+                ..
+            })
+        ));
+        assert!(matches!(
+            decode(extension, 1),
+            Err(EdgeError::ResponseTooLarge {
+                reason: ResponseLimitReason::DecoderMemory,
+                ..
+            })
+        ));
+    }
+
     /// Decoded SDK responses have no coding header. An explicit identity
     /// has the same parse-ready meaning.
     #[test]

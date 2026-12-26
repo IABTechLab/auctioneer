@@ -126,10 +126,6 @@ impl CallStorageProbe {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for CallStorageProbe {
     fn drop(&mut self) {
         CALL_STORAGE_BYTES.with(|target| target.set(self.0));
@@ -178,10 +174,6 @@ impl RefuseNext {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for RefuseNext {
     fn drop(&mut self) {
         REFUSE.with(|armed| armed.set(false));

@@ -1,5 +1,5 @@
 //! Checks the approved crates.io payload from revision
-//! 24280ebc025661f9743d969c7ea51122e21f205a, with exact patched and added files.
+//! 0399b89fe0145d6be90492f513d6319b44d479bf, with exact patched and added files.
 
 use flate2::read::GzDecoder;
 use sha2::{Digest as _, Sha256};
@@ -9,44 +9,44 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::str::from_utf8;
 
-const ARCHIVE_PATH: &str = "vendor/jsonschema-macros-core-0.62.0.crate";
+const ARCHIVE_PATH: &str = "vendor/jsonschema-macros-core-0.66.1.crate";
 const VENDOR_PATH: &str = "vendor/jsonschema-macros-core";
-const ARCHIVE_PREFIX: &str = "jsonschema-macros-core-0.62.0/";
-const ARCHIVE_SHA256: &str = "e869997df6b45ae196cfa9261861bd21f0b6cc786fc12e8e041e2f0ccf8690f7";
+const ARCHIVE_PREFIX: &str = "jsonschema-macros-core-0.66.1/";
+const ARCHIVE_SHA256: &str = "294c4e3f8facc9cfdfb8782e7f63eb2748be44098fd41fa4e6642f01d1954517";
 const ACTIVE_PATCHES: [(&str, &str); 3] = [
     (
-        "jsonschema-macros-core-0.62.0-type-check.patch",
+        "jsonschema-macros-core-0.66.1-type-check.patch",
         "66ff2840a027d5a1b311ff68b66eeb0fd7a9220febb0e58a62109b54257632c5",
     ),
     (
-        "jsonschema-macros-core-0.62.0-regex-initialization.patch",
-        "781eed59d8ccabdbd0f848ba34f3a434899cc0508080927294878cae056cd4d6",
+        "jsonschema-macros-core-0.66.1-regex-initialization.patch",
+        "3e3e0a2265efab8f09526546279cda9e080fefbc53270ee3c7fa804cf570eef0",
     ),
     (
-        "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch",
-        "3a2176665de3cb2a51d4992e71de5b3181c819586e17cc7de637647737589992",
+        "jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch",
+        "f1e6a556a917a41c08b792ec44df56b30db394f34b11734a0c86379b1aa3b000",
     ),
 ];
 const PATCHED_FILES: [(&str, &str); 9] = [
     (
         "Cargo.toml",
-        "b95d78397024df0569741bacddd1b27eb6a16de81b228210468257edabb6ed2c",
+        "128945989b8f5c67d7da70a74dbf3898da83db3fdfd9c676b8abc5e1a43c6c4c",
     ),
     (
         "Cargo.toml.orig",
-        "7d596c12ce99bd3b1c2dca6136cf5f99b71b06452d2e5681f27dfcb992f84f1a",
+        "d2d39cf74a875e537855a85ea46586434f0bbba3194776e4e2a75f0eae0a685e",
     ),
     (
         "src/lib.rs",
-        "138d5613fe6407d0bdc21311e9599b5db77c3b17c9a4b7360e639f73822b8019",
+        "3226525cc43a01beb4f8c76ac630784ec44f100b301e478432f966dc6d5135a6",
     ),
     (
         "src/context.rs",
-        "947da2a39ba2715d6965d8a37286112357e9befd8143e501f058892d22880ba4",
+        "04b5530b144ee8902388e628b2879fc6d87ac04ff087aa9e7fb42fa6f822f48d",
     ),
     (
         "src/codegen.rs",
-        "4c19c325c81fd685439de5ffbf77b6c4a712800af5d25f9de5552500cdeb1b8b",
+        "d3643c38ef9a38717008e75d33073f0687306a169b73a7ae695fba3eeaa64476",
     ),
     (
         "src/codegen/object_schema.rs",
@@ -54,7 +54,7 @@ const PATCHED_FILES: [(&str, &str); 9] = [
     ),
     (
         "src/codegen/emit_root.rs",
-        "eb480a90d12ad44be2d4292d9ac486c7d0967c3722fe089782d5368a8ab4b40c",
+        "44ee94d90bb602d2e294696077975f312df1aa62c883e6d89934d4b2743b21fb",
     ),
     (
         "src/codegen/regex.rs",
@@ -62,12 +62,12 @@ const PATCHED_FILES: [(&str, &str); 9] = [
     ),
     (
         "src/tests.rs",
-        "705c6a38142b1b33a74c2dbcf9adfebac5fb87ebdec02155fc6db6a44bbfd29e",
+        "85b7300a5721a03e953d78f287d986ce0e6d8e576b0d4b592f9aacd1a0438ef7",
     ),
 ];
 const ADDED_FILES: [(&str, &str); 1] = [(
     "src/codegen/explicit_cache.rs",
-    "94a7e12e0b83fe783070f71f1b01b43dd679a84718eb3052163740501358bc47",
+    "452ca2d90baf255d76ca4f47c0ff10608894afcfeb733ae5565560655d3fa36e",
 )];
 const LICENSE_SHA256: &str = "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -329,9 +329,9 @@ mod tests {
         copy_tree(&root.join(VENDOR_PATH), &temporary.path().join(VENDOR_PATH));
         fs::create_dir_all(temporary.path().join("vendor/patches")).unwrap();
         for name in [
-            "jsonschema-macros-core-0.62.0-type-check.patch",
-            "jsonschema-macros-core-0.62.0-regex-initialization.patch",
-            "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch",
+            "jsonschema-macros-core-0.66.1-type-check.patch",
+            "jsonschema-macros-core-0.66.1-regex-initialization.patch",
+            "jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch",
         ] {
             let relative = Path::new("vendor/patches").join(name);
             let approved = read_file(&root.join(&relative), MAX_MEMBER_BYTES).unwrap();
@@ -364,22 +364,22 @@ mod tests {
         );
         assert_eq!(
             source.archive_sha256(),
-            "e869997df6b45ae196cfa9261861bd21f0b6cc786fc12e8e041e2f0ccf8690f7"
+            "294c4e3f8facc9cfdfb8782e7f63eb2748be44098fd41fa4e6642f01d1954517"
         );
         assert_eq!(
             source.patches(),
             &BTreeMap::from([
                 (
-                    "jsonschema-macros-core-0.62.0-type-check.patch".to_owned(),
+                    "jsonschema-macros-core-0.66.1-type-check.patch".to_owned(),
                     "66ff2840a027d5a1b311ff68b66eeb0fd7a9220febb0e58a62109b54257632c5".to_owned(),
                 ),
                 (
-                    "jsonschema-macros-core-0.62.0-regex-initialization.patch".to_owned(),
-                    "781eed59d8ccabdbd0f848ba34f3a434899cc0508080927294878cae056cd4d6".to_owned(),
+                    "jsonschema-macros-core-0.66.1-regex-initialization.patch".to_owned(),
+                    "3e3e0a2265efab8f09526546279cda9e080fefbc53270ee3c7fa804cf570eef0".to_owned(),
                 ),
                 (
-                    "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch".to_owned(),
-                    "3a2176665de3cb2a51d4992e71de5b3181c819586e17cc7de637647737589992".to_owned(),
+                    "jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch".to_owned(),
+                    "f1e6a556a917a41c08b792ec44df56b30db394f34b11734a0c86379b1aa3b000".to_owned(),
                 ),
             ])
         );
@@ -478,9 +478,9 @@ mod tests {
         assert_eq!(
             checked,
             [
-                "jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch",
-                "jsonschema-macros-core-0.62.0-regex-initialization.patch",
-                "jsonschema-macros-core-0.62.0-type-check.patch",
+                "jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch",
+                "jsonschema-macros-core-0.66.1-regex-initialization.patch",
+                "jsonschema-macros-core-0.66.1-type-check.patch",
             ]
         );
         for (name, result) in results {
@@ -587,7 +587,7 @@ mod tests {
             .collect();
         let patch = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(
-                "../../vendor/patches/jsonschema-macros-core-0.62.0-explicit-cache-all-modes.patch",
+                "../../vendor/patches/jsonschema-macros-core-0.66.1-explicit-cache-all-modes.patch",
             )
             .canonicalize()
             .unwrap();
@@ -629,7 +629,7 @@ mod tests {
                 ),
                 "src/codegen/emit_root.rs" => assert_eq!(
                     sha256(&actual),
-                    "eb480a90d12ad44be2d4292d9ac486c7d0967c3722fe089782d5368a8ab4b40c"
+                    "44ee94d90bb602d2e294696077975f312df1aa62c883e6d89934d4b2743b21fb"
                 ),
                 _ => assert_eq!(actual, original, "{}", name.display()),
             }

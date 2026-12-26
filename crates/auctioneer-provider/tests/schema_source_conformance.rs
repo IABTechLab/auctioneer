@@ -2903,6 +2903,89 @@ mod tests {
     use std::{fs, hint, path::Path, str};
 
     #[test]
+    fn explicit_unevaluated_reference_memo_stays_in_search_context() {
+        use quote::quote;
+        use syn::visit_mut::{self, VisitMut};
+
+        struct MemoCalls(BTreeSet<String>);
+        #[expect(
+            clippy::missing_trait_methods,
+            reason = "Syn visitors inherit traversal for nodes they do not inspect"
+        )]
+        impl VisitMut for MemoCalls {
+            fn visit_expr_call_mut(&mut self, i: &mut syn::ExprCall) {
+                if let syn::Expr::Path(path) = i.func.as_ref()
+                    && path
+                        .path
+                        .segments
+                        .first()
+                        .is_some_and(|part| part.ident == "__ref_memo")
+                {
+                    self.0
+                        .insert(path.path.segments.last().unwrap().ident.to_string());
+                }
+                visit_mut::visit_expr_call_mut(self, i);
+            }
+        }
+
+        // These schemas were supported before the upstream memo optimization.
+        // Internal unevaluated-keyword tracking is required even with evaluate=false.
+        for (expected_memo, schema) in [
+            (
+                "key_evaluated",
+                json!({"type":"object", "$ref":"#/$defs/base",
+                "$defs":{"base":{"properties":{"a":{}}}}, "unevaluatedProperties":false}),
+            ),
+            (
+                "item_evaluated",
+                json!({"type":"array", "$ref":"#/$defs/base",
+                "$defs":{"base":{"prefixItems":[{}]}}, "unevaluatedItems":false}),
+            ),
+        ] {
+            let literal = syn::LitStr::new(&schema.to_string(), proc_macro2::Span::call_site());
+            let baseline = jsonschema_macros_core::expand(
+                quote! {
+                    schema = #literal, draft = Draft202012,
+                    pattern_options = { engine = regex },
+                    methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+                },
+                quote! { struct UnevaluatedMemoProbe; },
+            );
+            let mut baseline_syntax: syn::File = syn::parse2(baseline.clone()).unwrap();
+            assert!(
+                super::reject_compiler_errors(&mut baseline_syntax).is_ok(),
+                "non-explicit boolean-only expansion must succeed: {baseline}"
+            );
+            let mut baseline_calls = MemoCalls(BTreeSet::new());
+            baseline_calls.visit_file_mut(&mut baseline_syntax);
+            assert!(
+                baseline_calls.0.contains(expected_memo),
+                "non-explicit output must call the intended {expected_memo} memo operation"
+            );
+
+            let expanded = jsonschema_macros_core::expand(
+                quote! {
+                    schema = #literal, draft = Draft202012,
+                    pattern_options = { engine = regex, cache = explicit },
+                    methods = { is_valid = true, validate = false, iter_errors = false, evaluate = false }
+                },
+                quote! { struct UnevaluatedMemoProbe; },
+            );
+            let mut syntax: syn::File = syn::parse2(expanded.clone()).unwrap();
+            assert!(
+                super::reject_compiler_errors(&mut syntax).is_ok(),
+                "boolean-only unevaluated reference expansion must remain supported: {expanded}"
+            );
+            let mut calls = MemoCalls(BTreeSet::new());
+            calls.visit_file_mut(&mut syntax);
+            assert!(
+                calls.0.is_empty(),
+                "reference memo calls must use the caller-owned context"
+            );
+        }
+    }
+
+    #[test]
     fn schema_selection_fake_compile_error_ast_guard() {
         let mut positive = syn::parse_quote! {
             fn fake_positive() { let _ = "compile_error!(fake text)"; }
@@ -2972,7 +3055,7 @@ mod tests {
         )))
         .unwrap();
         let (compiler, target) = native_layout_build_identity(&build).unwrap();
-        assert!(compiler.lines().any(|line| line == "release: 1.98.1"));
+        assert!(compiler.lines().any(|line| line == "release: 1.100.1"));
         Identity {
             engine_version: "0.4.19".to_owned(),
             archive_sha256: source.archive_sha256,
@@ -4102,5 +4185,426 @@ mod tests {
         let frozen_capture: serde_json::Value = serde_json::from_slice(capture_bytes).unwrap();
         assert_eq!(serde_json::to_value(capture).unwrap(), frozen_capture);
         assert!(hint::black_box(super::SCHEMA_SOURCE_CONFORMANCE));
+    }
+}
+
+#[cfg(test)]
+mod response_source_protocol {
+    use super::schema_build::{self, RegistryProjection};
+    use super::schema_selection_source::{Lane, selected_cohort};
+    use sha2::{Digest as _, Sha256};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::mem::replace;
+    use std::path::{Path, PathBuf};
+    use std::str::from_utf8;
+    use syn::visit_mut::{
+        VisitMut, visit_expr_call_mut, visit_expr_method_call_mut, visit_expr_struct_mut,
+    };
+
+    // Independent approved amendment oracles, authenticated before implementation.
+    const MEMBERS: [(&str, &str, &str); 9] = [
+        (
+            "serde_json",
+            "src/de.rs",
+            "5e40d198a365b523633a22a33f48d188a4416b263fd1194b41447c9c965b398f",
+        ),
+        (
+            "serde_json",
+            "src/read.rs",
+            "562cc8a8ba0560d589512002e8f4f5746765d327994731e8a99c3a7b07f8cc2f",
+        ),
+        (
+            "serde_json",
+            "src/raw.rs",
+            "9b39963118a8150bb2911abb307582451f677cd2b6958a668cf245a3c9a0e496",
+        ),
+        (
+            "serde_core",
+            "src/de/value.rs",
+            "fb6fef6d23d95d516c6e1d6b5cefd8b98ba3881214a82a8a7e0a8ffbb0a12083",
+        ),
+        (
+            "serde_core",
+            "src/de/mod.rs",
+            "d5c18faaa78e1f0feab1ed43ca4a0fc8fcdc6c28ea4fd4b18fb0f89d165281f6",
+        ),
+        (
+            "serde_core",
+            "src/crate_root.rs",
+            "252df0d41f3bbd00cfd53aac85281575c15870a0d93a1154a116301e32ed8b84",
+        ),
+        (
+            "serde_core",
+            "src/lib.rs",
+            "b32a75a30578fb12b9ad0120626710d2237035c2493f3d63f833e89e6c216e65",
+        ),
+        (
+            "serde",
+            "src/lib.rs",
+            "12a449f196d1b0b07b904de65676a6665498357f2de56b2202311ff698b3fda3",
+        ),
+        (
+            "serde",
+            "src/core/crate_root.rs",
+            "252df0d41f3bbd00cfd53aac85281575c15870a0d93a1154a116301e32ed8b84",
+        ),
+    ];
+    const PACKAGES: [(&str, &str, &str, &[&str]); 3] = [
+        (
+            "serde_json",
+            "1.0.157",
+            "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+            &["default", "float_roundtrip", "raw_value", "std"],
+        ),
+        (
+            "serde_core",
+            "1.0.230",
+            "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+            &["alloc", "default", "rc", "result", "std"],
+        ),
+        (
+            "serde",
+            "1.0.230",
+            "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
+            &["alloc", "default", "derive", "rc", "serde_derive", "std"],
+        ),
+    ];
+
+    fn reviewed_registry(projection: &RegistryProjection) -> Result<(), &'static str> {
+        for (name, version, checksum, features) in PACKAGES {
+            let row = projection
+                .packages
+                .get(name)
+                .ok_or("missing protocol package")?;
+            if row.version != version
+                || row.checksum != checksum
+                || row.source != "registry+https://github.com/rust-lang/crates.io-index"
+                || row.package_id
+                    != format!(
+                        "registry+https://github.com/rust-lang/crates.io-index#{name}@{version}"
+                    )
+                || row.features
+                    != features
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .collect::<BTreeSet<_>>()
+            {
+                return Err("unreviewed protocol package");
+            }
+        }
+        Ok(())
+    }
+
+    fn reviewed_members(name: &str, files: &BTreeMap<PathBuf, String>) -> Result<(), &'static str> {
+        if !PACKAGES.iter().any(|(package, _, _, _)| *package == name) {
+            return Err("unknown protocol package");
+        }
+        for (_, path, hash) in MEMBERS.iter().filter(|(package, _, _)| *package == name) {
+            if files.get(Path::new(path)).map(String::as_str) != Some(*hash) {
+                return Err("unreviewed protocol member");
+            }
+        }
+        Ok(())
+    }
+
+    fn consumer(bytes: &[u8]) {
+        use quote::ToTokens as _;
+        struct Calls<'a> {
+            captures: &'a mut usize,
+            typed: &'a mut BTreeSet<String>,
+            dispatch: &'a mut bool,
+        }
+        impl VisitMut for Calls<'_> {
+            fn visit_expr_struct_mut(&mut self, i: &mut syn::ExprStruct) {
+                if i.path.is_ident("CaptureSeed") {
+                    assert_eq!(i.fields.len(), 3);
+                    for (field, expected) in i.fields.iter().zip(["source", "boundary", "failure"])
+                    {
+                        assert_eq!(field.member.to_token_stream().to_string(), expected);
+                        assert!(
+                            field
+                                .expr
+                                .to_token_stream()
+                                .to_string()
+                                .contains("self . session")
+                        );
+                    }
+                    *self.captures = self.captures.checked_add(1).unwrap();
+                }
+                visit_expr_struct_mut(self, i);
+            }
+            fn visit_expr_call_mut(&mut self, i: &mut syn::ExprCall) {
+                if let syn::Expr::Path(path) = &*i.func
+                    && let Some(last) = path.path.segments.last()
+                {
+                    let name = last.ident.to_string();
+                    if name.starts_with("from_slice_shared") {
+                        self.typed.insert(name);
+                    }
+                }
+                visit_expr_call_mut(self, i);
+            }
+            fn visit_expr_method_call_mut(&mut self, i: &mut syn::ExprMethodCall) {
+                if i.method == "deserialize_newtype_struct"
+                    && i.args.len() == 2
+                    && i.args[0].to_token_stream().to_string() == "CAPTURE_TOKEN"
+                {
+                    *self.dispatch = true;
+                }
+                visit_expr_method_call_mut(self, i);
+            }
+        }
+        let syntax = syn::parse_file(from_utf8(bytes).unwrap()).unwrap();
+        let mut captures = 0;
+        let mut typed = BTreeSet::new();
+        let mut dispatch = false;
+        // Bind executable production structure; test-only synthetic controls are excluded.
+        let mut production = syntax;
+        production
+            .items
+            .retain(|item| !matches!(item, syn::Item::Mod(module) if module.ident == "tests"));
+        let mut owners = BTreeMap::new();
+        for item in &mut production.items {
+            let syn::Item::Impl(owner) = item else {
+                continue;
+            };
+            let syn::Type::Path(path) = &*owner.self_ty else {
+                continue;
+            };
+            let name = path.path.segments.last().unwrap().ident.to_string();
+            let before = captures;
+            VisitMut::visit_item_impl_mut(
+                &mut Calls {
+                    captures: &mut captures,
+                    typed: &mut typed,
+                    dispatch: &mut dispatch,
+                },
+                owner,
+            );
+            if captures > before {
+                owners.insert(name, captures.checked_sub(before).unwrap());
+            }
+        }
+        assert_eq!(
+            owners,
+            BTreeMap::from([
+                ("ResponseSeed".to_owned(), 2),
+                ("SeatSeed".to_owned(), 1),
+                ("BidsSeed".to_owned(), 1)
+            ])
+        );
+        assert_eq!(captures, 4);
+        assert!(dispatch);
+        assert_eq!(
+            typed,
+            BTreeSet::from([
+                "from_slice_shared_seed_within".to_owned(),
+                "from_slice_shared_within".to_owned()
+            ])
+        );
+        let text = production.to_token_stream().to_string();
+        assert!(!text.contains("& RawValue"));
+        assert!(text.contains("capture_range"));
+    }
+
+    fn copied_coordinated_drift(
+        workspace: &Path,
+        package: &serde_json::Value,
+        facts: &(serde_json::Value, BTreeMap<PathBuf, String>),
+    ) {
+        let temporary = tempfile::tempdir().unwrap();
+        let fixture = temporary.path().canonicalize().unwrap();
+        let name = package["name"].as_str().unwrap();
+        let prefix = format!("{name}-{}", package["version"].as_str().unwrap());
+        let source = fixture.join("registry/src/fictional_index").join(&prefix);
+        let archive = fixture
+            .join("registry/cache/fictional_index")
+            .join(format!("{prefix}.crate"));
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        let original = Path::new(facts.0["source_root"].as_str().unwrap());
+        for path in facts.1.keys() {
+            let destination = source.join(path);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(original.join(path), destination).unwrap();
+        }
+        fs::copy(facts.0["verified"]["archive"].as_str().unwrap(), &archive).unwrap();
+        let lock_path = fixture.join("Cargo.lock");
+        fs::copy(workspace.join("Cargo.lock"), &lock_path).unwrap();
+        let mut copied = package.clone();
+        copied["manifest_path"] = serde_json::json!(source.join("Cargo.toml"));
+        let before = schema_build::compiler_layout::source_inputs(&fixture, &copied).unwrap();
+        assert_eq!(before.1, facts.1);
+        reviewed_members(name, &before.1).unwrap();
+        let member = source.join("src/raw.rs");
+        let mut bytes = fs::read(&member).unwrap();
+        bytes.extend_from_slice(b"\n// fictional coordinated drift control\n");
+        fs::write(&member, bytes).unwrap();
+        let members = facts
+            .1
+            .keys()
+            .map(|path| (path.clone(), fs::read(source.join(path)).unwrap()))
+            .collect();
+        let archive_bytes = schema_build::compiler_layout::fixture_archive(&prefix, &members);
+        fs::write(&archive, &archive_bytes).unwrap();
+        let mut lock: toml::Value =
+            toml::from_str(&fs::read_to_string(&lock_path).unwrap()).unwrap();
+        let rows = lock["package"].as_array_mut().unwrap();
+        let row = rows
+            .iter_mut()
+            .find(|row| {
+                row["name"].as_str() == Some(name)
+                    && row["version"].as_str() == package["version"].as_str()
+            })
+            .unwrap();
+        row["checksum"] = toml::Value::String(hex::encode(Sha256::digest(&archive_bytes)));
+        fs::write(&lock_path, toml::to_string(&lock).unwrap()).unwrap();
+        let after = schema_build::compiler_layout::source_inputs(&fixture, &copied).unwrap();
+        assert_ne!(before.1, after.1);
+        assert_eq!(
+            reviewed_members(name, &after.1),
+            Err("unreviewed protocol member")
+        );
+    }
+
+    #[test]
+    fn selected_response_protocol_authenticates_complete_sources_and_consumer() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let source = schema_build::schema_regex_vendor::verify(&workspace).unwrap();
+        let dependencies = schema_build::resolved_regex_dependencies(&source).unwrap();
+        let cohort = selected_cohort(Lane::Secure).unwrap();
+        let lock_before = fs::read(workspace.join("Cargo.lock")).unwrap();
+        let lock_hash = hex::encode(Sha256::digest(&lock_before));
+        assert_eq!(cohort.manifest["source"]["lock_sha256"], lock_hash);
+        let binding = serde_json::json!({"identity":{"inputs":[
+            {"kind":"Lockfile", "id":"Cargo.lock", "sha256":lock_hash}
+        ]}});
+        let projection = dependencies.registry(&binding).unwrap();
+        reviewed_registry(&projection).unwrap();
+        let consumer_package = dependencies.response_consumer_package(&projection).unwrap();
+        assert_eq!(
+            consumer_package["manifest_path"],
+            workspace
+                .join("crates/auctioneer-provider/Cargo.toml")
+                .to_str()
+                .unwrap()
+        );
+        let session_path =
+            workspace.join("crates/auctioneer-provider/src/response_decode/session.rs");
+        let before_session = fs::read(&session_path).unwrap();
+        assert_eq!(
+            before_session,
+            include_bytes!("../src/response_decode/session.rs").as_slice()
+        );
+        consumer(&before_session);
+        let mut before = BTreeMap::new();
+        for (name, _, _, _) in PACKAGES {
+            let package = dependencies
+                .registry_source_package(&projection.packages[name].package_id)
+                .unwrap();
+            let facts = schema_build::compiler_layout::source_inputs(&workspace, &package).unwrap();
+            reviewed_members(name, &facts.1).unwrap();
+            if name == "serde_json" {
+                copied_coordinated_drift(&workspace, &package, &facts);
+            }
+            before.insert(name, (package, facts));
+        }
+        let after_source = schema_build::schema_regex_vendor::verify(&workspace).unwrap();
+        assert_eq!(source, after_source);
+        let after = schema_build::resolved_regex_dependencies(&after_source).unwrap();
+        assert_eq!(dependencies, after);
+        let after_cohort = selected_cohort(Lane::Secure).unwrap();
+        assert_eq!(cohort.manifest, after_cohort.manifest);
+        assert_eq!(projection, after.registry(&binding).unwrap());
+        assert_eq!(
+            consumer_package,
+            after.response_consumer_package(&projection).unwrap()
+        );
+        for (name, (package, facts)) in before {
+            assert_eq!(
+                package,
+                after
+                    .registry_source_package(&projection.packages[name].package_id)
+                    .unwrap()
+            );
+            assert_eq!(
+                facts,
+                schema_build::compiler_layout::source_inputs(&workspace, &package).unwrap()
+            );
+        }
+        assert_eq!(lock_before, fs::read(workspace.join("Cargo.lock")).unwrap());
+        assert_eq!(before_session, fs::read(&session_path).unwrap());
+    }
+
+    #[test]
+    fn fixed_response_protocol_oracles_refuse_independent_identity_and_member_drift() {
+        use schema_build::RegistryPackage;
+        let mut projection = RegistryProjection {
+            packages: BTreeMap::new(),
+            lock_sha256: String::new(),
+        };
+        for (name, version, checksum, features) in PACKAGES {
+            projection.packages.insert(
+                name.to_owned(),
+                RegistryPackage {
+                    package_id: format!(
+                        "registry+https://github.com/rust-lang/crates.io-index#{name}@{version}"
+                    ),
+                    version: version.to_owned(),
+                    source: "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
+                    checksum: checksum.to_owned(),
+                    features: features.iter().map(|s| (*s).to_owned()).collect(),
+                },
+            );
+        }
+        reviewed_registry(&projection).unwrap();
+        for (name, _, _, _) in PACKAGES {
+            let removed_package = projection.packages.remove(name).unwrap();
+            assert!(reviewed_registry(&projection).is_err());
+            projection.packages.insert(name.to_owned(), removed_package);
+            for field in ["package_id", "version", "source", "checksum", "features"] {
+                let row = projection.packages.get_mut(name).unwrap();
+                let original = match field {
+                    "package_id" => replace(&mut row.package_id, "fictional-id".into()),
+                    "version" => replace(&mut row.version, "0.0.0".into()),
+                    "source" => replace(
+                        &mut row.source,
+                        "registry+https://example.invalid/index".into(),
+                    ),
+                    "checksum" => replace(&mut row.checksum, "0".repeat(64)),
+                    _ => {
+                        assert!(row.features.remove("std"));
+                        String::new()
+                    }
+                };
+                assert!(reviewed_registry(&projection).is_err(), "{name}/{field}");
+                let restored_row = projection.packages.get_mut(name).unwrap();
+                match field {
+                    "package_id" => restored_row.package_id = original,
+                    "version" => restored_row.version = original,
+                    "source" => restored_row.source = original,
+                    "checksum" => restored_row.checksum = original,
+                    _ => {
+                        restored_row.features.insert("std".into());
+                    }
+                }
+            }
+            let files: BTreeMap<_, _> = MEMBERS
+                .iter()
+                .filter(|(n, _, _)| *n == name)
+                .map(|(_, p, h)| (PathBuf::from(p), (*h).to_owned()))
+                .collect();
+            reviewed_members(name, &files).unwrap();
+            for path in files.keys() {
+                let mut changed = files.clone();
+                assert!(changed.remove(path).is_some());
+                assert!(reviewed_members(name, &changed).is_err());
+                changed.insert(path.clone(), "0".repeat(64));
+                assert!(reviewed_members(name, &changed).is_err());
+            }
+        }
     }
 }

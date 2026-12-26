@@ -71,7 +71,7 @@ impl PoolLayout {
         let shard_alignment = self.shard.alignment.max(64);
         let shard_stride = round_up(self.shard.bytes, shard_alignment)?;
         let shards = capacity.max(1);
-        // Rust 1.98.1 alloc::raw_vec::{with_capacity, try_allocate_in} requests
+        // Rust 1.100.1 alloc/raw_vec/mod.rs:466-503 requests
         // layout_array(capacity, element_layout) and stores exactly capacity.
         // This is not inferred from Vec's public "at least" capacity contract.
         let shard_bytes = shard_stride

@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn runtime_host_alias_unknown_base_returns_malformed_host() {
-        // Helper-level: the SDK exposes a fixed validation category and scope,
+        // Helper-level: the SDK exposes only a fixed validation category,
         // never the store-controlled alias or base name.
         let ctx = context_with(
             Arc::new(UnknownAliasBaseStore),
@@ -234,10 +234,7 @@ mod tests {
         let resolved = block_on(resolve_runtime_config(&ctx));
         match resolved {
             Err(RuntimeConfigError::MalformedHost { detail }) => {
-                assert_eq!(
-                    detail,
-                    "config store extraction failed: Validation at runtime"
-                );
+                assert_eq!(detail, "config store extraction failed: Validation");
                 assert!(detail.len() < 512, "the diagnostic must remain bounded");
                 for canary in ["fake_totally_real", "fake_nonexistent_bidder"] {
                     assert!(

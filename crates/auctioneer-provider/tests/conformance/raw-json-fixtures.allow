@@ -12,3 +12,7 @@ crates/auctioneer-provider/src/bidders/generic/response.rs 1
 # Case-variant media keys must reach the decoder in both wire orders;
 # json! maps sort them before serialization and cannot express this control.
 crates/auctioneer-provider/src/bidders/kargo/response.rs 2
+
+# SDK key escapes, duplicate selected keys and malformed ignored values must
+# reach the visitor as lexical input that json! cannot preserve or construct.
+crates/auctioneer-provider/src/bidders/pubmatic/request.rs 12

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env::var_os;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 use std::str::from_utf8;
 use std::time::Duration;
 use tokio::time::sleep;
@@ -307,17 +307,29 @@ fn executable(
 }
 
 fn artifact_path(path: &Path, target: &str, target_directory: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Some(hash_dir) = parent.parent() else {
+        return false;
+    };
+    let Some(hash) = hash_dir.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let package_dir = target_directory
+        .join(target)
+        .join("debug/build/auctioneer-provider");
     path.is_absolute()
-        && path.parent() == Some(target_directory.join(target).join("debug/deps").as_path())
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                name.strip_prefix("schema_source_conformance-")
-                    .is_some_and(|suffix| {
-                        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
-            })
+        && path.to_str().is_some_and(|raw| {
+            !raw.split(is_separator)
+                .any(|part| matches!(part, "." | ".."))
+        })
+        && parent.file_name().is_some_and(|name| name == "out")
+        && hash_dir.parent() == Some(package_dir.as_path())
+        && !hash.is_empty()
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && path.file_name().and_then(|name| name.to_str())
+            == Some(format!("schema_source_conformance-{hash}").as_str())
 }
 
 pub(super) fn verify_build(
@@ -618,7 +630,7 @@ mod tests {
     fn source_conformance_build_binding_refuses_missing_changed_and_foreign_artifacts() {
         let directory = tempdir_in(temp_dir().canonicalize().unwrap()).unwrap();
         let root = directory.path();
-        let executable = root.join("native-fixture/debug/deps/schema_source_conformance-abc123");
+        let executable = root.join("native-fixture/debug/build/auctioneer-provider/abc123/out/schema_source_conformance-abc123");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::write(&executable, b"synthetic artifact binding fixture").unwrap();
         let mut build = Build {
@@ -652,7 +664,7 @@ mod tests {
             "reason":"compiler-artifact", "manifest_path":root.join("crates/auctioneer-provider/Cargo.toml"),
             "target":{"name":TARGET,"kind":["test"],"src_path":root.join("crates/auctioneer-provider/tests/schema_source_conformance.rs")},
             "profile":{"test":true},"features":["test-support"],
-            "executable":root.join("target/native-fixture/debug/deps/schema_source_conformance-abc123")
+            "executable":root.join("target/native-fixture/debug/build/auctioneer-provider/abc123/out/schema_source_conformance-abc123")
         })
     }
 
@@ -678,7 +690,7 @@ mod tests {
                 &target_directory
             )
             .unwrap(),
-            target_directory.join("native-fixture/debug/deps/schema_source_conformance-abc123")
+            target_directory.join("native-fixture/debug/build/auctioneer-provider/abc123/out/schema_source_conformance-abc123")
         );
         for rows in [
             vec![],
@@ -736,6 +748,30 @@ mod tests {
             executable(duplicate, root, "native-fixture", &target_directory),
             Err(Refusal::BuildOutput)
         );
+    }
+
+    #[test]
+    fn source_conformance_artifact_layout_refuses_independent_path_changes() {
+        let root = Path::new("/fixture/target");
+        let good = root.join(
+            "native-fixture/debug/build/auctioneer-provider/a1/out/schema_source_conformance-a1",
+        );
+        assert!(artifact_path(&good, "native-fixture", root));
+        for relative in [
+            "other-target/debug/build/auctioneer-provider/a1/out/schema_source_conformance-a1",
+            "native-fixture/release/build/auctioneer-provider/a1/out/schema_source_conformance-a1",
+            "native-fixture/debug/build/foreign/a1/out/schema_source_conformance-a1",
+            "native-fixture/debug/build/auctioneer-provider/nothex/out/schema_source_conformance-nothex",
+            "native-fixture/debug/build/auctioneer-provider/a1/out/schema_source_conformance-b2",
+            "native-fixture/debug/build/auctioneer-provider/a1/extra/out/schema_source_conformance-a1",
+            "native-fixture/debug/build/auctioneer-provider/../a1/out/schema_source_conformance-a1",
+            "native-fixture/debug/deps/schema_source_conformance-a1",
+        ] {
+            assert!(
+                !artifact_path(&root.join(relative), "native-fixture", root),
+                "{relative}"
+            );
+        }
     }
 
     #[test]

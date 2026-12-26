@@ -12,7 +12,7 @@ use auctioneer_config::bidder_discovery::{self, Discovery};
 use auctioneer_config::build_catalog::{Category, Provenance};
 use auctioneer_config::schema_staging::BuildContext;
 use auctioneer_config::schema_staging_build::{
-    BuildRequest, GeneratedStaging, generate, write_snapshots,
+    BuildRequest, GeneratedStaging, cargo_build_profile, generate, write_snapshots,
 };
 use auctioneer_config::schema_staging_codegen::CANDIDATE_OPTIONS;
 use auctioneer_config::types::BidderMetadataDeclaration;
@@ -973,13 +973,7 @@ fn check_build(
         }
     }
     let out_dir = Path::new(env!("OUT_DIR"));
-    let profile = out_dir
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .ok_or("missing build profile")?;
+    let profile = cargo_build_profile(out_dir, "auctioneer-provider")?;
     if manifest["schema_version"] != 2_u8
         || manifest["kind"] != "unqualified_non_serving_schema_staging"
         || value_at(manifest, &["identity", "qualification"]).as_str() != Some("Unqualified")
@@ -1985,8 +1979,7 @@ mod metadata_reconstruction_source {
             let macros: Vec<String> = manifest
                 .endpoint
                 .as_ref()
-                .map(|endpoint| endpoint.fields.values().cloned().collect())
-                .unwrap_or_default();
+                .map_or_default(|endpoint| endpoint.fields.values().cloned().collect());
             for (name, mut definition) in manifest.definitions {
                 definition.insert("implementation".into(), manifest.key.clone().into());
                 if let Some(feature) = &manifest.required_feature {

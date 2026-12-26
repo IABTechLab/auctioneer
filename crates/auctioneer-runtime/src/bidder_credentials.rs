@@ -612,10 +612,12 @@ mod allocation_tests {
     const WIRE_BYTES: usize = 4096;
 
     // Analytical parse-heap envelope for independent review, not a serving
-    // charge or deployment qualification. Source pins: serde_core 1.0.228
-    // de/{mod,impls}.rs; serde_json 1.0.150 {de,read,error}.rs; Rust 1.98.1
-    // commit 48a229ceaefd4985c50990b14116b6d856af0985, alloc/{string,raw_vec}
-    // and core/fmt. Re-audit after changing those pins, Wire or source limits.
+    // charge or deployment qualification. Source pins: serde_core 1.0.230
+    // de/{mod,impls}.rs; serde_json 1.0.157 {de,read,error}.rs; Rust 1.100.1
+    // commit 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf, alloc/str.rs:248-255,
+    // string.rs:2229-2233, raw_vec/mod.rs:168-176,524-555; core/fmt/mod.rs:
+    // 2916-2960, char/methods.rs:479-508 and escape.rs:137-159.
+    // Re-audit after changing those pins, Wire or source limits.
     //
     // Let W = 4096 source bytes. Admitted and rejected typed string fields can
     // together own D <= W decoded bytes before field-length checks. String's

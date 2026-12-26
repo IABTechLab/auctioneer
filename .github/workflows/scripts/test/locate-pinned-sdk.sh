@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-pin=cfcbfd2f41934176bef8f1c48b5a91a927a42e28
+pin=bdda74c12e2a17390cf5104536a5643d769d6bf9
 cargo metadata --locked --offline --format-version 1 > "$RUNNER_TEMP/qualification-metadata.json"
-manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#$pin" '
+manifest=$(jq -er --arg source "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#$pin" '
   [.packages[] | select(.name == "edgezero-cli")]
   | if length == 1 and .[0].source == $source
       and (.[0].manifest_path | type == "string")

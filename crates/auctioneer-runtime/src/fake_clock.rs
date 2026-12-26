@@ -296,10 +296,6 @@ impl Future for SleepFuture {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for SleepFuture {
     fn drop(&mut self) {
         // Cancellation. `Drop` acquires and releases synchronously, and

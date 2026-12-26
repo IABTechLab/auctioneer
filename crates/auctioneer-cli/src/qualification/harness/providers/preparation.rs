@@ -28,7 +28,8 @@ const SOURCE_ROOTS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
     "edgezero.toml",
-    "fastly.toml",
+    "fastly.toml", // Absence watch: a legacy root manifest is source drift.
+    ".tool-versions",
     "crates",
     ".cargo",
 ];
@@ -2124,7 +2125,14 @@ pub(super) mod tests {
             "crates/auctioneer-core/Cargo.toml",
             "crates/auctioneer-core/src/lib.rs",
             "crates/auctioneer-adapter-spin/spin.toml",
-            "fastly.toml",
+            ".tool-versions",
+            "crates/auctioneer-adapter-fastly/fastly.toml",
+            "crates/auctioneer-cli/Cargo.toml",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs",
         ] {
             let destination = root.path().join(relative);
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -2207,6 +2215,74 @@ pub(super) mod tests {
         supervisor.cleanup().await.unwrap();
     }
 
+    #[tokio::test]
+    async fn preparation_freezes_fastly_helper_manifest_tools_and_legacy_absence() {
+        let supervisor = process::Supervisor::new();
+        let (_root, _workspace, plan) = prepared("fastly", &supervisor).await;
+        verify_frozen_inputs(&plan, &supervisor).await.unwrap();
+        for relative in [
+            ".tool-versions",
+            "crates/auctioneer-adapter-fastly/fastly.toml",
+            "crates/auctioneer-cli/Cargo.toml",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/main.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/artifact/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/build/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/install/mod.rs",
+            "crates/auctioneer-cli/src/bin/auctioneer-fastly-build/package/mod.rs",
+        ] {
+            let path = plan.repo_root.join(relative);
+            assert!(
+                path.is_file(),
+                "tracked Fastly input is present: {relative}"
+            );
+            let before = fs::read(&path).unwrap();
+            assert!(
+                plan.source_files
+                    .iter()
+                    .any(|(name, digest)| name == relative && digest.is_some())
+            );
+            fs::write(&path, b"changed Fastly build input").unwrap();
+            assert_eq!(
+                verify_frozen_inputs(&plan, &supervisor)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "source_changed"
+            );
+            fs::write(&path, &before).unwrap();
+            assert!(path.is_file());
+            fs::remove_file(&path).unwrap();
+            assert_eq!(
+                verify_frozen_inputs(&plan, &supervisor)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "source_changed"
+            );
+            fs::write(&path, &before).unwrap();
+            verify_frozen_inputs(&plan, &supervisor).await.unwrap();
+        }
+        assert!(
+            !plan
+                .source_files
+                .iter()
+                .any(|(name, _)| name == "fastly.toml")
+        );
+        let legacy = plan.repo_root.join("fastly.toml");
+        assert!(!legacy.exists());
+        fs::write(&legacy, b"legacy root reappeared").unwrap();
+        assert_eq!(
+            verify_frozen_inputs(&plan, &supervisor)
+                .await
+                .unwrap_err()
+                .code,
+            "source_changed"
+        );
+        fs::remove_file(legacy).unwrap();
+        verify_frozen_inputs(&plan, &supervisor).await.unwrap();
+        supervisor.cleanup().await.unwrap();
+    }
+
     #[test]
     fn filesystem_inventory_includes_ignored_untracked_build_inputs_and_precise_target_sources() {
         let root = minimal_source();
@@ -2219,12 +2295,14 @@ pub(super) mod tests {
         .unwrap();
         fs::write(
             root.path().join(".gitignore"),
-            b"crates/auctioneer-core/src/hidden.rs\n",
+            b"crates/auctioneer-core/src/hidden.rs\n**/bin/\n**/pkg/\n",
         )
         .unwrap();
         let initial = source_inventory(root.path()).unwrap();
         for relative in [
             "fastly.toml",
+            "crates/auctioneer-adapter-fastly/bin/main.wasm",
+            "crates/auctioneer-adapter-fastly/pkg/auctioneer.tar.gz",
             "crates/auctioneer-core/src/hidden.rs",
             "crates/auctioneer-core/src/untracked.rs",
             "crates/auctioneer-core/src/target.rs",

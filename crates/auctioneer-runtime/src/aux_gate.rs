@@ -52,7 +52,7 @@ impl AuxGate {
     #[must_use]
     pub fn try_acquire(self: &Arc<Self>) -> Option<AuxPermit> {
         self.in_use
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 // `current` never exceeds `capacity`, so the successor
                 // cannot overflow a `u32` — but stay saturating rather
                 // than trust that invariant with arithmetic.
@@ -86,10 +86,6 @@ pub struct AuxPermit {
     gate: Arc<AuxGate>,
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for AuxPermit {
     fn drop(&mut self) {
         // One permit == one successful increment, so this never

@@ -107,10 +107,6 @@ mod ipv6_growth_allocations {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Observation {
         fn drop(&mut self) {
             let _cleared = PROBE.try_with(|slot| slot.set(None));
@@ -1295,10 +1291,6 @@ mod tests {
     #[test]
     fn disabled_disclosure_logging_still_releases_charged_handler_resources() {
         struct RestoreFilter(log::LevelFilter);
-        #[expect(
-            clippy::missing_trait_methods,
-            reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-        )]
         impl Drop for RestoreFilter {
             fn drop(&mut self) {
                 log::set_max_level(self.0);

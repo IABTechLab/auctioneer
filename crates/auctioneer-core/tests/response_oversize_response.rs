@@ -727,13 +727,12 @@ mod tests {
         answer
             .pointer("/seatbid")
             .and_then(serde_json::Value::as_array)
-            .map(|rows| {
+            .map_or_default(|rows| {
                 rows.iter()
                     .filter_map(|row| row.pointer("/seat").and_then(serde_json::Value::as_str))
                     .map(str::to_owned)
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// An oversize bidder is dropped with code 4 and statuscode 100

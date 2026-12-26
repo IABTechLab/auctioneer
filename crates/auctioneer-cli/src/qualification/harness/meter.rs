@@ -1035,10 +1035,6 @@ mod unix_tests {
 
     struct Dropped(Arc<AtomicBool>);
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Dropped {
         fn drop(&mut self) {
             self.0.store(true, Ordering::Release);

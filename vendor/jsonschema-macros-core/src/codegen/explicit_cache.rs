@@ -5,14 +5,20 @@ use std::collections::HashMap;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{
-    parse_quote,
+    Expr, Item, Pat, ReturnType, Type, parse_quote,
     visit_mut::{self, VisitMut},
-    Expr, Item, Pat, ReturnType, Type,
 };
 
 use crate::context::{CompileContext, PatternEngineConfig};
 
 use super::emit::ValueEmitter;
+
+#[derive(Clone, Copy)]
+struct MemoGroups {
+    refs: bool,
+    evaluated: bool,
+    scopes: bool,
+}
 
 #[derive(Clone, Copy)]
 enum Binding {
@@ -216,7 +222,13 @@ pub(super) fn lower<E: ValueEmitter>(
         retained.push(item);
     }
     *items = retained;
-    if ctx.keeps_ref_results() {
+    let memo_groups = MemoGroups {
+        refs: ctx.keeps_ref_results(),
+        evaluated: ctx.kept_evaluation_calls > 0,
+        scopes: ctx.keeps_ref_results()
+            || (ctx.kept_evaluation_calls > 0 && !ctx.looked_up_stacks.is_empty()),
+    };
+    if ctx.uses_ref_memo() {
         items.retain(|item| !matches!(item, Item::Use(item)
             if matches!(&item.tree, syn::UseTree::Path(path) if path.ident == "jsonschema"
                 && matches!(&*path.tree, syn::UseTree::Path(path) if path.ident == "__private"
@@ -288,7 +300,8 @@ pub(super) fn lower<E: ValueEmitter>(
         .filter_map(|item| match item {
             Item::Fn(item)
                 if (is_bool(&item.sig.output) && item.sig.ident != "initialize_regexes")
-                    || item.sig.ident == "__dynamic_scope" =>
+                    || item.sig.ident == "__dynamic_scope"
+                    || item.sig.ident == "__evaluation_scope" =>
             {
                 Some((item.sig.ident.to_string(), item.sig.inputs.len()))
             }
@@ -305,6 +318,7 @@ pub(super) fn lower<E: ValueEmitter>(
     let mut lowering = Lowering {
         helpers,
         states: state_names,
+        memo: memo_groups,
         scopes: Vec::new(),
         error: None,
     };
@@ -356,99 +370,12 @@ pub(super) fn lower<E: ValueEmitter>(
         .iter()
         .map(|(field, storage)| quote! { #field: #storage.as_ref()?.create_cache() });
     let memo_field = ctx
-        .keeps_ref_results()
+        .uses_ref_memo()
         .then(|| quote! { __ref_memo: __RefMemo, });
     let memo_initializer = ctx
-        .keeps_ref_results()
+        .uses_ref_memo()
         .then(|| quote! { __ref_memo: __RefMemo::default(), });
-    let memo_support = ctx.keeps_ref_results().then(|| quote! {
-        // Match the upstream container-identity keys and sixteen-visit threshold while keeping
-        // every mutable memo and scope inside the caller's validator-specific context.
-        #[derive(Default)]
-        struct __RefMemo {
-            visits: u32,
-            results: Option<std::collections::HashMap<(usize, jsonschema::json::NodeIdentity), bool>>,
-            scoped_results: Option<std::collections::HashMap<(usize, usize, jsonschema::json::NodeIdentity), bool>>,
-            scopes: Option<__RefScopes>,
-        }
-
-        #[derive(Default)]
-        struct __RefScopes {
-            identities: std::collections::HashMap<Box<[usize]>, usize>,
-            bindings: Vec<Box<[usize]>>,
-            last: usize,
-        }
-
-        fn __ref_memo_clear(__cache: &mut __SearchCache) {
-            __cache.__ref_memo.results = None;
-        }
-
-        fn __ref_memo_clear_in_scope(__cache: &mut __SearchCache) {
-            __cache.__ref_memo.scoped_results = None;
-        }
-
-        fn __ref_memo_is_valid(
-            target: fn(&__Value, &mut __SearchCache) -> bool,
-            instance: &__Value,
-            __cache: &mut __SearchCache,
-        ) -> bool {
-            use jsonschema::json::Node as _;
-            let Some(identity) = instance.container_identity() else {
-                return target(instance, __cache);
-            };
-            let key = (target as usize, identity);
-            if let Some(valid) = __cache.__ref_memo.results.as_ref().and_then(|results| results.get(&key)).copied() {
-                return valid;
-            }
-            let visit = __cache.__ref_memo.visits;
-            __cache.__ref_memo.visits = visit.wrapping_add(1);
-            let valid = target(instance, __cache);
-            if __cache.__ref_memo.visits.wrapping_sub(visit) >= 16 {
-                __cache.__ref_memo.results.get_or_insert_with(std::collections::HashMap::new).insert(key, valid);
-            }
-            valid
-        }
-
-        fn __ref_memo_is_valid_in_scope(
-            target: fn(&__Value, &mut __SearchCache) -> bool,
-            instance: &__Value,
-            scope: fn(&mut __SearchCache) -> usize,
-            __cache: &mut __SearchCache,
-        ) -> bool {
-            use jsonschema::json::Node as _;
-            let Some(identity) = instance.container_identity() else {
-                return target(instance, __cache);
-            };
-            let key = (target as usize, scope(__cache), identity);
-            if let Some(valid) = __cache.__ref_memo.scoped_results.as_ref().and_then(|results| results.get(&key)).copied() {
-                return valid;
-            }
-            let visit = __cache.__ref_memo.visits;
-            __cache.__ref_memo.visits = visit.wrapping_add(1);
-            let valid = target(instance, __cache);
-            if __cache.__ref_memo.visits.wrapping_sub(visit) >= 16 {
-                __cache.__ref_memo.scoped_results.get_or_insert_with(std::collections::HashMap::new).insert(key, valid);
-            }
-            valid
-        }
-
-        fn __ref_memo_scope<const N: usize>(bindings: &[usize; N], __cache: &mut __SearchCache) -> usize {
-            let scopes = __cache.__ref_memo.scopes.get_or_insert_with(__RefScopes::default);
-            if scopes.bindings.get(scopes.last).is_some_and(|last| last.as_ref() == bindings) {
-                return scopes.last;
-            }
-            let scope = if let Some(&scope) = scopes.identities.get(&bindings[..]) {
-                scope
-            } else {
-                let scope = scopes.bindings.len();
-                scopes.identities.insert(bindings[..].into(), scope);
-                scopes.bindings.push(bindings[..].into());
-                scope
-            };
-            scopes.last = scope;
-            scope
-        }
-    });
+    let memo_support = ctx.uses_ref_memo().then(|| memo_support(memo_groups));
     let support: syn::File = syn::parse2(quote! {
         use #automata as __ra;
         #memo_support
@@ -515,9 +442,190 @@ pub(super) fn lower<E: ValueEmitter>(
     Ok(quote! { #file })
 }
 
+// Match the authenticated upstream key/lifecycle and visit/cut policies. These are
+// context-owned functional helpers, not a resource bound for recursive schemas.
+fn memo_support(groups: MemoGroups) -> TokenStream {
+    let ref_fields = groups.refs.then(|| {
+        quote! {
+            results: Option<std::collections::HashMap<(usize, __MemoKey), bool>>,
+            scoped_results: Option<std::collections::HashMap<(usize, usize, __MemoKey), bool>>,
+            scalar_scopes: Option<__ScalarScopes>,
+        }
+    });
+    let scope_field = groups
+        .scopes
+        .then(|| quote! { scopes: Option<__RefScopes>, });
+    let evaluated_fields = groups.evaluated.then(|| quote! {
+        key_results: Option<std::collections::HashMap<(usize, usize, jsonschema::json::NodeIdentity), std::collections::HashMap<Box<str>, bool>>>,
+        item_results: Option<std::collections::HashMap<(usize, usize, jsonschema::json::NodeIdentity, usize), bool>>,
+        cuts: u32,
+    });
+    let refs = groups.refs.then(|| quote! {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum __MemoKey { Container(jsonschema::json::NodeIdentity), Scalar(u64) }
+
+        #[derive(Default)]
+        struct __ScalarScopes {
+            open: Vec<(jsonschema::json::NodeIdentity, u64)>,
+            opened: u64,
+        }
+
+        fn __ref_memo_key(instance: &__Value, __cache: &mut __SearchCache) -> Option<(__MemoKey, bool)> {
+            use jsonschema::json::Node as _;
+            if let Some(identity) = instance.container_identity() {
+                return Some((__MemoKey::Container(identity), false));
+            }
+            let identity = instance.identity()?;
+            let scopes = __cache.__ref_memo.scalar_scopes.get_or_insert_with(__ScalarScopes::default);
+            if let Some(&(last, serial)) = scopes.open.last() {
+                if last == identity { return Some((__MemoKey::Scalar(serial), false)); }
+            }
+            scopes.opened += 1;
+            scopes.open.push((identity, scopes.opened));
+            Some((__MemoKey::Scalar(scopes.opened), true))
+        }
+
+        fn __ref_memo_end_scalar(__cache: &mut __SearchCache) {
+            if let Some(scopes) = &mut __cache.__ref_memo.scalar_scopes { scopes.open.pop(); }
+        }
+
+        fn __ref_memo_clear_scalar(__cache: &mut __SearchCache) {
+            if let Some(scopes) = &mut __cache.__ref_memo.scalar_scopes { scopes.open.clear(); }
+        }
+
+        fn __ref_memo_clear(__cache: &mut __SearchCache) {
+            __cache.__ref_memo.results = None;
+            __ref_memo_clear_scalar(__cache);
+        }
+        fn __ref_memo_clear_in_scope(__cache: &mut __SearchCache) {
+            __cache.__ref_memo.scoped_results = None;
+            __ref_memo_clear_scalar(__cache);
+        }
+
+        fn __ref_memo_is_valid(
+            target: fn(&__Value, &mut __SearchCache) -> bool,
+            instance: &__Value, __cache: &mut __SearchCache,
+        ) -> bool {
+            let Some((identity, opened)) = __ref_memo_key(instance, __cache) else {
+                return target(instance, __cache);
+            };
+            let key = (target as usize, identity);
+            let hit = __cache.__ref_memo.results.as_ref().and_then(|results| results.get(&key)).copied();
+            let valid = if let Some(valid) = hit { valid } else {
+                let visit = __cache.__ref_memo.visits;
+                __cache.__ref_memo.visits = visit.wrapping_add(1);
+                let valid = target(instance, __cache);
+                if __cache.__ref_memo.visits.wrapping_sub(visit) >= 16 {
+                    __cache.__ref_memo.results.get_or_insert_with(std::collections::HashMap::new).insert(key, valid);
+                }
+                valid
+            };
+            if opened { __ref_memo_end_scalar(__cache); }
+            valid
+        }
+
+        fn __ref_memo_is_valid_in_scope(
+            target: fn(&__Value, &mut __SearchCache) -> bool,
+            instance: &__Value, scope: fn(&mut __SearchCache) -> usize,
+            __cache: &mut __SearchCache,
+        ) -> bool {
+            let Some((identity, opened)) = __ref_memo_key(instance, __cache) else {
+                return target(instance, __cache);
+            };
+            let key = (target as usize, scope(__cache), identity);
+            let hit = __cache.__ref_memo.scoped_results.as_ref().and_then(|results| results.get(&key)).copied();
+            let valid = if let Some(valid) = hit { valid } else {
+                let visit = __cache.__ref_memo.visits;
+                __cache.__ref_memo.visits = visit.wrapping_add(1);
+                let valid = target(instance, __cache);
+                if __cache.__ref_memo.visits.wrapping_sub(visit) >= 16 {
+                    __cache.__ref_memo.scoped_results.get_or_insert_with(std::collections::HashMap::new).insert(key, valid);
+                }
+                valid
+            };
+            if opened { __ref_memo_end_scalar(__cache); }
+            valid
+        }
+    });
+    let scopes = groups.scopes.then(|| quote! {
+        #[derive(Default)]
+        struct __RefScopes {
+            identities: std::collections::HashMap<Box<[usize]>, usize>,
+            bindings: Vec<Box<[usize]>>,
+            last: usize,
+        }
+        fn __ref_memo_scope<const N: usize>(bindings: &[usize; N], __cache: &mut __SearchCache) -> usize {
+            let scopes = __cache.__ref_memo.scopes.get_or_insert_with(__RefScopes::default);
+            if scopes.bindings.get(scopes.last).is_some_and(|last| last.as_ref() == bindings) { return scopes.last; }
+            let scope = if let Some(&scope) = scopes.identities.get(&bindings[..]) { scope } else {
+                let scope = scopes.bindings.len();
+                scopes.identities.insert(bindings[..].into(), scope);
+                scopes.bindings.push(bindings[..].into());
+                scope
+            };
+            scopes.last = scope;
+            scope
+        }
+    });
+    let evaluated = groups.evaluated.then(|| quote! {
+        fn __ref_memo_clear_evaluated(__cache: &mut __SearchCache) {
+            __cache.__ref_memo.key_results = None;
+            __cache.__ref_memo.item_results = None;
+        }
+        fn __ref_memo_cut(__cache: &mut __SearchCache) {
+            __cache.__ref_memo.cuts = __cache.__ref_memo.cuts.wrapping_add(1);
+        }
+        fn __ref_memo_key_evaluated(
+            target: fn(&__Value, &__Map, &str, &mut __SearchCache) -> bool,
+            instance: &__Value, object: &__Map, key: &str, scope: usize,
+            __cache: &mut __SearchCache,
+        ) -> bool {
+            use jsonschema::json::Node as _;
+            let Some(identity) = instance.container_identity() else { return target(instance, object, key, __cache); };
+            let entry = (target as usize, scope, identity);
+            let hit = __cache.__ref_memo.key_results.as_ref().and_then(|results| results.get(&entry)?.get(key)).copied();
+            if let Some(value) = hit { return value; }
+            let visit = __cache.__ref_memo.visits;
+            __cache.__ref_memo.visits = visit.wrapping_add(1);
+            let cuts = __cache.__ref_memo.cuts;
+            let value = target(instance, object, key, __cache);
+            if __cache.__ref_memo.visits.wrapping_sub(visit) >= 16 && __cache.__ref_memo.cuts == cuts {
+                __cache.__ref_memo.key_results.get_or_insert_with(std::collections::HashMap::new)
+                    .entry(entry).or_default().insert(key.into(), value);
+            }
+            value
+        }
+        fn __ref_memo_item_evaluated(
+            target: fn(&__Value, &[__Value], usize, &__Value, &mut __SearchCache) -> bool,
+            instance: &__Value, array: &[__Value], index: usize, item: &__Value, scope: usize,
+            __cache: &mut __SearchCache,
+        ) -> bool {
+            use jsonschema::json::Node as _;
+            let Some(identity) = instance.container_identity() else { return target(instance, array, index, item, __cache); };
+            let key = (target as usize, scope, identity, index);
+            let hit = __cache.__ref_memo.item_results.as_ref().and_then(|results| results.get(&key)).copied();
+            if let Some(value) = hit { return value; }
+            let visit = __cache.__ref_memo.visits;
+            __cache.__ref_memo.visits = visit.wrapping_add(1);
+            let cuts = __cache.__ref_memo.cuts;
+            let value = target(instance, array, index, item, __cache);
+            if __cache.__ref_memo.visits.wrapping_sub(visit) >= 16 && __cache.__ref_memo.cuts == cuts {
+                __cache.__ref_memo.item_results.get_or_insert_with(std::collections::HashMap::new).insert(key, value);
+            }
+            value
+        }
+    });
+    quote! {
+        #[derive(Default)]
+        struct __RefMemo { visits: u32, #ref_fields #scope_field #evaluated_fields }
+        #refs #scopes #evaluated
+    }
+}
+
 struct Lowering {
     helpers: HashMap<String, usize>,
     states: HashMap<String, Option<usize>>,
+    memo: MemoGroups,
     scopes: Vec<HashMap<String, Binding>>,
     error: Option<syn::Error>,
 }
@@ -615,16 +723,23 @@ impl VisitMut for Lowering {
         if let Expr::Path(path) = call.func.as_ref() {
             if path.path.segments.len() == 2 && path.path.segments[0].ident == "__ref_memo" {
                 let method = path.path.segments[1].ident.to_string();
-                let expected = match method.as_str() {
-                    "clear" | "clear_in_scope" => 0,
-                    "scope" => 1,
-                    "is_valid" => 2,
-                    "is_valid_in_scope" => 3,
+                let (expected, enabled) = match method.as_str() {
+                    "clear" | "clear_in_scope" => (0, self.memo.refs),
+                    "scope" => (1, self.memo.scopes),
+                    "is_valid" => (2, self.memo.refs),
+                    "is_valid_in_scope" => (3, self.memo.refs),
+                    "clear_evaluated" | "cut" => (0, self.memo.evaluated),
+                    "key_evaluated" => (5, self.memo.evaluated),
+                    "item_evaluated" => (6, self.memo.evaluated),
                     _ => {
                         self.reject(&*call, "unknown reference memo operation");
                         return;
                     }
                 };
+                if !enabled {
+                    self.reject(&*call, "reference memo operation outside emitted group");
+                    return;
+                }
                 if call.args.len() != expected {
                     self.reject(&*call, "unexpected reference memo arity");
                     return;
@@ -831,6 +946,11 @@ mod tests {
         Lowering {
             helpers: HashMap::from([("is_valid".into(), 1)]),
             states: HashMap::from([("__JSONSCHEMA_DYNAMIC_STACK".into(), Some(1))]),
+            memo: MemoGroups {
+                refs: true,
+                evaluated: true,
+                scopes: true,
+            },
             scopes: Vec::new(),
             error: None,
         }
@@ -915,11 +1035,12 @@ mod tests {
         };
         let mut pass = lowering();
         pass.visit_block_mut(&mut body);
-        assert!(pass
-            .error
-            .unwrap()
-            .to_string()
-            .contains("unknown local-key operation"));
+        assert!(
+            pass.error
+                .unwrap()
+                .to_string()
+                .contains("unknown local-key operation")
+        );
     }
 
     #[test]
@@ -956,14 +1077,79 @@ mod tests {
     }
 
     #[test]
+    fn evaluated_memo_operations_receive_the_validator_context() {
+        let mut body = parse_quote! {{
+            __ref_memo::clear_evaluated();
+            __ref_memo::cut();
+            __ref_memo::key_evaluated::<jsonschema::json::SerdeJson, _>(target, instance, object, key, scope);
+            __ref_memo::item_evaluated::<jsonschema::json::SerdeJson, _>(target, instance, array, index, item, scope);
+        }};
+        let mut pass = lowering();
+        pass.visit_block_mut(&mut body);
+        assert!(pass.error.is_none(), "{}", pass.error.unwrap());
+        for (statement, arity) in body.stmts.iter().zip([1, 1, 6, 7]) {
+            assert_eq!(call_arity(statement), arity);
+        }
+    }
+
+    #[test]
+    fn known_memo_operations_refuse_wrong_arities_and_missing_groups() {
+        for (name, arity) in [
+            ("clear", 0),
+            ("clear_in_scope", 0),
+            ("scope", 1),
+            ("is_valid", 2),
+            ("is_valid_in_scope", 3),
+            ("clear_evaluated", 0),
+            ("cut", 0),
+            ("key_evaluated", 5),
+            ("item_evaluated", 6),
+        ] {
+            let operation = format_ident!("{name}");
+            let args = vec![quote!(argument); arity];
+            let mut valid: Expr = syn::parse2(quote!(__ref_memo::#operation(#(#args),*))).unwrap();
+            let mut pass = lowering();
+            pass.visit_expr_mut(&mut valid);
+            assert!(pass.error.is_none(), "{name}");
+            let mut wrong: Expr =
+                syn::parse2(quote!(__ref_memo::#operation(#(#args,)* extra))).unwrap();
+            let mut pass = lowering();
+            pass.visit_expr_mut(&mut wrong);
+            assert!(
+                pass.error
+                    .unwrap()
+                    .to_string()
+                    .contains("unexpected reference memo arity"),
+                "{name}"
+            );
+            let mut absent: Expr = syn::parse2(quote!(__ref_memo::#operation(#(#args),*))).unwrap();
+            let mut pass = lowering();
+            pass.memo = MemoGroups {
+                refs: false,
+                evaluated: false,
+                scopes: false,
+            };
+            pass.visit_expr_mut(&mut absent);
+            assert!(
+                pass.error
+                    .unwrap()
+                    .to_string()
+                    .contains("outside emitted group"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn unknown_reference_memo_operations_refuse_lowering() {
         let mut expr: Expr = parse_quote! { __ref_memo::unknown(instance) };
         let mut pass = lowering();
         pass.visit_expr_mut(&mut expr);
-        assert!(pass
-            .error
-            .unwrap()
-            .to_string()
-            .contains("unknown reference memo operation"));
+        assert!(
+            pass.error
+                .unwrap()
+                .to_string()
+                .contains("unknown reference memo operation")
+        );
     }
 }

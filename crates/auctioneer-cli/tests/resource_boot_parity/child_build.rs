@@ -51,7 +51,6 @@ pub fn command<P: AsRef<OsStr>>(program: P) -> Command {
 
 struct ChildGuard(Child);
 
-#[expect(clippy::missing_trait_methods, reason = "Drop::pin_drop is unstable")]
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         #[cfg(unix)]

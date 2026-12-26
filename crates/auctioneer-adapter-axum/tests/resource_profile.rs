@@ -101,10 +101,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Fixture {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
@@ -113,10 +109,6 @@ mod tests {
 
     struct Process(Child);
 
-    #[expect(
-        clippy::missing_trait_methods,
-        reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-    )]
     impl Drop for Process {
         fn drop(&mut self) {
             if self.0.try_wait().unwrap().is_none() {
@@ -567,7 +559,7 @@ mod tests {
         let lock: toml::Value = toml::from_str(include_str!("../../../Cargo.lock")).unwrap();
         assert_eq!(
             profile["edgezero_pin"],
-            "cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+            "bdda74c12e2a17390cf5104536a5643d769d6bf9"
         );
         for sdk in ["edgezero-core", "edgezero-adapter-axum"] {
             let declaration = &manifest["workspace"]["dependencies"][sdk];
@@ -575,7 +567,7 @@ mod tests {
                 declaration["git"].as_str(),
                 Some("https://github.com/IABTechLab/edgezero")
             );
-            assert_eq!(declaration["tag"].as_str(), Some("v1.0.0"));
+            assert_eq!(declaration["tag"].as_str(), Some("v1.1.0"));
             assert!(declaration.get("rev").is_none());
             assert!(declaration.get("branch").is_none());
             let packages: Vec<_> = lock["package"]
@@ -588,7 +580,7 @@ mod tests {
             let source = packages[0]["source"].as_str().unwrap();
             assert_eq!(
                 source,
-                "git+https://github.com/IABTechLab/edgezero?tag=v1.0.0#cfcbfd2f41934176bef8f1c48b5a91a927a42e28"
+                "git+https://github.com/IABTechLab/edgezero?tag=v1.1.0#bdda74c12e2a17390cf5104536a5643d769d6bf9"
             );
             assert_eq!(
                 profile["edgezero_pin"].as_str(),
@@ -829,10 +821,14 @@ mod tests {
             .as_table_mut()
             .unwrap()
             .retain(|name, _| name == "axum");
-        let adapter = manifest["adapters"]["axum"]["adapter"]
-            .as_table_mut()
-            .unwrap();
-        adapter.remove("manifest");
+        let crate_dir = fixture.0.join("crates/auctioneer-adapter-axum");
+        fs::create_dir_all(&crate_dir).unwrap();
+        fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = 'auctioneer-adapter-axum'\nversion = '0.0.0'\n",
+        )
+        .unwrap();
+        fs::write(crate_dir.join("axum.toml"), include_str!("../axum.toml")).unwrap();
         fs::write(
             fixture.0.join("edgezero.toml"),
             toml::to_string(&manifest).unwrap(),
@@ -861,7 +857,8 @@ mod tests {
         let (status, stdout, stderr) = fixture.run(&mut command);
         assert!(
             status.success(),
-            "typed push child must succeed: {}",
+            "typed push child must succeed: {}\n{}",
+            String::from_utf8_lossy(&stdout),
             String::from_utf8_lossy(&stderr)
         );
         assert!(String::from_utf8_lossy(&stdout).contains("running 1 test"));

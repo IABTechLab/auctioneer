@@ -132,7 +132,7 @@ pub struct AuctionBudget {
 impl AuctionBudget {
     /// Requested storage for one shared ledger, including its reference counts.
     ///
-    /// Rust 1.98.1 `alloc/sync.rs` uses a C-layout strong/weak atomic header,
+    /// Rust 1.100.1 `alloc/sync.rs:394-425` uses a C/align(2) strong/weak header,
     /// followed by the aligned payload. Allocation controls independently
     /// compare this layout with the real `Arc` allocation; receipts only clone
     /// its handle and must not multiply this storage by their count.
@@ -231,7 +231,7 @@ impl<'a> Reservation<'a> {
         let ledger = budget.as_budget();
         ledger
             .in_use
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 held.checked_add(bytes)
                     .filter(|total| *total <= ledger.limit)
             })
@@ -261,10 +261,6 @@ impl<'a> Reservation<'a> {
     }
 }
 
-#[expect(
-    clippy::missing_trait_methods,
-    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
-)]
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         // Only a successful checked increment constructs this non-cloneable
