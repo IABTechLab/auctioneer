@@ -65,7 +65,7 @@ impl Plan {
                 test: "native_bidder_onboarding::cases::all_frozen_native_flows_use_generated_app_dispatch_and_fresh_activation_snapshots",
             },
             Self::SchemaResources => Selection {
-                package: "auctioneer-bidder",
+                package: "auctioneer-provider",
                 target: "native_schema_resources",
                 source: "tests/native_schema_resources.rs",
                 kind: "test",

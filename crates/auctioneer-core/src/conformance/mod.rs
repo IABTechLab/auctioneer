@@ -42,10 +42,6 @@ use crate::host_primitives::registry::{TestClockHandle, TestRngHandle};
 use crate::host_primitives::strategy::RaceTimersStrategy;
 use crate::test_support::config_store::auction_context_for_route;
 use async_trait::async_trait;
-use auctioneer_bidder::{
-    Bidder, BidderError, BidderHttpResponse, BidderName, BidderRegistry, BidderRequestInfo,
-    BidderResponse, DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-};
 use auctioneer_config_data::types::BidderInfo;
 use auctioneer_exchange::fanout::{TransportError, TransportErrorKind};
 use auctioneer_exchange::scrub::DisclosureAudit;
@@ -62,6 +58,10 @@ use auctioneer_openrtb::types::field::JsonField;
 use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
 use auctioneer_privacy::gcl::Gcl;
 use auctioneer_privacy::gvl::GvlStore;
+use auctioneer_provider::{
+    Bidder, BidderError, BidderHttpResponse, BidderName, BidderRegistry, BidderRequestInfo,
+    BidderResponse, DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+};
 use auctioneer_runtime::{
     Clock, FakeClock, MAX_GVL_PARSED_BYTES, MIN_INBOUND_PARSE_FACTOR, MIN_RESPONSE_NODE_PEAK_BYTES,
     MIN_RESPONSE_PARSE_FACTOR, NoopDecodeCooperator, ResolvedIsolateLimits, Rng, SeededRng,
@@ -1682,9 +1682,9 @@ fn assert_entry_deadline(target: FanoutUnderTest, now_ms: u64) {
         .into_iter()
         .map(|url| {
             let mut call = call_to(url);
-            let (_, finalized) = auctioneer_bidder::finalize_for_transport(
+            let (_, finalized) = auctioneer_provider::finalize_for_transport(
                 call.request,
-                &auctioneer_bidder::TransportFinalize {
+                &auctioneer_provider::TransportFinalize {
                     gpc: None,
                     compression: Some(Compression::Gzip),
                     max_encoded_bytes: 1 << 18,

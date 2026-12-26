@@ -10,7 +10,7 @@ pub mod disclosure;
 mod gvl_archive;
 
 use auctioneer_config::disclosure_types;
-pub use auctioneer_config::{activity, bidder_storage, limits, types, usersync};
+pub use auctioneer_config::{activity, bidder_storage, limits, modules, types, usersync};
 
 pub use auctioneer_config::currency::FloorCurrencyConfig;
 pub use gvl_archive::BakedGvlEntry;

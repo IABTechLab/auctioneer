@@ -2,10 +2,6 @@
 //! Validation does not install state or admit a serving snapshot.
 
 use super::{BidderOverrides, MAX_BIDDER_NAME_BYTES, validate_host_alias_overlay};
-use auctioneer_bidder::BidderSettings;
-use auctioneer_bidder::{
-    BidderConfigError, BidderConfigInput, RegistryDefinition, ValidatedRegistryPlan,
-};
 use auctioneer_config::usersync::validate_catalog_size;
 use auctioneer_config::{
     override_value::FieldOverride,
@@ -13,6 +9,10 @@ use auctioneer_config::{
     types::{AccountConfig, HostConfig, ResourceLimits},
     usersync::{validate_host_cookie, validate_priority_groups, validate_user_sync},
 };
+use auctioneer_provider::{
+    BidderConfigError, BidderConfigInput, RegistryDefinition, ValidatedRegistryPlan,
+};
+use auctioneer_provider::{BidderSettings, module_settings};
 use auctioneer_runtime::ResolvedIsolateLimits;
 use std::collections::{BTreeMap, BTreeSet};
 use validator::Validate as _;
@@ -46,6 +46,10 @@ pub enum PolicyValidationError {
     CurrencyExpired,
     #[error("operator policy bidder activation invalid")]
     Activation,
+    #[error("operator policy module execution unavailable")]
+    ModulesUnavailable,
+    #[error(transparent)]
+    Module(#[from] auctioneer_provider::ModuleConfigError),
     #[error(transparent)]
     Bidder(#[from] BidderConfigurationError),
 }
@@ -53,7 +57,7 @@ pub enum PolicyValidationError {
 /// Preserve reviewed policy categories until the SDK builds safe diagnostics.
 #[derive(Debug)]
 pub(super) enum CompiledPolicyError {
-    Registry(auctioneer_bidder::RegistryBuildError),
+    Registry(auctioneer_provider::RegistryBuildError),
     Policy(PolicyValidationError),
 }
 
@@ -133,6 +137,10 @@ fn validate_policy(
     policy
         .validate()
         .map_err(|_error| PolicyValidationError::Structure)?;
+    if let Some(modules) = policy.modules.as_deref() {
+        module_settings::validate_config(modules).map_err(PolicyValidationError::Module)?;
+        return Err(PolicyValidationError::ModulesUnavailable);
+    }
     let mut host = super::policy_host::requested_policy_host(product_host, &policy.host);
     validate_requested_resources(&host.resource_limits)?;
     validate_host_cookie(&host.host_cookie).map_err(|_error| PolicyValidationError::HostCookie)?;
@@ -249,7 +257,7 @@ pub enum BidderConfigurationError {
     /// A shared name, map, override or settings bound is invalid.
     #[error("bidder configuration structure invalid")]
     Structure,
-    /// Distinct identities differ only in ASCII case.
+    /// Bidder identities differ only in ASCII case, or an alias collides with a module.
     #[error("bidder configuration namespace collision")]
     NamespaceCollision,
     /// A host alias does not target an eligible compiled base.
@@ -357,6 +365,12 @@ fn validate_namespace(
     aliases: &BTreeMap<String, String>,
     catalog: &ValidatedRegistryPlan,
 ) -> Result<(), BidderConfigurationError> {
+    if aliases
+        .keys()
+        .any(|name| module_settings::is_reserved_name(name))
+    {
+        return Err(BidderConfigurationError::NamespaceCollision);
+    }
     let mut folded = BTreeMap::new();
     for name in catalog
         .definitions()
@@ -439,15 +453,17 @@ fn compiled_enabled<'a>(
 #[cfg(test)]
 mod tests {
     use super::{BidderConfigurationError, BidderOverrides, validate_bidder_configuration};
-    use crate::config::{policy::OperatorPolicy, policy_host::resolve_policy_host};
-    use crate::test_support::boot_parity_fixture::profile_for_adapter;
-    use auctioneer_bidder::{
-        Bidder, BidderConfigError, BidderConfigInput, BidderDeclaration, BidderRegistration,
-        RegistryAlias, RegistryInputs, ValidatedRegistryPlan,
+    use crate::config::{
+        EffectiveConfigError, policy::OperatorPolicy, policy_host::resolve_policy_host,
     };
+    use crate::test_support::boot_parity_fixture::profile_for_adapter;
     use auctioneer_config_data::types::{
         AccountConfig, BidderImplementationBinding, BidderInfo, BidderMetadataDeclaration,
         HostConfig,
+    };
+    use auctioneer_provider::{
+        Bidder, BidderConfigError, BidderConfigInput, BidderDeclaration, BidderRegistration,
+        RegistryAlias, RegistryInputs, ValidatedRegistryPlan,
     };
     use serde_json::json;
     use std::cell::{Cell, RefCell};
@@ -632,6 +648,176 @@ mod tests {
 
     fn limits() -> auctioneer_runtime::ResolvedIsolateLimits {
         profile_for_adapter("unequal_explicit_caps", "axum").limits
+    }
+
+    #[test]
+    fn configured_modules_refuse_in_every_effective_policy_entrypoint_until_wired() {
+        use super::PolicyValidationError;
+        use auctioneer_provider::ModuleConfigError;
+        use validator::Validate as _;
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for (modules, expected, diagnostic) in [
+            (
+                json!({}),
+                PolicyValidationError::ModulesUnavailable,
+                "operator policy module execution unavailable",
+            ),
+            (
+                json!({"enrichment": ["fake_context"]}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.enrichment",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.enrichment (unknown_module)",
+            ),
+            (
+                json!({"analytics": ["fake_metrics"]}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.analytics",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.analytics (unknown_module)",
+            ),
+            (
+                json!({"general": {"bidder_request": ["fake_guard"]}}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.general",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.general (unknown_module)",
+            ),
+            (
+                json!({"general": {"auction_response": ["fake_guard"]}}),
+                PolicyValidationError::Module(ModuleConfigError {
+                    field: "modules.general",
+                    reason: "unknown_module",
+                }),
+                "module configuration invalid: modules.general (unknown_module)",
+            ),
+            (
+                json!({"general_settings": {}}),
+                PolicyValidationError::ModulesUnavailable,
+                "operator policy module execution unavailable",
+            ),
+        ] {
+            let policy = policy(json!({"schema_version": 1_i32, "modules": modules}));
+            policy.validate().unwrap();
+            assert_eq!(
+                super::validate_effective_operator_policy(&policy, host, account, &catalog),
+                Err(expected)
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &policy,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Err(expected)
+            );
+            assert!(matches!(
+                super::validate_compiled_policy(&policy, host, account),
+                Err(super::CompiledPolicyError::Policy(actual)) if actual == expected
+            ));
+            assert!(matches!(
+                super::validate_compiled_operator_policy(&policy, host, account),
+                Err(EffectiveConfigError::Malformed(message))
+                    if message == diagnostic
+            ));
+            no_callbacks();
+        }
+    }
+
+    #[test]
+    fn module_membership_refusal_preserves_exact_owner_error_before_unavailable() {
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for (modules, field) in [
+            (
+                json!({"enrichment": ["fake_missing_context"]}),
+                "modules.enrichment",
+            ),
+            (
+                json!({"analytics": ["fake_missing_metrics"]}),
+                "modules.analytics",
+            ),
+            (
+                json!({"general": {"bidder_request": ["fake_missing_guard"]}}),
+                "modules.general",
+            ),
+        ] {
+            let candidate = policy(json!({"schema_version": 1_i32, "modules": modules}));
+            let expected = auctioneer_provider::ModuleConfigError {
+                field,
+                reason: "unknown_module",
+            };
+            assert_eq!(
+                super::validate_effective_operator_policy(&candidate, host, account, &catalog),
+                Err(super::PolicyValidationError::Module(expected))
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &candidate,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Err(super::PolicyValidationError::Module(expected))
+            );
+            assert!(matches!(
+                super::validate_compiled_policy(&candidate, host, account),
+                Err(super::CompiledPolicyError::Policy(
+                    super::PolicyValidationError::Module(actual)
+                )) if actual == expected
+            ));
+            assert!(matches!(
+                super::validate_compiled_operator_policy(&candidate, host, account),
+                Err(EffectiveConfigError::Malformed(message))
+                    if message == format!("module configuration invalid: {field} (unknown_module)")
+            ));
+            no_callbacks();
+        }
+    }
+
+    #[test]
+    fn module_structure_refusal_precedes_membership_and_unavailable() {
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for names in [
+            json!(["fake_missing_guard", "FAKE_MISSING_GUARD"]),
+            json!([""]),
+        ] {
+            let candidate = policy(json!({
+                "schema_version": 1_i32,
+                "modules": {"general": {"bidder_request": names}}
+            }));
+            assert_eq!(
+                super::validate_effective_operator_policy(&candidate, host, account, &catalog),
+                Err(super::PolicyValidationError::Structure)
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &candidate,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Err(super::PolicyValidationError::Structure)
+            );
+            assert!(matches!(
+                super::validate_compiled_policy(&candidate, host, account),
+                Err(super::CompiledPolicyError::Policy(
+                    super::PolicyValidationError::Structure
+                ))
+            ));
+            assert!(matches!(
+                super::validate_compiled_operator_policy(&candidate, host, account),
+                Err(EffectiveConfigError::Malformed(message))
+                    if message == "operator policy structure invalid"
+            ));
+            no_callbacks();
+        }
     }
 
     #[test]

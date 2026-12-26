@@ -19,6 +19,7 @@ mod error;
 pub mod gcl;
 pub mod gpp;
 pub mod gvl;
+pub mod module_decision;
 pub mod purposes;
 mod resolve;
 mod signal;

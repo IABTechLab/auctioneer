@@ -1,8 +1,8 @@
 //! `BidderFanout` trait + neutral types.
 
 use async_trait::async_trait;
-pub use auctioneer_bidder::Compression;
-use auctioneer_bidder::types::{BidderHttpRequest, BidderHttpResponse};
+pub use auctioneer_provider::Compression;
+use auctioneer_provider::types::{BidderHttpRequest, BidderHttpResponse};
 use auctioneer_runtime::MonotonicInstant;
 use std::fmt;
 use std::time::Duration;

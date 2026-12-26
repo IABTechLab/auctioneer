@@ -2,9 +2,9 @@
 
 use crate::error::AuctionError;
 use crate::response::ErrorEntry;
-use auctioneer_bidder::{BidderName, BidderRegistry};
 use auctioneer_config_data::types::MAX_BIDDER_NAME_BYTES;
 use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_provider::{BidderName, BidderRegistry, module_settings};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// `Clone` so [`ResolvedAliases`] — and through it `AuctionPlan` — can
@@ -92,6 +92,9 @@ impl ResolvedAliases {
 ///   alias does not exist — but it does mean "a host-alias typo cannot
 ///   400 an auction" holds only for requests that do not themselves
 ///   reference the typo'd name.
+/// - A name reserved by a compiled module refuses either alias layer before
+///   unknown/disabled-base handling. Such a collision is never a warning or
+///   silent drop, even when that module is inactive or not linked.
 ///
 /// The `disabled` set is the overlay-driven kill switch
 /// (`[bidders.<name>] enabled = false`), checked in addition to — and
@@ -109,13 +112,14 @@ impl ResolvedAliases {
 /// in the splitter.
 ///
 /// # Errors
-/// Returns `AuctionError::BadInput` on: unknown base bidder, baked-
+/// Returns `AuctionError::BadInput` on: a reserved module alias name in either
+/// layer, unknown base bidder, baked-
 /// disabled base bidder, no-op alias (alias name equals base name),
 /// unknown `aliasgvlids` entry (excluding one naming an alias dropped
 /// for being overlay-disabled — that is a no-op, not an error), or an
 /// `aliasgvlids` value outside `1..=u16::MAX`. Every one of those is a
-/// judgement on REQUEST-declared input; a host-declared alias never
-/// produces an error from this function.
+/// judgement on REQUEST-declared input, except reserved module names:
+/// those produce `BadInput` for either layer and never fall back to a host row.
 pub fn resolve_aliases(
     req: &BidRequest,
     registry: &BidderRegistry,
@@ -131,6 +135,7 @@ pub fn resolve_aliases(
     if let Some(prebid) = request_prebid {
         for (alias_name, base) in &prebid.aliases {
             validate_identifier(alias_name, "alias name")?;
+            validate_module_alias_name(alias_name)?;
             validate_identifier(base, "alias base")?;
             if alias_name == base {
                 return Err(AuctionError::BadInput(format!(
@@ -170,9 +175,7 @@ pub fn resolve_aliases(
         if request_prebid.is_some_and(|prebid| prebid.aliases.contains_key(alias_name)) {
             continue;
         }
-        if validate_identifier(alias_name, "alias name").is_err()
-            || validate_identifier(base, "alias base").is_err()
-        {
+        if !host_alias_identifiers_valid(alias_name, base)? {
             log::warn!("host alias exceeds the bidder identity byte limit; dropping alias");
             continue;
         }
@@ -248,6 +251,23 @@ pub fn resolve_aliases(
     })
 }
 
+fn host_alias_identifiers_valid(name: &str, base: &str) -> Result<bool, AuctionError> {
+    if validate_identifier(name, "alias name").is_err() {
+        return Ok(false);
+    }
+    validate_module_alias_name(name)?;
+    Ok(validate_identifier(base, "alias base").is_ok())
+}
+
+fn validate_module_alias_name(name: &str) -> Result<(), AuctionError> {
+    if module_settings::is_reserved_name(name) {
+        return Err(AuctionError::BadInput(
+            "alias name collides with module identity".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_identifier(name: &str, field: &str) -> Result<(), AuctionError> {
     if name.len() > MAX_BIDDER_NAME_BYTES {
         return Err(AuctionError::BadInput(format!(
@@ -260,13 +280,13 @@ fn validate_identifier(name: &str, field: &str) -> Result<(), AuctionError> {
 #[cfg(test)]
 mod tests {
     use super::{AuctionError, BidRequest, BidderName, BidderRegistry, resolve_aliases};
-    use auctioneer_bidder::{
-        Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
-        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-    };
     use auctioneer_config_data::types::BidderInfo;
     use auctioneer_openrtb::ext::request_prebid::ExtRequestPrebid;
     use auctioneer_openrtb::types::bid_request::BidRequestExt;
+    use auctioneer_provider::{
+        Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
+        DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+    };
     use std::collections::{BTreeMap, BTreeSet};
 
     struct Dummy;

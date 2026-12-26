@@ -1,0 +1,28 @@
+key = "fake_general"
+role = "general"
+factory = true
+adapters = ["axum", "cloudflare", "fastly", "spin"]
+resource_contract = "fake_general_contract"
+
+[stages.processed_auction_request]
+facts = []
+may_add_blocking = false
+
+[stages.bidder_request]
+facts = []
+may_add_blocking = false
+
+[stages.raw_bidder_response]
+facts = []
+may_add_blocking = false
+
+[stages.all_processed_bid_responses]
+facts = []
+may_add_blocking = false
+
+[stages.auction_response]
+facts = []
+may_add_blocking = false
+
+[provenance]
+origin = "local"

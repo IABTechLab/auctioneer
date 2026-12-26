@@ -71,7 +71,7 @@ pub fn install() {
         install_boot_envelope(
             &limits,
             &target,
-            auctioneer_bidder::outbound_meta_bytes(limits.max_impressions_per_auction),
+            auctioneer_provider::outbound_meta_bytes(limits.max_impressions_per_auction),
             construction_costs(),
             auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
         )

@@ -8,10 +8,10 @@ use crate::host_primitives::strategy::FanoutStrategy;
 use crate::outbound::wave::{WaveHost, drive_fanout};
 use crate::outbound::{BoundedFetch, seal_bidder_response};
 use async_trait::async_trait;
-use auctioneer_bidder::{BidderHttpRequest, BidderHttpResponse, ProxyError};
 use auctioneer_exchange::{
     AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
 };
+use auctioneer_provider::{BidderHttpRequest, BidderHttpResponse, ProxyError};
 use auctioneer_runtime::{Clock, DecodeCooperator, ResolvedIsolateLimits, StreamGate, Timer};
 use edgezero_core::body::Body;
 use edgezero_core::http::{Method, Uri};
@@ -220,7 +220,7 @@ mod tests {
     use crate::test_support::outbound_request;
 
     use super::{EdgeZeroProxyAdapter, ProxyClientApi as _};
-    use auctioneer_bidder::{DebugBodySchema, DebugBodyStatus};
+    use auctioneer_provider::{DebugBodySchema, DebugBodyStatus};
     use auctioneer_runtime::{Clock as _, FakeClock, Timer as _};
     use edgezero_core::body::Body;
     use edgezero_core::error::EdgeError;

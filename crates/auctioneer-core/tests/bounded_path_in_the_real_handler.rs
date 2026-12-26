@@ -27,13 +27,12 @@
 //! parallel, so the tests that read gate counters take one mutex.
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod tests {
     use crate::serving_catalog::passthrough_info;
     use async_trait::async_trait;
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_core::auction::audit::construction_costs as core_construction_costs;
     use auctioneer_core::config::AuctioneerAppConfig;
     use auctioneer_core::configure::configure_app;
@@ -51,6 +50,7 @@ mod tests {
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
     use auctioneer_openrtb::WarningCode;
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::budget::ASSEMBLY_FACTOR;
     use auctioneer_runtime::{
         Clock, FakeClock, ImmediateResolveTimer, MAX_GVL_PARSED_BYTES, MIN_INBOUND_PARSE_FACTOR,
@@ -93,7 +93,7 @@ mod tests {
     const FINAL_RESPONSE_BYTES: u64 = 64 * CAP_256_KIB * ASSEMBLY_FACTOR;
     const BYTES_64_KIB: u32 = 1 << 16;
     const BYTES_16_KIB: u32 = 1 << 14;
-    const OUTBOUND_META_BYTES: u32 = auctioneer_bidder::outbound_meta_bytes(100);
+    const OUTBOUND_META_BYTES: u32 = auctioneer_provider::outbound_meta_bytes(100);
 
     /// The decoded-response cap the envelope declares. Distinctive, so
     /// an assertion reading it off the recorded outbound request cannot

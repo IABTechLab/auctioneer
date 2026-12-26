@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Reuse this lane's normal insecure binary, but prove the prefix runs every
 # listed ownership case exactly once instead of accepting a zero-test filter.
-cargo_args=(--locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance)
+cargo_args=(--locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance)
 env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test "${cargo_args[@]}" -- --list --format terse > "$RUNNER_TEMP/schema-residency-all.list"
 sed -n 's/: test$//p' "$RUNNER_TEMP/schema-residency-all.list" | LC_ALL=C sort > "$RUNNER_TEMP/schema-residency-all.names"
 total=$(wc -l < "$RUNNER_TEMP/schema-residency-all.names" | tr -d ' ')
@@ -223,9 +223,9 @@ verify_staged() {
   local mode="$1" log result=0
   log="$RUNNER_TEMP/schema-metadata-development-$mode.log"
   if [[ "$mode" == normal ]]; then
-    env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-bidder --features insecure-bidders --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
+    env -u AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT cargo test --locked -p auctioneer-provider --features insecure-bidders --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
   else
-    env AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-bidder --features insecure-bidders,auctioneer-bidder/schema-artifact-staging --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
+    env AUCTIONEER__TEST__EXPECT_SCHEMA_ARTIFACT=unqualified cargo test --locked -p auctioneer-provider --features insecure-bidders,auctioneer-provider/schema-artifact-staging --test schema_source_conformance tests::staged_ -- --test-threads=1 2>&1 | tee "$log" || result=$?
   fi
   record_status "$mode-test" "$result"
   run_check "$mode-summary" check_staged_summary "$log"

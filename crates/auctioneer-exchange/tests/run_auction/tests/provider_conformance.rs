@@ -2,7 +2,7 @@
 // parameters come from serving bindings and owner fixtures, not a candidate roster.
 
 use super::*;
-use auctioneer_bidder::test_support::serving_catalog::{
+use auctioneer_provider::test_support::serving_catalog::{
     ServingBidder, default_active_publications,
 };
 

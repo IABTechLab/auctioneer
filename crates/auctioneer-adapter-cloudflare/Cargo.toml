@@ -55,7 +55,7 @@ auctioneer-runtime = { workspace = true }
 auctioneer-core = { workspace = true, features = ["test-support"] }
 auctioneer-config-data = { workspace = true }
 futures = { workspace = true }
-auctioneer-bidder = { workspace = true }
+auctioneer-provider = { workspace = true }
 auctioneer-exchange = { workspace = true }
 serde_json = { workspace = true }
 time = { workspace = true }

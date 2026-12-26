@@ -129,7 +129,7 @@ mod tests {
     fn sources() -> Value {
         serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../auctioneer-bidder/tests/conformance/fixtures/usersync/sources.json"
+            "/../auctioneer-provider/tests/conformance/fixtures/usersync/sources.json"
         )))
         .unwrap()
     }
@@ -137,7 +137,7 @@ mod tests {
     fn cookies() -> Value {
         serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../auctioneer-bidder/tests/conformance/fixtures/usersync/cookies.json"
+            "/../auctioneer-provider/tests/conformance/fixtures/usersync/cookies.json"
         )))
         .unwrap()
     }

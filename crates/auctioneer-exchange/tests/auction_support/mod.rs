@@ -5,10 +5,6 @@ pub use crate::support::response_budgets;
 use crate::fake_bidder::{FakeBidder, RequestMode};
 
 use async_trait::async_trait;
-use auctioneer_bidder::{
-    Bidder, BidderError, BidderHttpRequest, BidderHttpResponse, BidderName, BidderRegistry,
-    BidderRequestInfo, BidderResponse, DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-};
 use auctioneer_config_data::types::{
     AccountConfig, BidderImplementationBinding, BidderInfo, HostConfig, PurposeEnforcement,
     ResourceLimits, TriState,
@@ -25,6 +21,10 @@ use auctioneer_privacy::HostRestrictionSource;
 use auctioneer_privacy::gcl::{CmpRecord, Gcl};
 use auctioneer_privacy::gvl::{Gvl, GvlStore};
 use auctioneer_privacy::tcf::parse_tcf_v2;
+use auctioneer_provider::{
+    Bidder, BidderError, BidderHttpRequest, BidderHttpResponse, BidderName, BidderRegistry,
+    BidderRequestInfo, BidderResponse, DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+};
 use auctioneer_runtime::{Clock as _, FakeClock, Rng as _, SeededRng};
 use futures::executor::block_on;
 use serde_json::{Map, Value, json};

@@ -13,7 +13,7 @@ mod tests {
         "auctioneer-config-data",
         "auctioneer-runtime",
         "auctioneer-privacy",
-        "auctioneer-bidder",
+        "auctioneer-provider",
         "auctioneer-exchange",
     ];
     const FORBIDDEN: &[&str] = &[
@@ -88,7 +88,7 @@ mod tests {
         let reachable = walk(model["id"].as_str().unwrap(), nodes);
         for forbidden in [
             "auctioneer-config-data",
-            "auctioneer-bidder",
+            "auctioneer-provider",
             "auctioneer-core",
         ] {
             for package in packages

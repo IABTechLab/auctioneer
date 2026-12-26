@@ -3,6 +3,8 @@
 use super::{ChangeKind, ScrubDecisions};
 use auctioneer_config_data::disclosure::{Delegate, FieldRule, Rule, SchemaId, Transform};
 use auctioneer_config_data::types::IpKeepBits;
+#[cfg(test)]
+use auctioneer_privacy::module_decision::{GeneralDisclosure, GeoMode as GeneralGeoMode};
 
 /// Resolved location disclosure; COPPA dominates coarsening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +25,43 @@ pub struct Disclosure {
 }
 
 impl Disclosure {
+    /// Map privacy-owned General grants without inventing bidder consent flags.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn general(local: GeneralDisclosure, ip_keep_bits: IpKeepBits) -> Self {
+        Self {
+            deny_ids: local.deny_ids(),
+            deny_user_fpd: local.deny_user_fpd(),
+            deny_tid: local.deny_tid(),
+            geo: match local.geo() {
+                GeneralGeoMode::Pass => GeoMode::Pass,
+                GeneralGeoMode::Coarsen => GeoMode::Coarsen,
+                GeneralGeoMode::RemoveAll => GeoMode::RemoveAll,
+            },
+            ip_keep_bits,
+        }
+    }
+
+    /// A receiver can only withhold more data; transformed inputs stay coarse.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn intersect(self, receiver: Self) -> Self {
+        Self {
+            deny_ids: self.deny_ids || receiver.deny_ids,
+            deny_user_fpd: self.deny_user_fpd || receiver.deny_user_fpd,
+            deny_tid: self.deny_tid || receiver.deny_tid,
+            geo: match (self.geo, receiver.geo) {
+                (GeoMode::RemoveAll, _) | (_, GeoMode::RemoveAll) => GeoMode::RemoveAll,
+                (GeoMode::Coarsen, _) | (_, GeoMode::Coarsen) => GeoMode::Coarsen,
+                (GeoMode::Pass, GeoMode::Pass) => GeoMode::Pass,
+            },
+            ip_keep_bits: IpKeepBits {
+                v4: self.ip_keep_bits.v4.min(receiver.ip_keep_bits.v4),
+                v6: self.ip_keep_bits.v6.min(receiver.ip_keep_bits.v6),
+            },
+        }
+    }
+
     #[must_use]
     pub const fn resolve(decisions: ScrubDecisions, ip_keep_bits: IpKeepBits) -> Self {
         let ScrubDecisions {

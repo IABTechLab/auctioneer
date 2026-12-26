@@ -7,7 +7,7 @@ mod config_funding_support;
 use config_funding_support as config_funding;
 
 #[cfg(test)]
-use auctioneer_bidder::test_support::serving_catalog;
+use auctioneer_provider::test_support::serving_catalog;
 
 #[cfg(test)]
 mod fanout_limits;
@@ -15,7 +15,6 @@ mod fanout_limits;
 #[cfg(test)]
 mod tests {
     use super::{config_funding, serving_catalog, support};
-    use auctioneer_bidder::BidderHttpResponse;
     use auctioneer_core::{
         handlers::{TestFanoutHandle, auction},
         host_primitives::{TestClockHandle, TestMonotonicClockHandle, TestRngHandle},
@@ -24,6 +23,7 @@ mod tests {
     use auctioneer_exchange::{
         AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
     };
+    use auctioneer_provider::BidderHttpResponse;
     use auctioneer_runtime::{Clock as _, FakeClock, SeededRng};
     use edgezero_core::{body::Body, http::StatusCode, time::MonotonicClock};
     use futures::executor::block_on;

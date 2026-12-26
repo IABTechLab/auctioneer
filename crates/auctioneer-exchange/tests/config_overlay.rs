@@ -4,7 +4,7 @@
 //! actually change live behavior (not just the pushed blob).
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 #[expect(
@@ -22,7 +22,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{BidderHttpResponse, BidderName, BidderRegistry};
     use auctioneer_config_data::types::{
         AccountConfig, BidderInfo, Capabilities, Compression, HostConfig, MediaType, ResourceLimits,
     };
@@ -40,6 +39,7 @@ mod tests {
     use auctioneer_openrtb::types::bid_response::BidResponse;
     use auctioneer_openrtb::types::field::JsonField;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
+    use auctioneer_provider::{BidderHttpResponse, BidderName, BidderRegistry};
 
     const IMP_CAP_NOT_UNDER_TEST: PrepareLimits = PrepareLimits {
         max_impressions: 100,

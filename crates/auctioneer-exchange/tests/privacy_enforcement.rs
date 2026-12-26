@@ -7,7 +7,7 @@
 //! test cannot show any of that.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -18,7 +18,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{BidderHttpResponse, BidderRegistry};
     use auctioneer_config_data::types::{
         AccountConfig, BidderInfo, GdprConfig, HostConfig, PurposeEnforcement, PurposeOneTreatment,
         ResourceLimits, SpecialFeatureEnforcement, Tcf2Config, TriState,
@@ -37,6 +36,7 @@ mod tests {
     use auctioneer_openrtb::types::regs::Regs;
     use auctioneer_openrtb::types::user::User;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
+    use auctioneer_provider::{BidderHttpResponse, BidderRegistry};
 
     const IMP_CAP_NOT_UNDER_TEST: PrepareLimits = PrepareLimits {
         max_impressions: 100,
@@ -280,7 +280,7 @@ mod tests {
         let rng = SeededRng::new(42);
         let start = clock.now_monotonic();
         clock.advance(advance);
-        let overrides: BTreeMap<auctioneer_bidder::BidderName, u32> = BTreeMap::new();
+        let overrides: BTreeMap<auctioneer_provider::BidderName, u32> = BTreeMap::new();
         let features = ExchangeFeatures {
             returnallbidstatus_default: true,
             ..ExchangeFeatures::default()

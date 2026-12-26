@@ -1,13 +1,13 @@
 //! Borrowed source admission precedes recursive serialization and copying.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 #[cfg(test)]
 use crate::fake_bidder::FakeBidder;
 
 #[cfg(test)]
-use auctioneer_bidder::BidderRegistry;
+use auctioneer_provider::BidderRegistry;
 
 #[cfg(test)]
 fn registry() -> BidderRegistry {

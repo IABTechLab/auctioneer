@@ -7,8 +7,8 @@ use std::{
     str::from_utf8,
 };
 
-use auctioneer_bidder::CappedWriter;
 use auctioneer_config_data::usersync::{SyncResponseFormat, SyncType, UserSyncConfig};
+use auctioneer_provider::CappedWriter;
 use auctioneer_runtime::aux_work::{
     MAX_SYNC_OUTPUT_BYTES, MAX_SYNC_RESPONSE_HEADER_BYTES, MAX_SYNC_RESPONSE_HEADER_COUNT,
 };
@@ -1109,7 +1109,7 @@ mod tests {
         assert_eq!(
             body_bytes(&image),
             include_bytes!(
-                "../../../auctioneer-bidder/tests/conformance/fixtures/usersync/pixel.png"
+                "../../../auctioneer-provider/tests/conformance/fixtures/usersync/pixel.png"
             )
         );
         assert_eq!(image.headers().get(CONTENT_TYPE).unwrap(), "image/png");

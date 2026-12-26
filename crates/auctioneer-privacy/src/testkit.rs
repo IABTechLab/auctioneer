@@ -11,6 +11,17 @@
 use time::OffsetDateTime;
 use time::macros::datetime;
 
+use crate::{
+    PrivacyContext, ResolveOptions,
+    ccpa::NoSale,
+    gcl::{CmpRecord, Gcl},
+    gvl::GvlStore,
+};
+use auctioneer_config_data::types::{
+    AccountConfig, EnforceAlgo, HostConfig, PurposeEnforcement, SpecialFeatureEnforcement, TriState,
+};
+use auctioneer_openrtb::types::bid_request::BidRequest;
+
 use crate::gvl::Gvl;
 use crate::tcf::{PublisherRestriction, TcfString, VendorBitSet};
 
@@ -27,6 +38,80 @@ pub const CMP_ID: u16 = 300;
 /// 1970 no vendor deletion has happened yet — every deletion assertion
 /// would pass without the check being wired at all.
 pub const AUTHORIZATION_NOW: OffsetDateTime = datetime!(2026-08-29 12:00:00 UTC);
+
+/// Shared input policy; individual tests keep their independent permission oracles.
+#[must_use]
+pub fn enforcing_host(sf1: bool) -> HostConfig {
+    let mut host = HostConfig::default();
+    host.gdpr.enabled = true;
+    host.gdpr.default_value = "0".to_owned();
+    host.gdpr.tcf2.enabled = true;
+    host.gdpr.tcf2.purposes = (1_u8..=10)
+        .map(|id| {
+            (
+                id,
+                PurposeEnforcement {
+                    enforce_algo: EnforceAlgo::Full,
+                    enforce_purpose: TriState::Enabled,
+                    enforce_vendors: TriState::Enabled,
+                    vendor_exceptions: Vec::new(),
+                },
+            )
+        })
+        .collect();
+    host.gdpr.tcf2.special_features.insert(
+        1,
+        SpecialFeatureEnforcement {
+            enforce: if sf1 {
+                TriState::Enabled
+            } else {
+                TriState::Disabled
+            },
+            vendor_exceptions: Vec::new(),
+        },
+    );
+    host.ccpa.enforce = true;
+    host.lmt.enforce = true;
+    host
+}
+
+/// Resolve encoded request fixtures through the actual GVL/GCL and privacy path.
+#[must_use]
+pub fn resolve_request(
+    request: &BidRequest,
+    account: &AccountConfig,
+    host: &HostConfig,
+    no_sale: NoSale,
+    vendor_list_version: u16,
+    vendors: &[VendorSpec],
+) -> PrivacyContext {
+    let store = GvlStore::for_test(vec![(
+        SPEC,
+        u32::from(vendor_list_version),
+        gvl(u32::from(vendor_list_version), vendors),
+    )]);
+    let gcl = Gcl::for_test(
+        vec![CmpRecord {
+            id: CMP_ID,
+            deleted_date: None,
+        }],
+        datetime!(2027-01-01 0:00:00 UTC),
+    );
+    PrivacyContext::resolve(
+        request,
+        account,
+        host,
+        &store,
+        &gcl,
+        AUTHORIZATION_NOW,
+        ResolveOptions {
+            no_sale,
+            ..ResolveOptions::default()
+        },
+    )
+    .expect("valid resolved fixture")
+    .context
+}
 
 pub struct TcfSpec {
     pub tcf_policy_version: u8,

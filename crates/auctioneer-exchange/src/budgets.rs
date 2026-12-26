@@ -3,8 +3,8 @@
 use crate::alias::ResolvedAliases;
 use crate::error::AuctionError;
 use crate::response::ErrorEntry;
-use auctioneer_bidder::BidderName;
 use auctioneer_openrtb::WarningCode;
+use auctioneer_provider::BidderName;
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -89,8 +89,8 @@ mod tests {
     };
     use crate::scrub::construction_costs;
     use crate::{AliasMap, ResolvedAliases};
-    use auctioneer_bidder::BidderName;
     use auctioneer_openrtb::WarningCode;
+    use auctioneer_provider::BidderName;
 
     #[test]
     fn budget_lookup_prefers_the_observable_row_then_the_alias_base() {

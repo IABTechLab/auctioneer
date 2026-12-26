@@ -4,7 +4,7 @@
 //!
 //! Both committed roots are always required; a configured upstream root is too:
 //! - `crates/auctioneer-openrtb/tests/fixtures/` — generic model fixtures.
-//! - `crates/auctioneer-bidder/tests/conformance/fixtures/openrtb/` — the unchanged
+//! - `crates/auctioneer-provider/tests/conformance/fixtures/openrtb/` — the unchanged
 //!   curated upstream captures, committed under the upstream Apache-2.0
 //!   license. These remain available to CI without the upstream fixture clone.
 //! - `$PREBID_SERVER_DIR/endpoints/openrtb2/sample-requests/valid-whole/`
@@ -38,7 +38,7 @@ mod tests {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut roots = vec![
             manifest.join("tests/fixtures"),
-            manifest.join("../auctioneer-bidder/tests/conformance/fixtures/openrtb"),
+            manifest.join("../auctioneer-provider/tests/conformance/fixtures/openrtb"),
         ];
         for root in &roots {
             assert!(
@@ -135,7 +135,7 @@ mod tests {
     fn committed_fixture_population_retains_local_and_captured_inputs() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let local = manifest.join("tests/fixtures");
-        let captured = manifest.join("../auctioneer-bidder/tests/conformance/fixtures/openrtb");
+        let captured = manifest.join("../auctioneer-provider/tests/conformance/fixtures/openrtb");
         let mut expected = vec![
             local.join("device-context-number-and-null.json"),
             captured.join("dooh.json"),

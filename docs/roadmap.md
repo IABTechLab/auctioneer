@@ -1,6 +1,6 @@
 # Auctioneer Roadmap
 
-Updated: 2026-11-02
+Updated: 2026-12-18
 Status: Capability scope and dependencies; active priorities and blockers are tracked in GitHub.
 
 The [shared GitHub project](https://github.com/orgs/IABTechLab/projects/3/)
@@ -97,7 +97,7 @@ capability must say which differences it closes and which it preserves.
 | **AMP and Native**                                        | `/openrtb2/amp`, AMP response/CORS and creative retrieval; full native request/response validation, assets, targeting, and client integration. Implement as separately reviewed phases.                                                                                                                                                                                                                                                                                                  | stored requests and accounts stored requests, creative caching caching where required, and shared privacy/auction contracts.                                                                                                                                                   |
 | **Additional Privacy and Transparency**                   | Deferred GPP sections 3 and 7-12, DSA request mutation/response validation, SChain merge/validation, and reference-data freshness improvements beyond existing tooling. Implement as separately reviewed policy/transparency phases.                                                                                                                                                                                                                                                     | Existing bounded parsers, activity controls, configuration, and reference-data validation.                                                                                                                                              |
 | **Compressed Ingress**                                    | Bounded inbound gzip for auction and sync bodies, extended consistently to new body routes; encoded/decoded limits, accounting, deadline handling, and errors.                                                                                                                                                                                                                                                                                                                           | EdgeZero ingress interfaces and current admission/resource contracts.                                                                                                                                                                   |
-| **Hooks and Modules**                                     | Extension lifecycle, ordering, configuration, resource budgets, privacy boundaries, and failure isolation.                                                                                                                                                                                                                                                                                                                                                                               | Stable processing contracts for the stages a hook can access.                                                                                                                                                                           |
+| **Hooks and Modules**                                     | Extension lifecycle, ordering, configuration, resource budgets, privacy boundaries, and failure isolation. [Module contract](superpowers/specs/2026-12-16-request-scoped-module-contract-design.md). | Stable processing contracts for the stages a hook can access.                                                                                                                                                                           |
 | **Metrics and Analytics**                                 | Full operational metrics first, then analytics integrations; bounded cardinality/delivery, privacy-safe payloads, and `reportAnalytics` enforcement. Implement as separate metrics and analytics phases.                                                                                                                                                                                                                                                                                 | Existing diagnostics; hooks and modules where analytics uses hooks.                                                                                                                                                                                   |
 | **Browser Privacy Compatibility**                         | Deferred `account.privacy.privacysandbox` configuration, partitioned-cookie/cookie-deprecation behavior, and explicitly reviewed legacy Topics compatibility.                                                                                                                                                                                                                                                                                                                            | Existing sync/privacy contracts and a verified browser/reference contract.                                                                                                                                                              |
 | **Remaining Full-Catalog Migration**                      | Residual pinned source identities/branches after bidder expansion, including later-feature-dependent integrations, plus complete schema/binding/alias/sync/endpoint reconciliation and Tasks 20/21 terminal gates. | bidder catalog foundations and cumulative bidder catalog/bidder expansion evidence; applicable later shared features. Retain all-target resource/build gates and separate resource qualification readiness. |
@@ -275,6 +275,66 @@ unsupported video/native/AMP delivery into current handlers. Bidders needing
 those shared features remain assigned to remaining catalog closure unless a bounded prerequisite is
 separately reviewed and brought forward.
 
+### 50-Bidder Milestone
+
+The next bidder-coverage goal is 50 canonical executable bidders accepted
+on both standalone and Trusted Server/Fastly. Aliases, imported metadata
+and native-only implementations are recorded separately and do not
+establish completion on both paths. This is a delivery target, not a
+statement that 50 bidders are already available or provider-qualified.
+This is a total that includes existing canonical bidders once both-path
+acceptance passes, not 50 new bidders. Normalize the existing selected
+flows before counting them: `ttd` is not another `thetradedesk`, while a
+canonical `aps` implementation can count once under the same provenance
+and acceptance gates. Do not assume the historical 14 flows provide 14
+credits or infer a remaining count from them.
+
+Fill open slots in the default rank order of the
+[Prebid Insights Dashboard](https://prebid.org/prebid-insights-dashboard/),
+starting with the initial #113 wave and continuing through later waves.
+Each reviewed manifest records a dated rendered/exported snapshot, its view,
+metric, filters/time range and retained reference. Map ranked entries to
+canonical Prebid Server adapters in the pinned catalog; record skips when no
+adapter exists. Publisher demand and pilot findings may add/reorder candidates
+with a recorded reason. For this target, expressly amend the roadmap's
+"No roster or popularity ranking is invented" and #11's equivalent prohibition
+to permit this named ranking source. Also expressly supersede the demand-only
+sentences in "2026-10-27 Post-Pilot Bidder Expansion" ("freeze a finite,
+nonempty initial wave queue from demonstrated publisher demand and the
+pilot's findings") and "Demand-Led Waves And Remaining Closure" ("Select
+exact membership and order from demonstrated publisher requests/adoption").
+For the initial #113 and later 50-target waves, dashboard rank is the default;
+publisher demand/pilot findings are documented adjustments, not a competing
+default order. This amendment by reference leaves the dated record unedited
+and does not reprioritize residual #25 work. Preserve all acceptance and
+priority gates; no ranking entries or actual roster are invented here.
+
+[#11](https://github.com/IABTechLab/auctioneer/issues/11) owns the aggregate
+goal and cumulative accepted roster. It stays open until 50 canonical bidders
+pass both-path acceptance; #117's completion alone cannot close the epic.
+[#113](https://github.com/IABTechLab/auctioneer/issues/113)
+freezes only the finite initial post-pilot wave, with exact source identities,
+branches, prerequisites and acceptance evidence. Further waves have their
+own reviewed manifests and separately authorized delivery children under #11;
+this adoption creates none and does not enlarge the first wave's all-family
+acceptance gate. Preserve the selected
+[#108](https://github.com/IABTechLab/auctioneer/issues/108) pilot gate and
+the #115 implementation → #116 both-path acceptance → #117 rollout chain,
+including #116's #91 embedded-equivalence prerequisite.
+Residual [#25](https://github.com/IABTechLab/auctioneer/issues/25) work and
+[#118](https://github.com/IABTechLab/auctioneer/issues/118)-[#121](https://github.com/IABTechLab/auctioneer/issues/121)
+keep their existing scope, ordering and #117-to-#118 dependency; they are
+not silently reprioritized or made owners of these next smaller waves.
+
+Bidders supported by the current bidder interface can progress alongside
+module work; only a protocol that requires enrichment acquires that
+specific reviewed prerequisite. Native/Fastly prioritization does not
+narrow [#88](https://github.com/IABTechLab/auctioneer/issues/88)'s common
+publication gate: retiring common `native_only` restrictions still needs
+positive all-implemented and alias acceptance on all four adapters,
+complete catalog accounting and verified unimplemented skips. Existing
+schema/resource requirements, workload limits and ceilings remain in force.
+
 ### Demand-Led Waves And Remaining Closure
 
 These are planning categories, not unsupported popularity rankings or fixed
@@ -446,6 +506,106 @@ Do not equate all partitioned-cookie behavior with the legacy cookie-deprecation
 flow, or silently drop a pinned-baseline compatibility requirement. The browser privacy compatibility
 specification must explicitly decide what remains required and document any
 replacement or deliberate divergence.
+
+### Request-scoped module contract
+
+The reviewed [module lifecycle contract](superpowers/specs/2026-12-16-request-scoped-module-contract-design.md)
+defines shared discovery, privacy, resources and cancellation for all four
+families: bidders, RTD/enrichment, analytics and General hooks. Enrichment and
+analytics have role-specific ordered activation; General has PBS-mapped
+typed processed-request, bidder-request, decoded-response, all-processed
+response and final-response stages with per-stage order and closed changes.
+Raw HTTP/JSON entry and exit rewriting remain excluded. The existing `Bidder`
+interface remains in place. The chosen pure provider
+owner is `auctioneer-provider`, migrating the existing bidder crate into the same
+owner. Preserve Bidder behavior and update its crate imports/dependencies,
+discovery roots and consuming host evidence in the isolated, behavior-preserving
+rename-only first code checkpoint under #69 in #287, before module semantics.
+Preserve all
+fixture attributes/bytes/digests, current CLI/config/CI/formatter/fixture-gate
+path consumers and before/after test/feature/dispatch populations; dated
+evidence stays byte-identical history. Use distinct
+enrichment/analytics/General contracts, committed
+per-provider role manifests/folders and generated discovery/settings. Core
+and exchange retain orchestration and host I/O stays outside pure providers.
+Discovery controls reuse the canonical fake providers with test-only role
+manifests under test_support and the same scanner/renderers, producing an
+isolated feature-gated harness catalog that never joins serving discovery.
+Normal policy activation refuses fake names even with test support enabled.
+This needs no invented real integration, duplicate fake or new test target.
+Enrichment runs within the original funded auction lifetime. Analytics starts
+only after response completion under an explicitly funded, bounded host-owned
+post-response lifetime, carrying the same resolved recipient decision. Missing
+mandatory post-response capability refuses analytics activation on that host;
+it does not block otherwise eligible bidders. Later OpenRTB event requests
+retain their separate host-owned lifetimes.
+
+[#43](https://github.com/IABTechLab/auctioneer/issues/43) owns the contract,
+[#69](https://github.com/IABTechLab/auctioneer/issues/69) owns executable
+integration and [#85](https://github.com/IABTechLab/auctioneer/issues/85)
+owns composed representative acceptance. Each implementation supplies its
+own tests and qualification. Analytics integration and `reportAnalytics`
+acceptance remain [#86](https://github.com/IABTechLab/auctioneer/issues/86)
+and [#98](https://github.com/IABTechLab/auctioneer/issues/98); approved
+enrichment mappings remain with the relevant first-party-data owners.
+These planned stages are not a claim of shipped runtime support.
+Local General has no recipient vendor: existing transmitUfpd,
+transmitPreciseGeo and transmitTid activities for its compiled name, the
+shared field classification, independent CCPA/LMT/COPPA restrictions and
+host ceilings minimize its views before construction. Mandatory exact facts
+are declared per stage; protected access is otherwise optional. Processed
+blocking/membership changes commit before RTD and projection-charge
+reservation. Separately funded receiver-local blocking runs after scrub/
+legacy projection and before repeated node/depth/byte checks and schema
+admission. The four-seam #268 receipt amendment for processed-General,
+enrichment, enrichment tmax and bidder-request hooks is authorized, as is
+the separate CoreConfigRoot ModulePolicy composition pin. The concrete
+receipt diff still needs current-head review, including run_locals' pinned
+run_auction prefix and the other exact-body pins; preserve all obligations.
+Discover participation once, preserve per-bidder privacy denials before
+processed-General, then run General/RTD, sampling and bidder cap, the single
+post-hook root snapshot, supplement admission, projection charging and
+materialization, in that order. Do not rebuild aliases or derive a second
+receiver/impression selection. General and RTD stage/check the whole
+prospective request before visibility. RTD overflow discards its patch;
+the approved General invalid-action rule discards that invocation's transaction,
+warns and continues on the last committed request. Receiver checks use the
+same supplemented limits as scrubbing; absent limits/reservations refuse
+module activation rather than relying on optional schema/credential checks.
+Response hooks stay on the bounded synchronous pass after batch collection,
+not per-completion fanout or per-candidate wall-clock expiry. Whole-auction
+General rejection yields HTTP 200 with the request id, empty seatbid and
+fixed nbr 0, omitted cur and ordinary truthful permitted metadata only.
+Valid masks/drops leaving no bidders or bids retain Appendix E.5's named
+no-live-bidders or live-bidders-no-bids rows, including fixed engine-owned
+per-bidder warnings before dispatch and no invented upstream seatnonbid.
+Hook errors/timeouts discard the complete staged invocation and continue,
+with fixed engine-owned warnings and unchanged request/candidate inputs.
+Aggregate hooks return masks only; the supported final stage is observation-
+only, with no auction veto. Invalid staged actions discard/warn/continue;
+missing mandatory facts prevent invocation with a fixed warning. These
+case-(a)/(c) outcomes are maintainer-approved, not live wiring. Engine-detected
+capacity/window failures retain their approved fail-closed scope; a callback
+error is not such a guard failure. Valid masks add no failure warning.
+The original request deadline wins on expiry; while still live, failure to
+preserve the shared minimum bidder window rejects the declared General scope.
+Only invoked enrichment changes outbound tmax, computed at construction
+entry after RTD, less a reviewed remaining construction/credential allowance,
+with a final fence immediately before send_all. An exceeded allowance or
+over-advertised remaining window refuses dispatch; no late body rewrite or
+second fanout path is added. Non-invoked enrichment preserves current tmax.
+Scoped drops preserve valid siblings. Successful response completion permits
+authorized analytics to observe that no-bid outcome. Unsupported General
+I/O/raw rewriting cannot activate.
+The engine still selects winners.
+Module-specific progress, privacy, timing, post-response handoff and cleanup
+are ordinary implementation acceptance under #69/#85, not a prerequisite for
+adopting this contract. The selected Fastly host work
+[#266](https://github.com/IABTechLab/auctioneer/issues/266) stays generic:
+nonblocking start, completed results retained at the original cutoff beside
+any suspended local work, and exact-once ownership through egress. It can
+complete before #69. #85 runs module-specific embedded controls on that binding;
+no dependency or separate planning checkpoint is added.
 
 ## 6. Publisher Pilot Checkpoint
 

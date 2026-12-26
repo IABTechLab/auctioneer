@@ -53,7 +53,9 @@
 
 use crate::auction::{AuctionResourceInputs, AuctionResourceProfile, SchemaAllowance};
 use crate::configure::extraction_limits_for;
-use auctioneer_bidder::schema::{SchemaArtifactState, native_schema_funded, schema_artifact_state};
+use auctioneer_provider::schema::{
+    SchemaArtifactState, native_schema_funded, schema_artifact_state,
+};
 use auctioneer_runtime::aux_work::{AuxWorkBudget, AuxWorkDerived};
 use auctioneer_runtime::budget::{
     derive_aux_work_for_profile, derive_isolate_budget_with_baked_config,
@@ -524,8 +526,8 @@ mod tests {
     use crate::configure::configure_app;
     use crate::configure::extraction_limits_for;
     use crate::test_support::boot_parity_fixture::profile_for_adapter;
-    use auctioneer_bidder::RegistryBuildError;
-    use auctioneer_bidder::schema::{SchemaArtifactState, schema_artifact_state};
+    use auctioneer_provider::RegistryBuildError;
+    use auctioneer_provider::schema::{SchemaArtifactState, schema_artifact_state};
     use auctioneer_runtime::budget::{CONFIG_ENVELOPE_VALUE_FACTOR, CONFIG_PARSE_FACTOR};
     use auctioneer_runtime::{
         BudgetError, Derived, ResolvedIsolateLimits, TargetPlatformConstants,
@@ -720,7 +722,7 @@ mod tests {
 
     #[test]
     fn schema_artifact_registry_refuses_before_published_construction() {
-        let result = auctioneer_bidder::configured_registry();
+        let result = auctioneer_provider::configured_registry();
         match expected_schema_artifact_state() {
             SchemaArtifactState::Normal => {
                 result.unwrap();

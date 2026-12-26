@@ -27,7 +27,6 @@ use crate::host_primitives::request_clock::RequestClock;
 use crate::host_primitives::strategy::FanoutStrategy;
 use crate::host_primitives::{CredentialLoader, EdgeZeroFanout};
 use crate::serialize::serialize_response_fitting_debug;
-use auctioneer_bidder::{BidderName, BidderRegistry};
 #[cfg(test)]
 use auctioneer_config_data::types::BidderInfo;
 use auctioneer_config_data::types::{
@@ -39,6 +38,7 @@ use auctioneer_openrtb::{RequestHeaders, WarningCode};
 use auctioneer_privacy::PrivacyError;
 use auctioneer_privacy::gcl::Gcl;
 use auctioneer_privacy::gvl::GvlStore;
+use auctioneer_provider::{BidderName, BidderRegistry};
 use auctioneer_runtime::{
     AuctionBudget, Clock, MonotonicInstant, ResolvedIsolateLimits, Rng, Timer,
 };
@@ -416,7 +416,7 @@ async fn auction_inner(
             outer_deadline: None,
             now: clock.now(),
             debug_requested: *debug_requested,
-            entry_point: auctioneer_bidder::EntryPoint::Auction,
+            entry_point: auctioneer_provider::EntryPoint::Auction,
         },
         prepaid,
     );
@@ -1257,15 +1257,15 @@ mod tests {
             AuctionFunding, AuctionResourceInputs, AuctionResourceProfile, SchemaAllowance,
         };
         use crate::test_support::boot_parity_fixture::profile_for_adapter;
-        use auctioneer_bidder::{
-            Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
-            DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
-        };
         use auctioneer_config_data::types::BidderImplementationBinding;
         use auctioneer_exchange::{
             AuctionDeadline, BidderCall, BidderCallResult, FanoutInternalError,
         };
         use auctioneer_openrtb::types::bid_request::BidRequest;
+        use auctioneer_provider::{
+            Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
+            DebugBodySchema, OutboundRequestMeta, OutboundRequestSink,
+        };
         use auctioneer_runtime::{
             AdmissionGate, AuctionBudget, Clock as _, FakeClock, SeededRng,
             bounded_json::JsonFieldShape,
@@ -1930,8 +1930,8 @@ mod tests {
     #[test]
     fn disabled_set_tracks_compiled_defaults_and_base_vetoes_without_registry_rebuilds() {
         use crate::bidder_fixture::fake_bidder::FakeBidder;
-        use auctioneer_bidder::BidderRegistry;
         use auctioneer_config_data::types::BidderInfo;
+        use auctioneer_provider::BidderRegistry;
 
         let mut registry = BidderRegistry::new();
         for (name, parent) in [

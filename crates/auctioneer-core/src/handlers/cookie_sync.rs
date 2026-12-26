@@ -19,12 +19,12 @@ use crate::{
         wire::{CookieSyncWire, parse_cookie_sync_body},
     },
 };
-use auctioneer_bidder::{BidderRegistry, RegistryBuildError};
 use auctioneer_config_data::{types::HostConfig, usersync::SyncType};
 use auctioneer_privacy::{
     GdprSignalIn, Signal, SyncDecision, SyncEndpoint, SyncPrivacyContext, SyncPrivacyError,
     SyncPrivacyInput, gcl::Gcl, gvl::GvlStore, resolve_sync_privacy,
 };
+use auctioneer_provider::{BidderRegistry, RegistryBuildError};
 use auctioneer_runtime::Rng;
 use auctioneer_runtime::body_caps::DEFAULT_CAP_BYTES;
 use edgezero_core::{

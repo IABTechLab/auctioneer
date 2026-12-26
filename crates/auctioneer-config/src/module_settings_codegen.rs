@@ -1,0 +1,1368 @@
+//! Config-owned Rust generation for discovered non-bidder settings.
+
+use crate::bidder_settings_codegen::object_decoder;
+use crate::module_discovery::Discovery;
+use crate::module_manifest::{Adapter, Manifest, Role, SettingKind};
+use crate::modules::{
+    GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStage,
+};
+use proc_macro2::TokenStream;
+use quote::quote;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// Render closed settings objects for linked role owners, with no instance tags.
+///
+/// # Errors
+/// Refuses keys or fields which cannot be ordinary Rust identifiers.
+pub fn render(
+    discovery: &Discovery,
+    adapter: Adapter,
+    features: &BTreeSet<String>,
+) -> Result<String, syn::Error> {
+    let decoder = object_decoder("a module settings object");
+    let identities = discovery
+        .manifests()
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let roles = [Role::Enrichment, Role::Analytics, Role::General]
+        .into_iter()
+        .map(|role| render_role(role, &discovery.linked(role, adapter, features)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let has_entries = [Role::Enrichment, Role::Analytics, Role::General]
+        .into_iter()
+        .any(|role| !discovery.linked(role, adapter, features).is_empty());
+    let admission = render_admission(discovery, adapter, features)?;
+    let callback_imports = if has_entries {
+        quote! { use crate::{ModuleConfigInput, ModuleConfigValidator}; }
+    } else {
+        TokenStream::new()
+    };
+    let optional = if has_entries {
+        quote! {
+            fn optional_value<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+            where D: ::serde::Deserializer<'de>, T: ::serde::Deserialize<'de> {
+                T::deserialize(deserializer).map(Some)
+            }
+
+            fn validate_optional<T: ::validator::Validate>(
+                settings: Option<&T>, errors: &mut ::validator::ValidationErrors,
+                field: &'static str,
+            ) {
+                if let Some(value) = settings {
+                    errors.merge_self(field, value.validate());
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+    Ok(quote! {
+        use ::std::fmt::{Formatter, Result as FmtResult};
+        use ::auctioneer_config::modules::ModulePolicy as SharedModulePolicy;
+        use crate::ModuleConfigError;
+        use crate::general::{GeneralPlan, registrations as general_registrations};
+        #callback_imports
+        #decoder
+        #optional
+        #(#roles)*
+        #[doc = "Every declared module identity, independently of executable eligibility."]
+        #[doc = "Namespace reservation does not grant serving activation."]
+        #[must_use]
+        pub const fn identities() -> &'static [&'static str] {
+            &[#(#identities),*]
+        }
+        pub type ModulePolicy = SharedModulePolicy<
+            enrichment::SettingsMap, analytics::SettingsMap, general::SettingsMap>;
+        #admission
+    }
+    .to_string())
+}
+
+/// Compile only eligible owner modules; this never scans the test-support root.
+///
+/// # Errors
+/// Refuses invalid identifiers or non-UTF-8 source paths.
+pub fn render_sources(
+    discovery: &Discovery,
+    crate_dir: &Path,
+    role: Role,
+    adapter: Adapter,
+    features: &BTreeSet<String>,
+) -> Result<String, String> {
+    let rows = discovery.linked(role, adapter, features);
+    let mut owners = Vec::new();
+    for row in &rows {
+        let name = syn::parse_str::<syn::Ident>(&row.key).map_err(|error| error.to_string())?;
+        let path = crate_dir
+            .join("src")
+            .join(role.name())
+            .join(&row.key)
+            .join("mod.rs");
+        let source = path.to_str().ok_or("non UTF-8 module source path")?;
+        owners.push(quote! { #[path = #source] pub(crate) mod #name; });
+    }
+    let registrations = if role == Role::General {
+        let entries = rows
+            .iter()
+            .map(|row| render_general_registration(row))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        quote! { const COMPILED_GENERAL: &[GeneralRegistration] = &[#(#entries),*]; }
+    } else {
+        TokenStream::new()
+    };
+    let source: syn::File =
+        syn::parse2(quote! { #(#owners)* #registrations }).map_err(|error| error.to_string())?;
+    Ok(quote! { #source }.to_string())
+}
+
+fn render_general_registration(row: &Manifest) -> Result<TokenStream, syn::Error> {
+    let owner = syn::parse_str::<syn::Ident>(&row.key)?;
+    let key = row.key.as_str();
+    let resource_contract = row.resource_contract.as_str();
+    let stages = row.stages.iter().map(|(stage, inputs)| {
+        let stage_tokens = general_stage(*stage);
+        let facts = inputs.facts.iter().copied().map(general_requirement);
+        let may_add_blocking = inputs.may_add_blocking;
+        quote! {
+            GeneralStageRegistration {
+                stage: #stage_tokens, facts: &[#(#facts),*], may_add_blocking: #may_add_blocking,
+            }
+        }
+    });
+    Ok(quote! {
+        GeneralRegistration {
+            key: #key, resource_contract: #resource_contract,
+            stages: {
+                use ::auctioneer_config::modules::GeneralStage;
+                &[#(#stages),*]
+            },
+            factory: {
+                use crate::module_settings::general::SettingsMap;
+                fn create<'cfg>(settings: Option<&'cfg SettingsMap>) -> Box<dyn GeneralModule + 'cfg> {
+                    use crate::module_settings::general::#owner::Settings;
+                    let factory: GeneralFactory<Settings> = #owner::create_general;
+                    factory(settings.and_then(|entries| entries.#owner.as_ref()).map(|entry| &entry.settings))
+                }
+                create
+            },
+        }
+    })
+}
+
+fn general_requirement(requirement: GeneralFactRequirement) -> TokenStream {
+    let fact = match requirement.fact {
+        GeneralFact::UserKeywords => quote! { GeneralFact::UserKeywords },
+        GeneralFact::UserId => quote! { GeneralFact::UserId },
+        GeneralFact::BuyerUid => quote! { GeneralFact::BuyerUid },
+        GeneralFact::DeviceAdvertisingId => quote! { GeneralFact::DeviceAdvertisingId },
+        GeneralFact::UserCoordinates => quote! { GeneralFact::UserCoordinates },
+        GeneralFact::DeviceCoordinates => quote! { GeneralFact::DeviceCoordinates },
+        GeneralFact::DeviceIpv4 => quote! { GeneralFact::DeviceIpv4 },
+        GeneralFact::DeviceIpv6 => quote! { GeneralFact::DeviceIpv6 },
+        GeneralFact::SourceTid => quote! { GeneralFact::SourceTid },
+        GeneralFact::ImpressionTids => quote! { GeneralFact::ImpressionTids },
+    };
+    let access = match requirement.access {
+        GeneralFactAccess::Optional => quote! { GeneralFactAccess::Optional },
+        GeneralFactAccess::Required => quote! { GeneralFactAccess::Required },
+    };
+    let precision = match requirement.precision {
+        None => quote! { None },
+        Some(value) => {
+            let variant = match value {
+                GeneralPrecision::Exact => quote! { GeneralPrecision::Exact },
+                GeneralPrecision::Coarse => quote! { GeneralPrecision::Coarse },
+            };
+            quote! {{
+                use ::auctioneer_config::modules::GeneralPrecision;
+                Some(#variant)
+            }}
+        }
+    };
+    quote! {{
+        use ::auctioneer_config::modules::{GeneralFact, GeneralFactAccess, GeneralFactRequirement};
+        GeneralFactRequirement { fact: #fact, access: #access, precision: #precision }
+    }}
+}
+
+fn render_admission(
+    discovery: &Discovery,
+    adapter: Adapter,
+    features: &BTreeSet<String>,
+) -> Result<TokenStream, syn::Error> {
+    let mut memberships = Vec::new();
+    let mut callbacks = Vec::new();
+    for role in [Role::Enrichment, Role::Analytics, Role::General] {
+        let rows = discovery.linked(role, adapter, features);
+        let role_name = syn::parse_str::<syn::Ident>(role.name())?;
+        let aggregate = syn::parse_str::<syn::Ident>(&format!("{}_settings", role.name()))?;
+        let field = format!("modules.{}", role.name());
+        let keys = rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>();
+        if role == Role::General {
+            memberships.push(quote! {
+                GeneralPlan::validate_activation(
+                    &policy.general, general_registrations()
+                )?;
+            });
+        } else {
+            memberships.push(quote! {
+                {
+                    let supported: &[&str] = &[#(#keys),*];
+                    if policy.#role_name.iter().any(|name| !supported.contains(&name.as_str())) {
+                        return Err(ModuleConfigError { field: #field, reason: "unknown_module" });
+                    }
+                }
+            });
+        }
+        for row in rows {
+            let owner = syn::parse_str::<syn::Ident>(&row.key)?;
+            let key = row.key.as_str();
+            let active = if role == Role::General {
+                quote! { policy.general.entries().iter().any(|(_, names)| names.iter().any(|name| name.as_str() == #key)) }
+            } else {
+                quote! { policy.#role_name.iter().any(|name| name.as_str() == #key) }
+            };
+            callbacks.push(quote! {
+                {
+                    use self::#role_name::#owner::Settings;
+                    use crate::#role_name::#owner::validate_config as validate_owner;
+                    let settings = policy.#aggregate.as_ref()
+                        .and_then(|entries| entries.#owner.as_ref())
+                        .map(|entry| &entry.settings);
+                    let enabled = #active;
+                    if enabled || settings.is_some() {
+                        let validate: ModuleConfigValidator<Settings> = validate_owner;
+                        validate(ModuleConfigInput { settings, enabled })?;
+                    }
+                }
+            });
+        }
+    }
+    let timing = render_timing_admission();
+    Ok(quote! {
+        fn validate_timing<T: ::validator::Validate>(
+            timing: Option<&T>, required: bool, field: &'static str,
+        ) -> Result<(), ModuleConfigError> {
+            match (timing, required) {
+                (Some(value), _) => value.validate().map_err(|_error| ModuleConfigError {
+                    field, reason: "invalid"
+                }),
+                (None, true) => Err(ModuleConfigError { field, reason: "required" }),
+                (None, false) => Ok(()),
+            }
+        }
+
+        #[doc = "Check compiled membership, timing and borrowed owner semantics after structural validation."]
+        #[doc = "This does not grant runtime activation, qualification or resource admission."]
+        #[doc = ""]
+        #[doc = "# Errors"]
+        #[doc = "Returns fixed membership/stage/timing or owner-declared field/reason identifiers."]
+        pub fn validate_config(policy: &ModulePolicy) -> Result<(), ModuleConfigError> {
+            #(#memberships)*
+            #timing
+            #(#callbacks)*
+            Ok(())
+        }
+    })
+}
+
+fn render_timing_admission() -> TokenStream {
+    quote! {
+        validate_timing(
+            policy.request_timing.as_ref(),
+            !policy.enrichment.is_empty()
+                || !policy.general.processed_auction_request.is_empty()
+                || !policy.general.bidder_request.is_empty(),
+            "modules.request_timing",
+        )?;
+        validate_timing(
+            policy.analytics_timing.as_ref(), !policy.analytics.is_empty(),
+            "modules.analytics_timing",
+        )?;
+    }
+}
+
+fn general_stage(stage: GeneralStage) -> TokenStream {
+    match stage {
+        GeneralStage::ProcessedAuctionRequest => quote! { GeneralStage::ProcessedAuctionRequest },
+        GeneralStage::BidderRequest => quote! { GeneralStage::BidderRequest },
+        GeneralStage::RawBidderResponse => quote! { GeneralStage::RawBidderResponse },
+        GeneralStage::AllProcessedBidResponses => quote! { GeneralStage::AllProcessedBidResponses },
+        GeneralStage::AuctionResponse => quote! { GeneralStage::AuctionResponse },
+    }
+}
+
+fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error> {
+    let name = syn::parse_str::<syn::Ident>(role.name())?;
+    let keys = rows
+        .iter()
+        .map(|row| syn::parse_str::<syn::Ident>(&row.key))
+        .collect::<Result<Vec<_>, _>>()?;
+    let owners = rows
+        .iter()
+        .map(|row| render_owner(row))
+        .collect::<Result<Vec<_>, _>>()?;
+    let validate = if rows.is_empty() {
+        quote! { Ok(()) }
+    } else {
+        quote! {
+            let mut errors = ::validator::ValidationErrors::new();
+            #(super::validate_optional(
+                self.#keys.as_ref().map(|entry| &entry.settings),
+                &mut errors, stringify!(#keys),
+            );)*
+            if errors.is_empty() { Ok(()) } else { Err(errors) }
+        }
+    };
+    let projection = if rows.is_empty() {
+        quote! {
+            pub fn project<F>(&self, _selected: F) -> Self
+            where F: Fn(&str) -> bool {
+                let Self {} = self;
+                Self {}
+            }
+        }
+    } else {
+        quote! {
+            pub fn project<F>(&self, selected: F) -> Self
+            where F: Fn(&str) -> bool {
+                Self {
+                    #(#keys: if selected(stringify!(#keys)) {
+                        self.#keys.clone()
+                    } else {
+                        None
+                    },)*
+                }
+            }
+        }
+    };
+    Ok(quote! {
+        pub mod #name {
+            use ::std::fmt::{Debug, Formatter, Result as FmtResult};
+            #(#owners)*
+            #[derive(Default, ::serde::Serialize)]
+            pub struct SettingsMap {
+                #(#[serde(skip_serializing_if = "Option::is_none")] pub #keys: Option<#keys::Entry>,)*
+            }
+            impl SettingsMap {
+                #[doc = "Copy only selected linked owners into request-owned typed storage."]
+                #[doc = "The caller must admit the policy and fund the copy and its overlap first."]
+                #[doc = "This neither constructs providers nor grants runtime activation."]
+                #[must_use]
+                #projection
+            }
+            impl<'de> ::serde::Deserialize<'de> for SettingsMap {
+                fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                    #[derive(::serde::Deserialize)]
+                    #[serde(deny_unknown_fields)]
+                    struct Fields { #(#[serde(default, deserialize_with = "super::optional_value")] #keys: Option<#keys::Entry>,)* }
+                    let Fields { #(#keys,)* } = super::deserialize_object(deserializer)?;
+                    Ok(Self { #(#keys,)* })
+                }
+            }
+            impl ::validator::Validate for SettingsMap {
+                fn validate(&self) -> Result<(), ::validator::ValidationErrors> { #validate }
+            }
+            impl Debug for SettingsMap {
+                fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+                    f.write_str("ModuleSettings(<redacted>)")
+                }
+            }
+        }
+    })
+}
+
+fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {
+    let name = syn::parse_str::<syn::Ident>(&row.key)?;
+    let entries = row
+        .settings
+        .iter()
+        .flat_map(|schema| schema.fields.iter())
+        .collect::<Vec<_>>();
+    let fields = entries
+        .iter()
+        .map(|(key, _)| syn::parse_str::<syn::Ident>(key))
+        .collect::<Result<Vec<_>, _>>()?;
+    let types = entries
+        .iter()
+        .map(|(_, kind)| match kind {
+            SettingKind::OptionalString | SettingKind::OptionalSecretReference => quote! { String },
+            SettingKind::OptionalI64 => quote! { i64 },
+            SettingKind::OptionalBool => quote! { bool },
+            SettingKind::OptionalStringList => quote! { Vec<String> },
+        })
+        .collect::<Vec<_>>();
+    let decoders = entries.iter().map(|(_, kind)| match kind {
+        SettingKind::OptionalSecretReference => quote! {
+            #[serde(deserialize_with = "crate::bidder_settings::deserialize_non_null_secret_reference")]
+        },
+        SettingKind::OptionalString | SettingKind::OptionalI64 | SettingKind::OptionalBool | SettingKind::OptionalStringList => quote! {
+            #[serde(deserialize_with = "super::super::optional_value")]
+        },
+    }).collect::<Vec<_>>();
+    let secret_fields = fields
+        .iter()
+        .zip(entries.iter())
+        .filter_map(|(field, (_, kind))| {
+            matches!(kind, SettingKind::OptionalSecretReference).then_some(field)
+        })
+        .collect::<Vec<_>>();
+    let validate = if secret_fields.is_empty() {
+        quote! { Ok(()) }
+    } else {
+        quote! {
+            let invalid = [#(self.#secret_fields.as_deref()),*].into_iter().flatten()
+                .any(|value| !is_valid_secret_reference(value));
+            if invalid {
+                let mut errors = ::validator::ValidationErrors::new();
+                errors.add("settings", ::validator::ValidationError::new("invalid_module_secret_reference"));
+                Err(errors)
+            } else { Ok(()) }
+        }
+    };
+    let secret_validation_import = if secret_fields.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { use crate::bidder_settings::is_valid_secret_reference; }
+    };
+    Ok(quote! {
+        pub mod #name {
+            use ::std::fmt::{Debug, Formatter, Result as FmtResult};
+            #secret_validation_import
+            #[derive(Clone, Default, ::serde::Serialize)]
+            pub struct Settings {
+                #(#[serde(skip_serializing_if = "Option::is_none")] pub #fields: Option<#types>,)*
+            }
+            impl<'de> ::serde::Deserialize<'de> for Settings {
+                fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                    #[derive(::serde::Deserialize)]
+                    #[serde(deny_unknown_fields)]
+                    struct Fields { #(#[serde(default)] #decoders #fields: Option<#types>,)* }
+                    let Fields { #(#fields,)* } = super::super::deserialize_object(deserializer)?;
+                    Ok(Self { #(#fields,)* })
+                }
+            }
+            impl ::validator::Validate for Settings {
+                fn validate(&self) -> Result<(), ::validator::ValidationErrors> { #validate }
+            }
+            #[derive(Clone, ::serde::Serialize)]
+            pub struct Entry { pub settings: Settings }
+            impl<'de> ::serde::Deserialize<'de> for Entry {
+                fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                    #[derive(::serde::Deserialize)]
+                    #[serde(deny_unknown_fields)]
+                    struct Fields { settings: Settings }
+                    let fields: Fields = super::super::deserialize_object(deserializer)?;
+                    Ok(Self { settings: fields.settings })
+                }
+            }
+            impl Debug for Settings {
+                fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+                    f.write_str("ModuleSettings(<redacted>)")
+                }
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod tests {
+    use super::{Adapter, Role, render, render_sources};
+    use crate::module_discovery::{scan, test_support::Fixture};
+    use quote::{ToTokens as _, quote};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
+
+    fn child<'a>(items: &'a [syn::Item], name: &str) -> &'a [syn::Item] {
+        let module = items
+            .iter()
+            .find_map(|item| {
+                let syn::Item::Mod(module) = item else {
+                    return None;
+                };
+                (module.ident == name).then_some(module)
+            })
+            .unwrap();
+        &module.content.as_ref().unwrap().1
+    }
+
+    fn fields<'a>(items: &'a [syn::Item], name: &str) -> &'a syn::Fields {
+        items
+            .iter()
+            .find_map(|item| {
+                let syn::Item::Struct(record) = item else {
+                    return None;
+                };
+                (record.ident == name).then_some(&record.fields)
+            })
+            .unwrap()
+    }
+
+    fn registration_entries(items: &[syn::Item]) -> &syn::ExprArray {
+        let registrations = items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Const(record) = item else {
+                    return None;
+                };
+                (record.ident == "COMPILED_GENERAL").then_some(record)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            registrations.len(),
+            1,
+            "General declarations need one generated registration slice"
+        );
+        let syn::Expr::Reference(reference) = &*registrations[0].expr else {
+            panic!("registration slice must borrow a literal array");
+        };
+        let syn::Expr::Array(array) = &*reference.expr else {
+            panic!("registration slice must have explicit entries");
+        };
+        array
+    }
+
+    fn value_expression(expression: &syn::Expr) -> &syn::Expr {
+        if let syn::Expr::Block(block) = expression {
+            let Some(syn::Stmt::Expr(value, None)) = block.block.stmts.last() else {
+                panic!("generated block must end in a value expression");
+            };
+            value
+        } else {
+            expression
+        }
+    }
+
+    fn array_expression(expression: &syn::Expr) -> &syn::ExprArray {
+        let syn::Expr::Reference(reference) = value_expression(expression) else {
+            panic!("registration slice must borrow a literal array");
+        };
+        let syn::Expr::Array(array) = &*reference.expr else {
+            panic!("registration slice must have explicit entries");
+        };
+        array
+    }
+
+    fn registration_keys(items: &[syn::Item]) -> Vec<String> {
+        registration_entries(items)
+            .elems
+            .iter()
+            .map(|entry| {
+                let syn::Expr::Struct(record) = entry else {
+                    panic!("literal registration required");
+                };
+                let key = record
+                    .fields
+                    .iter()
+                    .find(
+                        |field| matches!(&field.member, syn::Member::Named(name) if name == "key"),
+                    )
+                    .unwrap();
+                let syn::Expr::Lit(value) = &key.expr else {
+                    panic!("literal registration key required");
+                };
+                let syn::Lit::Str(name) = &value.lit else {
+                    panic!("string registration key required");
+                };
+                name.value()
+            })
+            .collect()
+    }
+
+    fn field_expression<'a>(expression: &'a syn::Expr, name: &str) -> &'a syn::Expr {
+        let syn::Expr::Struct(record) = value_expression(expression) else {
+            panic!("generated registration must be a literal struct");
+        };
+        let matching = record
+            .fields
+            .iter()
+            .filter(|field| matches!(&field.member, syn::Member::Named(member) if member == name))
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1, "one explicit {name} field is required");
+        &matching[0].expr
+    }
+
+    fn assert_expression(actual: &syn::Expr, expected: &proc_macro2::TokenStream) {
+        assert_eq!(actual.to_token_stream().to_string(), expected.to_string());
+    }
+
+    fn general_stage_entries(items: &[syn::Item]) -> &syn::ExprArray {
+        let owners = registration_entries(items);
+        assert_eq!(owners.elems.len(), 1, "one synthetic owner is required");
+        array_expression(field_expression(&owners.elems[0], "stages"))
+    }
+
+    fn stage_entry<'a>(
+        stages: &'a syn::ExprArray,
+        expected: &proc_macro2::TokenStream,
+    ) -> &'a syn::Expr {
+        let matching = stages
+            .elems
+            .iter()
+            .filter(|entry| {
+                field_expression(entry, "stage")
+                    .to_token_stream()
+                    .to_string()
+                    == expected.to_string()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "one literal {expected} stage is required"
+        );
+        let syn::Expr::Struct(record) = matching[0] else {
+            panic!("stage registration must be a literal struct");
+        };
+        assert!(record.path.is_ident("GeneralStageRegistration"));
+        matching[0]
+    }
+
+    fn general_source(fixture: &Fixture) -> syn::File {
+        let found = scan(fixture.root()).unwrap();
+        let generated = render_sources(
+            &found,
+            fixture.root(),
+            Role::General,
+            Adapter::Axum,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        syn::parse2(generated.parse().unwrap()).unwrap()
+    }
+
+    fn assert_reader_registration(
+        requirement: &serde_json::Value,
+        expected_fact: &proc_macro2::TokenStream,
+        expected_access: &proc_macro2::TokenStream,
+        expected_precision: &proc_macro2::TokenStream,
+    ) {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_reader");
+        Fixture::edit(&owner, Role::General, |row| {
+            row["stages"] = json!({
+                "processed_auction_request": {"facts": [requirement], "may_add_blocking": false},
+                "bidder_request": {"facts": [], "may_add_blocking": false}
+            });
+        });
+        let generated = general_source(&fixture);
+        let stages = general_stage_entries(&generated.items);
+        assert_eq!(stages.elems.len(), 2);
+        let processed = stage_entry(stages, &quote! { GeneralStage::ProcessedAuctionRequest });
+        assert_expression(
+            field_expression(processed, "may_add_blocking"),
+            &quote! { false },
+        );
+        let facts = array_expression(field_expression(processed, "facts"));
+        assert_eq!(facts.elems.len(), 1);
+        let emitted = &facts.elems[0];
+        let syn::Expr::Struct(fact_record) = value_expression(emitted) else {
+            panic!("fact requirement must be a literal struct");
+        };
+        assert!(fact_record.path.is_ident("GeneralFactRequirement"));
+        assert_expression(field_expression(emitted, "fact"), expected_fact);
+        assert_expression(field_expression(emitted, "access"), expected_access);
+        assert_expression(field_expression(emitted, "precision"), expected_precision);
+        let bidder = stage_entry(stages, &quote! { GeneralStage::BidderRequest });
+        assert!(
+            array_expression(field_expression(bidder, "facts"))
+                .elems
+                .is_empty()
+        );
+        assert_expression(
+            field_expression(bidder, "may_add_blocking"),
+            &quote! { false },
+        );
+    }
+
+    fn assert_owner_source(module: &syn::ItemMod, plain: &Path, gated: &Path) {
+        let source = match module.ident.to_string().as_str() {
+            "fake_plain" => plain.join("mod.rs"),
+            "fake_gated" => gated.join("mod.rs"),
+            other => panic!("unexpected generated owner: {other}"),
+        };
+        let meta = module
+            .attrs
+            .iter()
+            .find(|attribute| attribute.path().is_ident("path"))
+            .unwrap();
+        let syn::Meta::NameValue(value) = &meta.meta else {
+            panic!("literal source binding");
+        };
+        let syn::Expr::Lit(literal) = &value.value else {
+            panic!("literal source binding");
+        };
+        let syn::Lit::Str(path) = &literal.lit else {
+            panic!("literal source binding");
+        };
+        assert_eq!(Path::new(&path.value()), source);
+    }
+
+    fn emitted_identity_names(generated: &syn::File) -> Vec<String> {
+        let functions = generated
+            .items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Fn(function) = item else {
+                    return None;
+                };
+                (function.sig.ident == "identities").then_some(function)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            functions.len(),
+            1,
+            "one unfiltered module identity table must be emitted"
+        );
+        let declaration = functions[0];
+        assert!(matches!(declaration.vis, syn::Visibility::Public(_)));
+        let expected: syn::Signature = syn::parse_quote! {
+            const fn identities() -> &'static [&'static str]
+        };
+        assert_eq!(
+            declaration.sig.to_token_stream().to_string(),
+            expected.to_token_stream().to_string()
+        );
+        assert_eq!(
+            declaration.block.stmts.len(),
+            1,
+            "identity discovery is data only"
+        );
+        let Some(syn::Stmt::Expr(expression, None)) = declaration.block.stmts.last() else {
+            panic!("the module identity table must return its static slice");
+        };
+        array_expression(expression)
+            .elems
+            .iter()
+            .map(|entry| {
+                let syn::Expr::Lit(value) = entry else {
+                    panic!("literal identity required");
+                };
+                let syn::Lit::Str(name) = &value.lit else {
+                    panic!("string identity required");
+                };
+                name.value()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn emitted_module_identity_table_includes_every_unlinked_definition() {
+        let fixture = Fixture::new();
+        fixture.add(Role::General, "fake_general_linked");
+        let reference = fixture.add(Role::General, "fake_general_reference");
+        Fixture::edit(&reference, Role::General, |row| {
+            row["factory"] = json!(false);
+        });
+        fs::remove_file(reference.join("mod.rs")).unwrap();
+        let gated = fixture.add(Role::Analytics, "fake_analytics_gated");
+        Fixture::edit(&gated, Role::Analytics, |row| {
+            row["required_feature"] = json!("fake_feature");
+        });
+        let excluded = fixture.add(Role::Enrichment, "fake_rtd_excluded");
+        Fixture::edit(&excluded, Role::Enrichment, |row| {
+            row["adapters"] = json!(["fastly"]);
+        });
+        let found = scan(fixture.root()).unwrap();
+        assert_eq!(found.manifests().len(), 4);
+        assert_eq!(
+            found
+                .linked(Role::General, Adapter::Axum, &BTreeSet::new())
+                .len(),
+            1
+        );
+        assert!(
+            found
+                .linked(Role::Analytics, Adapter::Axum, &BTreeSet::new())
+                .is_empty()
+        );
+        assert!(
+            found
+                .linked(Role::Enrichment, Adapter::Axum, &BTreeSet::new())
+                .is_empty()
+        );
+        let generated =
+            syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+        assert_eq!(
+            emitted_identity_names(&generated),
+            [
+                "fake_analytics_gated",
+                "fake_general_linked",
+                "fake_general_reference",
+                "fake_rtd_excluded"
+            ]
+        );
+    }
+
+    #[test]
+    fn discovered_settings_generate_closed_role_maps_and_distinct_boolean_list_fields() {
+        let fixture = Fixture::new();
+        let owner = fixture.add(Role::General, "fake_guard");
+        Fixture::edit(&owner, Role::General, |row| {
+            row["settings"] = json!({"fields": {
+                "block_domains": "optional_string_list", "require_banner": "optional_bool",
+                "reference": "optional_secret_reference"
+            }});
+        });
+        let found = scan(fixture.root()).unwrap();
+        let generated =
+            syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+        let general = child(&generated.items, "general");
+        assert_eq!(fields(general, "SettingsMap").len(), 1);
+        let entry = fields(general, "SettingsMap").iter().next().unwrap();
+        assert_eq!(entry.ident.as_ref().unwrap(), "fake_guard");
+        assert_eq!(
+            entry.ty.to_token_stream().to_string(),
+            "Option < fake_guard :: Entry >"
+        );
+        let concrete = fields(child(general, "fake_guard"), "Settings");
+        assert_eq!(concrete.len(), 3);
+        let actual = concrete
+            .iter()
+            .map(|field| {
+                (
+                    field.ident.as_ref().unwrap().to_string(),
+                    field.ty.to_token_stream().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual,
+            [
+                (
+                    "block_domains".to_owned(),
+                    "Option < Vec < String > >".to_owned()
+                ),
+                ("reference".to_owned(), "Option < String >".to_owned()),
+                ("require_banner".to_owned(), "Option < bool >".to_owned())
+            ]
+        );
+        assert!(fields(child(&generated.items, "analytics"), "SettingsMap").is_empty());
+        assert!(fields(child(&generated.items, "enrichment"), "SettingsMap").is_empty());
+    }
+
+    #[test]
+    fn all_role_catalogs_generate_one_borrowed_semantic_admission_entrypoint() {
+        let fixture = Fixture::new();
+        fixture.add(Role::Enrichment, "fake_context");
+        fixture.add(Role::Analytics, "fake_metrics");
+        fixture.add(Role::General, "fake_guard");
+        let found = scan(fixture.root()).unwrap();
+        let generated =
+            syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+        let validators = generated
+            .items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Fn(function) = item else {
+                    return None;
+                };
+                (function.sig.ident == "validate_config").then_some(function)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            validators.len(),
+            1,
+            "the generated concrete policy must expose one borrowed owner-semantic validator"
+        );
+        let expected: syn::Signature = syn::parse_quote! {
+            fn validate_config(policy: &ModulePolicy) -> Result<(), ModuleConfigError>
+        };
+        assert_eq!(
+            validators[0].sig.to_token_stream().to_string(),
+            expected.to_token_stream().to_string()
+        );
+        assert!(matches!(validators[0].vis, syn::Visibility::Public(_)));
+    }
+
+    fn collect_admission_calls(stream: proc_macro2::TokenStream, ordered: &mut Vec<&'static str>) {
+        use proc_macro2::{Delimiter, TokenStream, TokenTree};
+        let tokens: Vec<_> = stream.into_iter().collect();
+        for (index, token) in tokens.iter().enumerate() {
+            let TokenTree::Group(group) = token else {
+                continue;
+            };
+            if group.delimiter() == Delimiter::Parenthesis
+                && let Some(mut start) = index.checked_sub(1)
+                && matches!(&tokens[start], TokenTree::Ident(_))
+            {
+                // Walk only the producer's ident(::ident)* call paths.
+                while let Some(previous) = start.checked_sub(3) {
+                    let [
+                        TokenTree::Ident(_),
+                        TokenTree::Punct(first),
+                        TokenTree::Punct(second),
+                    ] = &tokens[previous..start]
+                    else {
+                        break;
+                    };
+                    if first.as_char() != ':' || second.as_char() != ':' {
+                        break;
+                    }
+                    start = previous;
+                }
+                // A field's single ':' is not a namespace separator.
+                let prefix = &tokens[..start];
+                if !matches!(prefix.last(), Some(TokenTree::Punct(punct))
+                            if punct.as_char() == '.')
+                    && !matches!(prefix,
+                                [.., TokenTree::Punct(first), TokenTree::Punct(second)]
+                                if first.as_char() == ':' && second.as_char() == ':')
+                    && let Ok(call) = syn::parse2::<syn::ExprCall>(
+                        tokens[start..=index]
+                            .iter()
+                            .cloned()
+                            .collect::<TokenStream>(),
+                    )
+                    && let syn::Expr::Path(path) = call.func.as_ref()
+                {
+                    let segments = path
+                        .path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .collect::<Vec<_>>();
+                    let kind = if segments == ["GeneralPlan", "validate_activation"]
+                        || segments == ["crate", "general", "GeneralPlan", "validate_activation"]
+                    {
+                        Some("general")
+                    } else if path.path.is_ident("validate_timing") {
+                        Some("timing")
+                    } else if path.path.is_ident("validate") {
+                        Some("owner")
+                    } else {
+                        None
+                    };
+                    if let Some(category) = kind {
+                        ordered.push(category);
+                    }
+                }
+            }
+            // Descend here, not in a second pass, to retain source order.
+            collect_admission_calls(group.stream(), ordered);
+        }
+    }
+
+    fn admission_call_order(stream: proc_macro2::TokenStream) -> Vec<&'static str> {
+        let mut ordered = Vec::new();
+        collect_admission_calls(stream, &mut ordered);
+        ordered
+    }
+
+    fn assert_admission_call_census() {
+        let general = quote! {
+            GeneralPlan::validate_activation(
+                &policy.general, general_registrations()
+            )?;
+        };
+        let timing = quote! {
+            validate_timing(None, false, "enrichment")?;
+            validate_timing(None, false, "analytics")?;
+        };
+        let owner = quote! { validate(ModuleConfigInput { settings, enabled })?; };
+        assert_eq!(
+            admission_call_order(quote! { #general { if enabled { #general } } }),
+            ["general", "general"],
+            "a nested duplicate shared call must be counted"
+        );
+        assert_eq!(
+            admission_call_order(quote! {
+                #general
+                validate(ModuleConfigInput {
+                    settings,
+                    enabled: crate::general::GeneralPlan::validate_activation(
+                        &policy.general, crate::general::registrations()
+                    ).is_ok(),
+                })?;
+            }),
+            ["general", "owner", "general"],
+            "a duplicate shared call in a named callback-input field must be counted"
+        );
+        for membership in [
+            quote! { { if enabled { #owner } } {} },
+            quote! { {} { if enabled { #owner } } },
+        ] {
+            assert_eq!(
+                admission_call_order(quote! { #membership #general #timing }),
+                ["owner", "general", "timing", "timing"],
+                "a callback in either leading membership block must precede General"
+            );
+        }
+        assert!(
+            admission_call_order(quote! {
+                value.validate(input)?;
+                value.validate_timing(input)?;
+                value.validate_activation(input)?;
+                other_namespace::validate(input)?;
+                other_namespace::validate_timing(input)?;
+                other_namespace::GeneralPlan::validate_activation(input)?;
+                other_namespace::crate::general::GeneralPlan::validate_activation(input)?;
+                let _ = "crate::general::GeneralPlan::validate_activation()";
+                let _ = "validate_timing()";
+                let _ = "validate()";
+            })
+            .is_empty(),
+            "method calls, other namespaces and literal spellings are not admission calls"
+        );
+    }
+
+    fn assert_general_admission_import(file: &syn::File) {
+        let expected = quote! {
+            use crate::general::{GeneralPlan, registrations as general_registrations};
+        };
+        let imports = file
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(item, syn::Item::Use(_))
+                    && item.to_token_stream().to_string() == expected.to_string()
+            })
+            .count();
+        assert_eq!(
+            imports, 1,
+            "the short call must bind to the shared checked owner"
+        );
+    }
+
+    #[test]
+    fn generated_general_admission_delegates_once_before_timing_and_owner_callbacks() {
+        assert_admission_call_census();
+        for populated in [false, true] {
+            let fixture = Fixture::new();
+            if populated {
+                fixture.add(Role::Enrichment, "fake_context");
+                fixture.add(Role::Analytics, "fake_metrics");
+                fixture.add(Role::General, "fake_guard");
+            }
+            let found = scan(fixture.root()).unwrap();
+            let generated =
+                syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+            assert_general_admission_import(&generated);
+            let admission = generated
+                .items
+                .iter()
+                .find_map(|item| {
+                    let syn::Item::Fn(function) = item else {
+                        return None;
+                    };
+                    (function.sig.ident == "validate_config").then_some(function)
+                })
+                .expect("one generated policy admission entrypoint");
+            assert_eq!(
+                admission_call_order(admission.block.to_token_stream()),
+                if populated {
+                    vec!["general", "timing", "timing", "owner", "owner", "owner"]
+                } else {
+                    vec!["general", "timing", "timing"]
+                },
+                "nested admission or an early owner callback must not escape the census"
+            );
+            let expected_path = quote! { GeneralPlan::validate_activation };
+            let calls = admission
+                .block
+                .stmts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, statement)| {
+                    let syn::Stmt::Expr(syn::Expr::Try(checked), Some(_)) = statement else {
+                        return None;
+                    };
+                    let syn::Expr::Call(call) = checked.expr.as_ref() else {
+                        return None;
+                    };
+                    (call.func.to_token_stream().to_string() == expected_path.to_string())
+                        .then_some((index, call))
+                })
+                .collect::<Vec<_>>();
+            // The two recipient-membership checks precede General; all timing
+            // and semantic callbacks follow its single checked-plan admission.
+            assert_eq!(
+                calls.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+                [2],
+                "General must delegate once before timing and callbacks"
+            );
+            assert_eq!(calls[0].1.args.len(), 2);
+            assert_expression(&calls[0].1.args[0], &quote! { &policy.general });
+            assert_expression(&calls[0].1.args[1], &quote! { general_registrations() });
+            for statement in admission
+                .block
+                .stmts
+                .get(3..5)
+                .expect("both timing validators must follow shared admission")
+            {
+                let syn::Stmt::Expr(syn::Expr::Try(checked), Some(_)) = statement else {
+                    panic!("timing must immediately follow shared admission");
+                };
+                let syn::Expr::Call(call) = checked.expr.as_ref() else {
+                    panic!("expected timing validator call");
+                };
+                assert_expression(&call.func, &quote! { validate_timing });
+            }
+        }
+    }
+
+    #[test]
+    fn general_source_wiring_also_declares_one_registration_slice_even_when_empty() {
+        for populated in [false, true] {
+            let fixture = Fixture::new();
+            if populated {
+                fixture.add(Role::General, "fake_guard");
+            }
+            let found = scan(fixture.root()).unwrap();
+            let generated = syn::parse_file(
+                &render_sources(
+                    &found,
+                    fixture.root(),
+                    Role::General,
+                    Adapter::Axum,
+                    &BTreeSet::new(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                registration_keys(&generated.items),
+                if populated {
+                    vec!["fake_guard"]
+                } else {
+                    vec![]
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn general_source_requirements_preserve_each_fact_access_and_precision_expression() {
+        for (fact, expected_fact, geo) in [
+            ("user_keywords", quote! { GeneralFact::UserKeywords }, false),
+            ("user_id", quote! { GeneralFact::UserId }, false),
+            ("buyer_uid", quote! { GeneralFact::BuyerUid }, false),
+            (
+                "device_advertising_id",
+                quote! { GeneralFact::DeviceAdvertisingId },
+                false,
+            ),
+            (
+                "user_coordinates",
+                quote! { GeneralFact::UserCoordinates },
+                true,
+            ),
+            (
+                "device_coordinates",
+                quote! { GeneralFact::DeviceCoordinates },
+                true,
+            ),
+            ("device_ipv4", quote! { GeneralFact::DeviceIpv4 }, true),
+            ("device_ipv6", quote! { GeneralFact::DeviceIpv6 }, true),
+            ("source_tid", quote! { GeneralFact::SourceTid }, false),
+            (
+                "impression_tids",
+                quote! { GeneralFact::ImpressionTids },
+                false,
+            ),
+        ] {
+            for (access, expected_access) in [
+                ("optional", quote! { GeneralFactAccess::Optional }),
+                ("required", quote! { GeneralFactAccess::Required }),
+            ] {
+                let precisions = if geo {
+                    vec![
+                        (
+                            Some("exact"),
+                            quote! {{
+                                use ::auctioneer_config::modules::GeneralPrecision;
+                                Some(GeneralPrecision::Exact)
+                            }},
+                        ),
+                        (
+                            Some("coarse"),
+                            quote! {{
+                                use ::auctioneer_config::modules::GeneralPrecision;
+                                Some(GeneralPrecision::Coarse)
+                            }},
+                        ),
+                    ]
+                } else {
+                    vec![(None, quote! { None })]
+                };
+                for (precision, expected_precision) in precisions {
+                    let mut requirement = json!({"fact": fact, "access": access});
+                    if let Some(value) = precision {
+                        requirement["precision"] = json!(value);
+                    }
+                    assert_reader_registration(
+                        &requirement,
+                        &expected_fact,
+                        &expected_access,
+                        &expected_precision,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn general_source_no_fact_writers_preserve_request_flags_and_all_stage_expressions() {
+        for (writer_stage, expected_writer, expected_other_request) in [
+            (
+                "processed_auction_request",
+                quote! { GeneralStage::ProcessedAuctionRequest },
+                quote! { GeneralStage::BidderRequest },
+            ),
+            (
+                "bidder_request",
+                quote! { GeneralStage::BidderRequest },
+                quote! { GeneralStage::ProcessedAuctionRequest },
+            ),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_writer");
+            Fixture::edit(&owner, Role::General, |row| {
+                row["stages"] = json!({
+                    "processed_auction_request": {"facts": [], "may_add_blocking": false},
+                    "bidder_request": {"facts": [], "may_add_blocking": false},
+                    "raw_bidder_response": {"facts": [], "may_add_blocking": false},
+                    "all_processed_bid_responses": {"facts": [], "may_add_blocking": false},
+                    "auction_response": {"facts": [], "may_add_blocking": false}
+                });
+                row["stages"][writer_stage]["may_add_blocking"] = json!(true);
+            });
+            let generated = general_source(&fixture);
+            let stages = general_stage_entries(&generated.items);
+            assert_eq!(stages.elems.len(), 5);
+            let writer = stage_entry(stages, &expected_writer);
+            assert!(
+                array_expression(field_expression(writer, "facts"))
+                    .elems
+                    .is_empty()
+            );
+            assert_expression(
+                field_expression(writer, "may_add_blocking"),
+                &quote! { true },
+            );
+            for expected_stage in [
+                expected_other_request,
+                quote! { GeneralStage::RawBidderResponse },
+                quote! { GeneralStage::AllProcessedBidResponses },
+                quote! { GeneralStage::AuctionResponse },
+            ] {
+                let observer = stage_entry(stages, &expected_stage);
+                assert!(
+                    array_expression(field_expression(observer, "facts"))
+                        .elems
+                        .is_empty()
+                );
+                assert_expression(
+                    field_expression(observer, "may_add_blocking"),
+                    &quote! { false },
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn general_single_stage_sources_preserve_the_declared_stage_correspondence() {
+        for (stage, expected) in [
+            (
+                "processed_auction_request",
+                quote! { GeneralStage::ProcessedAuctionRequest },
+            ),
+            ("bidder_request", quote! { GeneralStage::BidderRequest }),
+            (
+                "raw_bidder_response",
+                quote! { GeneralStage::RawBidderResponse },
+            ),
+            (
+                "all_processed_bid_responses",
+                quote! { GeneralStage::AllProcessedBidResponses },
+            ),
+            ("auction_response", quote! { GeneralStage::AuctionResponse }),
+        ] {
+            let fixture = Fixture::new();
+            let owner = fixture.add(Role::General, "fake_observer");
+            Fixture::edit(&owner, Role::General, |row| {
+                row["stages"] = json!({
+                    (stage): {"facts": [], "may_add_blocking": false}
+                });
+            });
+            let generated = general_source(&fixture);
+            let stages = general_stage_entries(&generated.items);
+            assert_eq!(stages.elems.len(), 1);
+            let entry = &stages.elems[0];
+            assert_expression(field_expression(entry, "stage"), &expected);
+            assert!(
+                array_expression(field_expression(entry, "facts"))
+                    .elems
+                    .is_empty()
+            );
+            assert_expression(
+                field_expression(entry, "may_add_blocking"),
+                &quote! { false },
+            );
+        }
+    }
+
+    #[test]
+    fn settings_free_owners_and_feature_adapter_exclusions_keep_exact_membership() {
+        let fixture = Fixture::new();
+        let plain = fixture.add(Role::General, "fake_plain");
+        let gated = fixture.add(Role::General, "fake_gated");
+        Fixture::edit(&gated, Role::General, |row| {
+            row["required_feature"] = json!("fake_feature");
+            row["adapters"] = json!(["fastly"]);
+        });
+        let found = scan(fixture.root()).unwrap();
+        for (adapter, features, expected) in [
+            (Adapter::Axum, BTreeSet::new(), vec!["fake_plain"]),
+            (Adapter::Fastly, BTreeSet::new(), vec!["fake_plain"]),
+            (
+                Adapter::Fastly,
+                BTreeSet::from(["fake_feature".to_owned()]),
+                vec!["fake_gated", "fake_plain"],
+            ),
+            (
+                Adapter::Cloudflare,
+                BTreeSet::from(["fake_feature".to_owned()]),
+                vec![],
+            ),
+        ] {
+            let generated = syn::parse_file(&render(&found, adapter, &features).unwrap()).unwrap();
+            let general = child(&generated.items, "general");
+            let actual = fields(general, "SettingsMap")
+                .iter()
+                .map(|field| field.ident.as_ref().unwrap().to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected);
+            let sources = syn::parse_file(
+                &render_sources(&found, fixture.root(), Role::General, adapter, &features).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(registration_keys(&sources.items), expected);
+            assert_eq!(sources.items.len(), expected.len().checked_add(1).unwrap());
+            assert_eq!(
+                sources
+                    .items
+                    .iter()
+                    .filter(|item| matches!(item, syn::Item::Mod(_)))
+                    .count(),
+                expected.len()
+            );
+            for item in sources.items {
+                if let syn::Item::Const(record) = &item {
+                    assert_eq!(record.ident, "COMPILED_GENERAL");
+                    continue;
+                }
+                let syn::Item::Mod(module) = item else {
+                    panic!("source wiring must be an ordinary generated module");
+                };
+                assert_owner_source(&module, &plain, &gated);
+            }
+        }
+    }
+}

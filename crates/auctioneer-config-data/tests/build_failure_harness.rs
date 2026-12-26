@@ -42,7 +42,7 @@
 //!      dependency artifacts are reused without colliding with the
 //!      outer `cargo test` run or another fixture.
 //!   4. `build.rs` honors the env var and walks the tempdir — the
-//!      source tree's `auctioneer-bidder/src/bidders/` is never touched.
+//!      source tree's `auctioneer-provider/src/bidders/` is never touched.
 //!   5. The tempdir is dropped at the end of the test, cleaning up.
 //!
 //! All `#[test]` functions live inside `mod tests` so clippy's
@@ -668,7 +668,7 @@ fn metadata_build_command(
 /// Spawn `cargo build -p auctioneer-config-data` with
 /// `AUCTIONEER__DEFAULTS__PATH_OVERRIDE` pointed at the planted
 /// `product-defaults.toml`. The bidder-owned metadata overrides are cleared so the child
-/// reads the committed sibling `auctioneer-bidder/src/bidders/` tree.
+/// reads the committed sibling `auctioneer-provider/src/bidders/` tree.
 ///
 /// One explicit test redirect covers both product-data namespaces.
 fn cargo_build_with_defaults_override(harness: &Harness, file_name: &str) -> (ExitStatus, String) {
@@ -2243,7 +2243,7 @@ mediaTypes = ["banner"]
         // from committed source, not the parent's possibly feature-enabled view.
         let mut expected = BTreeSet::new();
         let root = crate_dir()
-            .with_file_name("auctioneer-bidder")
+            .with_file_name("auctioneer-provider")
             .join("src/bidders");
         for directory in fs::read_dir(root).unwrap() {
             let path = directory.unwrap().path().join("bidder.toml");

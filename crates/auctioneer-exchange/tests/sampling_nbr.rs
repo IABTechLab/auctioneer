@@ -6,7 +6,7 @@
 //! reachable per spec Appendix E.5.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 mod support;
 
@@ -17,7 +17,6 @@ mod tests {
     use async_trait::async_trait;
     use futures::executor::block_on;
 
-    use auctioneer_bidder::{BidderName, BidderRegistry};
     use auctioneer_config_data::types::{AccountConfig, BidderInfo, HostConfig, ResourceLimits};
     use auctioneer_exchange::scrub::DisclosureAudit;
     use auctioneer_exchange::{
@@ -28,6 +27,7 @@ mod tests {
     use auctioneer_openrtb::types::bid_request::{Banner, BidRequest, Imp};
     use auctioneer_openrtb::types::field::JsonField;
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
+    use auctioneer_provider::{BidderName, BidderRegistry};
 
     const IMP_CAP_NOT_UNDER_TEST: PrepareLimits = PrepareLimits {
         max_impressions: 100,

@@ -2,7 +2,7 @@
 //! lifetimes, not just their small wire encoding.
 
 #[cfg(test)]
-pub use auctioneer_bidder::test_support::fake_bidder;
+pub use auctioneer_provider::test_support::fake_bidder;
 
 use auctioneer_exchange::test_support as support;
 
@@ -104,16 +104,16 @@ mod tests {
     use super::alloc_track;
     use crate::fake_bidder::FakeBidder;
     use crate::support::response_budgets;
-    use auctioneer_bidder::{
-        Bidder as _, BidderName, BidderRegistry, BidderRequestInfo, CallBudget, EntryPoint,
-        OutboundRequestSink, SinkLimits, outbound_meta_bytes,
-    };
     use auctioneer_config_data::types::BidderInfo;
     use auctioneer_exchange::scrub::{DisclosureAudit, construction_costs};
     use auctioneer_exchange::split::{GroupedBidders, group_by_bidder, materialize_per_bidder};
     use auctioneer_exchange::validate_endpoint::ExchangeEndpointValidator;
     use auctioneer_exchange::{AliasMap, AuctionError, PerBidderRequest};
     use auctioneer_openrtb::types::bid_request::BidRequest;
+    use auctioneer_provider::{
+        Bidder as _, BidderName, BidderRegistry, BidderRequestInfo, CallBudget, EntryPoint,
+        OutboundRequestSink, SinkLimits, outbound_meta_bytes,
+    };
     use auctioneer_runtime::budget::{
         derive_aux_work_for_profile, min_aux_route_peak_bytes, validate_isolate_limits,
     };

@@ -1,12 +1,12 @@
 //! Explicit accepted resource facts and owned prepaid auction funding.
 
 use super::audit::{AuctionDisclosureScope, CompletionStatus};
-use auctioneer_bidder::{BidderRegistry, EntryPoint};
 use auctioneer_config_data::types::{AccountConfig, BidderImplementationBinding, HostConfig};
 use auctioneer_exchange::BidderFanout;
 use auctioneer_exchange::context::RequestConstructionLimits;
 use auctioneer_exchange::scrub::DisclosureAudit;
 use auctioneer_privacy::{HostRestrictionSource, gcl::Gcl, gvl::GvlStore};
+use auctioneer_provider::{BidderRegistry, EntryPoint};
 use auctioneer_runtime::budget::{
     NORMALIZATION_IMPLICIT_NODES, derive_isolate_budget_with_baked_config,
     normalization_wire_allowance,

@@ -1,9 +1,85 @@
-# Bidder Reference Inventory
+# Bidder Authoring And Reference Inventory
+
+## Adding A Bidder
+
+The implementation owner is `auctioneer-provider`; `Bidder` remains the
+protocol interface. There is no second `auctioneer-bidder` crate or legacy
+registry. The canonical [bidder rules](../../crates/auctioneer-provider/src/bidders/README.md)
+define layout, shared helpers and ownership. The steps below describe the
+implemented bidder path, not the planned enrichment/analytics/General APIs.
+
+1. **Choose the owner.** Use the existing reference package in
+   `crates/auctioneer-provider/src/bidders/<implementation_key>/` when one
+   already exists. Do not overlay it with a fresh import or template. For a
+   genuinely new owner, start from the inert [template](../templates/bidder/README.md)
+   outside discovery and replace every marker with reviewed facts.
+2. **Keep the inputs together.** `bidder.toml` owns the key, factory eligibility,
+   public definitions, aliases, endpoints, settings declarations and provenance.
+   Keep genuine `parameters.json`, protocol/parameter captures and their source
+   witnesses beside it. Read source metadata YAML from pinned Git objects; do
+   not add local YAML copies or another provenance manifest. Shared source
+   attribution stays in the existing license/NOTICE owners.
+3. **Implement the existing contract.** Keep `mod.rs` limited to
+   `create_bidder() -> Box<dyn Bidder>`, trait delegation and ordinary child
+   declarations. Use `request.rs` for bounded request construction and
+   `response.rs` for sealed decoding. Reuse the shared sink, endpoint, status,
+   media and correlation helpers where their behavior matches the protocol.
+   Inline unit tests stay beside those operations.
+4. **Declare settings rather than adding another reader.** Put host field
+   declarations in `[settings.fields]` and endpoint placeholders in
+   `[endpoint.fields]`. Config-owned build support generates concrete types in
+   the provider crate's `OUT_DIR`. A settings-bearing factory supplies its
+   borrowed bidder-owned `validate_config` adapter to `validator::Validate`.
+   Operator choices still come from the one `auctioneer.toml`; secrets remain
+   references resolved by the host after admission, not values in manifests.
+5. **Author independent evidence.** Every factory owns a nonempty
+   `fixtures/factory.json`, bound to the reviewed manifest digest and literal
+   request/response expectations. Put additional protocol conformance in
+   `tests/conformance.rs`, schema controls in `tests/schema/`, and allocation or
+   sealed-response conformance in the named owner-local files when needed.
+   Do not add a Cargo test target or edit a workflow for each bidder. Shared
+   exchange/handler tests use the one capable `fake_bidder`, not the new real
+   bidder as a stand-in.
+6. **Verify the folder and its boundaries.** Use the focused commands below,
+   check that the selected filters actually run cases, then run the unchanged
+   full acceptance matrix. Preserve captured bytes and historical witnesses;
+   updating a digest is not evidence of protocol fidelity or qualification.
+7. **Review publication separately.** `factory = true` enables factory
+   discovery, not public metadata or operator activation. Review effective
+   `[definitions.<public_name>]` rows, the shared implementation binding,
+   aliases, HTTPS/default or scoped HTTP policy, target/feature restrictions
+   and resource evidence before promotion. Never remove `native_only` or
+   other eligibility restrictions merely to make a target pass.
+
+From the workspace root, substitute the actual implementation key:
+
+```sh
+bidder_key=replace_with_implementation_key
+cargo test --locked -p auctioneer-provider --lib "bidders::${bidder_key}::"
+cargo test --locked -p auctioneer-provider --lib "bidders::factory_contract_tests::${bidder_key}" -- --exact
+cargo test --locked -p auctioneer-provider --test registry_source_conformance --test registry_join
+```
+
+A zero-test filtered pass is not coverage. The factory contract is native-only;
+target/feature-specific conformance and the full existing CI owners remain
+required. Keep the existing Cargo target directory and incremental state; do
+not create a fresh build tree or run every compiler probe after each local edit.
+See [development and test ownership](../testing/development.md) for the complete
+lane/prerequisite rules and the bidder README for publication checks.
+
+Both the provider build script and config-data publication consume the same
+bidder-owned declarations through config build support. Generated wiring joins
+factories, settings validators, metadata and feature/target predicates. New
+bidders do not edit a central constructor switch, crate-root module list or
+shared test roster. Reference-only packages remain non-callable until their
+explicit code, metadata and qualification steps are delivered.
+
+## Reference Inventory
 
 The offline inventory records source facts, not runtime registration,
 endpoint approval, migration completion or live certification. This directory
 contains documentation and review reports. Shared catalog witnesses live under
-[static bidder references](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/); schemas,
+[static bidder references](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/); schemas,
 protocol captures and local conformance cases live beside their bidder.
 Runtime builds do not read the shared reference captures or this directory.
 AG approved one bidder-owned folder on 2026-10-23; the
@@ -47,7 +123,7 @@ an existing artifact. Invalid input, source refusal and output failure exit 2.
 
 `bidders check` compares the complete parsed inventory with fresh pinned
 objects. `--inventory PATH` selects a different artifact; by default it uses
-`crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml`.
+`crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml`.
 Unchanged reference facts exit 0; drift
 exits 1; malformed, oversized, linked or unreadable inputs exit 2. Diagnostics
 never echo parser text or input bytes. Object key order does not matter, but
@@ -65,7 +141,7 @@ implementation-directory keys and 261 schema witnesses. The schema source
 bytes total 164,518, with a 3,778-byte maximum. Metadata field names remain
 visible for the later semantic mapping audit. Directory keys do not imply a
 public-identity-to-factory binding; that mapping requires its separate audit.
-The committed [source-inventory.toml](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-inventory.toml) is compared
+The committed [source-inventory.toml](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-inventory.toml) is compared
 byte-for-byte with fresh pinned-object output by the CLI integration test.
 
 ## Reference Import
@@ -81,7 +157,7 @@ cargo run --locked -p auctioneer-cli -- bidders import \
   --source /path/to/reference-checkout --staging /path/to/new-reference
 cargo run --locked -p auctioneer-cli -- bidders import \
   --source /path/to/reference-checkout \
-  --staging crates/auctioneer-bidder/src/bidders --check
+  --staging crates/auctioneer-provider/src/bidders --check
 ```
 
 The original catalog has 259 implementation folders with 358 source metadata
@@ -92,7 +168,7 @@ A fresh import contains 521 files, with `factory = false` and no effective
 definitions. Primary schemas are `parameters.json`; independently sourced bases
 sharing an implementation have explicit `schemas/<public>.schema.json` paths.
 Metadata notes preserve relevant source interpretations without inventing TOML nulls.
-The shared [source license](../../crates/auctioneer-bidder/src/bidders/LICENSE.reference) retains its
+The shared [source license](../../crates/auctioneer-provider/src/bidders/LICENSE.reference) retains its
 copyright notice. The license blob is separately pinned to
 `b7fa401fa4b79b208b1dbc4679b09b8f4691adbf` at the same source revision.
 Git attributes preserve every captured artifact and witness file byte-for-byte
@@ -165,29 +241,31 @@ and [family construction](https://github.com/prebid/prebid-server/blob/d7f8515b8
 
 ## Factory Capture
 
-[source-bindings.toml](../../crates/auctioneer-bidder/tests/conformance/fixtures/reference/catalog/source-bindings.toml) captures all 261 base bindings
+[source-bindings.toml](../../crates/auctioneer-provider/tests/conformance/fixtures/reference/catalog/source-bindings.toml) captures all 261 base bindings
 to 259 source directories. It records both the factory-table blob and the
 public-name definition blob, including the two shared implementations:
 `mediafuse` uses `adapters/appnexus`; `emx_digital` uses
 `adapters/cadent_aperture_mx`. This is reference evidence, not a production
-constructor list. Runtime builds do not consume it; automatic production
-discovery remains a later implementation step.
+constructor list. Runtime builds do not consume this witness as a registration
+list: production discovery reads the reviewed bidder-owned manifests instead.
 
 The capture is explicitly **pending human review**. The capture date is not
 an approval date, and no reviewer has been invented. Set/mapping regression
 tests cannot substitute for that review. Import/promotion must not treat this
 pending file as approved factory evidence.
 
-The planned runtime contract keeps all bidder implementations in the existing
-`auctioneer-bidder` crate, under `src/bidders/<bidder_key>/mod.rs` with adjacent
+The current bidder contract keeps all bidder implementations in the existing
+`auctioneer-provider` crate, under `src/bidders/<bidder_key>/mod.rs` with adjacent
 `bidder.toml` declarations and `create_bidder() -> Box<dyn Bidder>` factories.
 Public concrete types use `FooBidder`, without compatibility aliases. Internal
 keys use the design's deterministic source-directory mapping, with `bidder_`
 for digit-leading results and `_bidder` for Rust keywords. Public names remain
 exact and distinct from those keys: public `yahooAds` binds through
-`implementation = "yahoo_ads"`; in general each baked base declares
-`implementation = "<bidder_key>"`, and multiple bases may share a key.
-This is a pending discovery/promotion contract, not shipped registration.
+the owning `yahoo_ads` key. The generator derives each definition's
+implementation binding from its owning manifest key; multiple public bases may
+share that implementation. Do not add an editable duplicate binding or a
+central factory row. Discovery is implemented; promotion and qualification
+remain distinct requirements for each package.
 Platform crates `auctioneer-adapter-{axum,cloudflare,fastly,spin}`, provider wording,
 exact source paths and provenance, wire identifiers such as `baseadaptersonly`,
 and imported-schema terminology remain unchanged.
@@ -200,16 +278,17 @@ work in the [implementation plan](../superpowers/plans/2026-10-16-bidder-catalog
 
 ## Bidder Layout
 
-The canonical [implementation rules](../../crates/auctioneer-bidder/src/bidders/README.md)
+The canonical [implementation rules](../../crates/auctioneer-provider/src/bidders/README.md)
 live beside the bidders. Each implementation owns `bidder.toml` for registration,
 effective public metadata, aliases and provenance, its JSON parameter schemas,
 inline unit tests and local fixtures. Only conformance tests use separate files.
 Shared test machinery and cross-bidder inventory remain shared, not another
-editable catalog. The approved asset migration is pending; current readers must
-be switched together before its old paths are removed. Registration and protocol
-work use the existing shared boundaries; adding a factory does not promote metadata.
+editable catalog. Current readers consume the bidder-owned assets through the
+provider owner; no old asset directory or compatibility reader is required.
+Registration and protocol work use the existing shared boundaries; adding a
+factory does not promote metadata.
 
-## Discovery Preparation
+## Build-Time Discovery
 
 The build-only [discovery generator](../../crates/auctioneer-config/src/bidder_discovery.rs)
 validates adjacent declarations under a fixed `src/bidders` root, records
@@ -218,11 +297,16 @@ feature-filtered factory tables. It has no central list of bidder names and
 does not execute constructors while discovering or rendering.
 
 ```sh
-cargo test --locked -p auctioneer-bidder --test discovery_codegen
+cargo test --locked -p auctioneer-config --features build-support --lib bidder_discovery::tests::
+cargo test --locked -p auctioneer-provider --test registry_source_conformance --test registry_join
 ```
 
 The native controls compile and execute synthetic factories, including nested
 and sibling modules from another working directory and feature off/on/off.
-This is preparation, not automatic registration in the deployed server: the
-production build script, funded catalog join and incremental Cargo rebuild
-proof remain pending. The existing live registry and catalog are unchanged.
+The provider's [build script](../../crates/auctioneer-provider/build.rs) uses
+this discovery to emit bidder modules, factory registrations, settings and
+endpoint types, UID policies and owner-local conformance wiring. Config-data
+generates public metadata from those same manifests; the registry join checks
+their correspondence before construction. This does not make every imported
+package executable or qualify every linked target. No generated file is edited
+by hand, and runtime execution does not scan the source tree.

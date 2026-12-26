@@ -39,13 +39,6 @@ use crate::{
     tmax::{TmaxResolution, resolve_tmax},
     validate_endpoint::BoundEndpointValidator,
 };
-use auctioneer_bidder::schema::{SchemaWorkBudget, native_schema_work_budget};
-use auctioneer_bidder::{
-    Bidder, BidderHttpRequest, BidderName, BidderRequestInfo, BidderResponse, CallBudget,
-    ConstructionDiagnostics, DebugBodySchema, FinalizeError, OutboundBuildError,
-    OutboundRequestMeta, OutboundRequestSink, SinkLimits, SinkOutcome, TransportFinalize, TypedBid,
-    finalize_for_transport,
-};
 use auctioneer_config_data::types::{
     BidderInfo, Compression as CfgCompression, IpKeepBits, MediaType,
 };
@@ -55,6 +48,13 @@ use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_privacy::{
     AuctionPermissions, BidderDecision, PrivacyContext, ResolveOptions, ResolvedPrivacy,
     ccpa::NoSale, sources::LegacyProjection,
+};
+use auctioneer_provider::schema::{SchemaWorkBudget, native_schema_work_budget};
+use auctioneer_provider::{
+    Bidder, BidderHttpRequest, BidderName, BidderRequestInfo, BidderResponse, CallBudget,
+    ConstructionDiagnostics, DebugBodySchema, FinalizeError, OutboundBuildError,
+    OutboundRequestMeta, OutboundRequestSink, SinkLimits, SinkOutcome, TransportFinalize, TypedBid,
+    finalize_for_transport,
 };
 use auctioneer_runtime::bidder_credentials::BidderCredentials;
 use auctioneer_runtime::json_preflight::MAX_CONSTRUCTION_DEPTH;
@@ -1023,7 +1023,7 @@ fn bind_bidder_configuration<'a>(
     pbr: &PerBidderRequest,
     adapter: &'a dyn Bidder,
     info: &mut BidderRequestInfo<'a>,
-) -> Result<bool, auctioneer_bidder::BidderError> {
+) -> Result<bool, auctioneer_provider::BidderError> {
     let requested = ctx
         .bidder_settings
         .and_then(|source| source.settings(pbr.bidder.as_str()));
@@ -1045,7 +1045,7 @@ fn bind_bidder_configuration<'a>(
             info.host_allowlist = None;
         }
         None if info.endpoint_template.is_empty() => {
-            return Err(auctioneer_bidder::BidderError::failed_to_request_bids(
+            return Err(auctioneer_provider::BidderError::failed_to_request_bids(
                 "configured bidder endpoint required",
             ));
         }
@@ -1209,9 +1209,10 @@ async fn credentials_for(
     info: &BidderRequestInfo<'_>,
     tmax: &TmaxResolution,
     budget: &CallBudget,
-) -> Result<Option<BidderCredentials>, auctioneer_bidder::BidderError> {
-    let unavailable =
-        || auctioneer_bidder::BidderError::failed_to_request_bids("bidder credentials unavailable");
+) -> Result<Option<BidderCredentials>, auctioneer_provider::BidderError> {
+    let unavailable = || {
+        auctioneer_provider::BidderError::failed_to_request_bids("bidder credentials unavailable")
+    };
     let Some(reference) = adapter.credential_key(request, info)? else {
         return Ok(None);
     };
@@ -1637,7 +1638,7 @@ fn process_one_result(
 fn retain_auction_configs(
     request: &BidRequest,
     sent: &OutboundRequestMeta,
-    configs: &mut Vec<auctioneer_bidder::BrowserAuctionConfig>,
+    configs: &mut Vec<auctioneer_provider::BrowserAuctionConfig>,
 ) -> bool {
     let before = configs.len();
     configs.retain(|record| {
@@ -2021,9 +2022,9 @@ mod tests {
     };
     use crate::fanout::OversizeRequestStage;
     use crate::scrub::DisclosureAudit;
-    use auctioneer_bidder::BidderName;
     use auctioneer_config_data::types::IpKeepBits;
     use auctioneer_privacy::{FetchDenial, PrivacyContext};
+    use auctioneer_provider::BidderName;
     use auctioneer_runtime::SeededRng;
     use serde_json::Value;
     use std::collections::BTreeMap;
@@ -2032,8 +2033,8 @@ mod tests {
 
     #[test]
     fn browser_configurations_require_request_and_exact_nonempty_call_coverage() {
-        use auctioneer_bidder::{BrowserAuctionConfig, OutboundRequestMetaBuilder};
         use auctioneer_openrtb::types::bid_request::BidRequest;
+        use auctioneer_provider::{BrowserAuctionConfig, OutboundRequestMetaBuilder};
         use serde_json::json;
 
         let request: BidRequest = serde_json::from_value(json!({"id":"request", "imp":[
@@ -2045,7 +2046,7 @@ mod tests {
             (vec!["other_call"], vec!["other_call"]),
             (Vec::new(), Vec::new()),
         ] {
-            let mut storage = Vec::with_capacity(auctioneer_bidder::META_BYTES_CAPACITY);
+            let mut storage = Vec::with_capacity(auctioneer_provider::META_BYTES_CAPACITY);
             let mut builder = OutboundRequestMetaBuilder::new(&mut storage, 3);
             builder.set_method("POST").unwrap();
             builder.set_url("https://example.test/bid").unwrap();

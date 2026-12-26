@@ -59,25 +59,34 @@ impl fmt::Write for TransformScratch {
 
 impl TransformScratch {
     fn mask(&mut self, raw: &str, transform: Transform, disclosure: Disclosure) -> Option<&str> {
-        self.address = match transform {
-            Transform::Ipv4 => {
-                let address: Ipv4Addr = raw.parse().ok()?;
-                let shift = u32::from(32_u8.saturating_sub(disclosure.ip_keep_bits.v4.min(32)));
-                let mask = u32::MAX.checked_shl(shift).unwrap_or(0);
-                Some(IpAddr::V4(Ipv4Addr::from(u32::from(address) & mask)))
-            }
-            Transform::Ipv6 => {
-                let address: Ipv6Addr = raw.parse().ok()?;
-                let shift = u32::from(128_u8.saturating_sub(disclosure.ip_keep_bits.v6.min(128)));
-                let mask = u128::MAX.checked_shl(shift).unwrap_or(0);
-                Some(IpAddr::V6(Ipv6Addr::from(u128::from(address) & mask)))
-            }
-            Transform::Coordinate => None,
-        };
+        self.address = masked_address(raw, transform, disclosure);
         let address = self.address?;
         self.used = 0;
         write!(self, "{address}").ok()?;
         from_utf8(self.bytes.get(..self.used)?).ok()
+    }
+}
+
+/// The single IP transform serves both typed views and the mutating scrubber.
+pub(crate) fn masked_address(
+    raw: &str,
+    transform: Transform,
+    disclosure: Disclosure,
+) -> Option<IpAddr> {
+    match transform {
+        Transform::Ipv4 => {
+            let address: Ipv4Addr = raw.parse().ok()?;
+            let shift = u32::from(32_u8.saturating_sub(disclosure.ip_keep_bits.v4.min(32)));
+            let mask = u32::MAX.checked_shl(shift).unwrap_or(0);
+            Some(IpAddr::V4(Ipv4Addr::from(u32::from(address) & mask)))
+        }
+        Transform::Ipv6 => {
+            let address: Ipv6Addr = raw.parse().ok()?;
+            let shift = u32::from(128_u8.saturating_sub(disclosure.ip_keep_bits.v6.min(128)));
+            let mask = u128::MAX.checked_shl(shift).unwrap_or(0);
+            Some(IpAddr::V6(Ipv6Addr::from(u128::from(address) & mask)))
+        }
+        Transform::Coordinate => None,
     }
 }
 

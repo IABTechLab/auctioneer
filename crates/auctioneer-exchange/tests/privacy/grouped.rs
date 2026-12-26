@@ -1,9 +1,9 @@
 use crate::auction_support::{CONSENT, Harness, Observed, request, second_imp};
-use auctioneer_bidder::BidderName;
 use auctioneer_config_data::types::TriState;
 use auctioneer_exchange::{AuctionContext, AuctionError, AuctionPlan};
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_privacy::{AuctionPermissions, PrivacyContext, ResolveOptions};
+use auctioneer_provider::BidderName;
 use auctioneer_runtime::{Rng as _, SeededRng};
 use serde_json::{Value, json};
 use std::time::Duration;
