@@ -61,16 +61,11 @@ impl<'scope, 'scratch> Selection<'scope, 'scratch> {
     }
 
     fn finish(self, callback: Result<(), GeneralError>) -> Result<&'scratch [bool], GeneralError> {
-        let Self {
-            scope: _,
-            keep,
-            refusal,
-        } = self;
-        if let Some(error) = refusal.or(callback.err()) {
-            keep.fill(false);
+        if let Some(error) = self.refusal.or(callback.err()) {
+            self.keep.fill(false);
             return Err(error);
         }
-        Ok(keep)
+        Ok(self.keep)
     }
 }
 

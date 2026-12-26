@@ -314,6 +314,17 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
             pub struct SettingsMap {
                 #(#[serde(skip_serializing_if = "Option::is_none")] pub #keys: Option<#keys::Entry>,)*
             }
+            impl SettingsMap {
+                #[doc = "Copy only selected linked owners into request-owned typed storage."]
+                #[doc = "The caller must admit the policy and fund the copy and its overlap first."]
+                #[doc = "This neither constructs providers nor grants runtime activation."]
+                #[must_use]
+                pub fn project<F>(&self, _selected: F) -> Self
+                where F: Fn(&str) -> bool {
+                    let _authoring_settings = self;
+                    Self::default()
+                }
+            }
             impl<'de> ::serde::Deserialize<'de> for SettingsMap {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                     #[derive(::serde::Deserialize)]

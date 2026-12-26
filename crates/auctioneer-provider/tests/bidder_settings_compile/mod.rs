@@ -775,11 +775,72 @@ mod tests {
         }
     }
 
+    fn module_settings_projection_controls() -> TokenStream {
+        quote::quote! {
+            let authored = json!({
+                "general_settings": {
+                    "fake_general_settings": {"settings": {
+                        "threshold": 7_i64,
+                        "blocked_domains": ["example.net", "example.org"],
+                        "credential_reference": "fake_owned_reference"
+                    }},
+                    "fake_sibling_settings": {"settings": {"threshold": 13_i64}}
+                },
+                "enrichment_settings": {"fake_enrichment_settings": {"settings": {"require_banner": false}}},
+                "analytics_settings": {"fake_analytics_settings": {"settings": {"threshold": 19_i64}}}
+            });
+            let (general, enrichment, analytics) = {
+                let policy: ModulePolicy = serde_json::from_value(authored.clone()).unwrap();
+                let settings = policy.general_settings.as_ref().unwrap();
+                assert!(settings.fake_general_settings.is_some());
+                assert!(settings.fake_sibling_settings.is_some());
+                let primary = settings.project(|key| key == "fake_general_settings");
+                let sibling = settings.project(|key| key == "fake_sibling_settings");
+                let none = settings.project(|_| false);
+                let both = settings.project(|_| true);
+                assert_eq!(serde_json::to_value(&primary).unwrap(), json!({
+                    "fake_general_settings": {"settings": {
+                        "threshold": 7_i64,
+                        "blocked_domains": ["example.net", "example.org"],
+                        "credential_reference": "fake_owned_reference"
+                    }}
+                }));
+                assert_eq!(serde_json::to_value(sibling).unwrap(), json!({
+                    "fake_sibling_settings": {"settings": {"threshold": 13_i64}}
+                }));
+                assert_eq!(serde_json::to_value(none).unwrap(), json!({}));
+                assert_eq!(serde_json::to_value(both).unwrap(), authored["general_settings"]);
+                assert_eq!(serde_json::to_value(&policy).unwrap()["general_settings"], authored["general_settings"]);
+                (
+                    primary,
+                    policy.enrichment_settings.as_ref().unwrap().project(|key| key == "fake_enrichment_settings"),
+                    policy.analytics_settings.as_ref().unwrap().project(|key| key == "fake_analytics_settings"),
+                )
+            };
+            assert_eq!(serde_json::to_value(&general).unwrap(), json!({
+                "fake_general_settings": {"settings": {
+                    "threshold": 7_i64,
+                    "blocked_domains": ["example.net", "example.org"],
+                    "credential_reference": "fake_owned_reference"
+                }}
+            }));
+            assert_eq!(serde_json::to_value(&enrichment).unwrap(), authored["enrichment_settings"]);
+            assert_eq!(serde_json::to_value(&analytics).unwrap(), authored["analytics_settings"]);
+            assert_eq!(format!("{general:?}"), "ModuleSettings(<redacted>)");
+            assert_eq!(format!("{enrichment:?}"), "ModuleSettings(<redacted>)");
+            assert_eq!(format!("{analytics:?}"), "ModuleSettings(<redacted>)");
+            let empty = auctioneer_provider::module_settings::general::SettingsMap::default();
+            assert_eq!(serde_json::to_value(empty.project(|_| true)).unwrap(), json!({}));
+            println!("module settings projection controls passed");
+        }
+    }
+
     fn assert_module_settings_consumer(harness: &Harness) {
         let membership_controls = module_membership_controls();
         let callback_controls = module_callback_controls();
         let timing_controls = module_timing_controls();
         let registration_controls = module_registration_controls();
+        let projection_controls = module_settings_projection_controls();
         let source = quote::quote! {
             use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
             use auctioneer_provider::ModuleConfigError;
@@ -824,6 +885,7 @@ mod tests {
                 #callback_controls
                 #timing_controls
                 #registration_controls
+                #projection_controls
                 policy.general.bidder_request.clear();
                 policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
                 policy.validate().expect_err("inactive supplied settings are still validated");

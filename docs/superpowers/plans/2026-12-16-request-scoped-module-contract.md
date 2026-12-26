@@ -1494,6 +1494,22 @@ operation, and clear/discard on callback failure. Retain all frozen tests.
 These remain private test-staged components, not funded live integration;
 the next pushed head needs hosted GREEN and the unchanged complete matrix.
 
+Freeze the next typed-settings projection controls inside the existing
+`bidder_settings_compile` consumer, not a new child build or test target.
+The same generated role maps expose `project` with a selected-owner
+predicate. Before semantic implementation, publish its empty-map scaffold
+against literal primary-only, sibling-only, none and all selections, with
+both General entries present. Retain and compare the authoring policy, then
+drop its scope before reading projected General/enrichment/analytics values.
+Verify false/zero-capable typed fields, list contents, secret-reference
+ownership, redacted Debug, and selected-but-absent settings. Keep all existing
+consumer controls. Actual assertion failure, not missing-method compilation,
+is required RED. The eventual implementation copies only selected entries;
+it does not grant funding, construct a module or relax `ModulesUnavailable`.
+Batch the observed `c03d4392` native/guest field-pattern lint repair with
+this seed. Return the prepaid mask directly through the consumed transaction
+instead of destructuring an unused field; no allowance or assertion changes.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of
