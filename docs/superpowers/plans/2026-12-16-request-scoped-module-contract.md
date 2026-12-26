@@ -1859,6 +1859,15 @@ than cancelling this completed run or claiming its matrix was GREEN.
   later strict Clippy failed only on the two generated doc literals above;
   do not describe that whole job or matrix as passing. Retain these executed
   component results while rerunning unchanged full CI for the lexical repair.
+  The next strict pass at `b710be9c` confirmed the generated-doc correction,
+  then identified two alias-owner diagnostics in native and guest lanes:
+  missing backticks around BadInput in a doc line, and a 102-line resolver
+  against the existing 100-line lint. Correct the doc and extract the host
+  identifier admission into one small private helper: bound the alias name,
+  refuse its reserved-module collision, then bound the base. Preserve the
+  existing caller warning/drop and every namespace assertion; introduce no
+  allowance, new threshold or altered namespace/deadline semantics. Require
+  the same full hosted matrix on the fixing head.
 - [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,

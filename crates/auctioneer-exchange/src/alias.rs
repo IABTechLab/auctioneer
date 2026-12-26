@@ -119,7 +119,7 @@ impl ResolvedAliases {
 /// for being overlay-disabled — that is a no-op, not an error), or an
 /// `aliasgvlids` value outside `1..=u16::MAX`. Every one of those is a
 /// judgement on REQUEST-declared input, except reserved module names:
-/// those produce BadInput for either layer and never fall back to a host row.
+/// those produce `BadInput` for either layer and never fall back to a host row.
 pub fn resolve_aliases(
     req: &BidRequest,
     registry: &BidderRegistry,
@@ -175,11 +175,7 @@ pub fn resolve_aliases(
         if request_prebid.is_some_and(|prebid| prebid.aliases.contains_key(alias_name)) {
             continue;
         }
-        let bounded_name = validate_identifier(alias_name, "alias name").is_ok();
-        if bounded_name {
-            validate_module_alias_name(alias_name)?;
-        }
-        if !bounded_name || validate_identifier(base, "alias base").is_err() {
+        if !host_alias_identifiers_valid(alias_name, base)? {
             log::warn!("host alias exceeds the bidder identity byte limit; dropping alias");
             continue;
         }
@@ -253,6 +249,14 @@ pub fn resolve_aliases(
         disabled_warnings,
         dropped_alias_names,
     })
+}
+
+fn host_alias_identifiers_valid(name: &str, base: &str) -> Result<bool, AuctionError> {
+    if validate_identifier(name, "alias name").is_err() {
+        return Ok(false);
+    }
+    validate_module_alias_name(name)?;
+    Ok(validate_identifier(base, "alias base").is_ok())
 }
 
 fn validate_module_alias_name(name: &str) -> Result<(), AuctionError> {
