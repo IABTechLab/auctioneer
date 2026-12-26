@@ -465,6 +465,7 @@ mod tests {
     use quote::{ToTokens as _, quote};
     use serde_json::json;
     use std::collections::BTreeSet;
+    use std::fs;
     use std::path::Path;
 
     fn child<'a>(items: &'a [syn::Item], name: &str) -> &'a [syn::Item] {
@@ -690,6 +691,102 @@ mod tests {
             panic!("literal source binding");
         };
         assert_eq!(Path::new(&path.value()), source);
+    }
+
+    fn emitted_identity_names(generated: &syn::File) -> Vec<String> {
+        let functions = generated
+            .items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Fn(function) = item else {
+                    return None;
+                };
+                (function.sig.ident == "identities").then_some(function)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            functions.len(),
+            1,
+            "one unfiltered module identity table must be emitted"
+        );
+        let declaration = functions[0];
+        assert!(matches!(declaration.vis, syn::Visibility::Public(_)));
+        let expected: syn::Signature = syn::parse_quote! {
+            const fn identities() -> &'static [&'static str]
+        };
+        assert_eq!(
+            declaration.sig.to_token_stream().to_string(),
+            expected.to_token_stream().to_string()
+        );
+        assert_eq!(
+            declaration.block.stmts.len(),
+            1,
+            "identity discovery is data only"
+        );
+        let Some(syn::Stmt::Expr(expression, None)) = declaration.block.stmts.last() else {
+            panic!("the module identity table must return its static slice");
+        };
+        array_expression(expression)
+            .elems
+            .iter()
+            .map(|entry| {
+                let syn::Expr::Lit(value) = entry else {
+                    panic!("literal identity required");
+                };
+                let syn::Lit::Str(name) = &value.lit else {
+                    panic!("string identity required");
+                };
+                name.value()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn emitted_module_identity_table_includes_every_unlinked_definition() {
+        let fixture = Fixture::new();
+        fixture.add(Role::General, "fake_general_linked");
+        let reference = fixture.add(Role::General, "fake_general_reference");
+        Fixture::edit(&reference, Role::General, |row| {
+            row["factory"] = json!(false)
+        });
+        fs::remove_file(reference.join("mod.rs")).unwrap();
+        let gated = fixture.add(Role::Analytics, "fake_analytics_gated");
+        Fixture::edit(&gated, Role::Analytics, |row| {
+            row["required_feature"] = json!("fake_feature")
+        });
+        let excluded = fixture.add(Role::Enrichment, "fake_rtd_excluded");
+        Fixture::edit(&excluded, Role::Enrichment, |row| {
+            row["adapters"] = json!(["fastly"])
+        });
+        let found = scan(fixture.root()).unwrap();
+        assert_eq!(found.manifests().len(), 4);
+        assert_eq!(
+            found
+                .linked(Role::General, Adapter::Axum, &BTreeSet::new())
+                .len(),
+            1
+        );
+        assert!(
+            found
+                .linked(Role::Analytics, Adapter::Axum, &BTreeSet::new())
+                .is_empty()
+        );
+        assert!(
+            found
+                .linked(Role::Enrichment, Adapter::Axum, &BTreeSet::new())
+                .is_empty()
+        );
+        let generated =
+            syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+        assert_eq!(
+            emitted_identity_names(&generated),
+            [
+                "fake_analytics_gated",
+                "fake_general_linked",
+                "fake_general_reference",
+                "fake_rtd_excluded"
+            ]
+        );
     }
 
     #[test]

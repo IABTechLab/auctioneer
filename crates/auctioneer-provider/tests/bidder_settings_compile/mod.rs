@@ -885,6 +885,12 @@ mod tests {
                 #timing_controls
                 #registration_controls
                 #projection_controls
+                for name in ["fake_analytics_settings", "fake_enrichment_settings", "fake_general_settings", "fake_sibling_settings", "FAKE_SIBLING_SETTINGS", "fake_\u{017f}ibling_settings"] {
+                    assert!(auctioneer_provider::module_settings::is_reserved_name(name), "every declared role identity is reserved without activation: {name}");
+                }
+                for name in ["fake_general_settings_alias", "fake_general", "fake_missing"] {
+                    assert!(!auctioneer_provider::module_settings::is_reserved_name(name), "unrelated names must remain available: {name}");
+                }
                 policy.general.bidder_request.clear();
                 policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
                 policy.validate().expect_err("inactive supplied settings are still validated");

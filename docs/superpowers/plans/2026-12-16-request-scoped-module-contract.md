@@ -1540,6 +1540,24 @@ Require current-head hosted GREEN, not an inferred pass from reaching the
 marker. Batch this repair with a normal merge of main's two archive refreshes
 through `898320ad`; preserve their artifact bytes and the additive history.
 
+At fixing head `f7261720`, settings job `160809369887` completed successfully:
+`test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`
+and `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 370.76s`.
+Secure job `160809369995` passed, including the unchanged 363-case exchange
+binary (4.76s), all 21 view controls and all eight mask controls. Twenty-four
+of the 25 checks passed, including both independent schema source-proof jobs,
+every native feature lane, evidence producers, all guest checks and every
+application-artifact/packaging owner. The remaining schema compiler job
+`160809370068` failed strict Clippy, not a waived full-matrix pass: the
+canonical-TID negative-control match used a wildcard Stmt fallback.
+Its diagnostic names `work/caller/mod.rs:9703` and
+`clippy::wildcard_enum_match_arm`. Commit `ae20bbfe` replaces that fallback
+with all four explicit existing statement variants, preserving the guarded
+branches, panic, original assertions and lint policy. Hosted re-verification
+is required; no local Cargo or lint execution occurred.
+Batch the namespace tests-first seed below in the same normal push rather
+than cancelling this completed run or claiming its matrix was GREEN.
+
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
   Borrow `GeneralStages` only during construction; return an owned plan of
@@ -1722,6 +1740,60 @@ through `898320ad`; preserve their artifact bytes and the additive history.
   a handwritten list or a bidder vendor identity. Test exact and Unicode-
   folding collisions, independent disabled states, both alias paths and
   noncolliding positive controls before removing `ModulesUnavailable`.
+  Next tests-first namespace batch, frozen before hosted execution:
+  `bidder_collisions_reserve_every_module_even_when_it_cannot_link`,
+  `bidder_module_collisions_use_the_shared_unicode_folding_rule`, and
+  `emitted_module_identity_table_includes_every_unlinked_definition`.
+  Use the existing discovery fixtures and config unit owner, with exact/
+  Unicode-folded names, a middle-of-list public bidder collision, unrelated
+  adjacent positives and every role. Independently vary feature exclusion,
+  adapter exclusion and reference-only disposition. The generated identity
+  table must use all discovered definitions, not linked factories; this table
+  is data only and grants no serving eligibility. First publish the pure
+  discovery guard scaffold and the source-output control; keep the build,
+  host-alias and request-alias callers unwired until intended hosted RED.
+  Reuse the existing copied-core settings workspace for a real build control:
+  after the copied-core contract succeeds, add a reference-only, off-adapter
+  noncolliding General declaration and require a successful library build.
+  Replace only that owned fixture with a reference-only `fake_wire_base`
+  declaration, first asserting the public bidder definition is present, and
+  require the fixed namespace refusal from the real provider build. Remove
+  only the two owned fixture files/directories before the unchanged resource
+  variants. Preserve all original 32 cases, allocation assertions,
+  source/scratch/time/output caps and the same workspace; add no test target
+  or new child workspace. This prevents a unit-only guard from passing while
+  its build integration remains absent.
+  The existing typed module consumer additionally calls the actual public
+  `is_reserved_name` entrypoint for all four discovered role owners without
+  activation, uppercase/Unicode fold equivalents, and independent unrelated
+  suffix/prefix names. Its initial empty-table binding must execute RED, not
+  a missing-symbol compiler error. Inline provider predicate cases retain
+  separate literal present/absent table inputs. After RED, bind the public
+  predicate to the one generated unfiltered table; keep no empty-table
+  fallback. Add no output marker or weaken the consumer's exact stdout check.
+  Batch the actual alias callers into that same hosted RED checkpoint. Install
+  one local, reference-only, off-adapter fake_sibling declaration in the
+  existing copied-core workspace, without an executable file or active policy.
+  Freeze these four additional cases before execution:
+  config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners,
+  config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults,
+  generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback,
+  and generated_exchange_settings::tests::module_namespace_refuses_host_aliases_without_warning_or_silent_drop.
+  Increase only the exact complete dispatch census from 32 to 36, keeping every
+  original case and the zero/renamed/duplicate/failed-child refusal controls.
+  Resource-only filtered counts become 36 (37 for its zero-test refusal input);
+  neither allocation expectations nor resource populations/limits change.
+  Remove the owned reference fixture after the full caller run, before the
+  existing build-collision and resource variants. Cover exact, uppercase and
+  Unicode-folded collisions, disabled name/base, unknown base, request-over-host
+  precedence, both product/operator policy origins, no callbacks/construction,
+  and independent noncolliding positives. Keep runtime callers unchanged in
+  the seed; require intended executed RED before wiring the shared predicate.
+  Run the copied-core contract to completion and retain its complete output,
+  then execute the build-collision control before asserting the retained child
+  exit/census. This batches independent failing branches into one hosted run;
+  every original status/census assertion still executes on GREEN. On RED,
+  label later resource variants not run rather than calling them passing.
 - [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,

@@ -19,7 +19,8 @@ mod tests {
         fs,
         io::{Write as _, stderr},
         panic::catch_unwind,
-        path::Path,
+        path::{Path, PathBuf},
+        str::from_utf8,
     };
 
     fn copy(source: &Path, destination: &Path) {
@@ -53,11 +54,69 @@ mod tests {
             ],
             true,
         );
-        require_success(&output, "fake generated-settings contract");
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        reconcile_tests(&stdout);
+        let stdout = from_utf8(&output.stdout).unwrap();
         writeln!(stderr(), "{stdout}").unwrap();
+        let reference = workspace.bidder().join("src/general/fake_sibling");
+        fs::remove_file(reference.join("general.toml")).unwrap();
+        fs::remove_dir(reference).unwrap();
+        check_reference_module_bidder_collision(&workspace);
+        require_success(&output, "fake generated-settings contract");
+        reconcile_tests(stdout);
         run_catalog_resource_variants(&workspace);
+    }
+
+    fn reference_module(workspace: &BuildWorkspace, key: &str) -> PathBuf {
+        let directory = workspace.bidder().join("src/general").join(key);
+        fs::create_dir_all(&directory).unwrap();
+        let declaration = serde_json::json!({
+            "key": key, "role": "general", "factory": false,
+            "adapters": ["fastly"], "resource_contract": "fake_namespace_contract",
+            "stages": {"bidder_request": {"facts": [], "may_add_blocking": false}},
+            "provenance": {"origin": "local"}
+        });
+        fs::write(
+            directory.join("general.toml"),
+            toml::to_string(&declaration).unwrap(),
+        )
+        .unwrap();
+        directory
+    }
+
+    fn check_reference_module_bidder_collision(workspace: &BuildWorkspace) {
+        let bidder_manifest: toml::Value = toml::from_str(
+            &fs::read_to_string(
+                workspace
+                    .bidder()
+                    .join("src/bidders/fake_integer_probe/bidder.toml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            bidder_manifest["definitions"]
+                .as_table()
+                .unwrap()
+                .contains_key("fake_wire_base")
+        );
+        let unrelated = reference_module(workspace, "fake_unrelated_reference");
+        let positive = workspace.cargo_package("auctioneer-provider", "build", &["--lib"], true);
+        require_success(&positive, "unlinked noncolliding module declaration");
+        fs::remove_file(unrelated.join("general.toml")).unwrap();
+        fs::remove_dir(unrelated).unwrap();
+
+        let collision = reference_module(workspace, "fake_wire_base");
+        let negative = workspace.cargo_package("auctioneer-provider", "build", &["--lib"], true);
+        let diagnostic = String::from_utf8(negative.stderr).unwrap();
+        assert!(
+            !negative.status.success(),
+            "the real build must reject the reference-only module/public bidder collision: {diagnostic}"
+        );
+        assert!(
+            diagnostic.contains("module identity collides with public bidder identity"),
+            "the refusal must come from the namespace guard: {diagnostic}"
+        );
+        fs::remove_file(collision.join("general.toml")).unwrap();
+        fs::remove_dir(collision).unwrap();
     }
 
     const RESOURCE_TEST: &str = "sdk_validation_catalog_scratch_fits_config_charge";
@@ -168,9 +227,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 32 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -295,9 +354,16 @@ mod tests {
             .into(),
         );
         fs::write(string_manifest, toml::to_string(&declaration).unwrap()).unwrap();
+        let reference = reference_module(workspace, "fake_sibling");
+        assert!(reference.join("general.toml").is_file());
+        assert!(!reference.join("mod.rs").exists());
     }
 
-    const EXPECTED_TESTS: [&str; 32] = [
+    const EXPECTED_TESTS: [&str; 36] = [
+        "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
+        "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
+        "generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback",
+        "generated_exchange_settings::tests::module_namespace_refuses_host_aliases_without_warning_or_silent_drop",
         "compiled_sdk::sdk_and_typed_paths_dispatch_discovered_callbacks_once_with_real_compiled_aliases",
         "compiled_sdk::sdk_and_typed_paths_reject_bindings_before_any_discovered_callback",
         "compiled_sdk::sdk_and_typed_paths_check_disabled_and_shadowed_supplied_settings",
@@ -346,7 +412,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -368,7 +434,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -382,7 +448,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -405,7 +471,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -413,7 +479,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 32 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

@@ -1595,6 +1595,73 @@ mod config_callbacks {
     }
 
     #[test]
+    fn module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners() {
+        let before = auctioneer_provider::fake_synthetic::factory_calls();
+        assert!(observations().is_empty());
+        assert!(auctioneer_provider::general::registrations().is_empty());
+        let catalog = public_plan(false, false);
+        let bidders = overrides(json!({"fake_base": {"enabled": false}}));
+        for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
+            for base in ["fake_base", "fake_unknown"] {
+                let aliases = BTreeMap::from([(name.into(), base.into())]);
+                assert_eq!(
+                    validate_bidder_configuration(&bidders, &aliases, &catalog),
+                    Err(BidderConfigurationError::NamespaceCollision),
+                    "reserved names must refuse before inactive or unknown bases"
+                );
+                assert!(observations().is_empty());
+            }
+        }
+        let aliases = BTreeMap::from([("fake_sibling_alias".into(), "fake_base".into())]);
+        assert_eq!(
+            validate_bidder_configuration(&bidders, &aliases, &catalog),
+            Ok(())
+        );
+        let seen = observations();
+        assert_eq!(seen.len(), 1);
+        assert!(!seen[0].enabled);
+        assert_eq!(auctioneer_provider::fake_synthetic::factory_calls(), before);
+    }
+
+    #[test]
+    fn effective_policy_rejects_module_aliases_from_operator_and_product_defaults() {
+        assert!(observations().is_empty());
+        let before = auctioneer_provider::fake_synthetic::factory_calls();
+        let catalog = public_plan(false, false);
+        let account = auctioneer_config_data::product_account_default();
+        for from_operator in [false, true] {
+            let mut product_host = auctioneer_config_data::product_host_default().clone();
+            product_host.aliases.clear();
+            let mut policy: auctioneer_core::config::policy::OperatorPolicy =
+                serde_json::from_value(json!({"schema_version": 1_u64})).unwrap();
+            if from_operator {
+                policy.host.aliases = Some(BTreeMap::from([(
+                    "fake_sibling".into(),
+                    "fake_base".into(),
+                )]));
+            } else {
+                product_host
+                    .aliases
+                    .insert("fake_sibling".into(), "fake_base".into());
+            }
+            assert!(policy.modules.is_none());
+            assert_eq!(
+                auctioneer_core::config::validation::validate_effective_operator_policy(
+                    &policy,
+                    &product_host,
+                    account,
+                    &catalog,
+                ),
+                Err(PolicyValidationError::Bidder(
+                    BidderConfigurationError::NamespaceCollision
+                ))
+            );
+            assert!(observations().is_empty());
+        }
+        assert_eq!(auctioneer_provider::fake_synthetic::factory_calls(), before);
+    }
+
+    #[test]
     fn complete_policy_validation_preserves_generated_settings_and_owner_refusals() {
         assert!(observations().is_empty());
         let before = auctioneer_provider::fake_synthetic::factory_calls();

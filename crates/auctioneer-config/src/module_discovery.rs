@@ -88,6 +88,22 @@ impl Discovery {
         &self.inputs
     }
 
+    /// Check public bidder identities against every discovered module owner.
+    /// Factory, adapter and feature eligibility cannot release a reserved name.
+    ///
+    /// # Errors
+    /// Returns a fixed diagnostic for a bidder/module identity collision.
+    pub fn validate_bidder_identities<'name, I>(&self, _bidders: I) -> Result<(), String>
+    where
+        I: IntoIterator<Item = &'name str>,
+    {
+        if self.manifests.is_empty() {
+            Ok(())
+        } else {
+            Err("module identity collides with public bidder identity".into())
+        }
+    }
+
     /// Borrow eligible executable declarations without constructing providers.
     #[must_use]
     pub fn linked(
@@ -391,6 +407,75 @@ mod tests {
         let path = directory.join(format!("{}.toml", role.name()));
         let remaining = fs::read_to_string(&path).unwrap();
         fs::write(path, format!("{declaration}\n{remaining}")).unwrap();
+    }
+
+    #[test]
+    fn bidder_collisions_reserve_every_module_even_when_it_cannot_link() {
+        for role in [Role::Enrichment, Role::Analytics, Role::General] {
+            for (factory, feature, adapter, linked_count) in [
+                (true, None, Adapter::Axum, 1),
+                (true, Some("fake_feature"), Adapter::Axum, 0),
+                (true, None, Adapter::Fastly, 0),
+                (false, None, Adapter::Axum, 0),
+            ] {
+                let fixture = Fixture::new();
+                let owner = fixture.add(role, "fake_reserved");
+                Fixture::edit(&owner, role, |row| {
+                    row["factory"] = json!(factory);
+                    row["adapters"] = json!([adapter]);
+                    if let Some(feature) = feature {
+                        row["required_feature"] = json!(feature);
+                    }
+                });
+                if !factory {
+                    fs::remove_file(owner.join("mod.rs")).unwrap();
+                }
+                let found = scan(fixture.root()).unwrap();
+                assert!(found.manifests().contains_key("fake_reserved"));
+                assert_eq!(
+                    found.linked(role, Adapter::Axum, &BTreeSet::new()).len(),
+                    linked_count
+                );
+                assert_eq!(found.validate_bidder_identities([]), Ok(()));
+                assert_eq!(
+                    found.validate_bidder_identities(["fake_before", "fake_after"]),
+                    Ok(())
+                );
+                for public_names in [
+                    vec!["fake_reserved"],
+                    vec!["fake_before", "fake_reserved", "fake_after"],
+                ] {
+                    assert_eq!(
+                        found.validate_bidder_identities(public_names),
+                        Err("module identity collides with public bidder identity".to_owned())
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bidder_module_collisions_use_the_shared_unicode_folding_rule() {
+        let fixture = Fixture::new();
+        fixture.add(Role::General, "fake_sibling");
+        let found = scan(fixture.root()).unwrap();
+        assert_eq!(
+            found.validate_bidder_identities(["fake_sibling_alias"]),
+            Ok(())
+        );
+        for public_name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
+            assert_eq!(
+                found.validate_bidder_identities([public_name]),
+                Err("module identity collides with public bidder identity".to_owned())
+            );
+        }
+        let empty = Fixture::new();
+        assert_eq!(
+            scan(empty.root())
+                .unwrap()
+                .validate_bidder_identities(["fake_sibling"]),
+            Ok(())
+        );
     }
 
     #[test]

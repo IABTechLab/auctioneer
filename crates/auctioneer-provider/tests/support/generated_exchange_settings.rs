@@ -8,9 +8,9 @@ mod tests {
     };
     use auctioneer_exchange::test_support::response_budgets;
     use auctioneer_exchange::{
-        AccountSource, AuctionContext, AuctionDeadline, AuctionPlan, BidderCall, BidderCallResult,
-        BidderFanout, FanoutInternalError, ResolvedAccount, resolve_aliases, run_auction,
-        scrub::DisclosureAudit,
+        AccountSource, AuctionContext, AuctionDeadline, AuctionError, AuctionPlan, BidderCall,
+        BidderCallResult, BidderFanout, FanoutInternalError, ResolvedAccount, resolve_aliases,
+        run_auction, scrub::DisclosureAudit,
     };
     use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare};
     use auctioneer_privacy::{gcl::Gcl, gvl::GvlStore};
@@ -85,6 +85,91 @@ mod tests {
                 .expect("unique test bidder");
         }
         registry
+    }
+
+    #[test]
+    fn module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback() {
+        let seen = Seen::default();
+        let shadowed = Seen::default();
+        let registry = registry_with_shadowed_name(&seen, &shadowed);
+        assert!(auctioneer_provider::general::registrations().is_empty());
+        for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
+            for base in ["fake_fx", "fake_unknown"] {
+                for disabled_name in [None, Some(name), Some("fake_fx")] {
+                    let request = serde_json::from_value(json!({
+                        "id": "fake_alias_namespace", "imp": [],
+                        "ext": {"prebid": {"aliases": {(name): base}}}
+                    }))
+                    .unwrap();
+                    let disabled = disabled_name.into_iter().map(Into::into).collect();
+                    let host = BTreeMap::from([(name.into(), "fake_fx".into())]);
+                    let error = resolve_aliases(&request, &registry, &disabled, &host).unwrap_err();
+                    assert!(
+                        matches!(error, AuctionError::BadInput(ref message)
+                        if message == "alias name collides with module identity"),
+                        "{error:?}"
+                    );
+                }
+            }
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(shadowed.lock().unwrap().is_empty());
+        let request = serde_json::from_value(json!({
+            "id": "fake_alias_namespace", "imp": [],
+            "ext": {"prebid": {"aliases": {"fake_sibling_alias": "fake_fx"}}}
+        }))
+        .unwrap();
+        let resolved =
+            resolve_aliases(&request, &registry, &BTreeSet::new(), &BTreeMap::new()).unwrap();
+        assert_eq!(
+            resolved
+                .map
+                .bases
+                .get("fake_sibling_alias")
+                .unwrap()
+                .as_str(),
+            "fake_fx"
+        );
+        assert!(resolved.disabled_warnings.is_empty());
+        assert!(resolved.dropped_alias_names.is_empty());
+    }
+
+    #[test]
+    fn module_namespace_refuses_host_aliases_without_warning_or_silent_drop() {
+        let seen = Seen::default();
+        let shadowed = Seen::default();
+        let registry = registry_with_shadowed_name(&seen, &shadowed);
+        let request =
+            serde_json::from_value(json!({"id": "fake_alias_namespace", "imp": []})).unwrap();
+        for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
+            for base in ["fake_fx", "fake_unknown"] {
+                for disabled_name in [None, Some(name), Some("fake_fx")] {
+                    let disabled = disabled_name.into_iter().map(Into::into).collect();
+                    let host = BTreeMap::from([(name.into(), base.into())]);
+                    let error = resolve_aliases(&request, &registry, &disabled, &host).unwrap_err();
+                    assert!(
+                        matches!(error, AuctionError::BadInput(ref message)
+                        if message == "alias name collides with module identity"),
+                        "{error:?}"
+                    );
+                }
+            }
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(shadowed.lock().unwrap().is_empty());
+        let host = BTreeMap::from([("fake_sibling_alias".into(), "fake_fx".into())]);
+        let resolved = resolve_aliases(&request, &registry, &BTreeSet::new(), &host).unwrap();
+        assert_eq!(
+            resolved
+                .map
+                .bases
+                .get("fake_sibling_alias")
+                .unwrap()
+                .as_str(),
+            "fake_fx"
+        );
+        assert!(resolved.disabled_warnings.is_empty());
+        assert!(resolved.dropped_alias_names.is_empty());
     }
 
     fn drive(
