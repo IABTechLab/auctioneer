@@ -1,4 +1,4 @@
-//! Closed General disclosure and derived-routing authorization contracts.
+//! Closed module disclosure and derived-routing authorization contracts.
 //!
 //! Local disclosure reuses the originating resolved privacy state. These pure
 //! decisions do not query a host, construct a provider or authorize activation.
@@ -210,8 +210,8 @@ impl DerivedReadSet {
     }
 }
 
-/// Closed effective grants for an ordinary recipient. The checked evaluator
-/// remains fail-closed while its tests-first controls await execution.
+/// Closed effective grants issued by the checked ordinary-recipient evaluator
+/// from the originating resolved privacy state and explicit host ceilings.
 /// There is no public permissive constructor, default, field access or mutator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecipientGrants {

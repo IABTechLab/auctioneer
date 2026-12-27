@@ -278,21 +278,7 @@ fn validate(
             .recipient
             .as_ref()
             .ok_or("transmitting module requires a recipient")?;
-        if recipient.vendor_id == 0
-            || recipient.purposes.is_empty()
-            || !distinct(&recipient.purposes)
-            || !distinct(&recipient.legitimate_interests)
-            || !distinct(&recipient.special_features)
-            || recipient
-                .purposes
-                .iter()
-                .chain(&recipient.legitimate_interests)
-                .any(|id| !(1..=10).contains(id))
-            || recipient
-                .special_features
-                .iter()
-                .any(|id| !(1..=12).contains(id))
-        {
+        if !recipient.requirements().is_valid() {
             return Err("module recipient requirements invalid".into());
         }
     }

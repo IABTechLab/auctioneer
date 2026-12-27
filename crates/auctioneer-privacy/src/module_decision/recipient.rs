@@ -1,7 +1,12 @@
 //! Ordinary module recipient authorization uses the original resolved context.
 
 use super::{GeoMode, RecipientGrants};
-use crate::{Component, HostRestrictions, PrivacyContext};
+use crate::gvl::Vendor;
+use crate::purposes::{
+    EnforceFlags, consent_established, effective_publisher_restriction, li_established,
+};
+use crate::resolve::SPECIAL_FEATURE_GEO;
+use crate::{Activity, Component, HostRestrictions, PrivacyContext};
 use auctioneer_config_data::modules::RecipientRequirements;
 
 /// Fixed refusal categories; no configuration or protected values are retained.
@@ -19,19 +24,128 @@ pub enum RecipientUnavailable {
 
 pub(super) fn evaluate(
     context: &PrivacyContext,
-    _component: Component<'_>,
+    component: Component<'_>,
     requirements: &RecipientRequirements<'_>,
     host: Option<HostRestrictions>,
 ) -> Result<RecipientGrants, RecipientUnavailable> {
     if !requirements.is_valid() {
         return Err(RecipientUnavailable::Requirements);
     }
-    host.ok_or(RecipientUnavailable::HostCeiling)?;
-    if context.enforcement_active {
-        Err(RecipientUnavailable::Regulatory)
-    } else {
-        Ok(denied())
+    let activity = match component {
+        Component::Rtd(_) => Activity::EnrichUfpd,
+        Component::Analytics(_) => Activity::ReportAnalytics,
+        Component::Bidder(_) | Component::General(_) => return Err(RecipientUnavailable::Role),
+    };
+    let ceilings = host.ok_or(RecipientUnavailable::HostCeiling)?;
+    let vendor = context
+        .gvl
+        .vendor(requirements.vendor_id)
+        .ok_or(RecipientUnavailable::Regulatory)?;
+    if vendor.is_deleted_at(context.authorization_now) {
+        return Err(RecipientUnavailable::Regulatory);
     }
+    if !legal_basis(context, requirements, vendor)?
+        || !ceilings.allow_fetch
+        || !context.activity_allow(activity, component)
+    {
+        return Ok(denied());
+    }
+    let ccpa = context.ccpa_should_enforce();
+    let allow_user_fpd = !context.independent.coppa
+        && ceilings.allow_user_fpd
+        && context.activity_allow(Activity::TransmitUfpd, component);
+    let geo = if context.independent.coppa {
+        GeoMode::RemoveAll
+    } else if ccpa
+        || context.independent.lmt
+        || !ceilings.allow_precise_geo
+        || !context.activity_allow(Activity::TransmitPreciseGeo, component)
+        || !exact_geo_authorized(context, requirements, vendor)
+    {
+        GeoMode::Coarsen
+    } else {
+        GeoMode::Pass
+    };
+    Ok(RecipientGrants {
+        allow_work: true,
+        allow_ids: allow_user_fpd && ceilings.allow_ids && !ccpa && !context.independent.lmt,
+        allow_user_fpd,
+        allow_tid: ceilings.allow_tid && context.activity_allow(Activity::TransmitTid, component),
+        geo,
+    })
+}
+
+fn legal_basis(
+    context: &PrivacyContext,
+    requirements: &RecipientRequirements<'_>,
+    vendor: &Vendor,
+) -> Result<bool, RecipientUnavailable> {
+    const ENFORCED: EnforceFlags = EnforceFlags {
+        enforce_purpose: true,
+        enforce_vendors: true,
+    };
+    if !context.enforcement_active {
+        return Ok(true);
+    }
+    if !context.consent_usable {
+        return Err(RecipientUnavailable::Regulatory);
+    }
+    let tcf = context
+        .tcf
+        .as_deref()
+        .ok_or(RecipientUnavailable::Regulatory)?;
+    // Required bases reuse the shared legs, not bidder-name exceptions or
+    // basic-enforcement downgrades. Publisher restrictions stay in those legs.
+    for (is_li, purposes) in [
+        (false, requirements.purposes),
+        (true, requirements.legitimate_interests),
+    ] {
+        for purpose in purposes {
+            let restriction = effective_publisher_restriction(
+                context.tcf.as_ref(),
+                *purpose,
+                requirements.vendor_id,
+            );
+            let established = if is_li {
+                li_established(
+                    tcf,
+                    vendor,
+                    *purpose,
+                    requirements.vendor_id,
+                    ENFORCED,
+                    restriction,
+                )
+            } else {
+                consent_established(
+                    tcf,
+                    vendor,
+                    *purpose,
+                    requirements.vendor_id,
+                    ENFORCED,
+                    restriction,
+                )
+            };
+            if !established {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn exact_geo_authorized(
+    context: &PrivacyContext,
+    requirements: &RecipientRequirements<'_>,
+    vendor: &Vendor,
+) -> bool {
+    !context.enforcement_active
+        || !context.sf1_enforced
+        || (requirements.special_features.contains(&SPECIAL_FEATURE_GEO)
+            && vendor.special_features.contains(&SPECIAL_FEATURE_GEO)
+            && context
+                .tcf
+                .as_deref()
+                .is_some_and(|tcf| tcf.special_feature_optins.contains(&SPECIAL_FEATURE_GEO)))
 }
 
 const fn denied() -> RecipientGrants {

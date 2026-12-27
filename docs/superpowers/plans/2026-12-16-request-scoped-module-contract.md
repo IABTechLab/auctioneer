@@ -1199,7 +1199,7 @@ source-proof manifest, recognizers and completion/refusal controls.
 The private minimized view builder belongs in exchange `src/general/view.rs`
 under its ordinary `general` module; its full fact/requiredness/precision
 matrix is inline unit coverage, not another conformance target.
-Privacy's `src/module_decision.rs` owns the General local evaluator and
+Privacy's `src/module_decision/mod.rs` owns the General local evaluator and
 derived-analytics gate; inline units there vary real resolved TCF/regulatory/
 activity/host inputs and neutral closed reader/recipient declarations/grants.
 The view builder consumes resolved disclosure and does not re-evaluate TCF.
@@ -1706,6 +1706,39 @@ than cancelling this completed run or claiming its matrix was GREEN.
   secure's dependent privacy build alone is not execution of these controls.
   Preserve all existing targets, jobs, assertions, workload limits and funding.
   This component cannot close the live recipient/caller/funding requirement.
+  Hosted seed `83903ae3` passed formatting, then strict Clippy required the
+  existing General owner to move from `module_decision.rs` to
+  `module_decision/mod.rs` when the ordinary-recipient child was added.
+  Apply that conventional move without a path attribute, lint allowance or
+  assertion change. No semantic RED is credited from the lint failure.
+  Actual declaration RED at `83903ae3`: secure job `160852729522`,
+  `cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`,
+  exited 101 after
+  `test result: FAILED. 477 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.59s`.
+  The new shape control reached its empty-purpose assertion; the complete-
+  vocabulary positive and all existing discovery controls passed. Later
+  invalid rows in that first failing loop were not yet executed. Replace
+  the scaffold with a bounded, allocation-free distinct-ID check using the
+  existing vocabulary and make manifest discovery borrow that same owner.
+  Preserve the fixed discovery error and every existing assertion. Privacy
+  authorization RED/GREEN and final full-matrix verification remain required.
+  Actual recipient RED at the same seed: default workspace job
+  `160852729528` ran the unchanged no-fail-fast workspace command (exit 101).
+  The privacy binary reported
+  `test result: FAILED. 316 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s`.
+  Insecure workspace job `160852729705` independently reported the same
+  316/16 split (2.62s). All 17 new cases executed: the deleted-authority
+  refusal passed; the other 16 reached the intended deny/refusal scaffold,
+  after their real resolver/setup preconditions, rather than a build error.
+  All original 315 privacy cases passed. Later rows after an early assertion
+  still need GREEN execution and are not claimed covered by the RED result.
+  Implement consent/LI requirements through the unchanged shared basis legs
+  and publisher restriction lookup, with both enforcement flags true and no
+  bidder-only bypass. Keep work, independent transmission domains and SF1
+  separate; retain the original resolved context and explicit host answer.
+  Do not introduce another consent parse, permissive constructor or fallback.
+  This API does not activate modules or fund their callers. Full hosted GREEN
+  and independently reviewed live ownership remain undelivered requirements.
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly
@@ -1880,7 +1913,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   - [x] Implement their single-table hard cut after the recorded failures.
   - [x] Verify all 36 actual copied-core cases, both consumer/build controls,
     and the unchanged allocation variants at `ae703eb2`, as recorded below.
-  - [ ] Verify the complete hosted matrix on the final lint-fixing head.
+  - [x] Verify the complete hosted matrix on the final lint-fixing head.
     Keep the enclosing namespace/Task-7 acceptance unchecked until then.
   At `ae703eb2`, strict hosted Clippy identified two needless raw-string
   literals in the generated identity function's documentation. Quoted `///`
@@ -1911,6 +1944,14 @@ than cancelling this completed run or claiming its matrix was GREEN.
   existing caller warning/drop and every namespace assertion; introduce no
   allowance, new threshold or altered namespace/deadline semantics. Require
   the same full hosted matrix on the fixing head.
+  At `1c28dc7f`, all 25 hosted checks completed successfully. Settings job
+  `160841149818` passed the existing settings script (exit 0), including
+  `test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s`
+  and `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 399.12s`.
+  Native feature lanes, both schema source owners, all compiler/artifact
+  owners and guest/packaging checks passed. This closes the namespace
+  component, not the enclosing live Task-7/recipient/funding requirement or
+  the later recipient tests-first checkpoint's own RED/GREEN obligations.
 - [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,

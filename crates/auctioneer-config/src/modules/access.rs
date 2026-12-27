@@ -41,7 +41,31 @@ impl RecipientRequirements<'_> {
     #[must_use]
     pub fn is_valid(&self) -> bool {
         self.vendor_id != 0
+            && !self.purposes.is_empty()
+            && distinct_ids(self.purposes, 10)
+            && distinct_ids(self.legitimate_interests, 10)
+            && distinct_ids(self.special_features, 12)
     }
+}
+
+fn distinct_ids(ids: &[u8], maximum: u8) -> bool {
+    if ids.len() > usize::from(maximum) {
+        return false;
+    }
+    let mut seen = 0_u16;
+    for id in ids {
+        if !(1..=maximum).contains(id) {
+            return false;
+        }
+        let Some(bit) = 1_u16.checked_shl(u32::from(*id)) else {
+            return false;
+        };
+        if seen & bit != 0 {
+            return false;
+        }
+        seen |= bit;
+    }
+    true
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 )]
 
 use crate::bidder_manifest::{EndpointSchema, Provenance};
-use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs};
+use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs, RecipientRequirements};
 use crate::object::{
     ObjectFields, deserialize_fields, deserialize_object, deserialize_optional_object,
 };
@@ -53,6 +53,19 @@ pub struct Recipient {
     pub legitimate_interests: Vec<u8>,
     #[serde(default)]
     pub special_features: Vec<u8>,
+}
+
+impl Recipient {
+    /// Borrow the declaration for the shared shape and privacy boundaries.
+    #[must_use]
+    pub fn requirements(&self) -> RecipientRequirements<'_> {
+        RecipientRequirements {
+            vendor_id: self.vendor_id,
+            purposes: &self.purposes,
+            legitimate_interests: &self.legitimate_interests,
+            special_features: &self.special_features,
+        }
+    }
 }
 
 /// Module field kinds do not widen the established bidder schema.
