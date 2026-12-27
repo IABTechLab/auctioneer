@@ -2,7 +2,12 @@
 
 use crate::context::RequestConstructionLimits;
 use auctioneer_openrtb::types::bid_request::BidRequest;
-use auctioneer_provider::enrichment::{ContextualFacts, ContextualPatch};
+use auctioneer_openrtb::types::inventory::Site;
+use auctioneer_provider::enrichment::{ContentContext, ContextualFacts, ContextualPatch};
+use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight};
+use auctioneer_runtime::serialized_json_bytes;
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ContextualError {
@@ -12,8 +17,80 @@ enum ContextualError {
 }
 
 fn facts(request: &BidRequest) -> Result<ContextualFacts<'_>, ContextualError> {
-    let _: &BidRequest = request;
-    Err(ContextualError::Malformed)
+    let Some(site) = request.site.as_ref() else {
+        return Ok(ContextualFacts {
+            site_domain: None,
+            content_context: None,
+        });
+    };
+    Ok(ContextualFacts {
+        site_domain: site.domain.as_deref(),
+        content_context: existing_context(publisher_content(site)?)?,
+    })
+}
+
+fn publisher_content(site: &Site) -> Result<Option<&Map<String, Value>>, ContextualError> {
+    site.other
+        .get("content")
+        .map(|value| value.as_object().ok_or(ContextualError::Malformed))
+        .transpose()
+}
+
+fn existing_context(
+    content: Option<&Map<String, Value>>,
+) -> Result<Option<ContentContext>, ContextualError> {
+    content
+        .and_then(|object| object.get("context"))
+        .map(|value| {
+            let code = value.as_i64().ok_or(ContextualError::Malformed)?;
+            ContentContext::try_from(code).map_err(|_error| ContextualError::Malformed)
+        })
+        .transpose()
+}
+
+#[derive(Serialize)]
+struct ContentMember {
+    context: ContentContext,
+}
+
+fn member_bytes<T: Serialize>(
+    key: &str,
+    value: &T,
+    has_members: bool,
+) -> Result<u64, ContextualError> {
+    let key_bytes = serialized_json_bytes(key).map_err(|_error| ContextualError::Construction)?;
+    let value_bytes =
+        serialized_json_bytes(value).map_err(|_error| ContextualError::Construction)?;
+    // Quoted key and value are measured; only colon and an optional comma remain.
+    key_bytes
+        .checked_add(1)
+        .and_then(|bytes| bytes.checked_add(value_bytes))
+        .and_then(|bytes| bytes.checked_add(u64::from(has_members)))
+        .ok_or(ContextualError::Construction)
+}
+
+fn ensure_growth(
+    request: &BidRequest,
+    limits: RequestConstructionLimits,
+    added_nodes: u64,
+    added_bytes: u64,
+) -> Result<(), ContextualError> {
+    // The flat integer fill creates no container deeper than root/site/content.
+    // Inspect the entire original tree, including opaque siblings, at the existing cap.
+    let stats = preflight(request, limits.max_nodes, MAX_CONSTRUCTION_DEPTH)
+        .map_err(|_error| ContextualError::Construction)?;
+    let nodes = stats
+        .nodes
+        .checked_add(added_nodes)
+        .ok_or(ContextualError::Construction)?;
+    let bytes = serialized_json_bytes(request)
+        .map_err(|_error| ContextualError::Construction)?
+        .checked_add(added_bytes)
+        .ok_or(ContextualError::Construction)?;
+    if nodes > limits.max_nodes || bytes > limits.max_serialized_bytes {
+        return Err(ContextualError::Construction);
+    }
+    Ok(())
 }
 
 fn apply(
@@ -21,8 +98,49 @@ fn apply(
     patch: ContextualPatch,
     limits: RequestConstructionLimits,
 ) -> Result<(), ContextualError> {
-    let _: (&mut BidRequest, ContextualPatch, RequestConstructionLimits) = (request, patch, limits);
-    Err(ContextualError::Malformed)
+    let Some(context) = patch.site_content_context else {
+        return Ok(());
+    };
+    let site = request.site.as_ref().ok_or(ContextualError::NoSite)?;
+    let content = publisher_content(site)?;
+    if let Some(existing) = existing_context(content)? {
+        if existing != context {
+            return Err(ContextualError::Malformed);
+        }
+        return ensure_growth(request, limits, 0, 0);
+    }
+    let (added_nodes, added_bytes) = match content {
+        // Existing content adds only the context key and integer value.
+        Some(object) => (2, member_bytes("context", &context, !object.is_empty())?),
+        None => {
+            let site_bytes =
+                serialized_json_bytes(site).map_err(|_error| ContextualError::Construction)?;
+            // New content adds its key/object plus the context key/integer.
+            (
+                4,
+                member_bytes("content", &ContentMember { context }, site_bytes != 2)?,
+            )
+        }
+    };
+    ensure_growth(request, limits, added_nodes, added_bytes)?;
+
+    // No mutation or allocation precedes whole-proposal admission. There is
+    // no callback/await between that check and this single field insertion.
+    let destination = request.site.as_mut().ok_or(ContextualError::NoSite)?;
+    match destination.other.get_mut("content") {
+        Some(Value::Object(object)) => {
+            object.insert("context".into(), Value::from(i64::from(context)));
+        }
+        Some(_) => return Err(ContextualError::Malformed),
+        None => {
+            let mut object = Map::new();
+            object.insert("context".into(), Value::from(i64::from(context)));
+            destination
+                .other
+                .insert("content".into(), Value::Object(object));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -38,7 +156,9 @@ mod tests {
     use serde_json::{Value, json};
 
     fn with_site(site: Value) -> BidRequest {
-        serde_json::from_value(json!({"id":"auction", "site":site})).unwrap()
+        let mut wire = json!({"id":"auction"});
+        wire["site"] = site;
+        serde_json::from_value(wire).unwrap()
     }
 
     fn limits() -> RequestConstructionLimits {
@@ -106,10 +226,10 @@ mod tests {
             wire.as_object_mut()
                 .unwrap()
                 .extend(inventory.as_object().unwrap().clone());
-            let request: BidRequest = serde_json::from_value(wire).unwrap();
-            let actual = facts(&request).unwrap();
-            assert_eq!(actual.site_domain, None);
-            assert_eq!(actual.content_context, None);
+            let inventory_request: BidRequest = serde_json::from_value(wire).unwrap();
+            let inventory_facts = facts(&inventory_request).unwrap();
+            assert_eq!(inventory_facts.site_domain, None);
+            assert_eq!(inventory_facts.content_context, None);
         }
     }
 

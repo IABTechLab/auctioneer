@@ -2178,6 +2178,34 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   funding. The separate depth-criterion clarification remains pending: this
   batch does not weaken it, claim an unreachable patch-induced overflow, or
   replace the required live fake/alias/receiver, authorization and funding cases.
+  Strict hosted Clippy at `1ff1746a` found three fixture-only diagnostics:
+  the site constructor's `json!` borrowed its by-value argument, and the
+  no-fallback case reused two unrelated binding names. Move the site value
+  directly into the synthetic wire object and name the app/DOOH result
+  distinctly. Keep every assertion, input, case and lint setting unchanged;
+  these diagnostics do not substitute for the intended assertion RED.
+
+  Actual contextual transaction RED at `1ff1746a`, run `52166352052`,
+  secure job `161310976907`: the unchanged provider/exchange/core all-target
+  command exited 101. All twelve frozen cases executed, with the two
+  malformed/conflict refusals passing and the other ten failing on the
+  deliberate refusal scaffold. All original 363 exchange cases passed:
+  `test result: FAILED. 365 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s`.
+  Node/byte cases reached `Err(Malformed)` versus `Err(Construction)`, not a
+  baseline-admission failure. Site-absence reached `Err(Malformed)` versus
+  `Err(NoSite)`; positive/no-op/normalized cases reached the intended refusal.
+  Later rows after each early assertion still require actual GREEN. That
+  secure command stopped at exchange and did not execute provider units, so
+  this run is not credited as conversion GREEN or a whole-suite pass.
+  Replace the two contextual scaffolds with the same private borrowed
+  projector and prospective whole-request transaction. Inspect content shape
+  without collapsing null into absence, count the original tree and exact
+  serialized growth without an output tree, then perform only the one admitted
+  insertion. The flat integer creates no container deeper than root/site/content;
+  retain the existing whole-tree depth preflight, node/byte caps and pending
+  depth-criterion clarification. Preserve every seeded assertion. Independent
+  live funding/authorization, real fake/receiver/alias acceptance and the full
+  fixing-head matrix remain required; this is not serving activation.
 
   Implement its one engine-owned applier in the exchange's enrichment owner;
   retain `Site::other` as the current representation rather than expanding
