@@ -67,6 +67,7 @@ Later decisions amend that initial approval rather than pretending commit
 | Later 2026-12-21 Pacific; maintainer decisions reported by REVIEWER in [review 6454984462](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6454984462) | Reported approval of the exact `df703c7` protected-view design: per-stage typed facts/hard cut, explicit write flags and owner-wide ban, per-fact analytics binding including exact-capable geo, fixed pre-General writer view, and shared construction/precision rules. Also report whole-auction fixed no-bid plus fixed operator log for missing General host capability, conditioned on the standalone all-true module answer; and review-enforced cross-stage state rather than per-stage fresh instances. This is attributed to REVIEWER, not fabricated as a direct answer here. CREATOR has requested direct confirmation before semantic implementation; test/harness corrections and numeric funding are not waived. |
 | 2026-12-22 Pacific; maintainer decision reported by REVIEWER in [review 6466194990](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6466194990) | A present General answer with `allow_fetch = false` skips that owner before factory/view/hook, warns and continues. RTD/analytics false refuses their work before construction/credentials/I/O. This supersedes the ignored-flag proposal; record it as reported pending direct confirmation. The written correction below enforces co-activation at policy construction, not the earlier unapproved request-time proposal; only the analytics read union excludes host-skipped owners. |
 | 2026-12-22 Pacific; direct maintainer `ok` to CREATOR's explicit four-choice question, [record](https://github.com/IABTechLab/auctioneer/pull/287#issuecomment-7978648625) | Confirm the exact df703c7 protected-view packet, missing-General-host fixed no-bid/operator log, false host-fetch General skip/recipient refusal, and shared request-scoped instances under the reviewed cross-stage restrictions. This closes the direct-confirmation prerequisite below, not numeric funding, activation, full acceptance or merge. |
+| 2026-12-27; direct maintainer answer to the contextual depth-criterion question | Use depth-128 preservation and unchanged refusal of already-overdeep depth-129 input, retaining independent patch-induced node/byte overflow. A flat site.content.context integer cannot create depth above three; the mapping, existing limit and previous assertions remain unchanged. |
 
 The linked reviews record decisions relayed from the maintainer, not formal
 approval of this revised head. The later runtime-scope amendment authorizes
@@ -2203,8 +2204,9 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   Every refusal compares complete before/after bytes. The normalized-domain
   controls use the existing `prepare`, not a new URL parser or source fallback.
   Synthetic unbounded test caps do not install runtime allowances or prove
-  funding. The separate depth-criterion clarification remains pending: this
-  batch does not weaken it, claim an unreachable patch-induced overflow, or
+  funding. At that seed the depth-criterion clarification was still pending;
+  the maintainer subsequently selected the reachable controls below. This
+  batch does not claim an unreachable patch-induced overflow or
   replace the required live fake/alias/receiver, authorization and funding cases.
   Strict hosted Clippy at `1ff1746a` found three fixture-only diagnostics:
   the site constructor's `json!` borrowed its by-value argument, and the
@@ -2230,14 +2232,43 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   without collapsing null into absence, count the original tree and exact
   serialized growth without an output tree, then perform only the one admitted
   insertion. The flat integer creates no container deeper than root/site/content;
-  retain the existing whole-tree depth preflight, node/byte caps and pending
-  depth-criterion clarification. Preserve every seeded assertion. Independent
+  retain the existing whole-tree depth preflight and node/byte caps. The
+  subsequent depth clarification is recorded below. Preserve every seeded assertion. Independent
   live funding/authorization, real fake/receiver/alias acceptance and the full
   fixing-head matrix remain required; this is not serving activation.
   At `4a40ff57`, native and guest strict Clippy identified only the local
   content/context name similarity and the two-arm optional-object match.
   Use a distinct fields binding and `if let`, preserving both branches,
   structural deltas, sizing and all assertions. No lint allowance is added.
+
+  At lint-fixing head `1cab6969`, secure job `161320762531` completed
+  successfully (exit 0). All twelve contextual transaction controls and all
+  three code-conversion controls executed `... ok`. The unchanged all-target
+  command reported:
+
+  ```text
+  test result: ok. 375 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.64s
+  test result: ok. 1277 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.72s
+  ```
+
+  Native and all three guest strict-lint owners passed too. At the depth
+  clarification checkpoint, that full matrix was 21/25 with zero failures;
+  four owners were still running. Do not call it a full-matrix pass or use
+  these results as execution of the following two newly approved controls.
+
+  Maintainer-confirmed depth coverage, 2026-12-27: add
+  `contextual_fill_preserves_an_independent_depth_128_sibling` and
+  `contextual_fill_refuses_an_already_overdeep_129_input_unchanged` to the
+  same inline owner. These two cases pin the existing preflight, not a new
+  runtime behavior. Construct the opaque sibling by moving nested array
+  values, classify its depth independently with literal 128/129, preserve
+  all twelve original transaction controls and the node/byte overflow cases,
+  and compare unchanged sibling/request bytes on success/refusal respectively.
+  The first must create the missing context while preserving depth 128; the
+  second must refuse before mutation despite unlimited synthetic node/byte
+  caps. No artificial implementation fault, new limit, target or job is added
+  merely to manufacture RED for already-implemented depth admission. Their
+  actual hosted execution and the unchanged full matrix remain mandatory.
 
   Implement its one engine-owned applier in the exchange's enrichment owner;
   retain `Site::other` as the current representation rather than expanding
@@ -2250,7 +2281,8 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   content/context, publisher conflict, no site on app/DOOH, and unchanged
   siblings/identity. Add explicit-domain/Referer precedence and normalized
   page/Referer-fill controls. Add ordered-provider and alias/receiver controls using
-  the canonical enrichment fake. Test node/depth/byte limits independently
+  the canonical enrichment fake. Test node/byte growth limits independently,
+  plus depth-128 preservation and already-overdeep depth-129 refusal,
   before atomic commit, exact no-op behavior, and zero work before funding/
   recipient authorization. This uses existing targets and original limits.
 

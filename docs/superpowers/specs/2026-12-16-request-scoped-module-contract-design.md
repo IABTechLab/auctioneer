@@ -915,11 +915,21 @@ it through one owning contextual projection, not a general merge-patch:
 The wire decoder still consumes a sealed bounded response and returns this
 typed proposal; the engine never authorizes a vendor JSON path. Canonical
 fake enrichment proves real positive fill, idempotence, publisher conflicts,
-null/wrong shapes, site absence, independent node/depth/byte overflow,
+null/wrong shapes, site absence, independent patch-induced node/byte overflow,
+depth-128 preservation and unchanged refusal of already-overdeep depth-129 input,
 ordered-provider conflict, explicit-domain versus Referer precedence,
 normalized page/Referer fills, alias attribution and zero view/construction/I/O
 before privacy/funding. These are acceptance requirements, not supplied
 evidence or new numeric resource allowances.
+
+Maintainer clarification, 2026-12-27: use those reachable depth boundaries
+instead of claiming patch-induced depth overflow. The root, site and content
+containers have depths one, two and three; the closed integer adds no further
+container. Thus the prospective depth is at most the larger of the existing
+depth and three, and this mapping cannot cause overflow of the existing 128
+limit. Retain whole-tree depth admission before any insertion, independently
+pin 128/129 with an opaque sibling, and preserve all patch-induced node/byte
+overflow controls. No mapping, runtime limit or previous assertion changes.
 
 ### General hook contract
 

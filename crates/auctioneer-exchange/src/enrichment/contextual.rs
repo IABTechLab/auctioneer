@@ -152,6 +152,7 @@ mod tests {
         types::bid_request::BidRequest,
     };
     use auctioneer_provider::enrichment::{ContentContext, ContextualPatch};
+    use auctioneer_runtime::json_preflight::{PreflightError, preflight};
     use serde_json::{Value, json};
 
     fn with_site(site: Value) -> BidRequest {
@@ -173,6 +174,16 @@ mod tests {
         ContextualPatch {
             site_content_context: Some(context),
         }
+    }
+
+    fn at_depth(depth: u32) -> BidRequest {
+        let mut nested = json!(0_i64);
+        for _ in 1..depth {
+            nested = Value::Array(vec![nested]);
+        }
+        let mut request = with_site(json!({}));
+        request.other.insert("fake_depth".into(), nested);
+        request
     }
 
     fn assert_refused_unchanged(
@@ -482,5 +493,52 @@ mod tests {
             facts(&request).unwrap().content_context,
             Some(ContentContext::Game)
         );
+    }
+
+    #[test]
+    fn contextual_fill_preserves_an_independent_depth_128_sibling() {
+        let mut request = at_depth(128);
+        assert_eq!(preflight(&request, u64::MAX, 128).unwrap().max_depth, 128);
+        assert!(
+            request
+                .site
+                .as_ref()
+                .unwrap()
+                .other
+                .get("content")
+                .is_none()
+        );
+        let original = serde_json::to_vec(&request.other).unwrap();
+        assert_eq!(
+            apply(&mut request, proposal(ContentContext::Video), limits()),
+            Ok(())
+        );
+        assert_eq!(preflight(&request, u64::MAX, 128).unwrap().max_depth, 128);
+        assert_eq!(serde_json::to_vec(&request.other).unwrap(), original);
+        assert_eq!(request.id, "auction");
+        assert_eq!(
+            request.site.as_ref().unwrap().other["content"],
+            json!({"context":1_i64})
+        );
+    }
+
+    #[test]
+    fn contextual_fill_refuses_an_already_overdeep_129_input_unchanged() {
+        let request = at_depth(129);
+        assert_eq!(preflight(&request, u64::MAX, 129).unwrap().max_depth, 129);
+        assert_eq!(
+            preflight(&request, u64::MAX, 128),
+            Err(PreflightError::Depth)
+        );
+        assert!(
+            request
+                .site
+                .as_ref()
+                .unwrap()
+                .other
+                .get("content")
+                .is_none()
+        );
+        assert_refused_unchanged(request, limits(), ContextualError::Construction);
     }
 }
