@@ -95,7 +95,7 @@ mod tests {
     fn contextual_codes_refuse_non_table_values_and_wrong_json_types() {
         for code in [i64::MIN, -1_i64, 0_i64, 8_i64, i64::MAX] {
             assert_eq!(ContentContext::try_from(code), Err(ContentContextError));
-            assert!(serde_json::from_value::<ContentContext>(json!(code)).is_err());
+            let _error = serde_json::from_value::<ContentContext>(json!(code)).unwrap_err();
         }
         for invalid in [
             json!(1.0_f64),
@@ -108,7 +108,7 @@ mod tests {
             json!([]),
             json!(u64::MAX),
         ] {
-            assert!(serde_json::from_value::<ContentContext>(invalid).is_err());
+            let _error = serde_json::from_value::<ContentContext>(invalid).unwrap_err();
         }
     }
 }

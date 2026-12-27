@@ -14,6 +14,8 @@ mod construction;
 pub mod construction_diagnostics;
 pub mod context;
 pub mod debug;
+#[cfg(test)]
+mod enrichment;
 pub mod error;
 pub mod fanout;
 #[cfg(test)]

@@ -2126,6 +2126,39 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   Seed the conversion bodies as refusal/zero-only scaffolds for actual
   hosted assertion RED before implementing the mapping. Do not credit the
   record declarations as a projector/applier, real enrichment I/O or funding.
+  Native and all three guest strict-lint owners at `d8ebcd7a` identified
+  `assertions_on_result_states` on the two new negative-code loops. Use
+  `unwrap_err` there, retaining the same refusal assertion for every value,
+  without a lint allowance or changing the conversion scaffolds. This lint
+  failure is not behavioral RED.
+
+  Atomic contextual batch, frozen 2026-12-27 before hosted execution: use
+  private exchange `enrichment/contextual.rs`, under the same test-staged
+  boundary as General until the live caller has independently funded owners.
+  Freeze these twelve inline controls:
+  `contextual_projection_borrows_only_normalized_domain_and_closed_context`,
+  `contextual_projection_does_not_invent_domain_from_page_or_publisher`,
+  `contextual_projection_uses_existing_normalization_precedence`,
+  `contextual_projection_refuses_null_or_malformed_publisher_content`,
+  `contextual_fill_creates_only_missing_context_and_preserves_identity`,
+  `contextual_fill_preserves_content_siblings_and_is_idempotent`,
+  `contextual_fill_refuses_publisher_conflicts_without_any_mutation`,
+  `contextual_none_is_an_exact_noop_even_for_opaque_inventory`,
+  `contextual_fill_never_creates_site_on_app_or_dooh`,
+  `contextual_fill_checks_node_boundary_before_commit`,
+  `contextual_fill_checks_exact_serialized_byte_boundary_before_commit`, and
+  `contextual_provider_order_never_overwrites_an_earlier_fill`.
+  Refusal/zero-only scaffolds obtain intended assertion RED before the real
+  projector/transaction. The node oracle uses independent literal eight/nine
+  boundaries for the minimal request; the byte oracle serializes the literal
+  expected whole request, independently of the allocation-free sizing helper.
+  Every refusal compares complete before/after bytes. The normalized-domain
+  controls use the existing `prepare`, not a new URL parser or source fallback.
+  Synthetic unbounded test caps do not install runtime allowances or prove
+  funding. The separate depth-criterion clarification remains pending: this
+  batch does not weaken it, claim an unreachable patch-induced overflow, or
+  replace the required live fake/alias/receiver, authorization and funding cases.
+
   Implement its one engine-owned applier in the exchange's enrichment owner;
   retain `Site::other` as the current representation rather than expanding
   every OpenRTB inventory model merely for this field. Select only admitted
