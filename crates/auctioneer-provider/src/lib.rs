@@ -9,6 +9,7 @@ pub mod bidders;
 pub mod capped_writer;
 pub mod catalog;
 pub mod config_validation;
+mod contextual;
 pub mod correlation;
 pub mod currency;
 pub mod debug_projection;

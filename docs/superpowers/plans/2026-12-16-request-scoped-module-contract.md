@@ -1979,6 +1979,24 @@ than cancelling this completed run or claiming its matrix was GREEN.
   credential allowance before observations; do not invent a number to unblock
   hooks or treat existing reservations as free funding. Unfunded activation
   refuses without provider construction or invocation.
+  Read-only owner audit, 2026-12-27; evidence inventory, not approved numbers:
+
+  | Existing owner / entry point | Remaining derivation before installation |
+  | --- | --- |
+  | Core `AuctionResourceProfile::new` and `AuctionFunding::prepay/ensure` | Reuse the existing six receipts and additive input path. Checking a receipt's capacity does not reserve extra bytes or prove unused capacity exists. |
+  | Core `auction::audit::construction_costs` and `PreparedState` | The compiled inline state/failure/frame/ledger layouts are already charged. New inline handles are not evidence for the heap behind them; account for pointees and overlap separately. |
+  | Provider `GeneralPlan` | Price all five order-vector capacities, partial construction and retained original/clone overlap before copying. Static descriptor references are not copied descriptor payloads. |
+  | Generated role `SettingsMap::project` and the planned core `RuntimeModuleSettings` | The selected copies are implemented, but the core aggregate/install is not. Bound string/list allocations, every list's elements and source/destination overlap; scalar/optional fields stay inline. |
+  | General factories, private view and selection owners | Bound boxed implementation state, TID/scope/fact backing storage, prospective request/actions, scratch, growth and last-consumer receiver state. Existing borrowed/prepaid helper APIs do not acquire their backing storage's funding. |
+  | Completed response and analytics handoff | Retain the originating decision and separately funded minimal summary/instance/payload/transport through admitted post-egress completion/abandonment. Do not borrow the caller config or presume auction receipts cover a later owner. |
+
+  Preserve `prepare_auction`'s settings-first, authoring-lifetime-independent
+  signature. Its existing `prepare_state` projection point and consuming
+  `run` future are the installation/borrow boundaries. The next owner-local
+  evidence belongs in existing General-plan units and the existing isolated
+  generated-settings allocation/compiler owner; no new pool, config, target,
+  job or whole-auction proof. This audit grants no bound, reserve, numerical
+  adequacy, runtime installation or activation; those remain unchecked.
   The maintainer selected required, no-default runtime timing inputs on
   2026-12-19. Implement the specified strict request/analytics timing objects
   and role-dependent semantic requiredness before owner callbacks; preserve
@@ -2067,6 +2085,25 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
 
 - [ ] Implement the approved mapping with the closed `ContentContext`,
   `ContextualFacts` and `ContextualPatch` to the provider's enrichment contract.
+  Typed-code batch, frozen 2026-12-27 before hosted execution: use private
+  provider `src/contextual.rs`, re-exporting the approved three records and
+  fixed conversion error only through `enrichment`. Keep ordinary module
+  wiring, existing dependencies and inline units. The borrowed facts expose
+  exactly normalized domain/context; the proposal contains only the optional
+  closed context. Neither can construct a request or authorize a commit.
+  Delegate integer decoding/serialization to the locked Serde derive's
+  checked `i64` conversion, with no new parser, dependency or generic map.
+  Context7's container-attribute documentation was checked against the actual
+  locked `serde_derive` 1.0.229 conversion paths before writing this batch.
+  Freeze the three inline controls
+  `contextual_codes_decode_every_literal_without_relabeling`,
+  `contextual_codes_serialize_as_the_exact_protocol_integers` and
+  `contextual_codes_refuse_non_table_values_and_wrong_json_types`.
+  Their expected table is the seven protocol literals, not generated from
+  the implementation; wrong numeric/type boundaries use `json!`.
+  Seed the conversion bodies as refusal/zero-only scaffolds for actual
+  hosted assertion RED before implementing the mapping. Do not credit the
+  record declarations as a projector/applier, real enrichment I/O or funding.
   Implement its one engine-owned applier in the exchange's enrichment owner;
   retain `Site::other` as the current representation rather than expanding
   every OpenRTB inventory model merely for this field. Select only admitted
