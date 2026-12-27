@@ -1776,6 +1776,15 @@ than cancelling this completed run or claiming its matrix was GREEN.
   wire-type seed still requires its own actual assertion RED and full GREEN;
   the remaining live ownership and funding requirements below stay open.
 
+  - [x] Execute the frozen declaration and 17 real-resolver recipient controls
+    RED at `83903ae3`, with all original privacy cases retained.
+  - [x] Implement the one shared shape validator and ordinary recipient basis,
+    activity, host, independent-policy and SF1 evaluator after that RED.
+  - [x] Execute all 17 recipient cases and the unchanged full matrix GREEN
+    at `ad75c558`, including both native workspace lanes.
+  - [ ] Bind those decisions to discovered runtime recipients, independently
+    funded views/settings/instances, live invocation and analytics completion.
+
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly
@@ -2131,6 +2140,17 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   `unwrap_err` there, retaining the same refusal assertion for every value,
   without a lint allowance or changing the conversion scaffolds. This lint
   failure is not behavioral RED.
+
+  Actual conversion RED at `d8ebcd7a`, run `52165126783`, secure job
+  `161306903585`: the unchanged provider/exchange/core all-target command
+  exited 101 with
+  `test result: FAILED. 1275 passed; 2 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.71s`.
+  The decode assertion saw `Err(ContentContextError)` instead of `Ok(Video)`;
+  the serialization assertion saw zero instead of one. The negative numeric/
+  type control and all original cases passed. Later rows in the two early-
+  failing loops were not yet executed. Replace only the two scaffold bodies
+  with the seven exhaustive literal mappings, retaining all seeded assertions
+  and refusal cases; require their actual full GREEN on the fixing head.
 
   Atomic contextual batch, frozen 2026-12-27 before hosted execution: use
   private exchange `enrichment/contextual.rs`, under the same test-staged

@@ -32,15 +32,30 @@ impl TryFrom<i64> for ContentContext {
     type Error = ContentContextError;
 
     fn try_from(value: i64) -> Result<Self, Self::Error> {
-        let _: i64 = value;
-        Err(ContentContextError)
+        match value {
+            1 => Ok(Self::Video),
+            2 => Ok(Self::Game),
+            3 => Ok(Self::Music),
+            4 => Ok(Self::Application),
+            5 => Ok(Self::Text),
+            6 => Ok(Self::Other),
+            7 => Ok(Self::Unknown),
+            _ => Err(ContentContextError),
+        }
     }
 }
 
 impl From<ContentContext> for i64 {
     fn from(value: ContentContext) -> Self {
-        let _: ContentContext = value;
-        0_i64
+        match value {
+            ContentContext::Video => 1,
+            ContentContext::Game => 2,
+            ContentContext::Music => 3,
+            ContentContext::Application => 4,
+            ContentContext::Text => 5,
+            ContentContext::Other => 6,
+            ContentContext::Unknown => 7,
+        }
     }
 }
 
