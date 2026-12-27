@@ -1754,6 +1754,28 @@ than cancelling this completed run or claiming its matrix was GREEN.
   path retains missing/deleted/unevaluable-authority refusal and the same
   shared full-basis checks. Remove the now-unreachable permissive branch from
   the enforcement-only basis helper rather than keeping another fallback.
+
+  Recipient component GREEN, 2026-12-27, at `ad75c558`: all 25 unchanged
+  hosted checks completed successfully. Default workspace job `161289490420`
+  and insecure workspace job `161289490409` both executed all 17 frozen
+  recipient controls with the original resolver and assertions. Their config
+  and privacy binaries respectively reported:
+
+  ```text
+  test result: ok. 478 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.58s
+  test result: ok. 332 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+  test result: ok. 478 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s
+  test result: ok. 332 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+  ```
+
+  Full run `52159658723` also completed schema job `161289490537` with
+  1,180 ordinary source cases, 350 compiler controls and 327 development
+  source cases, all with zero failures. Native and guest lint/build/packaging
+  owners passed. This is component verification, not live module execution,
+  target qualification or whole-feature acceptance. The next contextual
+  wire-type seed still requires its own actual assertion RED and full GREEN;
+  the remaining live ownership and funding requirements below stay open.
+
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly
