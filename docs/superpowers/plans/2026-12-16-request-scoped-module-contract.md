@@ -2028,6 +2028,34 @@ than cancelling this completed run or claiming its matrix was GREEN.
   generated-settings allocation/compiler owner; no new pool, config, target,
   job or whole-auction proof. This audit grants no bound, reserve, numerical
   adequacy, runtime installation or activation; those remain unchecked.
+
+  Follow-up read-only review narrows the first funding package without
+  authorizing it. Keep inline plan/settings headers in the actual
+  `PreparedState` construction charge. Identify their additional heap peak
+  separately inside the existing catalog Context input; do not add an
+  equation term or infer spare space from a total receipt. For move-owned
+  plan construction followed by selected settings projection, the candidate
+  requested-storage expression is `max(P_peak, P_ret + S)`: `P_ret` covers
+  all five order-vector capacities, `P_peak` includes earlier vectors and
+  old/new backing overlap during growth, and `S` covers selected present
+  string/secret-reference lengths plus string-list backing and element
+  copies. An owner appearing in multiple stages is selected once for settings.
+  A retained original plus a plan clone is a different, additional population;
+  moving the accepted plan avoids that unbounded-clone shortcut.
+
+  This is an unapproved lifecycle expression, not a numerical reserve or a
+  physical allocator bound. Before using it, independent review must bind
+  the exact Result-collect, Vec growth and String/list clone paths, partial
+  failure/cleanup, toolchain and target allocation applicability. Retain source
+  config capacity and source/destination overlap under its own existing owner;
+  selected destination lengths cannot replace source capacities or fund
+  unrelated retained settings. Module string/list fields have no universal
+  per-field size ceiling, so the installed accepted envelope and borrowed
+  demand check remain explicit missing prerequisites. Allocator rounding,
+  metadata, fragmentation, internal scratch and allocation success are not
+  discharged by this requested-byte expression. Keep view/action/instance
+  and post-egress ownership as their separate still-required derivations.
+
   The maintainer selected required, no-default runtime timing inputs on
   2026-12-19. Implement the specified strict request/analytics timing objects
   and role-dependent semantic requiredness before owner callbacks; preserve
@@ -2206,6 +2234,10 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   depth-criterion clarification. Preserve every seeded assertion. Independent
   live funding/authorization, real fake/receiver/alias acceptance and the full
   fixing-head matrix remain required; this is not serving activation.
+  At `4a40ff57`, native and guest strict Clippy identified only the local
+  content/context name similarity and the two-arm optional-object match.
+  Use a distinct fields binding and `if let`, preserving both branches,
+  structural deltas, sizing and all assertions. No lint allowance is added.
 
   Implement its one engine-owned applier in the exchange's enrichment owner;
   retain `Site::other` as the current representation rather than expanding

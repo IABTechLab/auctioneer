@@ -102,25 +102,24 @@ fn apply(
         return Ok(());
     };
     let site = request.site.as_ref().ok_or(ContextualError::NoSite)?;
-    let content = publisher_content(site)?;
-    if let Some(existing) = existing_context(content)? {
+    let fields = publisher_content(site)?;
+    if let Some(existing) = existing_context(fields)? {
         if existing != context {
             return Err(ContextualError::Malformed);
         }
         return ensure_growth(request, limits, 0, 0);
     }
-    let (added_nodes, added_bytes) = match content {
+    let (added_nodes, added_bytes) = if let Some(object) = fields {
         // Existing content adds only the context key and integer value.
-        Some(object) => (2, member_bytes("context", &context, !object.is_empty())?),
-        None => {
-            let site_bytes =
-                serialized_json_bytes(site).map_err(|_error| ContextualError::Construction)?;
-            // New content adds its key/object plus the context key/integer.
-            (
-                4,
-                member_bytes("content", &ContentMember { context }, site_bytes != 2)?,
-            )
-        }
+        (2, member_bytes("context", &context, !object.is_empty())?)
+    } else {
+        let site_bytes =
+            serialized_json_bytes(site).map_err(|_error| ContextualError::Construction)?;
+        // New content adds its key/object plus the context key/integer.
+        (
+            4,
+            member_bytes("content", &ContentMember { context }, site_bytes != 2)?,
+        )
     };
     ensure_growth(request, limits, added_nodes, added_bytes)?;
 
