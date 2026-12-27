@@ -1745,6 +1745,15 @@ than cancelling this completed run or claiming its matrix was GREEN.
   preserve all values and assertions, without an allowance. Keep native
   behavioral execution distinct from whole-matrix GREEN and rerun the full
   unchanged matrix on the lexical fixing head.
+  Source review of the existing resolver found that its out-of-scope
+  `permissive` shape deliberately retains no GVL. Honor the already-frozen
+  out-of-scope positive: require the original GVL/vendor only under active
+  GDPR enforcement, while declaration shape, host and independent activity/
+  CCPA/LMT/COPPA gates still apply on both paths. Do not fetch another list,
+  reparse consent, alter the resolver or weaken that assertion. The enforced
+  path retains missing/deleted/unevaluable-authority refusal and the same
+  shared full-basis checks. Remove the now-unreachable permissive branch from
+  the enforcement-only basis helper rather than keeping another fallback.
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly

@@ -37,17 +37,22 @@ pub(super) fn evaluate(
         Component::Bidder(_) | Component::General(_) => return Err(RecipientUnavailable::Role),
     };
     let ceilings = host.ok_or(RecipientUnavailable::HostCeiling)?;
-    let vendor = context
-        .gvl
-        .vendor(requirements.vendor_id)
-        .ok_or(RecipientUnavailable::Regulatory)?;
-    if vendor.is_deleted_at(context.authorization_now) {
-        return Err(RecipientUnavailable::Regulatory);
-    }
-    if !legal_basis(context, requirements, vendor)?
-        || !ceilings.allow_fetch
-        || !context.activity_allow(activity, component)
-    {
+    let vendor = if context.enforcement_active {
+        let authority = context
+            .gvl
+            .vendor(requirements.vendor_id)
+            .ok_or(RecipientUnavailable::Regulatory)?;
+        if authority.is_deleted_at(context.authorization_now) {
+            return Err(RecipientUnavailable::Regulatory);
+        }
+        if !legal_basis(context, requirements, authority)? {
+            return Ok(denied());
+        }
+        Some(authority)
+    } else {
+        None
+    };
+    if !ceilings.allow_fetch || !context.activity_allow(activity, component) {
         return Ok(denied());
     }
     let ccpa = context.ccpa_should_enforce();
@@ -84,9 +89,6 @@ fn legal_basis(
         enforce_purpose: true,
         enforce_vendors: true,
     };
-    if !context.enforcement_active {
-        return Ok(true);
-    }
     if !context.consent_usable {
         return Err(RecipientUnavailable::Regulatory);
     }
@@ -136,12 +138,13 @@ fn legal_basis(
 fn exact_geo_authorized(
     context: &PrivacyContext,
     requirements: &RecipientRequirements<'_>,
-    vendor: &Vendor,
+    vendor: Option<&Vendor>,
 ) -> bool {
     !context.enforcement_active
         || !context.sf1_enforced
         || (requirements.special_features.contains(&SPECIAL_FEATURE_GEO)
-            && vendor.special_features.contains(&SPECIAL_FEATURE_GEO)
+            && vendor
+                .is_some_and(|authority| authority.special_features.contains(&SPECIAL_FEATURE_GEO))
             && context
                 .tcf
                 .as_deref()
