@@ -805,12 +805,12 @@ mod tests {
         ] {
             let (core, vendor) = inputs();
             let mut wire = request(&core);
-            assert_eq!(wire.regs.as_ref().unwrap().coppa, Some(0));
-            assert_eq!(wire.device.as_ref().unwrap().lmt, Some(0));
+            assert_eq!(wire.regs.as_ref().unwrap().coppa, Some(0_i32));
+            assert_eq!(wire.device.as_ref().unwrap().lmt, Some(0_i32));
             match policy {
                 "ccpa" => wire.regs.as_mut().unwrap().us_privacy = Some("1YYN".into()),
-                "lmt" => wire.device.as_mut().unwrap().lmt = Some(1),
-                "coppa" => wire.regs.as_mut().unwrap().coppa = Some(1),
+                "lmt" => wire.device.as_mut().unwrap().lmt = Some(1_i32),
+                "coppa" => wire.regs.as_mut().unwrap().coppa = Some(1_i32),
                 _ => panic!("closed policy fixture"),
             }
             let no_sale = NoSale::validate(&["*".into()], |_| true).unwrap();
@@ -893,7 +893,7 @@ mod tests {
             &[vendor],
         );
         assert!(unavailable.enforcement_active && !unavailable.consent_usable);
-        absent.regs.as_mut().unwrap().gdpr = Some(0);
+        absent.regs.as_mut().unwrap().gdpr = Some(0_i32);
         let (_, scoped_vendor) = inputs();
         let out_of_scope = resolve_request(
             &absent,

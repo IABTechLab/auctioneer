@@ -1739,6 +1739,12 @@ than cancelling this completed run or claiming its matrix was GREEN.
   Do not introduce another consent parse, permissive constructor or fallback.
   This API does not activate modules or fund their callers. Full hosted GREEN
   and independently reviewed live ownership remain undelivered requirements.
+  The fixing head `32955732` passed fanout strict Clippy. Guest strict Clippy
+  reached five existing new-unit integer literals in typed COPPA/LMT/GDPR
+  fields and required their inferred `i32` suffixes. Add only those suffixes;
+  preserve all values and assertions, without an allowance. Keep native
+  behavioral execution distinct from whole-matrix GREEN and rerun the full
+  unchanged matrix on the lexical fixing head.
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly
