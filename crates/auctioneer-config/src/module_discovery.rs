@@ -3,8 +3,8 @@
 use crate::activity::{MAX_COMPONENT_NAME_BYTES, simple_fold_eq};
 use crate::build_catalog;
 use crate::endpoint_contract;
-use crate::module_manifest::{Adapter, Manifest, Role};
-use crate::modules::{GeneralFact, GeneralStage, GeneralStageInputs};
+use crate::module_manifest::{Adapter, Manifest};
+use crate::modules::{GeneralFact, GeneralStage, GeneralStageInputs, Role};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

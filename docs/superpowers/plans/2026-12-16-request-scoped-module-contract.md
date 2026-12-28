@@ -2228,6 +2228,15 @@ one Option mapping style. Keep borrowed `BlockingAddition` proposals Copy
 equivalent `map_or`. No assertion value, branch, limit or lint setting changes.
 The fixing head still requires actual functional and full-matrix GREEN.
 
+That fixing head `e8a04bd9` now has all 25 hosted checks passing. The unchanged
+secure command above ran all 26 request-transaction controls, including the
+nine advisory additions: `test result: ok. 403 passed; 0 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 4.88s`. The provider result in the
+same job `161591567663`, run `52253919345`, was `test result: ok. 1277 passed;
+0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 5.15s`.
+The nine environmental ignores remain unchanged. This closes the private
+transaction component's GREEN obligation, not the live controllers below.
+
 The maintainer's 2026-12-28 clarification keeps physical target certification
 with its existing downstream owners. Finish live controllers against explicit
 host-supplied qualified resource facts; missing facts refuse activation. Do
@@ -2235,6 +2244,36 @@ not manufacture a default reserve, equate logical payload measurements with
 physical qualification, or claim uncertified adapters ready. This clarifies
 ownership, not a numeric allowance or waiver of the controller acceptance
 and source/receipt gates below.
+
+Resource-binding batch, 2026-12-28, before its first hosted execution:
+
+- [ ] Move the existing `Role` enum unchanged to the shared config models;
+  remove the build-only definition and update all readers without an alias.
+- [ ] Extend the existing settings compiler consumer with the literal four
+  linked role/key/resource rows. Introduce an empty generated getter as the
+  fail-closed tests-first scaffold, then replace it with actual same-discovery
+  rows only after hosted assertion RED. Do not construct a provider or add a
+  child build, test target or serving fake.
+- [ ] Add the spec's exact `ModuleResourceRequirements`, `ModuleResourceRecord`
+  and `QualifiedModuleResources` boundary. The first implementation refuses
+  every supplied record. Its nine inline controls exercise the complete
+  four-owner sum (independent 24/29/11/36 oracle), absent/duplicate owners,
+  independently varied build/source/qualification identities, each envelope
+  dimension, zero time/stack applicability, missing/reordered/substituted
+  record coverage, agreeing but unlinked/duplicate/unordered expectations and
+  the public constructor's actual normal-source discovery. Fixture numbers
+  are fictional matching data, not executable budgets or new reservations.
+- [ ] After actual hosted functional RED, reuse `aggregate_catalog_costs`,
+  check exact canonical linked coverage and own the accepted build/envelope/
+  costs plus static declaration references. Preserve every assertion and
+  request capacity/target gate. Bind the full existing Context contribution
+  once, never a second owner or appended module delta. Host authentication,
+  physical qualification and setup-allocation ownership remain explicit
+  prerequisites; the matcher itself grants no execution or receipt.
+- [ ] Join this accepted token to the actual profile and selected owned plan,
+  exact demand, host capabilities and existing consumers before settings
+  copies, factories or views. Retain the blanket refusal until that live
+  admission and its composed controls are complete.
 
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for

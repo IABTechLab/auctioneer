@@ -700,6 +700,14 @@ mod tests {
 
     fn module_registration_controls() -> TokenStream {
         quote::quote! {
+            let contracts: Vec<_> = auctioneer_provider::module_settings::resource_contracts()
+                .iter().map(|entry| (entry.role.name(), entry.key, entry.resource_contract)).collect();
+            assert_eq!(contracts, [
+                ("enrichment", "fake_enrichment_settings", "fake_settings_contract"),
+                ("analytics", "fake_analytics_settings", "fake_settings_contract"),
+                ("general", "fake_general_settings", "fake_settings_contract"),
+                ("general", "fake_sibling_settings", "fake_sibling_contract"),
+            ], "resource contracts must follow the actual linked role/key join");
             use auctioneer_provider::general::{self, GeneralError, ReceiverDecision};
             let declared = general::registrations();
             assert_eq!(declared.len(), 2, "each linked owner must be registered once despite multiple stages");

@@ -1449,6 +1449,52 @@ controller acceptance remain required here. The information-flow gates below
 must still be implemented and verified in this PR; this clarification does
 not defer them or mark any uncertified adapter ready.
 
+Concrete ownership binding, 2026-12-28: share the existing discovery `Role`
+enum from `auctioneer-config::modules`, removing its build-only definition
+without a compatibility alias. Generate `module_settings::resource_contracts()`
+from the same eligible role/key rows as the concrete settings and factories,
+in Enrichment/Analytics/General order and key order within each role. Each
+`ModuleContract` carries that role, key and declared resource-contract string;
+it is a linked declaration, never qualification. Normal source still excludes
+the test-support tree. Extend the existing compiled settings consumer with an
+independent literal four-row join, not a second build or hand-listed runtime
+registry.
+
+The provider's `module_resources` boundary accepts independently supplied
+`ModuleResourceRequirements` and an optional `ModuleResourceRecord`. Both
+contain the exact complete `ResolvedIsolateLimits`, `TargetPlatformConstants`,
+qualified maximum synchronous duration and structural stack bytes. The
+requirements also contain existing `CatalogRequirements` and the covered
+contract subset; the record contains the complete existing four-owner
+`QualifiedCatalogContribution` set and exactly that subset. Coverage must be
+unique, in generated role/key order, and each role/key/resource identity must
+match actual linked discovery even when record and expectations agree with
+one another. Uncovered linked owners remain ineligible. No record-authored
+expectations, aliases or default numbers are admitted.
+
+Refusal precedence is absent record, zero synchronous/stack applicability,
+envelope mismatch, record/expected coverage mismatch, invalid or unlinked
+expected coverage, then the existing catalog aggregation refusals. Reuse
+`aggregate_catalog_costs` for build/source/qualification identity, mandatory
+owners, storage sharing and checked totals. The one complete Context owner
+must include pre-existing context plus module plan/settings/instance/view/
+scratch/growth/state and their overlap. Do not supply another Context owner,
+add a module delta after aggregation or count a profile readback again.
+
+`QualifiedModuleResources::try_new` returns an owned accepted-fact binding:
+the ABI string, scalar build identities, complete catalog totals, exact
+envelope and covered static discovery declarations outlive borrowed input
+records. There is no unchecked/default/clone constructor. Setup allocation
+needs its existing host owner; this matcher does not authenticate evidence,
+prove the running artifact, certify physical adequacy, grant a receipt or
+activate a module. The accepted host must independently obtain and verify
+actual source/build/evidence before supplying expectations. Request admission
+must still match the token to the actual resource profile, selected plan,
+measured demand, host capabilities and each existing receipt consumer before
+copying, creating views or invoking factories. A positive matcher test is not
+live activation. Synthetic test envelopes are identity data only and must
+never be installed as executable resource profiles.
+
 #### Local data permission
 
 Round-3 written amendment, directly approved 2026-12-21: after the

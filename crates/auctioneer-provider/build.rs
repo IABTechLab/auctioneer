@@ -5,7 +5,7 @@ use auctioneer_config::bidder_discovery as build_discovery;
 use auctioneer_config::schema_staging::BuildContext;
 use auctioneer_config::schema_staging_build::{BuildRequest, generate, write_snapshots};
 use auctioneer_config::{bidder_endpoint_codegen, bidder_settings_codegen};
-use auctioneer_config::{module_discovery, module_manifest::Role, module_settings_codegen};
+use auctioneer_config::{module_discovery, module_settings_codegen, modules::Role};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;

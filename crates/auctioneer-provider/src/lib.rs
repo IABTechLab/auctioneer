@@ -24,6 +24,7 @@ mod general_membership;
 mod general_plan;
 pub mod meta;
 mod module_config;
+pub mod module_resources;
 pub mod module_settings;
 mod native_adm;
 pub mod registry;

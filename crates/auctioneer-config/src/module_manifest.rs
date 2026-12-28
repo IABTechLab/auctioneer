@@ -6,32 +6,12 @@
 )]
 
 use crate::bidder_manifest::{EndpointSchema, Provenance};
-use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs, RecipientRequirements};
+use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs, RecipientRequirements, Role};
 use crate::object::{
     ObjectFields, deserialize_fields, deserialize_object, deserialize_optional_object,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
-
-/// The declared family fixes discovery and privacy identity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    Enrichment,
-    Analytics,
-    General,
-}
-
-impl Role {
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Enrichment => "enrichment",
-            Self::Analytics => "analytics",
-            Self::General => "general",
-        }
-    }
-}
 
 /// Adapter names match the existing CLI; target triples stay build-internal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]

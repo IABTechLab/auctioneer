@@ -2,9 +2,9 @@
 
 use crate::bidder_settings_codegen::object_decoder;
 use crate::module_discovery::Discovery;
-use crate::module_manifest::{Adapter, Manifest, Role, SettingKind};
+use crate::module_manifest::{Adapter, Manifest, SettingKind};
 use crate::modules::{
-    GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStage,
+    GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStage, Role,
 };
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -72,6 +72,11 @@ pub fn render(
         #[must_use]
         pub const fn identities() -> &'static [&'static str] {
             &[#(#identities),*]
+        }
+        #[doc = "Linked resource-contract declarations in role/key order, not qualification."]
+        #[must_use]
+        pub const fn resource_contracts() -> &'static [crate::module_resources::ModuleContract<'static>] {
+            &[]
         }
         pub type ModulePolicy = SharedModulePolicy<
             enrichment::SettingsMap, analytics::SettingsMap, general::SettingsMap>;
