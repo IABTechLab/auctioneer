@@ -4,6 +4,59 @@ Recorded 2026-12-19 UTC for [PR #287](https://github.com/IABTechLab/auctioneer/p
 This is a compiler-layout witness, not runtime module activation, complete
 resource qualification, or evidence of guest or macOS fit.
 
+## Late Snapshot Capture, 2026-12-28
+
+The existing CLI job
+[161969723131](https://github.com/IABTechLab/auctioneer/actions/runs/52365958731/job/161969723131)
+completed the temporary independent capture at head
+`350a630038d54cde01ef8860a54b3586ace75899`. Its synthetic checkout
+`efc524dcf22b0b0fcf44517ccd5e47844bb34f00` has parents main
+`898320adf12acb6efd6da4e41196749dbedaf295` and that PR head; checkout and
+head share tree `5a24c863b53646c7d1fac0d5c54f1a9c5c8c0152`.
+
+The compiler is Rust 1.98.1, commit
+`48a229ceaefd4985c50990b14116b6d856af0985`, host
+`x86_64-unknown-linux-gnu`, LLVM 22.1.8; the reader is GNU readelf 2.46.
+The lock SHA-256 remains
+`0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`.
+Cargo reports empty core features, opt-level 0, profile debuginfo 0,
+debug assertions and overflow checks enabled, `test: false`, and
+`fresh: false`. The command explicitly overrides the selected library with
+`-C debuginfo=2`; it does not change the dependency profile or serving build.
+The unique Cargo-reported core archive SHA-256 is
+`cef85bbbb6d3152ece9e52f95bf7ec715d8dbc6cc2f022b06469bca2fa0d4074`.
+
+| Compiler owner | Byte size | Alignment |
+| --- | ---: | ---: |
+| HTTP `handlers::auction::auction_inner::{async_fn_env#0}` | 14,480 | 8 |
+| `auction::operation::PreparedState` | 4,008 | 8 |
+| `auction::result::FundedFailure` | 1,040 | 8 |
+| `ArcInner<auctioneer_runtime::auction_budget::AuctionBudget>` | 32 | 8 |
+
+The HTTP `auction_inner` namespace at `0x5664f` contains coroutine DIE
+`0x56654`, with size at `0x56659` and alignment at `0x5665b`. This is not
+the separate `__auction_inner` wrapper, whose coroutine is 4,176 bytes.
+`PreparedState` is at `0x2aea` (size `0x2aef`, alignment `0x2af2`),
+`FundedFailure` at `0x5a61b` (size `0x5a620`, alignment `0x5a623`), and
+the budget `ArcInner` at `0x74a52` (size `0x74a57`, alignment `0x74a59`).
+The complete retrieved output includes the capture completion marker, and
+the script rejects reader diagnostics before emitting any record. The later
+CLI test step was cancelled by the fixing push; this is a completed compiler
+witness, not a passing whole job or suite.
+
+Keep the independent 256-byte refusal-body source bound, so the owner sum is
+`14_480 + 4_008 + 1_040 + 32 + 256 = 19_816`; the unchanged audit/scope and
+wire-shape terms yield `800 + 32 + 19_816 = 20_648`. Only the GNU/Linux
+leaf oracles use this capture. The separate macOS expectations are unchanged
+pending their own authorized witness. No production cost getter, failed
+assertion's total or inferred delta supplies these expectations. The existing
+two-auction Axum equations and every other term remain unchanged.
+
+The temporary capture script and step are removed after this record. All
+existing exact assertions, feature lanes and source/adapter checks must still
+run at the fixing head. This default-library layout witness does not qualify
+module funding, physical adequacy, guest readiness or all feature graphs.
+
 ## Identity
 
 The temporary capture ran in the existing CLI job

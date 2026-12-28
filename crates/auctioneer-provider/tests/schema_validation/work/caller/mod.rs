@@ -9652,7 +9652,7 @@ pub(super) mod tests {
             .find(|row| row.0 == role)
             .unwrap()
             .1;
-        let refused = Refusal::Context(ContextRefusal::SourceShape(role));
+        let refused = || Refusal::Context(ContextRefusal::SourceShape(role));
         let (_, checked, checked_sha256) = SourceInputs::checked_record_data(
             [(
                 role,
@@ -9661,7 +9661,7 @@ pub(super) mod tests {
             .into_iter(),
             &role,
             Some(path),
-            (refused, refused, refused, refused),
+            (refused(), refused(), refused(), refused()),
         )
         .unwrap();
         assert_eq!(checked, bytes, "rehash does not substitute bytes: {label}");
@@ -9691,7 +9691,7 @@ pub(super) mod tests {
             );
             assert_eq!(
                 derive_caller_sources(&changed_context, rows, attempts),
-                Err(refused),
+                Err(refused()),
                 "rehash: {label}"
             );
             // Independently rehashed source also reaches the exact semantic
@@ -9700,7 +9700,7 @@ pub(super) mod tests {
             let derived = super::bidder_identity_bindings(&parsed)
                 .and_then(|()| super::match_rules(&parsed))
                 .and_then(|matched| super::derive_matched_caller(&parsed, &matched));
-            assert_eq!(derived, Err(refused), "semantic refusal: {label}");
+            assert_eq!(derived, Err(refused()), "semantic refusal: {label}");
             assert_eq!(
                 derive_caller_sources(context, rows, attempts),
                 Ok(expected()),

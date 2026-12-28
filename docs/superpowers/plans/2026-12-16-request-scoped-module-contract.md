@@ -3086,6 +3086,20 @@ funding or no-I/O acceptance. No Task-9 completion follows from this seed.
 
 ## Task 10: Review and verify the complete runtime delivery
 
+Hosted verification repair, 2026-12-28: fixing head `cb85397f` exposed
+`E0382` in the new independently rehashed participation-refusal helper: one
+non-Copy error value was used in multiple expected results. Construct an
+identical fresh error for each expectation without changing any selector,
+mutation, refusal or assertion. This is a compile repair, not functional RED.
+The completed GNU capture in CLI job `161969723131` independently reports
+the HTTP future at 14,480 bytes, with the other three native owner leaves
+unchanged. Record its full identities, DIEs and completion marker in the
+existing layout evidence, refresh only the two GNU/Linux leaf oracles, and
+remove the temporary capture script/step. No production getter supplies an
+expected value; no equation, reservation or limit changes. The separate
+macOS oracle remains pending its own witness. Full fixing-head hosted
+verification and the live controller tasks remain open.
+
 Round-3 repair GREEN, `2e35b4a`: all 25 existing hosted checks completed
 successfully. REVIEWER independently read their raw logs and found identical
 dispatched test names/pass populations relative to `e566050`. CREATOR also
