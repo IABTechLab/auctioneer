@@ -2275,6 +2275,52 @@ Resource-binding batch, 2026-12-28, before its first hosted execution:
   copies, factories or views. Retain the blanket refusal until that live
   admission and its composed controls are complete.
 
+The profile part is the next tests-first ownership seam, not a new config:
+retain the accepted token in `AuctionResourceProfile`, add its consuming
+`with_module_resources` method and borrowed `module_resources` getter. The
+method first refuses every token; keep the original constructor and all
+existing derivation/prepayment cases unchanged. The three new inline cases
+must cover successful owned retention without adding Context again, independent
+mismatches in all nine profile dimensions (limits, target, metadata,
+construction, product defaults and four catalog fields), and refusal of
+rebinding an already accepted token. Their fixtures use the public provider
+matcher and empty actual linked coverage; they cannot activate a module.
+Publish this scaffold only alongside the preceding provider fix, after its
+functional RED, then require its own actual profile-boundary RED before
+pushing the consuming implementation. No new target/job or local suite is
+authorized. After GREEN, the later selected-plan/demand/receipt and live
+controller controls are still required; do not mark the parent item complete.
+
+Source review also adds three adjacent controls in the preceding provider
+fix: the complete metadata/construction/default envelope match, canonical
+generated contract coverage under existing adapter/feature exclusions, and
+owned ABI/contracts surviving destruction of all authoring records. The
+last two are additional GREEN obligations, not separately claimed hosted RED.
+The full Context sum and every original refusal assertion remain unchanged.
+
+Hosted resource-binding RED is confirmed at `4132a0e9`, run `52265828216`.
+The unchanged secure command in job `161630491588` executed all nine new
+provider cases: the missing-record refusal passed and the other eight failed
+on the intended blanket `MissingRecord` scaffold. Its result was
+`test result: FAILED. 1278 passed; 8 failed; 9 ignored; 0 measured; 0 filtered
+out; finished in 2.72s`, exit 101. The settings consumer in job `161630491504`
+observed `left: []` against the independent four-row role/key/contract oracle:
+`test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 516.62s`, exit 101. These are functional assertion failures,
+not the separate unchanged strict-lint failures. Later unexecuted package
+cases are not credited. The prepared fix generates real linked rows and
+reuses checked catalog aggregation, with no changed original assertion.
+
+The same hosted checkpoint exposed three library lint errors: the absolute
+path to the getter, its generated return type, and the untyped unused scaffold
+binding. Use ordinary imports and retire that binding with the real algorithm;
+add no allowance. Before pushing this fix, extend applicability to all existing
+derivation inputs (including metadata, construction and product-default bytes),
+retaining all original envelope rows and adding independent mismatches. The
+same push includes the profile's three new tests against its deliberately
+refusing method. Require actual profile-boundary RED before implementing that
+method, and actual full current-head GREEN before crediting either owner.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-

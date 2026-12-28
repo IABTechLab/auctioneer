@@ -6,6 +6,7 @@ use auctioneer_exchange::BidderFanout;
 use auctioneer_exchange::context::RequestConstructionLimits;
 use auctioneer_exchange::scrub::DisclosureAudit;
 use auctioneer_privacy::{HostRestrictionSource, gcl::Gcl, gvl::GvlStore};
+use auctioneer_provider::module_resources::QualifiedModuleResources;
 use auctioneer_provider::{BidderRegistry, EntryPoint};
 use auctioneer_runtime::budget::{
     NORMALIZATION_IMPLICIT_NODES, derive_isolate_budget_with_baked_config,
@@ -89,11 +90,23 @@ pub enum SchemaAllowance {
     Qualified(u64),
 }
 
+/// An accepted module record does not apply to this complete installed profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ModuleProfileError {
+    #[error("module qualification is already bound to resource profile")]
+    AlreadyBound,
+    #[error("module qualification envelope does not match resource profile")]
+    EnvelopeMismatch,
+    #[error("module qualification catalog does not match resource profile")]
+    CatalogMismatch,
+}
+
 /// Canonically derived capacity. This does not certify the combined host's fit.
 pub struct AuctionResourceProfile {
     inputs: AuctionResourceInputs,
     derived: Derived,
     schema_scratch_bytes: u64,
+    modules: Option<QualifiedModuleResources>,
 }
 
 impl AuctionResourceProfile {
@@ -128,7 +141,29 @@ impl AuctionResourceProfile {
             inputs,
             derived,
             schema_scratch_bytes,
+            modules: None,
         })
+    }
+
+    /// Retain independently accepted module facts in this one existing profile.
+    /// Its complete catalog totals must already be installed; this never adds
+    /// another charge, reserves spare capacity or activates an owner.
+    ///
+    /// # Errors
+    /// Refuses a different envelope or complete catalog total.
+    pub fn with_module_resources(
+        self,
+        resources: QualifiedModuleResources,
+    ) -> Result<Self, ModuleProfileError> {
+        drop(resources);
+        drop(self);
+        Err(ModuleProfileError::EnvelopeMismatch)
+    }
+
+    /// Accepted applicability facts, not request admission or an execution grant.
+    #[must_use]
+    pub fn module_resources(&self) -> Option<&QualifiedModuleResources> {
+        self.modules.as_ref()
     }
 
     #[must_use]
@@ -260,13 +295,24 @@ impl fmt::Debug for AuctionFunding {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuctionFunding, AuctionResourceInputs, AuctionResourceProfile, SchemaAllowance};
+    use super::{
+        AuctionFunding, AuctionResourceInputs, AuctionResourceProfile, ModuleProfileError,
+        SchemaAllowance,
+    };
     use crate::test_support::boot_parity_fixture::profile_for_adapter;
+    use auctioneer_provider::catalog::{
+        CatalogBuildIdentity, CatalogOwner, CatalogRequirement, CatalogRequirements,
+        CatalogStorage, QualifiedCatalogContribution,
+    };
+    use auctioneer_provider::module_resources::{
+        ModuleResourceEnvelope, ModuleResourceRecord, ModuleResourceRequirements,
+        QualifiedModuleResources,
+    };
     use auctioneer_runtime::budget::derive_isolate_budget_with_baked_config;
     use auctioneer_runtime::{
-        AdmissionGate, AuctionBudget, BudgetError, ChargeKind, ResourceError,
+        AdmissionGate, AuctionBudget, BudgetError, CatalogResourceCosts, ChargeKind, ResourceError,
     };
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     #[test]
     fn normalized_construction_limits_include_funded_header_and_node_additions() {
@@ -323,6 +369,164 @@ mod tests {
             product_default_bytes: 271,
             catalog_costs: row.catalog_costs,
         }
+    }
+
+    // Matching-only records for these tests; no executable module is qualified.
+    fn module_envelope(facts: AuctionResourceInputs) -> ModuleResourceEnvelope {
+        ModuleResourceEnvelope {
+            limits: facts.limits,
+            target: facts.target,
+            outbound_meta_bytes: facts.outbound_meta_bytes,
+            construction_costs: facts.construction_costs,
+            product_default_bytes: facts.product_default_bytes,
+            maximum_sync_duration: Duration::from_micros(37),
+            maximum_stack_bytes: 41,
+        }
+    }
+
+    fn module_record(
+        envelope: ModuleResourceEnvelope,
+        costs: CatalogResourceCosts,
+    ) -> QualifiedModuleResources {
+        let catalog = CatalogRequirements {
+            build: CatalogBuildIdentity {
+                target_abi: "fake-profile-abi",
+                features_sha256: [91; 32],
+                toolchain_sha256: [92; 32],
+                lock_sha256: [93; 32],
+            },
+            metadata: CatalogRequirement {
+                source_sha256: [1; 32],
+                qualification_sha256: [2; 32],
+            },
+            validators: CatalogRequirement {
+                source_sha256: [3; 32],
+                qualification_sha256: [4; 32],
+            },
+            registry: CatalogRequirement {
+                source_sha256: [5; 32],
+                qualification_sha256: [6; 32],
+            },
+            context: CatalogRequirement {
+                source_sha256: [7; 32],
+                qualification_sha256: [8; 32],
+            },
+        };
+        let storage = [
+            CatalogStorage {
+                identity: [1; 32],
+                costs: CatalogResourceCosts {
+                    resident_bytes: costs.resident_bytes,
+                    initialization_bytes: costs.initialization_bytes,
+                    ..CatalogResourceCosts::UNCHANGED
+                },
+            },
+            CatalogStorage {
+                identity: [2; 32],
+                costs: CatalogResourceCosts {
+                    schema_validation_per_auction_bytes: costs.schema_validation_per_auction_bytes,
+                    ..CatalogResourceCosts::UNCHANGED
+                },
+            },
+            CatalogStorage {
+                identity: [3; 32],
+                costs: CatalogResourceCosts {
+                    context_per_auction_bytes: costs.context_per_auction_bytes,
+                    ..CatalogResourceCosts::UNCHANGED
+                },
+            },
+        ];
+        let records = [
+            (CatalogOwner::Metadata, catalog.metadata, &storage[0..1]),
+            (CatalogOwner::Validators, catalog.validators, &storage[1..2]),
+            (CatalogOwner::Registry, catalog.registry, &[][..]),
+            (CatalogOwner::Context, catalog.context, &storage[2..3]),
+        ]
+        .map(|(owner, requirement, rows)| QualifiedCatalogContribution {
+            owner,
+            build: catalog.build,
+            source_sha256: requirement.source_sha256,
+            qualification_sha256: requirement.qualification_sha256,
+            storage: rows,
+        });
+        QualifiedModuleResources::try_new(
+            &ModuleResourceRequirements {
+                catalog,
+                contracts: &[],
+                envelope,
+            },
+            Some(&ModuleResourceRecord {
+                catalog: &records,
+                contracts: &[],
+                envelope,
+            }),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn matching_module_records_live_in_the_same_profile_without_adding_context_again() {
+        let facts = inputs();
+        let profile = AuctionResourceProfile::new(facts, SchemaAllowance::Qualified(3011)).unwrap();
+        let derived = *profile.derived();
+        assert!(profile.module_resources().is_none());
+        assert_eq!(derived.catalog_context_term, 4001);
+        let accepted = module_record(module_envelope(facts), facts.catalog_costs);
+        let installed = profile
+            .with_module_resources(accepted)
+            .expect("matching profile must retain the accepted record");
+        let retained = installed.module_resources().unwrap();
+        assert_eq!(retained.build().target_abi, "fake-profile-abi");
+        assert_eq!(retained.envelope(), &module_envelope(facts));
+        assert_eq!(retained.catalog_costs(), facts.catalog_costs);
+        assert_eq!(*installed.derived(), derived);
+        assert_eq!(installed.schema_scratch_bytes(), 3011);
+        assert_eq!(installed.derived().catalog_context_term, 4001);
+    }
+
+    #[test]
+    fn an_accepted_record_still_refuses_each_foreign_profile_dimension() {
+        for field in 0_u8..9 {
+            let facts = inputs();
+            let profile = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
+            let mut envelope = module_envelope(facts);
+            let mut costs = facts.catalog_costs;
+            match field {
+                0 => envelope.limits.max_config_json_nodes += 1,
+                1 => envelope.target.egress_handoff_factor += 1,
+                2 => costs.resident_bytes += 1,
+                3 => costs.initialization_bytes += 1,
+                4 => costs.schema_validation_per_auction_bytes += 1,
+                5 => costs.context_per_auction_bytes += 1,
+                6 => envelope.outbound_meta_bytes += 1,
+                7 => envelope.construction_costs.retained_per_scope_bytes += 1,
+                _ => envelope.product_default_bytes += 1,
+            }
+            let accepted = module_record(envelope, costs);
+            assert_eq!(
+                profile.with_module_resources(accepted).err(),
+                Some(if field < 2 || field >= 6 {
+                    ModuleProfileError::EnvelopeMismatch
+                } else {
+                    ModuleProfileError::CatalogMismatch
+                }),
+            );
+        }
+    }
+
+    #[test]
+    fn an_existing_module_binding_cannot_be_silently_replaced() {
+        let facts = inputs();
+        let profile = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
+        let bound = profile
+            .with_module_resources(module_record(module_envelope(facts), facts.catalog_costs))
+            .expect("matching profile must retain the accepted record");
+        assert_eq!(
+            bound
+                .with_module_resources(module_record(module_envelope(facts), facts.catalog_costs))
+                .err(),
+            Some(ModuleProfileError::AlreadyBound),
+        );
     }
 
     #[test]

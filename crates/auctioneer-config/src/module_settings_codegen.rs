@@ -34,8 +34,12 @@ pub fn render(
         .into_iter()
         .any(|role| !discovery.linked(role, adapter, features).is_empty());
     let admission = render_admission(discovery, adapter, features)?;
+    let contracts = render_resource_contracts(discovery, adapter, features);
     let callback_imports = if has_entries {
-        quote! { use crate::{ModuleConfigInput, ModuleConfigValidator}; }
+        quote! {
+            use crate::{ModuleConfigInput, ModuleConfigValidator};
+            use ::auctioneer_config::modules::Role;
+        }
     } else {
         TokenStream::new()
     };
@@ -63,6 +67,7 @@ pub fn render(
         use ::auctioneer_config::modules::ModulePolicy as SharedModulePolicy;
         use crate::ModuleConfigError;
         use crate::general::{GeneralPlan, registrations as general_registrations};
+        use crate::module_resources::ModuleContract;
         #callback_imports
         #decoder
         #optional
@@ -75,14 +80,37 @@ pub fn render(
         }
         #[doc = "Linked resource-contract declarations in role/key order, not qualification."]
         #[must_use]
-        pub const fn resource_contracts() -> &'static [crate::module_resources::ModuleContract<'static>] {
-            &[]
+        pub const fn resource_contracts() -> &'static [ModuleContract<'static>] {
+            &[#contracts]
         }
         pub type ModulePolicy = SharedModulePolicy<
             enrichment::SettingsMap, analytics::SettingsMap, general::SettingsMap>;
         #admission
     }
     .to_string())
+}
+
+fn render_resource_contracts(
+    discovery: &Discovery,
+    adapter: Adapter,
+    features: &BTreeSet<String>,
+) -> TokenStream {
+    let mut contracts = TokenStream::new();
+    for role in [Role::Enrichment, Role::Analytics, Role::General] {
+        let variant = match role {
+            Role::Enrichment => quote!(Enrichment),
+            Role::Analytics => quote!(Analytics),
+            Role::General => quote!(General),
+        };
+        for row in discovery.linked(role, adapter, features) {
+            let key = row.key.as_str();
+            let resource_contract = row.resource_contract.as_str();
+            contracts.extend(quote! {
+                ModuleContract { role: Role::#variant, key: #key, resource_contract: #resource_contract },
+            });
+        }
+    }
+    contracts
 }
 
 /// Compile only eligible owner modules; this never scans the test-support root.
@@ -1414,6 +1442,26 @@ mod tests {
                 .map(|field| field.ident.as_ref().unwrap().to_string())
                 .collect::<Vec<_>>();
             assert_eq!(actual, expected);
+            let getter = generated
+                .items
+                .iter()
+                .find_map(|item| {
+                    if let syn::Item::Fn(function) = item
+                        && function.sig.ident == "resource_contracts"
+                    {
+                        Some(function)
+                    } else {
+                        None
+                    }
+                })
+                .expect("one generated contract getter");
+            let entries = expected.iter().map(|key| quote! {
+                ModuleContract { role: Role::General, key: #key, resource_contract: "fake_contract" }
+            });
+            assert_eq!(
+                getter.block.to_token_stream().to_string(),
+                quote!({ &[#(#entries,)*] }).to_string(),
+            );
             let sources = syn::parse_file(
                 &render_sources(&found, fixture.root(), Role::General, adapter, &features).unwrap(),
             )

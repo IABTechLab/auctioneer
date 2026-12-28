@@ -1,12 +1,16 @@
 //! Discovery bindings for host-supplied resource facts, never qualification by declaration.
 
 use auctioneer_config::modules::Role;
-use auctioneer_runtime::{CatalogResourceCosts, ResolvedIsolateLimits, TargetPlatformConstants};
+use auctioneer_runtime::{
+    CatalogResourceCosts, RequestConstructionCosts, ResolvedIsolateLimits, TargetPlatformConstants,
+};
 use std::time::Duration;
 
 use crate::catalog::{
     CatalogBuildIdentity, CatalogCostError, CatalogRequirements, QualifiedCatalogContribution,
+    aggregate_catalog_costs,
 };
+use crate::module_settings;
 
 /// One linked implementation's immutable resource owner. Source/build evidence
 /// and the complete qualified Context contribution must be admitted separately.
@@ -24,6 +28,9 @@ pub struct ModuleContract<'a> {
 pub struct ModuleResourceEnvelope {
     pub limits: ResolvedIsolateLimits,
     pub target: TargetPlatformConstants,
+    pub outbound_meta_bytes: u32,
+    pub construction_costs: RequestConstructionCosts,
+    pub product_default_bytes: u64,
     pub maximum_sync_duration: Duration,
     pub maximum_stack_bytes: u64,
 }
@@ -82,11 +89,7 @@ impl QualifiedModuleResources {
         expected: &ModuleResourceRequirements<'_>,
         record: Option<&ModuleResourceRecord<'_>>,
     ) -> Result<Self, ModuleResourceError> {
-        bind(
-            expected,
-            record,
-            crate::module_settings::resource_contracts(),
-        )
+        bind(expected, record, module_settings::resource_contracts())
     }
 
     /// The matched build identity, not an assertion about the executing binary.
@@ -126,8 +129,41 @@ fn bind(
     record: Option<&ModuleResourceRecord<'_>>,
     linked: &'static [ModuleContract<'static>],
 ) -> Result<QualifiedModuleResources, ModuleResourceError> {
-    let _ = (expected, record, linked);
-    Err(ModuleResourceError::MissingRecord)
+    let supplied = record.ok_or(ModuleResourceError::MissingRecord)?;
+    if expected.envelope.maximum_sync_duration.is_zero()
+        || expected.envelope.maximum_stack_bytes == 0
+    {
+        return Err(ModuleResourceError::InvalidEnvelope);
+    }
+    if supplied.envelope != expected.envelope {
+        return Err(ModuleResourceError::EnvelopeMismatch);
+    }
+    if supplied.contracts != expected.contracts {
+        return Err(ModuleResourceError::ContractCoverage);
+    }
+    let mut previous = None;
+    for owner in expected.contracts {
+        let identity = (owner.role, owner.key);
+        if previous.is_some_and(|prior| prior >= identity) || !linked.contains(owner) {
+            return Err(ModuleResourceError::ContractBinding);
+        }
+        previous = Some(identity);
+    }
+    let catalog_costs = aggregate_catalog_costs(&expected.catalog, supplied.catalog)
+        .map_err(ModuleResourceError::Catalog)?;
+    Ok(QualifiedModuleResources {
+        target_abi: expected.catalog.build.target_abi.into(),
+        features_sha256: expected.catalog.build.features_sha256,
+        toolchain_sha256: expected.catalog.build.toolchain_sha256,
+        lock_sha256: expected.catalog.build.lock_sha256,
+        envelope: expected.envelope,
+        catalog_costs,
+        contracts: linked
+            .iter()
+            .filter(|entry| expected.contracts.contains(entry))
+            .copied()
+            .collect(),
+    })
 }
 
 #[cfg(test)]
@@ -140,11 +176,13 @@ mod tests {
         CatalogBuildIdentity, CatalogCostError, CatalogOwner, CatalogRequirement,
         CatalogRequirements, CatalogStorage, QualifiedCatalogContribution,
     };
+    use crate::module_settings;
     use auctioneer_config::modules::Role;
     use auctioneer_runtime::{
-        CatalogResourceCosts, ResolvedIsolateLimits, TargetPlatformConstants,
+        CatalogResourceCosts, RequestConstructionCosts, ResolvedIsolateLimits,
+        TargetPlatformConstants,
     };
-    use std::time::Duration;
+    use std::{array, time::Duration};
 
     const LINKED: [ModuleContract<'static>; 3] = [
         ModuleContract {
@@ -264,6 +302,13 @@ mod tests {
             },
             maximum_sync_duration: Duration::from_micros(37),
             maximum_stack_bytes: 41,
+            outbound_meta_bytes: 43,
+            construction_costs: RequestConstructionCosts {
+                fixed_per_auction_bytes: 47,
+                reusable_scratch_bytes: 53,
+                retained_per_scope_bytes: 59,
+            },
+            product_default_bytes: 61,
         }
     }
 
@@ -306,7 +351,7 @@ mod tests {
             requirements.catalog.registry,
             requirements.catalog.context,
         ];
-        std::array::from_fn(|index| QualifiedCatalogContribution {
+        array::from_fn(|index| QualifiedCatalogContribution {
             owner: OWNERS[index],
             build: requirements.catalog.build,
             source_sha256: owner_requirements[index].source_sha256,
@@ -412,13 +457,16 @@ mod tests {
     #[test]
     fn envelope_identity_covers_limits_target_timing_and_stack_without_clamping() {
         let rows = records();
-        for field in 0_u8..4 {
+        for field in 0_u8..7 {
             let mut supplied = record(&rows);
             match field {
                 0 => supplied.envelope.limits.max_config_json_nodes += 1,
                 1 => supplied.envelope.target.egress_handoff_factor += 1,
                 2 => supplied.envelope.maximum_sync_duration += Duration::from_micros(1),
-                _ => supplied.envelope.maximum_stack_bytes += 1,
+                3 => supplied.envelope.maximum_stack_bytes += 1,
+                4 => supplied.envelope.outbound_meta_bytes += 1,
+                5 => supplied.envelope.construction_costs.reusable_scratch_bytes += 1,
+                _ => supplied.envelope.product_default_bytes += 1,
             }
             assert_eq!(
                 bind(&expected(), Some(&supplied), &LINKED).err(),
@@ -516,8 +564,41 @@ mod tests {
     }
 
     #[test]
+    fn accepted_binding_outlives_all_authoring_records_without_borrowing_their_strings() {
+        let checked = {
+            let abi = "fake-test-abi".to_owned();
+            let owner_key = "fake_general".to_owned();
+            let owner_contract = "fake_policy".to_owned();
+            let contracts = [
+                CONTRACTS[0],
+                ModuleContract {
+                    role: Role::General,
+                    key: &owner_key,
+                    resource_contract: &owner_contract,
+                },
+            ];
+            let mut requirements = expected();
+            requirements.catalog.build.target_abi = &abi;
+            requirements.contracts = &contracts;
+            let rows = records();
+            let supplied = ModuleResourceRecord {
+                catalog: &rows,
+                contracts: &contracts,
+                envelope: envelope(),
+            };
+            bind(&requirements, Some(&supplied), &LINKED).unwrap()
+        };
+        assert_eq!(checked.build().target_abi, "fake-test-abi");
+        assert_eq!(checked.build().features_sha256, [1; 32]);
+        assert_eq!(checked.build().toolchain_sha256, [2; 32]);
+        assert_eq!(checked.build().lock_sha256, [3; 32]);
+        assert!(checked.covers(Role::General, "fake_general", "fake_policy"));
+        assert!(checked.covers(Role::Enrichment, "fake_enrichment", "fake_fetch"));
+    }
+
+    #[test]
     fn the_public_constructor_uses_normal_discovery_not_test_support_declarations() {
-        assert!(crate::module_settings::resource_contracts().is_empty());
+        assert!(module_settings::resource_contracts().is_empty());
         let rows = records();
         assert_eq!(
             QualifiedModuleResources::try_new(&expected(), Some(&record(&rows))).err(),

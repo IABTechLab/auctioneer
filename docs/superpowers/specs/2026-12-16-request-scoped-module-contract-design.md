@@ -1463,6 +1463,7 @@ registry.
 The provider's `module_resources` boundary accepts independently supplied
 `ModuleResourceRequirements` and an optional `ModuleResourceRecord`. Both
 contain the exact complete `ResolvedIsolateLimits`, `TargetPlatformConstants`,
+outbound metadata bytes, `RequestConstructionCosts`, product-default bytes,
 qualified maximum synchronous duration and structural stack bytes. The
 requirements also contain existing `CatalogRequirements` and the covered
 contract subset; the record contains the complete existing four-owner
@@ -1494,6 +1495,20 @@ measured demand, host capabilities and each existing receipt consumer before
 copying, creating views or invoking factories. A positive matcher test is not
 live activation. Synthetic test envelopes are identity data only and must
 never be installed as executable resource profiles.
+
+The existing `AuctionResourceProfile` owns this token, not a separate runtime
+configuration or a second resource source in `AuctionServices`. Its consuming
+`with_module_resources` method refuses an existing binding first, then any
+difference in limits, target, metadata, construction or product-default inputs,
+then any difference in the four complete catalog totals. Return the fixed
+`ModuleProfileError::{AlreadyBound, EnvelopeMismatch, CatalogMismatch}`;
+never clamp, overwrite a previous binding, rebuild the derivation from selected
+subfields or append the module Context cost. The ordinary constructor leaves
+the optional owner absent, so bidder-only callers do not gain module
+qualification. `module_resources()` borrows the retained accepted facts.
+The synchronous/stack premises remain attached for the later controller's
+host-capability, timing and funding joins; matching this profile is not by
+itself permission to copy settings or execute a module.
 
 #### Local data permission
 
