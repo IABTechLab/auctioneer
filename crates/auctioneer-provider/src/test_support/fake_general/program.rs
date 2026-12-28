@@ -170,7 +170,7 @@ impl FakeGeneralProgram {
             ReceiverProgram::BlockReceiverName => {
                 actions.add_blocking(BlockingAddition::AdvertiserDomains(&[facts
                     .receiver
-                    .requested]))?
+                    .requested]))?;
             }
         }
         Ok(ReceiverDecision::Continue)

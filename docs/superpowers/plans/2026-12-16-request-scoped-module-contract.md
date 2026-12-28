@@ -2490,6 +2490,13 @@ integer type; add no allowance or changed assertion value. Full hosted GREEN,
 actual generated program forwarders, live controllers and their funding joins
 remain required before marking the enclosing tasks complete.
 
+The fixing head `e6b5e671` exposed one remaining implementation style error
+in strict hosted Clippy (`161679397617`): the unit-valued receiver blocking
+arm lacked its terminating semicolon. Add only that semicolon, with no change
+to the proposed action, propagated error, result or any assertion. This lint
+failure supplies no functional GREEN; all current-head hosted owners remain
+mandatory after the repair.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-
