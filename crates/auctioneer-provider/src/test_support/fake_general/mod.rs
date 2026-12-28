@@ -2,10 +2,12 @@
 //! Callbacks receive only the real typed views/actions; they grant no funding.
 
 mod program;
+mod settings;
 
 pub use program::{
     FakeGeneralProgram, Predicate, ProcessedProgram, ReceiverProgram, SelectionProgram,
 };
+pub use settings::{FakeGeneralSettingsView, program_from_settings};
 
 use crate::general::{
     AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts, FinalFacts,
@@ -72,6 +74,19 @@ pub fn create_general_with_program(program: FakeGeneralProgram) -> Box<dyn Gener
         program: Some(program),
         ..FakeGeneral::default()
     })
+}
+
+/// Convert the same typed view used by pure validation, then own its program.
+///
+/// # Panics
+/// Panics with a fixed test diagnostic on invalid settings or the canonical
+/// forbidden-construction sentinel. Neither diagnostic echoes supplied data.
+#[must_use]
+pub fn create_general_from_settings(
+    settings: FakeGeneralSettingsView<'_>,
+) -> Box<dyn GeneralModule> {
+    let program = program_from_settings(settings).expect("fake_general_invalid_settings");
+    create_general_with_program(program)
 }
 
 /// The settings-free fake has no additional semantic configuration requirements.

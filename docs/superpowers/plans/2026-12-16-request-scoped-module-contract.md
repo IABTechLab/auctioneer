@@ -2497,6 +2497,35 @@ to the proposed action, propagated error, result or any assertion. This lint
 failure supplies no functional GREEN; all current-head hosted owners remain
 mandatory after the repair.
 
+Generated General forwarder batch, frozen 2026-12-28 before hosted execution:
+use the existing canonical fake's borrowed `FakeGeneralSettingsView` for pure
+validation and construction. The isolated generated Settings record declares
+optional action/predicate strings and signed indices; its quote/syn forwarder
+borrows those fields, never raw JSON or a foreign generated record. A finite
+conversion produces the existing owned program; it does not retain authoring
+strings, credentials or protected facts. Unknown values, negative/missing
+indices and unused operands refuse with fixed field/reason identifiers, even
+when that supplied owner is inactive. The constructor uses the existing exact
+`fake_general_forbidden_construction` sentinel. No second fake implementation,
+new target/job, runtime configuration, resource allowance or admission is added.
+
+Freeze six inline conversion cases and six actual generated-factory consumers
+before their first run. The latter cover all five trait stages, independent
+presence/precision changes, selected settings after authoring destruction,
+invalid supplied settings without a factory, exact sentinel payload with an
+authorized positive, and distinct instances without shared history. Preserve
+all 37 prior child names and add these six literal names to the existing roster
+(43 total); update only its matching filtered/zero-report census to 43/44.
+Preserve every resource threshold, alias refusal, source-exclusion control,
+feature/build population and original borrowed-callback assertion. Positive
+factory effects are not live-controller admission, privacy authorization,
+action commitment, receipt funding or physical qualification.
+
+The initial converter is a default-only scaffold. Obtain hosted assertion RED
+from the actual generated consumers and inline cases before pushing its finite
+conversion implementation. The full hosted matrix remains required afterward;
+no local tests, Clippy, proofs, mutations or second layout capture are allowed.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-

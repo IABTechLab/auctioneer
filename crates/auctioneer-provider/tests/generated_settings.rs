@@ -228,9 +228,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 37 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 43 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -410,7 +410,13 @@ mod tests {
                 "settings": {"fields": {
                     "threshold": "optional_i64", "label": "optional_string",
                     "tokens": "optional_string_list", "credential": "optional_secret_reference",
-                    "forbid_factory": "optional_bool"
+                    "forbid_factory": "optional_bool",
+                    "processed_action": "optional_string", "processed_when": "optional_string",
+                    "processed_index": "optional_i64",
+                    "receiver_action": "optional_string", "receiver_when": "optional_string",
+                    "raw_action": "optional_string", "raw_index": "optional_i64",
+                    "aggregate_action": "optional_string", "aggregate_index": "optional_i64",
+                    "final_selected": "optional_i64"
                 }},
                 "provenance": {"origin": "local"}
             });
@@ -425,20 +431,39 @@ mod tests {
                 use crate::module_settings::general::#owner::Settings;
                 use crate::test_support::fake_general;
                 use crate::{ModuleConfigError, ModuleConfigInput};
+                fn view(settings: Option<&Settings>) -> fake_general::FakeGeneralSettingsView<'_> {
+                    fake_general::FakeGeneralSettingsView {
+                        forbid_construction: settings.and_then(|value| value.forbid_factory) == Some(true),
+                        processed_action: settings.and_then(|value| value.processed_action.as_deref()),
+                        processed_when: settings.and_then(|value| value.processed_when.as_deref()),
+                        processed_index: settings.and_then(|value| value.processed_index),
+                        receiver_action: settings.and_then(|value| value.receiver_action.as_deref()),
+                        receiver_when: settings.and_then(|value| value.receiver_when.as_deref()),
+                        raw_action: settings.and_then(|value| value.raw_action.as_deref()),
+                        raw_index: settings.and_then(|value| value.raw_index),
+                        aggregate_action: settings.and_then(|value| value.aggregate_action.as_deref()),
+                        aggregate_index: settings.and_then(|value| value.aggregate_index),
+                        final_selected: settings.and_then(|value| value.final_selected),
+                    }
+                }
                 pub fn create_general(settings: Option<&Settings>) -> Box<dyn GeneralModule + '_> {
-                    assert!(settings.is_none_or(|settings| settings.forbid_factory != Some(true)),
-                        "fake General factory must not run during validation or settings projection");
-                    fake_general::create_general(settings)
+                    fake_general::create_general_from_settings(view(settings))
                 }
                 pub fn validate_config(input: ModuleConfigInput<'_, Settings>) -> Result<(), ModuleConfigError> {
-                    fake_general::validate_config(input)
+                    fake_general::program_from_settings(view(input.settings)).map(|_program| ())
                 }
             }).unwrap();
             fs::write(directory.join("mod.rs"), quote::quote!(#source).to_string()).unwrap();
         }
     }
 
-    const EXPECTED_TESTS: [&str; 37] = [
+    const EXPECTED_TESTS: [&str; 43] = [
+        "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
+        "generated_general_modules::tests::generated_general_predicates_observe_presence_and_supplied_precision",
+        "generated_general_modules::tests::generated_general_factory_uses_selected_request_owned_settings",
+        "generated_general_modules::tests::generated_general_invalid_settings_refuse_without_constructing_a_module",
+        "generated_general_modules::tests::generated_general_forbidden_constructor_requires_the_exact_sentinel",
+        "generated_general_modules::tests::generated_general_instances_do_not_share_programs_or_call_history",
         "generated_general_modules::tests::projected_general_settings_outlive_authoring_policy_and_prune_unselected_owners",
         "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
         "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
@@ -492,7 +517,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -514,7 +539,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -528,7 +553,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -551,7 +576,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -559,7 +584,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 37 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 43 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }
