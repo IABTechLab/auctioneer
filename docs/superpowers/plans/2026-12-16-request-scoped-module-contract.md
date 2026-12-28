@@ -2221,6 +2221,13 @@ commit, module-state retention, new job/target or runtime activation is added
 by this component. Live controller construction and receipt binding remain
 the owning unchecked Tasks 7-10, not an implied completion from unit GREEN.
 
+The `1edff86d` strict format/Clippy owner `161588682106` found seven lint
+errors in the new code: one by-value proposal, five shadowed bindings and
+one Option mapping style. Keep borrowed `BlockingAddition` proposals Copy
+(they carry no commit/funding authority), use distinct local names and the
+equivalent `map_or`. No assertion value, branch, limit or lint setting changes.
+The fixing head still requires actual functional and full-matrix GREEN.
+
 The maintainer's 2026-12-28 clarification keeps physical target certification
 with its existing downstream owners. Finish live controllers against explicit
 host-supplied qualified resource facts; missing facts refuse activation. Do

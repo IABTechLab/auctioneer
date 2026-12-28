@@ -147,7 +147,7 @@ impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
                 .checked_add(
                     u64::try_from(value.len()).map_err(|_error| GeneralError::InvalidAction)?,
                 )
-                .filter(|bytes| *bytes <= self.limits.max_serialized_bytes)
+                .filter(|candidate| *candidate <= self.limits.max_serialized_bytes)
                 .ok_or(GeneralError::InvalidAction)?;
         }
         self.check_input(values)
@@ -229,8 +229,8 @@ fn string_array<'a>(
 ) -> Result<Option<&'a Vec<Value>>, GeneralError> {
     fields
         .get(key)
-        .map(|value| {
-            let values = value.as_array().ok_or(GeneralError::InvalidAction)?;
+        .map(|member| {
+            let values = member.as_array().ok_or(GeneralError::InvalidAction)?;
             if values
                 .iter()
                 .any(|value| value.as_str().is_none_or(str::is_empty))
@@ -298,8 +298,8 @@ fn union_codes(
     if values.iter().any(|value| !codes.contains(*value)) {
         return Err(GeneralError::InvalidAction);
     }
-    if let Some(existing) = fields.get(key) {
-        let existing = existing.as_array().ok_or(GeneralError::InvalidAction)?;
+    if let Some(member) = fields.get(key) {
+        let existing = member.as_array().ok_or(GeneralError::InvalidAction)?;
         if existing
             .iter()
             .any(|value| value.as_i64().is_none_or(|code| !codes.contains(code)))
@@ -334,7 +334,7 @@ fn union_categories(
     if !CodeSet::Taxonomy.contains(taxonomy) || values.iter().any(|value| value.is_empty()) {
         return Err(GeneralError::InvalidAction);
     }
-    let nonempty = string_array(fields, "bcat")?.is_some_and(|values| !values.is_empty());
+    let nonempty = string_array(fields, "bcat")?.is_some_and(|existing| !existing.is_empty());
     let effective = match fields.get("cattax") {
         None => 1,
         Some(value) => value
@@ -342,7 +342,7 @@ fn union_categories(
             .filter(|code| CodeSet::Taxonomy.contains(*code))
             .ok_or(GeneralError::InvalidAction)?,
     };
-    let allowed = string_array(fields, "acat")?.is_some_and(|values| !values.is_empty());
+    let allowed = string_array(fields, "acat")?.is_some_and(|existing| !existing.is_empty());
     if (taxonomy != effective && (nonempty || values.is_empty())) || (!values.is_empty() && allowed)
     {
         return Err(GeneralError::TaxonomyConflict);
@@ -1202,7 +1202,7 @@ mod tests {
             let result = wire(staged);
             assert_eq!(result["bcat"], json!(["fake_category"]));
             assert_eq!(
-                result.get("cattax").map(Value::as_i64).unwrap_or(Some(1)),
+                result.get("cattax").map_or(Some(1), Value::as_i64),
                 Some(code)
             );
         }

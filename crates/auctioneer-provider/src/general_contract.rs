@@ -192,6 +192,8 @@ pub enum AttributeMedia {
 
 /// Untrusted typed proposals, not validated patches or funding receipts.
 /// The engine checks code semantics, scope, monotonicity and capacity atomically.
+/// Copying a borrowed proposal confers no commit, admission or funding authority.
+#[derive(Clone, Copy)]
 pub enum BlockingAddition<'a> {
     AdvertiserDomains(&'a [&'a str]),
     AppBundles(&'a [&'a str]),
