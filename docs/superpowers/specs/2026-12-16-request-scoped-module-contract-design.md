@@ -1506,6 +1506,10 @@ never clamp, overwrite a previous binding, rebuild the derivation from selected
 subfields or append the module Context cost. The ordinary constructor leaves
 the optional owner absent, so bidder-only callers do not gain module
 qualification. `module_resources()` borrows the retained accepted facts.
+Keep the optional token boxed so the absent case does not embed its full
+envelope in every profile. The host's independently funded setup contribution
+must include that pointee, allocation and construction overlap, as well as the
+already owned ABI/contracts; boxing is not a zero-cost or spare-capacity claim.
 The synchronous/stack premises remain attached for the later controller's
 host-capability, timing and funding joins; matching this profile is not by
 itself permission to copy settings or execute a module.

@@ -2339,6 +2339,16 @@ borrow the fixture inputs and use the equivalent range predicate without
 changing any value, scope, limit or lint setting. Full fixing-head hosted
 GREEN and the remaining live caller/receipt work remain mandatory.
 
+Final source review keeps the optional accepted token boxed inside the profile,
+so inactive callers do not embed the entire applicability envelope. The
+independent setup owner must fund its pointee/allocation and construction
+overlap before binding; no cost is silently added to or borrowed from another
+phase. The public borrowed getter and all exact profile/refusal/derivation
+assertions remain unchanged. At `2749ae25` the hosted strict-lint owner found
+only the negated mismatch-test predicate; reverse its two equivalent branches
+to satisfy `if_not_else`, preserving the same field/error mapping. Neither
+that style repair nor boxing changes runtime limits or qualification numbers.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-

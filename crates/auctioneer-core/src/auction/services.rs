@@ -106,7 +106,7 @@ pub struct AuctionResourceProfile {
     inputs: AuctionResourceInputs,
     derived: Derived,
     schema_scratch_bytes: u64,
-    modules: Option<QualifiedModuleResources>,
+    modules: Option<Box<QualifiedModuleResources>>,
 }
 
 impl AuctionResourceProfile {
@@ -147,7 +147,8 @@ impl AuctionResourceProfile {
 
     /// Retain independently accepted module facts in this one existing profile.
     /// Its complete catalog totals must already be installed; this never adds
-    /// another charge, reserves spare capacity or activates an owner.
+    /// another charge, reserves spare capacity or activates an owner. The host
+    /// must fund the boxed setup owner and its construction overlap first.
     ///
     /// # Errors
     /// Refuses rebinding, a different envelope or a different complete catalog total.
@@ -170,14 +171,14 @@ impl AuctionResourceProfile {
         if resources.catalog_costs() != self.inputs.catalog_costs {
             return Err(ModuleProfileError::CatalogMismatch);
         }
-        self.modules = Some(resources);
+        self.modules = Some(Box::new(resources));
         Ok(self)
     }
 
     /// Accepted applicability facts, not request admission or an execution grant.
     #[must_use]
     pub fn module_resources(&self) -> Option<&QualifiedModuleResources> {
-        self.modules.as_ref()
+        self.modules.as_deref()
     }
 
     #[must_use]
