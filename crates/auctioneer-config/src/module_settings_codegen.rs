@@ -818,9 +818,12 @@ mod tests {
         };
         let declarations = items
             .iter()
-            .filter_map(|item| match item {
-                syn::Item::Const(declaration) => Some(declaration),
-                _ => None,
+            .filter_map(|item| {
+                if let syn::Item::Const(declaration) = item {
+                    Some(declaration)
+                } else {
+                    None
+                }
             })
             .collect::<Vec<_>>();
         assert_eq!(declarations.len(), 1, "one {name} slice is required");
@@ -1723,8 +1726,8 @@ mod tests {
             for declaration in [None, Some(json!({}))] {
                 let fixture = Fixture::new();
                 let owner = fixture.add(role, "fake_recipient");
-                if let Some(declaration) = declaration {
-                    Fixture::edit(&owner, role, |row| row["data_access"] = declaration);
+                if let Some(specified) = declaration {
+                    Fixture::edit(&owner, role, |row| row["data_access"] = specified);
                 }
                 let generated = recipient_source(&fixture, role);
                 let entries = recipient_registration_entries(&generated.items, role);
@@ -1755,11 +1758,12 @@ mod tests {
                             Fixture::edit(&owner, role, |row| {
                                 row["recipient"] =
                                     json!({"vendor_id": vendor_id, "purposes": purposes});
-                                if let Some(interests) = &interests {
-                                    row["recipient"]["legitimate_interests"] = json!(interests);
+                                if let Some(declared_interests) = &interests {
+                                    row["recipient"]["legitimate_interests"] =
+                                        json!(declared_interests);
                                 }
-                                if let Some(features) = &features {
-                                    row["recipient"]["special_features"] = json!(features);
+                                if let Some(declared_features) = &features {
+                                    row["recipient"]["special_features"] = json!(declared_features);
                                 }
                             });
                             let expected_interests = interests.as_deref().unwrap_or(&[]);
