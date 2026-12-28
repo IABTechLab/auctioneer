@@ -843,6 +843,23 @@ internals of every future provider. Put the dispatch fence and transport
 handoff in one synchronous wrapper so no await can intervene; the returned
 batch future remains the single existing fanout path.
 
+Splitter extraction checkpoint, 2026-12-28: use the crate-local
+`discover_participation(req, aliases, registry, disabled, dropped_alias_names)`
+and `capture_grouped_request(req, participation)` boundaries. The first returns
+`BidderParticipation`, retaining only the existing requested-name/index map
+and disabled-warning owner, with borrowed `bidder_imps` access and a draining
+warning accessor. It preflights the whole request and all explicit identities
+before per-impression serialization; reuse `group_one_imp`, never a second
+selector. The second consumes that owner, preflights the supplied current
+request and captures its root, moving the original map/warnings without cloning
+or regrouping. `group_by_bidder` remains the public composition of those same
+two operations, not a legacy implementation. The live controller's existing
+prospective-request validation still owns identity and nonexpansion; snapshot
+capture cannot authorize an arbitrary request mutation. Preserve the existing
+grouped projection/supplement accounting and every original population/cleanup
+refusal. No module staging, factory, qualification or additional capacity is
+installed by this extraction.
+
 Record privacy denials before General drop warnings, keeping original
 receiver/impression attribution. General cannot see or drop a denied entry,
 replace its denial with a General warning, or erase previously recorded

@@ -2636,6 +2636,13 @@ guard and exact-prefix controls without changing any of those expectations.
 The complete unchanged hosted matrix on the fixing head remains required;
 this RED run supplies no full-suite GREEN or live-module acceptance.
 
+The guard's fixing head `3a7dbb4e` reached four strict hosted lint diagnostics
+in the new inline tests (`52356015438`): two field-reassign-with-default
+initializations and two semicolon-outside-block forms. Use complete struct
+initializers and the existing block-expression semicolon convention, retaining
+every assertion and scoped fixture lifetime. These are test-only lint repairs,
+not behavioral RED, completed GREEN or a warning-policy exception.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-
@@ -2643,6 +2650,22 @@ this RED run supplies no full-suite GREEN or live-module acceptance.
   charging and materialization. Never reconstruct the alias plan or a second
   receiver/impression product. Pin root freshness, unchanged grouping/error
   semantics and privacy-before-General warning order in existing tests.
+  Tests-first extraction roster, frozen 2026-12-28 before hosted execution:
+  `late_snapshot_projects_current_root_without_rediscovering_membership`,
+  `late_snapshot_moves_the_existing_index_owner_without_cloning_it`,
+  `participation_retains_alias_and_disabled_warning_order`, and
+  `late_snapshot_refuses_an_overdeep_root_before_serialization` are inline in
+  the existing split owner. Use only existing capable fake bidders. Preserve
+  every old case. The initial test-only adapter deliberately delegates to the
+  current combined implementation; require actual stale-root and overdeep-root
+  assertion failures, not compiler/setup failures. The fixing implementation
+  retires that adapter and the combined body, keeping one selection algorithm.
+  Pin current-root blocking/context projection, immutable before-state,
+  no membership rediscovery, original vector allocation/capacity after a move,
+  independent literal alias/dropped-collision/disabled-warning order, and an
+  unchanged valid-root positive beside the overdeep refusal. Update the same
+  source-proof lineage and refusal controls without dropping original owners,
+  relaxing completion or replacing physical funding with a test identity.
 - [ ] Give owners whose processed stage declares `may_add_blocking = true`
   the fixed post-privacy/pre-General
   participation view and original scope/capacity checks. Earlier protected

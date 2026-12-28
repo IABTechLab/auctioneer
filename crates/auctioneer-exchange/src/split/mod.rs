@@ -39,6 +39,38 @@ pub struct GroupedBidders {
     disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
 }
 
+#[cfg(test)]
+struct BidderParticipation {
+    grouped: GroupedBidders,
+}
+
+#[cfg(test)]
+impl BidderParticipation {
+    fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {
+        self.grouped.bidder_imps()
+    }
+}
+
+#[cfg(test)]
+fn discover_participation(
+    req: &BidRequest,
+    aliases: &AliasMap,
+    registry: &BidderRegistry,
+    disabled: &BTreeSet<BidderName>,
+    dropped_alias_names: &BTreeSet<BidderName>,
+) -> Result<BidderParticipation, AuctionError> {
+    group_by_bidder(req, aliases, registry, disabled, dropped_alias_names)
+        .map(|grouped| BidderParticipation { grouped })
+}
+
+#[cfg(test)]
+fn capture_grouped_request(
+    _req: &BidRequest,
+    participation: BidderParticipation,
+) -> Result<GroupedBidders, AuctionError> {
+    Ok(participation.grouped)
+}
+
 #[expect(
     clippy::multiple_inherent_impl,
     reason = "projection accounting is isolated in the resource submodule"
@@ -543,8 +575,9 @@ const _: fn(PerBidderRequest) -> BidderName = |value| value.bidder;
 #[cfg(test)]
 mod tests {
     use super::{
-        AliasMap, BTreeSet, BidderName, BidderRegistry, group_by_bidder, materialize_per_bidder,
-        merge_patch, merge_supplement, split_by_bidder,
+        AliasMap, BTreeSet, BidderName, BidderRegistry, capture_grouped_request,
+        discover_participation, group_by_bidder, materialize_per_bidder, merge_patch,
+        merge_supplement, split_by_bidder,
     };
     use auctioneer_config_data::types::BidderInfo;
     use auctioneer_openrtb::ext::imp::ImpExt;
@@ -554,6 +587,172 @@ mod tests {
         Bidder, BidderError, BidderHttpResponse, BidderRequestInfo, BidderResponse,
         DebugBodySchema, OutboundRequestMeta,
     };
+
+    #[test]
+    fn late_snapshot_projects_current_root_without_rediscovering_membership() {
+        use serde_json::json;
+
+        let registry = registry_with(&["fake_aaa", "fake_bbb"]);
+        let aliases = AliasMap::default();
+        let disabled = BTreeSet::new();
+        let dropped = BTreeSet::new();
+        let before: BidRequest = serde_json::from_value(json!({
+            "id": "fake_request", "site": {"id": "fake_site", "content": {"context": 1}},
+            "bcat": ["IAB1"],
+            "imp": [{"id": "fake_imp", "banner": {"w": 300, "h": 250},
+                "ext": {"prebid": {"bidder": {"fake_aaa": {"slot": "fake_slot"}}}}}]
+        }))
+        .unwrap();
+        let participation =
+            discover_participation(&before, &aliases, &registry, &disabled, &dropped).unwrap();
+        let mut changed = serde_json::to_value(&before).unwrap();
+        changed["site"]["content"]["context"] = json!(2);
+        changed["bcat"] = json!(["IAB1", "IAB2"]);
+        // The snapshot is not a second selector, even if a caller violates the
+        // hook contract and adds another bidder's parameters in the meantime.
+        changed["imp"][0]["ext"]["prebid"]["bidder"]["fake_bbb"] = json!({});
+        let after: BidRequest = serde_json::from_value(changed).unwrap();
+        let grouped = capture_grouped_request(&after, participation).unwrap();
+        assert_eq!(
+            grouped
+                .bidder_imps()
+                .keys()
+                .map(BidderName::as_str)
+                .collect::<Vec<_>>(),
+            ["fake_aaa"]
+        );
+        let projected = materialize_per_bidder(
+            &grouped,
+            &[BidderName::new("fake_aaa")],
+            &aliases,
+            &registry,
+            &dropped,
+        )
+        .unwrap();
+        assert_eq!(projected.len(), 1);
+        let actual = serde_json::to_value(&projected[0].request).unwrap();
+        assert_eq!(actual["site"]["content"]["context"], json!(2));
+        assert_eq!(actual["bcat"], json!(["IAB1", "IAB2"]));
+        assert_eq!(
+            actual["imp"][0]["ext"]["bidder"],
+            json!({"slot": "fake_slot"})
+        );
+        let unchanged = serde_json::to_value(&before).unwrap();
+        assert_eq!(unchanged["site"]["content"]["context"], json!(1));
+        assert_eq!(unchanged["bcat"], json!(["IAB1"]));
+    }
+
+    #[test]
+    fn late_snapshot_moves_the_existing_index_owner_without_cloning_it() {
+        let registry = registry_with(&["fake_aaa"]);
+        let aliases = AliasMap::default();
+        let disabled = BTreeSet::new();
+        let dropped = BTreeSet::new();
+        let request = req_with(vec![imp_with_legacy_ext(
+            "fake_imp",
+            serde_json::from_value(serde_json::json!({"fake_aaa": {}})).unwrap(),
+        )]);
+        let participation =
+            discover_participation(&request, &aliases, &registry, &disabled, &dropped).unwrap();
+        let indices = &participation.bidder_imps()[&BidderName::new("fake_aaa")];
+        assert_eq!(indices, &[0]);
+        let original_allocation = indices.as_ptr();
+        let original_capacity = indices.capacity();
+        let grouped = capture_grouped_request(&request, participation).unwrap();
+        let retained = &grouped.bidder_imps()[&BidderName::new("fake_aaa")];
+        assert_eq!(retained, &[0]);
+        assert_eq!(retained.as_ptr(), original_allocation);
+        assert_eq!(retained.capacity(), original_capacity);
+    }
+
+    #[test]
+    fn participation_retains_alias_and_disabled_warning_order() {
+        use std::collections::BTreeMap;
+
+        let registry = registry_with(&["fake_aaa", "fake_bbb", "fake_collision"]);
+        let mut aliases = AliasMap::default();
+        aliases
+            .bases
+            .insert(BidderName::new("fake_alias/~"), BidderName::new("fake_aaa"));
+        let disabled = BTreeSet::from([BidderName::new("fake_bbb")]);
+        let dropped = BTreeSet::from([BidderName::new("fake_collision")]);
+        let request: BidRequest = serde_json::from_value(serde_json::json!({
+            "id": "fake_request", "site": {"id": "fake_site"},
+            "imp": [
+                {"id": "fake_first", "banner": {"w": 300, "h": 250}, "ext": {
+                    "prebid": {"bidder": {"fake_alias/~": {}, "fake_bbb": {}, "fake_collision": {}}}}},
+                {"id": "fake_second", "banner": {"w": 300, "h": 250}, "ext": {
+                    "bidder": {"fake_alias/~": {}, "fake_bbb": {}}}}
+            ]
+        }))
+        .unwrap();
+        let participation =
+            discover_participation(&request, &aliases, &registry, &disabled, &dropped).unwrap();
+        let mut grouped = capture_grouped_request(&request, participation).unwrap();
+        assert_eq!(
+            grouped.bidder_imps(),
+            &BTreeMap::from([(BidderName::new("fake_alias/~"), vec![0, 1])])
+        );
+        let warnings = grouped.take_disabled_bidder_warnings();
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|(name, entry)| (name.as_str(), entry.code, entry.message.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "fake_bbb",
+                    6,
+                    "bidder fake_bbb disabled by overlay (imp[0])"
+                ),
+                (
+                    "fake_bbb",
+                    6,
+                    "bidder fake_bbb disabled by overlay (imp[1])"
+                ),
+            ]
+        );
+        assert!(grouped.take_disabled_bidder_warnings().is_empty());
+    }
+
+    #[test]
+    fn late_snapshot_refuses_an_overdeep_root_before_serialization() {
+        use serde_json::{Value, json};
+
+        let registry = registry_with(&["fake_aaa"]);
+        let aliases = AliasMap::default();
+        let disabled = BTreeSet::new();
+        let dropped = BTreeSet::new();
+        let before = req_with(vec![imp_with_legacy_ext(
+            "fake_imp",
+            serde_json::from_value(json!({"fake_aaa": {}})).unwrap(),
+        )]);
+        let participation =
+            discover_participation(&before, &aliases, &registry, &disabled, &dropped).unwrap();
+        let mut after = before.clone();
+        let mut nested = Value::Null;
+        for _ in 0..129 {
+            nested = Value::Array(vec![nested]);
+        }
+        after.imp[0]
+            .ext
+            .as_mut()
+            .unwrap()
+            .other
+            .insert("fake_depth".into(), nested);
+        assert!(matches!(capture_grouped_request(&after, participation),
+            Err(crate::AuctionError::Internal(message)) if message == "request construction limit exceeded"));
+        let positive =
+            discover_participation(&before, &aliases, &registry, &disabled, &dropped).unwrap();
+        assert_eq!(
+            capture_grouped_request(&before, positive)
+                .unwrap()
+                .bidder_imps()
+                .len(),
+            1
+        );
+    }
 
     // Independent clone-first oracle: preserve the pre-optimization sequencing.
     fn clone_first_scoped_imp(

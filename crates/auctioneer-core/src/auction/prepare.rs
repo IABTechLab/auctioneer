@@ -565,8 +565,10 @@ mod tests {
             json!({"analytics": ["fake_unregistered"]}),
             json!({"enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}}),
         ] {
-            let mut policy = AuctioneerAppConfig::default();
-            policy.modules = Some(Box::new(serde_json::from_value(module_document).unwrap()));
+            let policy = AuctioneerAppConfig {
+                modules: Some(Box::new(serde_json::from_value(module_document).unwrap())),
+                ..AuctioneerAppConfig::default()
+            };
             assert!(policy.modules.is_some());
             let policy_before = serde_json::to_value(&policy).unwrap();
             let typed = request();
@@ -645,8 +647,10 @@ mod tests {
 
     #[test]
     fn module_unavailability_preserves_funding_deadline_and_binding_precedence() {
-        let mut policy = AuctioneerAppConfig::default();
-        policy.modules = Some(Box::new(serde_json::from_value(json!({})).unwrap()));
+        let policy = AuctioneerAppConfig {
+            modules: Some(Box::new(serde_json::from_value(json!({})).unwrap())),
+            ..AuctioneerAppConfig::default()
+        };
         assert!(policy.modules.is_some());
         let malformed = AuctionInput::Json {
             bytes: b"{",
@@ -663,8 +667,8 @@ mod tests {
             assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
             drop(failure);
             assert_eq!(fixture.gate.in_use(), 0);
-            assert_eq!(fixture.budget.in_use(), 0);
-        }
+            assert_eq!(fixture.budget.in_use(), 0)
+        };
         {
             let fixture = Fixture::new();
             let mut services = fixture.services();
@@ -680,8 +684,8 @@ mod tests {
             assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
             drop(failure);
             assert_eq!(fixture.gate.in_use(), 0);
-            assert_eq!(fixture.budget.in_use(), 0);
-        }
+            assert_eq!(fixture.budget.in_use(), 0)
+        };
         {
             let fixture = Fixture::new();
             let mut facts = *fixture.profile.inputs();
