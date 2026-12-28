@@ -1269,6 +1269,74 @@ derived-analytics gate; inline units there vary real resolved TCF/regulatory/
 activity/host inputs and neutral closed reader/recipient declarations/grants.
 The view builder consumes resolved disclosure and does not re-evaluate TCF.
 
+Maintainer amendment, 2026-12-28: implement the module-only US opt-out decision
+in this existing privacy owner, not the bidder's `independent.ccpa` input.
+Unknown active GPP section IDs, including a listed section missing from the
+string, and canonical typed `regs.ext.gpc == "1"` restrict module data. Ignore
+`-1`, `3` and `4`; preserve current section 2/6 handling. Do not restrict the
+unknown-section rule to 7-12. Existing US Privacy opt-outs have the same module
+effect: withhold IDs and user FPD, coarsen geo/IP, preserve TIDs. Do not refuse
+otherwise-authorized enrichment/analytics work; required-UFPD recipients and
+mandatory General facts retain their existing refusal/non-invocation rules.
+LMT alone still permits user FPD. No codec, bidder change or new input reader.
+The maintainer explicitly requires the module restrictions regardless of host,
+account or channel CCPA settings, including ordinary/malformed USP. Do not
+derive this input from `ccpa_should_enforce()`, whose result is already gated.
+No new setting; LMT/TCF settings and #180's defaults ownership stay unchanged.
+
+- [ ] Publish tests-first controls in both General and the actual recipient
+  evaluator for present/active 7 versus the same string with empty SIDs,
+  missing 7, a section above 12, ignored -1/3/4, and GPC 1/0/absent. Assert
+  all four disclosure domains and unchanged bidder decisions with fixed GDPR
+  inputs; preserve existing section 2/6 controls. For each signal, including
+  malformed USP, add independent host-off, account-disabled and
+  channel-disabled pairs with a no-opt-out positive; module data stays
+  restricted and bidder gated behavior stays unchanged.
+- [ ] After hosted behavioral RED, implement the one module-only resolved
+  decision and wire both evaluators to it. Keep allowed work independent from
+  opt-out data restrictions and prove required-UFPD refusal against an
+  optional positive. The existing CCPA tuple's user-FPD expectation alone
+  changes true to false by explicit maintainer approval.
+- [ ] Obtain full hosted GREEN and reply to the original privacy thread with
+  exact executed case names/result lines. Do not call a dependent build test
+  execution or claim bidder-section decoding shipped.
+
+The privacy tests-first checkpoint has fourteen new inline controls, each
+checking the General disclosure and both real recipient roles. The GPP
+fixture encoder moves unchanged into the existing ordinary `test_support`
+tree; all original GPP cases remain. Exactly two old CCPA expectations change
+under this direct policy amendment: General's denied-user-FPD bit becomes
+true, and the recipient's allowed-user-FPD bit becomes false. No old TCF,
+LMT, COPPA or bidder expectation changes. These controls have not yet run in
+hosted CI; the normalized module-only scalar initially remains false.
+
+Hosted generated-consumer RED at `ea61b0fb`, settings job `162035073301`,
+executed all three new caught consumer checks before asserting their outcomes:
+list cells returned `Some(0)` against `Some(1)`; recipient registration counts
+were `(0, 0)` against `(1, 1)`; actual selected-policy demand returned
+`DemandUnavailable`. The preceding child suite reported
+`test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s`.
+The parent reported
+`test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 600.06s`.
+The same head's secure config owner independently executed the list-measurement
+AST control and reported
+`test result: FAILED. 485 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.64s`.
+Implement the checked generated walk and direct recipient slices without
+changing those assertions. Domain-constructor refusals and privacy execution
+are separate evidence, not inferred from this consumer failure.
+
+The same head's workspace-insecure job `162035073675` then executed the
+domain/public-constructor controls. Provider units reported
+`test result: FAILED. 1350 passed; 21 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.17s`.
+The public constructor accepted a changed domain (`None` versus
+`Some(DomainMismatch)`) and an agreeing unsupported population (`None` versus
+`Some(InvalidDomain)`). Its precedence control reached the stale catalog owner
+instead of `DomainMismatch`; the measurement/admission scaffolds returned
+`DemandUnavailable`. This is behavioral RED for the real binder, not merely
+its private helper. Implement the exact domain join and checked demand; remove
+the unavailable variant/scaffolds, retaining all original refusals, catalog
+totals, dimensions and assertions. No module activation follows from that join.
+
 Runtime delivery checkpoint, 2026-12-24: begin the still-open T01/T05 work,
 not another declaration-only repair. The first hosted tests-first batch adds
 14 inline checked-plan controls, 18 local-disclosure/derived-read controls,

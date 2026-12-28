@@ -1161,7 +1161,7 @@ mod tests {
     fn recipient_independent_policies_survive_bidder_no_sale_exemptions() {
         let allowed = positive();
         for (policy, expected) in [
-            ("ccpa", (true, false, true, true, GeoMode::Coarsen)),
+            ("ccpa", (true, false, false, true, GeoMode::Coarsen)),
             ("lmt", (true, false, true, true, GeoMode::Coarsen)),
             ("coppa", (true, false, false, true, GeoMode::RemoveAll)),
         ] {

@@ -167,19 +167,19 @@ mod tests {
     fn semantic_validation_checks_inactive_settings_without_constructing() {
         let validator: ModuleConfigValidator<FakeEnrichmentSettingsView<'_>> = validate_config;
         for enabled in [false, true] {
-            for endpoint in [
+            for invalid_endpoint in [
                 "not-a-url",
                 "https://canary@recipient.example.test/patch",
                 "https://127.0.0.2/patch",
                 "https://recipient.example.test/{{.Secret}}",
             ] {
-                let settings = FakeEnrichmentSettingsView {
-                    endpoint: Some(endpoint),
+                let invalid_settings = FakeEnrichmentSettingsView {
+                    endpoint: Some(invalid_endpoint),
                     forbid_construction: true,
                 };
                 assert_eq!(
                     validator(ModuleConfigInput {
-                        settings: Some(&settings),
+                        settings: Some(&invalid_settings),
                         enabled
                     }),
                     Err(ModuleConfigError {
@@ -188,18 +188,21 @@ mod tests {
                     })
                 );
             }
-            let settings = FakeEnrichmentSettingsView {
+            let valid_settings = FakeEnrichmentSettingsView {
                 endpoint: Some("https://recipient.example.test/patch"),
                 forbid_construction: true,
             };
             validator(ModuleConfigInput {
-                settings: Some(&settings),
+                settings: Some(&valid_settings),
                 enabled,
             })
             .unwrap();
-            for settings in [None, Some(&FakeEnrichmentSettingsView::default())] {
+            for optional_settings in [None, Some(&FakeEnrichmentSettingsView::default())] {
                 assert_eq!(
-                    validator(ModuleConfigInput { settings, enabled }),
+                    validator(ModuleConfigInput {
+                        settings: optional_settings,
+                        enabled
+                    }),
                     if enabled {
                         Err(ModuleConfigError {
                             field: "endpoint",
@@ -242,25 +245,28 @@ mod tests {
     fn endpoint_resolution_borrows_the_literal_without_running_the_forbidden_factory() {
         let resolver: ModuleEndpointResolver<FakeEnrichmentSettingsView<'_>> = configured_endpoint;
         let literal = String::from("https://recipient.example.test/patch?route=one");
-        let settings = FakeEnrichmentSettingsView {
+        let configured_settings = FakeEnrichmentSettingsView {
             endpoint: Some(&literal),
             forbid_construction: true,
         };
-        let endpoint = resolver(Some(&settings)).unwrap();
-        assert_eq!(endpoint.as_str(), literal);
-        assert!(ptr::eq(endpoint.as_str().as_ptr(), literal.as_ptr()));
+        let resolved_endpoint = resolver(Some(&configured_settings)).unwrap();
+        assert_eq!(resolved_endpoint.as_str(), literal);
+        assert!(ptr::eq(
+            resolved_endpoint.as_str().as_ptr(),
+            literal.as_ptr()
+        ));
         assert_eq!(resolver(None).err(), Some(ModuleError::InvalidInput));
-        for endpoint in [
+        for candidate_endpoint in [
             None,
             Some("not-a-url"),
             Some("https://canary@recipient.example.test/patch"),
         ] {
-            let settings = FakeEnrichmentSettingsView {
-                endpoint,
+            let candidate_settings = FakeEnrichmentSettingsView {
+                endpoint: candidate_endpoint,
                 forbid_construction: true,
             };
             assert_eq!(
-                resolver(Some(&settings)).err(),
+                resolver(Some(&candidate_settings)).err(),
                 Some(ModuleError::InvalidInput)
             );
         }

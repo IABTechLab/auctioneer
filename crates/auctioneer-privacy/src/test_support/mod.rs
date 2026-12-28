@@ -8,6 +8,8 @@
     reason = "Assertion-based setup is intentional in test-only fixture APIs."
 )]
 
+#[cfg(test)]
+pub(crate) mod gpp_encode;
 pub mod tc_encode;
 pub mod tc_encode_segments;
 

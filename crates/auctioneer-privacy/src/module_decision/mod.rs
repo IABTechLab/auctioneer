@@ -282,9 +282,9 @@ pub fn derived_analytics_allowed(
 mod tests {
     use auctioneer_config_data::modules::{
         Access, DataAccess, GeneralFact, GeneralFactAccess, GeneralFactRequirement,
-        GeneralPrecision,
+        GeneralPrecision, RecipientRequirements,
     };
-    use auctioneer_config_data::types::{AccountConfig, HostConfig};
+    use auctioneer_config_data::types::{AccountConfig, HostConfig, TriState};
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use serde_json::{Value, json};
 
@@ -293,6 +293,9 @@ mod tests {
         RecipientGrants, derived_analytics_allowed,
     };
     use crate::ccpa::NoSale;
+    use crate::gpp::{Limits as GppLimits, parse as parse_gpp};
+    use crate::sources;
+    use crate::test_support::gpp_encode::header as gpp_header;
     use crate::test_support::tc_encode::{encode_core, valid_core_spec, with_minimal_dv};
     use crate::testkit::{TcfSpec, VendorSpec, enforcing_host as host, resolve_request};
     use crate::{Activity, Component, HostRestrictions, PrivacyContext};
@@ -628,7 +631,7 @@ mod tests {
             assert!(ctx.ccpa_should_enforce());
             assert_eq!(ctx.independent.no_sale.exempts(NAME), exempt);
             assert!(!ctx.independent.lmt && !ctx.independent.coppa);
-            assert_disclosure(run(&ctx, HOST), true, false, false, GeoMode::Coarsen);
+            assert_disclosure(run(&ctx, HOST), true, true, false, GeoMode::Coarsen);
         }
     }
 
@@ -979,6 +982,435 @@ mod tests {
                     ..grants()
                 }
             ));
+        }
+    }
+
+    fn module_us_request() -> Value {
+        json!({
+            "id": "fake_module_us_request", "site": {},
+            "regs": {"gdpr": 0_i32, "coppa": 0_i32, "us_privacy": "1YNN"},
+            "device": {"lmt": 0_i32, "ifa": "fake_ifa", "ip": "192.0.2.123",
+                "geo": {"lat": 51.5, "lon": -0.12}},
+            "user": {"id": "fake_user", "keywords": "fake_keywords"},
+            "source": {"tid": "fake_source_tid"}
+        })
+    }
+
+    fn resolve_module_us(raw: Value) -> PrivacyContext {
+        let mut configured = host(false);
+        configured.gdpr.enabled = false;
+        configured.ccpa.enforce = true;
+        assert!(configured.ccpa.enforce && configured.lmt.enforce);
+        let context = resolve(
+            raw,
+            &AccountConfig::default(),
+            &configured,
+            NoSale::default(),
+        );
+        assert!(!context.enforcement_active);
+        context
+    }
+
+    fn module_us_recipients() -> [Component<'static>; 2] {
+        [
+            Component::Rtd("fake_enrichment_recipient"),
+            Component::Analytics("fake_analytics_recipient"),
+        ]
+    }
+
+    fn module_us_recipient_grants(
+        context: &PrivacyContext,
+        component: Component<'_>,
+    ) -> RecipientGrants {
+        context
+            .recipient_decision(
+                component,
+                &RecipientRequirements {
+                    vendor_id: 8,
+                    purposes: &[1],
+                    legitimate_interests: &[],
+                    special_features: &[1],
+                },
+                Some(HOST),
+            )
+            .expect("GDPR-disabled recipient work remains evaluable")
+    }
+
+    fn assert_module_us_permissions(context: &PrivacyContext, opted_out: bool) {
+        let geo = if opted_out {
+            GeoMode::Coarsen
+        } else {
+            GeoMode::Pass
+        };
+        assert_disclosure(run(context, HOST), opted_out, opted_out, false, geo);
+        for component in module_us_recipients() {
+            let granted = module_us_recipient_grants(context, component);
+            assert!(granted.allow_work());
+            assert_eq!(granted.allow_ids(), !opted_out);
+            assert_eq!(granted.allow_user_fpd(), !opted_out);
+            assert!(granted.allow_tid());
+            assert_eq!(granted.geo(), geo);
+        }
+    }
+
+    fn assert_module_signal_preserves_bidder(before: &PrivacyContext, after: &PrivacyContext) {
+        let original = before.bidder_decision("fake_bidder", "fake_bidder");
+        let current = after.bidder_decision("fake_bidder", "fake_bidder");
+        assert_eq!(
+            (
+                original.fetch_denial,
+                original.gdpr,
+                original.allow_host_ids,
+                original.transmit_ufpd,
+                original.transmit_precise_geo,
+                original.transmit_tid,
+                original.ccpa,
+                original.lmt,
+                original.coppa
+            ),
+            (
+                current.fetch_denial,
+                current.gdpr,
+                current.allow_host_ids,
+                current.transmit_ufpd,
+                current.transmit_precise_geo,
+                current.transmit_tid,
+                current.ccpa,
+                current.lmt,
+                current.coppa
+            ),
+        );
+    }
+
+    fn opaque_module_envelope(id: u16) -> String {
+        format!(
+            "{}~opaque_module_payload",
+            gpp_header(&[(u64::from(id), u64::from(id))])
+        )
+    }
+
+    #[test]
+    fn active_opaque_us_section_restricts_modules_but_the_same_inactive_envelope_does_not() {
+        let raw = opaque_module_envelope(7);
+        let envelope = parse_gpp(&raw, GppLimits::default()).unwrap();
+        assert!(envelope.section(7).is_some());
+        let mut inactive = module_us_request();
+        inactive["regs"]["gpp"] = json!(raw);
+        inactive["regs"]["gpp_sid"] = json!([]);
+        let mut active = inactive.clone();
+        active["regs"]["gpp_sid"] = json!([7_i32]);
+        let original = resolve_module_us(inactive);
+        assert!(!original.module_us_opt_out());
+        assert_module_us_permissions(&original, false);
+        let wire: BidRequest = serde_json::from_value(active.clone()).unwrap();
+        let normalized = sources::normalize(&wire, GppLimits::default()).unwrap();
+        assert!(normalized.module_us_opt_out());
+        assert!(!normalized.usp().unwrap().sale_opt_out());
+        let restricted = resolve_module_us(active);
+        assert!(restricted.module_us_opt_out());
+        assert!(!original.ccpa_should_enforce() && !restricted.ccpa_should_enforce());
+        assert_module_signal_preserves_bidder(&original, &restricted);
+        assert_module_us_permissions(&restricted, true);
+    }
+
+    #[test]
+    fn listed_missing_us_sections_restrict_modules_without_refusing_work_or_changing_bidders() {
+        let known_only = format!("{}~1YNN", gpp_header(&[(6, 6)]));
+        assert!(
+            parse_gpp(&known_only, GppLimits::default())
+                .unwrap()
+                .section(7)
+                .is_none()
+        );
+        for envelope in [None, Some("malformed".to_owned()), Some(known_only)] {
+            let mut baseline = module_us_request();
+            if let Some(raw) = envelope {
+                baseline["regs"]["gpp"] = json!(raw);
+            }
+            baseline["regs"]["gpp_sid"] = json!([]);
+            let mut active = baseline.clone();
+            active["regs"]["gpp_sid"] = json!([7_i32]);
+            let original = resolve_module_us(baseline);
+            assert_module_us_permissions(&original, false);
+            let restricted = resolve_module_us(active);
+            assert!(restricted.module_us_opt_out());
+            assert!(!restricted.ccpa_should_enforce());
+            assert_module_signal_preserves_bidder(&original, &restricted);
+            assert_module_us_permissions(&restricted, true);
+        }
+    }
+
+    #[test]
+    fn active_us_ids_above_twelve_and_twenty_seven_are_optouts_without_section_codecs() {
+        for id in [12_u16, 13, 27, 28] {
+            let raw = opaque_module_envelope(id);
+            assert!(
+                parse_gpp(&raw, GppLimits::default())
+                    .unwrap()
+                    .section(id)
+                    .is_some()
+            );
+            let mut baseline = module_us_request();
+            baseline["regs"]["gpp"] = json!(raw);
+            baseline["regs"]["gpp_sid"] = json!([]);
+            let mut active = baseline.clone();
+            active["regs"]["gpp_sid"] = json!([i32::from(id)]);
+            let original = resolve_module_us(baseline);
+            assert_module_us_permissions(&original, false);
+            let restricted = resolve_module_us(active);
+            assert!(restricted.module_us_opt_out());
+            assert!(!restricted.ccpa_should_enforce());
+            assert_module_signal_preserves_bidder(&original, &restricted);
+            assert_module_us_permissions(&restricted, true);
+        }
+    }
+
+    #[test]
+    fn other_unrecognized_listed_ids_are_module_optouts_even_without_an_envelope() {
+        for id in [-2_i32, 0, 1, 5, i32::MAX] {
+            let baseline = module_us_request();
+            let mut active = baseline.clone();
+            active["regs"]["gpp_sid"] = json!([id]);
+            let original = resolve_module_us(baseline);
+            assert!(!original.module_us_opt_out());
+            assert_module_us_permissions(&original, false);
+            let restricted = resolve_module_us(active);
+            assert!(restricted.module_us_opt_out());
+            assert!(!restricted.ccpa_should_enforce());
+            assert_module_signal_preserves_bidder(&original, &restricted);
+            assert_module_us_permissions(&restricted, true);
+        }
+    }
+
+    #[test]
+    fn minus_one_and_sections_three_and_four_do_not_restrict_modules() {
+        let raw = format!(
+            "{}~opaque_three~opaque_four~opaque_seven",
+            gpp_header(&[(3, 4), (7, 7)])
+        );
+        let envelope = parse_gpp(&raw, GppLimits::default()).unwrap();
+        assert!(envelope.section(3).is_some() && envelope.section(4).is_some());
+        for selected in [vec![-1_i32], vec![3], vec![4], vec![-1, 3, 4]] {
+            let mut baseline = module_us_request();
+            baseline["regs"]["gpp"] = json!(raw);
+            baseline["regs"]["gpp_sid"] = json!([]);
+            let mut active = baseline.clone();
+            active["regs"]["gpp_sid"] = json!(selected);
+            let original = resolve_module_us(baseline);
+            let unchanged = resolve_module_us(active);
+            assert!(!unchanged.module_us_opt_out() && !unchanged.ccpa_should_enforce());
+            assert_module_signal_preserves_bidder(&original, &unchanged);
+            assert_module_us_permissions(&unchanged, false);
+        }
+    }
+
+    #[test]
+    fn canonical_gpc_one_restricts_modules_without_gpp_and_leaves_bidders_unchanged() {
+        let baseline = module_us_request();
+        assert!(baseline["regs"].get("gpp").is_none());
+        let original = resolve_module_us(baseline.clone());
+        assert_module_us_permissions(&original, false);
+        for (gpc, expected) in [(None, false), (Some("0"), false), (Some("1"), true)] {
+            let mut active = baseline.clone();
+            if let Some(value) = gpc {
+                active["regs"]["ext"] = json!({"gpc": value});
+            }
+            let context = resolve_module_us(active);
+            assert_eq!(context.module_us_opt_out(), expected);
+            assert!(!context.ccpa_should_enforce());
+            assert_module_signal_preserves_bidder(&original, &context);
+            assert_module_us_permissions(&context, expected);
+        }
+    }
+
+    #[test]
+    fn known_usp_optouts_withhold_module_user_fpd_while_work_and_tids_remain_allowed() {
+        for gpp_selected in [false, true] {
+            let mut active = module_us_request();
+            if gpp_selected {
+                active["regs"]["gpp"] = json!(format!("{}~1YYN", gpp_header(&[(6, 6)])));
+                active["regs"]["gpp_sid"] = json!([6_i32]);
+            } else {
+                active["regs"]["us_privacy"] = json!("1YYN");
+            }
+            let context = resolve_module_us(active);
+            assert!(context.ccpa_should_enforce());
+            assert!(context.module_us_opt_out());
+            let bidder = context.bidder_decision("fake_bidder", "fake_bidder");
+            assert!(bidder.ccpa && bidder.transmit_ufpd && bidder.transmit_tid);
+            assert_module_us_permissions(&context, true);
+        }
+    }
+
+    #[test]
+    fn active_known_tcf_and_non_optout_usp_sections_keep_their_existing_handling() {
+        let mut active = module_us_request();
+        active["regs"]["gpp"] = json!(format!("{}~opaque_tcf~1YNN", gpp_header(&[(2, 2), (6, 6)])));
+        active["regs"]["gpp_sid"] = json!([2_i32, 6_i32]);
+        let original = resolve_module_us(module_us_request());
+        let context = resolve_module_us(active);
+        assert!(!context.module_us_opt_out() && !context.ccpa_should_enforce());
+        assert_module_signal_preserves_bidder(&original, &context);
+        assert_module_us_permissions(&context, false);
+    }
+
+    #[test]
+    fn module_us_optouts_withhold_required_ufpd_authorization_without_denying_work() {
+        let reads = DerivedReadSet::from_requirements(&[]);
+        let required = DataAccess {
+            ufpd: Access::Required,
+            ..DataAccess::default()
+        };
+        let original = resolve_module_us(module_us_request());
+        for component in module_us_recipients() {
+            assert!(derived_analytics_allowed(
+                reads,
+                &required,
+                &module_us_recipient_grants(&original, component)
+            ));
+        }
+        for opaque in [false, true] {
+            let mut active = module_us_request();
+            if opaque {
+                active["regs"]["gpp_sid"] = json!([7_i32]);
+            } else {
+                active["regs"]["us_privacy"] = json!("1YYN");
+            }
+            let context = resolve_module_us(active);
+            for component in module_us_recipients() {
+                let restricted = module_us_recipient_grants(&context, component);
+                assert!(restricted.allow_work() && restricted.allow_tid());
+                assert!(!restricted.allow_user_fpd());
+                assert!(!derived_analytics_allowed(reads, &required, &restricted));
+            }
+        }
+    }
+
+    #[test]
+    fn module_us_changes_preserve_lmt_only_user_fpd_and_existing_coppa_restrictions() {
+        let original = resolve_module_us(module_us_request());
+        assert_module_us_permissions(&original, false);
+        let mut limited = module_us_request();
+        limited["device"]["lmt"] = json!(1_i32);
+        let context = resolve_module_us(limited);
+        assert!(!context.module_us_opt_out() && !context.ccpa_should_enforce());
+        assert_disclosure(run(&context, HOST), true, false, false, GeoMode::Coarsen);
+        for component in module_us_recipients() {
+            let granted = module_us_recipient_grants(&context, component);
+            assert!(granted.allow_work() && granted.allow_user_fpd() && granted.allow_tid());
+            assert!(!granted.allow_ids());
+            assert_eq!(granted.geo(), GeoMode::Coarsen);
+        }
+        let mut child = module_us_request();
+        child["regs"]["coppa"] = json!(1_i32);
+        let restricted = resolve_module_us(child);
+        assert!(!restricted.module_us_opt_out() && !restricted.ccpa_should_enforce());
+        assert_disclosure(
+            run(&restricted, HOST),
+            true,
+            true,
+            false,
+            GeoMode::RemoveAll,
+        );
+        for component in module_us_recipients() {
+            let granted = module_us_recipient_grants(&restricted, component);
+            assert!(granted.allow_work() && granted.allow_tid());
+            assert!(!granted.allow_ids() && !granted.allow_user_fpd());
+            assert_eq!(granted.geo(), GeoMode::RemoveAll);
+        }
+    }
+
+    fn assert_module_us_signals_ignore_ccpa_enablement(
+        account: &AccountConfig,
+        configured: &HostConfig,
+    ) {
+        let baseline = module_us_request();
+        let original = resolve(baseline.clone(), account, configured, NoSale::default());
+        assert!(!original.enforcement_active && !original.ccpa_should_enforce());
+        assert!(!original.module_us_opt_out());
+        assert_module_us_permissions(&original, false);
+        let signal_cases = [
+            json!({"us_privacy": "1YYN"}),
+            json!({"us_privacy": "malformed"}),
+            json!({"gpp": format!("{}~1YYN", gpp_header(&[(6, 6)])), "gpp_sid": [6_i32]}),
+            json!({"gpp": format!("{}~malformed", gpp_header(&[(6, 6)])), "gpp_sid": [6_i32]}),
+            json!({"gpp": opaque_module_envelope(7), "gpp_sid": [7_i32]}),
+            json!({"gpp": opaque_module_envelope(27), "gpp_sid": [27_i32]}),
+            json!({"gpp_sid": [7_i32]}),
+            json!({"ext": {"gpc": "1"}}),
+        ];
+        for signal in signal_cases {
+            let mut active = baseline.clone();
+            active["regs"]
+                .as_object_mut()
+                .unwrap()
+                .extend(signal.as_object().unwrap().clone());
+            let restricted = resolve(active, account, configured, NoSale::default());
+            assert!(!restricted.enforcement_active && !restricted.ccpa_should_enforce());
+            assert_module_signal_preserves_bidder(&original, &restricted);
+            assert!(restricted.module_us_opt_out());
+            assert_module_us_permissions(&restricted, true);
+        }
+    }
+
+    #[test]
+    fn module_us_optouts_apply_when_host_ccpa_enforcement_is_disabled() {
+        let mut configured = host(false);
+        configured.gdpr.enabled = false;
+        configured.ccpa.enforce = false;
+        let account = AccountConfig::default();
+        assert_eq!(account.ccpa.enabled, TriState::Unset);
+        assert_eq!(account.ccpa.channel_enabled.web, TriState::Unset);
+        assert_module_us_signals_ignore_ccpa_enablement(&account, &configured);
+    }
+
+    #[test]
+    fn module_us_optouts_apply_when_account_ccpa_is_disabled() {
+        let mut configured = host(false);
+        configured.gdpr.enabled = false;
+        let mut account = AccountConfig::default();
+        account.ccpa.enabled = TriState::Disabled;
+        assert!(configured.ccpa.enforce);
+        assert_eq!(account.ccpa.channel_enabled.web, TriState::Unset);
+        assert_module_us_signals_ignore_ccpa_enablement(&account, &configured);
+    }
+
+    #[test]
+    fn module_us_optouts_apply_when_the_request_channel_ccpa_is_disabled() {
+        let mut configured = host(false);
+        configured.gdpr.enabled = false;
+        let mut account = AccountConfig::default();
+        account.ccpa.enabled = TriState::Enabled;
+        account.ccpa.channel_enabled.web = TriState::Disabled;
+        assert!(configured.ccpa.enforce);
+        let wire: BidRequest = serde_json::from_value(module_us_request()).unwrap();
+        assert!(wire.site.is_some() && wire.app.is_none() && wire.dooh.is_none());
+        assert_module_us_signals_ignore_ccpa_enablement(&account, &configured);
+    }
+
+    #[test]
+    fn module_us_optout_uses_selected_usp_precedence_and_existing_empty_section_fallback() {
+        for (selected, legacy, expected) in [
+            (Some("1YNN"), "1YYN", false),
+            (Some("1YNN"), "malformed", false),
+            (Some("1YYN"), "1YNN", true),
+            (Some("malformed"), "1YNN", true),
+            (Some(""), "1YYN", true),
+            (Some(""), "1YNN", false),
+            (None, "1YYN", true),
+            (None, "1YNN", false),
+        ] {
+            let mut active = module_us_request();
+            active["regs"]["us_privacy"] = json!(legacy);
+            active["regs"]["gpp_sid"] = json!([6_i32]);
+            active["regs"]["gpp"] = json!(selected.map_or_else(
+                || opaque_module_envelope(7),
+                |value| format!("{}~{value}", gpp_header(&[(6, 6)])),
+            ));
+            let context = resolve_module_us(active);
+            assert_eq!(context.ccpa_should_enforce(), expected);
+            assert_eq!(context.module_us_opt_out(), expected);
+            assert_module_us_permissions(&context, expected);
         }
     }
 }

@@ -522,7 +522,7 @@ their representative composed controls; it does not defer any required case.
 
 | Control group | Complete matrix owner | Composed owner / fixture |
 | --- | --- | --- |
-| Local General activities, user TCF/SF1, pre-exemption CCPA, LMT/COPPA and host data ceilings | Inline `auctioneer-privacy/src/module_decision/mod.rs` units beside the General evaluator, using its real resolved-privacy inputs | Copied-core reader cases `local_general_gdpr_without_bidder_consent_reads_exact`, `local_general_optional_exact_observed_coarse`, `local_general_required_exact_denial_skips_always`, `local_general_required_exact_permitted_runs_always` and `local_general_required_exact_precision_predicate_rejects`; hold other inputs permitted |
+| Local General activities, user TCF/SF1, ungated module US opt-out, LMT/COPPA and host data ceilings | Inline `auctioneer-privacy/src/module_decision/mod.rs` units beside the General evaluator, using its real resolved-privacy inputs | Copied-core reader cases `local_general_gdpr_without_bidder_consent_reads_exact`, `local_general_optional_exact_observed_coarse`, `local_general_required_exact_denial_skips_always`, `local_general_required_exact_permitted_runs_always` and `local_general_required_exact_precision_predicate_rejects`; hold other inputs permitted |
 | Fact presence, exact/coarse/required/optional and unchanged/full-width transforms | Inline exchange `src/general/view.rs` units over closed requirements and resolved disclosures | Copied-core reader's optional-exact observed as coarse, plus required-exact skip |
 | Per-fact derived-analytics reader/recipient declarations and independent grants | Inline privacy `module_decision/mod.rs` gate units over neutral closed declarations/effective grants, plus recipient-evaluator SF1 units varying manifest declaration, GVL vendor declaration and user opt-in independently | Copied-core `fake_analytics_recipient`: recipient-only ID ceiling flip, `analytics_derived_sf1_optin_controls_summary` and `analytics_host_skipped_reader_leaves_read_union`; use actual derived grants |
 | All five General stage calls, scoped discard/failure/masks and final observation | Owning executor units plus the existing copied-core test module | Reader and writer together cover request stages; writer's three response declarations/programs cover raw, aggregate and final after real collection |
@@ -1742,8 +1742,9 @@ consent merely to execute trusted compiled code. Evaluate the existing
 `transmitUfpd`, `transmitPreciseGeo` and `transmitTid` activities for
 `Component::General` and the compiled module name, intersecting the originating
 request's restrictions with the General-role/name host ceiling. Reuse the
-bidder path's compiled field classification and independent CCPA, LMT and COPPA
-restrictions, not a second list of protected fields or another bidder's TCF
+bidder path's compiled field classification and independent LMT and COPPA
+restrictions, plus the module-only US opt-out amendment below, not a second
+list of protected fields or another bidder's TCF
 vendor. General's disclosure does **not** contain the bidder's vendor-derived
 `pass_id` or `pass_geo` result. The approved composition separately honors
 the originating request's user-level consent usability and SF1 opt-in, without
@@ -1755,8 +1756,25 @@ later config. Define `gdpr_user_ids_denied = enforcement_active &&
 sf1_enforced && (!consent_usable || !user_sf1_opt_in)`. Out-of-scope
 traffic does not gain a new TCF denial.
 
-For General, `ccpa` is the pre-exemption
-`PrivacyContext::ccpa_should_enforce()` value, not a call to
+Maintainer amendment, 2026-12-28: General, enrichment and analytics use one
+module-only US opt-out decision from the resolved privacy context. It includes
+US Privacy sale opt-out or malformed US Privacy input, active GPP sections
+that cannot be evaluated (including a listed section missing from the string),
+and canonical `regs.ext.gpc == "1"`. Ignore section IDs `-1`,
+`3` and `4`; sections `2` and `6` retain their existing handling. Apply this
+rule to unknown active IDs without restricting it to the older 7-12 range;
+current US sections extend through 27. A present section with no matching
+`gpp_sid` entry does not activate that section. Read the existing typed GPC
+field, already populated by implicit header fill, not a second header reader.
+The maintainer explicitly requires these module restrictions regardless of
+CCPA enforcement settings: neither `host.ccpa.enforce = false` nor disabled
+account/channel CCPA enforcement suppresses them. Do not derive the module
+decision from `ccpa_should_enforce()`, which already includes those settings.
+Add no setting; LMT and TCF settings retain their behavior and #180 owns their
+defaults.
+Keep this module input separate from `independent.ccpa`, so bidder decisions
+are unchanged; no state-section decoder is introduced. In the formulas below,
+`us_opt_out` names that module-only decision, not a call to
 `bidder_decision` using a module name. Bidder `nosale` exceptions,
 including `["*"]`, cannot exempt General. The host-ceiling source must be
 present in `AuctionContext::host_restrictions` and supply the General
@@ -1915,11 +1933,11 @@ Required copied-core cases, added to the existing `EXPECTED_TESTS` census:
 A legacy bidder caller's absent-ceiling behavior is not an alternative
 module path. Compose the local disclosure as follows:
 
-- `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || ccpa || lmt || coppa || gdpr_user_ids_denied`.
-- `deny_user_fpd = !transmitUfpd || !host.allow_user_fpd || coppa`.
+- `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || us_opt_out || lmt || coppa || gdpr_user_ids_denied`.
+- `deny_user_fpd = !transmitUfpd || !host.allow_user_fpd || us_opt_out || coppa`.
 - `deny_tid = !transmitTid || !host.allow_tid`.
 - Geo is `RemoveAll` for COPPA, otherwise `Coarsen` if precise-geo activity
-  or the host geo ceiling denies, or CCPA/LMT or `sf1_exact_denied`
+  or the host geo ceiling denies, or `us_opt_out`/LMT or `sf1_exact_denied`
   applies; otherwise `Pass`.
 
 Supply that resolved local disclosure through a distinct typed constructor
@@ -1931,9 +1949,9 @@ decision itself vendor-dependent. The concrete domain mapping is:
 
 | Protected disclosure domain | Required permission / projection |
 | --- | --- |
-| User FPD | `transmitUfpd` plus the existing user-FPD classification, COPPA restriction and host user-FPD ceiling. |
-| Identifiers | The local `deny_ids` formula above, including both host ceilings, pre-exemption CCPA/LMT/COPPA restrictions and approved unusable-consent denial; no bidder `pass_id` result or implicit vendor-derived grant. |
-| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, pre-exemption CCPA/LMT/COPPA restrictions, host geo ceiling and approved user-SF1 restriction. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
+| User FPD | `transmitUfpd` plus the existing user-FPD classification, module US opt-out, COPPA restriction and host user-FPD ceiling. |
+| Identifiers | The local `deny_ids` formula above, including both host ceilings, module US opt-out/LMT/COPPA restrictions and approved unusable-consent denial; no bidder `pass_id` result or implicit vendor-derived grant. |
+| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, module US opt-out/LMT/COPPA restrictions, host geo ceiling and approved user-SF1 restriction. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
 | Transaction IDs | `transmitTid` plus the existing request/source/impression TID classification and host TID ceiling. |
 
 These are four disclosure domains, not four `DataAccess` fields. For
@@ -1947,7 +1965,8 @@ either one. This does not invent mandatory presence of every possible field;
 the provider's separately declared required input facts still govern presence.
 `optional` keeps each permitted domain independently minimized; `omit`
 supplies neither. Recipient controls include all four independent permission
-combinations, CCPA/LMT denying only IDs, each host ceiling separately, and
+combinations, LMT alone denying only IDs, US opt-outs denying both IDs and user
+FPD, each host ceiling separately, and
 no-construction/no-secret/no-I/O assertions on the required split case.
 When SF1 enforcement applies to the recipient without an exception/basic
 downgrade, exact-geo permission requires all three: its manifest SF1
@@ -2519,7 +2538,7 @@ Enrichment uses `Component::Rtd` and `enrichUfpd`; analytics uses
 evaluator, but an absent activity rule is not sufficient authorization.
 Each definition declares an evaluable recipient TCF vendor identity and
 required purposes. `auctioneer-privacy` evaluates that recipient's applicable
-vendor/purpose consent, CCPA/USNat opt-outs, COPPA and LMT restrictions, together
+vendor/purpose consent, the module-only US opt-out decision above, COPPA and LMT restrictions, together
 with category-specific transmission rules and a recipient-specific host ceiling.
 The host ceiling addresses the non-bidder role/name/recipient; a bidder-name
 lookup or another bidder's permission is not an implementation of that ceiling.
@@ -2527,8 +2546,33 @@ Applicable denials intersect; modules cannot override any of them. This extends
 the current bidder-keyed evaluator rather than claiming it already supplies
 these checks for non-bidder recipients. #69/#98 own its implementation controls.
 
-Missing or unevaluable recipient identity, purposes, required regulatory facts
-or the required host ceiling refuses the work. Embedded hosts that cannot
+Maintainer amendment, 2026-12-28: a module US opt-out restricts data rather than
+refusing work. Withhold identifiers and user FPD, coarsen precise geo and IP,
+and do not change transaction-ID permission. An unreadable active US section
+alone does not refuse enrichment or analytics. A recipient declaring
+`ufpd = "required"` still refuses under the existing required-fact rule; a
+General stage requiring a withheld fact retains its existing non-invocation
+outcome. The same restrictions apply to an existing US Privacy opt-out.
+LMT and COPPA handling stay unchanged. No codec or bidder-policy change is
+part of this amendment; bidder handling remains with #38 and decoding with
+#62-#67.
+
+For both General and the real recipient evaluator, add independent controls
+for section 7 present/active versus the same string with an empty SID list;
+listed-but-missing section 7; an active section above 12; ignored `-1`, `3`
+and `4`; GPC `"1"` versus `"0"` and absent without GPP; and LMT alone retaining
+user FPD. Assert IDs/FPD withholding, geo coarsening, unchanged TID permission,
+permitted non-required work and required-UFPD refusal. For every new signal,
+hold the GDPR inputs fixed and assert identical bidder decisions. Retain
+sections 2/6 controls. Independently test each opt-out source, including
+malformed USP, with host enforcement false, account enforcement disabled and
+channel enforcement disabled. Modules remain restricted and bidders match
+their no-new-signal/gated behavior; each pair includes a no-opt-out positive.
+Change only the existing recipient CCPA row's user-FPD
+expectation from true to false; its work, ID, TID and geo expectations remain.
+
+Other missing or unevaluable recipient identity, purposes, required regulatory
+facts or the required host ceiling refuses the work. Embedded hosts that cannot
 provide a recipient ceiling refuse the affected activation; they do not fall
 back to activity-only permission. On GDPR-enforced traffic, no activity rules
 and no vendor consent must deny before construction, credentials or dispatch.

@@ -1,9 +1,11 @@
 //! Explicit qualification domains and borrowed demand; no storage grant by measurement.
 
-use crate::general::GeneralRegistration;
+use crate::ModuleConfigError;
+use crate::general::{self, GeneralPlan, GeneralRegistration};
 use crate::module_resources::{ModuleContract, ModuleResourceError};
-use crate::module_settings::ModulePolicy;
-use auctioneer_config::modules::Role;
+use crate::module_settings::{self, ModulePolicy};
+use auctioneer_config::modules::{GeneralStage, MAX_ORDERED_MODULES, Role, valid_order};
+use auctioneer_runtime::checked_allocation_capacity;
 
 /// Ordered-entry populations for the five existing General stages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,6 +15,24 @@ pub struct GeneralStageCounts {
     pub raw_bidder_response: u64,
     pub all_processed_bid_responses: u64,
     pub auction_response: u64,
+}
+
+impl GeneralStageCounts {
+    fn entries(self) -> [(GeneralStage, u64); 5] {
+        [
+            (
+                GeneralStage::ProcessedAuctionRequest,
+                self.processed_auction_request,
+            ),
+            (GeneralStage::BidderRequest, self.bidder_request),
+            (GeneralStage::RawBidderResponse, self.raw_bidder_response),
+            (
+                GeneralStage::AllProcessedBidResponses,
+                self.all_processed_bid_responses,
+            ),
+            (GeneralStage::AuctionResponse, self.auction_response),
+        ]
+    }
 }
 
 /// Mandatory host/evidence applicability, never operator knobs or new reserves.
@@ -70,10 +90,55 @@ impl<'policy> ModuleDemand<'policy> {
     /// serialization, owner callbacks, secret lookup or provider construction.
     ///
     /// # Errors
-    /// Refuses while the tests-first measurement boundary is not implemented.
+    /// Refuses invalid lists, unsupported General activation, uncovered names or
+    /// checked measurement overflow. Owner-semantic settings validation is separate.
     pub fn measure(policy: &'policy ModulePolicy) -> Result<Self, ModuleResourceError> {
-        let _: &ModulePolicy = policy;
-        Err(ModuleResourceError::DemandUnavailable)
+        let selection = ModuleSelection::from_policy(policy);
+        GeneralPlan::validate_activation(&policy.general, general::registrations())
+            .map_err(ModuleResourceError::Config)?;
+        selected_coverage(selection, module_settings::resource_contracts())?;
+        let settings_data_bytes = measure_settings_data(selection)?;
+        let settings_list_cells = measure_list_cells(selection)?;
+        let active_owners = u64::try_from(
+            module_settings::resource_contracts()
+                .iter()
+                .filter(|owner| selection.selected(owner.role, owner.key))
+                .count(),
+        )
+        .map_err(|_error| ModuleResourceError::DemandOverflow)?;
+        let mut general_stage_entries = GeneralStageCounts {
+            processed_auction_request: 0,
+            bidder_request: 0,
+            raw_bidder_response: 0,
+            all_processed_bid_responses: 0,
+            auction_response: 0,
+        };
+        for (stage, names) in policy.general.entries() {
+            let count =
+                u64::try_from(names.len()).map_err(|_error| ModuleResourceError::DemandOverflow)?;
+            match stage {
+                GeneralStage::ProcessedAuctionRequest => {
+                    general_stage_entries.processed_auction_request = count;
+                }
+                GeneralStage::BidderRequest => general_stage_entries.bidder_request = count,
+                GeneralStage::RawBidderResponse => {
+                    general_stage_entries.raw_bidder_response = count;
+                }
+                GeneralStage::AllProcessedBidResponses => {
+                    general_stage_entries.all_processed_bid_responses = count;
+                }
+                GeneralStage::AuctionResponse => general_stage_entries.auction_response = count,
+            }
+        }
+        Ok(Self {
+            selection,
+            measured: ModuleApplicabilityDomain {
+                settings_data_bytes,
+                settings_list_cells,
+                active_owners,
+                general_stage_entries,
+            },
+        })
     }
 
     /// Borrow logical demand dimensions; these are not physical storage bounds.
@@ -89,11 +154,141 @@ pub(crate) fn bind_domain(
     contracts: &[ModuleContract<'_>],
     registrations: &[GeneralRegistration],
 ) -> Result<(), ModuleResourceError> {
-    let _: &ModuleApplicabilityDomain = expected;
-    let _: &ModuleApplicabilityDomain = supplied;
-    let _: &[ModuleContract<'_>] = contracts;
-    let _: &[GeneralRegistration] = registrations;
-    Err(ModuleResourceError::DemandUnavailable)
+    if expected != supplied {
+        return Err(ModuleResourceError::DomainMismatch);
+    }
+    let owner_count =
+        u64::try_from(contracts.len()).map_err(|_error| ModuleResourceError::InvalidDomain)?;
+    if expected.active_owners > owner_count {
+        return Err(ModuleResourceError::InvalidDomain);
+    }
+    checked_allocation_capacity(expected.settings_data_bytes)
+        .map_err(|_error| ModuleResourceError::InvalidDomain)?;
+    backing_capacity(expected.settings_list_cells, size_of::<String>())?;
+    let structural_cap =
+        u64::try_from(MAX_ORDERED_MODULES).map_err(|_error| ModuleResourceError::InvalidDomain)?;
+    for (stage, count) in expected.general_stage_entries.entries() {
+        let supporting_owners = registrations
+            .iter()
+            .filter(|owner| {
+                contracts.iter().any(|contract| {
+                    contract.role == Role::General
+                        && contract.key == owner.key
+                        && contract.resource_contract == owner.resource_contract
+                }) && owner.stages.iter().any(|entry| entry.stage == stage)
+            })
+            .count();
+        let support_count = u64::try_from(supporting_owners)
+            .map_err(|_error| ModuleResourceError::InvalidDomain)?;
+        if count > support_count || count > structural_cap {
+            return Err(ModuleResourceError::InvalidDomain);
+        }
+        backing_capacity(count, size_of::<&GeneralRegistration>())?;
+    }
+    Ok(())
+}
+
+fn backing_capacity(count: u64, width: usize) -> Result<(), ModuleResourceError> {
+    let byte_width = u64::try_from(width).map_err(|_error| ModuleResourceError::InvalidDomain)?;
+    let bytes = count
+        .checked_mul(byte_width)
+        .ok_or(ModuleResourceError::InvalidDomain)?;
+    checked_allocation_capacity(bytes).map_err(|_error| ModuleResourceError::InvalidDomain)?;
+    Ok(())
+}
+
+fn sum_dimensions(values: [Option<u64>; 3]) -> Result<u64, ModuleResourceError> {
+    values
+        .into_iter()
+        .try_fold(0_u64, |sum, value| sum.checked_add(value?))
+        .ok_or(ModuleResourceError::DemandOverflow)
+}
+
+fn measure_settings_data(selection: ModuleSelection<'_>) -> Result<u64, ModuleResourceError> {
+    let policy = selection.policy;
+    sum_dimensions([
+        policy
+            .enrichment_settings
+            .as_ref()
+            .map_or(Some(0), |settings| {
+                settings.projected_data_bytes(|name| selection.selected(Role::Enrichment, name))
+            }),
+        policy
+            .analytics_settings
+            .as_ref()
+            .map_or(Some(0), |settings| {
+                settings.projected_data_bytes(|name| selection.selected(Role::Analytics, name))
+            }),
+        policy
+            .general_settings
+            .as_ref()
+            .map_or(Some(0), |settings| {
+                settings.projected_data_bytes(|name| selection.selected(Role::General, name))
+            }),
+    ])
+}
+
+fn measure_list_cells(selection: ModuleSelection<'_>) -> Result<u64, ModuleResourceError> {
+    let policy = selection.policy;
+    sum_dimensions([
+        policy
+            .enrichment_settings
+            .as_ref()
+            .map_or(Some(0), |settings| {
+                settings.projected_list_cells(|name| selection.selected(Role::Enrichment, name))
+            }),
+        policy
+            .analytics_settings
+            .as_ref()
+            .map_or(Some(0), |settings| {
+                settings.projected_list_cells(|name| selection.selected(Role::Analytics, name))
+            }),
+        policy
+            .general_settings
+            .as_ref()
+            .map_or(Some(0), |settings| {
+                settings.projected_list_cells(|name| selection.selected(Role::General, name))
+            }),
+    ])
+}
+
+fn selected_coverage(
+    selection: ModuleSelection<'_>,
+    contracts: &[ModuleContract<'_>],
+) -> Result<(), ModuleResourceError> {
+    for (field, names) in [
+        ("modules.enrichment", selection.policy.enrichment.as_slice()),
+        ("modules.analytics", selection.policy.analytics.as_slice()),
+    ] {
+        if !valid_order(names) {
+            return Err(ModuleResourceError::Config(ModuleConfigError {
+                field,
+                reason: "invalid",
+            }));
+        }
+    }
+    for (role, names) in [
+        (Role::Enrichment, selection.policy.enrichment.as_slice()),
+        (Role::Analytics, selection.policy.analytics.as_slice()),
+    ] {
+        if names.iter().any(|name| {
+            !contracts
+                .iter()
+                .any(|owner| owner.role == role && owner.key == name)
+        }) {
+            return Err(ModuleResourceError::ContractCoverage);
+        }
+    }
+    for (_, names) in selection.policy.general.entries() {
+        if names.iter().any(|name| {
+            !contracts
+                .iter()
+                .any(|owner| owner.role == Role::General && owner.key == name)
+        }) {
+            return Err(ModuleResourceError::ContractCoverage);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn admit_demand(
@@ -101,13 +296,30 @@ pub(crate) fn admit_demand(
     contracts: &[ModuleContract<'_>],
     demand: &ModuleDemand<'_>,
     catalog_context_bytes: u64,
-    registrations: &[GeneralRegistration],
+    registrations: &'static [GeneralRegistration],
 ) -> Result<(), ModuleResourceError> {
     bind_domain(domain, domain, contracts, registrations)?;
-    let _: &ModulePolicy = demand.selection.policy;
-    let _: &ModuleApplicabilityDomain = &demand.measured;
-    let _: u64 = catalog_context_bytes;
-    Err(ModuleResourceError::DemandUnavailable)
+    GeneralPlan::validate_activation(&demand.selection.policy.general, registrations)
+        .map_err(ModuleResourceError::Config)?;
+    selected_coverage(demand.selection, contracts)?;
+    if demand.measured.settings_data_bytes > domain.settings_data_bytes
+        || demand.measured.settings_list_cells > domain.settings_list_cells
+        || demand.measured.active_owners > domain.active_owners
+        || demand
+            .measured
+            .general_stage_entries
+            .entries()
+            .into_iter()
+            .zip(domain.general_stage_entries.entries())
+            .any(|((_, actual), (_, qualified))| actual > qualified)
+    {
+        return Err(ModuleResourceError::DemandExceeded);
+    }
+    // A necessary initialized-data floor, not the complete physical Context bound.
+    if demand.measured.settings_data_bytes > catalog_context_bytes {
+        return Err(ModuleResourceError::DemandExceeded);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -364,11 +576,11 @@ mod tests {
     fn empty_and_non_data_owner_demands_need_no_initialized_settings_data() {
         let empty: ModulePolicy = serde_json::from_value(json!({})).unwrap();
         let zero = empty_domain();
-        let demand = ModuleDemand {
+        let empty_demand = ModuleDemand {
             selection: ModuleSelection::from_policy(&empty),
             measured: zero,
         };
-        assert_eq!(admit_demand(&zero, &[], &demand, 96, &[]), Ok(()));
+        assert_eq!(admit_demand(&zero, &[], &empty_demand, 96, &[]), Ok(()));
         let authoring = policy();
         let mut scalar_only = DOMAIN;
         scalar_only.settings_data_bytes = 0;
@@ -387,7 +599,7 @@ mod tests {
     fn empty_policy_measurement_borrows_the_authoring_policy_without_inventing_demand() {
         let authoring: ModulePolicy = serde_json::from_value(json!({})).unwrap();
         let demand = ModuleDemand::measure(&authoring).expect("empty demand must be measurable");
-        assert!(ptr::eq(demand.selection.policy, &authoring));
+        assert!(ptr::eq(demand.selection.policy, &raw const authoring));
         assert_eq!(demand.measured, empty_domain());
     }
 

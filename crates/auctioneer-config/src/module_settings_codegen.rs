@@ -474,6 +474,7 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
         }
     };
     let data_size = render_projection_data_size(rows, &keys)?;
+    let list_cells = render_projection_list_cells(rows, &keys)?;
     Ok(quote! {
         pub mod #name {
             use ::std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -501,11 +502,7 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
                 #[doc = "This does not clone settings, invoke owners or grant resource admission."]
                 #[doc = "Returns None on checked count overflow; the caller must refuse before copying."]
                 #[must_use]
-                pub fn projected_list_cells<F>(&self, _selected: F) -> Option<u64>
-                where F: Fn(&str) -> bool {
-                    let _: &Self = self;
-                    Some(0)
-                }
+                #list_cells
             }
             impl<'de> ::serde::Deserialize<'de> for SettingsMap {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -524,6 +521,51 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
                     f.write_str("ModuleSettings(<redacted>)")
                 }
             }
+        }
+    })
+}
+
+fn render_projection_list_cells(
+    rows: &[&Manifest],
+    keys: &[syn::Ident],
+) -> Result<TokenStream, syn::Error> {
+    let mut owners = Vec::new();
+    for (row, key) in rows.iter().zip(keys) {
+        let mut fields = Vec::new();
+        for (name, kind) in row.settings.iter().flat_map(|schema| &schema.fields) {
+            if !matches!(*kind, SettingKind::OptionalStringList) {
+                continue;
+            }
+            let field = syn::parse_str::<syn::Ident>(name)?;
+            fields.push(quote! {
+                if let Some(values) = entry.settings.#field.as_ref() {
+                    cells = cells.checked_add(u64::try_from(values.len()).ok()?)?;
+                }
+            });
+        }
+        if !fields.is_empty() {
+            owners.push(quote! {
+                if selected(stringify!(#key)) && let Some(entry) = self.#key.as_ref() {
+                    #(#fields)*
+                }
+            });
+        }
+    }
+    if owners.is_empty() {
+        return Ok(quote! {
+            pub fn projected_list_cells<F>(&self, _selected: F) -> Option<u64>
+            where F: Fn(&str) -> bool {
+                let _: &Self = self;
+                Some(0)
+            }
+        });
+    }
+    Ok(quote! {
+        pub fn projected_list_cells<F>(&self, selected: F) -> Option<u64>
+        where F: Fn(&str) -> bool {
+            let mut cells = 0_u64;
+            #(#owners)*
+            Some(cells)
         }
     })
 }

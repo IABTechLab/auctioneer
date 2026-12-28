@@ -165,10 +165,16 @@ mod tests {
         reject: bool,
     }
 
-    impl ModuleEndpointValidator for Destination {
-        fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason> {
+    impl Destination {
+        fn observe(&self, url: &url::Url) {
             self.calls.set(self.calls.get().checked_add(1).unwrap());
             assert_eq!(url.as_str(), URL);
+        }
+    }
+
+    impl ModuleEndpointValidator for Destination {
+        fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason> {
+            self.observe(url);
             if self.reject {
                 Err(EndpointRejectReason::HostNotAllowed)
             } else {
@@ -323,11 +329,11 @@ mod tests {
             assert_eq!(
                 sink.as_sink().push_request(
                     |builder| {
-                        if let Some(method) = method {
-                            builder.set_method(method)?;
+                        if let Some(declared_method) = method {
+                            builder.set_method(declared_method)?;
                         }
-                        if let Some(url) = url {
-                            builder.set_url(url)?;
+                        if let Some(declared_url) = url {
+                            builder.set_url(declared_url)?;
                         }
                         Ok(())
                     },
@@ -450,7 +456,7 @@ mod tests {
             assert_eq!(displaced.accepted_count(), 0);
             assert_eq!(original_budget.remaining(), 1);
             assert_eq!(replacement_budget.remaining(), 2);
-        }
+        };
         assert_eq!(original.accepted_count(), 0);
         assert_eq!(original_policy.calls.get(), 0);
         assert_eq!(replacement_policy.calls.get(), 1);

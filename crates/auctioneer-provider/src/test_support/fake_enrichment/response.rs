@@ -52,9 +52,9 @@ mod tests {
         EnrichmentRequest, EnrichmentResponse, FakeEnrichmentProgram, FakeEnrichmentSettingsView,
         create_enrichment_with_program,
     };
-    use crate::BidderHttpResponse;
     use crate::enrichment::{ContentContext, ContextualPatch, EnrichmentProvider};
     use crate::module_contract::ModuleError;
+    use crate::{BidderErrorKind, BidderHttpResponse};
     use serde_json::json;
     use std::time::Duration;
 
@@ -105,7 +105,10 @@ mod tests {
                 provider.make_patch(&response, REMAINING),
                 Err(ModuleError::InvalidResponse)
             );
-            assert!(response.parse_bid_response().is_err());
+            assert!(matches!(
+                response.parse_bid_response().unwrap_err().as_slice(),
+                [error] if error.kind == BidderErrorKind::ResponseParse
+            ));
         }
     }
 

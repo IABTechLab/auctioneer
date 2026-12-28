@@ -69,7 +69,6 @@ pub enum ModuleResourceError {
     ContractBinding,
     DomainMismatch,
     InvalidDomain,
-    DemandUnavailable,
     DemandOverflow,
     DemandExceeded,
     Config(ModuleConfigError),
@@ -138,7 +137,7 @@ impl QualifiedModuleResources {
     /// The complete Context qualification remains the storage upper-bound premise.
     ///
     /// # Errors
-    /// Refuses while the tests-first applicability boundary is not implemented.
+    /// Refuses unsupported selections, stale domains or exceeded applicability.
     pub fn admit_demand(&self, demand: &ModuleDemand<'_>) -> Result<(), ModuleResourceError> {
         module_applicability::admit_demand(
             &self.domain,
@@ -183,6 +182,12 @@ fn bind(
         }
         previous = Some(identity);
     }
+    module_applicability::bind_domain(
+        &expected.domain,
+        &supplied.domain,
+        expected.contracts,
+        general::registrations(),
+    )?;
     let catalog_costs = aggregate_catalog_costs(&expected.catalog, supplied.catalog)
         .map_err(ModuleResourceError::Catalog)?;
     Ok(QualifiedModuleResources {
@@ -707,7 +712,7 @@ mod tests {
                     supplied
                         .domain
                         .general_stage_entries
-                        .processed_auction_request = 1
+                        .processed_auction_request = 1;
                 }
                 4 => supplied.domain.general_stage_entries.bidder_request = 1,
                 5 => supplied.domain.general_stage_entries.raw_bidder_response = 1,
@@ -715,7 +720,7 @@ mod tests {
                     supplied
                         .domain
                         .general_stage_entries
-                        .all_processed_bid_responses = 1
+                        .all_processed_bid_responses = 1;
                 }
                 _ => supplied.domain.general_stage_entries.auction_response = 1,
             }
@@ -740,20 +745,20 @@ mod tests {
                     requirements
                         .domain
                         .general_stage_entries
-                        .processed_auction_request = 1
+                        .processed_auction_request = 1;
                 }
                 2 => requirements.domain.general_stage_entries.bidder_request = 1,
                 3 => {
                     requirements
                         .domain
                         .general_stage_entries
-                        .raw_bidder_response = 1
+                        .raw_bidder_response = 1;
                 }
                 4 => {
                     requirements
                         .domain
                         .general_stage_entries
-                        .all_processed_bid_responses = 1
+                        .all_processed_bid_responses = 1;
                 }
                 _ => requirements.domain.general_stage_entries.auction_response = 1,
             }

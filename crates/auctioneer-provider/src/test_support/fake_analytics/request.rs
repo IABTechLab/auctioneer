@@ -235,9 +235,12 @@ mod tests {
                 provider.make_requests(&actual, remaining, &mut sink.as_sink()),
                 expected
             );
-            let outcome = sink.into_outcome();
-            assert_eq!(outcome.accepted.len(), usize::from(expected.is_ok()));
-            assert!(outcome.errors.is_empty());
+            let request_outcome = sink.into_outcome();
+            assert_eq!(
+                request_outcome.accepted.len(),
+                usize::from(expected.is_ok())
+            );
+            assert!(request_outcome.errors.is_empty());
         }
     }
 

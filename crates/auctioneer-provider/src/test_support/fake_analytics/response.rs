@@ -43,9 +43,9 @@ mod tests {
         AnalyticsRequest, AnalyticsResponse, FakeAnalyticsProgram, FakeAnalyticsSettingsView,
         create_analytics_with_program,
     };
-    use crate::BidderHttpResponse;
     use crate::analytics::AnalyticsProvider;
     use crate::module_contract::ModuleError;
+    use crate::{BidderErrorKind, BidderHttpResponse};
     use serde_json::json;
     use std::time::Duration;
 
@@ -82,7 +82,10 @@ mod tests {
             provider.read_status(&response, REMAINING),
             Err(ModuleError::InvalidResponse)
         );
-        assert!(response.parse_bid_response().is_err());
+        assert!(matches!(
+            response.parse_bid_response().unwrap_err().as_slice(),
+            [error] if error.kind == BidderErrorKind::ResponseParse
+        ));
     }
 
     #[test]
