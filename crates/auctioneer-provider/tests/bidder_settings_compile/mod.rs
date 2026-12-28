@@ -428,6 +428,19 @@ mod tests {
         })
     }
 
+    fn module_settings_declaration(role: &str, key: &str) -> serde_json::Value {
+        serde_json::json!({
+            "key": key, "role": role, "factory": true,
+            "adapters": ["axum"],
+            "resource_contract": "fake_settings_contract", "provenance": {"origin": "local"},
+            "settings": {"fields": {
+                "blocked_domains": "optional_string_list", "require_banner": "optional_bool",
+                "threshold": "optional_i64", "credential_reference": "optional_secret_reference",
+                "validation_control": "optional_string"
+            }}
+        })
+    }
+
     fn write_module_settings_schema(provider: &Path) {
         for (role, key) in [
             ("enrichment", "fake_enrichment_settings"),
@@ -437,16 +450,7 @@ mod tests {
         ] {
             let directory = provider.join("src").join(role).join(key);
             fs::create_dir_all(&directory).unwrap();
-            let mut manifest = serde_json::json!({
-                "key": key, "role": role, "factory": true,
-                "adapters": ["axum"],
-                "resource_contract": "fake_settings_contract", "provenance": {"origin": "local"},
-                "settings": {"fields": {
-                    "blocked_domains": "optional_string_list", "require_banner": "optional_bool",
-                    "threshold": "optional_i64", "credential_reference": "optional_secret_reference",
-                    "validation_control": "optional_string"
-                }}
-            });
+            let mut manifest = module_settings_declaration(role, key);
             if role == "general" {
                 manifest["stages"] = primary_general_settings_stages();
             } else {
@@ -459,7 +463,7 @@ mod tests {
                     )
                 } else {
                     (
-                        serde_json::json!({"vendor_id": 2_u16, "purposes": [3_u8, 1],
+                        serde_json::json!({"vendor_id": 2_u16, "purposes": [3_u8, 1_u8],
                             "legitimate_interests": [4_u8], "special_features": [2_u8]}),
                         serde_json::json!({"ufpd": "omit", "precise_geo": "required",
                             "transaction_ids": "optional"}),

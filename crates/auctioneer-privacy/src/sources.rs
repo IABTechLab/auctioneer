@@ -278,6 +278,20 @@ pub fn normalize(
     } else {
         parsed_legacy_usp
     };
+    // Preserve selected-USP precedence; module opt-outs do not use bidder enablement.
+    let module_us_opt_out = usp.is_err()
+        || usp
+            .ok()
+            .flatten()
+            .is_some_and(|selected| selected.sale_opt_out())
+        || sid.is_some_and(|ids| {
+            ids.iter()
+                .any(|id| !matches!(*id, -1_i32 | 2_i32 | 3_i32 | 4_i32 | 6_i32))
+        })
+        || regs
+            .and_then(|value| value.ext.as_ref())
+            .and_then(|ext| ext.gpc.as_deref())
+            == Some("1");
     Ok(NormalizedSources {
         envelope: envelope_state,
         wire_signal,
@@ -291,7 +305,7 @@ pub fn normalize(
         tcf_conflict: conflicts(active_tcf, legacy_tcf),
         usp_conflict: conflicts(active_usp_raw, legacy_usp),
         selected_usp_invalid: parsed_active_usp.is_err(),
-        module_us_opt_out: false,
+        module_us_opt_out,
     })
 }
 

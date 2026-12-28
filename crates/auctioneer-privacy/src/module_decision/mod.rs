@@ -108,7 +108,7 @@ impl PrivacyContext {
         let transmit_ufpd = self.activity_allow(Activity::TransmitUfpd, component);
         let transmit_geo = self.activity_allow(Activity::TransmitPreciseGeo, component);
         let transmit_tid = self.activity_allow(Activity::TransmitTid, component);
-        let ccpa = self.ccpa_should_enforce();
+        let us_opt_out = self.module_us_opt_out();
         let gdpr_ids_denied = self.enforcement_active && !self.consent_usable;
         let user_sf1_optin = self
             .tcf
@@ -121,17 +121,20 @@ impl PrivacyContext {
             deny_ids: !transmit_ufpd
                 || !ceilings.allow_user_fpd
                 || !ceilings.allow_ids
-                || ccpa
+                || us_opt_out
                 || self.independent.lmt
                 || self.independent.coppa
                 || gdpr_ids_denied,
-            deny_user_fpd: !transmit_ufpd || !ceilings.allow_user_fpd || self.independent.coppa,
+            deny_user_fpd: !transmit_ufpd
+                || !ceilings.allow_user_fpd
+                || us_opt_out
+                || self.independent.coppa,
             deny_tid: !transmit_tid || !ceilings.allow_tid,
             geo: if self.independent.coppa {
                 GeoMode::RemoveAll
             } else if !transmit_geo
                 || !ceilings.allow_precise_geo
-                || ccpa
+                || us_opt_out
                 || self.independent.lmt
                 || sf1_exact_denied
             {
@@ -1167,7 +1170,7 @@ mod tests {
 
     #[test]
     fn other_unrecognized_listed_ids_are_module_optouts_even_without_an_envelope() {
-        for id in [-2_i32, 0, 1, 5, i32::MAX] {
+        for id in [-2_i32, 0_i32, 1_i32, 5_i32, i32::MAX] {
             let baseline = module_us_request();
             let mut active = baseline.clone();
             active["regs"]["gpp_sid"] = json!([id]);
@@ -1190,7 +1193,12 @@ mod tests {
         );
         let envelope = parse_gpp(&raw, GppLimits::default()).unwrap();
         assert!(envelope.section(3).is_some() && envelope.section(4).is_some());
-        for selected in [vec![-1_i32], vec![3], vec![4], vec![-1, 3, 4]] {
+        for selected in [
+            vec![-1_i32],
+            vec![3_i32],
+            vec![4_i32],
+            vec![-1_i32, 3_i32, 4_i32],
+        ] {
             let mut baseline = module_us_request();
             baseline["regs"]["gpp"] = json!(raw);
             baseline["regs"]["gpp_sid"] = json!([]);

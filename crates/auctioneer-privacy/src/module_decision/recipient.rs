@@ -60,13 +60,14 @@ pub(super) fn evaluate(
     if !ceilings.allow_fetch || !context.activity_allow(activity, component) {
         return Ok(denied());
     }
-    let ccpa = context.ccpa_should_enforce();
-    let allow_user_fpd = !context.independent.coppa
+    let us_opt_out = context.module_us_opt_out();
+    let allow_user_fpd = !us_opt_out
+        && !context.independent.coppa
         && ceilings.allow_user_fpd
         && context.activity_allow(Activity::TransmitUfpd, component);
     let geo = if context.independent.coppa {
         GeoMode::RemoveAll
-    } else if ccpa
+    } else if us_opt_out
         || context.independent.lmt
         || !ceilings.allow_precise_geo
         || !context.activity_allow(Activity::TransmitPreciseGeo, component)
@@ -80,7 +81,6 @@ pub(super) fn evaluate(
         allow_work: true,
         allow_ids: allow_user_fpd
             && ceilings.allow_ids
-            && !ccpa
             && !context.independent.lmt
             && ids_authorized(context, requirements, vendor),
         allow_user_fpd,

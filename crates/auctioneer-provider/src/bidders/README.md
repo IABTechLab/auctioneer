@@ -71,6 +71,14 @@ factories alongside the existing role/key/resource-contract declarations. A
 non-bidder uses the shared enforcing `ModuleRequestSink`, never fabricated
 bidder names, bidder metadata or a separate HTTP client.
 
+General, enrichment and analytics consume only their engine-minimized inputs.
+Their module-only US opt-out decision is independent of host/account/channel
+CCPA enablement: withheld IDs/user FPD cannot be restored by settings or
+bidder no-sale exceptions, precise geo/IP is coarsened, and TID permission
+is unchanged. Optional work may continue on the narrowed input; required
+facts still gate invocation. Do not decode raw GPP/GPC/USP inside a module or
+borrow a bidder's privacy decision. This does not change the bidder contract.
+
 Resource accounting must cover the declaration's derived settings flag, the optional
 function pointer added to each registration and validated definition, and the
 optional pointer stored alongside each constructor in the existing factory

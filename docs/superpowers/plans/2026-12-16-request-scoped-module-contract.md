@@ -1284,7 +1284,7 @@ account or channel CCPA settings, including ordinary/malformed USP. Do not
 derive this input from `ccpa_should_enforce()`, whose result is already gated.
 No new setting; LMT/TCF settings and #180's defaults ownership stay unchanged.
 
-- [ ] Publish tests-first controls in both General and the actual recipient
+- [x] Publish tests-first controls in both General and the actual recipient
   evaluator for present/active 7 versus the same string with empty SIDs,
   missing 7, a section above 12, ignored -1/3/4, and GPC 1/0/absent. Assert
   all four disclosure domains and unchanged bidder decisions with fixed GDPR
@@ -1292,7 +1292,7 @@ No new setting; LMT/TCF settings and #180's defaults ownership stay unchanged.
   malformed USP, add independent host-off, account-disabled and
   channel-disabled pairs with a no-opt-out positive; module data stays
   restricted and bidder gated behavior stays unchanged.
-- [ ] After hosted behavioral RED, implement the one module-only resolved
+- [x] After hosted behavioral RED, implement the one module-only resolved
   decision and wire both evaluators to it. Keep allowed work independent from
   opt-out data restrictions and prove required-UFPD refusal against an
   optional positive. The existing CCPA tuple's user-FPD expectation alone
@@ -1307,8 +1307,9 @@ fixture encoder moves unchanged into the existing ordinary `test_support`
 tree; all original GPP cases remain. Exactly two old CCPA expectations change
 under this direct policy amendment: General's denied-user-FPD bit becomes
 true, and the recipient's allowed-user-FPD bit becomes false. No old TCF,
-LMT, COPPA or bidder expectation changes. These controls have not yet run in
-hosted CI; the normalized module-only scalar initially remains false.
+LMT, COPPA or bidder expectation changes. At tests-first head `305be39c`,
+the normalized module-only scalar initially remained false. Hosted execution
+is recorded below.
 
 Hosted generated-consumer RED at `ea61b0fb`, settings job `162035073301`,
 executed all three new caught consumer checks before asserting their outcomes:
@@ -1336,6 +1337,32 @@ instead of `DomainMismatch`; the measurement/admission scaffolds returned
 its private helper. Implement the exact domain join and checked demand; remove
 the unavailable variant/scaffolds, retaining all original refusals, catalog
 totals, dimensions and assertions. No module activation follows from that join.
+
+Hosted module-privacy RED at `305be39c`, workspace-default job `162045520008`,
+ran all fourteen new controls: eleven failed, and the known-section, ignored-ID
+and LMT/COPPA preservation controls passed. The two deliberately changed CCPA
+expectations also failed. Actual privacy result:
+`test result: FAILED. 340 passed; 13 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s`.
+All three host/account/channel-disabled cases reached the missing module flag;
+the required-UFPD control reached an incorrectly retained user-FPD grant.
+Later loop rows after an early assertion are not credited as executed RED.
+The semantic repair computes the signal from selected USP, unreadable active
+SIDs and typed GPC without consulting CCPA enablement, then applies it only
+to the General and recipient data grants. Work/TID grants and bidder CCPA
+resolution stay unchanged. Preserve the entire seeded test population.
+
+The same head's secure job `162045520010` passed the shared construction and
+all domain/public-constructor controls, with exact library results:
+`test result: ok. 704 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s`,
+`test result: ok. 419 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.98s`,
+and `test result: ok. 1371 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.84s`.
+The real settings consumer also passed all three added checks and every old
+case: child 45/45, parent 25/25 in job `162045520122`; the parent result was
+`test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 586.15s`.
+That job then failed strict lint on the 101-line fixture writer and one JSON
+integer. Guest/format owners independently found eight test integer suffixes.
+Repair those without allowances or assertion changes; this is not yet a
+whole-matrix GREEN or verification of the privacy semantic repair.
 
 Runtime delivery checkpoint, 2026-12-24: begin the still-open T01/T05 work,
 not another declaration-only repair. The first hosted tests-first batch adds
