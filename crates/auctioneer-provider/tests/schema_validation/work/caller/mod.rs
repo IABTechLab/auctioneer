@@ -2006,9 +2006,9 @@ fn operation_rules() -> Vec<Rule> {
     ]
 }
 
-fn exchange_rules() -> Vec<Rule> {
-    use super::SourceRole::{ExchangeLimits, ExchangeRun, ExchangeSchema, ExchangeSplit};
-    vec![
+fn exchange_limit_rules() -> [Rule; 2] {
+    use super::SourceRole::ExchangeLimits;
+    [
         free_rule(
             context_anchor(ExchangeLimits, "apply_max_bidder_names"),
             syn::parse_quote! {
@@ -2023,6 +2023,15 @@ fn exchange_rules() -> Vec<Rule> {
                     -> (Vec<T>, Vec<BidderCapDrop>) {}
             },
         ),
+    ]
+}
+
+fn exchange_rules() -> Vec<Rule> {
+    use super::SourceRole::{ExchangeRun, ExchangeSchema, ExchangeSplit};
+    let [name_cap, entry_cap] = exchange_limit_rules();
+    vec![
+        name_cap,
+        entry_cap,
         free_rule(
             context_anchor(ExchangeSplit, "group_by_bidder"),
             syn::parse_quote! {
@@ -9580,7 +9589,7 @@ pub(super) mod tests {
             "capture_grouped_request",
         ] {
             let mut file = split.clone();
-            let mut changed = 0;
+            let mut changed = 0_usize;
             for item in &mut file.items {
                 if let syn::Item::Fn(function) = item
                     && function.sig.ident == name
@@ -9592,15 +9601,15 @@ pub(super) mod tests {
                             .any(|attribute| attribute.path().is_ident("cfg"))
                     );
                     function.attrs.push(syn::parse_quote!(#[cfg(any())]));
-                    changed += 1;
+                    changed = changed.checked_add(1).expect("mutation count fits");
                 }
             }
-            assert_eq!(changed, 1, "one cfg-disabled function: {name}");
+            assert_eq!(changed, 1_usize, "one cfg-disabled function: {name}");
             controls.push((name, SourceRole::ExchangeSplit, file));
         }
         for name in ["bidder_imps", "take_disabled_bidder_warnings"] {
             let mut file = split.clone();
-            let mut changed = 0;
+            let mut changed = 0_usize;
             for item in &mut file.items {
                 if let syn::Item::Impl(implementation) = item
                     && tokens(&implementation.self_ty) == "BidderParticipation"
@@ -9611,16 +9620,19 @@ pub(super) mod tests {
                         {
                             assert!(method.attrs.is_empty());
                             method.attrs.push(syn::parse_quote!(#[cfg(any())]));
-                            changed += 1;
+                            changed = changed.checked_add(1).expect("mutation count fits");
                         }
                     }
                 }
             }
-            assert_eq!(changed, 1, "one cfg-disabled participation method: {name}");
+            assert_eq!(
+                changed, 1_usize,
+                "one cfg-disabled participation method: {name}"
+            );
             controls.push((name, SourceRole::ExchangeSplit, file));
         }
         let mut cfg_carrier = split.clone();
-        let mut changed = 0;
+        let mut changed = 0_usize;
         for item in &mut cfg_carrier.items {
             if let syn::Item::Struct(structure) = item
                 && structure.ident == "BidderParticipation"
@@ -9632,10 +9644,10 @@ pub(super) mod tests {
                         .any(|attribute| attribute.path().is_ident("cfg"))
                 );
                 structure.attrs.push(syn::parse_quote!(#[cfg(any())]));
-                changed += 1;
+                changed = changed.checked_add(1).expect("mutation count fits");
             }
         }
-        assert_eq!(changed, 1, "one original participation carrier");
+        assert_eq!(changed, 1_usize, "one original participation carrier");
         controls.push((
             "cfg-disabled carrier",
             SourceRole::ExchangeSplit,
