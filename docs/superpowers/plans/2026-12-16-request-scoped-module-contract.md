@@ -2083,6 +2083,29 @@ than cancelling this completed run or claiming its matrix was GREEN.
   Publish a zero-only generator scaffold for actual hosted assertion RED
   before implementing the checked walk. Keep code generation in quote!/Syn;
   no new target, job, dependency or local Cargo/proof execution.
+  Before the fixing batch, add the same consumer's
+  `check_data_measurement_does_not_run_owner_callbacks`: query the existing
+  per-process fake validation counter before/after measurement of a recording
+  setting, then explicitly validate that same setting as the positive control
+  proving the counter moves. Retain its original earlier one-call oracle and
+  every old control; run this new check only after those original assertions.
+  This supplies no new child process, reset control or logging side effect.
+
+  Actual demand RED at `89510f72`, hosted settings job `161474061682`
+  (run `52217067043`): the unchanged compiler/settings script exited 101.
+  The real linked consumer reached
+  `check_selected_general_data_before_copy`, after the native ABI and empty-
+  selection checks, and reported `Some(0)` versus literal `Some(95)`.
+  Target result:
+  `test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 581.21s`.
+  This is an executed assertion failure, not a build/setup error. Later
+  demand rows, callbacks, old post-consumer checks and allocation variants
+  are not credited as executed at RED; all remain required on the fix.
+  Replace the scaffold with one role/field-kind-driven checked walk using
+  the existing discovery metadata, with no settings clone/serialization,
+  module validation, provider factory or secret lookup. Scalar-only owners
+  add no data and need no selector evaluation. The counter is not an
+  activation gate or physical heap bound; the remaining funding review stays.
 
   The maintainer selected required, no-default runtime timing inputs on
   2026-12-19. Implement the specified strict request/analytics timing objects

@@ -339,6 +339,7 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
             }
         }
     };
+    let data_size = render_projection_data_size(rows, &keys)?;
     Ok(quote! {
         pub mod #name {
             use ::std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -359,11 +360,7 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
                 #[doc = "It does not bound allocator overhead, qualify a target or grant funding."]
                 #[doc = "Returns None on checked size overflow; the caller must refuse before copying."]
                 #[must_use]
-                pub fn projected_data_bytes<F>(&self, _selected: F) -> Option<u64>
-                where F: Fn(&str) -> bool {
-                    let _: &Self = self;
-                    Some(0)
-                }
+                #data_size
             }
             impl<'de> ::serde::Deserialize<'de> for SettingsMap {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -384,6 +381,68 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
             }
         }
     })
+}
+
+fn render_projection_data_size(
+    rows: &[&Manifest],
+    keys: &[syn::Ident],
+) -> Result<TokenStream, syn::Error> {
+    let mut owners = Vec::new();
+    for (row, key) in rows.iter().zip(keys) {
+        let mut fields = Vec::new();
+        for (name, kind) in row.settings.iter().flat_map(|schema| &schema.fields) {
+            let field = syn::parse_str::<syn::Ident>(name)?;
+            if let Some(counter) = projection_data_field(&field, *kind) {
+                fields.push(counter);
+            }
+        }
+        if !fields.is_empty() {
+            owners.push(quote! {
+                if selected(stringify!(#key)) && let Some(entry) = self.#key.as_ref() {
+                    #(#fields)*
+                }
+            });
+        }
+    }
+    if owners.is_empty() {
+        return Ok(quote! {
+            pub fn projected_data_bytes<F>(&self, _selected: F) -> Option<u64>
+            where F: Fn(&str) -> bool {
+                let _: &Self = self;
+                Some(0)
+            }
+        });
+    }
+    Ok(quote! {
+        pub fn projected_data_bytes<F>(&self, selected: F) -> Option<u64>
+        where F: Fn(&str) -> bool {
+            let mut bytes = 0_u64;
+            #(#owners)*
+            Some(bytes)
+        }
+    })
+}
+
+fn projection_data_field(field: &syn::Ident, kind: SettingKind) -> Option<TokenStream> {
+    match kind {
+        SettingKind::OptionalString | SettingKind::OptionalSecretReference => Some(quote! {
+            if let Some(value) = entry.settings.#field.as_ref() {
+                bytes = bytes.checked_add(u64::try_from(value.len()).ok()?)?;
+            }
+        }),
+        SettingKind::OptionalStringList => Some(quote! {
+            if let Some(values) = entry.settings.#field.as_ref() {
+                let cells = u64::try_from(values.len()).ok()?.checked_mul(
+                    u64::try_from(::std::mem::size_of::<String>()).ok()?
+                )?;
+                bytes = bytes.checked_add(cells)?;
+                for value in values {
+                    bytes = bytes.checked_add(u64::try_from(value.len()).ok()?)?;
+                }
+            }
+        }),
+        SettingKind::OptionalI64 | SettingKind::OptionalBool => None,
+    }
 }
 
 fn render_owner(row: &Manifest) -> Result<TokenStream, syn::Error> {

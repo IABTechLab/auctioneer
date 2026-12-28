@@ -913,6 +913,34 @@ mod tests {
         }
     }
 
+    fn module_data_demand_callback_controls() -> TokenStream {
+        quote::quote! {
+            fn check_data_measurement_does_not_run_owner_callbacks() {
+                let call_probe: ModulePolicy = serde_json::from_value(json!({
+                    "general_settings":{"fake_general_settings":{"settings":{
+                        "validation_control":"probe"
+                    }}}
+                })).unwrap();
+                let expected_calls = ModuleConfigError {
+                    field:"fake_validation_calls", reason:"fake_one"
+                };
+                assert_eq!(validate_config(&call_probe), Err(expected_calls));
+                let recording_policy: ModulePolicy = serde_json::from_value(json!({
+                    "general_settings":{"fake_general_settings":{"settings":{
+                        "validation_control":"record"
+                    }}}
+                })).unwrap();
+                assert_eq!(recording_policy.general_settings.as_ref().unwrap()
+                    .projected_data_bytes(|_| true), Some(6));
+                assert_eq!(validate_config(&call_probe), Err(expected_calls));
+                validate_config(&recording_policy).unwrap();
+                assert_eq!(validate_config(&call_probe), Err(ModuleConfigError {
+                    field:"fake_validation_calls", reason:"fake_two"
+                }));
+            }
+        }
+    }
+
     fn assert_module_settings_consumer(harness: &Harness) {
         let membership_controls = module_membership_controls();
         let callback_controls = module_callback_controls();
@@ -921,6 +949,7 @@ mod tests {
         let projection_controls = module_settings_projection_controls();
         let general_data_controls = module_data_demand_general_controls();
         let role_data_controls = module_data_demand_role_controls();
+        let data_callback_controls = module_data_demand_callback_controls();
         let source = quote::quote! {
             use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
             use auctioneer_provider::ModuleConfigError;
@@ -928,6 +957,7 @@ mod tests {
             use validator::Validate as _;
             #general_data_controls
             #role_data_controls
+            #data_callback_controls
             fn main() {
                 let wire = json!({
                     "general": {"bidder_request": ["fake_general_settings"]},
@@ -970,6 +1000,7 @@ mod tests {
                 #projection_controls
                 check_selected_general_data_before_copy();
                 check_projection_data_for_every_role();
+                check_data_measurement_does_not_run_owner_callbacks();
                 for name in ["fake_analytics_settings", "fake_enrichment_settings", "fake_general_settings", "fake_sibling_settings", "FAKE_SIBLING_SETTINGS", "fake_\u{017f}ibling_settings"] {
                     assert!(auctioneer_provider::module_settings::is_reserved_name(name), "every declared role identity is reserved without activation: {name}");
                 }
