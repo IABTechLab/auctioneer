@@ -2068,6 +2068,16 @@ than cancelling this completed run or claiming its matrix was GREEN.
   is installed and no new numeric premise is approved by adding this helper.
   The existing S lifecycle expression still requires its separate review.
 
+  - [x] Complete the selected logical-data measurement and its real consumer.
+    At `3a7d4bfb`, hosted settings job `161567687260`, run `52246505556`,
+    executed the actual consumer and strict compiler checks:
+    `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 420.64s`;
+    `conformance-clippy exit: 0`. This includes all three role-demand
+    functions, source-capacity/unselected-owner independence, authoring-policy
+    destruction and the callback counter's explicit positive control.
+    This closes only this logical-data helper, not physical bounds, the
+    remaining Task-7 owner review or live controller admission.
+
   Extend only the existing real generated-settings consumer, retaining its
   stdout marker, original controls, child-build population and allocation
   variants. Freeze the executed child functions
@@ -2153,6 +2163,40 @@ than cancelling this completed run or claiming its matrix was GREEN.
 
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
+
+Request-action transaction batch, 2026-12-28: add the private
+`general/blocking.rs` owner with inline unit controls through the existing
+exchange unit binary. It consumes an already funded detached request and
+borrows a separately staged membership mask; it must not clone the full
+request, infer spare receipt capacity or install serving activation.
+`ImpressionSlot` binds original impression indices to the destination's
+possibly compacted positions; duplicate/out-of-range bindings refuse.
+Use both existing action traits over the same sticky-refusal transaction and
+the existing `GeneralMembership`, preserving its duplicate-idempotent mask
+semantics. The complete prospective request and selection become available
+only at successful finish; an invalid action overrides a later explicit
+rejection and every other proposed change is discarded with it.
+
+Freeze the inline controls before the hosted RED: absent/empty fills and
+stable monotonic unions; exact-string preservation rather than implicit
+normalization; all existing media scopes; foreign/original-index confusion;
+malformed/null/out-of-range targeted fields; unrelated malformed-field
+preservation; absent-taxonomy default 1; atomic category/taxonomy fill and
+`acat` exclusion; sticky cross-interface taint; callback failure; mask
+intersection/no-resurrection; undeclared writers; independently varied
+whole-request node/byte limits; and original-scope binding refusal. Preserve
+the source and live committed request: no partially successful transaction
+is a substitute for case (a)'s whole-invocation discard. A tests-first
+refusal scaffold must reach real assertion RED before implementing additions.
+These private controls do not certify physical allocation or wire controllers.
+
+The maintainer's 2026-12-28 clarification keeps physical target certification
+with its existing downstream owners. Finish live controllers against explicit
+host-supplied qualified resource facts; missing facts refuse activation. Do
+not manufacture a default reserve, equate logical payload measurements with
+physical qualification, or claim uncertified adapters ready. This clarifies
+ownership, not a numeric allowance or waiver of the controller acceptance
+and source/receipt gates below.
 
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for

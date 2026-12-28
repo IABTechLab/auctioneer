@@ -1421,6 +1421,20 @@ bidder needs a schema or credential. Existing optional schema/credential
 checks are not a universal funding backstop. RTD likewise needs its declared
 installed funding and limits; absent mandatory owners never imply spare space.
 
+Maintainer clarification, 2026-12-28: physical target certification remains
+with the existing downstream target owners. This PR must finish the live
+controllers against explicit host-supplied qualified resource facts, not wait
+for those target certifications or imply that linking/testing certifies a
+target. Bind those facts to the applicable target/build, the discovered
+resource-contract identities and the admitted storage/work envelope. Missing
+or mismatched facts refuse activation before a factory, view or invocation;
+an installed reserve alone is not qualification. Reuse the existing accepted
+resource profile and additive funding owners, with no default reserve, new
+pool or silent limit change. The live ownership/overlap checks and composed
+controller acceptance remain required here. The information-flow gates below
+must still be implemented and verified in this PR; this clarification does
+not defer them or mark any uncertified adapter ready.
+
 #### Local data permission
 
 Round-3 written amendment, directly approved 2026-12-21: after the
