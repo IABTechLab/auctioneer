@@ -2497,6 +2497,26 @@ to the proposed action, propagated error, result or any assertion. This lint
 failure supplies no functional GREEN; all current-head hosted owners remain
 mandatory after the repair.
 
+Verified component status at `b826d02e`, all 25 hosted checks successful:
+
+- [x] Selected core settings ownership, None/present-empty distinction and
+  authoring-lifetime/115/39/0 nonempty consumer; secure library results
+  700/403/1297 passed with zero failures and the nine unchanged provider ignores.
+- [x] Exact three-owner synthetic membership/reference exclusion, every old
+  alias/no-construction case and the new ownership case: the actual settings
+  child passed 37, its parent passed 25 and conformance Clippy exited 0
+  (`161681060021`, run `52280960967`). All 1/256/512 variants reconciled.
+- [x] All nine canonical closed-program controls, preserving the eight original
+  borrowed-callback controls; no generated/live execution claimed by this row.
+- [x] The one authorized compile-only macOS capture independently retained
+  the existing 14,432/4,008/1,040/32 layout leaves. No literal, local-test policy
+  or physical-qualification claim changed.
+- [ ] Actual typed generated-program forwarding and its full hosted GREEN;
+  this is the next tests-first batch below, not covered by the prior head.
+- [ ] Live plan/settings/receipt ownership, ordered controllers, required
+  source-receipt amendment and successful-egress analytics. These enclosing
+  feature requirements and both original review threads remain open.
+
 Generated General forwarder batch, frozen 2026-12-28 before hosted execution:
 use the existing canonical fake's borrowed `FakeGeneralSettingsView` for pure
 validation and construction. The isolated generated Settings record declares
@@ -2525,6 +2545,43 @@ The initial converter is a default-only scaffold. Obtain hosted assertion RED
 from the actual generated consumers and inline cases before pushing its finite
 conversion implementation. The full hosted matrix remains required afterward;
 no local tests, Clippy, proofs, mutations or second layout capture are allowed.
+
+Advisory source review of the forwarder batch found one correlated-input gap:
+user ID and IP presence changed together. Retain every seeded case and add
+user-present/IP-absent and user-absent/IP-exact rows, so selecting the wrong
+fact cannot satisfy the processed predicate oracle. Restrict the internal
+unused-operand helper to Copy operands and give the three-iteration fixture
+loop an explicit integer type. These are source-review/lint precautions, not
+executed GREEN or independent PR approval. The local converter implementation
+remains unpushed until actual hosted assertion RED is observed.
+The retained-settings factory case also visits all three immutable owner keys
+independently, leaving unselected entries' constructor sentinels enabled. It
+asserts one retained entry and the configured real action after destroying
+the authoring scope, so a wrong-owner settings lookup cannot silently use a
+default program. This is still a factory-forwarding control, not permission
+to commit a descriptor-forbidden action or to expose undeclared facts.
+
+Actual forwarding RED at `dc4a7670`, run `52289627177`: secure owner
+`161709683951` ran the unchanged all-target provider/exchange/core command and
+all six new inline conversion cases failed on the default-only scaffold:
+`test result: FAILED. 1297 passed; 6 failed; 9 ignored; 0 measured; 0 filtered
+out; finished in 2.14s`. The existing ignored cases/owners remain unchanged.
+Settings owner `161709684062` ran
+`bash .github/workflows/scripts/test/verify-schema-compiler-conformance.sh 'settings'`
+and its real copied-core child executed all 43 cases: every original 37
+passed, while the six new factory controls failed on absent effects, accepted
+invalid settings or the absent exact constructor sentinel. Child result:
+`test result: FAILED. 37 passed; 6 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 0.06s`. Parent result: `test result: FAILED. 24 passed;
+1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 505.94s`, exit
+101. These are actual assertions, not compile/setup failures; later loop rows
+and resource variants still require full GREEN on the fixing head.
+
+Replace only the scaffold with the finite conversion and fixed refusal
+paths; preserve every seeded expected outcome and add the independently
+varied fact/per-owner controls above. No default-on-error fallback is allowed.
+Keep the complete feature and both review threads open until the remaining
+live controllers, source/funding joins and post-egress acceptance are delivered.
 
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for

@@ -51,9 +51,9 @@ pub struct FakeGeneral<'a> {
     pub final_response: Option<&'a FinalHook<'a>>,
 }
 
-/// The planned isolated compiler catalog will bind this to its empty owner settings.
-/// Its adjacent manifest is not yet read by discovery.
-/// Normal test-support builds do not need a serving settings entry for this fake.
+/// Default fixture for the existing inline borrowed-callback contract controls.
+/// Generated fixture owners use the typed program factory instead; normal
+/// test-support builds never acquire a serving settings entry for this fake.
 #[must_use]
 pub fn create_general<S>(_settings: Option<&S>) -> Box<dyn GeneralModule + '_> {
     Box::<FakeGeneral>::default()

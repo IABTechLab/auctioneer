@@ -166,6 +166,13 @@ Do not treat metadata relocation as completed catalog delivery or qualification.
   and `test-support` is not a serving capability. Fixture linkage does not grant
   privacy permission, qualification or funding; live-controller acceptance is
   separate from these test-only APIs.
+- The isolated General forwarder borrows concrete fields through
+  `FakeGeneralSettingsView` for both semantic validation and program construction.
+  Its actions and predicates are a finite fixture vocabulary, not raw JSON or
+  a scripting interface. Reject unknown words, unused operands and invalid
+  indices even for inactive supplied settings. Constructor-refusal controls
+  compare the exact canonical sentinel and retain an authorized positive;
+  arbitrary panics or a missing factory do not prove permission enforcement.
 - Apply that rule across the workspace, including inline unit tests. Upper
   layers reuse this same fake through the bidder crate's `test-support` feature and explicit
   local registries. Lower layers use synthetic names and metadata without

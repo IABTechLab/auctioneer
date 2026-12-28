@@ -350,6 +350,13 @@ mod tests {
         }];
         for (user, precision, removed, result) in [
             (None, None, false, ReceiverDecision::Continue),
+            (Some("fake_id"), None, true, ReceiverDecision::Continue),
+            (
+                None,
+                Some(Precision::Exact),
+                false,
+                ReceiverDecision::RejectReceiver,
+            ),
             (
                 Some("fake_id"),
                 Some(Precision::Coarse),
@@ -398,29 +405,48 @@ mod tests {
 
     #[test]
     fn generated_general_factory_uses_selected_request_owned_settings() {
-        let retained = {
-            let policy = program_policy(json!({"receiver_action": "block_receiver_name"}));
-            validate_config(&policy).unwrap();
-            RuntimeModuleSettings::project(&policy)
-        };
-        let owner = auctioneer_provider::general::registrations()
-            .iter()
-            .find(|owner| owner.key == "fake_general_writer")
-            .unwrap();
-        let module = (owner.factory)(retained.as_view().general);
-        let mut actions = Proposals::default();
-        module
-            .bidder_request(
-                &BidderFacts {
-                    receiver: receiver(),
-                    root: root(),
-                    impressions: &[],
-                    data: None,
-                },
-                &mut actions,
-            )
-            .unwrap();
-        assert_eq!(actions.blocks, ["fake_wire_leaf"]);
+        for name in [
+            "fake_general_reader",
+            "fake_general_writer",
+            "fake_general_receiver_writer",
+        ] {
+            let retained = {
+                let mut document = policy_document();
+                document["general"] = json!({"bidder_request": [name]});
+                document["general_settings"][name]["settings"] = json!({
+                    "receiver_action": "block_receiver_name", "forbid_factory": false
+                });
+                let policy: ModulePolicy = serde_json::from_value(document).unwrap();
+                policy.validate().unwrap();
+                validate_config(&policy).unwrap();
+                RuntimeModuleSettings::project(&policy)
+            };
+            let selected = to_value(retained.as_view().general.unwrap()).unwrap();
+            assert_eq!(selected.as_object().unwrap().len(), 1);
+            assert_eq!(
+                selected[name]["settings"]["receiver_action"],
+                json!("block_receiver_name")
+            );
+            let owner = auctioneer_provider::general::registrations()
+                .iter()
+                .find(|owner| owner.key == name)
+                .unwrap();
+            let module = (owner.factory)(retained.as_view().general);
+            let mut actions = Proposals::default();
+            assert_eq!(
+                module.bidder_request(
+                    &BidderFacts {
+                        receiver: receiver(),
+                        root: root(),
+                        impressions: &[],
+                        data: None,
+                    },
+                    &mut actions
+                ),
+                Ok(ReceiverDecision::Continue)
+            );
+            assert_eq!(actions.blocks, ["fake_wire_leaf"]);
+        }
     }
 
     #[test]
@@ -496,7 +522,7 @@ mod tests {
         let allow = program_policy(json!({"receiver_action": "continue"}));
         let reject = instance(&reject);
         let allow = instance(&allow);
-        for _ in 0..3 {
+        for _ in 0_u8..3 {
             for (module, expected) in [
                 (&reject, ReceiverDecision::RejectReceiver),
                 (&allow, ReceiverDecision::Continue),

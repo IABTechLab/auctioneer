@@ -1,7 +1,9 @@
 //! A finite typed fixture configuration, never a raw JSON execution program.
 
-use super::FakeGeneralProgram;
+use super::{FakeGeneralProgram, Predicate, ProcessedProgram, ReceiverProgram, SelectionProgram};
 use crate::ModuleConfigError;
+use crate::general::Precision;
+use auctioneer_config::modules::GeneralFact;
 
 /// Borrowed concrete fields shared by pure validation and the test factory.
 /// The resulting program owns only closed effects and integer indices.
@@ -25,17 +27,128 @@ pub struct FakeGeneralSettingsView<'a> {
 /// # Errors
 /// Refuses unknown effects, unused operands and missing/negative indices with
 /// fixed field/reason identifiers, never rejected text or credential references.
-pub const fn program_from_settings(
-    _settings: FakeGeneralSettingsView<'_>,
+pub fn program_from_settings(
+    settings: FakeGeneralSettingsView<'_>,
 ) -> Result<FakeGeneralProgram, ModuleConfigError> {
+    let processed = match settings.processed_action.unwrap_or("continue") {
+        "continue" | "block_receiver_names" => {
+            absent(settings.processed_when, "processed_when")?;
+            absent(settings.processed_index, "processed_index")?;
+            if settings.processed_action == Some("block_receiver_names") {
+                ProcessedProgram::BlockReceiverNames
+            } else {
+                ProcessedProgram::Continue
+            }
+        }
+        "reject" => {
+            absent(settings.processed_index, "processed_index")?;
+            ProcessedProgram::Reject {
+                when: predicate(settings.processed_when, "processed_when")?,
+            }
+        }
+        "exclude" => ProcessedProgram::Exclude {
+            when: predicate(settings.processed_when, "processed_when")?,
+            original_index: index(settings.processed_index, "processed_index")?,
+        },
+        _ => return Err(invalid("processed_action")),
+    };
+    let receiver = match settings.receiver_action.unwrap_or("continue") {
+        "continue" | "block_receiver_name" => {
+            absent(settings.receiver_when, "receiver_when")?;
+            if settings.receiver_action == Some("block_receiver_name") {
+                ReceiverProgram::BlockReceiverName
+            } else {
+                ReceiverProgram::Continue
+            }
+        }
+        "reject" => ReceiverProgram::Reject {
+            when: predicate(settings.receiver_when, "receiver_when")?,
+        },
+        _ => return Err(invalid("receiver_action")),
+    };
     Ok(FakeGeneralProgram {
-        forbid_construction: false,
-        processed: super::ProcessedProgram::Continue,
-        receiver: super::ReceiverProgram::Continue,
-        raw_response: super::SelectionProgram::Continue,
-        aggregate: super::SelectionProgram::Continue,
-        final_selected: None,
+        forbid_construction: settings.forbid_construction,
+        processed,
+        receiver,
+        raw_response: selection(
+            settings.raw_action,
+            settings.raw_index,
+            "raw_action",
+            "raw_index",
+        )?,
+        aggregate: selection(
+            settings.aggregate_action,
+            settings.aggregate_index,
+            "aggregate_action",
+            "aggregate_index",
+        )?,
+        final_selected: settings
+            .final_selected
+            .map(|value| index(Some(value), "final_selected"))
+            .transpose()?,
     })
+}
+
+const fn invalid(field: &'static str) -> ModuleConfigError {
+    ModuleConfigError {
+        field,
+        reason: "invalid_fake_program",
+    }
+}
+
+fn absent<T: Copy>(value: Option<T>, field: &'static str) -> Result<(), ModuleConfigError> {
+    if value.is_some() {
+        Err(invalid(field))
+    } else {
+        Ok(())
+    }
+}
+
+fn index(value: Option<i64>, field: &'static str) -> Result<usize, ModuleConfigError> {
+    value
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| invalid(field))
+}
+
+fn predicate(value: Option<&str>, field: &'static str) -> Result<Predicate, ModuleConfigError> {
+    match value.unwrap_or("always") {
+        "always" => Ok(Predicate::Always),
+        "absent_user_id" => Ok(Predicate::Absent(GeneralFact::UserId)),
+        "present_user_id" => Ok(Predicate::Present(GeneralFact::UserId)),
+        "absent_ipv4" => Ok(Predicate::Absent(GeneralFact::DeviceIpv4)),
+        "present_ipv4" => Ok(Predicate::Present(GeneralFact::DeviceIpv4)),
+        "present_exact_ipv4" => Ok(Predicate::PresentWithPrecision(
+            GeneralFact::DeviceIpv4,
+            Precision::Exact,
+        )),
+        "present_coarse_ipv4" => Ok(Predicate::PresentWithPrecision(
+            GeneralFact::DeviceIpv4,
+            Precision::Coarse,
+        )),
+        _ => Err(invalid(field)),
+    }
+}
+
+fn selection(
+    action: Option<&str>,
+    value: Option<i64>,
+    action_field: &'static str,
+    index_field: &'static str,
+) -> Result<SelectionProgram, ModuleConfigError> {
+    match action.unwrap_or("continue") {
+        "continue" => {
+            absent(value, index_field)?;
+            Ok(SelectionProgram::Continue)
+        }
+        "error" => {
+            absent(value, index_field)?;
+            Ok(SelectionProgram::Error)
+        }
+        "keep" => Ok(SelectionProgram::Keep(index(value, index_field)?)),
+        "exclude" => Ok(SelectionProgram::Exclude(index(value, index_field)?)),
+        "ignore_invalid" => Ok(SelectionProgram::IgnoreInvalid(index(value, index_field)?)),
+        _ => Err(invalid(action_field)),
+    }
 }
 
 #[cfg(test)]
