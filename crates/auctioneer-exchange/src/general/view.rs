@@ -759,6 +759,605 @@ mod tests {
         ]
     }
 
+    fn assert_literal_before_state(req: &BidRequest) {
+        let wire = serde_json::to_value(req).unwrap();
+        for (pointer, expected) in [
+            ("/user/keywords", json!("fake_keywords")),
+            ("/user/id", json!("fake_user")),
+            ("/user/buyeruid", json!("fake_buyer")),
+            ("/device/ifa", json!("fake_ifa")),
+            ("/user/geo/lat", json!(51.501_f64)),
+            ("/user/geo/lon", json!(-0.121_f64)),
+            ("/device/geo/lat", json!(40.711_f64)),
+            ("/device/geo/lon", json!(-74.009_f64)),
+            ("/device/ip", json!("192.0.2.129")),
+            ("/device/ipv6", json!("2001:db8:1234:5678::1")),
+            ("/source/tid", json!("fake_source_tid")),
+            ("/imp/0/ext/tid", json!("fake_tid_a")),
+            ("/imp/1/ext/tid", json!("fake_tid_b")),
+        ] {
+            assert_eq!(wire.pointer(pointer), Some(&expected), "{pointer}");
+        }
+    }
+
+    #[test]
+    fn coppa_required_facts_refuse_withheld_slots_but_keep_transaction_ids() {
+        let permitted = request();
+        assert_literal_before_state(&permitted);
+        let mut coppa = permitted.clone();
+        coppa.regs.as_mut().unwrap().coppa = Some(1_i32);
+        assert_literal_before_state(&coppa);
+        let permitted_scope = scope(&permitted);
+        let coppa_scope = scope(&coppa);
+        let coppa_local = local(&coppa, HOST);
+        assert_eq!(
+            Disclosure::general(coppa_local, KEEP).geo,
+            GeoMode::RemoveAll
+        );
+        for (index, fact) in FACTS.into_iter().enumerate() {
+            let declared = [requirement(fact, GeneralFactAccess::Required)];
+            let mut positive_tids = Vec::with_capacity(2);
+            let positive = admitted(build_data(
+                ViewInput {
+                    request: &permitted,
+                    impressions: &permitted_scope,
+                },
+                &declared,
+                local(&permitted, HOST),
+                None,
+                KEEP,
+                &mut positive_tids,
+            ));
+            let mut expected = [false; 10];
+            expected[index] = true;
+            assert_eq!(present(&positive), expected, "{fact:?}");
+            let mut denied_tids = Vec::with_capacity(2);
+            let result = build_data(
+                ViewInput {
+                    request: &coppa,
+                    impressions: &coppa_scope,
+                },
+                &declared,
+                coppa_local,
+                None,
+                KEEP,
+                &mut denied_tids,
+            );
+            if index < 8 {
+                assert!(
+                    matches!(result, Err(GeneralError::MissingRequiredFact)),
+                    "{fact:?}"
+                );
+                assert!(denied_tids.is_empty());
+            } else {
+                let data = admitted(result);
+                assert_eq!(present(&data), expected, "{fact:?}");
+                if fact == GeneralFact::SourceTid {
+                    assert_eq!(data.source_tid, Some("fake_source_tid"));
+                } else {
+                    assert_eq!(
+                        data.impression_tids
+                            .iter()
+                            .map(|entry| (entry.original_index, entry.value))
+                            .collect::<Vec<_>>(),
+                        [(7, "fake_tid_b"), (2, "fake_tid_a")]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coarse_declarations_distinguish_local_coarsening_from_coppa_parent_removal() {
+        for (coppa, precise) in [(false, true), (false, false), (true, true)] {
+            let mut req = request();
+            assert_literal_before_state(&req);
+            req.regs.as_mut().unwrap().coppa = Some(i32::from(coppa));
+            let scoped = scope(&req);
+            let disclosure = local(
+                &req,
+                HostRestrictions {
+                    allow_precise_geo: precise,
+                    ..HOST
+                },
+            );
+            assert_eq!(
+                Disclosure::general(disclosure, KEEP).geo,
+                if coppa {
+                    GeoMode::RemoveAll
+                } else if precise {
+                    GeoMode::Pass
+                } else {
+                    GeoMode::Coarsen
+                }
+            );
+            for access in [GeneralFactAccess::Optional, GeneralFactAccess::Required] {
+                for (index, fact) in [
+                    (4, GeneralFact::UserCoordinates),
+                    (5, GeneralFact::DeviceCoordinates),
+                    (6, GeneralFact::DeviceIpv4),
+                    (7, GeneralFact::DeviceIpv6),
+                ] {
+                    let declared = GeneralFactRequirement {
+                        precision: Some(GeneralPrecision::Coarse),
+                        ..requirement(fact, access)
+                    };
+                    let mut tids = Vec::new();
+                    let result = build_data(
+                        ViewInput {
+                            request: &req,
+                            impressions: &scoped,
+                        },
+                        &[declared],
+                        disclosure,
+                        None,
+                        KEEP,
+                        &mut tids,
+                    );
+                    if coppa && index < 6 && access == GeneralFactAccess::Required {
+                        assert!(
+                            matches!(result, Err(GeneralError::MissingRequiredFact)),
+                            "{fact:?}"
+                        );
+                        continue;
+                    }
+                    let data = admitted(result);
+                    let mut expected = [false; 10];
+                    expected[index] = !coppa || index >= 6;
+                    assert_eq!(
+                        present(&data),
+                        expected,
+                        "{fact:?}, {access:?}, COPPA={coppa}"
+                    );
+                    if let Some(coordinates) = data.user_coordinates {
+                        assert_eq!(coordinates.precision, Precision::Coarse);
+                        assert_eq!(coordinates.latitude.to_bits(), 51.5_f64.to_bits());
+                        assert_eq!(coordinates.longitude.to_bits(), (-0.12_f64).to_bits());
+                    }
+                    if let Some(coordinates) = data.device_coordinates {
+                        assert_eq!(coordinates.precision, Precision::Coarse);
+                        assert_eq!(coordinates.latitude.to_bits(), 40.71_f64.to_bits());
+                        assert_eq!(coordinates.longitude.to_bits(), (-74.01_f64).to_bits());
+                    }
+                    if let Some(ip) = data.device_ipv4 {
+                        assert_eq!(ip.precision, Precision::Coarse);
+                        assert_eq!(ip.address, Ipv4Addr::new(192, 0, 2, 0));
+                        assert_eq!(ip.keep_bits, 24);
+                    }
+                    if let Some(ip) = data.device_ipv6 {
+                        assert_eq!(ip.precision, Precision::Coarse);
+                        assert_eq!(
+                            ip.address,
+                            Ipv6Addr::new(0x2001, 0x0db8, 0x1234, 0x5600, 0, 0, 0, 0)
+                        );
+                        assert_eq!(ip.keep_bits, 56);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn optional_exact_local_coarsening_omits_full_width_ips_independently() {
+        let req = request();
+        assert_literal_before_state(&req);
+        let scoped = scope(&req);
+        let declared = [
+            requirement(GeneralFact::UserCoordinates, GeneralFactAccess::Optional),
+            requirement(GeneralFact::DeviceCoordinates, GeneralFactAccess::Optional),
+            requirement(GeneralFact::DeviceIpv4, GeneralFactAccess::Optional),
+            requirement(GeneralFact::DeviceIpv6, GeneralFactAccess::Optional),
+        ];
+        for (keep, ipv4_present, ipv6_present) in [
+            (KEEP, true, true),
+            (IpKeepBits { v4: 32, ..KEEP }, false, true),
+            (IpKeepBits { v6: 128, ..KEEP }, true, false),
+        ] {
+            let mut positive_tids = Vec::new();
+            let positive = admitted(build_data(
+                ViewInput {
+                    request: &req,
+                    impressions: &scoped,
+                },
+                &declared,
+                local(&req, HOST),
+                None,
+                keep,
+                &mut positive_tids,
+            ));
+            let ipv4 = positive.device_ipv4.unwrap();
+            assert_eq!(
+                (ipv4.address, ipv4.keep_bits, ipv4.precision),
+                (Ipv4Addr::new(192, 0, 2, 129), 32, Precision::Exact)
+            );
+            let ipv6 = positive.device_ipv6.unwrap();
+            assert_eq!(
+                (ipv6.address, ipv6.keep_bits, ipv6.precision),
+                (
+                    Ipv6Addr::new(0x2001, 0x0db8, 0x1234, 0x5678, 0, 0, 0, 1),
+                    128,
+                    Precision::Exact
+                )
+            );
+            let mut tids = Vec::new();
+            let data = admitted(build_data(
+                ViewInput {
+                    request: &req,
+                    impressions: &scoped,
+                },
+                &declared,
+                local(
+                    &req,
+                    HostRestrictions {
+                        allow_precise_geo: false,
+                        ..HOST
+                    },
+                ),
+                None,
+                keep,
+                &mut tids,
+            ));
+            assert_eq!(
+                present(&data),
+                [
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    true,
+                    ipv4_present,
+                    ipv6_present,
+                    false,
+                    false
+                ]
+            );
+            let user_geo = data.user_coordinates.unwrap();
+            assert_eq!(user_geo.precision, Precision::Coarse);
+            assert_eq!(user_geo.latitude.to_bits(), 51.5_f64.to_bits());
+            assert_eq!(user_geo.longitude.to_bits(), (-0.12_f64).to_bits());
+            let device_geo = data.device_coordinates.unwrap();
+            assert_eq!(device_geo.precision, Precision::Coarse);
+            assert_eq!(device_geo.latitude.to_bits(), 40.71_f64.to_bits());
+            assert_eq!(device_geo.longitude.to_bits(), (-74.01_f64).to_bits());
+            if let Some(ip) = data.device_ipv4 {
+                assert_eq!(
+                    (ip.address, ip.keep_bits, ip.precision),
+                    (Ipv4Addr::new(192, 0, 2, 0), 24, Precision::Coarse)
+                );
+            }
+            if let Some(ip) = data.device_ipv6 {
+                assert_eq!(
+                    (ip.address, ip.keep_bits, ip.precision),
+                    (
+                        Ipv6Addr::new(0x2001, 0x0db8, 0x1234, 0x5600, 0, 0, 0, 0),
+                        56,
+                        Precision::Coarse
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn required_receiver_denials_refuse_ids_user_fpd_and_tids_independently() {
+        let req = request();
+        assert_literal_before_state(&req);
+        let scoped = scope(&req);
+        for (index, fact, denied) in [
+            (
+                0,
+                GeneralFact::UserKeywords,
+                Disclosure {
+                    deny_user_fpd: true,
+                    ..receiver()
+                },
+            ),
+            (
+                1,
+                GeneralFact::UserId,
+                Disclosure {
+                    deny_ids: true,
+                    ..receiver()
+                },
+            ),
+            (
+                2,
+                GeneralFact::BuyerUid,
+                Disclosure {
+                    deny_ids: true,
+                    ..receiver()
+                },
+            ),
+            (
+                3,
+                GeneralFact::DeviceAdvertisingId,
+                Disclosure {
+                    deny_ids: true,
+                    ..receiver()
+                },
+            ),
+            (
+                8,
+                GeneralFact::SourceTid,
+                Disclosure {
+                    deny_tid: true,
+                    ..receiver()
+                },
+            ),
+            (
+                9,
+                GeneralFact::ImpressionTids,
+                Disclosure {
+                    deny_tid: true,
+                    ..receiver()
+                },
+            ),
+        ] {
+            let declared = [requirement(fact, GeneralFactAccess::Required)];
+            let mut positive_tids = Vec::with_capacity(2);
+            let positive = admitted(build_data(
+                ViewInput {
+                    request: &req,
+                    impressions: &scoped,
+                },
+                &declared,
+                local(&req, HOST),
+                Some(receiver()),
+                KEEP,
+                &mut positive_tids,
+            ));
+            let mut expected = [false; 10];
+            expected[index] = true;
+            assert_eq!(present(&positive), expected, "{fact:?}");
+            let mut tids = Vec::with_capacity(2);
+            assert!(
+                matches!(
+                    build_data(
+                        ViewInput {
+                            request: &req,
+                            impressions: &scoped
+                        },
+                        &declared,
+                        local(&req, HOST),
+                        Some(denied),
+                        KEEP,
+                        &mut tids,
+                    ),
+                    Err(GeneralError::MissingRequiredFact)
+                ),
+                "{fact:?}"
+            );
+            assert!(tids.is_empty());
+        }
+    }
+
+    #[test]
+    fn receiver_keep_bits_select_narrower_ipv4_and_ipv6_in_both_directions() {
+        let req = request();
+        assert_literal_before_state(&req);
+        let scoped = scope(&req);
+        let declared = [
+            GeneralFactRequirement {
+                precision: Some(GeneralPrecision::Coarse),
+                ..requirement(GeneralFact::DeviceIpv4, GeneralFactAccess::Required)
+            },
+            GeneralFactRequirement {
+                precision: Some(GeneralPrecision::Coarse),
+                ..requirement(GeneralFact::DeviceIpv6, GeneralFactAccess::Required)
+            },
+        ];
+        for (local_keep, receiver_keep, expected_v4, expected_v6) in [
+            (KEEP, KEEP, 24, 56),
+            (IpKeepBits { v4: 16, ..KEEP }, KEEP, 16, 56),
+            (IpKeepBits { v4: 32, ..KEEP }, KEEP, 24, 56),
+            (KEEP, IpKeepBits { v4: 16, ..KEEP }, 16, 56),
+            (KEEP, IpKeepBits { v4: 32, ..KEEP }, 24, 56),
+            (IpKeepBits { v6: 48, ..KEEP }, KEEP, 24, 48),
+            (IpKeepBits { v6: 128, ..KEEP }, KEEP, 24, 56),
+            (KEEP, IpKeepBits { v6: 48, ..KEEP }, 24, 48),
+            (KEEP, IpKeepBits { v6: 128, ..KEEP }, 24, 56),
+        ] {
+            let mut tids = Vec::new();
+            let data = admitted(build_data(
+                ViewInput {
+                    request: &req,
+                    impressions: &scoped,
+                },
+                &declared,
+                local(&req, HOST),
+                Some(Disclosure {
+                    ip_keep_bits: receiver_keep,
+                    ..receiver()
+                }),
+                local_keep,
+                &mut tids,
+            ));
+            let ipv4 = data.device_ipv4.unwrap();
+            assert_eq!(
+                ipv4.keep_bits, expected_v4,
+                "local={local_keep:?}, receiver={receiver_keep:?}"
+            );
+            assert_eq!(ipv4.precision, Precision::Coarse);
+            assert_eq!(
+                ipv4.address,
+                if expected_v4 == 16 {
+                    Ipv4Addr::new(192, 0, 0, 0)
+                } else {
+                    Ipv4Addr::new(192, 0, 2, 0)
+                }
+            );
+            let ipv6 = data.device_ipv6.unwrap();
+            assert_eq!(
+                ipv6.keep_bits, expected_v6,
+                "local={local_keep:?}, receiver={receiver_keep:?}"
+            );
+            assert_eq!(ipv6.precision, Precision::Coarse);
+            assert_eq!(
+                ipv6.address,
+                if expected_v6 == 48 {
+                    Ipv6Addr::new(0x2001, 0x0db8, 0x1234, 0, 0, 0, 0, 0)
+                } else {
+                    Ipv6Addr::new(0x2001, 0x0db8, 0x1234, 0x5600, 0, 0, 0, 0)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn impression_tid_precision_declarations_are_invalid_even_without_values() {
+        for populated in [true, false] {
+            let mut req = request();
+            assert_literal_before_state(&req);
+            if !populated {
+                for impression in &mut req.imp {
+                    impression.ext.as_mut().unwrap().tid = None;
+                }
+            }
+            let scoped = scope(&req);
+            let mut positive_tids = Vec::with_capacity(2);
+            let positive = admitted(build_data(
+                ViewInput {
+                    request: &req,
+                    impressions: &scoped,
+                },
+                &[requirement(
+                    GeneralFact::ImpressionTids,
+                    if populated {
+                        GeneralFactAccess::Required
+                    } else {
+                        GeneralFactAccess::Optional
+                    },
+                )],
+                local(&req, HOST),
+                None,
+                KEEP,
+                &mut positive_tids,
+            ));
+            if populated {
+                assert_eq!(
+                    positive
+                        .impression_tids
+                        .iter()
+                        .map(|entry| (entry.original_index, entry.value))
+                        .collect::<Vec<_>>(),
+                    [(7, "fake_tid_b"), (2, "fake_tid_a")]
+                );
+            } else {
+                assert!(positive.impression_tids.is_empty());
+            }
+            for access in [GeneralFactAccess::Optional, GeneralFactAccess::Required] {
+                for precision in [GeneralPrecision::Exact, GeneralPrecision::Coarse] {
+                    let declared = GeneralFactRequirement {
+                        precision: Some(precision),
+                        ..requirement(GeneralFact::ImpressionTids, access)
+                    };
+                    let mut tids = Vec::with_capacity(2);
+                    assert!(
+                        matches!(
+                            build_data(
+                                ViewInput {
+                                    request: &req,
+                                    impressions: &scoped
+                                },
+                                &[declared],
+                                local(&req, HOST),
+                                None,
+                                KEEP,
+                                &mut tids,
+                            ),
+                            Err(GeneralError::InvalidAction)
+                        ),
+                        "{access:?}, {precision:?}, populated={populated}"
+                    );
+                    assert!(tids.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn geo_ip_declarations_without_precision_are_invalid_even_without_values() {
+        for (fact, pointer, before) in [
+            (
+                GeneralFact::UserCoordinates,
+                "/user/geo",
+                json!({"lat":51.501_f64, "lon":-0.121_f64}),
+            ),
+            (
+                GeneralFact::DeviceCoordinates,
+                "/device/geo",
+                json!({"lat":40.711_f64, "lon":-74.009_f64}),
+            ),
+            (GeneralFact::DeviceIpv4, "/device/ip", json!("192.0.2.129")),
+            (
+                GeneralFact::DeviceIpv6,
+                "/device/ipv6",
+                json!("2001:db8:1234:5678::1"),
+            ),
+        ] {
+            for absent in [false, true] {
+                let mut raw = raw_request();
+                assert_eq!(raw.pointer(pointer), Some(&before));
+                if absent {
+                    *raw.pointer_mut(pointer).unwrap() = Value::Null;
+                }
+                let req = serde_json::from_value(raw).unwrap();
+                let scoped = scope(&req);
+                let mut positive_tids = Vec::new();
+                let positive = admitted(build_data(
+                    ViewInput {
+                        request: &req,
+                        impressions: &scoped,
+                    },
+                    &[requirement(
+                        fact,
+                        if absent {
+                            GeneralFactAccess::Optional
+                        } else {
+                            GeneralFactAccess::Required
+                        },
+                    )],
+                    local(&req, HOST),
+                    None,
+                    KEEP,
+                    &mut positive_tids,
+                ));
+                assert_eq!(
+                    present(&positive)
+                        .into_iter()
+                        .filter(|value| *value)
+                        .count(),
+                    usize::from(!absent)
+                );
+                for access in [GeneralFactAccess::Optional, GeneralFactAccess::Required] {
+                    let declared = GeneralFactRequirement {
+                        precision: None,
+                        ..requirement(fact, access)
+                    };
+                    let mut tids = Vec::new();
+                    assert!(
+                        matches!(
+                            build_data(
+                                ViewInput {
+                                    request: &req,
+                                    impressions: &scoped
+                                },
+                                &[declared],
+                                local(&req, HOST),
+                                None,
+                                KEEP,
+                                &mut tids,
+                            ),
+                            Err(GeneralError::InvalidAction)
+                        ),
+                        "{fact:?}, {access:?}, absent={absent}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn compiled_accessor_identity_refuses_wrong_owner_slot_and_child() {
         assert_eq!(

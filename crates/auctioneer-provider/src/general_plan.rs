@@ -411,6 +411,61 @@ mod tests {
     }
 
     #[test]
+    fn general_plan_order_vectors_retain_only_the_requested_capacity() {
+        let owners = (0_u16..128)
+            .map(|index| {
+                let key = Box::leak(format!("fake_capacity_{index}").into_boxed_str());
+                registration(key, &PLAIN)
+            })
+            .collect::<Vec<_>>();
+        let linked: &'static [GeneralRegistration] = Box::leak(owners.into_boxed_slice());
+        let names = linked.iter().map(|owner| owner.key).collect::<Vec<_>>();
+        for count in [0, 1, 65, 128] {
+            for stage in STAGES {
+                let plan = GeneralPlan::try_new(&policy(stage, &names[..count]), linked).unwrap();
+                let order = match stage {
+                    GeneralStage::ProcessedAuctionRequest => &plan.processed_auction_request,
+                    GeneralStage::BidderRequest => &plan.bidder_request,
+                    GeneralStage::RawBidderResponse => &plan.raw_bidder_response,
+                    GeneralStage::AllProcessedBidResponses => &plan.all_processed_bid_responses,
+                    GeneralStage::AuctionResponse => &plan.auction_response,
+                };
+                assert_eq!(order.len(), count);
+                assert_eq!(order.capacity(), count);
+                for other in STAGES.into_iter().filter(|other| *other != stage) {
+                    assert!(plan.for_stage(other).is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn membership_and_stage_refusals_precede_an_already_detectable_conflict() {
+        let conflict = policy(
+            GeneralStage::RawBidderResponse,
+            &["fake_reader", "fake_receiver_writer"],
+        );
+        assert_refused(
+            &conflict,
+            &COMPILED,
+            "protected_reader_receiver_writer_conflict",
+        );
+        for (last, reason) in [
+            ("fake_unknown", "unknown_module"),
+            ("fake_mask_writer", "unsupported_stage"),
+        ] {
+            assert_refused(
+                &policy(
+                    GeneralStage::RawBidderResponse,
+                    &["fake_reader", "fake_receiver_writer", last],
+                ),
+                &COMPILED,
+                reason,
+            );
+        }
+    }
+
+    #[test]
     fn active_reader_and_receiver_writer_refuse_in_both_operator_orders() {
         GeneralPlan::try_new(
             &policy(GeneralStage::ProcessedAuctionRequest, &["fake_reader"]),

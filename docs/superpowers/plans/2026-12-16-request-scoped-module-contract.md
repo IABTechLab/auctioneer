@@ -2643,6 +2643,69 @@ initializers and the existing block-expression semicolon convention, retaining
 every assertion and scoped fixture lifetime. These are test-only lint repairs,
 not behavioral RED, completed GREEN or a warning-policy exception.
 
+Actual late-snapshot RED at `6983c090`, run `52356881847`, secure job
+`161938743309`, reached both intended assertions under the unchanged all-target
+provider/exchange/core command. Fresh projection returned context `1` rather
+than `2`; the changed overdeep root was accepted. Exchange reported
+`test result: FAILED. 405 passed; 2 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 3.67s`. Original index-owner and warning-order cases passed.
+Core's three portable-admission controls passed with `test result: ok. 703
+passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s`.
+Settings owner `161938743202` passed the existing 43-child/25-parent cases
+(0.07s/577.47s), followed by `conformance-clippy exit: 0`.
+Strict Clippy still rejected the two standalone scope blocks in the admission
+test under its opposing semicolon rules, and the test-only snapshot scaffold's
+unnecessary Result. Preserve the fixture scopes/assertions using three small
+inline test helpers; retire the scaffold after this observed RED. Do not add
+lint allowances or claim that these component results complete the matrix.
+
+REVIEWER repair batch, frozen 2026-12-28 before hosted execution: preserve all
+prior tests and existing targets. Publish the following behavioral controls
+before their corresponding semantic fixes; actual assertion RED is required
+for identifier/SF2 grants, repeated response indices, malformed precision and
+the plan-capacity boundary. Correctly implemented adjacent controls may pass.
+
+| Existing owner | New literal case names |
+| --- | --- |
+| Privacy recipient units | `recipient_purpose_one_only_preserves_other_grants_but_withholds_ids`; `recipient_ids_require_matching_user_and_gvl_purpose_two_through_ten`; `recipient_ids_require_matching_legitimate_interest_user_and_vendor_basis`; `recipient_ids_cannot_use_bidder_only_purpose_bypasses`; `recipient_work_requires_user_optin_for_declared_sf2`; `recipient_work_requires_gvl_declaration_for_declared_sf2`; `recipient_sf1_vendor_exceptions_cannot_restore_exact_geo_under_enforcement` |
+| General view units | `coppa_required_facts_refuse_withheld_slots_but_keep_transaction_ids`; `coarse_declarations_distinguish_local_coarsening_from_coppa_parent_removal`; `optional_exact_local_coarsening_omits_full_width_ips_independently`; `required_receiver_denials_refuse_ids_user_fpd_and_tids_independently`; `receiver_keep_bits_select_narrower_ipv4_and_ipv6_in_both_directions`; `impression_tid_precision_declarations_are_invalid_even_without_values`; `geo_ip_declarations_without_precision_are_invalid_even_without_values` |
+| General blocking units | `proposal_node_count_refuses_before_copying_duplicate_codes`; `proposal_string_bytes_refuse_before_copying_duplicate_strings` |
+| General selection units | `repeated_in_range_indices_are_idempotent_in_both_response_sinks`; `overlength_repeated_indices_taint_without_changing_the_original_scope` |
+| Provider plan units | `general_plan_order_vectors_retain_only_the_requested_capacity`; `membership_and_stage_refusals_precede_an_already_detectable_conflict` |
+| Core profile units | `an_existing_binding_refuses_before_a_second_envelope_or_catalog_mismatch` |
+| Existing copied-core child | `config_callbacks::effective_policy_refuses_linked_module_activation_until_executor_is_installed`; `config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable` |
+
+Retain all 43 prior child names and add those two, with literal census 45,
+resource-only filtered count 45 and zero-run filtered count 46. Do not alter
+its 1/256/512 allocation variants, thresholds, refusal oracles or zero/duplicate
+report controls. Expand the existing alias-origin case with all three reserved
+spellings and separate operator/product noncolliding positives. Add the missing
+`reject`-with-unused-index row in the existing canonical fake case and the
+nonempty-site/no-content row in the existing exact-byte contextual case.
+Make unusable-consent's empty-GVL invariant explicit. None constructs a module,
+installs a reserve or certifies physical fit. The same initial linked-activation
+refusal gate remains until the full qualified executor replaces it.
+
+The pre-copy controls use duplicate proposals whose deduplicated result fits
+the same limit; unchanged-input and admitted-neighbour assertions therefore
+distinguish early refusal from post-apply capacity enforcement without a new
+allocator or allocation-measurement claim. Response duplicate indices within
+population length must become idempotent as the existing specification states.
+Retain the old foreign-index taint controls; replace only their contradictory
+duplicate-refusal inputs with independently overlength repeated lists, preserving
+all refusal/cleanup assertions and adding the valid-duplicate positives above.
+No length bound or original-scope uniqueness requirement is relaxed.
+
+For the splitter fix, retain the original 33 caller members and add the four
+actual extraction declarations, asserting the complete literal 37-member set
+and the 15-member retained population lineage. Preserve type rosters, storage
+and work equations, all prior requested-key controls and `CommonSourceComplete`.
+Add nine independently rehashed stale-root, regroup, replacement-map and
+cfg-disabled controls below the byte gate; identity equality alone is not a
+semantic proof. There are still no active hooks in this extraction, no new
+numeric premise or physical funding claim. The enclosing module feature,
+both original live-feature threads and downstream target gates remain open.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-

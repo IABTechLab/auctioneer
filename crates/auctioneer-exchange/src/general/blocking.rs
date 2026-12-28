@@ -910,6 +910,92 @@ mod tests {
     }
 
     #[test]
+    fn proposal_node_count_refuses_before_copying_duplicate_codes() {
+        let input = request(json!({}));
+        assert_eq!(
+            serde_json::to_value(&input).unwrap()["imp"][0]["banner"]["btype"],
+            json!([1_i64])
+        );
+        let mut expected = serde_json::to_value(&input).unwrap();
+        expected["imp"][0]["banner"]["btype"] = json!([1_i64, 4_i64]);
+        let expected: BidRequest = serde_json::from_value(expected).unwrap();
+        let bounds = RequestConstructionLimits {
+            max_nodes: preflight(&expected, u64::MAX, 128).unwrap().nodes,
+            ..limits()
+        };
+        let count = usize::try_from(bounds.max_nodes).unwrap();
+        let permitted = vec![4_i64; count];
+        let mut positive =
+            RequestTransaction::begin(input.clone(), &SCOPE, None, bounds, true).unwrap();
+        positive
+            .stage(BlockingAddition::BannerTypes {
+                impression_index: 7,
+                values: &permitted,
+            })
+            .unwrap();
+        assert_eq!(wire(positive), serde_json::to_value(&expected).unwrap());
+
+        let oversized = vec![4_i64; count + 1];
+        assert!(u64::try_from(oversized.len()).unwrap() > bounds.max_nodes);
+        let mut staged = RequestTransaction::begin(input, &SCOPE, None, bounds, true).unwrap();
+        let before = serde_json::to_value(&staged.prospective).unwrap();
+        // Deduplication would fit; post-apply ensure alone cannot refuse this proposal.
+        bounds.ensure(&expected).unwrap();
+        assert_eq!(
+            staged.stage(BlockingAddition::BannerTypes {
+                impression_index: 7,
+                values: &oversized
+            }),
+            Err(GeneralError::InvalidAction)
+        );
+        assert_eq!(serde_json::to_value(&staged.prospective).unwrap(), before);
+        assert!(matches!(
+            staged.finish(Ok(ReceiverDecision::Continue)),
+            Err(GeneralError::InvalidAction)
+        ));
+    }
+
+    #[test]
+    fn proposal_string_bytes_refuse_before_copying_duplicate_strings() {
+        let input = request(json!({}));
+        let before = serde_json::to_value(&input).unwrap();
+        assert!(before.get("bapp").is_none());
+        let mut expected = before.clone();
+        expected["bapp"] = json!(["com.fake.app"]);
+        let expected: BidRequest = serde_json::from_value(expected).unwrap();
+        let bounds = RequestConstructionLimits {
+            max_serialized_bytes: serialized_json_bytes(&expected).unwrap(),
+            ..limits()
+        };
+        assert!(serialized_json_bytes(&input).unwrap() < bounds.max_serialized_bytes);
+        let mut positive =
+            RequestTransaction::begin(input.clone(), &SCOPE, None, bounds, true).unwrap();
+        positive
+            .stage(BlockingAddition::AppBundles(&["com.fake.app"]))
+            .unwrap();
+        assert_eq!(wire(positive), serde_json::to_value(&expected).unwrap());
+
+        let count =
+            usize::try_from(bounds.max_serialized_bytes).unwrap() / "com.fake.app".len() + 1;
+        let oversized = vec!["com.fake.app"; count];
+        let string_bytes: usize = oversized.iter().map(|value| value.len()).sum();
+        assert!(u64::try_from(string_bytes).unwrap() > bounds.max_serialized_bytes);
+        assert!(u64::try_from(oversized.len()).unwrap() < bounds.max_nodes);
+        let mut staged = RequestTransaction::begin(input, &SCOPE, None, bounds, true).unwrap();
+        // The unchanged request and the deduplicated result both fit this same bound.
+        bounds.ensure(&expected).unwrap();
+        assert_eq!(
+            staged.stage(BlockingAddition::AppBundles(&oversized)),
+            Err(GeneralError::InvalidAction)
+        );
+        assert_eq!(serde_json::to_value(&staged.prospective).unwrap(), before);
+        assert!(matches!(
+            staged.finish(Ok(ReceiverDecision::Continue)),
+            Err(GeneralError::InvalidAction)
+        ));
+    }
+
+    #[test]
     fn duplicate_or_out_of_range_scope_bindings_refuse_before_any_action() {
         for scope in [
             [

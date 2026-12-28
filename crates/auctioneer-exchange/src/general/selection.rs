@@ -151,6 +151,48 @@ mod tests {
     }
 
     #[test]
+    fn repeated_in_range_indices_are_idempotent_in_both_response_sinks() {
+        for aggregate in [false, true] {
+            let mut scratch = [false; 4];
+            let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
+            if aggregate {
+                let sink: &mut dyn AggregateActions = &mut selection;
+                sink.restrict_to(&[11, 7, 7, 11]).unwrap();
+                sink.exclude(&[7, 7]).unwrap();
+            } else {
+                let sink: &mut dyn RawResponseActions = &mut selection;
+                sink.restrict_to(&[11, 7, 7, 11]).unwrap();
+                sink.exclude(&[7, 7]).unwrap();
+            }
+            assert_eq!(
+                selection.finish(Ok(())).unwrap(),
+                [false, false, true, false]
+            );
+            assert_eq!(SCOPE, [7, 2, 11, 4]);
+        }
+    }
+
+    #[test]
+    fn overlength_repeated_indices_taint_without_changing_the_original_scope() {
+        for restrict in [false, true] {
+            let mut scratch = [false; 4];
+            let mut selection = Selection::new(&SCOPE, &mut scratch).unwrap();
+            let result = if restrict {
+                selection.restrict(&[7, 7, 7, 7, 7])
+            } else {
+                selection.exclude_indices(&[7, 7, 7, 7, 7])
+            };
+            assert_eq!(result, Err(GeneralError::InvalidAction));
+            assert_eq!(
+                selection.finish(Ok(())).err(),
+                Some(GeneralError::InvalidAction)
+            );
+            assert_eq!(scratch, [false; 4]);
+            assert_eq!(SCOPE, [7, 2, 11, 4]);
+        }
+    }
+
+    #[test]
     fn ignored_invalid_restriction_taints_the_whole_transaction() {
         for invalid in [&[11, 99][..], &[7, 7][..]] {
             let mut scratch = [false; 4];

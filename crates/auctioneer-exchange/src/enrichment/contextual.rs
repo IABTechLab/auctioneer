@@ -442,6 +442,7 @@ mod tests {
     fn contextual_fill_checks_exact_serialized_byte_boundary_before_commit() {
         for site in [
             json!({}),
+            json!({"domain":"site.example"}),
             json!({"content":{}}),
             json!({"name":"escaped\n\"", "content":{"title":"\u{96ea}"}}),
         ] {

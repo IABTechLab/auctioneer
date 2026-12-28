@@ -367,6 +367,14 @@ mod tests {
             },
             "processed_index",
         );
+        invalid(
+            FakeGeneralSettingsView {
+                processed_action: Some("reject"),
+                processed_index: Some(0),
+                ..Default::default()
+            },
+            "processed_index",
+        );
         for action in [None, Some("continue"), Some("error")] {
             invalid(
                 FakeGeneralSettingsView {

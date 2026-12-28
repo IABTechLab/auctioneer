@@ -545,6 +545,32 @@ mod tests {
     }
 
     #[test]
+    fn an_existing_binding_refuses_before_a_second_envelope_or_catalog_mismatch() {
+        for change_envelope in [false, true] {
+            let facts = inputs();
+            let profile = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
+            let bound = profile
+                .with_module_resources(module_record(&module_envelope(&facts), facts.catalog_costs))
+                .unwrap();
+            let mut envelope = module_envelope(&facts);
+            let mut costs = facts.catalog_costs;
+            if change_envelope {
+                envelope.product_default_bytes += 1;
+                assert_ne!(envelope, module_envelope(&facts));
+            } else {
+                costs.context_per_auction_bytes += 1;
+                assert_ne!(costs, facts.catalog_costs);
+            }
+            assert_eq!(
+                bound
+                    .with_module_resources(module_record(&envelope, costs))
+                    .err(),
+                Some(ModuleProfileError::AlreadyBound),
+            );
+        }
+    }
+
+    #[test]
     fn profile_uses_the_complete_existing_derivation_tuple() {
         let facts = inputs();
         let expected = derive_isolate_budget_with_baked_config(

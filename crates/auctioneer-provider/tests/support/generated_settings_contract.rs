@@ -1631,21 +1631,44 @@ mod config_callbacks {
         let catalog = public_plan(false, false);
         let account = auctioneer_config_data::product_account_default();
         for from_operator in [false, true] {
+            for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
+                let mut product_host = auctioneer_config_data::product_host_default().clone();
+                product_host.aliases.clear();
+                let mut policy: auctioneer_core::config::policy::OperatorPolicy =
+                    serde_json::from_value(json!({"schema_version": 1_u64})).unwrap();
+                if from_operator {
+                    policy.host.aliases = Some(BTreeMap::from([(name.into(), "fake_base".into())]));
+                } else {
+                    product_host.aliases.insert(name.into(), "fake_base".into());
+                }
+                assert!(policy.modules.is_none());
+                assert_eq!(
+                    auctioneer_core::config::validation::validate_effective_operator_policy(
+                        &policy,
+                        &product_host,
+                        account,
+                        &catalog,
+                    ),
+                    Err(PolicyValidationError::Bidder(
+                        BidderConfigurationError::NamespaceCollision
+                    ))
+                );
+                assert!(observations().is_empty());
+            }
             let mut product_host = auctioneer_config_data::product_host_default().clone();
             product_host.aliases.clear();
             let mut policy: auctioneer_core::config::policy::OperatorPolicy =
                 serde_json::from_value(json!({"schema_version": 1_u64})).unwrap();
             if from_operator {
                 policy.host.aliases = Some(BTreeMap::from([(
-                    "fake_sibling".into(),
+                    "fake_operator_alias".into(),
                     "fake_base".into(),
                 )]));
             } else {
                 product_host
                     .aliases
-                    .insert("fake_sibling".into(), "fake_base".into());
+                    .insert("fake_product_alias".into(), "fake_base".into());
             }
-            assert!(policy.modules.is_none());
             assert_eq!(
                 auctioneer_core::config::validation::validate_effective_operator_policy(
                     &policy,
@@ -1653,12 +1676,85 @@ mod config_callbacks {
                     account,
                     &catalog,
                 ),
-                Err(PolicyValidationError::Bidder(
-                    BidderConfigurationError::NamespaceCollision
-                ))
+                Ok(())
             );
-            assert!(observations().is_empty());
+            assert_eq!(
+                observations(),
+                vec![Observation {
+                    implementation: "fake_integer_probe",
+                    definition: Some("fake_base".into()),
+                    enabled: false,
+                    primary: None,
+                    secondary: None,
+                }]
+            );
         }
+        assert_eq!(auctioneer_provider::fake_synthetic::factory_calls(), before);
+    }
+
+    fn active_module_policy(general: Value) -> auctioneer_core::config::policy::OperatorPolicy {
+        serde_json::from_value(json!({
+            "schema_version": 1_u64,
+            "modules": {
+                "request_timing": {"minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64},
+                "general": general,
+                "general_settings": {
+                    "fake_general_reader": {"settings": {"forbid_factory": true}},
+                    "fake_general_writer": {"settings": {"forbid_factory": true}},
+                    "fake_general_receiver_writer": {"settings": {"forbid_factory": true}}
+                }
+            }
+        })).unwrap()
+    }
+
+    #[test]
+    fn effective_policy_refuses_linked_module_activation_until_executor_is_installed() {
+        assert!(observations().is_empty());
+        super::generated_general_modules::assert_catalog_membership();
+        let before = auctioneer_provider::fake_synthetic::factory_calls();
+        let catalog = public_plan(false, false);
+        let policy =
+            active_module_policy(json!({"processed_auction_request": ["fake_general_writer"]}));
+        auctioneer_provider::module_settings::validate_config(policy.modules.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(
+            auctioneer_core::config::validation::validate_effective_operator_policy(
+                &policy,
+                auctioneer_config_data::product_host_default(),
+                auctioneer_config_data::product_account_default(),
+                &catalog,
+            ),
+            Err(PolicyValidationError::ModulesUnavailable)
+        );
+        assert!(observations().is_empty());
+        assert_eq!(auctioneer_provider::fake_synthetic::factory_calls(), before);
+    }
+
+    #[test]
+    fn effective_policy_refuses_linked_reader_writer_conflict_before_unavailable() {
+        assert!(observations().is_empty());
+        super::generated_general_modules::assert_catalog_membership();
+        let before = auctioneer_provider::fake_synthetic::factory_calls();
+        let catalog = public_plan(false, false);
+        let policy = active_module_policy(json!({
+            "processed_auction_request": ["fake_general_reader"],
+            "bidder_request": ["fake_general_receiver_writer"]
+        }));
+        assert_eq!(
+            auctioneer_core::config::validation::validate_effective_operator_policy(
+                &policy,
+                auctioneer_config_data::product_host_default(),
+                auctioneer_config_data::product_account_default(),
+                &catalog,
+            ),
+            Err(PolicyValidationError::Module(
+                auctioneer_provider::ModuleConfigError {
+                    field: "modules.general",
+                    reason: "protected_reader_receiver_writer_conflict",
+                }
+            ))
+        );
+        assert!(observations().is_empty());
         assert_eq!(auctioneer_provider::fake_synthetic::factory_calls(), before);
     }
 

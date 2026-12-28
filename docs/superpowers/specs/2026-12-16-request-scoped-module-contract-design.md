@@ -2139,6 +2139,19 @@ access each need the specified effective permission; neither permits a denied
 summary. Recipient authorization uses its existing vendor/purpose/SF1 and
 host/activity/regulatory composition, never General's vendorless local formula.
 
+Review clarification, 2026-12-28: under active GDPR enforcement, an identifier
+grant also requires at least one established purpose in 2 through 10, using the
+shared consent/LI legs, their publisher restrictions and forced purpose/vendor
+enforcement. A manifest's Purpose-1 work basis alone cannot grant identifiers.
+Do not apply bidder exceptions or basic-enforcement downgrades to this recipient
+rule. Preserve the separate work, user-FPD, TID and geo grants. Declared non-geo
+special features (2 through 12 in the existing accepted vocabulary) require
+both the user's opt-in and the recipient's GVL declaration for work under that
+enforcement. SF1 retains its existing exact-geo/coarsening rule, including its
+independent enforced opt-in and vendor-declaration checks; this does not turn
+loss of precise geo into a new whole-work refusal. No recipient requirement
+may be silently ignored and no discovery vocabulary is widened or narrowed.
+
 Any declared General coordinate or IP read,
 whether exact or coarse, requires the analytics recipient's
 `precise_geo != omit` and an effective authorization permitting exact

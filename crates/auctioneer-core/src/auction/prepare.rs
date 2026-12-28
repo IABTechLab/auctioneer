@@ -645,6 +645,67 @@ mod tests {
         }
     }
 
+    fn assert_module_deadline_precedence(
+        policy: &AuctioneerAppConfig,
+        malformed: AuctionInput<'_>,
+    ) {
+        let fixture = Fixture::new();
+        let mut services = fixture.services();
+        services.outer_deadline = Some(services.request_start);
+        services.bidder_bindings = &[];
+        let failure = prepare_auction(policy, malformed, services, fixture.funding()).unwrap_err();
+        assert!(matches!(failure.reason(), AuctionFailureReason::Deadline));
+        assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+        drop(failure);
+        assert_eq!(fixture.gate.in_use(), 0);
+        assert_eq!(fixture.budget.in_use(), 0);
+    }
+
+    fn assert_module_binding_precedence(policy: &AuctioneerAppConfig, malformed: AuctionInput<'_>) {
+        let fixture = Fixture::new();
+        let mut services = fixture.services();
+        services.bidder_bindings = &[];
+        let failure = prepare_auction(policy, malformed, services, fixture.funding()).unwrap_err();
+        assert!(matches!(
+            failure.reason(),
+            AuctionFailureReason::Unavailable(
+                "bidder implementation bindings do not match registry"
+            )
+        ));
+        assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+        drop(failure);
+        assert_eq!(fixture.gate.in_use(), 0);
+        assert_eq!(fixture.budget.in_use(), 0);
+    }
+
+    fn assert_module_funding_precedence(policy: &AuctioneerAppConfig, malformed: AuctionInput<'_>) {
+        let fixture = Fixture::new();
+        let mut facts = *fixture.profile.inputs();
+        facts.catalog_costs.context_per_auction_bytes = facts
+            .catalog_costs
+            .context_per_auction_bytes
+            .checked_add(1)
+            .unwrap();
+        let larger = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
+        assert!(
+            larger.derived().auction_charges.projection
+                > fixture.profile.derived().auction_charges.projection
+        );
+        let mut services = fixture.services();
+        services.resources = &larger;
+        let failure = prepare_auction(policy, malformed, services, fixture.funding()).unwrap_err();
+        assert!(matches!(
+            failure.reason(),
+            AuctionFailureReason::Resource(auctioneer_runtime::ResourceError::Exhausted {
+                kind: auctioneer_runtime::ChargeKind::Projection
+            })
+        ));
+        assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+        drop(failure);
+        assert_eq!(fixture.gate.in_use(), 0);
+        assert_eq!(fixture.budget.in_use(), 0);
+    }
+
     #[test]
     fn module_unavailability_preserves_funding_deadline_and_binding_precedence() {
         let policy = AuctioneerAppConfig {
@@ -656,64 +717,9 @@ mod tests {
             bytes: b"{",
             headers: RequestHeaders::default(),
         };
-        {
-            let fixture = Fixture::new();
-            let mut services = fixture.services();
-            services.outer_deadline = Some(services.request_start);
-            services.bidder_bindings = &[];
-            let failure =
-                prepare_auction(&policy, malformed, services, fixture.funding()).unwrap_err();
-            assert!(matches!(failure.reason(), AuctionFailureReason::Deadline));
-            assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
-            drop(failure);
-            assert_eq!(fixture.gate.in_use(), 0);
-            assert_eq!(fixture.budget.in_use(), 0)
-        };
-        {
-            let fixture = Fixture::new();
-            let mut services = fixture.services();
-            services.bidder_bindings = &[];
-            let failure =
-                prepare_auction(&policy, malformed, services, fixture.funding()).unwrap_err();
-            assert!(matches!(
-                failure.reason(),
-                AuctionFailureReason::Unavailable(
-                    "bidder implementation bindings do not match registry"
-                )
-            ));
-            assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
-            drop(failure);
-            assert_eq!(fixture.gate.in_use(), 0);
-            assert_eq!(fixture.budget.in_use(), 0)
-        };
-        {
-            let fixture = Fixture::new();
-            let mut facts = *fixture.profile.inputs();
-            facts.catalog_costs.context_per_auction_bytes = facts
-                .catalog_costs
-                .context_per_auction_bytes
-                .checked_add(1)
-                .unwrap();
-            let larger = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
-            assert!(
-                larger.derived().auction_charges.projection
-                    > fixture.profile.derived().auction_charges.projection
-            );
-            let mut services = fixture.services();
-            services.resources = &larger;
-            let failure =
-                prepare_auction(&policy, malformed, services, fixture.funding()).unwrap_err();
-            assert!(matches!(
-                failure.reason(),
-                AuctionFailureReason::Resource(auctioneer_runtime::ResourceError::Exhausted {
-                    kind: auctioneer_runtime::ChargeKind::Projection
-                })
-            ));
-            assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
-            drop(failure);
-            assert_eq!(fixture.gate.in_use(), 0);
-            assert_eq!(fixture.budget.in_use(), 0);
-        }
+        assert_module_deadline_precedence(&policy, malformed);
+        assert_module_binding_precedence(&policy, malformed);
+        assert_module_funding_precedence(&policy, malformed);
     }
 
     #[test]

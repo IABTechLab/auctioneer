@@ -171,7 +171,7 @@ mod tests {
     use crate::testkit::{POLICY_VERSION, VendorSpec, enforcing_host, resolve_request};
     use crate::{Activity, Component, HostRestrictions, PrivacyContext, ccpa::NoSale};
     use auctioneer_config_data::modules::RecipientRequirements;
-    use auctioneer_config_data::types::{AccountConfig, HostConfig};
+    use auctioneer_config_data::types::{AccountConfig, HostConfig, TriState};
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use serde_json::json;
 
@@ -377,6 +377,323 @@ mod tests {
                 ),
             ] {
                 assert_grants(grants(&allowed, component, host), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_purpose_one_only_preserves_other_grants_but_withholds_ids() {
+        let allowed = positive();
+        let (mut core, mut vendor) = inputs();
+        assert_eq!(core.purposes_consent, [1, 2, 4]);
+        assert_eq!(vendor.purposes, [1, 2, 4]);
+        core.purposes_consent = vec![1];
+        vendor.purposes = vec![1];
+        let restricted = context(
+            &core,
+            vendor,
+            &AccountConfig::default(),
+            &enforcing_host(true),
+        );
+        assert!(restricted.enforcement_active && restricted.consent_usable);
+        let tcf = restricted.tcf.as_deref().unwrap();
+        assert_eq!(
+            tcf.purposes_consent.iter().copied().collect::<Vec<_>>(),
+            [1]
+        );
+        assert!(tcf.purposes_li_transparency.is_empty());
+        let declared = restricted.gvl.vendor(8).unwrap();
+        assert_eq!(declared.purposes.iter().copied().collect::<Vec<_>>(), [1]);
+        assert!(declared.leg_int_purposes.is_empty());
+        for component in recipients() {
+            assert_grants(
+                grants(&allowed, component, HOST),
+                (true, true, true, true, GeoMode::Pass),
+            );
+            assert_grants(
+                grants(&restricted, component, HOST),
+                (true, false, true, true, GeoMode::Pass),
+            );
+        }
+    }
+
+    #[test]
+    fn recipient_ids_require_matching_user_and_gvl_purpose_two_through_ten() {
+        let mut policy = enforcing_host(true);
+        for purpose in 2_u8..=10 {
+            let flags = policy.gdpr.tcf2.purposes.get_mut(&purpose).unwrap();
+            flags.enforce_purpose = TriState::Disabled;
+            flags.enforce_vendors = TriState::Disabled;
+        }
+        for purpose in 2_u8..=10 {
+            for (user_grant, gvl_grant, expected_ids) in [
+                (true, true, true),
+                (false, true, false),
+                (true, false, false),
+            ] {
+                let (mut core, mut vendor) = inputs();
+                core.purposes_consent = vec![1, purpose];
+                vendor.purposes = vec![1, purpose];
+                assert!(core.purposes_consent.contains(&purpose));
+                assert!(vendor.purposes.contains(&purpose));
+                if !user_grant {
+                    core.purposes_consent.retain(|id| *id != purpose);
+                }
+                if !gvl_grant {
+                    vendor.purposes.retain(|id| *id != purpose);
+                }
+                let resolved = context(&core, vendor, &AccountConfig::default(), &policy);
+                assert!(resolved.enforcement_active && resolved.consent_usable);
+                assert_eq!(
+                    resolved
+                        .tcf
+                        .as_deref()
+                        .unwrap()
+                        .purposes_consent
+                        .contains(&purpose),
+                    user_grant
+                );
+                assert_eq!(
+                    resolved.gvl.vendor(8).unwrap().purposes.contains(&purpose),
+                    gvl_grant
+                );
+                for component in recipients() {
+                    assert_grants(
+                        grants(&resolved, component, HOST),
+                        (true, expected_ids, true, true, GeoMode::Pass),
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_ids_require_matching_legitimate_interest_user_and_vendor_basis() {
+        for missing in [None, Some("user"), Some("vendor"), Some("declaration")] {
+            let (mut core, mut vendor) = inputs();
+            core.purposes_consent = vec![1];
+            vendor.purposes = vec![1];
+            core.purposes_li_transparency = vec![7];
+            core.vendor_li = VendorSectionSpec::Bitfield {
+                max_vendor_id: 8,
+                set: vec![8],
+            };
+            vendor.leg_int_purposes = vec![7];
+            assert!(core.purposes_li_transparency.contains(&7));
+            assert!(vendor.leg_int_purposes.contains(&7));
+            match missing {
+                Some("user") => core.purposes_li_transparency.clear(),
+                Some("vendor") => {
+                    core.vendor_li = VendorSectionSpec::Bitfield {
+                        max_vendor_id: 8,
+                        set: Vec::new(),
+                    };
+                }
+                Some("declaration") => vendor.leg_int_purposes.clear(),
+                None => {}
+                _ => panic!("closed identifier basis fixture"),
+            }
+            let resolved = context(
+                &core,
+                vendor,
+                &AccountConfig::default(),
+                &enforcing_host(true),
+            );
+            assert!(resolved.enforcement_active && resolved.consent_usable);
+            let tcf = resolved.tcf.as_deref().unwrap();
+            assert_eq!(
+                tcf.purposes_li_transparency.contains(&7),
+                missing != Some("user")
+            );
+            assert_eq!(tcf.vendor_li.contains(8), missing != Some("vendor"));
+            assert_eq!(
+                resolved
+                    .gvl
+                    .vendor(8)
+                    .unwrap()
+                    .leg_int_purposes
+                    .contains(&7),
+                missing != Some("declaration")
+            );
+            for component in recipients() {
+                assert_grants(
+                    grants(&resolved, component, HOST),
+                    (true, missing.is_none(), true, true, GeoMode::Pass),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_ids_cannot_use_bidder_only_purpose_bypasses() {
+        for basic in [false, true] {
+            let (mut core, mut vendor) = inputs();
+            core.purposes_consent = vec![1];
+            vendor.purposes = vec![1];
+            let names = vec![
+                "fake_enrichment_recipient".to_owned(),
+                "fake_analytics_recipient".to_owned(),
+            ];
+            let mut account = AccountConfig::default();
+            let mut policy = enforcing_host(true);
+            if basic {
+                account.gdpr.basic_enforcement_vendors = names.clone();
+                core.purposes_consent.push(2);
+            } else {
+                for purpose in 2_u8..=10 {
+                    policy
+                        .gdpr
+                        .tcf2
+                        .purposes
+                        .get_mut(&purpose)
+                        .unwrap()
+                        .vendor_exceptions = names.clone();
+                }
+            }
+            let restricted = context(&core, vendor, &account, &policy);
+            assert!(restricted.enforcement_active && restricted.consent_usable);
+            assert_eq!(restricted.gvl.vendor(8).unwrap().purposes.len(), 1);
+            for name in &names {
+                assert_eq!(restricted.basic_enforcement_vendors.contains(name), basic);
+                assert_eq!(
+                    restricted
+                        .per_purpose_effective
+                        .get(&2)
+                        .unwrap()
+                        .vendor_exceptions
+                        .contains(name),
+                    !basic
+                );
+            }
+            for component in recipients() {
+                assert_grants(
+                    grants(&restricted, component, HOST),
+                    (true, false, true, true, GeoMode::Pass),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_work_requires_user_optin_for_declared_sf2() {
+        let required = RecipientRequirements {
+            special_features: &[1, 2],
+            ..requirements()
+        };
+        assert!(required.is_valid());
+        for opted_in in [true, false] {
+            let (mut core, mut vendor) = inputs();
+            core.special_feature_optins.push(2);
+            vendor.special_features.push(2);
+            assert!(core.special_feature_optins.contains(&2));
+            if !opted_in {
+                core.special_feature_optins.retain(|id| *id != 2);
+            }
+            let resolved = context(
+                &core,
+                vendor,
+                &AccountConfig::default(),
+                &enforcing_host(true),
+            );
+            assert!(
+                resolved.enforcement_active && resolved.consent_usable && resolved.sf1_enforced
+            );
+            assert_eq!(
+                resolved
+                    .tcf
+                    .as_deref()
+                    .unwrap()
+                    .special_feature_optins
+                    .contains(&2),
+                opted_in
+            );
+            assert!(
+                resolved
+                    .tcf
+                    .as_deref()
+                    .unwrap()
+                    .special_feature_optins
+                    .contains(&1)
+            );
+            assert!(
+                resolved
+                    .gvl
+                    .vendor(8)
+                    .unwrap()
+                    .special_features
+                    .contains(&2)
+            );
+            for component in recipients() {
+                let actual = resolved
+                    .recipient_decision(component, &required, Some(HOST))
+                    .unwrap();
+                if opted_in {
+                    assert_grants(actual, (true, true, true, true, GeoMode::Pass));
+                } else {
+                    assert_grants(actual, (false, false, false, false, GeoMode::RemoveAll));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_work_requires_gvl_declaration_for_declared_sf2() {
+        let required = RecipientRequirements {
+            special_features: &[1, 2],
+            ..requirements()
+        };
+        assert!(required.is_valid());
+        for declared in [true, false] {
+            let (mut core, mut vendor) = inputs();
+            core.special_feature_optins.push(2);
+            vendor.special_features.push(2);
+            assert!(vendor.special_features.contains(&2));
+            if !declared {
+                vendor.special_features.retain(|id| *id != 2);
+            }
+            let resolved = context(
+                &core,
+                vendor,
+                &AccountConfig::default(),
+                &enforcing_host(true),
+            );
+            assert!(
+                resolved.enforcement_active && resolved.consent_usable && resolved.sf1_enforced
+            );
+            assert!(
+                resolved
+                    .tcf
+                    .as_deref()
+                    .unwrap()
+                    .special_feature_optins
+                    .contains(&2)
+            );
+            assert_eq!(
+                resolved
+                    .gvl
+                    .vendor(8)
+                    .unwrap()
+                    .special_features
+                    .contains(&2),
+                declared
+            );
+            assert!(
+                resolved
+                    .gvl
+                    .vendor(8)
+                    .unwrap()
+                    .special_features
+                    .contains(&1)
+            );
+            for component in recipients() {
+                let actual = resolved
+                    .recipient_decision(component, &required, Some(HOST))
+                    .unwrap();
+                if declared {
+                    assert_grants(actual, (true, true, true, true, GeoMode::Pass));
+                } else {
+                    assert_grants(actual, (false, false, false, false, GeoMode::RemoveAll));
+                }
             }
         }
     }
@@ -882,6 +1199,74 @@ mod tests {
     }
 
     #[test]
+    fn recipient_sf1_vendor_exceptions_cannot_restore_exact_geo_under_enforcement() {
+        for missing in [None, Some("user"), Some("declaration")] {
+            let (mut core, mut vendor) = inputs();
+            assert!(core.special_feature_optins.contains(&1));
+            assert!(vendor.special_features.contains(&1));
+            if missing == Some("user") {
+                core.special_feature_optins.clear();
+            }
+            if missing == Some("declaration") {
+                vendor.special_features.clear();
+            }
+            let mut policy = enforcing_host(true);
+            policy
+                .gdpr
+                .tcf2
+                .special_features
+                .get_mut(&1)
+                .unwrap()
+                .vendor_exceptions = vec![
+                "fake_enrichment_recipient".into(),
+                "fake_analytics_recipient".into(),
+            ];
+            let resolved = context(&core, vendor, &AccountConfig::default(), &policy);
+            assert!(
+                resolved.enforcement_active && resolved.consent_usable && resolved.sf1_enforced
+            );
+            assert_eq!(
+                resolved
+                    .tcf
+                    .as_deref()
+                    .unwrap()
+                    .special_feature_optins
+                    .contains(&1),
+                missing != Some("user")
+            );
+            assert_eq!(
+                resolved
+                    .gvl
+                    .vendor(8)
+                    .unwrap()
+                    .special_features
+                    .contains(&1),
+                missing != Some("declaration")
+            );
+            assert_eq!(
+                resolved.sf1_effective.as_ref().unwrap().vendor_exceptions,
+                ["fake_enrichment_recipient", "fake_analytics_recipient"]
+            );
+            for component in recipients() {
+                assert_grants(
+                    grants(&resolved, component, HOST),
+                    (
+                        true,
+                        true,
+                        true,
+                        true,
+                        if missing.is_none() {
+                            GeoMode::Pass
+                        } else {
+                            GeoMode::Coarsen
+                        },
+                    ),
+                );
+            }
+        }
+    }
+
+    #[test]
     fn recipient_unusable_consent_cannot_inherit_out_of_scope_permissions() {
         let (core, vendor) = inputs();
         let mut absent = request(&core);
@@ -896,6 +1281,7 @@ mod tests {
             &[vendor],
         );
         assert!(unavailable.enforcement_active && !unavailable.consent_usable);
+        assert!(unavailable.gvl.vendor(8).is_none());
         absent.regs.as_mut().unwrap().gdpr = Some(0_i32);
         let (_, scoped_vendor) = inputs();
         let out_of_scope = resolve_request(
