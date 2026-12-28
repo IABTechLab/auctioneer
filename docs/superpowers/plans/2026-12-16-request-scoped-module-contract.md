@@ -2624,6 +2624,18 @@ This fixes a real unqualified-entrypoint fallback but does not satisfy the
 parent live-controller/funding installation or permit activation from a
 matcher token alone. Continue that same-PR implementation afterward.
 
+Actual portable-admission RED at `8f6cdab1`, run `52352575033`, secure job
+`161923738252`: the unchanged
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`
+reached the intended assertion, not a compiler/setup failure:
+`unavailable modules must not be ignored by the portable API: PreparedAuction { .. }`.
+Core reported `test result: FAILED. 702 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 0.49s`. The absent-policy dispatch and
+funding/deadline/binding precedence controls passed. Implement the fixed
+guard and exact-prefix controls without changing any of those expectations.
+The complete unchanged hosted matrix on the fixing head remains required;
+this RED run supplies no full-suite GREEN or live-module acceptance.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-

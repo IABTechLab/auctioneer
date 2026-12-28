@@ -2369,6 +2369,9 @@ fn core_gates(matched: &[Matched]) -> Result<(), Refusal> {
                     "bidder implementation bindings do not match registry",
                 ));
             }
+            if settings.modules.is_some() {
+                return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+            }
             let limits = &services.resources.inputs().limits;
             let host = resolve_policy_host(services.product_host, settings, limits);
             let AdmittedInput { raw, account, original_ext, headers, } =
@@ -9199,6 +9202,84 @@ pub(super) mod tests {
         }
     }
 
+    fn assert_rehashed_module_execution_guard(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let original: syn::Stmt = syn::parse_quote! {
+            if settings.modules.is_some() {
+                return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+            }
+        };
+        for attempts in [0, 1] {
+            assert_eq!(
+                derive_caller_sources(context, rows, attempts),
+                Ok(expected())
+            );
+        }
+        let controls: [(&str, Option<syn::Stmt>); 4] = [
+            ("deleted module execution guard", None),
+            (
+                "inverted module execution predicate",
+                Some(syn::parse_quote! {
+                    if settings.modules.is_none() {
+                        return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                    }
+                }),
+            ),
+            (
+                "wrong module execution configuration field",
+                Some(syn::parse_quote! {
+                    if settings.floor_currency.is_some() {
+                        return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                    }
+                }),
+            ),
+            (
+                "cfg-disabled module execution guard",
+                Some(syn::parse_quote! {
+                    #[cfg(any())]
+                    if settings.modules.is_some() {
+                        return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                    }
+                }),
+            ),
+        ];
+        for (label, replacement) in controls {
+            let mut changed = rows.to_vec();
+            let row = changed
+                .iter_mut()
+                .find(|row| row.unit == CallerUnit::CorePrepare)
+                .unwrap();
+            let before = row.bytes.clone();
+            let mut file = syntax(&row.bytes);
+            let mut block = function(&file, "prepare_state");
+            assert_eq!(
+                block
+                    .stmts
+                    .iter()
+                    .filter(|statement| tokens(*statement) == tokens(&original))
+                    .count(),
+                1,
+                "one original module execution guard: {label}"
+            );
+            assert_eq!(tokens(&block.stmts.remove(3)), tokens(&original), "{label}");
+            if let Some(candidate) = replacement {
+                assert_ne!(tokens(&candidate), tokens(&original), "{label}");
+                block.stmts.insert(3, candidate);
+            }
+            replace_function_body(&mut file, "prepare_state", &block);
+            row.bytes = file.to_token_stream().to_string().into_bytes();
+            row.sha256 = digest(&row.bytes);
+            assert_eq!(row.sha256, digest(&row.bytes), "{label}");
+            assert_ne!(row.bytes, before, "{label}");
+            for attempts in [0, 1] {
+                assert_eq!(
+                    derive_caller_sources(context, &changed, attempts),
+                    Err(Refusal::SourceShape(CallerUnit::CorePrepare)),
+                    "changed source, not a stale digest: {label}, attempts {attempts}"
+                );
+            }
+        }
+    }
+
     fn assert_policy_module_composition(context: &ContextSources<'_>, rows: &[CallerSource]) {
         let replacements: [syn::Type; 3] = [
             syn::parse_quote!(SharedAppConfig<BidderSettings>),
@@ -9383,6 +9464,7 @@ pub(super) mod tests {
         assert_rehashed_bidder_clamp(&context, &rows);
         assert_changed_effective_floor(&context, &rows);
         assert_rehashed_import_redirects(&context, &rows);
+        assert_rehashed_module_execution_guard(&context, &rows);
         assert_policy_module_composition(&context, &rows);
         assert_context_preflight_imports(&context, &rows);
         assert_impl_kind_selection();

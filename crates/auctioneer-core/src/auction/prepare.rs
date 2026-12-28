@@ -89,6 +89,11 @@ fn prepare_state(
             "bidder implementation bindings do not match registry",
         ));
     }
+    if settings.modules.is_some() {
+        return Err(AuctionFailureReason::Unavailable(
+            "module execution is unavailable",
+        ));
+    }
     let limits = &services.resources.inputs().limits;
     let host = resolve_policy_host(services.product_host, settings, limits);
     let AdmittedInput {
