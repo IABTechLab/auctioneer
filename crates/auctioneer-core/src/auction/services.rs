@@ -519,10 +519,10 @@ mod tests {
             let accepted = module_record(&envelope, costs);
             assert_eq!(
                 profile.with_module_resources(accepted).err(),
-                Some(if !(2..6).contains(&field) {
-                    ModuleProfileError::EnvelopeMismatch
-                } else {
+                Some(if (2..6).contains(&field) {
                     ModuleProfileError::CatalogMismatch
+                } else {
+                    ModuleProfileError::EnvelopeMismatch
                 }),
             );
         }
