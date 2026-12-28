@@ -1357,6 +1357,21 @@ not General's exact fact requirements. There is no General class-access alias
 or build-only compatibility path. Recipient declaration defaults are not timing
 defaults or permissions.
 
+Implementation checkpoint, 2026-12-28: the portable settings-first
+`prepare_auction` entrypoint must not silently ignore a supplied module policy
+while the controller/funding installation is incomplete. Preserve existing
+funding, expired-outer-deadline and bidder-binding precedence; then return the
+fixed `AuctionFailureReason::Unavailable("module execution is unavailable")`
+before input capture/normalization, account copying or provider work. Apply
+this to both JSON and typed input, including a supplied empty module object.
+An absent module policy retains real bidder dispatch. The failure keeps the
+same acquired funding/permit until its owner is dropped. Pin this refusal in
+the existing CorePrepare source prefix and independent rehashed controls.
+This closes an unqualified portable-entrypoint fallback, not the live
+activation requirement. Replace the refusal with complete qualified/funded
+controller admission only when that same-PR installation is implemented;
+no compatibility path, default reserve or physical-readiness claim is added.
+
 Descriptors are linked declarations, not qualification or resource receipts.
 The resource-contract string must resolve to its independently reviewed owner;
 fact and recipient-class declarations remain requirements rather than grants. Before calling a

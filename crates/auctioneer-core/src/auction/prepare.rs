@@ -552,6 +552,162 @@ mod tests {
     }
 
     #[test]
+    fn supplied_module_policy_never_silently_falls_back_in_either_input_representation() {
+        for module_document in [
+            json!({}),
+            json!({"general": {"bidder_request": ["fake_unregistered"]}}),
+            json!({"enrichment": ["fake_unregistered"]}),
+            json!({"analytics": ["fake_unregistered"]}),
+            json!({"enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}}),
+        ] {
+            let mut policy = AuctioneerAppConfig::default();
+            policy.modules = Some(Box::new(serde_json::from_value(module_document).unwrap()));
+            assert!(policy.modules.is_some());
+            let policy_before = serde_json::to_value(&policy).unwrap();
+            let typed = request();
+            let input_before = serde_json::to_value(&typed).unwrap();
+            let bytes = serde_json::to_vec(&typed).unwrap();
+            for input in [
+                AuctionInput::Typed {
+                    request: &typed,
+                    headers: RequestHeaders::default(),
+                },
+                AuctionInput::Json {
+                    bytes: &bytes,
+                    headers: RequestHeaders::default(),
+                },
+            ] {
+                let fixture = Fixture::new();
+                assert!(fixture.profile.module_resources().is_none());
+                let failure =
+                    prepare_auction(&policy, input, fixture.services(), fixture.funding())
+                        .expect_err("unavailable modules must not be ignored by the portable API");
+                assert!(matches!(
+                    failure.reason(),
+                    AuctionFailureReason::Unavailable("module execution is unavailable")
+                ));
+                assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+                assert_eq!(fixture.gate.in_use(), 1);
+                assert!(fixture.budget.in_use() > 0);
+                assert!(fixture.gate.try_acquire().is_none());
+                assert_eq!(serde_json::to_value(&policy).unwrap(), policy_before);
+                assert_eq!(serde_json::to_value(&typed).unwrap(), input_before);
+                drop(failure);
+                assert_eq!(fixture.gate.in_use(), 0);
+                assert_eq!(fixture.budget.in_use(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn absent_module_policy_still_dispatches_real_work_in_either_input_representation() {
+        let policy = AuctioneerAppConfig::default();
+        assert!(policy.modules.is_none());
+        let typed = request();
+        let bytes = serde_json::to_vec(&typed).unwrap();
+        for input in [
+            AuctionInput::Typed {
+                request: &typed,
+                headers: RequestHeaders::default(),
+            },
+            AuctionInput::Json {
+                bytes: &bytes,
+                headers: RequestHeaders::default(),
+            },
+        ] {
+            let fixture = Fixture::new();
+            let operation =
+                prepare_auction(&policy, input, fixture.services(), fixture.funding()).unwrap();
+            let completed = block_on(operation.run()).unwrap();
+            assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(completed.outcome().request_id(), "fake_request");
+            assert_eq!(
+                completed
+                    .outcome()
+                    .bidders()
+                    .get("fake_aaa")
+                    .unwrap()
+                    .bids
+                    .len(),
+                1
+            );
+            assert_eq!(fixture.gate.in_use(), 1);
+            drop(completed);
+            assert_eq!(fixture.gate.in_use(), 0);
+            assert_eq!(fixture.budget.in_use(), 0);
+        }
+    }
+
+    #[test]
+    fn module_unavailability_preserves_funding_deadline_and_binding_precedence() {
+        let mut policy = AuctioneerAppConfig::default();
+        policy.modules = Some(Box::new(serde_json::from_value(json!({})).unwrap()));
+        assert!(policy.modules.is_some());
+        let malformed = AuctionInput::Json {
+            bytes: b"{",
+            headers: RequestHeaders::default(),
+        };
+        {
+            let fixture = Fixture::new();
+            let mut services = fixture.services();
+            services.outer_deadline = Some(services.request_start);
+            services.bidder_bindings = &[];
+            let failure =
+                prepare_auction(&policy, malformed, services, fixture.funding()).unwrap_err();
+            assert!(matches!(failure.reason(), AuctionFailureReason::Deadline));
+            assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+            drop(failure);
+            assert_eq!(fixture.gate.in_use(), 0);
+            assert_eq!(fixture.budget.in_use(), 0);
+        }
+        {
+            let fixture = Fixture::new();
+            let mut services = fixture.services();
+            services.bidder_bindings = &[];
+            let failure =
+                prepare_auction(&policy, malformed, services, fixture.funding()).unwrap_err();
+            assert!(matches!(
+                failure.reason(),
+                AuctionFailureReason::Unavailable(
+                    "bidder implementation bindings do not match registry"
+                )
+            ));
+            assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+            drop(failure);
+            assert_eq!(fixture.gate.in_use(), 0);
+            assert_eq!(fixture.budget.in_use(), 0);
+        }
+        {
+            let fixture = Fixture::new();
+            let mut facts = *fixture.profile.inputs();
+            facts.catalog_costs.context_per_auction_bytes = facts
+                .catalog_costs
+                .context_per_auction_bytes
+                .checked_add(1)
+                .unwrap();
+            let larger = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
+            assert!(
+                larger.derived().auction_charges.projection
+                    > fixture.profile.derived().auction_charges.projection
+            );
+            let mut services = fixture.services();
+            services.resources = &larger;
+            let failure =
+                prepare_auction(&policy, malformed, services, fixture.funding()).unwrap_err();
+            assert!(matches!(
+                failure.reason(),
+                AuctionFailureReason::Resource(auctioneer_runtime::ResourceError::Exhausted {
+                    kind: auctioneer_runtime::ChargeKind::Projection
+                })
+            ));
+            assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+            drop(failure);
+            assert_eq!(fixture.gate.in_use(), 0);
+            assert_eq!(fixture.budget.in_use(), 0);
+        }
+    }
+
+    #[test]
     fn expired_outer_cap_precedes_parsing_and_binding_validation() {
         let fixture = Fixture::new();
         let mut services = fixture.services();

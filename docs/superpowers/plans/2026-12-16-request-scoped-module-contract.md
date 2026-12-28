@@ -2511,8 +2511,12 @@ Verified component status at `b826d02e`, all 25 hosted checks successful:
 - [x] The one authorized compile-only macOS capture independently retained
   the existing 14,432/4,008/1,040/32 layout leaves. No literal, local-test policy
   or physical-qualification claim changed.
-- [ ] Actual typed generated-program forwarding and its full hosted GREEN;
-  this is the next tests-first batch below, not covered by the prior head.
+- [x] Actual typed generated-program forwarding reached full hosted GREEN at
+  `3c71ad25`, all 25 checks successful. The actual child passed 43 cases,
+  parent 25 and conformance Clippy exited 0 (`161718053890`). The secure
+  owner passed 700 core/403 exchange/1303 provider cases with zero failures
+  and the nine unchanged provider ignores (`161718053612`). Both source/
+  compiler and fresh producer owners completed, not merely early steps.
 - [ ] Live plan/settings/receipt ownership, ordered controllers, required
   source-receipt amendment and successful-egress analytics. These enclosing
   feature requirements and both original review threads remain open.
@@ -2589,6 +2593,36 @@ diagnostic at the optional-index conversion (`161716429822` and
 from value to number; preserve the same checked conversion/refusal and every
 assertion. No lint allowance is introduced. That failed matrix supplies no
 complete GREEN; require all unchanged current-head owners after this repair.
+
+Portable-admission safety batch, frozen 2026-12-28 before hosted execution:
+while live module installation remains incomplete, the real settings-first
+portable entrypoint must match the effective-policy refusal rather than ignore
+a supplied policy. Add exactly three inline CorePrepare cases, preserving
+every previous case and the existing owning target:
+`supplied_module_policy_never_silently_falls_back_in_either_input_representation`,
+`absent_module_policy_still_dispatches_real_work_in_either_input_representation`,
+and `module_unavailability_preserves_funding_deadline_and_binding_precedence`.
+Use the existing real derived native fixture, never the tiny identity-only
+module envelopes, with its existing fake bidder and actual fanout trace. Check
+before-state policy/input presence and unchanged values; retain failure-owned
+funding until drop and release it afterward. Run valid typed and JSON inputs
+with supplied-empty, active-unknown and supplied-empty-role-map policies.
+Independently prove absent modules dispatch one actual valid bid in both
+representations. Preserve funding failure, spent outer deadline and invalid
+binding precedence over the module refusal, and module refusal over input work.
+
+Publish these tests before implementing the guard. Actual hosted assertion
+RED on successful preparation of a supplied module object is required; a
+compiler/setup/census failure is not RED. Then add the fixed unavailable
+guard after the original funding/deadline/binding gates and before input
+capture. Extend the existing exact CorePrepare prefix and rehashed in-memory
+source refusal family for deletion, inversion, a wrong policy field and cfg
+disabling; preserve all existing source owners/counts/controls and the final
+CommonSourceComplete assertion. No numeric limit, reserve, equation, additional
+file binding, local verification command, new job or target is authorized.
+This fixes a real unqualified-entrypoint fallback but does not satisfy the
+parent live-controller/funding installation or permit activation from a
+matcher token alone. Continue that same-PR implementation afterward.
 
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
