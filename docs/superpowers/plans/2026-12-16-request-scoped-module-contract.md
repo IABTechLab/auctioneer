@@ -2321,6 +2321,24 @@ same push includes the profile's three new tests against its deliberately
 refusing method. Require actual profile-boundary RED before implementing that
 method, and actual full current-head GREEN before crediting either owner.
 
+Hosted profile-boundary RED is confirmed at `89367ea4`, secure job
+`161636865594`, run `52267709394`, using the same unchanged secure command.
+All three new profile cases executed and failed against the deliberate
+`EnvelopeMismatch` body: the two adjacent valid retention/rebinding setups
+failed on that refusal, and the independent mismatch loop reached its first
+catalog field and observed EnvelopeMismatch rather than CatalogMismatch.
+Actual result: `test result: FAILED. 695 passed; 3 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 0.65s`, exit 101. The configuration
+owner in that job passed 478 units and 9 root-shape cases. Later unexecuted
+provider/target cases are not credited as GREEN. Implement the ordered
+rebinding/envelope/catalog checks now, move the accepted token into the one
+profile and return it without re-deriving or adding costs. Preserve all
+three controls and every existing assertion. The separate hosted strict
+lint found two large-by-value fixture arguments and a manual range expression;
+borrow the fixture inputs and use the equivalent range predicate without
+changing any value, scope, limit or lint setting. Full fixing-head hosted
+GREEN and the remaining live caller/receipt work remain mandatory.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-

@@ -150,14 +150,28 @@ impl AuctionResourceProfile {
     /// another charge, reserves spare capacity or activates an owner.
     ///
     /// # Errors
-    /// Refuses a different envelope or complete catalog total.
+    /// Refuses rebinding, a different envelope or a different complete catalog total.
     pub fn with_module_resources(
-        self,
+        mut self,
         resources: QualifiedModuleResources,
     ) -> Result<Self, ModuleProfileError> {
-        drop(resources);
-        drop(self);
-        Err(ModuleProfileError::EnvelopeMismatch)
+        if self.modules.is_some() {
+            return Err(ModuleProfileError::AlreadyBound);
+        }
+        let envelope = resources.envelope();
+        if envelope.limits != self.inputs.limits
+            || envelope.target != self.inputs.target
+            || envelope.outbound_meta_bytes != self.inputs.outbound_meta_bytes
+            || envelope.construction_costs != self.inputs.construction_costs
+            || envelope.product_default_bytes != self.inputs.product_default_bytes
+        {
+            return Err(ModuleProfileError::EnvelopeMismatch);
+        }
+        if resources.catalog_costs() != self.inputs.catalog_costs {
+            return Err(ModuleProfileError::CatalogMismatch);
+        }
+        self.modules = Some(resources);
+        Ok(self)
     }
 
     /// Accepted applicability facts, not request admission or an execution grant.
@@ -372,7 +386,7 @@ mod tests {
     }
 
     // Matching-only records for these tests; no executable module is qualified.
-    fn module_envelope(facts: AuctionResourceInputs) -> ModuleResourceEnvelope {
+    fn module_envelope(facts: &AuctionResourceInputs) -> ModuleResourceEnvelope {
         ModuleResourceEnvelope {
             limits: facts.limits,
             target: facts.target,
@@ -385,7 +399,7 @@ mod tests {
     }
 
     fn module_record(
-        envelope: ModuleResourceEnvelope,
+        envelope: &ModuleResourceEnvelope,
         costs: CatalogResourceCosts,
     ) -> QualifiedModuleResources {
         let catalog = CatalogRequirements {
@@ -453,12 +467,12 @@ mod tests {
             &ModuleResourceRequirements {
                 catalog,
                 contracts: &[],
-                envelope,
+                envelope: *envelope,
             },
             Some(&ModuleResourceRecord {
                 catalog: &records,
                 contracts: &[],
-                envelope,
+                envelope: *envelope,
             }),
         )
         .unwrap()
@@ -471,13 +485,13 @@ mod tests {
         let derived = *profile.derived();
         assert!(profile.module_resources().is_none());
         assert_eq!(derived.catalog_context_term, 4001);
-        let accepted = module_record(module_envelope(facts), facts.catalog_costs);
+        let accepted = module_record(&module_envelope(&facts), facts.catalog_costs);
         let installed = profile
             .with_module_resources(accepted)
             .expect("matching profile must retain the accepted record");
         let retained = installed.module_resources().unwrap();
         assert_eq!(retained.build().target_abi, "fake-profile-abi");
-        assert_eq!(retained.envelope(), &module_envelope(facts));
+        assert_eq!(retained.envelope(), &module_envelope(&facts));
         assert_eq!(retained.catalog_costs(), facts.catalog_costs);
         assert_eq!(*installed.derived(), derived);
         assert_eq!(installed.schema_scratch_bytes(), 3011);
@@ -489,7 +503,7 @@ mod tests {
         for field in 0_u8..9 {
             let facts = inputs();
             let profile = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
-            let mut envelope = module_envelope(facts);
+            let mut envelope = module_envelope(&facts);
             let mut costs = facts.catalog_costs;
             match field {
                 0 => envelope.limits.max_config_json_nodes += 1,
@@ -502,10 +516,10 @@ mod tests {
                 7 => envelope.construction_costs.retained_per_scope_bytes += 1,
                 _ => envelope.product_default_bytes += 1,
             }
-            let accepted = module_record(envelope, costs);
+            let accepted = module_record(&envelope, costs);
             assert_eq!(
                 profile.with_module_resources(accepted).err(),
-                Some(if field < 2 || field >= 6 {
+                Some(if !(2..6).contains(&field) {
                     ModuleProfileError::EnvelopeMismatch
                 } else {
                     ModuleProfileError::CatalogMismatch
@@ -519,11 +533,11 @@ mod tests {
         let facts = inputs();
         let profile = AuctionResourceProfile::new(facts, SchemaAllowance::Disabled).unwrap();
         let bound = profile
-            .with_module_resources(module_record(module_envelope(facts), facts.catalog_costs))
+            .with_module_resources(module_record(&module_envelope(&facts), facts.catalog_costs))
             .expect("matching profile must retain the accepted record");
         assert_eq!(
             bound
-                .with_module_resources(module_record(module_envelope(facts), facts.catalog_costs))
+                .with_module_resources(module_record(&module_envelope(&facts), facts.catalog_costs))
                 .err(),
             Some(ModuleProfileError::AlreadyBound),
         );

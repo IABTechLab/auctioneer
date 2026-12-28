@@ -53,6 +53,15 @@ than falling back to a base, being dropped or becoming a warning; noncolliding
 aliases keep their existing settings and precedence rules. Namespace reservation
 alone does not qualify, fund or activate a module.
 
+Linked enrichment, analytics and General owners additionally appear in the
+generated `module_settings::resource_contracts()` role/key/contract join; do not
+add a central name list. A host-supplied `QualifiedModuleResources` binding
+matches actual discovery, independently accepted evidence and the complete
+resource envelope. Core retains that binding in the existing resource profile
+without adding its Context charge again. Matching is not evidence authentication,
+target certification, a reservation or serving activation; controllers still
+require the selected plan, input/ownership bounds and real receipt consumers.
+
 Resource accounting must cover the declaration's derived settings flag, the optional
 function pointer added to each registration and validated definition, and the
 optional pointer stored alongside each constructor in the existing factory
