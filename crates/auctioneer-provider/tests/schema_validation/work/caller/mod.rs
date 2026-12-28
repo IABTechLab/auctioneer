@@ -1821,7 +1821,14 @@ fn runtime_leaf_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
                 "materialize_per_bidder",
                 "crate::split::materialize_per_bidder",
             ),
-            ("group_by_bidder", "crate::split::group_by_bidder"),
+            (
+                "discover_participation",
+                "crate::split::discover_participation",
+            ),
+            (
+                "capture_grouped_request",
+                "crate::split::capture_grouped_request",
+            ),
             (
                 "RequestConstructionLimits",
                 "crate::context::RequestConstructionLimits",
@@ -2026,6 +2033,23 @@ fn exchange_rules() -> Vec<Rule> {
             },
         ),
         free_rule(
+            context_anchor(ExchangeSplit, "discover_participation"),
+            syn::parse_quote! {
+                pub(crate) fn discover_participation(
+                    req: &BidRequest, aliases: &AliasMap, registry: &BidderRegistry,
+                    disabled: &BTreeSet<BidderName>, dropped_alias_names: &BTreeSet<BidderName>,
+                ) -> Result<BidderParticipation, AuctionError> {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeSplit, "capture_grouped_request"),
+            syn::parse_quote! {
+                pub(crate) fn capture_grouped_request(
+                    req: &BidRequest, participation: BidderParticipation,
+                ) -> Result<GroupedBidders, AuctionError> {}
+            },
+        ),
+        free_rule(
             context_anchor(ExchangeSplit, "group_one_imp"),
             syn::parse_quote! {
                 fn group_one_imp(
@@ -2100,6 +2124,25 @@ fn identity_rules() -> Vec<Rule> {
                 impl GroupedBidders {
                     #[must_use]
                     pub fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {}
+                }
+            },
+        ),
+        method_rule(
+            context_anchor(ExchangeSplit, "BidderParticipation::bidder_imps"),
+            syn::parse_quote! {
+                impl BidderParticipation {
+                    pub(crate) fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {}
+                }
+            },
+        ),
+        method_rule(
+            context_anchor(
+                ExchangeSplit,
+                "BidderParticipation::take_disabled_bidder_warnings",
+            ),
+            syn::parse_quote! {
+                impl BidderParticipation {
+                    pub(crate) fn take_disabled_bidder_warnings(&mut self) -> Vec<(BidderName, ErrorEntry)> {}
                 }
             },
         ),
@@ -2205,6 +2248,11 @@ fn bidder_identity_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
         Owner::Context(ExchangeRun),
         &[("PerBidderRequest", "crate::split::PerBidderRequest")],
     )?;
+    imports(
+        sources,
+        Owner::Context(ExchangeSplit),
+        &[("mem", "std::mem")],
+    )?;
     identity_structure(
         sources,
         Owner::Caller(CallerUnit::BidderTypes),
@@ -2220,6 +2268,17 @@ fn bidder_identity_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
             #[derive(Debug)]
             pub struct GroupedBidders {
                 request_value: Value,
+                per_bidder_imps: BTreeMap<BidderName, Vec<usize>>,
+                disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
+            }
+        },
+    )?;
+    identity_structure(
+        sources,
+        Owner::Context(ExchangeSplit),
+        &syn::parse_quote! {
+            #[derive(Debug)]
+            pub(crate) struct BidderParticipation {
                 per_bidder_imps: BTreeMap<BidderName, Vec<usize>>,
                 disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
             }
@@ -2580,15 +2639,15 @@ fn run_identity_prefix_gate() -> syn::Block {
         let mut seatnonbid: BTreeMap<BidderName, Vec<NonBidRow>> = BTreeMap::new();
         let mut decisions = BTreeMap::new();
         let aliases = &plan.aliases.map;
-        let mut grouped = group_by_bidder(underlying, aliases, ctx.bidders,
+        let mut participation = discover_participation(underlying, aliases, ctx.bidders,
             &plan.disabled_bidders, &plan.aliases.dropped_alias_names,)?;
-        let mut disabled_bidder_warnings = grouped.take_disabled_bidder_warnings();
+        let mut disabled_bidder_warnings = participation.take_disabled_bidder_warnings();
         let return_all_bid_status = returnallbidstatus(underlying, ctx.features);
         let mut bookkeeping = BookkeepingBudget::new(ctx.host.resource_limits.max_outbound_raw_bytes,
             ctx.host.resource_limits.max_parsed_nodes,)?;
         bookkeeping.response(&underlying.id)?;
         underlying.imp.iter().try_for_each(|imp| bookkeeping.impression(&imp.id))?;
-        for (bidder, indices) in grouped.bidder_imps() {
+        for (bidder, indices) in participation.bidder_imps() {
             bookkeeping.bidder(bidder.as_str())?;
             bookkeeping.selection_names(bidder.as_str(), indices.len())?;
             if return_all_bid_status {
@@ -2615,7 +2674,7 @@ fn run_identity_prefix_gate() -> syn::Block {
 fn live_identity_gate() -> syn::Block {
     syn::parse_quote! {{
         let mut live = Vec::new();
-        for (bidder, indices) in grouped.bidder_imps() {
+        for (bidder, indices) in participation.bidder_imps() {
             let base = aliases.bases.get(bidder).unwrap_or(bidder);
             let decision = cached_privacy_decision(&mut decisions, bidder, || {
                 let mut decision = privacy.bidder_decision(base.as_str(), bidder.as_str());
@@ -2648,6 +2707,7 @@ fn live_identity_gate() -> syn::Block {
 #[rustfmt::skip]
 fn materialization_identity_gate() -> syn::Block {
     syn::parse_quote! {{
+        let grouped = capture_grouped_request(underlying, participation)?;
         grouped.ensure_supplement_capacity(&survivors,
             ctx.host.resource_limits.max_parsed_nodes,
             usize::try_from(ctx.host.resource_limits.max_outbound_raw_bytes).unwrap_or(usize::MAX),)?;
@@ -2862,6 +2922,14 @@ fn identity_helper_gates(matched: &[Matched]) -> Result<(), Refusal> {
         (
             context_anchor(ExchangeSplit, "GroupedBidders::bidder_imps"),
             syn::parse_quote!({ &self.per_bidder_imps }),
+        ),
+        (
+            context_anchor(ExchangeSplit, "BidderParticipation::bidder_imps"),
+            syn::parse_quote!({ &self.per_bidder_imps }),
+        ),
+        (
+            context_anchor(ExchangeSplit, "BidderParticipation::take_disabled_bidder_warnings"),
+            syn::parse_quote!({ mem::take(&mut self.disabled_bidder_warnings) }),
         ),
         (
             caller_anchor(CallerUnit::BidderTypes, "BidderName::new"),
@@ -3240,7 +3308,14 @@ fn split_gates(matched: &[Matched]) -> Result<(), Refusal> {
             .ok_or_else(|| shape(grouping.owner))?,
         &requested_key_insert,
     )?;
-    let grouping_by_bidder = context_anchor(ExchangeSplit, "group_by_bidder");
+    for (name, expected) in [
+        ("group_by_bidder", grouped_wrapper_gate()),
+        ("discover_participation", participation_population_gate()),
+        ("capture_grouped_request", grouped_root_population_gate()),
+    ] {
+        exact_body(matched, context_anchor(ExchangeSplit, name), &expected)?;
+    }
+    let grouping_by_bidder = context_anchor(ExchangeSplit, "discover_participation");
     let (_, requested_map) = local(
         body(matched, grouping_by_bidder)?,
         grouping_by_bidder,
@@ -3603,12 +3678,18 @@ fn retain_population_lineage(
     contract: &CallerContract,
 ) -> Result<CallerPopulationLineage, CallerStorageRefusal> {
     checked_storage_recipe(ast).map_err(|_error| CallerStorageRefusal::PopulationSource)?;
-    exact_body(
-        &ast.matched,
-        context_anchor(SourceRole::ExchangeSplit, "group_by_bidder"),
-        &grouped_root_population_gate(),
-    )
-    .map_err(|_error| CallerStorageRefusal::PopulationSource)?;
+    for (name, expected) in [
+        ("group_by_bidder", grouped_wrapper_gate()),
+        ("discover_participation", participation_population_gate()),
+        ("capture_grouped_request", grouped_root_population_gate()),
+    ] {
+        exact_body(
+            &ast.matched,
+            context_anchor(SourceRole::ExchangeSplit, name),
+            &expected,
+        )
+        .map_err(|_error| CallerStorageRefusal::PopulationSource)?;
+    }
     exact_body(
         &ast.matched,
         context_anchor(SourceRole::ExchangeSplit, "group_one_imp"),
@@ -3618,8 +3699,18 @@ fn retain_population_lineage(
     let run_prefix = retained_population_prefix(ast)?;
     let anchors = [
         context_anchor(SourceRole::ExchangeSplit, "group_by_bidder"),
+        context_anchor(SourceRole::ExchangeSplit, "discover_participation"),
+        context_anchor(SourceRole::ExchangeSplit, "capture_grouped_request"),
         context_anchor(SourceRole::ExchangeSplit, "group_one_imp"),
         context_anchor(SourceRole::ExchangeSplit, "GroupedBidders::bidder_imps"),
+        context_anchor(
+            SourceRole::ExchangeSplit,
+            "BidderParticipation::bidder_imps",
+        ),
+        context_anchor(
+            SourceRole::ExchangeSplit,
+            "BidderParticipation::take_disabled_bidder_warnings",
+        ),
         context_anchor(SourceRole::ExchangeRun, "apply_sampling"),
         context_anchor(SourceRole::ExchangeLimits, "cap_entries"),
         context_anchor(SourceRole::ExchangeLimits, "apply_max_bidder_names"),
@@ -3679,12 +3770,21 @@ fn retained_population_prefix(ast: &CallerAst) -> Result<syn::Block, CallerStora
     Ok(retained)
 }
 
-// These complete the already-selected grouping recipes. Requested names come
-// only from prepared-root keys, and each distinct requested name receives an
-// impression index at most once per original impression. The explicit name
-// check below is retained source, NOT a numeric bound used by the composer.
+// These complete the already-selected grouping recipes. Discovery alone owns
+// prepared-root membership; capture moves that same map and warnings. The
+// uninterrupted caller currently admits no module mutation between them.
+// This establishes no future post-hook bounds or physical storage funding.
+fn grouped_wrapper_gate() -> syn::Block {
+    syn::parse_quote! {{
+        let participation = discover_participation(req, aliases, registry, disabled, dropped_alias_names)?;
+        capture_grouped_request(req, participation)
+    }}
+}
+
+// Each distinct requested name receives an index at most once per original
+// impression. The explicit name check is source, NOT a composer numeric bound.
 #[rustfmt::skip]
-fn grouped_root_population_gate() -> syn::Block {
+fn participation_population_gate() -> syn::Block {
     syn::parse_quote! {{
         preflight(req, u64::MAX, MAX_CONSTRUCTION_DEPTH)
             .map_err(|_error| AuctionError::Internal("request construction limit exceeded".into()))?;
@@ -3701,17 +3801,27 @@ fn grouped_root_population_gate() -> syn::Block {
                 )));
             }
         }
-        let request_value: Value = serde_json::to_value(req)
-            .map_err(|err| AuctionError::Internal(format!("split serialize: {err}")))?;
         let inputs = SplitInputs { aliases, registry, dropped_alias_names, };
         let mut per_bidder_imps = BTreeMap::new();
         let mut disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)> = Vec::new();
-        let imps = request_value.get("imp").and_then(Value::as_array)
-            .ok_or_else(|| AuctionError::Internal("serialized request has no imp array".into()))?;
-        for (imp_idx, imp) in imps.iter().enumerate() {
-            group_one_imp(imp_idx, imp, &inputs, disabled,
+        for (imp_idx, imp) in req.imp.iter().enumerate() {
+            let imp_value = serde_json::to_value(imp)
+                .map_err(|err| AuctionError::Internal(format!("split serialize: {err}")))?;
+            group_one_imp(imp_idx, &imp_value, &inputs, disabled,
                 &mut per_bidder_imps, &mut disabled_bidder_warnings,)?;
         }
+        Ok(BidderParticipation { per_bidder_imps, disabled_bidder_warnings, })
+    }}
+}
+
+#[rustfmt::skip]
+fn grouped_root_population_gate() -> syn::Block {
+    syn::parse_quote! {{
+        preflight(req, u64::MAX, MAX_CONSTRUCTION_DEPTH)
+            .map_err(|_error| AuctionError::Internal("request construction limit exceeded".into()))?;
+        let request_value: Value = serde_json::to_value(req)
+            .map_err(|err| AuctionError::Internal(format!("split serialize: {err}")))?;
+        let BidderParticipation { per_bidder_imps, disabled_bidder_warnings, } = participation;
         Ok(GroupedBidders { request_value, per_bidder_imps, disabled_bidder_warnings, })
     }}
 }
@@ -5532,6 +5642,38 @@ pub(super) mod tests {
         );
         assert_eq!(inputs.lineage().borrow(), expected.required_borrow);
         assert!(eq(inputs.storage(), inspection.storage_source().unwrap()));
+        assert_eq!(
+            inputs
+                .lineage()
+                .bodies()
+                .iter()
+                .map(|(source, _)| *source)
+                .collect::<Vec<_>>(),
+            vec![
+                existing(SourceRole::ExchangeSplit, "group_by_bidder"),
+                existing(SourceRole::ExchangeSplit, "discover_participation"),
+                existing(SourceRole::ExchangeSplit, "capture_grouped_request"),
+                existing(SourceRole::ExchangeSplit, "group_one_imp"),
+                existing(SourceRole::ExchangeSplit, "GroupedBidders::bidder_imps"),
+                existing(
+                    SourceRole::ExchangeSplit,
+                    "BidderParticipation::bidder_imps"
+                ),
+                existing(
+                    SourceRole::ExchangeSplit,
+                    "BidderParticipation::take_disabled_bidder_warnings"
+                ),
+                existing(SourceRole::ExchangeRun, "apply_sampling"),
+                existing(SourceRole::ExchangeLimits, "cap_entries"),
+                existing(SourceRole::ExchangeLimits, "apply_max_bidder_names"),
+                existing(SourceRole::ExchangeSplit, "materialize_per_bidder"),
+                existing(SourceRole::ExchangeRun, "run_make_requests"),
+                existing(SourceRole::ExchangeRun, "record_construction_outcome"),
+                existing(SourceRole::ExchangeSchema, "admit"),
+                existing(SourceRole::ExchangeSchema, "retain_valid"),
+            ],
+            "the complete original population lineage and its extraction owners remain retained"
+        );
         assert!(
             inputs
                 .lineage()
@@ -6539,6 +6681,8 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeLimits, "apply_max_bidder_names"),
             existing(SourceRole::ExchangeLimits, "cap_entries"),
             existing(SourceRole::ExchangeSplit, "group_by_bidder"),
+            existing(SourceRole::ExchangeSplit, "discover_participation"),
+            existing(SourceRole::ExchangeSplit, "capture_grouped_request"),
             existing(SourceRole::ExchangeSplit, "group_one_imp"),
             existing(SourceRole::ExchangeSplit, "materialize_per_bidder"),
             existing(SourceRole::ExchangeRun, "run_make_requests"),
@@ -6547,6 +6691,14 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeSchema, "error"),
             existing(SourceRole::ExchangeRun, "fold_prefanout_bookkeeping"),
             existing(SourceRole::ExchangeSplit, "GroupedBidders::bidder_imps"),
+            existing(
+                SourceRole::ExchangeSplit,
+                "BidderParticipation::bidder_imps",
+            ),
+            existing(
+                SourceRole::ExchangeSplit,
+                "BidderParticipation::take_disabled_bidder_warnings",
+            ),
             existing(SourceRole::ExchangeRun, "apply_sampling"),
             existing(SourceRole::ExchangeRun, "record_construction_outcome"),
             caller(CallerUnit::BidderTypes, "BidderName::new"),
@@ -8560,7 +8712,7 @@ pub(super) mod tests {
             }
         }
 
-        let mut block = function(file, "group_by_bidder");
+        let mut block = function(file, "discover_participation");
         let mut visitor = ChangeRequestedMap { changed: 0 };
         visitor.visit_block_mut(&mut block);
         assert_eq!(
@@ -8607,7 +8759,7 @@ pub(super) mod tests {
         block.stmts.insert(
             index,
             syn::parse_quote! {
-                let grouped = fake_grouped_wrapper(grouped);
+                let participation = fake_grouped_wrapper(participation);
             },
         );
         block
@@ -8727,7 +8879,7 @@ pub(super) mod tests {
             (
                 "requested-impression map shape changes",
                 split_owner,
-                "group_by_bidder",
+                "discover_participation",
                 changed_grouped_map_control(original.file(split_owner).unwrap()),
             ),
             (
@@ -9318,6 +9470,245 @@ pub(super) mod tests {
         }
     }
 
+    fn assert_rehashed_participation_recipes(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let run = syntax(context.exchange_run);
+        let split = syntax(context.exchange_split);
+        let mut controls = participation_lineage_controls(&run, &split);
+        assert_eq!(controls.len(), 3);
+        controls.extend(participation_cfg_controls(&split));
+        assert_eq!(controls.len(), 9);
+        for (label, role, file) in controls {
+            assert_rehashed_participation_refusal(context, rows, label, role, &file);
+        }
+    }
+
+    fn participation_lineage_controls(
+        run: &syn::File,
+        split: &syn::File,
+    ) -> Vec<(&'static str, SourceRole, syn::File)> {
+        let original = function(run, "run_auction");
+        let capture: syn::Stmt = syn::parse_quote! {
+            let grouped = capture_grouped_request(underlying, participation)?;
+        };
+        let (capture_index, captured) = super::local(
+            &original,
+            existing(SourceRole::ExchangeRun, "run_auction"),
+            "grouped",
+        )
+        .unwrap();
+        assert_eq!(tokens(captured), tokens(&capture));
+        let (live_index, _) = super::local(
+            &original,
+            existing(SourceRole::ExchangeRun, "run_auction"),
+            "live",
+        )
+        .unwrap();
+        assert!(live_index < capture_index);
+
+        let mut stale = original.clone();
+        stale.stmts[capture_index] = syn::parse_quote! {
+            let grouped = capture_grouped_request(&stale_request, participation)?;
+        };
+        stale.stmts.insert(
+            live_index,
+            syn::parse_quote! {
+                let stale_request = underlying.clone();
+            },
+        );
+        let mut stale_source = run.clone();
+        replace_function_body(&mut stale_source, "run_auction", &stale);
+
+        let mut regrouped = original.clone();
+        regrouped.stmts.insert(
+            capture_index,
+            syn::parse_quote! {
+                let participation = discover_participation(underlying, aliases, ctx.bidders,
+                    &plan.disabled_bidders, &plan.aliases.dropped_alias_names,)?;
+            },
+        );
+        let mut regrouped_source = run.clone();
+        replace_function_body(&mut regrouped_source, "run_auction", &regrouped);
+
+        let mut replacement = function(split, "capture_grouped_request");
+        let moved: syn::Stmt = syn::parse_quote! {
+            let BidderParticipation { per_bidder_imps, disabled_bidder_warnings, } = participation;
+        };
+        assert_eq!(tokens(&replacement.stmts[2]), tokens(&moved));
+        replacement.stmts.insert(
+            3,
+            syn::parse_quote! {
+                let per_bidder_imps = BTreeMap::new();
+            },
+        );
+        let mut replacement_source = split.clone();
+        replace_function_body(
+            &mut replacement_source,
+            "capture_grouped_request",
+            &replacement,
+        );
+
+        vec![
+            ("stale root clone", SourceRole::ExchangeRun, stale_source),
+            (
+                "second participation discovery",
+                SourceRole::ExchangeRun,
+                regrouped_source,
+            ),
+            (
+                "replacement captured map",
+                SourceRole::ExchangeSplit,
+                replacement_source,
+            ),
+        ]
+    }
+
+    fn participation_cfg_controls(split: &syn::File) -> Vec<(&'static str, SourceRole, syn::File)> {
+        let mut controls = Vec::new();
+        for name in [
+            "group_by_bidder",
+            "discover_participation",
+            "capture_grouped_request",
+        ] {
+            let mut file = split.clone();
+            let mut changed = 0;
+            for item in &mut file.items {
+                if let syn::Item::Fn(function) = item
+                    && function.sig.ident == name
+                {
+                    assert!(
+                        !function
+                            .attrs
+                            .iter()
+                            .any(|attribute| attribute.path().is_ident("cfg"))
+                    );
+                    function.attrs.push(syn::parse_quote!(#[cfg(any())]));
+                    changed += 1;
+                }
+            }
+            assert_eq!(changed, 1, "one cfg-disabled function: {name}");
+            controls.push((name, SourceRole::ExchangeSplit, file));
+        }
+        for name in ["bidder_imps", "take_disabled_bidder_warnings"] {
+            let mut file = split.clone();
+            let mut changed = 0;
+            for item in &mut file.items {
+                if let syn::Item::Impl(implementation) = item
+                    && tokens(&implementation.self_ty) == "BidderParticipation"
+                {
+                    for member in &mut implementation.items {
+                        if let syn::ImplItem::Fn(method) = member
+                            && method.sig.ident == name
+                        {
+                            assert!(method.attrs.is_empty());
+                            method.attrs.push(syn::parse_quote!(#[cfg(any())]));
+                            changed += 1;
+                        }
+                    }
+                }
+            }
+            assert_eq!(changed, 1, "one cfg-disabled participation method: {name}");
+            controls.push((name, SourceRole::ExchangeSplit, file));
+        }
+        let mut cfg_carrier = split.clone();
+        let mut changed = 0;
+        for item in &mut cfg_carrier.items {
+            if let syn::Item::Struct(structure) = item
+                && structure.ident == "BidderParticipation"
+            {
+                assert!(
+                    !structure
+                        .attrs
+                        .iter()
+                        .any(|attribute| attribute.path().is_ident("cfg"))
+                );
+                structure.attrs.push(syn::parse_quote!(#[cfg(any())]));
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 1, "one original participation carrier");
+        controls.push((
+            "cfg-disabled carrier",
+            SourceRole::ExchangeSplit,
+            cfg_carrier,
+        ));
+        assert_eq!(controls.len(), 6);
+        controls
+    }
+
+    fn assert_rehashed_participation_refusal(
+        context: &ContextSources<'_>,
+        rows: &[CallerSource],
+        label: &str,
+        role: SourceRole,
+        file: &syn::File,
+    ) {
+        let bytes = file.to_token_stream().to_string().into_bytes();
+        let original = source_bytes(context, rows, Owner::Context(role));
+        assert_ne!(bytes, original, "changed source: {label}");
+        let sha256 = digest(&bytes);
+        assert_ne!(sha256, digest(original), "fresh source digest: {label}");
+        let path = context_source_paths()
+            .iter()
+            .find(|row| row.0 == role)
+            .unwrap()
+            .1;
+        let refused = Refusal::Context(ContextRefusal::SourceShape(role));
+        let (_, checked, checked_sha256) = SourceInputs::checked_record_data(
+            [(
+                role,
+                (path, bytes.as_slice(), bytes.as_slice(), sha256.as_str()),
+            )]
+            .into_iter(),
+            &role,
+            Some(path),
+            (refused, refused, refused, refused),
+        )
+        .unwrap();
+        assert_eq!(checked, bytes, "rehash does not substitute bytes: {label}");
+        assert_eq!(
+            checked_sha256,
+            digest(checked),
+            "independent digest: {label}"
+        );
+        let changed_context = if role == SourceRole::ExchangeRun {
+            ContextSources {
+                exchange_run: checked,
+                ..*context
+            }
+        } else {
+            assert_eq!(role, SourceRole::ExchangeSplit);
+            ContextSources {
+                exchange_split: checked,
+                ..*context
+            }
+        };
+        let borrowed = borrowed_sources(rows);
+        for attempts in [0, 1] {
+            assert_eq!(
+                derive_caller_sources(context, rows, attempts),
+                Ok(expected()),
+                "before: {label}"
+            );
+            assert_eq!(
+                derive_caller_sources(&changed_context, rows, attempts),
+                Err(refused),
+                "rehash: {label}"
+            );
+            // Independently rehashed source also reaches the exact semantic
+            // selectors below the frozen-byte gate; identity alone is no proof.
+            let parsed = super::ParsedSources::new(&changed_context, &borrowed).unwrap();
+            let derived = super::bidder_identity_bindings(&parsed)
+                .and_then(|()| super::match_rules(&parsed))
+                .and_then(|matched| super::derive_matched_caller(&parsed, &matched));
+            assert_eq!(derived, Err(refused), "semantic refusal: {label}");
+            assert_eq!(
+                derive_caller_sources(context, rows, attempts),
+                Ok(expected()),
+                "restored: {label}"
+            );
+        }
+    }
+
     // Selector DATA only: these ASTs cannot establish a caller/source binding.
     fn assert_impl_kind_selection() {
         let expected: syn::ItemImpl = syn::parse_quote! {
@@ -9465,6 +9856,7 @@ pub(super) mod tests {
         assert_changed_effective_floor(&context, &rows);
         assert_rehashed_import_redirects(&context, &rows);
         assert_rehashed_module_execution_guard(&context, &rows);
+        assert_rehashed_participation_recipes(&context, &rows);
         assert_policy_module_composition(&context, &rows);
         assert_context_preflight_imports(&context, &rows);
         assert_impl_kind_selection();

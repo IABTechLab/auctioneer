@@ -39,36 +39,21 @@ pub struct GroupedBidders {
     disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
 }
 
-#[cfg(test)]
-struct BidderParticipation {
-    grouped: GroupedBidders,
+/// Original requested identities and indices; no pre-hook root snapshot.
+#[derive(Debug)]
+pub(crate) struct BidderParticipation {
+    per_bidder_imps: BTreeMap<BidderName, Vec<usize>>,
+    disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
 }
 
-#[cfg(test)]
 impl BidderParticipation {
-    fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {
-        self.grouped.bidder_imps()
+    pub(crate) fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {
+        &self.per_bidder_imps
     }
-}
 
-#[cfg(test)]
-fn discover_participation(
-    req: &BidRequest,
-    aliases: &AliasMap,
-    registry: &BidderRegistry,
-    disabled: &BTreeSet<BidderName>,
-    dropped_alias_names: &BTreeSet<BidderName>,
-) -> Result<BidderParticipation, AuctionError> {
-    group_by_bidder(req, aliases, registry, disabled, dropped_alias_names)
-        .map(|grouped| BidderParticipation { grouped })
-}
-
-#[cfg(test)]
-fn capture_grouped_request(
-    _req: &BidRequest,
-    participation: BidderParticipation,
-) -> Result<GroupedBidders, AuctionError> {
-    Ok(participation.grouped)
+    pub(crate) fn take_disabled_bidder_warnings(&mut self) -> Vec<(BidderName, ErrorEntry)> {
+        mem::take(&mut self.disabled_bidder_warnings)
+    }
 }
 
 #[expect(
@@ -159,6 +144,20 @@ pub fn group_by_bidder(
     disabled: &BTreeSet<BidderName>,
     dropped_alias_names: &BTreeSet<BidderName>,
 ) -> Result<GroupedBidders, AuctionError> {
+    let participation =
+        discover_participation(req, aliases, registry, disabled, dropped_alias_names)?;
+    capture_grouped_request(req, participation)
+}
+
+/// Select original identities once, retaining only indices and warnings.
+/// Transient per-impression serialization is released before capturing a root.
+pub(crate) fn discover_participation(
+    req: &BidRequest,
+    aliases: &AliasMap,
+    registry: &BidderRegistry,
+    disabled: &BTreeSet<BidderName>,
+    dropped_alias_names: &BTreeSet<BidderName>,
+) -> Result<BidderParticipation, AuctionError> {
     preflight(req, u64::MAX, MAX_CONSTRUCTION_DEPTH)
         .map_err(|_error| AuctionError::Internal("request construction limit exceeded".into()))?;
     // Preflight every borrowed explicit identity before any request or params
@@ -182,8 +181,6 @@ pub fn group_by_bidder(
             )));
         }
     }
-    let request_value: Value = serde_json::to_value(req)
-        .map_err(|err| AuctionError::Internal(format!("split serialize: {err}")))?;
     let inputs = SplitInputs {
         aliases,
         registry,
@@ -193,14 +190,12 @@ pub fn group_by_bidder(
     let mut per_bidder_imps = BTreeMap::new();
     let mut disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)> = Vec::new();
 
-    let imps = request_value
-        .get("imp")
-        .and_then(Value::as_array)
-        .ok_or_else(|| AuctionError::Internal("serialized request has no imp array".into()))?;
-    for (imp_idx, imp) in imps.iter().enumerate() {
+    for (imp_idx, imp) in req.imp.iter().enumerate() {
+        let imp_value = serde_json::to_value(imp)
+            .map_err(|err| AuctionError::Internal(format!("split serialize: {err}")))?;
         group_one_imp(
             imp_idx,
-            imp,
+            &imp_value,
             &inputs,
             disabled,
             &mut per_bidder_imps,
@@ -208,6 +203,26 @@ pub fn group_by_bidder(
         )?;
     }
 
+    Ok(BidderParticipation {
+        per_bidder_imps,
+        disabled_bidder_warnings,
+    })
+}
+
+/// Capture the current request without selecting or cloning its participation.
+/// The controller must validate prospective changes before this boundary.
+pub(crate) fn capture_grouped_request(
+    req: &BidRequest,
+    participation: BidderParticipation,
+) -> Result<GroupedBidders, AuctionError> {
+    preflight(req, u64::MAX, MAX_CONSTRUCTION_DEPTH)
+        .map_err(|_error| AuctionError::Internal("request construction limit exceeded".into()))?;
+    let request_value: Value = serde_json::to_value(req)
+        .map_err(|err| AuctionError::Internal(format!("split serialize: {err}")))?;
+    let BidderParticipation {
+        per_bidder_imps,
+        disabled_bidder_warnings,
+    } = participation;
     Ok(GroupedBidders {
         request_value,
         per_bidder_imps,
