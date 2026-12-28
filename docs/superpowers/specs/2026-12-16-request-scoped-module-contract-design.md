@@ -1514,6 +1514,23 @@ The synchronous/stack premises remain attached for the later controller's
 host-capability, timing and funding joins; matching this profile is not by
 itself permission to copy settings or execute a module.
 
+Request-owned settings interface, 2026-12-28: `auctioneer-provider` exposes the
+data-only `module_settings::SettingsView<'a>` with exactly three optional
+borrowed generated maps, `enrichment`, `analytics` and `general`. It confers no
+authorization or funding and retains no authoring publication. Core's
+`config::module_settings::RuntimeModuleSettings` owns the corresponding three
+optional maps. Its `project(&ModulePolicy)` copies only listed enrichment and
+analytics owners and General owners listed at any supported stage; preserve
+absent role maps and prune unselected entries before copying. Its
+`projected_data_bytes(&ModulePolicy) -> Option<u64>` uses the same selection
+predicate and checked sum of the existing generated logical-data measurements,
+without invoking validators/factories or resolving secrets. That initialized
+data count remains distinct from capacity, allocator and complete ownership
+bounds. `as_view(&self) -> SettingsView<'_>` borrows only that owned storage.
+The live caller must admit policy, validate qualified coverage/input caps and
+fund the entire source/destination overlap before projection. These methods
+do not bypass `ModulesUnavailable` or install a second policy/configuration.
+
 #### Local data permission
 
 Round-3 written amendment, directly approved 2026-12-21: after the

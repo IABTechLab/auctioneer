@@ -19,6 +19,7 @@ use validator::Validate as _;
 
 pub mod bidder_settings;
 pub mod budgets;
+pub mod module_settings;
 #[cfg(test)]
 mod floor_currency {
     #[cfg(test)]

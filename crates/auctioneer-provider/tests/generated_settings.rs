@@ -227,9 +227,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 37 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -280,6 +280,10 @@ mod tests {
         copy(
             &source.join("tests/support/generated_exchange_settings.rs"),
             &core.join("tests/generated_exchange_settings.rs"),
+        );
+        copy(
+            &source.join("tests/support/generated_general_modules.rs"),
+            &core.join("tests/generated_general_modules/mod.rs"),
         );
         for module in ["bounded_store", "config_funding_support", "fanout_limits"] {
             copy(
@@ -357,9 +361,86 @@ mod tests {
         let reference = reference_module(workspace, "fake_sibling");
         assert!(reference.join("general.toml").is_file());
         assert!(!reference.join("mod.rs").exists());
+        install_general_fixture(workspace);
     }
 
-    const EXPECTED_TESTS: [&str; 36] = [
+    fn install_general_fixture(workspace: &BuildWorkspace) {
+        let stage = |facts: serde_json::Value, writes: bool| {
+            serde_json::json!({
+                "facts": facts, "may_add_blocking": writes
+            })
+        };
+        let rows = [
+            (
+                "fake_general_reader",
+                serde_json::json!({
+                    "processed_auction_request": stage(serde_json::json!([
+                        {"fact": "user_id", "access": "required"},
+                        {"fact": "device_ipv4", "access": "optional", "precision": "exact"}
+                    ]), false),
+                    "bidder_request": stage(serde_json::json!([
+                        {"fact": "device_ipv4", "access": "required", "precision": "exact"}
+                    ]), false)
+                }),
+            ),
+            (
+                "fake_general_writer",
+                serde_json::json!({
+                    "processed_auction_request": stage(serde_json::json!([]), true),
+                    "bidder_request": stage(serde_json::json!([]), false),
+                    "raw_bidder_response": stage(serde_json::json!([]), false),
+                    "all_processed_bid_responses": stage(serde_json::json!([]), false),
+                    "auction_response": stage(serde_json::json!([]), false)
+                }),
+            ),
+            (
+                "fake_general_receiver_writer",
+                serde_json::json!({
+                    "bidder_request": stage(serde_json::json!([]), true)
+                }),
+            ),
+        ];
+        for (key, stages) in rows {
+            let directory = workspace.bidder().join("src/general").join(key);
+            fs::create_dir_all(&directory).unwrap();
+            let declaration = serde_json::json!({
+                "key": key, "role": "general", "factory": true,
+                "required_feature": "test-support",
+                "adapters": ["axum", "cloudflare", "fastly", "spin"],
+                "resource_contract": "fake_general_contract", "stages": stages,
+                "settings": {"fields": {
+                    "threshold": "optional_i64", "label": "optional_string",
+                    "tokens": "optional_string_list", "credential": "optional_secret_reference",
+                    "forbid_factory": "optional_bool"
+                }},
+                "provenance": {"origin": "local"}
+            });
+            fs::write(
+                directory.join("general.toml"),
+                toml::to_string(&declaration).unwrap(),
+            )
+            .unwrap();
+            let owner = syn::parse_str::<syn::Ident>(key).unwrap();
+            let source: syn::File = syn::parse2(quote::quote! {
+                use crate::general::GeneralModule;
+                use crate::module_settings::general::#owner::Settings;
+                use crate::test_support::fake_general;
+                use crate::{ModuleConfigError, ModuleConfigInput};
+                pub fn create_general(settings: Option<&Settings>) -> Box<dyn GeneralModule + '_> {
+                    assert!(settings.is_none_or(|settings| settings.forbid_factory != Some(true)),
+                        "fake General factory must not run during validation or settings projection");
+                    fake_general::create_general(settings)
+                }
+                pub fn validate_config(input: ModuleConfigInput<'_, Settings>) -> Result<(), ModuleConfigError> {
+                    fake_general::validate_config(input)
+                }
+            }).unwrap();
+            fs::write(directory.join("mod.rs"), quote::quote!(#source).to_string()).unwrap();
+        }
+    }
+
+    const EXPECTED_TESTS: [&str; 37] = [
+        "generated_general_modules::tests::projected_general_settings_outlive_authoring_policy_and_prune_unselected_owners",
         "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
         "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
         "generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback",
@@ -412,7 +493,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -434,7 +515,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -448,7 +529,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -471,7 +552,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -479,7 +560,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 37 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

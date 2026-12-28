@@ -92,7 +92,7 @@ mod tests {
         let seen = Seen::default();
         let shadowed = Seen::default();
         let registry = registry_with_shadowed_name(&seen, &shadowed);
-        assert!(auctioneer_provider::general::registrations().is_empty());
+        super::super::generated_general_modules::assert_catalog_membership();
         let oversized_base = "b".repeat(65);
         for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
             for base in ["fake_fx", "fake_unknown", oversized_base.as_str()] {

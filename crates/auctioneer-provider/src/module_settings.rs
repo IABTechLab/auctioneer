@@ -5,6 +5,15 @@ use auctioneer_config::activity::simple_fold_eq;
 
 include!(concat!(env!("OUT_DIR"), "/module_settings.rs"));
 
+/// Borrow only the engine's selected request-owned settings. This data header
+/// grants no qualification, invocation permission or capacity.
+#[derive(Clone, Copy, Default)]
+pub struct SettingsView<'a> {
+    pub enrichment: Option<&'a enrichment::SettingsMap>,
+    pub analytics: Option<&'a analytics::SettingsMap>,
+    pub general: Option<&'a general::SettingsMap>,
+}
+
 /// Whether a name belongs to any module declaration, not just linked factories.
 /// This is namespace protection, not runtime eligibility or an activation grant.
 #[must_use]
@@ -21,6 +30,7 @@ fn identity_reserved(name: &str, identities: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::ModulePolicy;
+    use crate::{ModuleConfigError, general};
     use serde_json::{error::Category, json};
     use validator::Validate as _;
 
@@ -92,6 +102,47 @@ mod tests {
                     );
                 assert_eq!(error.classify(), Category::Data);
             }
+        }
+    }
+
+    #[test]
+    fn isolated_fixture_owners_remain_absent_from_normal_source_with_test_support() {
+        for (name, role, field) in [
+            ("fake_general_reader", "general", "modules.general"),
+            ("fake_general_writer", "general", "modules.general"),
+            ("fake_general_receiver_writer", "general", "modules.general"),
+            (
+                "fake_enrichment_recipient",
+                "enrichment",
+                "modules.enrichment",
+            ),
+            ("fake_analytics_recipient", "analytics", "modules.analytics"),
+        ] {
+            assert!(!super::identities().contains(&name));
+            assert!(
+                !super::resource_contracts()
+                    .iter()
+                    .any(|entry| entry.key == name)
+            );
+            assert!(
+                !general::registrations()
+                    .iter()
+                    .any(|entry| entry.key == name)
+            );
+            let document = if role == "general" {
+                json!({"general": {"bidder_request": [name]}})
+            } else {
+                json!({(role): [name]})
+            };
+            let policy: ModulePolicy = serde_json::from_value(document).unwrap();
+            policy.validate().unwrap();
+            assert_eq!(
+                super::validate_config(&policy),
+                Err(ModuleConfigError {
+                    field,
+                    reason: "unknown_module"
+                })
+            );
         }
     }
 }

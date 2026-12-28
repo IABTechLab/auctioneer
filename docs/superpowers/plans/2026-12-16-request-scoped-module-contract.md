@@ -2247,14 +2247,14 @@ and source/receipt gates below.
 
 Resource-binding batch, 2026-12-28, before its first hosted execution:
 
-- [ ] Move the existing `Role` enum unchanged to the shared config models;
+- [x] Move the existing `Role` enum unchanged to the shared config models;
   remove the build-only definition and update all readers without an alias.
-- [ ] Extend the existing settings compiler consumer with the literal four
+- [x] Extend the existing settings compiler consumer with the literal four
   linked role/key/resource rows. Introduce an empty generated getter as the
   fail-closed tests-first scaffold, then replace it with actual same-discovery
   rows only after hosted assertion RED. Do not construct a provider or add a
   child build, test target or serving fake.
-- [ ] Add the spec's exact `ModuleResourceRequirements`, `ModuleResourceRecord`
+- [x] Add the spec's exact `ModuleResourceRequirements`, `ModuleResourceRecord`
   and `QualifiedModuleResources` boundary. The first implementation refuses
   every supplied record. Its nine inline controls exercise the complete
   four-owner sum (independent 24/29/11/36 oracle), absent/duplicate owners,
@@ -2263,7 +2263,7 @@ Resource-binding batch, 2026-12-28, before its first hosted execution:
   record coverage, agreeing but unlinked/duplicate/unordered expectations and
   the public constructor's actual normal-source discovery. Fixture numbers
   are fictional matching data, not executable budgets or new reservations.
-- [ ] After actual hosted functional RED, reuse `aggregate_catalog_costs`,
+- [x] After actual hosted functional RED, reuse `aggregate_catalog_costs`,
   check exact canonical linked coverage and own the accepted build/envelope/
   costs plus static declaration references. Preserve every assertion and
   request capacity/target gate. Bind the full existing Context contribution
@@ -2348,6 +2348,79 @@ assertions remain unchanged. At `2749ae25` the hosted strict-lint owner found
 only the negated mismatch-test predicate; reverse its two equivalent branches
 to satisfy `if_not_else`, preserving the same field/error mapping. Neither
 that style repair nor boxing changes runtime limits or qualification numbers.
+
+Resource binding and profile retention reached full hosted GREEN at
+`76fc2fa3`: all 25 checks passed, including both strict lint lanes, every
+guest/packaging owner and the existing source/qualification gates. Secure job
+`161645763232`, run `52270371072`, ran the unchanged secure command and all ten
+provider resource controls plus all three profile controls passed. Actual
+binary summaries were `test result: ok. 698 passed; 0 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 0.45s`, `test result: ok. 403 passed;
+0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.64s`, and
+`test result: ok. 1287 passed; 0 failed; 9 ignored; 0 measured; 0 filtered
+out; finished in 2.01s`. Settings job `161645762958` executed the original
+36-case copied-core contract and the actual 25-case compiler consumer:
+`test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+finished in 563.10s`; `conformance-clippy exit: 0`. The nine environmental
+ignores are unchanged. These results close only the checked matching/owned
+profile component; the selected plan/demand/receipt/live-controller parent
+item stays open, and no physical target qualification is inferred.
+
+The next ownership/fixture batch uses the exact shared `SettingsView` and
+core `RuntimeModuleSettings` interface frozen in the same specification.
+Use one role/name selection helper for measurement and projection, preserve
+absent sections and own only active entries. The initial projection body is
+an empty fail-closed test scaffold; a nonempty copied-core consumer must
+observe its missing retained values before implementation is pushed. Empty
+normal-source units establish shape only, not that nonempty copying works.
+The two inline cases pin absent sections and supplied empty sections
+separately; the empty-section positive must fail on the initial all-None
+projection. Neither can substitute for the nonempty real-consumer RED.
+The maintainer directly approved replacing the copied-core fixture's two
+empty-General-registry assertions with exact synthetic membership plus
+explicit reference-only exclusion. Keep every alias-refusal and no-construction
+assertion. The isolated macOS type-layout capture is also directly authorized
+only for changed owning layouts: no local tests/Clippy/proofs/workspace sweep
+or new macOS GitHub job, and no expected literal inferred from a failed test.
+
+Freeze the first ownership-consumer roster at 37 cases: every original 36
+name remains, plus
+`generated_general_modules::tests::projected_general_settings_outlive_authoring_policy_and_prune_unselected_owners`.
+Move neither old tests nor independent oracles. Update the exact success
+summary and resource variant filtered counts to 37, and the existing zero-test
+negative-control filtered count to 38, before execution; this is a real added
+case, not a reduced population. The new support source is copied through the
+same existing preparation route into a normal child module. Like the older
+support-source copies, it is not counted by the unrelated source-closure
+`SOURCE_LIMIT`; retain all scratch/output/time checks and claim no wider cap.
+
+Initially install the three immutable General descriptors only, through
+quote/syn-checked wrappers of the canonical fake's existing factory and
+validator. The reader/writer/receiver-writer stage/fact declarations match
+the frozen contract; factories are not invoked by these ownership tests.
+Gate executable synthetic rows on the existing `test-support` feature, so the
+same parent's ordinary provider-only collision-control builds still compile
+without importing test support. The core integration child's existing dev
+dependencies activate that feature. These child-only rows never enter normal
+source, even when normal source enables test support. A new ordinary inline
+provider case checks absence and exact unknown-module refusal for all five
+planned fixture keys. Enrichment/analytics fakes and non-noop General programs
+remain explicit later parts of the same batch/feature, not credited here.
+
+The new actual-core consumer requires the native String stride 24 and the
+independent initialized-data totals 115, 39 and 0. It selects the first two
+owners across different stages, then selects only the previously omitted
+third owner, then none. Each row asserts before-state presence for all three
+source entries, drops the authoring scope and compares exact retained values
+and absent unselected entries. Preserve source JSON and all old alias/callback/
+no-construction assertions.
+The empty projection scaffold must reach that retained-value assertion for
+hosted RED; compiler/setup/census failures are not that evidence. This proves
+selected ownership only, not PreparedAuction execution or complete funding.
+All three supplied synthetic entries set the explicit `forbid_factory` control;
+the normal typed forwarder rejects construction with that control. This adds
+an observable constructor fence to the ownership/validation consumer without
+any global callback/program state or change to the old constructor counters.
 
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for

@@ -6,6 +6,7 @@ mod config_funding_support;
 use config_funding_support as config_funding;
 mod fanout_limits;
 mod generated_exchange_settings;
+mod generated_general_modules;
 
 #[global_allocator]
 static ALLOCATOR: alloc_track::CountingAllocator = alloc_track::CountingAllocator;
@@ -1598,7 +1599,7 @@ mod config_callbacks {
     fn module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners() {
         let before = auctioneer_provider::fake_synthetic::factory_calls();
         assert!(observations().is_empty());
-        assert!(auctioneer_provider::general::registrations().is_empty());
+        super::generated_general_modules::assert_catalog_membership();
         let catalog = public_plan(false, false);
         let bidders = overrides(json!({"fake_base": {"enabled": false}}));
         for name in ["fake_sibling", "FAKE_SIBLING", "fake_\u{017f}ibling"] {
