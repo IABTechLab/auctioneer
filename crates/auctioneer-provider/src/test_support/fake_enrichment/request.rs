@@ -1,5 +1,65 @@
 //! Real sink output and refund controls for the canonical contextual fake.
 
+use super::{EnrichmentRequest, FakeEnrichment, FakeEnrichmentProgram};
+use crate::enrichment::{ContentContext, ContextualFacts};
+use crate::module_contract::ModuleError;
+use crate::sink::ModuleRequestSink;
+use std::time::Duration;
+
+#[derive(serde::Serialize)]
+struct Payload<'a> {
+    site_domain: Option<&'a str>,
+    content_context: Option<ContentContext>,
+}
+
+pub(super) fn make_requests(
+    provider: &FakeEnrichment<'_>,
+    facts: &ContextualFacts<'_>,
+    remaining: Duration,
+    sink: &mut ModuleRequestSink<'_, '_>,
+) -> Result<(), ModuleError> {
+    let FakeEnrichmentProgram::Run { request, .. } = &provider.program else {
+        return Err(ModuleError::Unsupported);
+    };
+    match request {
+        EnrichmentRequest::Fail(error) => return Err(*error),
+        EnrichmentRequest::Expect {
+            site_domain,
+            content_context,
+            remaining: expected,
+        } if site_domain.as_deref() != facts.site_domain
+            || *content_context != facts.content_context
+            || *expected != remaining =>
+        {
+            return Err(ModuleError::InvalidInput);
+        }
+        EnrichmentRequest::Send
+        | EnrichmentRequest::Expect { .. }
+        | EnrichmentRequest::SendThenFail(_) => {}
+    }
+    let endpoint = provider
+        .settings
+        .endpoint
+        .ok_or(ModuleError::InvalidInput)?;
+    let payload = Payload {
+        site_domain: facts.site_domain,
+        content_context: facts.content_context,
+    };
+    sink.write_json(
+        |meta| {
+            meta.set_method("POST")?;
+            meta.set_url(endpoint)?;
+            meta.header("Content-Type", "application/json")
+        },
+        &payload,
+    )
+    .map_err(|_error| ModuleError::ConstructionFailed)?;
+    if let EnrichmentRequest::SendThenFail(error) = request {
+        return Err(*error);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{
@@ -9,7 +69,7 @@ mod tests {
     use crate::endpoint_validator::ModuleEndpointValidator;
     use crate::enrichment::{ContentContext, ContextualFacts, EnrichmentProvider};
     use crate::module_contract::ModuleError;
-    use crate::sink::ModuleRequestSink;
+    use crate::sink::ModuleRequestConstruction;
     use crate::{CallBudget, EndpointRejectReason, OutboundBuildError, SinkLimits};
     use serde_json::json;
     use std::time::Duration;
@@ -70,9 +130,15 @@ mod tests {
             ),
         ] {
             let budget = CallBudget::new(1);
-            let mut sink =
-                ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
-            assert_eq!(provider.make_requests(&input, REMAINING, &mut sink), Ok(()));
+            let mut sink = ModuleRequestConstruction::new(
+                SinkLimits::new(1024, 1),
+                &budget,
+                &ExactDestination,
+            );
+            assert_eq!(
+                provider.make_requests(&input, REMAINING, &mut sink.as_sink()),
+                Ok(())
+            );
             assert_eq!(sink.accepted_count(), 1);
             assert_eq!(budget.remaining(), 0);
             let outcome = sink.into_outcome();
@@ -125,10 +191,13 @@ mod tests {
             ),
         ] {
             let budget = CallBudget::new(1);
-            let mut sink =
-                ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
+            let mut sink = ModuleRequestConstruction::new(
+                SinkLimits::new(1024, 1),
+                &budget,
+                &ExactDestination,
+            );
             assert_eq!(
-                provider.make_requests(&input, remaining, &mut sink),
+                provider.make_requests(&input, remaining, &mut sink.as_sink()),
                 expected
             );
             let outcome = sink.into_outcome();
@@ -145,13 +214,16 @@ mod tests {
             ModuleError::ConstructionFailed,
         ] {
             let budget = CallBudget::new(1);
-            let mut sink =
-                ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
+            let mut sink = ModuleRequestConstruction::new(
+                SinkLimits::new(1024, 1),
+                &budget,
+                &ExactDestination,
+            );
             assert_eq!(
                 provider(EnrichmentRequest::Fail(error)).make_requests(
                     &facts(),
                     REMAINING,
-                    &mut sink
+                    &mut sink.as_sink()
                 ),
                 Err(error)
             );
@@ -164,16 +236,17 @@ mod tests {
     #[test]
     fn semantic_failure_leaves_staged_siblings_for_engine_discard_and_refund() {
         let budget = CallBudget::new(2);
-        let mut sink = ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
+        let mut sink =
+            ModuleRequestConstruction::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
         provider(EnrichmentRequest::Send)
-            .make_requests(&facts(), REMAINING, &mut sink)
+            .make_requests(&facts(), REMAINING, &mut sink.as_sink())
             .unwrap();
         assert_eq!(sink.accepted_count(), 1);
         assert_eq!(
             provider(EnrichmentRequest::SendThenFail(
                 ModuleError::InvalidResponse
             ))
-            .make_requests(&facts(), REMAINING, &mut sink),
+            .make_requests(&facts(), REMAINING, &mut sink.as_sink()),
             Err(ModuleError::InvalidResponse)
         );
         assert_eq!(sink.accepted_count(), 2);
@@ -218,9 +291,9 @@ mod tests {
             let provider = create_enrichment(Some(&settings));
             let budget = CallBudget::new(calls);
             let mut sink =
-                ModuleRequestSink::new(SinkLimits::new(cap, 1), &budget, &ExactDestination);
+                ModuleRequestConstruction::new(SinkLimits::new(cap, 1), &budget, &ExactDestination);
             assert_eq!(
-                provider.make_requests(&facts(), REMAINING, &mut sink),
+                provider.make_requests(&facts(), REMAINING, &mut sink.as_sink()),
                 Err(ModuleError::ConstructionFailed)
             );
             let outcome = sink.into_outcome();

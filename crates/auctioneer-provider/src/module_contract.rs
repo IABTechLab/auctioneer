@@ -32,6 +32,7 @@ impl Error for ModuleError {}
 #[cfg(test)]
 mod tests {
     use super::ModuleError;
+    use std::error::Error;
 
     #[test]
     fn module_failures_have_only_the_four_fixed_diagnostics() {
@@ -45,7 +46,7 @@ mod tests {
             (ModuleError::Unsupported, "module operation unsupported"),
         ] {
             assert_eq!(error.to_string(), expected);
-            let _: &dyn std::error::Error = &error;
+            let _: &dyn Error = &error;
         }
     }
 }

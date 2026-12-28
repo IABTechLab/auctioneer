@@ -707,6 +707,54 @@ but no module policy may activate or silently fall back while these owners,
 qualified facts and live controllers remain unwired. No new number, reserve,
 dependency, matcher, raw-body accessor or host I/O framework is authorized.
 
+Construction-owner hard cut, 2026-12-28: the engine owns
+`ModuleRequestConstruction`; providers receive only its borrowed
+`ModuleRequestSink<'sink, 'budget>` view. Do not expose an owned, publicly
+constructible sink by mutable reference to the module: whole-value replacement
+could otherwise replace the captured validator or call-budget binding despite
+private fields. Keep commit/discard on the original engine owner, with explicit
+view delegation and no Deref/owner accessor. Add a two-owner substitution control
+with different validators/budgets and verify that rebinds affect only the local
+view, never the original accepted requests or budget. Reuse the confirmed
+construction RED and preserve every seeded outcome; this adjacent control adds
+no allocation, new capacity pool or changed numeric bound.
+
+Generator RED, 2026-12-28: tests-first head
+`a4631864736b0c54327e7e5532ece393d71808ee`, hosted secure job `162006199758`
+in run `52376574931`, executed all six new `recipient_source_*` controls.
+Each reached the absent registration assertion, `one COMPILED_ENRICHMENT
+slice is required`, left 0 versus right 1. Actual result:
+`test result: FAILED. 478 passed; 6 failed; 0 ignored; 0 measured;
+0 filtered out; finished in 7.95s`, exit 101. This authorizes the real
+discovery-derived registration emission, not weakening any expected entry,
+field, eligibility, factory lifetime, data-access or recipient assertion.
+The still-running workspace's sink/fake outcomes are not yet available;
+their positive/refusal implementations remain unapplied until actual RED.
+The separately observed guest/strict-lint failures are not functional RED.
+Repair source layout with an ordinary sibling module, use imports and
+exhaustive result branches, and retain exact sentinel payloads without a
+warning allowance. Real generated-recipient forwarding and applicability
+measurements still require their own actual consumer and full fixing CI.
+
+Construction/response RED followed at that same head in workspace-default
+job `162006199550`. The destination case observed `Err(AuthorityMismatch)`
+instead of `Ok(())`; the exchange library reported `test result: FAILED.
+418 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.71s`.
+All six module-sink cases failed at their intended budget/refusal/refund
+boundaries. The canonical recipient positives and independent fixed-error
+cases observed `Err(Unsupported)` instead of nonempty requests, approved
+patches or status. Provider reported `test result: FAILED. 1318 passed;
+29 failed; 9 ignored; 0 measured; 0 filtered out; finished in 3.09s`.
+The nine environmental ignores are unchanged. The whole workspace command
+exited 101; no failing or unexecuted job is credited as GREEN.
+Apply the original sink algorithm once in `RequestSinkState`, delegate both
+facades to it, replace the two canonical fakes' Unsupported stubs with their
+typed closed programs, and make the engine validator accept only the captured
+canonical URL. Preserve every seeded assertion, slot/error cap, body/node/
+decode seal and bidder API. No raw-response accessor or fake bidder identity
+is introduced. The later real-consumer and applicability RED/GREEN gates stay
+open independently of this component's confirmed failures.
+
 **Owners:** provider `src/{enrichment,analytics,general}/`, existing config
 manifest/code-generation modules, and the single runtime configuration model.
 
@@ -2083,6 +2131,37 @@ than cancelling this completed run or claiming its matrix was GREEN.
   rounding/metadata, physical heap or a complete funding bound. No cost scalar
   is installed and no new numeric premise is approved by adding this helper.
   The existing S lifecycle expression still requires its separate review.
+
+  Maintainer applicability amendment, 2026-12-28: qualify the admitted domain
+  explicitly in the same existing resource record/token. Add selected settings
+  data bytes, string-list elements, distinct active owners and five named stage
+  counts as mandatory host-evidence maxima, not operator knobs or new reserves.
+  The existing Context fact supplies the complete physical/storage/overlap
+  premise for every policy in that domain. Logical bytes remain applicability
+  data, not a derivation of allocator overhead or physical sufficiency.
+  The earlier unapproved S/P candidate is not used as that upper-bound authority
+  and is not a prerequisite for controllers admitted by the complete qualified
+  fact under the maintainer's clarification. The source-bound domain/lifetime,
+  actual profile and receipt joins remain mandatory. Also reject actual selected
+  initialized settings larger than the complete Context total: this is only a
+  necessary consistency floor, never a substitute for its qualification.
+  - [ ] Add a pure checked selected list-cell measurement through the same
+    generated SettingsMap owner, preserving the existing byte query and its
+    list-cell storage contribution. Empty strings contribute cells; unselected
+    fields and source spare capacity contribute nothing to selected demand.
+  - [ ] Publish domain-identity and demand-boundary controls in the existing
+    provider/core units and actual settings compiler consumer. Vary every
+    independent dimension, cover equality/one-over/overflow, count one owner
+    across multiple stages once, and retain every original matcher/profile
+    assertion and resource variant.
+  - [ ] Implement exact expected/record domain matching and borrowed-policy
+    demand construction after hosted RED. Reuse one role/name selector for
+    measurement and projection; no caller-authored count record may authorize
+    itself, and no constructor, secret lookup or clone runs during measurement.
+  - [ ] Join that accepted domain to the installed complete profile and existing
+    receipt consumers before any selected copying or live invocation. Root and
+    supplemented receiver limits remain independently checked; no missing fact
+    becomes zero, a fallback or an assumed spare reservation.
 
   - [x] Complete the selected logical-data measurement and its real consumer.
     At `3a7d4bfb`, hosted settings job `161567687260`, run `52246505556`,

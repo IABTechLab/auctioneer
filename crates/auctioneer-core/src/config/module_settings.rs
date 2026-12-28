@@ -1,6 +1,7 @@
 //! Selected request-owned module values, never the complete authoring policy.
 
 use auctioneer_config::modules::Role;
+use auctioneer_provider::module_resources::ModuleSelection;
 use auctioneer_provider::module_settings::{
     ModulePolicy, SettingsView, analytics, enrichment, general,
 };
@@ -19,19 +20,19 @@ impl RuntimeModuleSettings {
     /// This does not validate, construct or activate providers or resolve secrets.
     #[must_use]
     pub fn project(policy: &ModulePolicy) -> Self {
+        let selection = ModuleSelection::from_policy(policy);
         Self {
-            enrichment: policy
-                .enrichment_settings
-                .as_ref()
-                .map(|settings| settings.project(|name| selected(policy, Role::Enrichment, name))),
+            enrichment: policy.enrichment_settings.as_ref().map(|settings| {
+                settings.project(|name| selection.selected(Role::Enrichment, name))
+            }),
             analytics: policy
                 .analytics_settings
                 .as_ref()
-                .map(|settings| settings.project(|name| selected(policy, Role::Analytics, name))),
+                .map(|settings| settings.project(|name| selection.selected(Role::Analytics, name))),
             general: policy
                 .general_settings
                 .as_ref()
-                .map(|settings| settings.project(|name| selected(policy, Role::General, name))),
+                .map(|settings| settings.project(|name| selection.selected(Role::General, name))),
         }
     }
 
@@ -39,23 +40,24 @@ impl RuntimeModuleSettings {
     /// Returns None on overflow; a caller must refuse before copying then.
     #[must_use]
     pub fn projected_data_bytes(policy: &ModulePolicy) -> Option<u64> {
+        let selection = ModuleSelection::from_policy(policy);
         let enrichment_bytes = policy
             .enrichment_settings
             .as_ref()
             .map_or(Some(0), |settings| {
-                settings.projected_data_bytes(|name| selected(policy, Role::Enrichment, name))
+                settings.projected_data_bytes(|name| selection.selected(Role::Enrichment, name))
             })?;
         let analytics_bytes = policy
             .analytics_settings
             .as_ref()
             .map_or(Some(0), |settings| {
-                settings.projected_data_bytes(|name| selected(policy, Role::Analytics, name))
+                settings.projected_data_bytes(|name| selection.selected(Role::Analytics, name))
             })?;
         let general_bytes = policy
             .general_settings
             .as_ref()
             .map_or(Some(0), |settings| {
-                settings.projected_data_bytes(|name| selected(policy, Role::General, name))
+                settings.projected_data_bytes(|name| selection.selected(Role::General, name))
             })?;
         enrichment_bytes
             .checked_add(analytics_bytes)?
@@ -70,18 +72,6 @@ impl RuntimeModuleSettings {
             analytics: self.analytics.as_ref(),
             general: self.general.as_ref(),
         }
-    }
-}
-
-fn selected(policy: &ModulePolicy, role: Role, name: &str) -> bool {
-    match role {
-        Role::Enrichment => policy.enrichment.iter().any(|key| key == name),
-        Role::Analytics => policy.analytics.iter().any(|key| key == name),
-        Role::General => policy
-            .general
-            .entries()
-            .into_iter()
-            .any(|(_, names)| names.iter().any(|key| key == name)),
     }
 }
 

@@ -63,13 +63,15 @@ pub fn validate_config(
             field: "endpoint",
             reason: "invalid_endpoint",
         })?;
+        Ok(())
     } else if input.enabled {
-        return Err(ModuleConfigError {
+        Err(ModuleConfigError {
             field: "endpoint",
             reason: "required",
-        });
+        })
+    } else {
+        Ok(())
     }
-    Ok(())
 }
 
 fn checked_endpoint(value: &str) -> Result<ConfiguredEndpoint<'_>, ModuleError> {
@@ -122,11 +124,8 @@ pub fn create_analytics_with_program(
     Box::new(FakeAnalytics { settings, program })
 }
 
-#[expect(clippy::panic, reason = "test-only forbidden construction oracle")]
 fn forbid_construction(forbidden: bool) {
-    if forbidden {
-        panic!("fake_analytics_forbidden_construction");
-    }
+    assert!(!forbidden, "fake_analytics_forbidden_construction");
 }
 
 impl AnalyticsProvider for FakeAnalytics<'_> {
@@ -134,11 +133,9 @@ impl AnalyticsProvider for FakeAnalytics<'_> {
         &self,
         facts: &AnalyticsSummary,
         remaining: Duration,
-        sink: &mut ModuleRequestSink<'_>,
+        sink: &mut ModuleRequestSink<'_, '_>,
     ) -> Result<(), ModuleError> {
-        // Tests-first scaffold: positive controls require actual sink output.
-        let _ = (self.settings, &self.program, facts, remaining, sink);
-        Err(ModuleError::Unsupported)
+        request::make_requests(self, facts, remaining, sink)
     }
 
     fn read_status(
@@ -146,8 +143,7 @@ impl AnalyticsProvider for FakeAnalytics<'_> {
         response: &BidderHttpResponse,
         remaining: Duration,
     ) -> Result<(), ModuleError> {
-        let _ = (self.settings, &self.program, response, remaining);
-        Err(ModuleError::Unsupported)
+        response::read_status(self, response, remaining)
     }
 }
 
@@ -159,8 +155,9 @@ mod tests {
     };
     use crate::analytics::AnalyticsFactory;
     use crate::module_contract::{ModuleEndpointResolver, ModuleError};
+    use crate::module_settings;
     use crate::{BidderHttpResponse, ModuleConfigError, ModuleConfigInput, ModuleConfigValidator};
-    use std::time::Duration;
+    use std::{panic::catch_unwind, ptr, time::Duration};
 
     #[test]
     fn semantic_validation_checks_inactive_settings_without_constructing() {
@@ -245,7 +242,7 @@ mod tests {
         };
         let endpoint = resolver(Some(&settings)).unwrap();
         assert_eq!(endpoint.as_str(), literal);
-        assert!(std::ptr::eq(endpoint.as_str().as_ptr(), literal.as_ptr()));
+        assert!(ptr::eq(endpoint.as_str().as_ptr(), literal.as_ptr()));
         assert_eq!(resolver(None).err(), Some(ModuleError::InvalidInput));
         for endpoint in [
             None,
@@ -265,9 +262,9 @@ mod tests {
 
     #[test]
     fn canonical_fixture_is_absent_from_the_serving_catalog() {
-        assert!(!crate::module_settings::identities().contains(&"fake_analytics"));
+        assert!(!module_settings::identities().contains(&"fake_analytics"));
         assert!(
-            !crate::module_settings::resource_contracts()
+            !module_settings::resource_contracts()
                 .iter()
                 .any(|entry| entry.key == "fake_analytics")
         );
@@ -276,7 +273,7 @@ mod tests {
     #[test]
     fn forbidden_factory_has_its_exact_role_specific_payload() {
         for forbid_construction in [false, true] {
-            let result = std::panic::catch_unwind(|| {
+            let result = catch_unwind(|| {
                 create_analytics_with_program(
                     FakeAnalyticsSettingsView {
                         endpoint: None,
@@ -295,7 +292,7 @@ mod tests {
             endpoint: None,
             forbid_construction: true,
         };
-        let payload = std::panic::catch_unwind(|| create_analytics(Some(&settings)))
+        let payload = catch_unwind(|| create_analytics(Some(&settings)))
             .err()
             .unwrap();
         assert_eq!(

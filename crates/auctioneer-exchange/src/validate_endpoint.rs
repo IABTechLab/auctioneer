@@ -24,7 +24,13 @@ impl<'endpoint> BoundModuleEndpointValidator<'endpoint> {
 impl ModuleEndpointValidator for BoundModuleEndpointValidator<'_> {
     fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason> {
         validate_parsed(url, self.endpoint.as_str(), None)?;
-        Err(EndpointRejectReason::AuthorityMismatch)
+        let expected = url::Url::parse(self.endpoint.as_str())
+            .map_err(|_error| EndpointRejectReason::MalformedUrl)?;
+        if url == &expected {
+            Ok(())
+        } else {
+            Err(EndpointRejectReason::AuthorityMismatch)
+        }
     }
 }
 

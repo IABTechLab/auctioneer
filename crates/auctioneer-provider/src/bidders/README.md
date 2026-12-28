@@ -61,6 +61,15 @@ resource envelope. Core retains that binding in the existing resource profile
 without adding its Context charge again. Matching is not evidence authentication,
 target certification, a reservation or serving activation; controllers still
 require the selected plan, input/ownership bounds and real receipt consumers.
+The same qualification record also states the settings/population domain it
+covers: selected initialized bytes/list elements, distinct active owners and
+each General stage's entry count. These are evidence facts, not operator
+configuration or new reserves. Admission measures the actual borrowed policy;
+do not supply caller-authored counts or infer physical fit from logical bytes.
+Owner discovery generates recipient endpoint resolvers and settings-borrowing
+factories alongside the existing role/key/resource-contract declarations. A
+non-bidder uses the shared enforcing `ModuleRequestSink`, never fabricated
+bidder names, bidder metadata or a separate HTTP client.
 
 Resource accounting must cover the declaration's derived settings flag, the optional
 function pointer added to each registration and validated definition, and the
@@ -173,6 +182,15 @@ Do not treat metadata relocation as completed catalog delivery or qualification.
   indices even for inactive supplied settings. Constructor-refusal controls
   compare the exact canonical sentinel and retain an authorized positive;
   arbitrary panics or a missing factory do not prove permission enforcement.
+- Recipient composition likewise reuses `test_support::fake_enrichment` and
+  `fake_analytics`, each with one adjacent role manifest and ordinary
+  request/response modules. Generated fixture callbacks borrow their concrete
+  endpoint settings into the canonical typed view. Assert real sink output,
+  shared-budget refusal/refund, sealed decoding and the exact role-specific
+  forbidden-construction sentinel. Do not introduce another role implementation,
+  global program, raw settings parser, accept-all serving validator or bidder
+  identity to make a recipient test work. These fixtures remain outside normal
+  discovery even when test support is enabled.
 - Apply that rule across the workspace, including inline unit tests. Upper
   layers reuse this same fake through the bidder crate's `test-support` feature and explicit
   local registries. Lower layers use synthetic names and metadata without

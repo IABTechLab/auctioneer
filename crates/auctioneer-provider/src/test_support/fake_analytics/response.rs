@@ -1,5 +1,42 @@
 //! Sealed status controls; the fixture's DTO id must acknowledge delivery.
 
+use super::{AnalyticsResponse, FakeAnalytics, FakeAnalyticsProgram};
+use crate::BidderHttpResponse;
+use crate::module_contract::ModuleError;
+use std::time::Duration;
+
+pub(super) fn read_status(
+    provider: &FakeAnalytics<'_>,
+    response: &BidderHttpResponse,
+    remaining: Duration,
+) -> Result<(), ModuleError> {
+    let FakeAnalyticsProgram::Run {
+        response: program, ..
+    } = &provider.program
+    else {
+        return Err(ModuleError::Unsupported);
+    };
+    match program {
+        AnalyticsResponse::Fail(error) => return Err(*error),
+        AnalyticsResponse::Decode {
+            remaining: Some(expected),
+        } if *expected != remaining => {
+            return Err(ModuleError::InvalidInput);
+        }
+        AnalyticsResponse::Decode { .. } => {}
+    }
+    if !(200..300).contains(&response.status()) {
+        return Err(ModuleError::InvalidResponse);
+    }
+    let decoded = response
+        .parse_bid_response()
+        .map_err(|_errors| ModuleError::InvalidResponse)?;
+    if decoded.id != "delivered" {
+        return Err(ModuleError::InvalidResponse);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{

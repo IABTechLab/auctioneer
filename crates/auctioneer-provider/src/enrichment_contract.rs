@@ -19,7 +19,7 @@ pub trait EnrichmentProvider: Send + Sync {
         &self,
         facts: &ContextualFacts<'_>,
         remaining: Duration,
-        sink: &mut ModuleRequestSink<'_>,
+        sink: &mut ModuleRequestSink<'_, '_>,
     ) -> Result<(), ModuleError>;
 
     /// Decode only through the response's existing byte/node/decode seal.

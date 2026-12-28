@@ -320,8 +320,8 @@ mod tests {
         CatalogStorage, QualifiedCatalogContribution,
     };
     use auctioneer_provider::module_resources::{
-        ModuleResourceEnvelope, ModuleResourceRecord, ModuleResourceRequirements,
-        QualifiedModuleResources,
+        GeneralStageCounts, ModuleApplicabilityDomain, ModuleResourceEnvelope,
+        ModuleResourceRecord, ModuleResourceRequirements, QualifiedModuleResources,
     };
     use auctioneer_runtime::budget::derive_isolate_budget_with_baked_config;
     use auctioneer_runtime::{
@@ -469,11 +469,35 @@ mod tests {
                 catalog,
                 contracts: &[],
                 envelope: *envelope,
+                domain: ModuleApplicabilityDomain {
+                    settings_data_bytes: 0,
+                    settings_list_cells: 0,
+                    active_owners: 0,
+                    general_stage_entries: GeneralStageCounts {
+                        processed_auction_request: 0,
+                        bidder_request: 0,
+                        raw_bidder_response: 0,
+                        all_processed_bid_responses: 0,
+                        auction_response: 0,
+                    },
+                },
             },
             Some(&ModuleResourceRecord {
                 catalog: &records,
                 contracts: &[],
                 envelope: *envelope,
+                domain: ModuleApplicabilityDomain {
+                    settings_data_bytes: 0,
+                    settings_list_cells: 0,
+                    active_owners: 0,
+                    general_stage_entries: GeneralStageCounts {
+                        processed_auction_request: 0,
+                        bidder_request: 0,
+                        raw_bidder_response: 0,
+                        all_processed_bid_responses: 0,
+                        auction_response: 0,
+                    },
+                },
             }),
         )
         .unwrap()

@@ -1,5 +1,51 @@
 //! Sealed decoding controls; the fixture encodes a context code in the DTO id.
 
+use super::{EnrichmentResponse, FakeEnrichment, FakeEnrichmentProgram};
+use crate::BidderHttpResponse;
+use crate::enrichment::{ContentContext, ContextualPatch};
+use crate::module_contract::ModuleError;
+use std::time::Duration;
+
+pub(super) fn make_patch(
+    provider: &FakeEnrichment<'_>,
+    response: &BidderHttpResponse,
+    remaining: Duration,
+) -> Result<ContextualPatch, ModuleError> {
+    let FakeEnrichmentProgram::Run {
+        response: program, ..
+    } = &provider.program
+    else {
+        return Err(ModuleError::Unsupported);
+    };
+    match program {
+        EnrichmentResponse::Fail(error) => return Err(*error),
+        EnrichmentResponse::Decode {
+            remaining: Some(expected),
+        } if *expected != remaining => {
+            return Err(ModuleError::InvalidInput);
+        }
+        EnrichmentResponse::Decode { .. } | EnrichmentResponse::Patch(_) => {}
+    }
+    if !(200..300).contains(&response.status()) {
+        return Err(ModuleError::InvalidResponse);
+    }
+    let decoded = response
+        .parse_bid_response()
+        .map_err(|_errors| ModuleError::InvalidResponse)?;
+    let code = decoded
+        .id
+        .parse::<i64>()
+        .map_err(|_error| ModuleError::InvalidResponse)?;
+    let context = ContentContext::try_from(code).map_err(|_error| ModuleError::InvalidResponse)?;
+    match program {
+        EnrichmentResponse::Decode { .. } => Ok(ContextualPatch {
+            site_content_context: Some(context),
+        }),
+        EnrichmentResponse::Patch(patch) => Ok(*patch),
+        EnrichmentResponse::Fail(error) => Err(*error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{

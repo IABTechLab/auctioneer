@@ -801,15 +801,21 @@ Concrete recipient-construction checkpoint, 2026-12-28: reuse the existing
 request sink's reservation, metadata admission, URL check, capped body,
 commit/refund and bounded-error implementation behind two role-specific
 facades. `OutboundRequestSink` retains its bidder-facing API and
-`BidderRequestInfo`; `ModuleRequestSink` takes no bidder identity, metadata or
-vendor. The latter is constructed by the engine with the same `SinkLimits`
-and `CallBudget`, plus an engine-bound `ModuleEndpointValidator` whose
+`BidderRequestInfo`; the engine's `ModuleRequestConstruction` takes no bidder
+identity, metadata or vendor. It owns the same `SinkLimits` and `CallBudget`
+binding, plus an engine-bound `ModuleEndpointValidator` whose
 `validate(&Url) -> Result<(), EndpointRejectReason>` already captures that
-recipient's admitted destination. A module cannot replace that validator.
-Both facades use one private request-sink state/algorithm; do not copy the
+recipient's admitted destination. A module receives only a borrowed
+`ModuleRequestSink<'sink, 'budget>` view, with no public constructor, owner
+access, Deref or commit/discard operation. Rebinding that local view cannot
+replace the engine's original construction owner or captured validator; the
+engine always finalizes that original owner. This closes whole-value
+replacement, not merely field access. Both construction owners use one
+private request-sink state/algorithm; do not copy the
 builder, use an accept-all adapter, fabricate bidder metadata or introduce a
-second transport. Modules have the same `push_request`, `write_json`, outcome
-and discard controls, without the bidder-info argument. Ordinary bidder
+second transport. The module view exposes `push_request`, `write_json`, bounded
+diagnostics and observations without the bidder-info argument; outcome and
+discard controls stay on the engine owner. Ordinary bidder
 construction, errors, diagnostics and body/metadata limits remain unchanged.
 This is a pure construction boundary, not funding or permission to dispatch.
 
@@ -817,7 +823,7 @@ Freeze the pure transmitting-role traits in the existing provider owner:
 `EnrichmentProvider::{make_requests, make_patch}` and
 `AnalyticsProvider::{make_requests, read_status}`. Construction methods borrow
 only their role's `ContextualFacts` or `AnalyticsSummary`, the remaining
-`Duration`, and `&mut ModuleRequestSink`; response methods borrow only the
+`Duration`, and `&mut ModuleRequestSink<'_, '_>`; response methods borrow only the
 existing sealed `BidderHttpResponse` plus the remaining duration. That existing
 response type carries no bidder identity and retains the one attached
 byte/node/decode seal; its historical name grants no bidder authority or raw
@@ -1633,6 +1639,45 @@ measured demand, host capabilities and each existing receipt consumer before
 copying, creating views or invoking factories. A positive matcher test is not
 live activation. Synthetic test envelopes are identity data only and must
 never be installed as executable resource profiles.
+
+Maintainer applicability amendment, 2026-12-28: include a mandatory
+`ModuleApplicabilityDomain` in the same expected and supplied qualification
+records, and retain the checked domain in the existing accepted token. Its
+host-evidence maxima are selected initialized settings-data bytes, selected
+string-list element count, distinct active `(Role, key)` owners, and the five
+independently named General stage-entry counts. They are not operator settings,
+default values, reservations or a second source of resources. The existing
+Context total and budget equation remain unchanged. Do not supply an optional
+domain, legacy constructor or unqualified fallback.
+
+The existing settings-byte measurement already includes String list-cell
+storage; counting elements separately must not add those bytes again. Empty
+strings still count as elements. Count an active General owner once across its
+configured stages, while counting its entries in every configured stage. Count
+before request-time host skips. Ignore unselected settings and source spare
+capacity when measuring selected destination data; their source owner remains
+separate. Use the same borrowed role/name selection for measurement and owned
+projection. A demand record cannot be constructed by supplying arbitrary scalar
+counts: its checked constructor measures the actual borrowed policy without
+cloning, serialization, owner validation callbacks, secrets or factories.
+
+Match every supplied domain field exactly against the independent expectation,
+then validate its covered-identity/stage applicability. Demand admission checks
+actual linked role/key/resource-contract coverage and each measured dimension
+against that domain before copying. Equality is admissible; an independently
+exceeded dimension refuses. Missing, inconsistent or overflowing facts never
+become zero or a larger inferred cap. Structural list limits remain the existing
+shared model limits, not copied numerical literals.
+
+The complete source-bound Context qualification must cover every admitted
+selection, order, settings distribution/value and request within that domain
+and the installed envelope, including the implemented instance/view/action/
+scratch/state populations and their simultaneous ownership. Aggregate maxima
+are not permission to substitute evidence for one particular combination. The
+domain check establishes applicability, not a physical bound derived from
+logical bytes. Root and supplemented receiver limits still apply independently
+to both committed and prospective requests. Source publication/setup ownership
+and finite post-egress analytics ownership retain their separate required owners.
 
 Maintainer clarification, 2026-12-28: the live-controller test host may
 simulate independently accepted module-qualification facts using the real

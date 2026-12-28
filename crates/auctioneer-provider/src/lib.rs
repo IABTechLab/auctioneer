@@ -25,10 +25,12 @@ mod general_contract;
 mod general_membership;
 mod general_plan;
 pub mod meta;
+mod module_applicability;
 mod module_config;
 mod module_contract;
 pub mod module_resources;
 pub mod module_settings;
+mod module_sink;
 mod native_adm;
 pub mod registry;
 pub mod request_info;
@@ -72,8 +74,8 @@ pub use registry::{
 };
 pub use request_info::BidderRequestInfo;
 pub use sink::{
-    AcceptedRequest, CallBudget, CallReservation, MAX_RETAINED_SINK_ERRORS, ModuleRequestSink,
-    OutboundRequestSink, SinkLimits, SinkOutcome,
+    AcceptedRequest, CallBudget, CallReservation, MAX_RETAINED_SINK_ERRORS,
+    ModuleRequestConstruction, ModuleRequestSink, OutboundRequestSink, SinkLimits, SinkOutcome,
 };
 pub use types::{
     BidderHttpRequest, BidderHttpResponse, BidderName, BidderResponse, BrowserAuctionConfig,

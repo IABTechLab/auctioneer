@@ -1,36 +1,46 @@
-//! Non-bidder construction facade. Runtime module admission remains separate.
+//! Non-bidder construction facade over the same sink transaction owner.
 
-use super::{CallBudget, MAX_RETAINED_SINK_ERRORS, SinkLimits, SinkOutcome};
+use crate::sink::{CallBudget, RequestSinkState, SinkLimits, SinkOutcome};
 use crate::{
-    BodyWriteError, CappedWriter, ConstructionDiagnostic, ConstructionDiagnostics,
-    ModuleEndpointValidator, OutboundBuildError, OutboundRequestMetaBuilder, SinkAbort,
+    BodyWriteError, CappedWriter, ConstructionDiagnostic, ModuleEndpointValidator,
+    OutboundBuildError, OutboundRequestMetaBuilder, SinkAbort,
 };
 
-/// Pure construction over an engine-bound destination and shared call budget.
-/// It grants no privacy permission, transport capability or resource reservation.
-pub struct ModuleRequestSink<'budget> {
-    limits: SinkLimits,
-    budget: &'budget CallBudget,
-    diagnostics: ConstructionDiagnostics,
+/// Engine-owned construction over an admitted destination and shared call budget.
+/// Providers borrow only a view; the engine retains the original terminal owner.
+pub struct ModuleRequestConstruction<'budget> {
+    state: RequestSinkState<'budget>,
+    validator: &'budget dyn ModuleEndpointValidator,
 }
 
-impl<'budget> ModuleRequestSink<'budget> {
+/// Borrowed provider capability, never an owner or a commit/discard handle.
+/// Replacing this view cannot replace the engine's construction state or validator.
+pub struct ModuleRequestSink<'sink, 'budget> {
+    construction: &'sink mut ModuleRequestConstruction<'budget>,
+}
+
+impl<'budget> ModuleRequestConstruction<'budget> {
     #[must_use]
     pub fn new(
         limits: SinkLimits,
         budget: &'budget CallBudget,
-        _validator: &'budget dyn ModuleEndpointValidator,
+        validator: &'budget dyn ModuleEndpointValidator,
     ) -> Self {
         Self {
-            limits,
-            budget,
-            diagnostics: ConstructionDiagnostics::default(),
+            state: RequestSinkState::new(limits, budget),
+            validator,
         }
+    }
+
+    /// Lend construction operations without transferring terminal ownership.
+    #[must_use]
+    pub fn as_sink(&mut self) -> ModuleRequestSink<'_, 'budget> {
+        ModuleRequestSink { construction: self }
     }
 
     #[must_use]
     pub const fn max_outbound_raw_bytes(&self) -> usize {
-        self.limits.max_outbound_raw_bytes
+        self.state.max_outbound_raw_bytes()
     }
 
     /// Reserve before metadata, validate before body, and retain the result.
@@ -39,16 +49,16 @@ impl<'budget> ModuleRequestSink<'budget> {
     /// Records the same fixed build failures and refundable slots as the bidder sink.
     pub fn push_request<M, B>(
         &mut self,
-        _build_metadata: M,
-        _build_body: B,
+        build_metadata: M,
+        build_body: B,
     ) -> Result<(), OutboundBuildError>
     where
         M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
         B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
     {
-        Err(OutboundBuildError::CallBudgetExhausted {
-            max_calls: self.budget.max_calls(),
-        })
+        let validator = self.validator;
+        self.state
+            .push_request(build_metadata, build_body, |url| validator.validate(url))
     }
 
     /// Serialize only after the sink admits metadata and its destination.
@@ -68,40 +78,85 @@ impl<'budget> ModuleRequestSink<'budget> {
     }
 
     pub fn diagnostic(&mut self, diagnostic: ConstructionDiagnostic) {
-        self.diagnostics.push(diagnostic);
+        self.state.diagnostic(diagnostic);
     }
 
     #[must_use]
     pub const fn accepted_count(&self) -> usize {
-        0
+        self.state.accepted_count()
     }
 
     #[must_use]
     pub fn into_outcome(self) -> SinkOutcome {
-        SinkOutcome {
-            accepted: Vec::new(),
-            errors: Vec::with_capacity(MAX_RETAINED_SINK_ERRORS),
-            diagnostics: self.diagnostics,
-            suppressed_error_count: 0,
-            rejected_call_count: 0,
-        }
+        self.state.into_outcome()
     }
 
     #[must_use]
     pub fn into_outcome_discarding_accepted(self) -> SinkOutcome {
-        self.into_outcome()
+        self.state.into_outcome_discarding_accepted()
+    }
+}
+
+impl ModuleRequestSink<'_, '_> {
+    /// Read the installed ceiling without accessing the engine owner.
+    #[must_use]
+    pub const fn max_outbound_raw_bytes(&self) -> usize {
+        self.construction.max_outbound_raw_bytes()
+    }
+
+    /// Construct through the original owner's budget and captured destination.
+    ///
+    /// # Errors
+    /// Records the same fixed, refundable failures as the owned construction.
+    pub fn push_request<M, B>(
+        &mut self,
+        build_metadata: M,
+        build_body: B,
+    ) -> Result<(), OutboundBuildError>
+    where
+        M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
+        B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
+    {
+        self.construction.push_request(build_metadata, build_body)
+    }
+
+    /// Serialize only after the original owner admits the request.
+    ///
+    /// # Errors
+    /// Records the same failures as `push_request` without a second algorithm.
+    pub fn write_json<M, T>(
+        &mut self,
+        build_metadata: M,
+        value: &T,
+    ) -> Result<(), OutboundBuildError>
+    where
+        M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
+        T: serde::Serialize + ?Sized,
+    {
+        self.construction.write_json(build_metadata, value)
+    }
+
+    /// Retain a bounded nonfatal diagnostic without access to terminal ownership.
+    pub fn diagnostic(&mut self, diagnostic: ConstructionDiagnostic) {
+        self.construction.diagnostic(diagnostic);
+    }
+
+    /// Observe accepted requests without receiving requests or their reservations.
+    #[must_use]
+    pub const fn accepted_count(&self) -> usize {
+        self.construction.accepted_count()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ModuleRequestSink;
+    use super::ModuleRequestConstruction;
     use crate::{
         BidderName, BidderRequestInfo, CallBudget, CappedWriter, EndpointRejectReason,
         EndpointValidator, EntryPoint, MAX_RETAINED_SINK_ERRORS, ModuleEndpointValidator,
         OutboundBuildError, OutboundRequestMetaBuilder, OutboundRequestSink, SinkAbort, SinkLimits,
     };
-    use std::cell::Cell;
+    use std::{cell::Cell, mem};
 
     const URL: &str = "https://module.example.test/context";
 
@@ -159,8 +214,8 @@ mod tests {
     fn module_and_bidder_construction_share_one_call_budget_without_fake_module_identity() {
         let budget = CallBudget::new(2);
         let policy = destination(false);
-        let mut module = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
-        module.push_request(meta, body).unwrap();
+        let mut module = ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
+        module.as_sink().push_request(meta, body).unwrap();
         assert_eq!(module.accepted_count(), 1);
         assert_eq!(budget.remaining(), 1);
         let info = BidderRequestInfo::new(
@@ -179,7 +234,7 @@ mod tests {
         bidder.push_request(&info, meta, body).unwrap();
         assert_eq!(budget.remaining(), 0);
         assert_eq!(
-            module.push_request(meta, body),
+            module.as_sink().push_request(meta, body),
             Err(OutboundBuildError::CallBudgetExhausted { max_calls: 2 })
         );
         assert_eq!(policy.calls.get(), 2);
@@ -194,9 +249,9 @@ mod tests {
         let policy = destination(false);
         let metadata = Cell::new(false);
         let body_called = Cell::new(false);
-        let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        let mut sink = ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
         assert_eq!(
-            sink.push_request(
+            sink.as_sink().push_request(
                 |builder| {
                     metadata.set(true);
                     meta(builder)
@@ -224,9 +279,9 @@ mod tests {
         let budget = CallBudget::new(1);
         let policy = destination(true);
         let body_called = Cell::new(false);
-        let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        let mut sink = ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
         assert_eq!(
-            sink.push_request(meta, |writer| {
+            sink.as_sink().push_request(meta, |writer| {
                 body_called.set(true);
                 body(writer)
             }),
@@ -264,9 +319,9 @@ mod tests {
             let budget = CallBudget::new(1);
             let policy = destination(false);
             let body_called = Cell::new(false);
-            let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+            let mut sink = ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
             assert_eq!(
-                sink.push_request(
+                sink.as_sink().push_request(
                     |builder| {
                         if let Some(method) = method {
                             builder.set_method(method)?;
@@ -299,9 +354,10 @@ mod tests {
             for terminal in [Terminal::Abandon, Terminal::Discard, Terminal::Commit] {
                 let budget = CallBudget::new(3);
                 let policy = destination(false);
-                let mut sink = ModuleRequestSink::new(SinkLimits::new(cap, 1), &budget, &policy);
+                let mut sink =
+                    ModuleRequestConstruction::new(SinkLimits::new(cap, 1), &budget, &policy);
                 assert_eq!(sink.max_outbound_raw_bytes(), cap);
-                let built = sink.push_request(meta, body);
+                let built = sink.as_sink().push_request(meta, body);
                 if cap == 1 {
                     assert_eq!(built, Err(OutboundBuildError::OversizeRaw { limit: 1 }));
                     assert_eq!(budget.remaining(), 3);
@@ -337,18 +393,19 @@ mod tests {
     fn module_error_window_preserves_siblings_and_independent_exhaustion_count() {
         let budget = CallBudget::new(1);
         let policy = destination(false);
-        let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        let mut sink = ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
         for _ in 0..MAX_RETAINED_SINK_ERRORS.checked_add(3).unwrap() {
             assert_eq!(
-                sink.push_request(|builder| builder.set_url(URL), body),
+                sink.as_sink()
+                    .push_request(|builder| builder.set_url(URL), body),
                 Err(OutboundBuildError::MissingMethod)
             );
             assert_eq!(budget.remaining(), 1);
         }
-        sink.push_request(meta, body).unwrap();
+        sink.as_sink().push_request(meta, body).unwrap();
         for _ in 0_u8..3_u8 {
             assert_eq!(
-                sink.push_request(meta, body),
+                sink.as_sink().push_request(meta, body),
                 Err(OutboundBuildError::CallBudgetExhausted { max_calls: 1 })
             );
         }
@@ -365,5 +422,49 @@ mod tests {
         assert_eq!(result.suppressed_error_count, 3);
         assert_eq!(result.rejected_call_count, 3);
         assert_eq!(budget.remaining(), 0);
+    }
+
+    #[test]
+    fn replacing_a_borrowed_view_cannot_replace_the_engine_owner() {
+        let original_budget = CallBudget::new(1);
+        let replacement_budget = CallBudget::new(3);
+        let original_policy = destination(true);
+        let replacement_policy = destination(false);
+        let mut original = ModuleRequestConstruction::new(
+            SinkLimits::new(1, 1),
+            &original_budget,
+            &original_policy,
+        );
+        let mut replacement = ModuleRequestConstruction::new(
+            SinkLimits::new(2, 1),
+            &replacement_budget,
+            &replacement_policy,
+        );
+        assert_eq!(original_budget.remaining(), 1);
+        assert_eq!(replacement_budget.remaining(), 3);
+        {
+            let mut view = original.as_sink();
+            let displaced = mem::replace(&mut view, replacement.as_sink());
+            view.push_request(meta, body).unwrap();
+            assert_eq!(view.accepted_count(), 1);
+            assert_eq!(displaced.accepted_count(), 0);
+            assert_eq!(original_budget.remaining(), 1);
+            assert_eq!(replacement_budget.remaining(), 2);
+        }
+        assert_eq!(original.accepted_count(), 0);
+        assert_eq!(original_policy.calls.get(), 0);
+        assert_eq!(replacement_policy.calls.get(), 1);
+        let outcome = original.into_outcome();
+        assert!(outcome.accepted.is_empty());
+        assert!(outcome.errors.is_empty());
+        assert_eq!(original_budget.remaining(), 1);
+        assert_eq!(replacement.accepted_count(), 1);
+        assert!(
+            replacement
+                .into_outcome_discarding_accepted()
+                .accepted
+                .is_empty()
+        );
+        assert_eq!(replacement_budget.remaining(), 3);
     }
 }

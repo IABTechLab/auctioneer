@@ -98,7 +98,7 @@ pub trait AnalyticsProvider: Send + Sync {
         &self,
         facts: &AnalyticsSummary,
         remaining: Duration,
-        sink: &mut ModuleRequestSink<'_>,
+        sink: &mut ModuleRequestSink<'_, '_>,
     ) -> Result<(), ModuleError>;
 
     /// Read a fixed status through the existing sealed response contract.

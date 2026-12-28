@@ -10,7 +10,11 @@ use crate::catalog::{
     CatalogBuildIdentity, CatalogCostError, CatalogRequirements, QualifiedCatalogContribution,
     aggregate_catalog_costs,
 };
-use crate::module_settings;
+use crate::{ModuleConfigError, general, module_applicability, module_settings};
+
+pub use crate::module_applicability::{
+    GeneralStageCounts, ModuleApplicabilityDomain, ModuleDemand, ModuleSelection,
+};
 
 /// One linked implementation's immutable resource owner. Source/build evidence
 /// and the complete qualified Context contribution must be admitted separately.
@@ -42,6 +46,7 @@ pub struct ModuleResourceRequirements<'a> {
     pub catalog: CatalogRequirements<'a>,
     pub contracts: &'a [ModuleContract<'a>],
     pub envelope: ModuleResourceEnvelope,
+    pub domain: ModuleApplicabilityDomain,
 }
 
 /// The complete existing catalog contribution set. Its single Context owner
@@ -51,6 +56,7 @@ pub struct ModuleResourceRecord<'a> {
     pub catalog: &'a [QualifiedCatalogContribution<'a>],
     pub contracts: &'a [ModuleContract<'a>],
     pub envelope: ModuleResourceEnvelope,
+    pub domain: ModuleApplicabilityDomain,
 }
 
 /// Fixed matching failures without evidence contents or operator values.
@@ -61,6 +67,12 @@ pub enum ModuleResourceError {
     EnvelopeMismatch,
     ContractCoverage,
     ContractBinding,
+    DomainMismatch,
+    InvalidDomain,
+    DemandUnavailable,
+    DemandOverflow,
+    DemandExceeded,
+    Config(ModuleConfigError),
     Catalog(CatalogCostError),
 }
 
@@ -75,6 +87,7 @@ pub struct QualifiedModuleResources {
     toolchain_sha256: [u8; 32],
     lock_sha256: [u8; 32],
     envelope: ModuleResourceEnvelope,
+    domain: ModuleApplicabilityDomain,
     catalog_costs: CatalogResourceCosts,
     contracts: Vec<ModuleContract<'static>>,
 }
@@ -113,6 +126,27 @@ impl QualifiedModuleResources {
     #[must_use]
     pub const fn envelope(&self) -> &ModuleResourceEnvelope {
         &self.envelope
+    }
+
+    /// Host-qualified input domain, not another allowance or a physical bound.
+    #[must_use]
+    pub const fn domain(&self) -> &ModuleApplicabilityDomain {
+        &self.domain
+    }
+
+    /// Admit a borrowed measured policy without copying settings or constructing providers.
+    /// The complete Context qualification remains the storage upper-bound premise.
+    ///
+    /// # Errors
+    /// Refuses while the tests-first applicability boundary is not implemented.
+    pub fn admit_demand(&self, demand: &ModuleDemand<'_>) -> Result<(), ModuleResourceError> {
+        module_applicability::admit_demand(
+            &self.domain,
+            &self.contracts,
+            demand,
+            self.catalog_costs.context_per_auction_bytes,
+            general::registrations(),
+        )
     }
 
     /// Check only coverage, not execution permission or request admission.
@@ -157,6 +191,7 @@ fn bind(
         toolchain_sha256: expected.catalog.build.toolchain_sha256,
         lock_sha256: expected.catalog.build.lock_sha256,
         envelope: expected.envelope,
+        domain: expected.domain,
         catalog_costs,
         contracts: linked
             .iter()
@@ -169,7 +204,8 @@ fn bind(
 #[cfg(test)]
 mod tests {
     use super::{
-        ModuleContract, ModuleResourceEnvelope, ModuleResourceError, ModuleResourceRecord,
+        GeneralStageCounts, ModuleApplicabilityDomain, ModuleContract, ModuleDemand,
+        ModuleResourceEnvelope, ModuleResourceError, ModuleResourceRecord,
         ModuleResourceRequirements, QualifiedModuleResources, bind,
     };
     use crate::catalog::{
@@ -340,6 +376,7 @@ mod tests {
             },
             contracts: &CONTRACTS,
             envelope: envelope(),
+            domain: inactive_domain(),
         }
     }
 
@@ -365,6 +402,7 @@ mod tests {
             catalog,
             contracts: &CONTRACTS,
             envelope: envelope(),
+            domain: inactive_domain(),
         }
     }
 
@@ -585,6 +623,7 @@ mod tests {
                 catalog: &rows,
                 contracts: &contracts,
                 envelope: envelope(),
+                domain: inactive_domain(),
             };
             bind(&requirements, Some(&supplied), &LINKED).unwrap()
         };
@@ -603,6 +642,152 @@ mod tests {
         assert_eq!(
             QualifiedModuleResources::try_new(&expected(), Some(&record(&rows))).err(),
             Some(ModuleResourceError::ContractBinding)
+        );
+    }
+
+    fn inactive_domain() -> ModuleApplicabilityDomain {
+        ModuleApplicabilityDomain {
+            settings_data_bytes: 0,
+            settings_list_cells: 0,
+            active_owners: 0,
+            general_stage_entries: GeneralStageCounts {
+                processed_auction_request: 0,
+                bidder_request: 0,
+                raw_bidder_response: 0,
+                all_processed_bid_responses: 0,
+                auction_response: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn qualified_token_retains_the_explicit_domain_without_changing_catalog_totals() {
+        let rows = records();
+        let mut requirements = expected();
+        let mut supplied = record(&rows);
+        requirements.domain.settings_data_bytes = 13;
+        supplied.domain.settings_data_bytes = 13;
+        let checked = bind(&requirements, Some(&supplied), &LINKED).unwrap();
+        assert_eq!(checked.domain().settings_data_bytes, 13);
+        assert_eq!(checked.domain().settings_list_cells, 0);
+        assert_eq!(checked.domain().active_owners, 0);
+        assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
+    }
+
+    #[test]
+    fn qualified_token_admits_an_empty_measured_policy_without_a_new_resource_source() {
+        let rows = records();
+        let mut requirements = expected();
+        let mut supplied = record(&rows);
+        requirements.contracts = &[];
+        supplied.contracts = &[];
+        let checked = QualifiedModuleResources::try_new(&requirements, Some(&supplied)).unwrap();
+        let policy = serde_json::from_value(serde_json::json!({})).unwrap();
+        let demand = ModuleDemand::measure(&policy).expect("an empty policy has finite demand");
+        assert_eq!(checked.admit_demand(&demand), Ok(()));
+        assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
+    }
+
+    #[test]
+    fn the_public_constructor_checks_each_record_domain_dimension_against_unchanged_expectations() {
+        let rows = records();
+        let mut requirements = expected();
+        requirements.contracts = &[];
+        let mut baseline = record(&rows);
+        baseline.contracts = &[];
+        QualifiedModuleResources::try_new(&requirements, Some(&baseline)).unwrap();
+        for field in 0_u8..8 {
+            let mut supplied = record(&rows);
+            supplied.contracts = &[];
+            match field {
+                0 => supplied.domain.settings_data_bytes = 1,
+                1 => supplied.domain.settings_list_cells = 1,
+                2 => supplied.domain.active_owners = 1,
+                3 => {
+                    supplied
+                        .domain
+                        .general_stage_entries
+                        .processed_auction_request = 1
+                }
+                4 => supplied.domain.general_stage_entries.bidder_request = 1,
+                5 => supplied.domain.general_stage_entries.raw_bidder_response = 1,
+                6 => {
+                    supplied
+                        .domain
+                        .general_stage_entries
+                        .all_processed_bid_responses = 1
+                }
+                _ => supplied.domain.general_stage_entries.auction_response = 1,
+            }
+            assert_eq!(
+                QualifiedModuleResources::try_new(&requirements, Some(&supplied)).err(),
+                Some(ModuleResourceError::DomainMismatch),
+                "independently changed production domain field {field}",
+            );
+            assert_eq!(requirements.domain, inactive_domain());
+        }
+    }
+
+    #[test]
+    fn the_public_constructor_refuses_agreeing_domains_beyond_actual_linked_coverage() {
+        let rows = records();
+        for field in 0_u8..6 {
+            let mut requirements = expected();
+            requirements.contracts = &[];
+            match field {
+                0 => requirements.domain.active_owners = 1,
+                1 => {
+                    requirements
+                        .domain
+                        .general_stage_entries
+                        .processed_auction_request = 1
+                }
+                2 => requirements.domain.general_stage_entries.bidder_request = 1,
+                3 => {
+                    requirements
+                        .domain
+                        .general_stage_entries
+                        .raw_bidder_response = 1
+                }
+                4 => {
+                    requirements
+                        .domain
+                        .general_stage_entries
+                        .all_processed_bid_responses = 1
+                }
+                _ => requirements.domain.general_stage_entries.auction_response = 1,
+            }
+            let mut supplied = record(&rows);
+            supplied.contracts = &[];
+            supplied.domain = requirements.domain;
+            assert_eq!(
+                QualifiedModuleResources::try_new(&requirements, Some(&supplied)).err(),
+                Some(ModuleResourceError::InvalidDomain),
+                "independently excessive production domain field {field}",
+            );
+        }
+    }
+
+    #[test]
+    fn production_domain_mismatch_precedes_catalog_aggregation_without_reordering_old_refusals() {
+        let rows = records();
+        let mut requirements = expected();
+        requirements.contracts = &[];
+        let mut supplied = record(&rows[..3]);
+        supplied.contracts = &[];
+        supplied.domain.settings_data_bytes = 1;
+        assert_eq!(
+            QualifiedModuleResources::try_new(&requirements, Some(&supplied)).err(),
+            Some(ModuleResourceError::DomainMismatch),
+        );
+        supplied.envelope.maximum_stack_bytes += 1;
+        assert_eq!(
+            QualifiedModuleResources::try_new(&requirements, Some(&supplied)).err(),
+            Some(ModuleResourceError::EnvelopeMismatch),
+        );
+        assert_eq!(
+            QualifiedModuleResources::try_new(&requirements, None).err(),
+            Some(ModuleResourceError::MissingRecord),
         );
     }
 }

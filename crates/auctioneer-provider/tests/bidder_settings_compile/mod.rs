@@ -54,11 +54,20 @@ fn harness_dirs_with(label: &str, prepare: impl FnOnce(&Path)) -> Harness {
 }
 
 fn cargo_build_with_bidder_dir(harness: &Harness) -> (ExitStatus, String) {
+    cargo_build_with_bidder_dir_features(harness, &[])
+}
+
+fn cargo_build_with_bidder_dir_features(
+    harness: &Harness,
+    features: &[&str],
+) -> (ExitStatus, String) {
     *harness.generated.borrow_mut() = None;
     harness.settings_dependencies.borrow_mut().clear();
-    let output = harness
-        .workspace
-        .cargo("build", &["--lib", "--message-format=json"], true);
+    let mut arguments = vec!["--lib", "--message-format=json"];
+    for &feature in features {
+        arguments.extend(["--features", feature]);
+    }
+    let output = harness.workspace.cargo("build", &arguments, true);
     let mut diagnostic =
         String::from_utf8(output.stderr).expect("Cargo diagnostics must be valid UTF-8");
     for line in output.stdout.split(|byte| *byte == b'\n') {
@@ -391,7 +400,7 @@ mod tests {
             .unwrap();
             write_module_settings_schema(bidder);
         });
-        let (status, stderr) = cargo_build_with_bidder_dir(&harness);
+        let (status, stderr) = cargo_build_with_bidder_dir_features(&harness, &["test-support"]);
         assert!(status.success(), "synthetic settings must build: {stderr}");
         let generated = save_settings(&harness, "semantics");
         execute_consumer(
@@ -441,7 +450,23 @@ mod tests {
             if role == "general" {
                 manifest["stages"] = primary_general_settings_stages();
             } else {
-                manifest["recipient"] = serde_json::json!({"vendor_id": 1_u16, "purposes": [1_u8]});
+                let (recipient, access) = if role == "enrichment" {
+                    (
+                        serde_json::json!({"vendor_id": 1_u16, "purposes": [1_u8],
+                            "legitimate_interests": [2_u8], "special_features": [1_u8]}),
+                        serde_json::json!({"ufpd": "required", "precise_geo": "optional",
+                            "transaction_ids": "omit"}),
+                    )
+                } else {
+                    (
+                        serde_json::json!({"vendor_id": 2_u16, "purposes": [3_u8, 1],
+                            "legitimate_interests": [4_u8], "special_features": [2_u8]}),
+                        serde_json::json!({"ufpd": "omit", "precise_geo": "required",
+                            "transaction_ids": "optional"}),
+                    )
+                };
+                manifest["recipient"] = recipient;
+                manifest["data_access"] = access;
             }
             if key == "fake_sibling_settings" {
                 manifest["resource_contract"] = serde_json::json!("fake_sibling_contract");
@@ -469,7 +494,7 @@ mod tests {
                     13
                 })
             } else {
-                TokenStream::new()
+                recipient_factory_probe(role)
             };
             let source = quote::quote! {
                 use crate::{ModuleConfigError, ModuleConfigInput};
@@ -548,6 +573,81 @@ mod tests {
                     -> Result<(), crate::general::GeneralError>
                 {
                     Err(crate::general::GeneralError::UnsupportedStage)
+                }
+            }
+        }
+    }
+
+    fn recipient_factory_probe(role: &str) -> TokenStream {
+        let type_name = match role {
+            "enrichment" => "Enrichment",
+            "analytics" => "Analytics",
+            _ => panic!("only transmitting roles have recipient factories"),
+        };
+        let family = quote::format_ident!("{role}");
+        let fake = quote::format_ident!("fake_{role}");
+        let view = quote::format_ident!("Fake{type_name}SettingsView");
+        let program = quote::format_ident!("Fake{type_name}Program");
+        let request = quote::format_ident!("{type_name}Request");
+        let response = quote::format_ident!("{type_name}Response");
+        let provider = quote::format_ident!("{type_name}Provider");
+        let factory = quote::format_ident!("create_{role}");
+        let create = quote::format_ident!("create_{role}_with_program");
+        let fallback = format!("https://recipient.example.test/{role}");
+        quote::quote! {
+            use crate::test_support::#fake as recipient_fixture;
+
+            // Compiler-only program: URI controls borrow the existing string;
+            // other controls keep their old meaning and a static destination.
+            fn recipient_settings(settings: Option<&Settings>) -> recipient_fixture::#view<'_> {
+                let control = settings.and_then(|value| value.validation_control.as_deref());
+                recipient_fixture::#view {
+                    endpoint: Some(control.filter(|value|
+                        value.starts_with("https://") || value.starts_with("http://")
+                    ).unwrap_or(#fallback)),
+                    forbid_construction: control == Some("forbid_factory"),
+                }
+            }
+
+            pub fn configured_endpoint<'cfg>(
+                settings: Option<&'cfg Settings>,
+            ) -> Result<crate::ConfiguredEndpoint<'cfg>, crate::ModuleError> {
+                let endpoint = recipient_settings(settings).endpoint
+                    .ok_or(crate::ModuleError::InvalidInput)?;
+                crate::ConfiguredEndpoint::new(endpoint)
+                    .map_err(|_error| crate::ModuleError::InvalidInput)
+            }
+
+            pub fn #factory<'cfg>(settings: Option<&'cfg Settings>)
+                -> Box<dyn crate::#family::#provider + 'cfg>
+            {
+                recipient_fixture::#create(
+                    recipient_settings(settings),
+                    recipient_fixture::#program::Run {
+                        request: recipient_fixture::#request::Send,
+                        response: recipient_fixture::#response::Decode { remaining: None },
+                    },
+                )
+            }
+
+            struct CompilerRecipientDestination<'cfg>(crate::ConfiguredEndpoint<'cfg>);
+
+            impl crate::ModuleEndpointValidator for CompilerRecipientDestination<'_> {
+                fn validate(&self, url: &url::Url) -> Result<(), crate::EndpointRejectReason> {
+                    if url.as_str() == self.0.as_str() {
+                        Ok(())
+                    } else {
+                        Err(crate::EndpointRejectReason::AuthorityMismatch)
+                    }
+                }
+            }
+
+            impl Settings {
+                // Keep the existing consumer dependency closure unchanged.
+                pub fn compiler_recipient_destination(
+                    endpoint: crate::ConfiguredEndpoint<'_>,
+                ) -> impl crate::ModuleEndpointValidator + '_ {
+                    CompilerRecipientDestination(endpoint)
                 }
             }
         }
@@ -949,6 +1049,526 @@ mod tests {
         }
     }
 
+    fn module_list_cell_sibling_controls(
+        aggregate: &str,
+        owner: &str,
+        sibling: Option<&str>,
+    ) -> (TokenStream, TokenStream, TokenStream) {
+        let Some(key) = sibling else {
+            return (TokenStream::new(), TokenStream::new(), TokenStream::new());
+        };
+        let member = quote::format_ident!("{key}");
+        let callback = quote::quote! {
+            {
+                let sibling_probe: ModulePolicy = serde_json::from_value(json!({
+                    #aggregate: {#key: {"settings": {"validation_control": "probe"}}}
+                })).unwrap();
+                assert_eq!(validate_config(&sibling_probe), Err(ModuleConfigError {
+                    field: "fake_validation_calls", reason: "fake_zero"
+                }));
+            }
+        };
+        let document = quote::quote! {
+            document[#aggregate][#key] = json!({"settings": {
+                "blocked_domains": ["unselected", ""], "validation_control": "record"
+            }});
+        };
+        let checks = quote::quote! {
+            assert_eq!(map.projected_list_cells(|selected| selected == #key), Some(2));
+            {
+                let list = map.#member.as_mut().unwrap().settings.blocked_domains.as_mut().unwrap();
+                assert_eq!(list.len(), 2);
+                list.reserve(list.capacity().checked_add(1).unwrap());
+                assert!(list.capacity() > list.len());
+                list.push("another unselected cell".to_owned());
+            }
+            assert_eq!(map.projected_list_cells(|selected| selected == #owner), Some(expected));
+            assert_eq!(map.projected_list_cells(|selected| selected == #key), Some(3));
+            assert_eq!(map.projected_list_cells(|_| true), expected.checked_add(3));
+        };
+        (callback, document, checks)
+    }
+
+    fn module_list_cell_controls() -> TokenStream {
+        let mut roles = Vec::new();
+        for (role, owner, sibling, expected_calls) in [
+            ("enrichment", "fake_enrichment_settings", None, "fake_zero"),
+            ("analytics", "fake_analytics_settings", None, "fake_zero"),
+            (
+                "general",
+                "fake_general_settings",
+                Some("fake_sibling_settings"),
+                "fake_two",
+            ),
+        ] {
+            let family = quote::format_ident!("{role}");
+            let aggregate = format!("{role}_settings");
+            let field = quote::format_ident!("{aggregate}");
+            let primary = quote::format_ident!("{owner}");
+            let sibling_cells = if sibling.is_some() { 2_u64 } else { 0 };
+            let document_mutability = sibling.map(|_| quote::quote! { mut });
+            let (sibling_callback_check, sibling_document, sibling_checks) =
+                module_list_cell_sibling_controls(&aggregate, owner, sibling);
+            roles.push(quote::quote! {{
+                use auctioneer_provider::module_settings::#family::SettingsMap;
+                let probe: ModulePolicy = serde_json::from_value(json!({
+                    #aggregate: {#owner: {"settings": {"validation_control": "probe"}}}
+                })).unwrap();
+                let unchanged_calls = ModuleConfigError { field: "fake_validation_calls", reason: #expected_calls };
+                assert_eq!(validate_config(&probe), Err(unchanged_calls));
+                #sibling_callback_check
+                let absent = SettingsMap::default();
+                assert_eq!(absent.projected_list_cells(|_| true), Some(0));
+                assert_eq!(absent.projected_list_cells(|_| false), Some(0));
+                assert_eq!(absent.projected_list_cells(|selected| selected == #owner), Some(0));
+                let scalar: ModulePolicy = serde_json::from_value(json!({
+                    #aggregate: {#owner: {"settings": {
+                        "threshold": 19_i64, "require_banner": true,
+                        "validation_control": "record", "credential_reference": "ref0"
+                    }}}
+                })).unwrap();
+                assert_eq!(scalar.#field.as_ref().unwrap().projected_list_cells(|_| true), Some(0));
+                assert_eq!(scalar.#field.as_ref().unwrap().projected_list_cells(|selected| selected == #owner), Some(0));
+                for (list, expected) in [
+                    (json!([]), 0_u64),
+                    (json!([""]), 1_u64),
+                    (json!(["", "named", ""]), 3_u64),
+                ] {
+                    let #document_mutability document = json!({#aggregate: {#owner: {"settings": {
+                        "blocked_domains": list, "validation_control": "record",
+                        "threshold": 19_i64, "require_banner": false,
+                        "credential_reference": "ref0"
+                    }}}});
+                    #sibling_document
+                    let mut policy: ModulePolicy = serde_json::from_value(document).unwrap();
+                    let map = policy.#field.as_mut().unwrap();
+                    assert_eq!(map.projected_list_cells(|_| false), Some(0));
+                    assert_eq!(map.projected_list_cells(|selected| selected == "fake_unknown"), Some(0));
+                    assert_eq!(map.projected_list_cells(|selected| selected == #owner), Some(expected));
+                    assert_eq!(map.projected_list_cells(|_| true), expected.checked_add(#sibling_cells));
+                    {
+                        let settings = &mut map.#primary.as_mut().unwrap().settings;
+                        let cells = settings.blocked_domains.as_mut().unwrap();
+                        cells.reserve(cells.capacity().checked_add(1).unwrap());
+                        assert!(cells.capacity() > cells.len());
+                        for cell in cells {
+                            cell.reserve(cell.capacity().checked_add(1).unwrap());
+                            assert!(cell.capacity() > cell.len());
+                            cell.push_str("cell content does not change its count");
+                        }
+                        settings.threshold = Some(-1_i64);
+                        settings.require_banner = Some(true);
+                        settings.credential_reference = Some("another_reference".to_owned());
+                    }
+                    assert_eq!(map.projected_list_cells(|_| false), Some(0));
+                    assert_eq!(map.projected_list_cells(|selected| selected == #owner), Some(expected));
+                    assert_eq!(map.projected_list_cells(|_| true), expected.checked_add(#sibling_cells));
+                    #sibling_checks
+                    let projected = map.project(|selected| selected == #owner);
+                    drop(policy);
+                    assert_eq!(projected.projected_list_cells(|_| true), Some(expected));
+                    assert_eq!(projected.projected_list_cells(|_| false), Some(0));
+                }
+                assert_eq!(validate_config(&probe), Err(unchanged_calls));
+                #sibling_callback_check
+            }});
+        }
+        quote::quote! {
+            fn check_projected_list_cells() {
+                #(#roles)*
+            }
+        }
+    }
+
+    fn recipient_assertion_controls() -> TokenStream {
+        quote::quote! {
+            fn assert_recipient_request(
+                outcome: auctioneer_provider::SinkOutcome,
+                endpoint: &str,
+                expected: serde_json::Value,
+            ) {
+                assert!(outcome.errors.is_empty());
+                assert_eq!(outcome.accepted.len(), 1);
+                let request = &outcome.accepted[0];
+                assert_eq!(request.url(), endpoint);
+                assert_eq!(request.method(), "POST");
+                assert_eq!(request.headers().collect::<Vec<_>>(),
+                    [("Content-Type", "application/json")]);
+                assert!(request.covered_imp_ids().next().is_none());
+                assert!(!request.body().is_empty());
+                assert_eq!(serde_json::from_slice::<serde_json::Value>(request.body()).unwrap(), expected);
+            }
+
+            fn assert_recipient_sentinel(construct: impl FnOnce(), expected: Option<&str>) {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(construct));
+                match expected {
+                    Some(expected) => {
+                        let payload = result.expect_err("only the selected forbidden settings must panic");
+                        assert_eq!(payload.downcast_ref::<&str>().copied(), Some(expected));
+                    }
+                    None => assert!(result.is_ok(), "unrelated or absent controls must not forbid construction"),
+                }
+            }
+
+        }
+    }
+
+    fn recipient_registration_controls() -> TokenStream {
+        quote::quote! {
+                use auctioneer_provider::{
+                    BidderHttpResponse, CallBudget, ModuleError, ModuleRequestConstruction, SinkLimits,
+                };
+                use auctioneer_provider::analytics::{self, AnalyticsOutcome, AnalyticsSummary};
+                use auctioneer_provider::enrichment::{self, ContentContext, ContextualFacts, ContextualPatch};
+                use auctioneer_provider::module_settings::analytics::{
+                    SettingsMap as AnalyticsMap, fake_analytics_settings::Settings as AnalyticsSettings,
+                };
+                use auctioneer_provider::module_settings::enrichment::{
+                    SettingsMap as EnrichmentMap, fake_enrichment_settings::Settings as EnrichmentSettings,
+                };
+                use std::time::Duration;
+
+                let enrichments = enrichment::registrations();
+                let analytics = analytics::registrations();
+                assert_eq!((enrichments.len(), analytics.len()), (1, 1),
+                    "both discovered recipient owners need executable registrations");
+                let enrichment = &enrichments[0];
+                let analytics = &analytics[0];
+                assert_eq!((enrichment.key, enrichment.resource_contract),
+                    ("fake_enrichment_settings", "fake_settings_contract"));
+                assert_eq!((analytics.key, analytics.resource_contract),
+                    ("fake_analytics_settings", "fake_settings_contract"));
+                assert_eq!(serde_json::to_value(&enrichment.data_access).unwrap(),
+                    json!({"ufpd": "required", "precise_geo": "optional", "transaction_ids": "omit"}));
+                assert_eq!(serde_json::to_value(&analytics.data_access).unwrap(),
+                    json!({"ufpd": "omit", "precise_geo": "required", "transaction_ids": "optional"}));
+                for (recipient, vendor, purposes, interests, features) in [
+                    (enrichment.recipient, 1_u16, &[1_u8][..], &[2_u8][..], &[1_u8][..]),
+                    (analytics.recipient, 2_u16, &[3_u8, 1][..], &[4_u8][..], &[2_u8][..]),
+                ] {
+                    assert_eq!(recipient.vendor_id, vendor);
+                    assert_eq!(recipient.purposes, purposes);
+                    assert_eq!(recipient.legitimate_interests, interests);
+                    assert_eq!(recipient.special_features, features);
+                }
+
+                let (enrichment_map, analytics_map) = {
+                    let author: ModulePolicy = serde_json::from_value(json!({
+                        "enrichment_settings": {"fake_enrichment_settings": {"settings": {
+                            "validation_control": "https://recipient.example.test/patch?role=enrichment"
+                        }}},
+                        "analytics_settings": {"fake_analytics_settings": {"settings": {
+                            "validation_control": "https://recipient.example.test/report?role=analytics"
+                        }}}
+                    })).unwrap();
+                    author.validate().unwrap();
+                    validate_config(&author).unwrap();
+                    let enrichment = author.enrichment_settings.as_ref().unwrap();
+                    let analytics = author.analytics_settings.as_ref().unwrap();
+                    let projected_enrichment = enrichment.project(|key| key == "fake_enrichment_settings");
+                    let projected_analytics = analytics.project(|key| key == "fake_analytics_settings");
+                    assert_ne!(enrichment.fake_enrichment_settings.as_ref().unwrap().settings.validation_control.as_ref().unwrap().as_ptr(),
+                        projected_enrichment.fake_enrichment_settings.as_ref().unwrap().settings.validation_control.as_ref().unwrap().as_ptr());
+                    assert_ne!(analytics.fake_analytics_settings.as_ref().unwrap().settings.validation_control.as_ref().unwrap().as_ptr(),
+                        projected_analytics.fake_analytics_settings.as_ref().unwrap().settings.validation_control.as_ref().unwrap().as_ptr());
+                    (projected_enrichment, projected_analytics)
+                };
+                let enrichment_literal = enrichment_map.fake_enrichment_settings.as_ref().unwrap()
+                    .settings.validation_control.as_deref().unwrap();
+                let analytics_literal = analytics_map.fake_analytics_settings.as_ref().unwrap()
+                    .settings.validation_control.as_deref().unwrap();
+                let enrichment_endpoint = (enrichment.endpoint)(Some(&enrichment_map)).unwrap();
+                let analytics_endpoint = (analytics.endpoint)(Some(&analytics_map)).unwrap();
+                assert_eq!(enrichment_endpoint.as_str(), "https://recipient.example.test/patch?role=enrichment");
+                assert_eq!(analytics_endpoint.as_str(), "https://recipient.example.test/report?role=analytics");
+                assert!(std::ptr::eq(enrichment_endpoint.as_str().as_ptr(), enrichment_literal.as_ptr()));
+                assert!(std::ptr::eq(analytics_endpoint.as_str().as_ptr(), analytics_literal.as_ptr()));
+        }
+    }
+
+    fn recipient_forwarding_controls() -> TokenStream {
+        quote::quote! {
+                let enrichment_provider = (enrichment.factory)(Some(&enrichment_map));
+                let analytics_provider = (analytics.factory)(Some(&analytics_map));
+                let remaining = Duration::from_millis(19);
+                let enrichment_budget = CallBudget::new(1);
+                let enrichment_destination = EnrichmentSettings::compiler_recipient_destination(enrichment_endpoint);
+                let mut enrichment_sink = ModuleRequestConstruction::new(
+                    SinkLimits::new(1024, 1), &enrichment_budget, &enrichment_destination);
+                assert_eq!(enrichment_provider.make_requests(&ContextualFacts {
+                    site_domain: Some("publisher.example"), content_context: Some(ContentContext::Text),
+                }, remaining, &mut enrichment_sink.as_sink()), Ok(()));
+                assert_eq!(enrichment_sink.accepted_count(), 1);
+                assert_eq!(enrichment_budget.remaining(), 0);
+                assert_recipient_request(enrichment_sink.into_outcome(), enrichment_literal,
+                    json!({"site_domain": "publisher.example", "content_context": 5_i64}));
+
+                let analytics_budget = CallBudget::new(1);
+                let analytics_destination = AnalyticsSettings::compiler_recipient_destination(analytics_endpoint);
+                let mut analytics_sink = ModuleRequestConstruction::new(
+                    SinkLimits::new(1024, 1), &analytics_budget, &analytics_destination);
+                let summary = AnalyticsSummary::new(
+                    AnalyticsOutcome::Bids, 5, 3, 3, 2, Duration::from_millis(17)).unwrap();
+                assert_eq!(analytics_provider.make_requests(&summary, remaining, &mut analytics_sink.as_sink()), Ok(()));
+                assert_eq!(analytics_sink.accepted_count(), 1);
+                assert_eq!(analytics_budget.remaining(), 0);
+                assert_recipient_request(analytics_sink.into_outcome(), analytics_literal,
+                    json!({"outcome": "bids", "admitted": 5_u32, "attempted": 3_u32,
+                        "successful": 3_u32, "failed": 2_u32,
+                        "elapsed": {"secs": 0_u64, "nanos": 17_000_000_u32}}));
+
+                let patch = BidderHttpResponse::new(200, vec![],
+                    serde_json::to_vec(&json!({"id": "5"})).unwrap()).within_node_budget(16);
+                assert_eq!(enrichment_provider.make_patch(&patch, remaining), Ok(ContextualPatch {
+                    site_content_context: Some(ContentContext::Text),
+                }));
+                assert_eq!(enrichment_provider.make_patch(&patch, remaining), Err(ModuleError::InvalidResponse));
+                assert!(patch.parse_bid_response().is_err());
+                let delivered = BidderHttpResponse::new(200, vec![],
+                    serde_json::to_vec(&json!({"id": "delivered"})).unwrap()).within_node_budget(16);
+                assert_eq!(analytics_provider.read_status(&delivered, remaining), Ok(()));
+                assert_eq!(analytics_provider.read_status(&delivered, remaining), Err(ModuleError::InvalidResponse));
+                assert!(delivered.parse_bid_response().is_err());
+        }
+    }
+
+    fn recipient_sentinel_controls() -> TokenStream {
+        quote::quote! {
+                for enrichment_forbidden in [false, true] {
+                    for analytics_forbidden in [false, true] {
+                        let policy: ModulePolicy = serde_json::from_value(json!({
+                            "enrichment_settings": {"fake_enrichment_settings": {"settings": {
+                                "validation_control": if enrichment_forbidden { "forbid_factory" } else { "forbid_factory_suffix" }
+                            }}},
+                            "analytics_settings": {"fake_analytics_settings": {"settings": {
+                                "validation_control": if analytics_forbidden { "forbid_factory" } else { "forbid_factory_suffix" }
+                            }}}
+                        })).unwrap();
+                        policy.validate().unwrap();
+                        validate_config(&policy).unwrap();
+                        assert_eq!((enrichment.endpoint)(policy.enrichment_settings.as_ref()).unwrap().as_str(),
+                            "https://recipient.example.test/enrichment");
+                        assert_eq!((analytics.endpoint)(policy.analytics_settings.as_ref()).unwrap().as_str(),
+                            "https://recipient.example.test/analytics");
+                        assert_recipient_sentinel(|| {
+                            let _provider = (enrichment.factory)(policy.enrichment_settings.as_ref());
+                        }, enrichment_forbidden.then_some("fake_enrichment_forbidden_construction"));
+                        assert_recipient_sentinel(|| {
+                            let _provider = (analytics.factory)(policy.analytics_settings.as_ref());
+                        }, analytics_forbidden.then_some("fake_analytics_forbidden_construction"));
+                    }
+                }
+                let empty_enrichment = EnrichmentMap::default();
+                for selected in [None, Some(&empty_enrichment)] {
+                    assert_eq!((enrichment.endpoint)(selected).unwrap().as_str(), "https://recipient.example.test/enrichment");
+                    assert_recipient_sentinel(|| { let _provider = (enrichment.factory)(selected); }, None);
+                }
+                let empty_analytics = AnalyticsMap::default();
+                for selected in [None, Some(&empty_analytics)] {
+                    assert_eq!((analytics.endpoint)(selected).unwrap().as_str(), "https://recipient.example.test/analytics");
+                    assert_recipient_sentinel(|| { let _provider = (analytics.factory)(selected); }, None);
+                }
+                let invalid: ModulePolicy = serde_json::from_value(json!({
+                    "enrichment_settings": {"fake_enrichment_settings": {"settings": {
+                        "validation_control": "https://canary@recipient.example.test/patch"
+                    }}},
+                    "analytics_settings": {"fake_analytics_settings": {"settings": {
+                        "validation_control": "https://canary@recipient.example.test/report"
+                    }}}
+                })).unwrap();
+                assert_eq!((enrichment.endpoint)(invalid.enrichment_settings.as_ref()).err(), Some(ModuleError::InvalidInput));
+                assert_eq!((analytics.endpoint)(invalid.analytics_settings.as_ref()).err(), Some(ModuleError::InvalidInput));
+        }
+    }
+
+    fn module_demand_controls() -> TokenStream {
+        let fixture = module_demand_fixture_controls();
+        let measurement = module_demand_measurement_controls();
+        let execution = module_demand_execution_controls();
+        quote::quote! { #fixture #measurement #execution }
+    }
+
+    fn module_recipient_controls() -> TokenStream {
+        let assertions = recipient_assertion_controls();
+        let registration = recipient_registration_controls();
+        let forwarding = recipient_forwarding_controls();
+        let sentinel = recipient_sentinel_controls();
+        quote::quote! {
+            #assertions
+            fn check_generated_recipient_callbacks() {
+                #registration
+                #forwarding
+                #sentinel
+            }
+        }
+    }
+
+    fn module_demand_fixture_controls() -> TokenStream {
+        quote::quote! {
+            fn assert_demand_callback_counts() {
+                for (field, owner, expected) in [
+                    ("enrichment_settings", "fake_enrichment_settings", "fake_zero"),
+                    ("analytics_settings", "fake_analytics_settings", "fake_zero"),
+                    ("general_settings", "fake_general_settings", "fake_two"),
+                    ("general_settings", "fake_sibling_settings", "fake_zero"),
+                ] {
+                    let probe: ModulePolicy = serde_json::from_value(json!({
+                        (field): {(owner): {"settings": {"validation_control": "probe"}}}
+                    })).unwrap();
+                    assert_eq!(validate_config(&probe), Err(ModuleConfigError {
+                        field: "fake_validation_calls", reason: expected,
+                    }));
+                }
+            }
+
+            fn demand_policy(record: bool) -> ModulePolicy {
+                serde_json::from_value(json!({
+                    "enrichment": ["fake_enrichment_settings"],
+                    "analytics": ["fake_analytics_settings"],
+                    "general": {
+                        "bidder_request": ["fake_general_settings"],
+                        "raw_bidder_response": ["fake_general_settings"]
+                    },
+                    "request_timing": {
+                        "minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64
+                    },
+                    "analytics_timing": {"total_lifetime_ms": 31_u64},
+                    "enrichment_settings": {"fake_enrichment_settings": {"settings": {
+                        "validation_control": if record { "record" } else { "ab" },
+                        "blocked_domains": ["", "xy"]
+                    }}},
+                    "analytics_settings": {"fake_analytics_settings": {"settings": {
+                        "validation_control": if record { "record" } else { "q" },
+                        "blocked_domains": ["z"]
+                    }}},
+                    "general_settings": {
+                        "fake_general_settings": {"settings": {
+                            "validation_control": if record { "record" } else { "r" },
+                            "blocked_domains": [""]
+                        }},
+                        "fake_sibling_settings": {"settings": {
+                            "validation_control": "unselected_control",
+                            "blocked_domains": ["unselected larger payload", "", "another cell"]
+                        }}
+                    }
+                })).unwrap()
+            }
+
+        }
+    }
+
+    fn module_demand_measurement_controls() -> TokenStream {
+        quote::quote! {
+            fn assert_generated_module_demand(policy: &ModulePolicy, expected_bytes: u64) {
+                use auctioneer_provider::module_resources::ModuleDemand;
+
+                let before = serde_json::to_value(policy).unwrap();
+                let enrichment = &policy.enrichment_settings.as_ref().unwrap()
+                    .fake_enrichment_settings.as_ref().unwrap().settings;
+                let analytics = &policy.analytics_settings.as_ref().unwrap()
+                    .fake_analytics_settings.as_ref().unwrap().settings;
+                let general = &policy.general_settings.as_ref().unwrap()
+                    .fake_general_settings.as_ref().unwrap().settings;
+                let source_pointers = (
+                    enrichment.validation_control.as_ref().unwrap().as_ptr(),
+                    enrichment.blocked_domains.as_ref().unwrap().as_ptr(),
+                    analytics.validation_control.as_ref().unwrap().as_ptr(),
+                    analytics.blocked_domains.as_ref().unwrap().as_ptr(),
+                    general.validation_control.as_ref().unwrap().as_ptr(),
+                    general.blocked_domains.as_ref().unwrap().as_ptr(),
+                );
+                assert_demand_callback_counts();
+                let result = ModuleDemand::measure(policy);
+                assert_demand_callback_counts();
+                let demand = result.expect("the public boundary must measure the actual selected generated settings");
+                let measured = demand.measured();
+                assert_eq!(measured.settings_data_bytes, expected_bytes);
+                assert_eq!(measured.settings_list_cells, 4);
+                assert_eq!(measured.active_owners, 3, "General is one owner despite two selected stages");
+                let stages = &measured.general_stage_entries;
+                assert_eq!((stages.processed_auction_request, stages.bidder_request,
+                    stages.raw_bidder_response, stages.all_processed_bid_responses,
+                    stages.auction_response), (0, 1, 1, 0, 0));
+                assert_eq!(serde_json::to_value(policy).unwrap(), before);
+                assert_eq!((
+                    enrichment.validation_control.as_ref().unwrap().as_ptr(),
+                    enrichment.blocked_domains.as_ref().unwrap().as_ptr(),
+                    analytics.validation_control.as_ref().unwrap().as_ptr(),
+                    analytics.blocked_domains.as_ref().unwrap().as_ptr(),
+                    general.validation_control.as_ref().unwrap().as_ptr(),
+                    general.blocked_domains.as_ref().unwrap().as_ptr(),
+                ), source_pointers);
+            }
+
+            fn widen_demand_source_capacity(control: &mut String, cells: &mut Vec<String>) {
+                control.reserve(control.capacity().checked_add(1).unwrap());
+                assert!(control.capacity() > control.len());
+                cells.reserve(cells.capacity().checked_add(1).unwrap());
+                assert!(cells.capacity() > cells.len());
+                for cell in cells {
+                    cell.reserve(cell.capacity().checked_add(1).unwrap());
+                    assert!(cell.capacity() > cell.len());
+                }
+            }
+
+        }
+    }
+
+    fn module_demand_execution_controls() -> TokenStream {
+        quote::quote! {
+            fn check_generated_module_demand() {
+                let mut policy = demand_policy(false);
+                policy.validate().unwrap();
+                validate_config(&policy).unwrap();
+                {
+                    let sibling = &mut policy.general_settings.as_mut().unwrap()
+                        .fake_sibling_settings.as_mut().unwrap().settings;
+                    assert_eq!(sibling.validation_control.as_deref(), Some("unselected_control"));
+                    sibling.validation_control = Some("record".to_owned());
+                }
+                assert_eq!(policy.enrichment_settings.as_ref().unwrap()
+                    .projected_data_bytes(|_| true), Some(52));
+                assert_eq!(policy.analytics_settings.as_ref().unwrap()
+                    .projected_data_bytes(|_| true), Some(26));
+                assert_eq!(policy.general_settings.as_ref().unwrap()
+                    .projected_data_bytes(|key| key == "fake_general_settings"), Some(25));
+                assert_generated_module_demand(&policy, 103);
+                {
+                    let sibling = &mut policy.general_settings.as_mut().unwrap()
+                        .fake_sibling_settings.as_mut().unwrap().settings;
+                    assert_eq!(sibling.validation_control.as_deref(), Some("record"));
+                    let cells = sibling.blocked_domains.as_mut().unwrap();
+                    assert_eq!(cells.len(), 3);
+                    cells.push("additional unselected payload".to_owned());
+                    sibling.credential_reference = Some("unselected_reference".to_owned());
+                }
+                assert_generated_module_demand(&policy, 103);
+                {
+                    let settings = &mut policy.enrichment_settings.as_mut().unwrap()
+                        .fake_enrichment_settings.as_mut().unwrap().settings;
+                    widen_demand_source_capacity(settings.validation_control.as_mut().unwrap(),
+                        settings.blocked_domains.as_mut().unwrap());
+                }
+                {
+                    let settings = &mut policy.analytics_settings.as_mut().unwrap()
+                        .fake_analytics_settings.as_mut().unwrap().settings;
+                    widen_demand_source_capacity(settings.validation_control.as_mut().unwrap(),
+                        settings.blocked_domains.as_mut().unwrap());
+                }
+                {
+                    let settings = &mut policy.general_settings.as_mut().unwrap()
+                        .fake_general_settings.as_mut().unwrap().settings;
+                    widen_demand_source_capacity(settings.validation_control.as_mut().unwrap(),
+                        settings.blocked_domains.as_mut().unwrap());
+                }
+                assert_generated_module_demand(&policy, 103);
+                let recording = demand_policy(true);
+                recording.validate().unwrap();
+                assert_generated_module_demand(&recording, 117);
+            }
+        }
+    }
+
     fn assert_module_settings_consumer(harness: &Harness) {
         let membership_controls = module_membership_controls();
         let callback_controls = module_callback_controls();
@@ -958,6 +1578,9 @@ mod tests {
         let general_data_controls = module_data_demand_general_controls();
         let role_data_controls = module_data_demand_role_controls();
         let data_callback_controls = module_data_demand_callback_controls();
+        let recipient_controls = module_recipient_controls();
+        let list_cell_controls = module_list_cell_controls();
+        let demand_controls = module_demand_controls();
         let source = quote::quote! {
             use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
             use auctioneer_provider::ModuleConfigError;
@@ -966,6 +1589,9 @@ mod tests {
             #general_data_controls
             #role_data_controls
             #data_callback_controls
+            #recipient_controls
+            #list_cell_controls
+            #demand_controls
             fn main() {
                 let wire = json!({
                     "general": {"bidder_request": ["fake_general_settings"]},
@@ -1018,6 +1644,12 @@ mod tests {
                 policy.general.bidder_request.clear();
                 policy.general_settings.as_mut().unwrap().fake_general_settings.as_mut().unwrap().settings.credential_reference = Some(String::new());
                 policy.validate().expect_err("inactive supplied settings are still validated");
+                let list_cells = std::panic::catch_unwind(check_projected_list_cells as fn());
+                let recipients = std::panic::catch_unwind(check_generated_recipient_callbacks as fn());
+                let demand = std::panic::catch_unwind(check_generated_module_demand as fn());
+                assert!(list_cells.is_ok(), "generated list-cell measurement controls must pass");
+                assert!(recipients.is_ok(), "generated recipient registration controls must pass");
+                assert!(demand.is_ok(), "generated module-demand measurement controls must pass");
                 println!("settings consumer passed");
             }
         }.to_string();

@@ -1,5 +1,51 @@
 //! Real sink output and refund controls for the canonical analytics fake.
 
+use super::{AnalyticsRequest, FakeAnalytics, FakeAnalyticsProgram};
+use crate::analytics::AnalyticsSummary;
+use crate::module_contract::ModuleError;
+use crate::sink::ModuleRequestSink;
+use std::time::Duration;
+
+pub(super) fn make_requests(
+    provider: &FakeAnalytics<'_>,
+    facts: &AnalyticsSummary,
+    remaining: Duration,
+    sink: &mut ModuleRequestSink<'_, '_>,
+) -> Result<(), ModuleError> {
+    let FakeAnalyticsProgram::Run { request, .. } = &provider.program else {
+        return Err(ModuleError::Unsupported);
+    };
+    match request {
+        AnalyticsRequest::Fail(error) => return Err(*error),
+        AnalyticsRequest::Expect {
+            summary,
+            remaining: expected,
+        } if summary != facts || *expected != remaining => {
+            return Err(ModuleError::InvalidInput);
+        }
+        AnalyticsRequest::Send
+        | AnalyticsRequest::Expect { .. }
+        | AnalyticsRequest::SendThenFail(_) => {}
+    }
+    let endpoint = provider
+        .settings
+        .endpoint
+        .ok_or(ModuleError::InvalidInput)?;
+    sink.write_json(
+        |meta| {
+            meta.set_method("POST")?;
+            meta.set_url(endpoint)?;
+            meta.header("Content-Type", "application/json")
+        },
+        facts,
+    )
+    .map_err(|_error| ModuleError::ConstructionFailed)?;
+    if let AnalyticsRequest::SendThenFail(error) = request {
+        return Err(*error);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{
@@ -9,7 +55,7 @@ mod tests {
     use crate::analytics::{AnalyticsOutcome, AnalyticsProvider, AnalyticsSummary};
     use crate::endpoint_validator::ModuleEndpointValidator;
     use crate::module_contract::ModuleError;
-    use crate::sink::ModuleRequestSink;
+    use crate::sink::ModuleRequestConstruction;
     use crate::{CallBudget, EndpointRejectReason, OutboundBuildError, SinkLimits};
     use serde_json::json;
     use std::time::Duration;
@@ -62,9 +108,10 @@ mod tests {
         };
         let provider = create_analytics(Some(&settings));
         let budget = CallBudget::new(1);
-        let mut sink = ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
+        let mut sink =
+            ModuleRequestConstruction::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
         assert_eq!(
-            provider.make_requests(&summary(), REMAINING, &mut sink),
+            provider.make_requests(&summary(), REMAINING, &mut sink.as_sink()),
             Ok(())
         );
         assert_eq!(sink.accepted_count(), 1);
@@ -179,10 +226,13 @@ mod tests {
             )
             .unwrap();
             let budget = CallBudget::new(1);
-            let mut sink =
-                ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
+            let mut sink = ModuleRequestConstruction::new(
+                SinkLimits::new(1024, 1),
+                &budget,
+                &ExactDestination,
+            );
             assert_eq!(
-                provider.make_requests(&actual, remaining, &mut sink),
+                provider.make_requests(&actual, remaining, &mut sink.as_sink()),
                 expected
             );
             let outcome = sink.into_outcome();
@@ -199,13 +249,16 @@ mod tests {
             ModuleError::ConstructionFailed,
         ] {
             let budget = CallBudget::new(1);
-            let mut sink =
-                ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
+            let mut sink = ModuleRequestConstruction::new(
+                SinkLimits::new(1024, 1),
+                &budget,
+                &ExactDestination,
+            );
             assert_eq!(
                 provider(AnalyticsRequest::Fail(error)).make_requests(
                     &summary(),
                     REMAINING,
-                    &mut sink
+                    &mut sink.as_sink()
                 ),
                 Err(error)
             );
@@ -218,16 +271,17 @@ mod tests {
     #[test]
     fn semantic_failure_leaves_staged_siblings_for_engine_discard_and_refund() {
         let budget = CallBudget::new(2);
-        let mut sink = ModuleRequestSink::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
+        let mut sink =
+            ModuleRequestConstruction::new(SinkLimits::new(1024, 1), &budget, &ExactDestination);
         provider(AnalyticsRequest::Send)
-            .make_requests(&summary(), REMAINING, &mut sink)
+            .make_requests(&summary(), REMAINING, &mut sink.as_sink())
             .unwrap();
         assert_eq!(sink.accepted_count(), 1);
         assert_eq!(
             provider(AnalyticsRequest::SendThenFail(ModuleError::InvalidResponse)).make_requests(
                 &summary(),
                 REMAINING,
-                &mut sink
+                &mut sink.as_sink()
             ),
             Err(ModuleError::InvalidResponse)
         );
@@ -273,9 +327,9 @@ mod tests {
             let provider = create_analytics(Some(&settings));
             let budget = CallBudget::new(calls);
             let mut sink =
-                ModuleRequestSink::new(SinkLimits::new(cap, 1), &budget, &ExactDestination);
+                ModuleRequestConstruction::new(SinkLimits::new(cap, 1), &budget, &ExactDestination);
             assert_eq!(
-                provider.make_requests(&summary(), REMAINING, &mut sink),
+                provider.make_requests(&summary(), REMAINING, &mut sink.as_sink()),
                 Err(ModuleError::ConstructionFailed)
             );
             let outcome = sink.into_outcome();

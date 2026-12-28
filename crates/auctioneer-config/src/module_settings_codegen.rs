@@ -4,12 +4,14 @@ use crate::bidder_settings_codegen::object_decoder;
 use crate::module_discovery::Discovery;
 use crate::module_manifest::{Adapter, Manifest, SettingKind};
 use crate::modules::{
-    GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStage, Role,
+    Access, GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStage,
+    Role,
 };
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use std::collections::BTreeSet;
 use std::path::Path;
+use syn::Error;
 
 /// Render closed settings objects for linked role owners, with no instance tags.
 ///
@@ -136,19 +138,118 @@ pub fn render_sources(
         let source = path.to_str().ok_or("non UTF-8 module source path")?;
         owners.push(quote! { #[path = #source] pub(crate) mod #name; });
     }
-    let registrations = if role == Role::General {
-        let entries = rows
-            .iter()
-            .map(|row| render_general_registration(row))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
-        quote! { const COMPILED_GENERAL: &[GeneralRegistration] = &[#(#entries),*]; }
-    } else {
-        TokenStream::new()
+    let registrations = match role {
+        Role::General => {
+            let entries = rows
+                .iter()
+                .map(|row| render_general_registration(row))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            quote! { const COMPILED_GENERAL: &[GeneralRegistration] = &[#(#entries),*]; }
+        }
+        Role::Enrichment | Role::Analytics => {
+            let entries = rows
+                .iter()
+                .map(|row| render_recipient_registration(row))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            if role == Role::Enrichment {
+                quote! { const COMPILED_ENRICHMENT: &[EnrichmentRegistration] = &[#(#entries),*]; }
+            } else {
+                quote! { const COMPILED_ANALYTICS: &[AnalyticsRegistration] = &[#(#entries),*]; }
+            }
+        }
     };
     let source: syn::File =
         syn::parse2(quote! { #(#owners)* #registrations }).map_err(|error| error.to_string())?;
     Ok(quote! { #source }.to_string())
+}
+
+fn render_recipient_registration(row: &Manifest) -> Result<TokenStream, Error> {
+    let (registration, factory, provider, create) = match row.role {
+        Role::Enrichment => (
+            quote! { EnrichmentRegistration },
+            quote! { EnrichmentFactory },
+            quote! { EnrichmentProvider },
+            quote! { create_enrichment },
+        ),
+        Role::Analytics => (
+            quote! { AnalyticsRegistration },
+            quote! { AnalyticsFactory },
+            quote! { AnalyticsProvider },
+            quote! { create_analytics },
+        ),
+        Role::General => {
+            return Err(Error::new(
+                Span::call_site(),
+                "General must not declare a recipient registration",
+            ));
+        }
+    };
+    let owner = syn::parse_str::<syn::Ident>(&row.key)?;
+    let family = syn::parse_str::<syn::Ident>(row.role.name())?;
+    let key = row.key.as_str();
+    let resource_contract = row.resource_contract.as_str();
+    let recipient = row.recipient.as_ref().ok_or_else(|| {
+        Error::new(
+            Span::call_site(),
+            "transmitting module requires a recipient",
+        )
+    })?;
+    let vendor_id = recipient.vendor_id;
+    let purposes = &recipient.purposes;
+    let legitimate_interests = &recipient.legitimate_interests;
+    let special_features = &recipient.special_features;
+    let access = row.data_access.as_ref();
+    let ufpd = recipient_access(access.map_or(Access::Omit, |value| value.ufpd));
+    let precise_geo = recipient_access(access.map_or(Access::Omit, |value| value.precise_geo));
+    let transaction_ids =
+        recipient_access(access.map_or(Access::Omit, |value| value.transaction_ids));
+    Ok(quote! {
+        #registration {
+            key: #key, resource_contract: #resource_contract,
+            data_access: {
+                use ::auctioneer_config::modules::{Access, DataAccess};
+                DataAccess {
+                    ufpd: #ufpd, precise_geo: #precise_geo, transaction_ids: #transaction_ids,
+                }
+            },
+            recipient: {
+                use ::auctioneer_config::modules::RecipientRequirements;
+                RecipientRequirements {
+                    vendor_id: #vendor_id, purposes: &[#(#purposes),*],
+                    legitimate_interests: &[#(#legitimate_interests),*],
+                    special_features: &[#(#special_features),*],
+                }
+            },
+            endpoint: {
+                use crate::module_settings::#family::SettingsMap;
+                fn resolve<'cfg>(settings: Option<&'cfg SettingsMap>) -> Result<crate::ConfiguredEndpoint<'cfg>, crate::ModuleError> {
+                    use crate::module_settings::#family::#owner::Settings;
+                    let resolve: crate::ModuleEndpointResolver<Settings> = #owner::configured_endpoint;
+                    resolve(settings.and_then(|entries| entries.#owner.as_ref()).map(|entry| &entry.settings))
+                }
+                resolve
+            },
+            factory: {
+                use crate::module_settings::#family::SettingsMap;
+                fn create<'cfg>(settings: Option<&'cfg SettingsMap>) -> Box<dyn #provider + 'cfg> {
+                    use crate::module_settings::#family::#owner::Settings;
+                    let factory: #factory<Settings> = #owner::#create;
+                    factory(settings.and_then(|entries| entries.#owner.as_ref()).map(|entry| &entry.settings))
+                }
+                create
+            },
+        }
+    })
+}
+
+fn recipient_access(access: Access) -> TokenStream {
+    match access {
+        Access::Omit => quote! { Access::Omit },
+        Access::Optional => quote! { Access::Optional },
+        Access::Required => quote! { Access::Required },
+    }
 }
 
 fn render_general_registration(row: &Manifest) -> Result<TokenStream, syn::Error> {
@@ -394,6 +495,17 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
                 #[doc = "Returns None on checked size overflow; the caller must refuse before copying."]
                 #[must_use]
                 #data_size
+
+                #[doc = "Count selected initialized string-list elements before copying settings."]
+                #[doc = "Empty strings count as cells; other fields and spare capacity do not."]
+                #[doc = "This does not clone settings, invoke owners or grant resource admission."]
+                #[doc = "Returns None on checked count overflow; the caller must refuse before copying."]
+                #[must_use]
+                pub fn projected_list_cells<F>(&self, _selected: F) -> Option<u64>
+                where F: Fn(&str) -> bool {
+                    let _: &Self = self;
+                    Some(0)
+                }
             }
             impl<'de> ::serde::Deserialize<'de> for SettingsMap {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -605,6 +717,31 @@ mod tests {
                 (record.ident == name).then_some(&record.fields)
             })
             .unwrap()
+    }
+
+    fn settings_map_method<'a>(items: &'a [syn::Item], name: &str) -> &'a syn::ImplItemFn {
+        let methods = items
+            .iter()
+            .filter_map(|item| {
+                let syn::Item::Impl(implementation) = item else {
+                    return None;
+                };
+                let syn::Type::Path(owner) = implementation.self_ty.as_ref() else {
+                    return None;
+                };
+                (implementation.trait_.is_none() && owner.path.is_ident("SettingsMap"))
+                    .then_some(implementation)
+            })
+            .flat_map(|implementation| &implementation.items)
+            .filter_map(|item| {
+                let syn::ImplItem::Fn(method) = item else {
+                    return None;
+                };
+                (method.sig.ident == name).then_some(method)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(methods.len(), 1, "one generated {name} method is required");
+        methods[0]
     }
 
     fn registration_entries(items: &[syn::Item]) -> &syn::ExprArray {
@@ -987,6 +1124,110 @@ mod tests {
         );
         assert!(fields(child(&generated.items, "analytics"), "SettingsMap").is_empty());
         assert!(fields(child(&generated.items, "enrichment"), "SettingsMap").is_empty());
+    }
+
+    #[test]
+    fn list_cell_measurement_counts_only_selected_list_lengths_with_checked_u64_arithmetic() {
+        for role in [Role::Enrichment, Role::Analytics, Role::General] {
+            let fixture = Fixture::new();
+            for key in ["fake_alpha", "fake_zulu", "fake_scalar"] {
+                let owner = fixture.add(role, key);
+                Fixture::edit(&owner, role, |row| {
+                    row["settings"] = json!({"fields": {
+                        "validation_control": "optional_string",
+                        "credential_reference": "optional_secret_reference",
+                        "threshold": "optional_i64", "require_banner": "optional_bool"
+                    }});
+                    if key != "fake_scalar" {
+                        row["settings"]["fields"]["blocked_domains"] =
+                            json!("optional_string_list");
+                    }
+                });
+            }
+            fixture.add(role, "fake_settings_free");
+            let found = scan(fixture.root()).unwrap();
+            let generated =
+                syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap()).unwrap();
+            let method =
+                settings_map_method(child(&generated.items, role.name()), "projected_list_cells");
+            assert!(matches!(method.vis, syn::Visibility::Public(_)));
+            assert!(
+                method
+                    .attrs
+                    .iter()
+                    .any(|attribute| attribute.path().is_ident("must_use"))
+            );
+            let expected: syn::ImplItemFn = syn::parse_quote! {
+                pub fn projected_list_cells<F>(&self, selected: F) -> Option<u64>
+                where F: Fn(&str) -> bool {
+                    let mut cells = 0_u64;
+                    if selected(stringify!(fake_alpha)) && let Some(entry) = self.fake_alpha.as_ref() {
+                        if let Some(values) = entry.settings.blocked_domains.as_ref() {
+                            cells = cells.checked_add(u64::try_from(values.len()).ok()?)?;
+                        }
+                    }
+                    if selected(stringify!(fake_zulu)) && let Some(entry) = self.fake_zulu.as_ref() {
+                        if let Some(values) = entry.settings.blocked_domains.as_ref() {
+                            cells = cells.checked_add(u64::try_from(values.len()).ok()?)?;
+                        }
+                    }
+                    Some(cells)
+                }
+            };
+            assert_eq!(
+                method.sig.to_token_stream().to_string(),
+                expected.sig.to_token_stream().to_string()
+            );
+            assert_eq!(
+                method.block.to_token_stream().to_string(),
+                expected.block.to_token_stream().to_string(),
+                "measurement must not size strings, inspect spare capacity, clone, serialize or invoke owners"
+            );
+        }
+    }
+
+    #[test]
+    fn list_cell_measurement_is_zero_for_empty_settings_free_and_scalar_only_maps() {
+        for role in [Role::Enrichment, Role::Analytics, Role::General] {
+            for populated in [false, true] {
+                let fixture = Fixture::new();
+                if populated {
+                    fixture.add(role, "fake_settings_free");
+                    let owner = fixture.add(role, "fake_scalar");
+                    Fixture::edit(&owner, role, |row| {
+                        row["settings"] = json!({"fields": {
+                            "validation_control": "optional_string",
+                            "credential_reference": "optional_secret_reference",
+                            "threshold": "optional_i64", "require_banner": "optional_bool"
+                        }});
+                    });
+                }
+                let found = scan(fixture.root()).unwrap();
+                let generated =
+                    syn::parse_file(&render(&found, Adapter::Axum, &BTreeSet::new()).unwrap())
+                        .unwrap();
+                let method = settings_map_method(
+                    child(&generated.items, role.name()),
+                    "projected_list_cells",
+                );
+                assert!(matches!(method.vis, syn::Visibility::Public(_)));
+                let expected: syn::ImplItemFn = syn::parse_quote! {
+                    pub fn projected_list_cells<F>(&self, _selected: F) -> Option<u64>
+                    where F: Fn(&str) -> bool {
+                        let _: &Self = self;
+                        Some(0)
+                    }
+                };
+                assert_eq!(
+                    method.sig.to_token_stream().to_string(),
+                    expected.sig.to_token_stream().to_string()
+                );
+                assert_eq!(
+                    method.block.to_token_stream().to_string(),
+                    expected.block.to_token_stream().to_string()
+                );
+            }
+        }
     }
 
     #[test]
