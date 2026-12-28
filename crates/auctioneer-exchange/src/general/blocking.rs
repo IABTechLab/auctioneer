@@ -916,9 +916,9 @@ mod tests {
             serde_json::to_value(&input).unwrap()["imp"][0]["banner"]["btype"],
             json!([1_i64])
         );
-        let mut expected = serde_json::to_value(&input).unwrap();
-        expected["imp"][0]["banner"]["btype"] = json!([1_i64, 4_i64]);
-        let expected: BidRequest = serde_json::from_value(expected).unwrap();
+        let mut expected_wire = serde_json::to_value(&input).unwrap();
+        expected_wire["imp"][0]["banner"]["btype"] = json!([1_i64, 4_i64]);
+        let expected: BidRequest = serde_json::from_value(expected_wire).unwrap();
         let bounds = RequestConstructionLimits {
             max_nodes: preflight(&expected, u64::MAX, 128).unwrap().nodes,
             ..limits()
@@ -960,9 +960,9 @@ mod tests {
         let input = request(json!({}));
         let before = serde_json::to_value(&input).unwrap();
         assert!(before.get("bapp").is_none());
-        let mut expected = before.clone();
-        expected["bapp"] = json!(["com.fake.app"]);
-        let expected: BidRequest = serde_json::from_value(expected).unwrap();
+        let mut expected_wire = before.clone();
+        expected_wire["bapp"] = json!(["com.fake.app"]);
+        let expected: BidRequest = serde_json::from_value(expected_wire).unwrap();
         let bounds = RequestConstructionLimits {
             max_serialized_bytes: serialized_json_bytes(&expected).unwrap(),
             ..limits()
@@ -975,8 +975,12 @@ mod tests {
             .unwrap();
         assert_eq!(wire(positive), serde_json::to_value(&expected).unwrap());
 
-        let count =
-            usize::try_from(bounds.max_serialized_bytes).unwrap() / "com.fake.app".len() + 1;
+        let count = usize::try_from(bounds.max_serialized_bytes)
+            .unwrap()
+            .checked_div("com.fake.app".len())
+            .unwrap()
+            .checked_add(1)
+            .unwrap();
         let oversized = vec!["com.fake.app"; count];
         let string_bytes: usize = oversized.iter().map(|value| value.len()).sum();
         assert!(u64::try_from(string_bytes).unwrap() > bounds.max_serialized_bytes);

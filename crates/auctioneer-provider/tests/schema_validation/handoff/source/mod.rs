@@ -1334,13 +1334,21 @@ mod tests {
     }
 
     fn assert_current_caller_census(caller: &BTreeMap<String, Vec<OriginalCall>>) {
-        assert_eq!(caller.len(), 33);
+        assert_eq!(caller.len(), 37);
         assert!(
             caller["Context(ExchangeRun)::run_auction"]
                 .iter()
                 .any(|call| call.callee == "entry")
         );
         assert!(caller.contains_key("Context(ExchangeRun)::fold_prefanout_bookkeeping"));
+        for extracted in [
+            "Context(ExchangeSplit)::discover_participation",
+            "Context(ExchangeSplit)::capture_grouped_request",
+            "Context(ExchangeSplit)::BidderParticipation::bidder_imps",
+            "Context(ExchangeSplit)::BidderParticipation::take_disabled_bidder_warnings",
+        ] {
+            assert!(caller.contains_key(extracted), "{extracted}");
+        }
     }
 
     #[expect(

@@ -612,16 +612,16 @@ mod tests {
         let disabled = BTreeSet::new();
         let dropped = BTreeSet::new();
         let before: BidRequest = serde_json::from_value(json!({
-            "id": "fake_request", "site": {"id": "fake_site", "content": {"context": 1}},
+            "id": "fake_request", "site": {"id": "fake_site", "content": {"context": 1_i64}},
             "bcat": ["IAB1"],
-            "imp": [{"id": "fake_imp", "banner": {"w": 300, "h": 250},
+            "imp": [{"id": "fake_imp", "banner": {"w": 300_i64, "h": 250_i64},
                 "ext": {"prebid": {"bidder": {"fake_aaa": {"slot": "fake_slot"}}}}}]
         }))
         .unwrap();
         let participation =
             discover_participation(&before, &aliases, &registry, &disabled, &dropped).unwrap();
         let mut changed = serde_json::to_value(&before).unwrap();
-        changed["site"]["content"]["context"] = json!(2);
+        changed["site"]["content"]["context"] = json!(2_i64);
         changed["bcat"] = json!(["IAB1", "IAB2"]);
         // The snapshot is not a second selector, even if a caller violates the
         // hook contract and adds another bidder's parameters in the meantime.
@@ -646,14 +646,14 @@ mod tests {
         .unwrap();
         assert_eq!(projected.len(), 1);
         let actual = serde_json::to_value(&projected[0].request).unwrap();
-        assert_eq!(actual["site"]["content"]["context"], json!(2));
+        assert_eq!(actual["site"]["content"]["context"], json!(2_i64));
         assert_eq!(actual["bcat"], json!(["IAB1", "IAB2"]));
         assert_eq!(
             actual["imp"][0]["ext"]["bidder"],
             json!({"slot": "fake_slot"})
         );
         let unchanged = serde_json::to_value(&before).unwrap();
-        assert_eq!(unchanged["site"]["content"]["context"], json!(1));
+        assert_eq!(unchanged["site"]["content"]["context"], json!(1_i64));
         assert_eq!(unchanged["bcat"], json!(["IAB1"]));
     }
 
@@ -694,9 +694,9 @@ mod tests {
         let request: BidRequest = serde_json::from_value(serde_json::json!({
             "id": "fake_request", "site": {"id": "fake_site"},
             "imp": [
-                {"id": "fake_first", "banner": {"w": 300, "h": 250}, "ext": {
+                {"id": "fake_first", "banner": {"w": 300_i64, "h": 250_i64}, "ext": {
                     "prebid": {"bidder": {"fake_alias/~": {}, "fake_bbb": {}, "fake_collision": {}}}}},
-                {"id": "fake_second", "banner": {"w": 300, "h": 250}, "ext": {
+                {"id": "fake_second", "banner": {"w": 300_i64, "h": 250_i64}, "ext": {
                     "bidder": {"fake_alias/~": {}, "fake_bbb": {}}}}
             ]
         }))
@@ -747,7 +747,7 @@ mod tests {
             discover_participation(&before, &aliases, &registry, &disabled, &dropped).unwrap();
         let mut after = before.clone();
         let mut nested = Value::Null;
-        for _ in 0..129 {
+        for _ in 0_usize..129_usize {
             nested = Value::Array(vec![nested]);
         }
         after.imp[0]

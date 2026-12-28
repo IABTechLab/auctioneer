@@ -921,31 +921,35 @@ mod tests {
                         expected,
                         "{fact:?}, {access:?}, COPPA={coppa}"
                     );
-                    if let Some(coordinates) = data.user_coordinates {
-                        assert_eq!(coordinates.precision, Precision::Coarse);
-                        assert_eq!(coordinates.latitude.to_bits(), 51.5_f64.to_bits());
-                        assert_eq!(coordinates.longitude.to_bits(), (-0.12_f64).to_bits());
-                    }
-                    if let Some(coordinates) = data.device_coordinates {
-                        assert_eq!(coordinates.precision, Precision::Coarse);
-                        assert_eq!(coordinates.latitude.to_bits(), 40.71_f64.to_bits());
-                        assert_eq!(coordinates.longitude.to_bits(), (-74.01_f64).to_bits());
-                    }
-                    if let Some(ip) = data.device_ipv4 {
-                        assert_eq!(ip.precision, Precision::Coarse);
-                        assert_eq!(ip.address, Ipv4Addr::new(192, 0, 2, 0));
-                        assert_eq!(ip.keep_bits, 24);
-                    }
-                    if let Some(ip) = data.device_ipv6 {
-                        assert_eq!(ip.precision, Precision::Coarse);
-                        assert_eq!(
-                            ip.address,
-                            Ipv6Addr::new(0x2001, 0x0db8, 0x1234, 0x5600, 0, 0, 0, 0)
-                        );
-                        assert_eq!(ip.keep_bits, 56);
-                    }
+                    assert_coarse_fact_values(&data);
                 }
             }
+        }
+    }
+
+    fn assert_coarse_fact_values(data: &GeneralData<'_>) {
+        if let Some(coordinates) = &data.user_coordinates {
+            assert_eq!(coordinates.precision, Precision::Coarse);
+            assert_eq!(coordinates.latitude.to_bits(), 51.5_f64.to_bits());
+            assert_eq!(coordinates.longitude.to_bits(), (-0.12_f64).to_bits());
+        }
+        if let Some(coordinates) = &data.device_coordinates {
+            assert_eq!(coordinates.precision, Precision::Coarse);
+            assert_eq!(coordinates.latitude.to_bits(), 40.71_f64.to_bits());
+            assert_eq!(coordinates.longitude.to_bits(), (-74.01_f64).to_bits());
+        }
+        if let Some(ip) = &data.device_ipv4 {
+            assert_eq!(ip.precision, Precision::Coarse);
+            assert_eq!(ip.address, Ipv4Addr::new(192, 0, 2, 0));
+            assert_eq!(ip.keep_bits, 24);
+        }
+        if let Some(ip) = &data.device_ipv6 {
+            assert_eq!(ip.precision, Precision::Coarse);
+            assert_eq!(
+                ip.address,
+                Ipv6Addr::new(0x2001, 0x0db8, 0x1234, 0x5600, 0, 0, 0, 0)
+            );
+            assert_eq!(ip.keep_bits, 56);
         }
     }
 

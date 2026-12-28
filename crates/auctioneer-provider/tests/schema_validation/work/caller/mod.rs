@@ -2429,7 +2429,9 @@ fn core_gates(matched: &[Matched]) -> Result<(), Refusal> {
                 ));
             }
             if settings.modules.is_some() {
-                return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                return Err(AuctionFailureReason::Unavailable(
+                    "module execution is unavailable",
+                ));
             }
             let limits = &services.resources.inputs().limits;
             let host = resolve_policy_host(services.product_host, settings, limits);
@@ -9357,7 +9359,9 @@ pub(super) mod tests {
     fn assert_rehashed_module_execution_guard(context: &ContextSources<'_>, rows: &[CallerSource]) {
         let original: syn::Stmt = syn::parse_quote! {
             if settings.modules.is_some() {
-                return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                return Err(AuctionFailureReason::Unavailable(
+                    "module execution is unavailable",
+                ));
             }
         };
         for attempts in [0, 1] {
@@ -9372,7 +9376,9 @@ pub(super) mod tests {
                 "inverted module execution predicate",
                 Some(syn::parse_quote! {
                     if settings.modules.is_none() {
-                        return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                        return Err(AuctionFailureReason::Unavailable(
+                            "module execution is unavailable",
+                        ));
                     }
                 }),
             ),
@@ -9380,7 +9386,9 @@ pub(super) mod tests {
                 "wrong module execution configuration field",
                 Some(syn::parse_quote! {
                     if settings.floor_currency.is_some() {
-                        return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                        return Err(AuctionFailureReason::Unavailable(
+                            "module execution is unavailable",
+                        ));
                     }
                 }),
             ),
@@ -9389,7 +9397,9 @@ pub(super) mod tests {
                 Some(syn::parse_quote! {
                     #[cfg(any())]
                     if settings.modules.is_some() {
-                        return Err(AuctionFailureReason::Unavailable("module execution is unavailable"));
+                        return Err(AuctionFailureReason::Unavailable(
+                            "module execution is unavailable",
+                        ));
                     }
                 }),
             ),

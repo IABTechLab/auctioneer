@@ -3086,6 +3086,32 @@ funding or no-I/O acceptance. No Task-9 completion follows from this seed.
 
 ## Task 10: Review and verify the complete runtime delivery
 
+Common-proof join repair, 2026-12-28: application artifact owner
+`161976544103` at `b0c78692` reached the unchanged final assertion with
+shape complete and storage/work/stack/attempts incomplete. Existing diagnostics
+identify `plans/caller`, `plans/attempts`, then `formula/project`. Source review
+found that the exact-token CorePrepare recipe omitted the production guard's
+trailing argument comma. Match that one statement exactly in the recipe, its
+original-statement control and all three predicate/cfg substitutions; keep
+deletion and every refusal expectation. The handoff census must also retain
+the same original 33 declarations plus four extraction members: require 37
+and independently assert each new key, leaving both original membership
+assertions intact. No source matcher is widened, no owner or equation is
+removed, and `CommonSourceComplete` remains the final required result. This
+source diagnosis is not executed fixing-head proof evidence; full hosted
+source/compiler and artifact verification remain mandatory.
+
+Test-lint batch, 2026-12-28: hosted native job `161976362401` at
+`b0c78692` and the guest lint owners report 17 new exchange-test diagnostics:
+two shadowed expected bindings, the existing integer-division restrictions,
+one overly complex matrix and untyped numeric JSON/range fixtures. Preserve
+every test name, row, value and assertion. Give JSON integers/ranges explicit
+types, use checked division for the same duplicate count, distinguish wire
+from typed expected values, and extract only the matrix's unchanged literal
+value assertions to an inline helper. Add no lint allowance, production change
+or test target. Hosted verification remains required; these are lint failures,
+not behavioral RED or full-matrix GREEN.
+
 Hosted verification repair, 2026-12-28: fixing head `cb85397f` exposed
 `E0382` in the new independently rehashed participation-refusal helper: one
 non-Copy error value was used in multiple expected results. Construct an
