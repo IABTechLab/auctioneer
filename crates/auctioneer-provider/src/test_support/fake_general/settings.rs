@@ -106,7 +106,7 @@ fn absent<T: Copy>(value: Option<T>, field: &'static str) -> Result<(), ModuleCo
 
 fn index(value: Option<i64>, field: &'static str) -> Result<usize, ModuleConfigError> {
     value
-        .and_then(|value| usize::try_from(value).ok())
+        .and_then(|number| usize::try_from(number).ok())
         .ok_or_else(|| invalid(field))
 }
 

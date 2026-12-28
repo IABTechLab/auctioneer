@@ -2583,6 +2583,13 @@ varied fact/per-owner controls above. No default-on-error fallback is allowed.
 Keep the complete feature and both review threads open until the remaining
 live controllers, source/funding joins and post-egress acceptance are delivered.
 
+The fixing head `67567d5f` reached strict hosted Clippy's `shadow_reuse`
+diagnostic at the optional-index conversion (`161716429822` and
+`161716430435`, run `52291655839`). Rename only the closure's inner binding
+from value to number; preserve the same checked conversion/refusal and every
+assertion. No lint allowance is introduced. That failed matrix supplies no
+complete GREEN; require all unchanged current-head owners after this repair.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-
