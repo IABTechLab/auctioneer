@@ -172,6 +172,21 @@ fn select_fact<'request, 'view>(
 where
     'request: 'view,
 {
+    let needs_precision = match requirement.fact {
+        GeneralFact::UserCoordinates
+        | GeneralFact::DeviceCoordinates
+        | GeneralFact::DeviceIpv4
+        | GeneralFact::DeviceIpv6 => true,
+        GeneralFact::UserKeywords
+        | GeneralFact::UserId
+        | GeneralFact::BuyerUid
+        | GeneralFact::DeviceAdvertisingId
+        | GeneralFact::SourceTid
+        | GeneralFact::ImpressionTids => false,
+    };
+    if requirement.precision.is_some() != needs_precision {
+        return Err(GeneralError::InvalidAction);
+    }
     match requirement.fact {
         GeneralFact::UserKeywords
         | GeneralFact::UserId
@@ -197,9 +212,6 @@ fn select_strings<'request, 'view>(
 where
     'request: 'view,
 {
-    if requirement.precision.is_some() {
-        return Err(GeneralError::InvalidAction);
-    }
     let user = request.user.as_ref();
     let device = request.device.as_ref();
     match requirement.fact {

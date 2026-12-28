@@ -30,12 +30,14 @@ impl GeneralPlan {
         registrations: &'static [GeneralRegistration],
     ) -> Result<Self, ModuleConfigError> {
         Self::validate_activation(stages, registrations)?;
-        let resolve = |names: &[String]| {
-            names
-                .iter()
-                .map(|name| linked_registration(name, registrations))
-                .collect::<Result<Vec<_>, ModuleConfigError>>()
-        };
+        let resolve =
+            |names: &[String]| -> Result<Vec<&'static GeneralRegistration>, ModuleConfigError> {
+                let mut ordered = Vec::with_capacity(names.len());
+                for name in names {
+                    ordered.push(linked_registration(name, registrations)?);
+                }
+                Ok(ordered)
+            };
         Ok(Self {
             processed_auction_request: resolve(&stages.processed_auction_request)?,
             bidder_request: resolve(&stages.bidder_request)?,

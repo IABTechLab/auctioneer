@@ -9,6 +9,11 @@ use crate::resolve::SPECIAL_FEATURE_GEO;
 use crate::{Activity, Component, HostRestrictions, PrivacyContext};
 use auctioneer_config_data::modules::RecipientRequirements;
 
+const ENFORCED: EnforceFlags = EnforceFlags {
+    enforce_purpose: true,
+    enforce_vendors: true,
+};
+
 /// Fixed refusal categories; no configuration or protected values are retained.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RecipientUnavailable {
@@ -73,7 +78,11 @@ pub(super) fn evaluate(
     };
     Ok(RecipientGrants {
         allow_work: true,
-        allow_ids: allow_user_fpd && ceilings.allow_ids && !ccpa && !context.independent.lmt,
+        allow_ids: allow_user_fpd
+            && ceilings.allow_ids
+            && !ccpa
+            && !context.independent.lmt
+            && ids_authorized(context, requirements, vendor),
         allow_user_fpd,
         allow_tid: ceilings.allow_tid && context.activity_allow(Activity::TransmitTid, component),
         geo,
@@ -85,10 +94,6 @@ fn legal_basis(
     requirements: &RecipientRequirements<'_>,
     vendor: &Vendor,
 ) -> Result<bool, RecipientUnavailable> {
-    const ENFORCED: EnforceFlags = EnforceFlags {
-        enforce_purpose: true,
-        enforce_vendors: true,
-    };
     if !context.consent_usable {
         return Err(RecipientUnavailable::Regulatory);
     }
@@ -132,7 +137,47 @@ fn legal_basis(
             }
         }
     }
-    Ok(true)
+    // SF1 controls exact geo separately; other declared features gate work.
+    Ok(requirements.special_features.iter().all(|feature| {
+        *feature == SPECIAL_FEATURE_GEO
+            || (vendor.special_features.contains(feature)
+                && tcf.special_feature_optins.contains(feature))
+    }))
+}
+
+fn ids_authorized(
+    context: &PrivacyContext,
+    requirements: &RecipientRequirements<'_>,
+    vendor: Option<&Vendor>,
+) -> bool {
+    if !context.enforcement_active {
+        return true;
+    }
+    if !context.consent_usable {
+        return false;
+    }
+    let (Some(tcf), Some(vendor)) = (context.tcf.as_deref(), vendor) else {
+        return false;
+    };
+    (2_u8..=10).any(|purpose| {
+        let restriction =
+            effective_publisher_restriction(context.tcf.as_ref(), purpose, requirements.vendor_id);
+        consent_established(
+            tcf,
+            vendor,
+            purpose,
+            requirements.vendor_id,
+            ENFORCED,
+            restriction,
+        ) || li_established(
+            tcf,
+            vendor,
+            purpose,
+            requirements.vendor_id,
+            ENFORCED,
+            restriction,
+        )
+    })
 }
 
 fn exact_geo_authorized(
@@ -556,10 +601,7 @@ mod tests {
             for name in &names {
                 assert_eq!(restricted.basic_enforcement_vendors.contains(name), basic);
                 assert_eq!(
-                    restricted
-                        .per_purpose_effective
-                        .get(&2)
-                        .unwrap()
+                    restricted.per_purpose_effective[&2]
                         .vendor_exceptions
                         .contains(name),
                     !basic

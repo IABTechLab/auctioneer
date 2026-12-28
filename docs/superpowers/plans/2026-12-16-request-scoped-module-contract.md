@@ -2706,6 +2706,45 @@ semantic proof. There are still no active hooks in this extraction, no new
 numeric premise or physical funding claim. The enclosing module feature,
 both original live-feature threads and downstream target gates remain open.
 
+Actual review RED at `a30a8a0f`, run `52362650388`: secure owner
+`161958411449` passed core (`704 passed`, 0.48s) and all four late-snapshot
+controls, then exchange reported `test result: FAILED. 415 passed; 3 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 2.80s`. These are exactly
+the repeated-index and two invalid-precision controls, each at its intended
+assertion. The five new valid view/intersection cases and both pre-copy
+controls show `... ok`; this does not credit the later rows inside a failing
+case before GREEN. Settings owner `161958411801` passed every literal child
+case (45, 0.05s) and all parent cases (25, 467.42s), then conformance Clippy
+exited 0, including both linked-module admission/conflict controls and the
+expanded alias-origin case.
+
+The complete default-workspace command in `161958411716` independently
+reached all six intended recipient assertions: unauthorized identifier grants
+were still true and absent SF2 prerequisites still allowed work. Privacy
+reported `test result: FAILED. 333 passed; 6 failed; 0 ignored; 0 measured;
+0 filtered out; finished in 1.77s`. The plan-capacity control observed capacity
+4 versus the requested 1; provider reported `test result: FAILED. 1304 passed;
+1 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.02s`.
+The existing fake unused-index case passed with its added reject row. Preserve
+all those expected outcomes when publishing the prepared fixes. A separate
+test-only `get_unwrap` diagnostic is not behavioral RED: use the existing
+test indexing policy for that map lookup without a lint allowance.
+
+That default run also exposed independent unexpected layout-oracle failures:
+the native report's fixed construction owner grew 48 bytes and Axum's
+two-auction totals grew 96 bytes. Do not derive replacement literals from
+those failed assertions. Temporarily reuse the prior same-PR
+`inspect-provider-policy-layout.sh` in the existing Linux CLI job before its
+ordinary suite. It compiles only the existing core library with debug info,
+selects exactly one Cargo-reported archive and reads compiler-emitted DWARF,
+refusing reader diagnostics. Record the source/tree/compiler/lock/archive
+identities and complete marker, then remove the temporary diagnostic after
+capturing the independent leaves. Preserve all existing test commands,
+timeouts, jobs, targets and numeric assertions until that witness exists.
+GNU facts cannot refresh a macOS oracle; a repeat of the isolated macOS
+compile-only capture needs its own narrow authorization. No local build,
+physical-qualification claim, extra reserve or numeric limit is implied.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-
