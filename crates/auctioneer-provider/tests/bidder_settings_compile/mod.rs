@@ -834,17 +834,100 @@ mod tests {
         }
     }
 
+    fn module_data_demand_general_controls() -> TokenStream {
+        quote::quote! {
+            fn check_selected_general_data_before_copy() {
+                assert_eq!(std::mem::size_of::<String>(), 24, "native consumer ABI witness");
+                let mut measured_policy: ModulePolicy = serde_json::from_value(json!({
+                    "general_settings": {
+                        "fake_general_settings": {"settings": {
+                            "blocked_domains":["example.net", "example.org"],
+                            "credential_reference":"fake_owned_reference",
+                            "validation_control":"ab\u{96ea}",
+                            "threshold":7_i64, "require_banner":false
+                        }},
+                        "fake_sibling_settings": {"settings": {
+                            "threshold":13_i64, "validation_control":"s"
+                        }}
+                    }
+                })).unwrap();
+                let measured_map = measured_policy.general_settings.as_mut().unwrap();
+                assert_eq!(measured_map.projected_data_bytes(|_| false), Some(0));
+                assert_eq!(measured_map.projected_data_bytes(|key| key == "fake_general_settings"), Some(95));
+                assert_eq!(measured_map.projected_data_bytes(|key| key == "fake_sibling_settings"), Some(1));
+                assert_eq!(measured_map.projected_data_bytes(|_| true), Some(96));
+                {
+                    let retained = &mut measured_map.fake_general_settings.as_mut().unwrap().settings;
+                    let domains = retained.blocked_domains.as_mut().unwrap();
+                    domains.reserve(domains.capacity());
+                    assert!(domains.capacity() > domains.len());
+                    for domain in domains {
+                        domain.reserve(domain.capacity());
+                        assert!(domain.capacity() > domain.len());
+                    }
+                    let reference = retained.credential_reference.as_mut().unwrap();
+                    reference.reserve(reference.capacity());
+                    assert!(reference.capacity() > reference.len());
+                }
+                assert_eq!(measured_map.projected_data_bytes(|key| key == "fake_general_settings"), Some(95));
+                measured_map.fake_sibling_settings.as_mut().unwrap().settings.validation_control =
+                    Some("unselected payload must not be copied".to_owned());
+                assert_eq!(measured_map.projected_data_bytes(|key| key == "fake_general_settings"), Some(95));
+                let owned_copy = measured_map.project(|key| key == "fake_general_settings");
+                drop(measured_policy);
+                assert_eq!(owned_copy.projected_data_bytes(|_| true), Some(95));
+                assert_eq!(owned_copy.projected_data_bytes(|key| key == "fake_sibling_settings"), Some(0));
+            }
+        }
+    }
+
+    fn module_data_demand_role_controls() -> TokenStream {
+        quote::quote! {
+            fn check_projection_data_for_every_role() {
+                let role_policy: ModulePolicy = serde_json::from_value(json!({
+                    "enrichment_settings":{"fake_enrichment_settings":{"settings":{
+                        "validation_control":"z", "blocked_domains":[""],
+                        "credential_reference":"ref0", "threshold":19_i64,
+                        "require_banner":false
+                    }}},
+                    "analytics_settings":{"fake_analytics_settings":{"settings":{
+                        "validation_control":"lo", "blocked_domains":[],
+                        "threshold":19_i64, "require_banner":true
+                    }}}
+                })).unwrap();
+                let enrichment_map = role_policy.enrichment_settings.as_ref().unwrap();
+                let analytics_map = role_policy.analytics_settings.as_ref().unwrap();
+                assert_eq!(enrichment_map.projected_data_bytes(|_| true), Some(29));
+                assert_eq!(enrichment_map.projected_data_bytes(|_| false), Some(0));
+                assert_eq!(analytics_map.projected_data_bytes(|_| true), Some(2));
+                assert_eq!(analytics_map.projected_data_bytes(|_| false), Some(0));
+                let scalar_policy: ModulePolicy = serde_json::from_value(json!({
+                    "general_settings":{"fake_general_settings":{"settings":{
+                        "threshold":7_i64, "require_banner":false
+                    }}}
+                })).unwrap();
+                assert_eq!(scalar_policy.general_settings.as_ref().unwrap().projected_data_bytes(|_| true), Some(0));
+                let absent = auctioneer_provider::module_settings::general::SettingsMap::default();
+                assert_eq!(absent.projected_data_bytes(|_| true), Some(0));
+            }
+        }
+    }
+
     fn assert_module_settings_consumer(harness: &Harness) {
         let membership_controls = module_membership_controls();
         let callback_controls = module_callback_controls();
         let timing_controls = module_timing_controls();
         let registration_controls = module_registration_controls();
         let projection_controls = module_settings_projection_controls();
+        let general_data_controls = module_data_demand_general_controls();
+        let role_data_controls = module_data_demand_role_controls();
         let source = quote::quote! {
             use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
             use auctioneer_provider::ModuleConfigError;
             use serde_json::json;
             use validator::Validate as _;
+            #general_data_controls
+            #role_data_controls
             fn main() {
                 let wire = json!({
                     "general": {"bidder_request": ["fake_general_settings"]},
@@ -885,6 +968,8 @@ mod tests {
                 #timing_controls
                 #registration_controls
                 #projection_controls
+                check_selected_general_data_before_copy();
+                check_projection_data_for_every_role();
                 for name in ["fake_analytics_settings", "fake_enrichment_settings", "fake_general_settings", "fake_sibling_settings", "FAKE_SIBLING_SETTINGS", "fake_\u{017f}ibling_settings"] {
                     assert!(auctioneer_provider::module_settings::is_reserved_name(name), "every declared role identity is reserved without activation: {name}");
                 }

@@ -353,6 +353,17 @@ fn render_role(role: Role, rows: &[&Manifest]) -> Result<TokenStream, syn::Error
                 #[doc = "This neither constructs providers nor grants runtime activation."]
                 #[must_use]
                 #projection
+
+                #[doc = "Measure selected strings and string-list cells before copying settings."]
+                #[doc = "This counts initialized payload data, not source spare capacity or inline headers."]
+                #[doc = "It does not bound allocator overhead, qualify a target or grant funding."]
+                #[doc = "Returns None on checked size overflow; the caller must refuse before copying."]
+                #[must_use]
+                pub fn projected_data_bytes<F>(&self, _selected: F) -> Option<u64>
+                where F: Fn(&str) -> bool {
+                    let _: &Self = self;
+                    Some(0)
+                }
             }
             impl<'de> ::serde::Deserialize<'de> for SettingsMap {
                 fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

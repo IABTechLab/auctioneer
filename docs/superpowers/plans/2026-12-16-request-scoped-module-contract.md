@@ -2057,6 +2057,33 @@ than cancelling this completed run or claiming its matrix was GREEN.
   discharged by this requested-byte expression. Keep view/action/instance
   and post-egress ownership as their separate still-required derivations.
 
+  Pre-copy data-demand batch, frozen 2026-12-27 before hosted execution:
+  generate `SettingsMap::projected_data_bytes(selected) -> Option<u64>` in
+  the existing role renderer. It measures selected initialized string bytes
+  and string-list cells using the compiled String layout, without cloning
+  settings, looking up secrets or constructing providers. Empty/scalar-only
+  data contributes zero; checked overflow must refuse. It explicitly does
+  not measure source spare capacity, inline map/record headers, allocation
+  rounding/metadata, physical heap or a complete funding bound. No cost scalar
+  is installed and no new numeric premise is approved by adding this helper.
+  The existing S lifecycle expression still requires its separate review.
+
+  Extend only the existing real generated-settings consumer, retaining its
+  stdout marker, original controls, child-build population and allocation
+  variants. Freeze the executed child functions
+  `check_selected_general_data_before_copy` and
+  `check_projection_data_for_every_role`. Use independent literal payload
+  oracles for ordinary/secret strings, UTF-8, list cell storage, scalar-only
+  and empty/absent inputs, each/none/all selection and all three roles.
+  Pin the native consumer's String layout independently to 24 bytes; this is
+  an ABI witness for that existing native child, not a guest/allocator proof
+  or new runtime reserve. Increase source capacities without changing lengths
+  and independently enlarge an unselected owner, then verify unchanged
+  selected demand and survival after the authoring policy is destroyed.
+  Publish a zero-only generator scaffold for actual hosted assertion RED
+  before implementing the checked walk. Keep code generation in quote!/Syn;
+  no new target, job, dependency or local Cargo/proof execution.
+
   The maintainer selected required, no-default runtime timing inputs on
   2026-12-19. Implement the specified strict request/analytics timing objects
   and role-dependent semantic requiredness before owner callbacks; preserve
