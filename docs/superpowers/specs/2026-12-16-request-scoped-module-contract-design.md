@@ -447,6 +447,35 @@ generated runtime path uses the program seam and must demonstrate non-noop
 effects. There is still one capable fake implementation, not a second trait
 implementation per synthetic key.
 
+Concrete closed-program shape, 2026-12-28: the existing capable `FakeGeneral`
+also owns an optional `FakeGeneralProgram`. Its public test-only constructor
+`create_general_with_program(FakeGeneralProgram) -> Box<dyn GeneralModule>`
+moves the program and retains no authoring settings. The program carries a
+forbid-construction flag, one `ProcessedProgram`, one `ReceiverProgram`, two
+`SelectionProgram` values and an optional expected final-selected count.
+Processed modes are Continue, conditional original-index Exclude, conditional
+Reject and BlockReceiverNames. Receiver modes are Continue, conditional Reject
+and BlockReceiverName. Both predicates use the closed vocabulary above;
+precision on a non-geo/IP fact returns the fixed InvalidAction error.
+Selection modes are Continue, Keep one original index, Exclude one original
+index, fixed Error, and IgnoreInvalid (attempt exclusion but ignore its Result
+so the engine's independent sticky-taint check is observable). The final mode
+compares the actual typed selected count, returning only unit or InvalidAction.
+The constructor's fixed panic payload is `fake_general_forbidden_construction`.
+This is the same trait implementation as the existing borrowed callback fake;
+no second fake, public source import, global state, raw map or production
+factory signature is added. The original eight forwarding tests remain.
+
+Synthetic fixture sequencing, 2026-12-28: keep the original provider-only
+positive/negative namespace builds before installing the three executable
+General fixture folders. Then install those same immutable declarations once
+before the existing copied-core build, whose dev-dependencies enable the
+canonical test support. Do not declare `test-support` as a serving capability
+or relax discovery's rejection of that feature. Subsequent core/resource
+variants retain the same declarations. This changes ordering only, not the
+build count, feature modes, assertions, source/output/time guards or normal
+source's exclusion of all five fixture names.
+
 Each canonical recipient program also provides `ForbidConstruction`, with a
 distinct fixed test-only panic payload in its constructor and no global
 counter. Each no-factory negative (ID denial, derived SF1 denial or false

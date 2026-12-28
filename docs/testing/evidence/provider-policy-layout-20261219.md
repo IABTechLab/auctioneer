@@ -311,3 +311,47 @@ capture does not prove other feature graphs, physical fit, allocation upper
 bounds or execution of the cfg(test) assertions. Those assertions were not
 run locally. All applicable hosted checks and the remaining independent
 review/qualification gates remain required.
+
+## Accepted Resource Owner Capture
+
+Recorded 2026-12-28 under the maintainer's second narrowly scoped permission
+for the existing isolated compile-only macOS capture. Exactly one default
+core-library compilation and its DWARF read ran; no local tests, Clippy,
+source proofs or mutations ran. This checks the layouts after adding the
+boxed optional accepted resource owner to `AuctionResourceProfile`, not
+physical qualification or runtime activation.
+
+The clean captured head is
+`ebf69da56a1fce330de8afffd5975d1bb2803333`, tree
+`091dbd80b4db69f2d28852c7b35897eea0c57da6`.
+Compiler, host/target, reader, lock digest and flags are unchanged from the
+approved macOS procedure above. It reused the existing worktree's target
+directory. Cargo reported empty core features, opt-level 0, profile debuginfo
+0, debug assertions and overflow checks enabled, a non-test library and
+`fresh: false`. Only the selected core library received `-C debuginfo=2`.
+The unique Cargo-reported archive has SHA-256
+`e23ca57882614756c81268c6becfeafa3ef41a1c91246f54a0e005d68ce34956`.
+
+Compilation and reader both exited 0; reader stderr was empty:
+
+```text
+Compile-only Cargo exit: 0
+DWARF records retained for independent type/owner inspection.
+MacOS layout capture complete; no tests, Clippy or proofs executed.
+```
+
+The HTTP coroutine structure at DIE `0x0001369c` reports `0x3860`
+bytes with alignment 8. The fully qualified HTTP boxed-coroutine pointer
+at `0x0001f77e` points to that exact DIE, rather than the separate wrapper.
+`PreparedState` at `0x0001443b` reports `0x0fa8`, `FundedFailure` at
+`0x000145ed` reports `0x0410`, and `ArcInner<AuctionBudget>` at
+`0x0001d479` reports `0x20`, all with alignment 8. Thus the independent
+owner leaves remain 14,432/4,008/1,040/32 bytes. With the unchanged 256-byte
+refusal-body bound, the exact owner sum remains 19,768 bytes. No expected
+literal is changed or inferred from an assertion failure.
+
+The new optional resource token's heap remains the separately funded setup
+owner documented at its binding API; these unchanged inline owner leaves do
+not make that heap free. This default-feature native witness does not prove
+other feature graphs, guest layouts, allocation upper bounds or physical fit.
+Current hosted assertions and all downstream qualification gates still apply.

@@ -2398,10 +2398,10 @@ Initially install the three immutable General descriptors only, through
 quote/syn-checked wrappers of the canonical fake's existing factory and
 validator. The reader/writer/receiver-writer stage/fact declarations match
 the frozen contract; factories are not invoked by these ownership tests.
-Gate executable synthetic rows on the existing `test-support` feature, so the
-same parent's ordinary provider-only collision-control builds still compile
-without importing test support. The core integration child's existing dev
-dependencies activate that feature. These child-only rows never enter normal
+Run the unchanged provider-only collision-control builds before installing
+these executable synthetic rows. The core integration child's existing dev
+dependencies activate test support; do not declare it as a serving capability
+or relax the production discovery guard. These child-only rows never enter normal
 source, even when normal source enables test support. A new ordinary inline
 provider case checks absence and exact unknown-module refusal for all five
 planned fixture keys. Enrichment/analytics fakes and non-noop General programs
@@ -2421,6 +2421,30 @@ All three supplied synthetic entries set the explicit `forbid_factory` control;
 the normal typed forwarder rejects construction with that control. This adds
 an observable constructor fence to the ownership/validation consumer without
 any global callback/program state or change to the old constructor counters.
+
+The first hosted checkpoint at `ebf69da5` confirms the shape-only RED:
+secure job `161666469671`, run `52276655662`, reached the new supplied-empty
+role assertion (`supplied enrichment section`) and reported `test result:
+FAILED. 699 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished
+in 0.49s`. Settings job `161666469448` stopped at the provider-only positive
+build because the fixture incorrectly declared test-support as a serving
+capability. Its `24 passed; 1 failed` summary is infrastructure failure,
+not the required nonempty projection RED. Correct only fixture ordering and
+the invalid declaration, retaining every old build/assertion. Keep the empty
+projection scaffold in the next pushed checkpoint until the real consumer
+reaches its retained-value assertion. The local selected projection is
+prepared but must not be pushed on the strength of that setup failure.
+
+In that same next tests-first batch, add the specified closed General program
+to the existing capable fake. Freeze nine inline controls: all four presence/
+precision predicates, receiver absence/precision and unconditional rejection,
+invalid precision/fact refusal, processed rejection and original action error,
+roster-derived blocking, both response selection interfaces and ignored error,
+independently varied final counts, request-local lifetime/history isolation,
+and the fixed forbidden-construction sentinel. Initially retain the existing
+noop dispatch so the new effects must fail in hosted assertions; implement
+only after actual RED. Preserve all eight borrowed callback tests and normal
+source exclusion. These fake controls do not replace live-controller tests.
 
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for

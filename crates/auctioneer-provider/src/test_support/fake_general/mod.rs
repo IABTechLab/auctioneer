@@ -1,6 +1,12 @@
 //! Shared local-policy fixture. Never discovered or admitted by a serving catalog.
 //! Callbacks receive only the real typed views/actions; they grant no funding.
 
+mod program;
+
+pub use program::{
+    FakeGeneralProgram, Predicate, ProcessedProgram, ReceiverProgram, SelectionProgram,
+};
+
 use crate::general::{
     AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts, FinalFacts,
     GeneralError, GeneralModule, ProcessedActions, ProcessedFacts, RawResponseActions,
@@ -35,6 +41,7 @@ pub type FinalHook<'a> = dyn Fn(&FinalFacts<'_>) -> Result<(), GeneralError> + S
 /// No process-global state, raw JSON hook, private source import or host service.
 #[derive(Default)]
 pub struct FakeGeneral<'a> {
+    pub program: Option<FakeGeneralProgram>,
     pub processed: Option<&'a ProcessedHook<'a>>,
     pub bidder: Option<&'a BidderHook<'a>>,
     pub raw_response: Option<&'a RawResponseHook<'a>>,
@@ -48,6 +55,16 @@ pub struct FakeGeneral<'a> {
 #[must_use]
 pub fn create_general<S>(_settings: Option<&S>) -> Box<dyn GeneralModule + '_> {
     Box::<FakeGeneral>::default()
+}
+
+/// Own the closed per-request test program through the normal generated factory.
+/// This fixture grants neither admission nor funding and retains no settings.
+#[must_use]
+pub fn create_general_with_program(program: FakeGeneralProgram) -> Box<dyn GeneralModule> {
+    Box::new(FakeGeneral {
+        program: Some(program),
+        ..FakeGeneral::default()
+    })
 }
 
 /// The settings-free fake has no additional semantic configuration requirements.
@@ -424,6 +441,7 @@ mod tests {
         };
         let final_response = |_facts: &FinalFacts<'_>| Err(GeneralError::UnsupportedStage);
         let fake = FakeGeneral {
+            program: None,
             processed: Some(&processed),
             bidder: Some(&bidder),
             raw_response: Some(&raw),

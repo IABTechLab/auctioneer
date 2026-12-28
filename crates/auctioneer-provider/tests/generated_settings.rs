@@ -43,6 +43,8 @@ mod tests {
             ],
             prepare_settings_contract,
         );
+        check_reference_module_bidder_collision(&workspace);
+        install_general_fixture(&workspace);
         let output = workspace.cargo_package(
             "auctioneer-core",
             "test",
@@ -59,7 +61,6 @@ mod tests {
         let reference = workspace.bidder().join("src/general/fake_sibling");
         fs::remove_file(reference.join("general.toml")).unwrap();
         fs::remove_dir(reference).unwrap();
-        check_reference_module_bidder_collision(&workspace);
         require_success(&output, "fake generated-settings contract");
         reconcile_tests(stdout);
         run_catalog_resource_variants(&workspace);
@@ -361,7 +362,6 @@ mod tests {
         let reference = reference_module(workspace, "fake_sibling");
         assert!(reference.join("general.toml").is_file());
         assert!(!reference.join("mod.rs").exists());
-        install_general_fixture(workspace);
     }
 
     fn install_general_fixture(workspace: &BuildWorkspace) {
@@ -405,7 +405,6 @@ mod tests {
             fs::create_dir_all(&directory).unwrap();
             let declaration = serde_json::json!({
                 "key": key, "role": "general", "factory": true,
-                "required_feature": "test-support",
                 "adapters": ["axum", "cloudflare", "fastly", "spin"],
                 "resource_contract": "fake_general_contract", "stages": stages,
                 "settings": {"fields": {
