@@ -3,9 +3,12 @@
 use crate::context::RequestConstructionLimits;
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_provider::general::{
-    BidderActions, BlockingAddition, GeneralError, GeneralMembership, GeneralSelection,
-    ProcessedActions,
+    AttributeMedia, BidderActions, BlockingAddition, GeneralError, GeneralMembership,
+    GeneralSelection, ProcessedActions,
 };
+use auctioneer_runtime::serialized_json_bytes;
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 struct ImpressionSlot {
     original_index: usize,
@@ -61,10 +64,117 @@ impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
         if let Some(error) = self.refusal {
             return Err(error);
         }
-        // Tests-first refusal scaffold; no live caller can invoke this module.
-        let _ = (change, self.scope, self.may_add_blocking);
-        self.refusal = Some(GeneralError::InvalidAction);
-        Err(GeneralError::InvalidAction)
+        let result = if self.may_add_blocking {
+            self.apply(change).and_then(|()| {
+                self.limits
+                    .ensure(&self.prospective)
+                    .map_err(|_error| GeneralError::InvalidAction)
+            })
+        } else {
+            Err(GeneralError::InvalidAction)
+        };
+        if let Err(error) = result {
+            self.refusal = Some(error);
+        }
+        result
+    }
+
+    fn apply(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
+        match change {
+            BlockingAddition::AdvertiserDomains(values) => {
+                self.check_strings(values)?;
+                union_strings(&mut self.prospective.other, "badv", values)
+            }
+            BlockingAddition::AppBundles(values) => {
+                self.check_strings(values)?;
+                union_strings(&mut self.prospective.other, "bapp", values)
+            }
+            BlockingAddition::Categories { taxonomy, values } => {
+                self.check_strings(values)?;
+                union_categories(&mut self.prospective.other, taxonomy, values)
+            }
+            BlockingAddition::BannerTypes {
+                impression_index,
+                values,
+            } => {
+                self.check_input(values)?;
+                union_codes(
+                    self.media(impression_index, AttributeMedia::Banner)?,
+                    "btype",
+                    values,
+                    CodeSet::Banner,
+                )
+            }
+            BlockingAddition::MediaAttributes {
+                impression_index,
+                media,
+                values,
+            } => {
+                self.check_input(values)?;
+                union_codes(
+                    self.media(impression_index, media)?,
+                    "battr",
+                    values,
+                    CodeSet::Attribute,
+                )
+            }
+        }
+    }
+
+    fn check_input<T: Serialize>(&self, values: &[T]) -> Result<(), GeneralError> {
+        let count = u64::try_from(values.len()).map_err(|_error| GeneralError::InvalidAction)?;
+        if count > self.limits.max_nodes {
+            return Err(GeneralError::InvalidAction);
+        }
+        // Bound copied proposals before allocating. These logical limits do not
+        // replace the caller's independently funded staging/growth envelope.
+        let bytes = serialized_json_bytes(values).map_err(|_error| GeneralError::InvalidAction)?;
+        if bytes > self.limits.max_serialized_bytes {
+            return Err(GeneralError::InvalidAction);
+        }
+        Ok(())
+    }
+
+    fn check_strings(&self, values: &[&str]) -> Result<(), GeneralError> {
+        if u64::try_from(values.len()).map_err(|_error| GeneralError::InvalidAction)?
+            > self.limits.max_nodes
+        {
+            return Err(GeneralError::InvalidAction);
+        }
+        let mut bytes = 0_u64;
+        for value in values {
+            bytes = bytes
+                .checked_add(
+                    u64::try_from(value.len()).map_err(|_error| GeneralError::InvalidAction)?,
+                )
+                .filter(|bytes| *bytes <= self.limits.max_serialized_bytes)
+                .ok_or(GeneralError::InvalidAction)?;
+        }
+        self.check_input(values)
+    }
+
+    fn media(
+        &mut self,
+        original_index: usize,
+        media: AttributeMedia,
+    ) -> Result<&mut Map<String, Value>, GeneralError> {
+        let index = self
+            .scope
+            .iter()
+            .find(|slot| slot.original_index == original_index)
+            .ok_or(GeneralError::InvalidAction)?
+            .request_index;
+        let impression = self
+            .prospective
+            .imp
+            .get_mut(index)
+            .ok_or(GeneralError::InvalidAction)?;
+        match media {
+            AttributeMedia::Banner => impression.banner.as_mut().map(|value| &mut value.other),
+            AttributeMedia::Video => impression.video.as_mut().map(|value| &mut value.other),
+            AttributeMedia::Audio => impression.audio.as_mut().map(|value| &mut value.other),
+        }
+        .ok_or(GeneralError::InvalidAction)
     }
 
     fn select(&mut self, indices: &[usize], exclude: bool) -> Result<(), GeneralError> {
@@ -111,6 +221,137 @@ impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
             decision,
         })
     }
+}
+
+fn string_array<'a>(
+    fields: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a Vec<Value>>, GeneralError> {
+    fields
+        .get(key)
+        .map(|value| {
+            let values = value.as_array().ok_or(GeneralError::InvalidAction)?;
+            if values
+                .iter()
+                .any(|value| value.as_str().is_none_or(str::is_empty))
+            {
+                return Err(GeneralError::InvalidAction);
+            }
+            Ok(values)
+        })
+        .transpose()
+}
+
+fn union_strings(
+    fields: &mut Map<String, Value>,
+    key: &str,
+    values: &[&str],
+) -> Result<(), GeneralError> {
+    string_array(fields, key)?;
+    if values.iter().any(|value| value.is_empty()) {
+        return Err(GeneralError::InvalidAction);
+    }
+    if values.is_empty() {
+        return Ok(());
+    }
+    let output = fields
+        .entry(key)
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or(GeneralError::InvalidAction)?;
+    for value in values {
+        if !output
+            .iter()
+            .any(|existing| existing.as_str() == Some(*value))
+        {
+            output.push(Value::String((*value).to_owned()));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum CodeSet {
+    Banner,
+    Attribute,
+    Taxonomy,
+}
+
+impl CodeSet {
+    fn contains(self, code: i64) -> bool {
+        // OpenRTB 2.6 banner types; AdCOM 1.0 at 26c59ba1 for attributes
+        // and taxonomy. The latter lists reserve 500+ for vendor-specific codes.
+        match self {
+            Self::Banner => matches!(code, 1..=4),
+            Self::Attribute => matches!(code, 1..=23 | 500..),
+            Self::Taxonomy => matches!(code, 1..=9 | 500..),
+        }
+    }
+}
+
+fn union_codes(
+    fields: &mut Map<String, Value>,
+    key: &str,
+    values: &[i64],
+    codes: CodeSet,
+) -> Result<(), GeneralError> {
+    if values.iter().any(|value| !codes.contains(*value)) {
+        return Err(GeneralError::InvalidAction);
+    }
+    if let Some(existing) = fields.get(key) {
+        let existing = existing.as_array().ok_or(GeneralError::InvalidAction)?;
+        if existing
+            .iter()
+            .any(|value| value.as_i64().is_none_or(|code| !codes.contains(code)))
+        {
+            return Err(GeneralError::InvalidAction);
+        }
+    }
+    if values.is_empty() {
+        return Ok(());
+    }
+    let output = fields
+        .entry(key)
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or(GeneralError::InvalidAction)?;
+    for value in values {
+        if !output
+            .iter()
+            .any(|existing| existing.as_i64() == Some(*value))
+        {
+            output.push(Value::from(*value));
+        }
+    }
+    Ok(())
+}
+
+fn union_categories(
+    fields: &mut Map<String, Value>,
+    taxonomy: i64,
+    values: &[&str],
+) -> Result<(), GeneralError> {
+    if !CodeSet::Taxonomy.contains(taxonomy) || values.iter().any(|value| value.is_empty()) {
+        return Err(GeneralError::InvalidAction);
+    }
+    let nonempty = string_array(fields, "bcat")?.is_some_and(|values| !values.is_empty());
+    let effective = match fields.get("cattax") {
+        None => 1,
+        Some(value) => value
+            .as_i64()
+            .filter(|code| CodeSet::Taxonomy.contains(*code))
+            .ok_or(GeneralError::InvalidAction)?,
+    };
+    let allowed = string_array(fields, "acat")?.is_some_and(|values| !values.is_empty());
+    if (taxonomy != effective && (nonempty || values.is_empty())) || (!values.is_empty() && allowed)
+    {
+        return Err(GeneralError::TaxonomyConflict);
+    }
+    union_strings(fields, "bcat", values)?;
+    if taxonomy != effective {
+        fields.insert("cattax".into(), Value::from(taxonomy));
+    }
+    Ok(())
 }
 
 impl ProcessedActions for RequestTransaction<'_, '_> {
@@ -168,14 +409,15 @@ mod tests {
     fn request(root: Value) -> BidRequest {
         let mut wire = json!({
             "id":"fake_request", "imp":[
-                {"id":"fake_seven", "banner":{"btype":[1], "battr":[2]},
-                 "video":{"battr":[3]}, "audio":{"battr":[4]}},
+                {"id":"fake_seven", "banner":{"btype":[1_i64], "battr":[2_i64]},
+                 "video":{"battr":[3_i64]}, "audio":{"battr":[4_i64]}},
                 {"id":"fake_two", "banner":{"btype":[]}}
             ]
         });
-        wire.as_object_mut()
-            .unwrap()
-            .extend(root.as_object().unwrap().clone());
+        let Value::Object(fields) = root else {
+            panic!("fake request root must be an object");
+        };
+        wire.as_object_mut().unwrap().extend(fields);
         serde_json::from_value(wire).unwrap()
     }
 
@@ -254,10 +496,10 @@ mod tests {
                 values: &[],
             })
             .unwrap();
-        let empty = wire(empty);
-        assert!(empty.get("badv").is_none());
-        assert!(empty.get("bcat").is_none());
-        assert!(empty.get("cattax").is_none());
+        let empty_result = wire(empty);
+        assert!(empty_result.get("badv").is_none());
+        assert!(empty_result.get("bcat").is_none());
+        assert!(empty_result.get("cattax").is_none());
         let mut staged = transaction(request(json!({})));
         staged
             .stage(BlockingAddition::AdvertiserDomains(&["new.example"]))
@@ -293,10 +535,10 @@ mod tests {
                 .unwrap();
         }
         let result = wire(staged);
-        assert_eq!(result["imp"][1]["banner"]["btype"], json!([2, 4]));
-        assert_eq!(result["imp"][0]["banner"]["battr"], json!([2, 5]));
-        assert_eq!(result["imp"][0]["video"]["battr"], json!([3, 6]));
-        assert_eq!(result["imp"][0]["audio"]["battr"], json!([4, 7]));
+        assert_eq!(result["imp"][1]["banner"]["btype"], json!([2_i64, 4_i64]));
+        assert_eq!(result["imp"][0]["banner"]["battr"], json!([2_i64, 5_i64]));
+        assert_eq!(result["imp"][0]["video"]["battr"], json!([3_i64, 6_i64]));
+        assert_eq!(result["imp"][0]["audio"]["battr"], json!([4_i64, 7_i64]));
         assert!(result["imp"][1].get("video").is_none());
         assert!(result["imp"][1].get("audio").is_none());
     }
@@ -412,7 +654,7 @@ mod tests {
         for root in [
             json!({}),
             json!({"bcat":[]}),
-            json!({"bcat":[], "cattax":1}),
+            json!({"bcat":[], "cattax":1_i64}),
         ] {
             let mut staged = transaction(request(root));
             staged
@@ -705,6 +947,340 @@ mod tests {
                 RequestTransaction::begin(request(json!({})), &scope, None, limits(), true),
                 Err(GeneralError::InvalidAction)
             ));
+        }
+    }
+
+    #[test]
+    fn complete_discard_keeps_the_independent_committed_request_and_mask_unchanged() {
+        let committed_request = request(json!({"bcat":["IAB1"]}));
+        let before = serde_json::to_vec(&committed_request).unwrap();
+        let committed_mask = [true, false, true];
+        for invalid_action in [false, true] {
+            let mut scratch = committed_mask;
+            let mut staged = RequestTransaction::begin(
+                committed_request.clone(),
+                &SCOPE,
+                Some(&mut scratch),
+                limits(),
+                true,
+            )
+            .unwrap();
+            staged
+                .stage(BlockingAddition::AppBundles(&["com.fake.app"]))
+                .unwrap();
+            ProcessedActions::exclude(&mut staged, &[0]).unwrap();
+            let expected = if invalid_action {
+                assert_eq!(
+                    staged.stage(BlockingAddition::Categories {
+                        taxonomy: 2,
+                        values: &["100"]
+                    }),
+                    Err(GeneralError::TaxonomyConflict)
+                );
+                GeneralError::TaxonomyConflict
+            } else {
+                GeneralError::UnsupportedStage
+            };
+            assert!(
+                matches!(staged.finish::<AuctionDecision>(Err(GeneralError::UnsupportedStage)),
+                             Err(error) if error == expected)
+            );
+            assert_eq!(
+                scratch,
+                [false, false, true],
+                "separate scratch really changed"
+            );
+            assert_eq!(committed_mask, [true, false, true]);
+            assert_eq!(serde_json::to_vec(&committed_request).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn valid_explicit_decisions_survive_and_empty_membership_actions_keep_their_meaning() {
+        let mut scratch = [true, false, true];
+        let mut staged = RequestTransaction::begin(
+            request(json!({})),
+            &SCOPE,
+            Some(&mut scratch),
+            limits(),
+            false,
+        )
+        .unwrap();
+        ProcessedActions::exclude(&mut staged, &[]).unwrap();
+        let commit = staged.finish(Ok(AuctionDecision::RejectAuction)).unwrap();
+        assert_eq!(commit.decision, AuctionDecision::RejectAuction);
+        assert_eq!(
+            commit.membership.unwrap().indices().collect::<Vec<_>>(),
+            [0, 2]
+        );
+        let receiver = transaction(request(json!({})))
+            .finish(Ok(ReceiverDecision::RejectReceiver))
+            .unwrap();
+        assert_eq!(receiver.decision, ReceiverDecision::RejectReceiver);
+        let mut scratch_empty = [true, false, true];
+        let mut empty = RequestTransaction::begin(
+            request(json!({})),
+            &SCOPE,
+            Some(&mut scratch_empty),
+            limits(),
+            false,
+        )
+        .unwrap();
+        ProcessedActions::restrict_to(&mut empty, &[]).unwrap();
+        assert_eq!(
+            empty
+                .finish(Ok(AuctionDecision::Continue))
+                .unwrap()
+                .membership
+                .unwrap()
+                .indices()
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn overlength_duplicate_membership_lists_taint_an_earlier_valid_block() {
+        let mut mask = [true, true];
+        let mut staged =
+            RequestTransaction::begin(request(json!({})), &SCOPE, Some(&mut mask), limits(), true)
+                .unwrap();
+        staged
+            .stage(BlockingAddition::AppBundles(&["com.fake.app"]))
+            .unwrap();
+        assert_eq!(
+            ProcessedActions::restrict_to(&mut staged, &[1, 1, 1]),
+            Err(GeneralError::InvalidAction)
+        );
+        assert!(matches!(
+            staged.finish(Ok(AuctionDecision::Continue)),
+            Err(GeneralError::InvalidAction)
+        ));
+    }
+
+    #[test]
+    fn reordered_destination_impressions_still_bind_to_the_original_scope() {
+        let mut input = request(json!({}));
+        input.imp.reverse();
+        let scope = [
+            ImpressionSlot {
+                original_index: 7,
+                request_index: 1,
+            },
+            ImpressionSlot {
+                original_index: 2,
+                request_index: 0,
+            },
+        ];
+        let mut staged = RequestTransaction::begin(input, &scope, None, limits(), true).unwrap();
+        staged
+            .stage(BlockingAddition::BannerTypes {
+                impression_index: 7,
+                values: &[4],
+            })
+            .unwrap();
+        let result = wire(staged);
+        assert_eq!(result["imp"][0]["id"], json!("fake_two"));
+        assert_eq!(result["imp"][0]["banner"]["btype"], json!([]));
+        assert_eq!(result["imp"][1]["id"], json!("fake_seven"));
+        assert_eq!(result["imp"][1]["banner"]["btype"], json!([1_i64, 4_i64]));
+    }
+
+    fn with_media_block(media: AttributeMedia, key: &str, value: Value) -> BidRequest {
+        let mut input = request(json!({}));
+        let fields = match media {
+            AttributeMedia::Banner => &mut input.imp[0].banner.as_mut().unwrap().other,
+            AttributeMedia::Video => &mut input.imp[0].video.as_mut().unwrap().other,
+            AttributeMedia::Audio => &mut input.imp[0].audio.as_mut().unwrap().other,
+        };
+        fields.insert(key.to_owned(), value);
+        input
+    }
+
+    #[test]
+    fn every_existing_media_attribute_array_must_be_valid_even_for_an_empty_proposal() {
+        for media in [
+            AttributeMedia::Banner,
+            AttributeMedia::Video,
+            AttributeMedia::Audio,
+        ] {
+            for invalid in [
+                json!(null),
+                json!({}),
+                json!(false),
+                json!([1_i64, null]),
+                json!([1.5_f64]),
+                json!([24_i64]),
+                json!([499_i64]),
+            ] {
+                for values in [&[][..], &[2_i64][..]] {
+                    let mut staged = transaction(with_media_block(media, "battr", invalid.clone()));
+                    assert_eq!(
+                        staged.stage(BlockingAddition::MediaAttributes {
+                            impression_index: 7,
+                            media,
+                            values
+                        }),
+                        Err(GeneralError::InvalidAction)
+                    );
+                    assert!(matches!(
+                        staged.finish(Ok(ReceiverDecision::Continue)),
+                        Err(GeneralError::InvalidAction)
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn allowed_categories_exclude_blocks_independently_of_taxonomy_equality() {
+        let mut same = transaction(request(json!({"acat":["IAB1"], "cattax":1_i64})));
+        assert_eq!(
+            same.stage(BlockingAddition::Categories {
+                taxonomy: 1,
+                values: &["IAB2"]
+            }),
+            Err(GeneralError::TaxonomyConflict)
+        );
+        let mut empty = transaction(request(json!({"acat":[], "bcat":["100"], "cattax":2_i64})));
+        empty
+            .stage(BlockingAddition::Categories {
+                taxonomy: 2,
+                values: &["200"],
+            })
+            .unwrap();
+        let result = wire(empty);
+        assert_eq!(result["bcat"], json!(["100", "200"]));
+        assert_eq!(result["cattax"], json!(2_i64));
+        for invalid in [json!(null), json!({}), json!([1_i64]), json!([""])] {
+            let mut staged = transaction(request(json!({"acat":invalid})));
+            assert_eq!(
+                staged.stage(BlockingAddition::Categories {
+                    taxonomy: 1,
+                    values: &["IAB1"]
+                }),
+                Err(GeneralError::InvalidAction)
+            );
+        }
+        let mut standalone = transaction(request(json!({"bcat":[], "cattax":1_i64})));
+        assert_eq!(
+            standalone.stage(BlockingAddition::Categories {
+                taxonomy: 2,
+                values: &[]
+            }),
+            Err(GeneralError::TaxonomyConflict)
+        );
+    }
+
+    #[test]
+    fn protocol_code_edges_and_vendor_extensions_are_not_resource_limits() {
+        for code in [1_i64, 23, 500, i64::MAX] {
+            let mut staged = transaction(request(json!({})));
+            staged
+                .stage(BlockingAddition::MediaAttributes {
+                    impression_index: 7,
+                    media: AttributeMedia::Banner,
+                    values: &[code],
+                })
+                .unwrap();
+            assert!(
+                wire(staged)["imp"][0]["banner"]["battr"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| value.as_i64() == Some(code))
+            );
+        }
+        for code in [1_i64, 9, 500, i64::MAX] {
+            let mut staged = transaction(request(json!({})));
+            staged
+                .stage(BlockingAddition::Categories {
+                    taxonomy: code,
+                    values: &["fake_category"],
+                })
+                .unwrap();
+            let result = wire(staged);
+            assert_eq!(result["bcat"], json!(["fake_category"]));
+            assert_eq!(
+                result.get("cattax").map(Value::as_i64).unwrap_or(Some(1)),
+                Some(code)
+            );
+        }
+    }
+
+    #[test]
+    fn reserved_protocol_gaps_cannot_authorize_a_blocking_patch() {
+        for code in [24_i64, 499] {
+            let mut staged = transaction(request(json!({})));
+            assert_eq!(
+                staged.stage(BlockingAddition::MediaAttributes {
+                    impression_index: 7,
+                    media: AttributeMedia::Banner,
+                    values: &[code]
+                }),
+                Err(GeneralError::InvalidAction)
+            );
+        }
+        for code in [10_i64, 499] {
+            let mut staged = transaction(request(json!({})));
+            assert_eq!(
+                staged.stage(BlockingAddition::Categories {
+                    taxonomy: code,
+                    values: &["fake_category"]
+                }),
+                Err(GeneralError::InvalidAction)
+            );
+        }
+        for code in [5_i64, 500] {
+            let mut staged = transaction(request(json!({})));
+            assert_eq!(
+                staged.stage(BlockingAddition::BannerTypes {
+                    impression_index: 7,
+                    values: &[code]
+                }),
+                Err(GeneralError::InvalidAction)
+            );
+        }
+    }
+
+    #[test]
+    fn initial_whole_request_overflow_refuses_before_actions() {
+        let input = request(json!({}));
+        let bytes = serialized_json_bytes(&input).unwrap();
+        let nodes = preflight(&input, u64::MAX, 128).unwrap().nodes;
+        for bounds in [
+            RequestConstructionLimits {
+                max_nodes: nodes - 1,
+                ..limits()
+            },
+            RequestConstructionLimits {
+                max_serialized_bytes: bytes - 1,
+                ..limits()
+            },
+        ] {
+            assert!(matches!(
+                RequestTransaction::begin(input.clone(), &SCOPE, None, bounds, true),
+                Err(GeneralError::CapacityUnavailable)
+            ));
+        }
+        for depth in [128_u32, 129] {
+            let mut nested = json!(true);
+            for _ in 1..depth {
+                nested = Value::Array(vec![nested]);
+            }
+            let mut deep = request(json!({}));
+            deep.other.insert("fake_opaque_sibling".into(), nested);
+            assert_eq!(preflight(&deep, u64::MAX, 128).is_ok(), depth == 128);
+            let result = RequestTransaction::begin(deep, &SCOPE, None, limits(), true);
+            if depth == 128 {
+                let mut staged = result.unwrap();
+                staged
+                    .stage(BlockingAddition::AppBundles(&["com.fake.app"]))
+                    .unwrap();
+                staged.finish(Ok(ReceiverDecision::Continue)).unwrap();
+            } else {
+                assert!(matches!(result, Err(GeneralError::CapacityUnavailable)));
+            }
         }
     }
 }

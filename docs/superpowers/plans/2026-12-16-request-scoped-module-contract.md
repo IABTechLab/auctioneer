@@ -2190,6 +2190,37 @@ is a substitute for case (a)'s whole-invocation discard. A tests-first
 refusal scaffold must reach real assertion RED before implementing additions.
 These private controls do not certify physical allocation or wire controllers.
 
+Actual transaction RED at `6afc5223`, hosted secure job `161583590194`,
+run `52251453243`: the existing command
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`
+reached all 17 new exchange cases. Seven new boundary/no-action controls and
+all 377 original exchange units passed; the ten addition-dependent cases
+failed on the deliberate `InvalidAction` scaffold:
+`test result: FAILED. 384 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.70s`,
+exit 101. Later package/target cases are not credited as executed.
+The separate strict-Clippy/native/guest failures exposed fixture integer
+annotations, one shadowed binding, a needless source-root clone and the
+scaffold discard annotation. Correct those without allowances or changed
+assertion values; they are not the functional RED evidence.
+
+Replace only that scaffold with the checked targeted-field unions, original
+scope lookup, existing media validation, taxonomy/acat checks and prospective
+whole-request admission. Keep detached ownership and shared sticky refusal.
+Following advisory source review, add nine further inline boundary controls
+for independent committed-mask isolation, positive explicit decisions,
+overlength/empty membership, reordered destinations, malformed attributes
+on all three media, independently varied acat/taxonomy, protocol-code edges/
+reserved gaps and initial node/byte/depth refusal. Retain all 17 original
+controls. The added cases have no separate RED claim; every one requires
+actual fixing-head GREEN, along with all existing full-matrix owners.
+
+The caller must separately fund request staging and destination growth:
+borrowed count/byte prechecks and the complete prospective node/depth/byte
+check are not physical allocator proofs. No full-request clone, unchecked
+commit, module-state retention, new job/target or runtime activation is added
+by this component. Live controller construction and receipt binding remain
+the owning unchecked Tasks 7-10, not an implied completion from unit GREEN.
+
 The maintainer's 2026-12-28 clarification keeps physical target certification
 with its existing downstream owners. Finish live controllers against explicit
 host-supplied qualified resource facts; missing facts refuse activation. Do

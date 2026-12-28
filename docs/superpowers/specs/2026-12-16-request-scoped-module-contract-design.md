@@ -1049,6 +1049,20 @@ Respect the same definition's `acat`/`bcat` exclusion and existing category
 meaning: do not introduce `bcat` alongside a nonempty `acat` or reinterpret
 existing allowed-category codes by changing `cattax`.
 
+Implementation binding, 2026-12-28: request-action string unions preserve
+the original exact strings and order; they do not invent case folding,
+domain/app syntax rules or a category dictionary. The fixed shape check
+requires nonempty string elements. Numeric blocking codes use the
+[OpenRTB 2.6 Banner definition](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#objectbanner)
+and the creative-attribute/category-taxonomy lists in
+[AdCOM 1.0 at 26c59ba1](https://github.com/InteractiveAdvertisingBureau/AdCOM/blob/26c59ba1b235cd8d938c9877409e506f1b8d3f0c/AdCOM%20v1.0%20FINAL.md):
+banner types 1 through 4; attributes 1 through 23 or vendor-specific 500+;
+taxonomies 1 through 9 or vendor-specific 500+. Unknown reserved-gap,
+noninteger and nonpositive codes refuse the affected action, not unrelated
+untouched fields. These are protocol-code sets, not resource ceilings or
+additional workload limits. This helper is a detached engine transaction;
+its prospective whole request is not permitted module cross-stage state.
+
 Processed-request bidder actions are typed masks over existing requested
 bidder/impression entries. `include` means intersection with that admitted
 set, not discovery of new bidders; `exclude` only removes entries. Preserve
