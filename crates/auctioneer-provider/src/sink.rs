@@ -30,6 +30,9 @@ use crate::types::{BidderHttpRequest, OutboundBuildError};
 use std::cell::Cell;
 use std::mem;
 
+mod module;
+pub use module::ModuleRequestSink;
+
 /// How many typed build errors one sink retains verbatim. Past this the
 /// count moves into `suppressed_error_count`, so a bidder looping
 /// `push_request` cannot grow memory through the error list.

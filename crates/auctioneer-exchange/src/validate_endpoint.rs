@@ -2,11 +2,31 @@
 
 use auctioneer_config_data::types::BidderInfo;
 use auctioneer_provider::{
-    BidderError, BidderRequestInfo, EndpointRejectReason, EndpointValidator,
-    MAX_RETAINED_SINK_ERRORS,
+    BidderError, BidderRequestInfo, ConfiguredEndpoint, EndpointRejectReason, EndpointValidator,
+    MAX_RETAINED_SINK_ERRORS, ModuleEndpointValidator,
 };
 use std::cell::RefCell;
 use std::net::{Ipv4Addr, Ipv6Addr};
+
+/// Captures one admitted recipient literal, not a bidder identity or allow-all policy.
+/// Its caller funds this owner and resolves recipient permission before construction.
+pub struct BoundModuleEndpointValidator<'endpoint> {
+    endpoint: ConfiguredEndpoint<'endpoint>,
+}
+
+impl<'endpoint> BoundModuleEndpointValidator<'endpoint> {
+    #[must_use]
+    pub const fn new(endpoint: ConfiguredEndpoint<'endpoint>) -> Self {
+        Self { endpoint }
+    }
+}
+
+impl ModuleEndpointValidator for BoundModuleEndpointValidator<'_> {
+    fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason> {
+        validate_parsed(url, self.endpoint.as_str(), None)?;
+        Err(EndpointRejectReason::AuthorityMismatch)
+    }
+}
 
 /// Validate a URL using the same policy the construction sink enforces.
 ///
@@ -322,9 +342,43 @@ fn record_validation_result(
 
 #[cfg(test)]
 mod tests {
-    use super::{BoundEndpointValidator, ExchangeEndpointValidator, MAX_RETAINED_SINK_ERRORS};
+    use super::{
+        BoundEndpointValidator, BoundModuleEndpointValidator, ExchangeEndpointValidator,
+        MAX_RETAINED_SINK_ERRORS,
+    };
     use auctioneer_config_data::types::BidderInfo;
     use auctioneer_provider::{BidderName, BidderRequestInfo, EndpointValidator as _, EntryPoint};
+
+    #[test]
+    fn module_destination_accepts_only_the_full_captured_canonical_literal() {
+        use auctioneer_provider::{ConfiguredEndpoint, ModuleEndpointValidator as _};
+
+        for configured in [
+            "https://recipient.example.test/context?q=1",
+            "https://RECIPIENT.example.test:443/context?q=1",
+        ] {
+            let validator =
+                BoundModuleEndpointValidator::new(ConfiguredEndpoint::new(configured).unwrap());
+            let accepted = url::Url::parse("https://recipient.example.test/context?q=1").unwrap();
+            assert_eq!(validator.validate(&accepted), Ok(()));
+            for changed in [
+                "https://other.example.test/context?q=1",
+                "https://recipient.example.test:8443/context?q=1",
+                "https://recipient.example.test/other?q=1",
+                "https://recipient.example.test/context?q=2",
+                "https://recipient.example.test/context?q=1#extra",
+                "https://canary@recipient.example.test/context?q=1",
+                "http://recipient.example.test/context?q=1",
+                "https://127.0.0.2/context?q=1",
+            ] {
+                assert!(
+                    validator
+                        .validate(&url::Url::parse(changed).unwrap())
+                        .is_err()
+                );
+            }
+        }
+    }
 
     #[test]
     fn configured_endpoint_captures_authority_independently_of_request_info() {

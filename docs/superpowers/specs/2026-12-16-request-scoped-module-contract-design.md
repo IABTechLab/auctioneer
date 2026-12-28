@@ -797,6 +797,83 @@ mutable auction object or unrestricted service collection. Concrete input and
 patch types enumerate their fields; arbitrary JSON merges or field paths are
 not valid implementations.
 
+Concrete recipient-construction checkpoint, 2026-12-28: reuse the existing
+request sink's reservation, metadata admission, URL check, capped body,
+commit/refund and bounded-error implementation behind two role-specific
+facades. `OutboundRequestSink` retains its bidder-facing API and
+`BidderRequestInfo`; `ModuleRequestSink` takes no bidder identity, metadata or
+vendor. The latter is constructed by the engine with the same `SinkLimits`
+and `CallBudget`, plus an engine-bound `ModuleEndpointValidator` whose
+`validate(&Url) -> Result<(), EndpointRejectReason>` already captures that
+recipient's admitted destination. A module cannot replace that validator.
+Both facades use one private request-sink state/algorithm; do not copy the
+builder, use an accept-all adapter, fabricate bidder metadata or introduce a
+second transport. Modules have the same `push_request`, `write_json`, outcome
+and discard controls, without the bidder-info argument. Ordinary bidder
+construction, errors, diagnostics and body/metadata limits remain unchanged.
+This is a pure construction boundary, not funding or permission to dispatch.
+
+Freeze the pure transmitting-role traits in the existing provider owner:
+`EnrichmentProvider::{make_requests, make_patch}` and
+`AnalyticsProvider::{make_requests, read_status}`. Construction methods borrow
+only their role's `ContextualFacts` or `AnalyticsSummary`, the remaining
+`Duration`, and `&mut ModuleRequestSink`; response methods borrow only the
+existing sealed `BidderHttpResponse` plus the remaining duration. That existing
+response type carries no bidder identity and retains the one attached
+byte/node/decode seal; its historical name grants no bidder authority or raw
+body access. Enrichment returns `ContextualPatch`, analytics returns unit.
+All methods return the same closed `ModuleError` vocabulary:
+`InvalidInput`, `InvalidResponse`, `ConstructionFailed`, `Unsupported`.
+Errors carry no text or rejected value. `EnrichmentFactory<S>` and
+`AnalyticsFactory<S>` borrow `Option<&S>` with the same higher-ranked
+settings lifetime as `GeneralFactory<S>`; instances cannot borrow the
+authoring publication or a host service collection.
+
+Each generated recipient registration also binds the owner's pure
+`configured_endpoint` through `ModuleEndpointResolver<S>`, the higher-ranked
+`fn(Option<&S>) -> Result<ConfiguredEndpoint<'_>, ModuleError>`. Its generated
+wrapper selects only that owner's settings, just like the factory; the engine
+does not recognize a central list of settings-field names. Semantic validation
+and endpoint resolution reuse the same owner-local predicate. After recipient
+permission and funding, the engine resolves and captures this admitted literal
+before constructing the provider or its request. A settings-free owner may
+return a static literal. The engine-bound module validator rechecks the existing
+URL safety policy and requires equality of the full canonical URL, including
+path/query, to that captured literal. This checkpoint grants no arbitrary
+redirect, alternate endpoint, module-selected validator or bidder identity.
+Any later reviewed endpoint expansion must stay inside this same owned
+resolver/validator boundary, not bypass it through module request metadata.
+
+`AnalyticsSummary` is an immutable data-only record containing
+`AnalyticsOutcome::{Bids, NoBid, GeneralRejected}`, four `u32` counts
+(`admitted`, `attempted`, `successful`, `failed`) and `elapsed: Duration`.
+Counts refer to distinct requested receivers, not transport chunks. Admission
+is the original privacy-permitted receiver population; attempted means at
+least one actual transport call, successful means at least one successful
+transport response, and failed means at least one failed transport call.
+A split receiver may therefore occur in both terminal sets; they are not
+asserted to partition attempts. Each terminal count is at most attempted,
+which is at most admitted. A pre-dispatch General rejection has zero attempts
+and terminal counts. Elapsed time is captured at the accepted terminal auction
+outcome, not recomputed after host egress. The engine alone derives and funds
+this summary after the existing authorization-union gate and retains no raw
+request or result in it. This record supplies no post-response owner, host
+completion signal or activation by itself.
+
+Keep one capable `test_support::fake_enrichment` and `fake_analytics`, each
+with its one adjacent role manifest, ordinary request/response modules where
+needed and inline units. Their closed request-local programs can force fixed
+construction/response errors, assert typed inputs and select the approved
+contextual patch or fixed status. Borrow endpoints through the owner's typed
+settings view; use the same sink and sealed response APIs. An explicit
+forbidden-construction sentinel must remain distinguishable from unrelated
+panics. Normal discovery never scans these fixtures. Generated disposable
+child forwarders convert their own concrete settings into those borrowed
+views; no raw settings map, global program, handwritten factory registry or
+foreign generated type is allowed. Publish construction/refund, sealed-decode
+and observable nonempty forwarding controls before their semantic fix. Their
+success still does not establish live activation or physical target adequacy.
+
 The exchange owns and invokes the enrichment hook after `resolve_privacy`
 and before `materialize_per_bidder`. Core supplies the accepted module plan
 and explicit host services through that port. This is a required extension

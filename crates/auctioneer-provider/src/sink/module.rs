@@ -1,0 +1,369 @@
+//! Non-bidder construction facade. Runtime module admission remains separate.
+
+use super::{CallBudget, MAX_RETAINED_SINK_ERRORS, SinkLimits, SinkOutcome};
+use crate::{
+    BodyWriteError, CappedWriter, ConstructionDiagnostic, ConstructionDiagnostics,
+    ModuleEndpointValidator, OutboundBuildError, OutboundRequestMetaBuilder, SinkAbort,
+};
+
+/// Pure construction over an engine-bound destination and shared call budget.
+/// It grants no privacy permission, transport capability or resource reservation.
+pub struct ModuleRequestSink<'budget> {
+    limits: SinkLimits,
+    budget: &'budget CallBudget,
+    diagnostics: ConstructionDiagnostics,
+}
+
+impl<'budget> ModuleRequestSink<'budget> {
+    #[must_use]
+    pub fn new(
+        limits: SinkLimits,
+        budget: &'budget CallBudget,
+        _validator: &'budget dyn ModuleEndpointValidator,
+    ) -> Self {
+        Self {
+            limits,
+            budget,
+            diagnostics: ConstructionDiagnostics::default(),
+        }
+    }
+
+    #[must_use]
+    pub const fn max_outbound_raw_bytes(&self) -> usize {
+        self.limits.max_outbound_raw_bytes
+    }
+
+    /// Reserve before metadata, validate before body, and retain the result.
+    ///
+    /// # Errors
+    /// Records the same fixed build failures and refundable slots as the bidder sink.
+    pub fn push_request<M, B>(
+        &mut self,
+        _build_metadata: M,
+        _build_body: B,
+    ) -> Result<(), OutboundBuildError>
+    where
+        M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
+        B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
+    {
+        Err(OutboundBuildError::CallBudgetExhausted {
+            max_calls: self.budget.max_calls(),
+        })
+    }
+
+    /// Serialize only after the sink admits metadata and its destination.
+    ///
+    /// # Errors
+    /// Records the same failures as `push_request`.
+    pub fn write_json<M, T>(
+        &mut self,
+        build_metadata: M,
+        value: &T,
+    ) -> Result<(), OutboundBuildError>
+    where
+        M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
+        T: serde::Serialize + ?Sized,
+    {
+        self.push_request(build_metadata, |writer| writer.write_json(value))
+    }
+
+    pub fn diagnostic(&mut self, diagnostic: ConstructionDiagnostic) {
+        self.diagnostics.push(diagnostic);
+    }
+
+    #[must_use]
+    pub const fn accepted_count(&self) -> usize {
+        0
+    }
+
+    #[must_use]
+    pub fn into_outcome(self) -> SinkOutcome {
+        SinkOutcome {
+            accepted: Vec::new(),
+            errors: Vec::with_capacity(MAX_RETAINED_SINK_ERRORS),
+            diagnostics: self.diagnostics,
+            suppressed_error_count: 0,
+            rejected_call_count: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn into_outcome_discarding_accepted(self) -> SinkOutcome {
+        self.into_outcome()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ModuleRequestSink;
+    use crate::{
+        BidderName, BidderRequestInfo, CallBudget, CappedWriter, EndpointRejectReason,
+        EndpointValidator, EntryPoint, MAX_RETAINED_SINK_ERRORS, ModuleEndpointValidator,
+        OutboundBuildError, OutboundRequestMetaBuilder, OutboundRequestSink, SinkAbort, SinkLimits,
+    };
+    use std::cell::Cell;
+
+    const URL: &str = "https://module.example.test/context";
+
+    struct Destination {
+        calls: Cell<u32>,
+        reject: bool,
+    }
+
+    impl ModuleEndpointValidator for Destination {
+        fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason> {
+            self.calls.set(self.calls.get().checked_add(1).unwrap());
+            assert_eq!(url.as_str(), URL);
+            if self.reject {
+                Err(EndpointRejectReason::HostNotAllowed)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl EndpointValidator for Destination {
+        fn validate(
+            &self,
+            url: &url::Url,
+            _info: &BidderRequestInfo<'_>,
+        ) -> Result<(), EndpointRejectReason> {
+            ModuleEndpointValidator::validate(self, url)
+        }
+    }
+
+    fn destination(reject: bool) -> Destination {
+        Destination {
+            calls: Cell::new(0),
+            reject,
+        }
+    }
+
+    fn meta(builder: &mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort> {
+        builder.set_method("POST")?;
+        builder.set_url(URL)
+    }
+
+    fn body(writer: &mut CappedWriter<'_>) -> Result<(), crate::BodyWriteError> {
+        writer.write_all(b"ok")
+    }
+
+    #[derive(Clone, Copy)]
+    enum Terminal {
+        Abandon,
+        Discard,
+        Commit,
+    }
+
+    #[test]
+    fn module_and_bidder_construction_share_one_call_budget_without_fake_module_identity() {
+        let budget = CallBudget::new(2);
+        let policy = destination(false);
+        let mut module = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        module.push_request(meta, body).unwrap();
+        assert_eq!(module.accepted_count(), 1);
+        assert_eq!(budget.remaining(), 1);
+        let info = BidderRequestInfo::new(
+            BidderName::new("fake_bidder"),
+            BidderName::new("fake_bidder"),
+            "fake_account",
+            None,
+            URL,
+            &[],
+            None,
+            None,
+            EntryPoint::Auction,
+            &[],
+        );
+        let mut bidder = OutboundRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        bidder.push_request(&info, meta, body).unwrap();
+        assert_eq!(budget.remaining(), 0);
+        assert_eq!(
+            module.push_request(meta, body),
+            Err(OutboundBuildError::CallBudgetExhausted { max_calls: 2 })
+        );
+        assert_eq!(policy.calls.get(), 2);
+        assert_eq!(module.into_outcome().accepted.len(), 1);
+        assert_eq!(bidder.into_outcome().accepted.len(), 1);
+        assert_eq!(budget.remaining(), 0);
+    }
+
+    #[test]
+    fn module_zero_budget_never_runs_construction_or_destination_callbacks() {
+        let budget = CallBudget::new(0);
+        let policy = destination(false);
+        let metadata = Cell::new(false);
+        let body_called = Cell::new(false);
+        let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        assert_eq!(
+            sink.push_request(
+                |builder| {
+                    metadata.set(true);
+                    meta(builder)
+                },
+                |writer| {
+                    body_called.set(true);
+                    body(writer)
+                }
+            ),
+            Err(OutboundBuildError::CallBudgetExhausted { max_calls: 0 })
+        );
+        assert!(!metadata.get());
+        assert!(!body_called.get());
+        assert_eq!(policy.calls.get(), 0);
+        assert_eq!(budget.remaining(), 0);
+        let result = sink.into_outcome();
+        assert_eq!(result.accepted.len(), 0);
+        assert_eq!(result.errors.len(), 1);
+        assert_eq!(result.rejected_call_count, 1);
+        assert_eq!(result.suppressed_error_count, 0);
+    }
+
+    #[test]
+    fn module_destination_refusal_precedes_body_and_refunds_the_shared_slot() {
+        let budget = CallBudget::new(1);
+        let policy = destination(true);
+        let body_called = Cell::new(false);
+        let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        assert_eq!(
+            sink.push_request(meta, |writer| {
+                body_called.set(true);
+                body(writer)
+            }),
+            Err(OutboundBuildError::EndpointRejected {
+                reason: EndpointRejectReason::HostNotAllowed
+            })
+        );
+        assert_eq!(policy.calls.get(), 1);
+        assert!(!body_called.get());
+        assert_eq!(budget.remaining(), 1);
+        let result = sink.into_outcome();
+        assert!(result.accepted.is_empty());
+        assert_eq!(result.errors.len(), 1);
+        assert_eq!(result.rejected_call_count, 0);
+    }
+
+    #[test]
+    fn module_incomplete_malformed_and_unexpanded_metadata_refuse_before_validation() {
+        for (method, url, expected) in [
+            (None, Some(URL), OutboundBuildError::MissingMethod),
+            (Some("POST"), None, OutboundBuildError::MissingUrl),
+            (
+                Some("POST"),
+                Some("not-a-url"),
+                OutboundBuildError::MalformedUrl,
+            ),
+            (
+                Some("POST"),
+                Some("https://module.example.test/{{.Secret}}"),
+                OutboundBuildError::EndpointRejected {
+                    reason: EndpointRejectReason::TemplateUnresolved,
+                },
+            ),
+        ] {
+            let budget = CallBudget::new(1);
+            let policy = destination(false);
+            let body_called = Cell::new(false);
+            let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+            assert_eq!(
+                sink.push_request(
+                    |builder| {
+                        if let Some(method) = method {
+                            builder.set_method(method)?;
+                        }
+                        if let Some(url) = url {
+                            builder.set_url(url)?;
+                        }
+                        Ok(())
+                    },
+                    |writer| {
+                        body_called.set(true);
+                        body(writer)
+                    },
+                ),
+                Err(expected.clone())
+            );
+            assert_eq!(budget.remaining(), 1);
+            assert_eq!(policy.calls.get(), 0);
+            assert!(!body_called.get());
+            let outcome = sink.into_outcome();
+            assert!(outcome.accepted.is_empty());
+            assert_eq!(outcome.errors, [expected]);
+            assert_eq!(outcome.rejected_call_count, 0);
+        }
+    }
+
+    #[test]
+    fn module_body_cap_and_both_terminal_refunds_are_exact() {
+        for cap in [1_usize, 2_usize] {
+            for terminal in [Terminal::Abandon, Terminal::Discard, Terminal::Commit] {
+                let budget = CallBudget::new(3);
+                let policy = destination(false);
+                let mut sink = ModuleRequestSink::new(SinkLimits::new(cap, 1), &budget, &policy);
+                assert_eq!(sink.max_outbound_raw_bytes(), cap);
+                let built = sink.push_request(meta, body);
+                if cap == 1 {
+                    assert_eq!(built, Err(OutboundBuildError::OversizeRaw { limit: 1 }));
+                    assert_eq!(budget.remaining(), 3);
+                    assert_eq!(sink.accepted_count(), 0);
+                    continue;
+                }
+                built.unwrap();
+                assert_eq!(budget.remaining(), 2);
+                assert_eq!(policy.calls.get(), 1);
+                match terminal {
+                    Terminal::Abandon => {
+                        drop(sink);
+                        assert_eq!(budget.remaining(), 3);
+                    }
+                    Terminal::Discard => {
+                        let result = sink.into_outcome_discarding_accepted();
+                        assert!(result.accepted.is_empty());
+                        assert!(result.errors.is_empty());
+                        assert_eq!(budget.remaining(), 3);
+                    }
+                    Terminal::Commit => {
+                        let result = sink.into_outcome();
+                        assert_eq!(result.accepted.len(), 1);
+                        assert_eq!(result.accepted[0].body(), b"ok");
+                        assert_eq!(budget.remaining(), 2);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn module_error_window_preserves_siblings_and_independent_exhaustion_count() {
+        let budget = CallBudget::new(1);
+        let policy = destination(false);
+        let mut sink = ModuleRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+        for _ in 0..MAX_RETAINED_SINK_ERRORS.checked_add(3).unwrap() {
+            assert_eq!(
+                sink.push_request(|builder| builder.set_url(URL), body),
+                Err(OutboundBuildError::MissingMethod)
+            );
+            assert_eq!(budget.remaining(), 1);
+        }
+        sink.push_request(meta, body).unwrap();
+        for _ in 0_u8..3_u8 {
+            assert_eq!(
+                sink.push_request(meta, body),
+                Err(OutboundBuildError::CallBudgetExhausted { max_calls: 1 })
+            );
+        }
+        let result = sink.into_outcome();
+        assert_eq!(result.accepted.len(), 1);
+        assert_eq!(result.errors.len(), 16);
+        assert_eq!(result.errors.capacity(), MAX_RETAINED_SINK_ERRORS);
+        assert!(
+            result
+                .errors
+                .iter()
+                .all(|error| *error == OutboundBuildError::MissingMethod)
+        );
+        assert_eq!(result.suppressed_error_count, 3);
+        assert_eq!(result.rejected_call_count, 3);
+        assert_eq!(budget.remaining(), 0);
+    }
+}

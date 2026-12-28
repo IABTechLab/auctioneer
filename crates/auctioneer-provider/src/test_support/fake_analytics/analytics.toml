@@ -1,0 +1,23 @@
+key = "fake_analytics"
+role = "analytics"
+factory = true
+adapters = ["axum", "cloudflare", "fastly", "spin"]
+resource_contract = "fake_analytics_contract"
+
+[data_access]
+ufpd = "optional"
+precise_geo = "optional"
+transaction_ids = "omit"
+
+[recipient]
+vendor_id = 8
+purposes = [1]
+legitimate_interests = []
+special_features = [1]
+
+[settings.fields]
+endpoint = "optional_string"
+forbid_construction = "optional_bool"
+
+[provenance]
+origin = "local"

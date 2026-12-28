@@ -2,6 +2,7 @@
 //! Compiled discovery and contracts do not grant runtime activation.
 
 pub mod analytics;
+mod analytics_contract;
 pub mod bidder;
 pub mod bidder_endpoint;
 pub mod bidder_settings;
@@ -17,6 +18,7 @@ pub mod diagnostics;
 pub mod endpoint_builder;
 pub mod endpoint_validator;
 pub mod enrichment;
+mod enrichment_contract;
 pub mod finalize;
 pub mod general;
 mod general_contract;
@@ -24,6 +26,7 @@ mod general_membership;
 mod general_plan;
 pub mod meta;
 mod module_config;
+mod module_contract;
 pub mod module_resources;
 pub mod module_settings;
 mod native_adm;
@@ -52,7 +55,9 @@ pub use diagnostics::{
     ConstructionDiagnostic, ConstructionDiagnostics, MAX_CONSTRUCTION_DIAGNOSTICS,
 };
 pub use endpoint_builder::{EndpointBuilder, EndpointBuilderError};
-pub use endpoint_validator::{ConfiguredEndpoint, EndpointRejectReason, EndpointValidator};
+pub use endpoint_validator::{
+    ConfiguredEndpoint, EndpointRejectReason, EndpointValidator, ModuleEndpointValidator,
+};
 pub use finalize::{Compression, FinalizeError, TransportFinalize, finalize_for_transport};
 pub use meta::{
     MAX_BIDDER_HEADERS, META_BIDDER_REGION_BYTES, META_BYTES_CAPACITY, META_FINALIZE_RESERVE_BYTES,
@@ -60,14 +65,15 @@ pub use meta::{
     SinkAbort, outbound_meta_bytes,
 };
 pub use module_config::{ModuleConfigError, ModuleConfigInput, ModuleConfigValidator};
+pub use module_contract::{ModuleEndpointResolver, ModuleError};
 pub use registry::{
     BidderRegistry, RegistryAlias, RegistryBuildError, RegistryDefinition, RegistryInputs,
     ValidatedRegistryPlan,
 };
 pub use request_info::BidderRequestInfo;
 pub use sink::{
-    AcceptedRequest, CallBudget, CallReservation, MAX_RETAINED_SINK_ERRORS, OutboundRequestSink,
-    SinkLimits, SinkOutcome,
+    AcceptedRequest, CallBudget, CallReservation, MAX_RETAINED_SINK_ERRORS, ModuleRequestSink,
+    OutboundRequestSink, SinkLimits, SinkOutcome,
 };
 pub use types::{
     BidderHttpRequest, BidderHttpResponse, BidderName, BidderResponse, BrowserAuctionConfig,

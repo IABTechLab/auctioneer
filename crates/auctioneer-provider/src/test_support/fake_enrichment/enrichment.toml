@@ -1,0 +1,23 @@
+key = "fake_enrichment"
+role = "enrichment"
+factory = true
+adapters = ["axum", "cloudflare", "fastly", "spin"]
+resource_contract = "fake_enrichment_contract"
+
+[data_access]
+ufpd = "omit"
+precise_geo = "omit"
+transaction_ids = "omit"
+
+[recipient]
+vendor_id = 8
+purposes = [1]
+legitimate_interests = []
+special_features = [1]
+
+[settings.fields]
+endpoint = "optional_string"
+forbid_construction = "optional_bool"
+
+[provenance]
+origin = "local"

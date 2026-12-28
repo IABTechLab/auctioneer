@@ -691,6 +691,22 @@ allowlists, formatter exclusions and current documentation.
 
 ## Task 6: Add role-specific pure contracts and discovery
 
+Recipient-construction implementation batch, frozen 2026-12-28: use the
+same spec's exact `ModuleEndpointValidator`, `ModuleRequestSink`, transmitting
+role traits/factories and minimal summary. First add pure sink controls for
+no-budget/no-callback, URL refusal before body allocation, exact body cap,
+commit/discard refund, sibling retention and bounded error accounting. Reuse
+the original bidder tests unchanged and exercise both facades against the
+same private state, rather than a second construction algorithm. Add the
+canonical enrichment/analytics fakes and inline nonempty typed-input and
+sealed-response controls, then generate recipient registrations/factories
+from the existing discovery rows with the normal settings lifetime.
+Keep the existing test targets, child build count and original resource
+variants. A scaffold may expose the frozen signatures for tests-first RED,
+but no module policy may activate or silently fall back while these owners,
+qualified facts and live controllers remain unwired. No new number, reserve,
+dependency, matcher, raw-body accessor or host I/O framework is authorized.
+
 **Owners:** provider `src/{enrichment,analytics,general}/`, existing config
 manifest/code-generation modules, and the single runtime configuration model.
 

@@ -631,6 +631,45 @@ mod tests {
         array
     }
 
+    fn recipient_registration_entries(items: &[syn::Item], role: Role) -> &syn::ExprArray {
+        let (name, expected_type) = match role {
+            Role::Enrichment => ("COMPILED_ENRICHMENT", quote! { &[EnrichmentRegistration] }),
+            Role::Analytics => ("COMPILED_ANALYTICS", quote! { &[AnalyticsRegistration] }),
+            Role::General => panic!("General is not a transmitting recipient"),
+        };
+        let declarations = items
+            .iter()
+            .filter_map(|item| match item {
+                syn::Item::Const(declaration) => Some(declaration),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(declarations.len(), 1, "one {name} slice is required");
+        let declaration = declarations[0];
+        assert_eq!(declaration.ident, name);
+        assert!(matches!(declaration.vis, syn::Visibility::Inherited));
+        assert_eq!(
+            declaration.ty.to_token_stream().to_string(),
+            expected_type.to_string()
+        );
+        array_expression(&declaration.expr)
+    }
+
+    fn recipient_source(fixture: &Fixture, role: Role) -> syn::File {
+        let found = scan(fixture.root()).unwrap();
+        syn::parse_file(
+            &render_sources(
+                &found,
+                fixture.root(),
+                role,
+                Adapter::Axum,
+                &BTreeSet::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
     fn value_expression(expression: &syn::Expr) -> &syn::Expr {
         if let syn::Expr::Block(block) = expression {
             let Some(syn::Stmt::Expr(value, None)) = block.block.stmts.last() else {
@@ -1237,6 +1276,291 @@ mod tests {
                     vec![]
                 }
             );
+        }
+    }
+
+    #[test]
+    fn recipient_source_wiring_declares_one_registration_slice_even_when_empty() {
+        for role in [Role::Enrichment, Role::Analytics] {
+            for populated in [false, true] {
+                let fixture = Fixture::new();
+                if populated {
+                    fixture.add(role, "fake_recipient");
+                }
+                let generated = recipient_source(&fixture, role);
+                let entries = recipient_registration_entries(&generated.items, role);
+                assert_eq!(entries.elems.len(), usize::from(populated));
+                assert_eq!(generated.items.len(), usize::from(populated) + 1);
+                if populated {
+                    assert_expression(
+                        field_expression(&entries.elems[0], "key"),
+                        &quote! { "fake_recipient" },
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_source_registrations_preserve_identity_contract_and_discovered_membership() {
+        for (role, expected_type) in [
+            (Role::Enrichment, quote! { EnrichmentRegistration }),
+            (Role::Analytics, quote! { AnalyticsRegistration }),
+        ] {
+            let fixture = Fixture::new();
+            let plain = fixture.add(role, "fake_plain");
+            let gated = fixture.add(role, "fake_gated");
+            Fixture::edit(&plain, role, |row| {
+                row["resource_contract"] = json!("fake_plain_contract");
+            });
+            Fixture::edit(&gated, role, |row| {
+                row["required_feature"] = json!("fake_feature");
+                row["adapters"] = json!(["fastly"]);
+                row["resource_contract"] = json!("fake_gated_contract");
+            });
+            let reference = fixture.add(role, "fake_reference");
+            Fixture::edit(&reference, role, |row| row["factory"] = json!(false));
+            fs::remove_file(reference.join("mod.rs")).unwrap();
+            fixture.add(Role::General, "fake_other_role");
+            let found = scan(fixture.root()).unwrap();
+            for (adapter, features, expected) in [
+                (
+                    Adapter::Axum,
+                    BTreeSet::new(),
+                    vec![("fake_plain", "fake_plain_contract")],
+                ),
+                (
+                    Adapter::Fastly,
+                    BTreeSet::new(),
+                    vec![("fake_plain", "fake_plain_contract")],
+                ),
+                (
+                    Adapter::Axum,
+                    BTreeSet::from(["fake_feature".to_owned()]),
+                    vec![("fake_plain", "fake_plain_contract")],
+                ),
+                (
+                    Adapter::Fastly,
+                    BTreeSet::from(["fake_feature".to_owned()]),
+                    vec![
+                        ("fake_gated", "fake_gated_contract"),
+                        ("fake_plain", "fake_plain_contract"),
+                    ],
+                ),
+                (
+                    Adapter::Cloudflare,
+                    BTreeSet::from(["fake_feature".to_owned()]),
+                    vec![],
+                ),
+                (Adapter::Spin, BTreeSet::new(), vec![]),
+            ] {
+                let generated = syn::parse_file(
+                    &render_sources(&found, fixture.root(), role, adapter, &features).unwrap(),
+                )
+                .unwrap();
+                let entries = recipient_registration_entries(&generated.items, role);
+                assert_eq!(entries.elems.len(), expected.len());
+                assert_eq!(generated.items.len(), expected.len() + 1);
+                let modules = generated
+                    .items
+                    .iter()
+                    .filter_map(|item| {
+                        if let syn::Item::Mod(module) = item {
+                            Some(module)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(modules.len(), expected.len());
+                for ((entry, module), (key, contract)) in
+                    entries.elems.iter().zip(modules).zip(expected)
+                {
+                    let syn::Expr::Struct(record) = entry else {
+                        panic!("recipient registration must be a literal struct");
+                    };
+                    assert_eq!(
+                        record.path.to_token_stream().to_string(),
+                        expected_type.to_string()
+                    );
+                    assert!(record.rest.is_none());
+                    assert_eq!(record.fields.len(), 6);
+                    assert_expression(field_expression(entry, "key"), &quote! { #key });
+                    assert_expression(
+                        field_expression(entry, "resource_contract"),
+                        &quote! { #contract },
+                    );
+                    assert_eq!(module.ident, key);
+                    assert_owner_source(module, &plain, &gated);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_source_data_access_preserves_each_independent_requirement() {
+        let variants = [
+            ("omit", quote! { Access::Omit }),
+            ("optional", quote! { Access::Optional }),
+            ("required", quote! { Access::Required }),
+        ];
+        for role in [Role::Enrichment, Role::Analytics] {
+            for (ufpd, expected_ufpd) in &variants {
+                for (geo, expected_geo) in &variants {
+                    for (tids, expected_tids) in &variants {
+                        let fixture = Fixture::new();
+                        let owner = fixture.add(role, "fake_recipient");
+                        Fixture::edit(&owner, role, |row| {
+                            row["data_access"] = json!({
+                                "ufpd": ufpd, "precise_geo": geo, "transaction_ids": tids
+                            });
+                        });
+                        let generated = recipient_source(&fixture, role);
+                        let entries = recipient_registration_entries(&generated.items, role);
+                        assert_eq!(entries.elems.len(), 1);
+                        assert_expression(
+                            field_expression(&entries.elems[0], "data_access"),
+                            &quote! {{
+                                use ::auctioneer_config::modules::{Access, DataAccess};
+                                DataAccess {
+                                    ufpd: #expected_ufpd, precise_geo: #expected_geo,
+                                    transaction_ids: #expected_tids,
+                                }
+                            }},
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_source_omitted_data_access_keeps_all_requirements_omitted() {
+        for role in [Role::Enrichment, Role::Analytics] {
+            for declaration in [None, Some(json!({}))] {
+                let fixture = Fixture::new();
+                let owner = fixture.add(role, "fake_recipient");
+                if let Some(declaration) = declaration {
+                    Fixture::edit(&owner, role, |row| row["data_access"] = declaration);
+                }
+                let generated = recipient_source(&fixture, role);
+                let entries = recipient_registration_entries(&generated.items, role);
+                assert_eq!(entries.elems.len(), 1);
+                assert_expression(
+                    field_expression(&entries.elems[0], "data_access"),
+                    &quote! {{
+                        use ::auctioneer_config::modules::{Access, DataAccess};
+                        DataAccess {
+                            ufpd: Access::Omit, precise_geo: Access::Omit,
+                            transaction_ids: Access::Omit,
+                        }
+                    }},
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_source_requirements_preserve_recipient_identity_lists_and_defaults() {
+        for role in [Role::Enrichment, Role::Analytics] {
+            for vendor_id in [1_u16, 37] {
+                for purposes in [vec![1_u8], vec![10, 2, 6]] {
+                    for interests in [None, Some(vec![7_u8, 3])] {
+                        for features in [None, Some(vec![12_u8, 1, 8])] {
+                            let fixture = Fixture::new();
+                            let owner = fixture.add(role, "fake_recipient");
+                            Fixture::edit(&owner, role, |row| {
+                                row["recipient"] =
+                                    json!({"vendor_id": vendor_id, "purposes": purposes});
+                                if let Some(interests) = &interests {
+                                    row["recipient"]["legitimate_interests"] = json!(interests);
+                                }
+                                if let Some(features) = &features {
+                                    row["recipient"]["special_features"] = json!(features);
+                                }
+                            });
+                            let expected_interests = interests.as_deref().unwrap_or(&[]);
+                            let expected_features = features.as_deref().unwrap_or(&[]);
+                            let generated = recipient_source(&fixture, role);
+                            let entries = recipient_registration_entries(&generated.items, role);
+                            assert_eq!(entries.elems.len(), 1);
+                            assert_expression(
+                                field_expression(&entries.elems[0], "recipient"),
+                                &quote! {{
+                                    use ::auctioneer_config::modules::RecipientRequirements;
+                                    RecipientRequirements {
+                                        vendor_id: #vendor_id, purposes: &[#(#purposes),*],
+                                        legitimate_interests: &[#(#expected_interests),*],
+                                        special_features: &[#(#expected_features),*],
+                                    }
+                                }},
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recipient_source_callbacks_borrow_each_selected_concrete_settings_with_bound_lifetimes() {
+        for (role, expected_factory, expected_provider, owner_factory) in [
+            (
+                Role::Enrichment,
+                quote! { EnrichmentFactory },
+                quote! { EnrichmentProvider },
+                quote! { create_enrichment },
+            ),
+            (
+                Role::Analytics,
+                quote! { AnalyticsFactory },
+                quote! { AnalyticsProvider },
+                quote! { create_analytics },
+            ),
+        ] {
+            for with_settings in [false, true] {
+                let fixture = Fixture::new();
+                for key in ["fake_alpha", "fake_zulu"] {
+                    let owner = fixture.add(role, key);
+                    if with_settings {
+                        Fixture::edit(&owner, role, |row| {
+                            row["settings"] = json!({"fields": {"endpoint": "optional_string"}});
+                        });
+                    }
+                }
+                let generated = recipient_source(&fixture, role);
+                let entries = recipient_registration_entries(&generated.items, role);
+                assert_eq!(entries.elems.len(), 2);
+                let family = syn::parse_str::<syn::Ident>(role.name()).unwrap();
+                for (entry, key) in entries.elems.iter().zip(["fake_alpha", "fake_zulu"]) {
+                    let owner = syn::parse_str::<syn::Ident>(key).unwrap();
+                    assert_expression(field_expression(entry, "key"), &quote! { #key });
+                    assert_expression(
+                        field_expression(entry, "factory"),
+                        &quote! {{
+                            use crate::module_settings::#family::SettingsMap;
+                            fn create<'cfg>(settings: Option<&'cfg SettingsMap>) -> Box<dyn #expected_provider + 'cfg> {
+                                use crate::module_settings::#family::#owner::Settings;
+                                let factory: #expected_factory<Settings> = #owner::#owner_factory;
+                                factory(settings.and_then(|entries| entries.#owner.as_ref()).map(|entry| &entry.settings))
+                            }
+                            create
+                        }},
+                    );
+                    assert_expression(
+                        field_expression(entry, "endpoint"),
+                        &quote! {{
+                            use crate::module_settings::#family::SettingsMap;
+                            fn resolve<'cfg>(settings: Option<&'cfg SettingsMap>) -> Result<crate::ConfiguredEndpoint<'cfg>, crate::ModuleError> {
+                                use crate::module_settings::#family::#owner::Settings;
+                                let resolve: crate::ModuleEndpointResolver<Settings> = #owner::configured_endpoint;
+                                resolve(settings.and_then(|entries| entries.#owner.as_ref()).map(|entry| &entry.settings))
+                            }
+                            resolve
+                        }},
+                    );
+                }
+            }
         }
     }
 
