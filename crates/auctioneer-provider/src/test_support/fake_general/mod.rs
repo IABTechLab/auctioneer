@@ -59,8 +59,15 @@ pub fn create_general<S>(_settings: Option<&S>) -> Box<dyn GeneralModule + '_> {
 
 /// Own the closed per-request test program through the normal generated factory.
 /// This fixture grants neither admission nor funding and retains no settings.
+///
+/// # Panics
+/// Panics with a fixed sentinel if the test forbids construction.
 #[must_use]
 pub fn create_general_with_program(program: FakeGeneralProgram) -> Box<dyn GeneralModule> {
+    assert!(
+        !program.forbid_construction,
+        "fake_general_forbidden_construction"
+    );
     Box::new(FakeGeneral {
         program: Some(program),
         ..FakeGeneral::default()
@@ -81,6 +88,9 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &ProcessedFacts<'_>,
         actions: &mut dyn ProcessedActions,
     ) -> Result<AuctionDecision, GeneralError> {
+        if let Some(program) = &self.program {
+            return program.processed(facts, actions);
+        }
         self.processed
             .map_or(Ok(AuctionDecision::Continue), |hook| hook(facts, actions))
     }
@@ -90,6 +100,9 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &BidderFacts<'_>,
         actions: &mut dyn BidderActions,
     ) -> Result<ReceiverDecision, GeneralError> {
+        if let Some(program) = &self.program {
+            return program.receiver(facts, actions);
+        }
         self.bidder
             .map_or(Ok(ReceiverDecision::Continue), |hook| hook(facts, actions))
     }
@@ -99,6 +112,9 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &RawResponseFacts<'_>,
         actions: &mut dyn RawResponseActions,
     ) -> Result<(), GeneralError> {
+        if let Some(program) = &self.program {
+            return program.raw_response.apply_raw(actions);
+        }
         self.raw_response
             .map_or(Ok(()), |hook| hook(facts, actions))
     }
@@ -108,10 +124,16 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &AggregateFacts<'_>,
         actions: &mut dyn AggregateActions,
     ) -> Result<(), GeneralError> {
+        if let Some(program) = &self.program {
+            return program.aggregate.apply_aggregate(actions);
+        }
         self.aggregate.map_or(Ok(()), |hook| hook(facts, actions))
     }
 
     fn auction_response(&self, facts: &FinalFacts<'_>) -> Result<(), GeneralError> {
+        if let Some(program) = &self.program {
+            return program.final_observation(facts);
+        }
         self.final_response.map_or(Ok(()), |hook| hook(facts))
     }
 }

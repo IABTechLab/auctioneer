@@ -18,11 +18,20 @@ impl RuntimeModuleSettings {
     /// Project only selected owners from an already admitted and funded policy.
     /// This does not validate, construct or activate providers or resolve secrets.
     #[must_use]
-    pub fn project(_policy: &ModulePolicy) -> Self {
+    pub fn project(policy: &ModulePolicy) -> Self {
         Self {
-            enrichment: None,
-            analytics: None,
-            general: None,
+            enrichment: policy
+                .enrichment_settings
+                .as_ref()
+                .map(|settings| settings.project(|name| selected(policy, Role::Enrichment, name))),
+            analytics: policy
+                .analytics_settings
+                .as_ref()
+                .map(|settings| settings.project(|name| selected(policy, Role::Analytics, name))),
+            general: policy
+                .general_settings
+                .as_ref()
+                .map(|settings| settings.project(|name| selected(policy, Role::General, name))),
         }
     }
 

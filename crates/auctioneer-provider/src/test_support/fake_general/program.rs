@@ -1,6 +1,10 @@
 //! Closed request-local test effects, never raw JSON or a global callback table.
 
-use crate::general::Precision;
+use crate::general::{
+    AggregateActions, AuctionDecision, BidderActions, BidderFacts, BlockingAddition, FinalFacts,
+    GeneralData, GeneralError, Precision, ProcessedActions, ProcessedFacts, RawResponseActions,
+    ReceiverDecision,
+};
 use auctioneer_config::modules::GeneralFact;
 
 /// One permitted typed fact, not a query language or a retained protected value.
@@ -62,6 +66,162 @@ pub struct FakeGeneralProgram {
     pub final_selected: Option<usize>,
 }
 
+impl Predicate {
+    fn matches(self, data: Option<&GeneralData<'_>>) -> Result<bool, GeneralError> {
+        let (fact, required) = match self {
+            Self::Always => return Ok(true),
+            Self::Absent(fact) | Self::Present(fact) => (fact, None),
+            Self::PresentWithPrecision(fact, precision) => {
+                if !matches!(
+                    fact,
+                    GeneralFact::UserCoordinates
+                        | GeneralFact::DeviceCoordinates
+                        | GeneralFact::DeviceIpv4
+                        | GeneralFact::DeviceIpv6
+                ) {
+                    return Err(GeneralError::InvalidAction);
+                }
+                (fact, Some(precision))
+            }
+        };
+        let (present, precision) = data.map_or((false, None), |values| match fact {
+            GeneralFact::UserKeywords => (values.user_keywords.is_some(), None),
+            GeneralFact::UserId => (values.user_id.is_some(), None),
+            GeneralFact::BuyerUid => (values.buyer_uid.is_some(), None),
+            GeneralFact::DeviceAdvertisingId => (values.device_advertising_id.is_some(), None),
+            GeneralFact::SourceTid => (values.source_tid.is_some(), None),
+            GeneralFact::ImpressionTids => (!values.impression_tids.is_empty(), None),
+            GeneralFact::UserCoordinates => (
+                values.user_coordinates.is_some(),
+                values
+                    .user_coordinates
+                    .as_ref()
+                    .map(|value| value.precision),
+            ),
+            GeneralFact::DeviceCoordinates => (
+                values.device_coordinates.is_some(),
+                values
+                    .device_coordinates
+                    .as_ref()
+                    .map(|value| value.precision),
+            ),
+            GeneralFact::DeviceIpv4 => (
+                values.device_ipv4.is_some(),
+                values.device_ipv4.as_ref().map(|value| value.precision),
+            ),
+            GeneralFact::DeviceIpv6 => (
+                values.device_ipv6.is_some(),
+                values.device_ipv6.as_ref().map(|value| value.precision),
+            ),
+        });
+        Ok(match self {
+            Self::Always => true,
+            Self::Absent(_) => !present,
+            Self::Present(_) => present,
+            Self::PresentWithPrecision(_, _) => present && precision == required,
+        })
+    }
+}
+
+impl FakeGeneralProgram {
+    pub(super) fn processed(
+        &self,
+        facts: &ProcessedFacts<'_>,
+        actions: &mut dyn ProcessedActions,
+    ) -> Result<AuctionDecision, GeneralError> {
+        match self.processed {
+            ProcessedProgram::Continue => {}
+            ProcessedProgram::Exclude {
+                when,
+                original_index,
+            } => {
+                if when.matches(facts.data)? {
+                    actions.exclude(&[original_index])?;
+                }
+            }
+            ProcessedProgram::Reject { when } => {
+                if when.matches(facts.data)? {
+                    return Ok(AuctionDecision::RejectAuction);
+                }
+            }
+            ProcessedProgram::BlockReceiverNames => {
+                for entry in facts.requested_entries {
+                    actions.add_blocking(BlockingAddition::AdvertiserDomains(&[entry
+                        .receiver
+                        .requested]))?;
+                }
+            }
+        }
+        Ok(AuctionDecision::Continue)
+    }
+
+    pub(super) fn receiver(
+        &self,
+        facts: &BidderFacts<'_>,
+        actions: &mut dyn BidderActions,
+    ) -> Result<ReceiverDecision, GeneralError> {
+        match self.receiver {
+            ReceiverProgram::Continue => {}
+            ReceiverProgram::Reject { when } => {
+                if when.matches(facts.data)? {
+                    return Ok(ReceiverDecision::RejectReceiver);
+                }
+            }
+            ReceiverProgram::BlockReceiverName => {
+                actions.add_blocking(BlockingAddition::AdvertiserDomains(&[facts
+                    .receiver
+                    .requested]))?
+            }
+        }
+        Ok(ReceiverDecision::Continue)
+    }
+
+    pub(super) fn final_observation(&self, facts: &FinalFacts<'_>) -> Result<(), GeneralError> {
+        if self
+            .final_selected
+            .is_some_and(|count| count != facts.selected.len())
+        {
+            Err(GeneralError::InvalidAction)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl SelectionProgram {
+    pub(super) fn apply_raw(
+        self,
+        actions: &mut dyn RawResponseActions,
+    ) -> Result<(), GeneralError> {
+        match self {
+            Self::Continue => Ok(()),
+            Self::Keep(index) => actions.restrict_to(&[index]),
+            Self::Exclude(index) => actions.exclude(&[index]),
+            Self::Error => Err(GeneralError::InvalidAction),
+            Self::IgnoreInvalid(index) => {
+                let _ignored = actions.exclude(&[index]);
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn apply_aggregate(
+        self,
+        actions: &mut dyn AggregateActions,
+    ) -> Result<(), GeneralError> {
+        match self {
+            Self::Continue => Ok(()),
+            Self::Keep(index) => actions.restrict_to(&[index]),
+            Self::Exclude(index) => actions.exclude(&[index]),
+            Self::Error => Err(GeneralError::InvalidAction),
+            Self::IgnoreInvalid(index) => {
+                let _ignored = actions.exclude(&[index]);
+                Ok(())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -69,9 +229,9 @@ mod tests {
     };
     use crate::general::{
         AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
-        BlockingAddition, CandidateFacts, FinalFacts, GeneralData, GeneralError, Ipv4Fact,
-        Precision, ProcessedActions, ProcessedFacts, RawResponseActions, RawResponseFacts,
-        ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
+        BlockingAddition, CandidateFacts, FinalFacts, GeneralData, GeneralError, ImpressionFacts,
+        Ipv4Fact, Precision, ProcessedActions, ProcessedFacts, RawResponseActions,
+        RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
     };
     use crate::test_support::fake_general::create_general_with_program;
     use auctioneer_config::modules::GeneralFact;
@@ -96,9 +256,9 @@ mod tests {
             Ok(())
         }
 
-        fn exclude(&mut self, values: &[usize]) -> Result<(), GeneralError> {
+        fn record_exclusion(&mut self, values: &[usize]) -> Result<(), GeneralError> {
             if values.contains(&99) {
-                self.refused += 1;
+                self.refused = self.refused.checked_add(1).unwrap();
                 return Err(GeneralError::InvalidAction);
             }
             self.removed.extend_from_slice(values);
@@ -110,12 +270,12 @@ mod tests {
         fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
             self.block(change)
         }
-        fn restrict_to(&mut self, values: &[usize]) -> Result<(), GeneralError> {
-            self.kept.extend_from_slice(values);
+        fn restrict_to(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+            self.kept.extend_from_slice(indices);
             Ok(())
         }
-        fn exclude(&mut self, values: &[usize]) -> Result<(), GeneralError> {
-            self.exclude(values)
+        fn exclude(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+            self.record_exclusion(indices)
         }
     }
 
@@ -126,22 +286,22 @@ mod tests {
     }
 
     impl RawResponseActions for Actions {
-        fn restrict_to(&mut self, values: &[usize]) -> Result<(), GeneralError> {
-            self.kept.extend_from_slice(values);
+        fn restrict_to(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+            self.kept.extend_from_slice(indices);
             Ok(())
         }
-        fn exclude(&mut self, values: &[usize]) -> Result<(), GeneralError> {
-            self.exclude(values)
+        fn exclude(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+            self.record_exclusion(indices)
         }
     }
 
     impl AggregateActions for Actions {
-        fn restrict_to(&mut self, values: &[usize]) -> Result<(), GeneralError> {
-            self.kept.extend_from_slice(values);
+        fn restrict_to(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+            self.kept.extend_from_slice(indices);
             Ok(())
         }
-        fn exclude(&mut self, values: &[usize]) -> Result<(), GeneralError> {
-            self.exclude(values)
+        fn exclude(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+            self.record_exclusion(indices)
         }
     }
 
@@ -159,6 +319,38 @@ mod tests {
             original_index: index,
             requested: name,
             canonical: "fake_base",
+        }
+    }
+
+    const fn impression() -> ImpressionFacts<'static> {
+        ImpressionFacts {
+            original_index: 6,
+            banner: None,
+            video: None,
+            audio: None,
+            has_native: true,
+        }
+    }
+
+    const fn entry() -> RequestedEntryFacts<'static> {
+        RequestedEntryFacts {
+            original_index: 7,
+            receiver: receiver(4, "fake_alias"),
+            impression_index: 6,
+        }
+    }
+
+    const fn candidate(index: usize) -> CandidateFacts<'static> {
+        CandidateFacts {
+            original_index: index,
+            receiver: receiver(0, "fake_receiver"),
+            impression_index: 6,
+            media: MediaType::Native,
+            advertiser_domains: None,
+            categories: None,
+            taxonomy: None,
+            attributes: None,
+            deal_id: None,
         }
     }
 
@@ -184,6 +376,8 @@ mod tests {
     #[test]
     fn processed_program_uses_original_index_and_all_closed_presence_predicates() {
         let present = data(Some(Precision::Exact));
+        let impressions = [impression()];
+        let entries = [entry()];
         for (when, expected) in [
             (Predicate::Always, true),
             (Predicate::Present(GeneralFact::UserId), true),
@@ -211,8 +405,8 @@ mod tests {
                 instance.processed_auction_request(
                     &ProcessedFacts {
                         root: root(),
-                        impressions: &[],
-                        requested_entries: &[],
+                        impressions: &impressions,
+                        requested_entries: &entries,
                         data: Some(&present),
                     },
                     &mut actions
@@ -292,6 +486,8 @@ mod tests {
 
     #[test]
     fn request_programs_preserve_rejection_and_original_action_failure() {
+        let impressions = [impression()];
+        let entries = [entry()];
         for (program, expected) in [
             (
                 ProcessedProgram::Reject {
@@ -315,8 +511,8 @@ mod tests {
                 instance.processed_auction_request(
                     &ProcessedFacts {
                         root: root(),
-                        impressions: &[],
-                        requested_entries: &[],
+                        impressions: &impressions,
+                        requested_entries: &entries,
                         data: None,
                     },
                     &mut Actions::default()
@@ -328,11 +524,8 @@ mod tests {
 
     #[test]
     fn blocking_program_reads_only_the_supplied_roster_and_receiver() {
-        let entries = [RequestedEntryFacts {
-            original_index: 7,
-            receiver: receiver(4, "fake_alias"),
-            impression_index: 6,
-        }];
+        let entries = [entry()];
+        let impressions = [impression()];
         let instance = create_general_with_program(FakeGeneralProgram {
             processed: ProcessedProgram::BlockReceiverNames,
             receiver: ReceiverProgram::BlockReceiverName,
@@ -343,7 +536,7 @@ mod tests {
             instance.processed_auction_request(
                 &ProcessedFacts {
                     root: root(),
-                    impressions: &[],
+                    impressions: &impressions,
                     requested_entries: &entries,
                     data: None,
                 },
@@ -357,7 +550,7 @@ mod tests {
                 &BidderFacts {
                     receiver: receiver(9, "fake_other_alias"),
                     root: root(),
-                    impressions: &[],
+                    impressions: &impressions,
                     data: None,
                 },
                 &mut actions
@@ -369,6 +562,7 @@ mod tests {
 
     #[test]
     fn raw_and_aggregate_programs_make_nonempty_actions_and_preserve_failures() {
+        let candidates = [candidate(3), candidate(7)];
         for (mode, expected, kept, removed, refused) in [
             (SelectionProgram::Keep(7), Ok(()), vec![7], vec![], 0),
             (SelectionProgram::Exclude(3), Ok(()), vec![], vec![3], 0),
@@ -404,7 +598,7 @@ mod tests {
                 instance.raw_bidder_response(
                     &RawResponseFacts {
                         receiver: receiver(0, "fake_receiver"),
-                        candidates: &[],
+                        candidates: &candidates,
                         blocking_state: None,
                     },
                     &mut raw
@@ -419,7 +613,7 @@ mod tests {
             assert_eq!(
                 instance.all_processed_bid_responses(
                     &AggregateFacts {
-                        candidates: &[],
+                        candidates: &candidates,
                         blocking_states: &[],
                     },
                     &mut aggregate
@@ -481,7 +675,7 @@ mod tests {
             impressions: &[],
             data: None,
         };
-        for _ in 0..2 {
+        for _ in 0_usize..2 {
             assert_eq!(
                 noop.bidder_request(&facts, &mut Actions::default()),
                 Ok(ReceiverDecision::Continue)

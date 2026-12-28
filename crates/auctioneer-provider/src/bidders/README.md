@@ -153,6 +153,19 @@ Do not treat metadata relocation as completed catalog delivery or qualification.
   discovery, with inline helper units and public-boundary conformance under
   this crate's `tests/`. Do not add a bidder manifest or register it as a
   production implementation merely to enforce its source layout.
+- General-module composition uses the same capable
+  `test_support::fake_general` owner, not a trait implementation per fixture
+  key. Its closed `FakeGeneralProgram` owns request-local conditions and effects;
+  a generated fixture forwarder must convert its concrete typed settings before
+  calling `create_general_with_program`. Use real rejection/exclusion, blocking,
+  response-mask and final-count effects to observe invocation. A noop instance
+  or warning alone is not a positive control. Keep borrowed callback controls
+  for inline forwarding tests only; do not hide closures in settings, retain
+  raw maps or use global/thread-local programs. Executable synthetic declarations
+  belong only to the isolated copied-core fixture, never serving discovery,
+  and `test-support` is not a serving capability. Fixture linkage does not grant
+  privacy permission, qualification or funding; live-controller acceptance is
+  separate from these test-only APIs.
 - Apply that rule across the workspace, including inline unit tests. Upper
   layers reuse this same fake through the bidder crate's `test-support` feature and explicit
   local registries. Lower layers use synthetic names and metadata without

@@ -2446,6 +2446,50 @@ noop dispatch so the new effects must fail in hosted assertions; implement
 only after actual RED. Preserve all eight borrowed callback tests and normal
 source exclusion. These fake controls do not replace live-controller tests.
 
+Actual nonempty ownership RED is confirmed at `e4b8bcf3`, settings job
+`161672350026`, run `52278366858`. Both unchanged provider-only namespace
+build controls completed before the same copied-core build. All 37 child
+cases executed: the original 36 passed and the new retained-settings case
+failed at `supplied role must be owned`, after its original-presence and
+literal-demand assertions. Child summary: `test result: FAILED. 36 passed;
+1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s`.
+The parent reported `test result: FAILED. 24 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 500.78s`, exit 101. This is the
+required executed projection assertion, not the earlier invalid-feature
+setup failure. Later rows and resource variants remain required on the fix.
+Replace the core projection scaffold with the same role/name predicate used
+for measurement and the existing generated selective projectors. Preserve
+None versus Some(empty), every original case and all literal value oracles.
+
+The same head's full workspace-insecure owner `161672350304` executed all
+nine new closed-program controls and each failed on the intended noop
+dispatcher or absent constructor sentinel: `test result: FAILED. 1288
+passed; 9 failed; 9 ignored; 0 measured; 0 filtered out; finished in 1.95s`.
+The unchanged command was `cargo test --workspace --all-targets --features
+insecure-bidders --exclude auctioneer-config-data --no-fail-fast -- --skip
+tests::selected_schema_source_producer_records_exact_real_dispatch_without_qualification
+--skip tests::controlled_native_acceptance_requires_all_producers_but_never_completes_the_full_catalog`.
+The two existing skipped heavy producer cases retain their mandatory separate
+owner; no dispatch policy changes here. The same lane separately reproduced
+the empty-section core failure. These are assertion REDs, not the strict-lint
+failures in native and guest jobs.
+
+Implement program dispatch in the same FakeGeneral trait implementation;
+retain borrowed callback forwarding when no program is supplied. The owned
+constructor must enforce the fixed sentinel before allocation. Invalid
+precision/fact pairs refuse even when data is absent; no-data Always rejection
+still rejects, while presence and precision predicates inspect only typed
+permitted facts. Propagate real action errors except the explicit ignored-error
+control, which must still invoke the action so engine taint remains observable.
+Final compares actual selected count without a veto. Strengthen only the new
+positive input populations to nonempty, valid original-index scopes/candidates;
+every seeded outcome and all original eight callback assertions remain.
+Fix the twelve actual fixture-lint diagnostics with checked recorder arithmetic,
+trait-matching parameter names, a distinct recorder method and an explicit
+integer type; add no allowance or changed assertion value. Full hosted GREEN,
+actual generated program forwarders, live controllers and their funding joins
+remain required before marking the enclosing tasks complete.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-
