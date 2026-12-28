@@ -1557,6 +1557,15 @@ copying, creating views or invoking factories. A positive matcher test is not
 live activation. Synthetic test envelopes are identity data only and must
 never be installed as executable resource profiles.
 
+Maintainer clarification, 2026-12-28: the live-controller test host may
+simulate independently accepted module-qualification facts using the real
+derived native resource inputs and independently bounded fixture storage.
+Keep source/build/contract, full Context ownership and receipt/limit checks
+intact; no tiny matcher-only envelope may become an executable profile.
+This authorizes bounded test-host simulations, not a production qualification,
+an unproved default reserve or an adapter-readiness claim. Physical target
+certification remains with its existing downstream gates.
+
 The existing `AuctionResourceProfile` owns this token, not a separate runtime
 configuration or a second resource source in `AuctionServices`. Its consuming
 `with_module_resources` method refuses an existing binding first, then any

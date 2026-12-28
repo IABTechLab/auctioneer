@@ -2745,6 +2745,17 @@ GNU facts cannot refresh a macOS oracle; a repeat of the isolated macOS
 compile-only capture needs its own narrow authorization. No local build,
 physical-qualification claim, extra reserve or numeric limit is implied.
 
+The first fixing head `350a6300` completed the independent GNU capture step,
+but its complete output still needs inspection before any oracle refresh.
+Strict native and guest Clippy reported `shadow_reuse` in the identifier
+helper (`vendor` destructuring, job `161969560349` and guest
+`161969723287`). Rename only that resolved binding to `authority`, keeping
+both shared legal-basis calls and every condition/assertion unchanged. This
+failed matrix is not GREEN. The maintainer separately approved bounded native
+host simulations for live-controller tests: use real derived inputs and
+independently bounded fixture owners, not the existing tiny identity-only
+envelopes. Production physical certification remains deferred and explicit.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-

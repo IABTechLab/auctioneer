@@ -156,7 +156,7 @@ fn ids_authorized(
     if !context.consent_usable {
         return false;
     }
-    let (Some(tcf), Some(vendor)) = (context.tcf.as_deref(), vendor) else {
+    let (Some(tcf), Some(authority)) = (context.tcf.as_deref(), vendor) else {
         return false;
     };
     (2_u8..=10).any(|purpose| {
@@ -164,14 +164,14 @@ fn ids_authorized(
             effective_publisher_restriction(context.tcf.as_ref(), purpose, requirements.vendor_id);
         consent_established(
             tcf,
-            vendor,
+            authority,
             purpose,
             requirements.vendor_id,
             ENFORCED,
             restriction,
         ) || li_established(
             tcf,
-            vendor,
+            authority,
             purpose,
             requirements.vendor_id,
             ENFORCED,
