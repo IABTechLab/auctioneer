@@ -2389,6 +2389,28 @@ and its refusal/completion controls. No activation, new resource number or
 physical qualification follows from this ownership component; full prepared
 execution after authoring destruction remains a separate required case.
 
+Hosted ownership RED is confirmed at `34b4cd29`, settings job `162180655656`
+in run `52428134817`. Every prior child case passed and the new case reached
+`AuctionPlan must retain the moved checked plan` after validating the source
+orders and owned settings: `test result: FAILED. 45 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s`.
+The parent reported `test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 476.82s`.
+Later pointer/factory rows are not credited at RED. The full default workspace
+job `162180655659` also reached the direct unqualified-plan assertion, after
+its ordinary dispatch positive: `test result: FAILED. 16 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`.
+Implement the move-owned slot and explicit refusal, retaining every assertion.
+Extend the exact caller prefix with independently rehashed deletion, inversion,
+wrong-field and cfg-disabled controls at attempts zero and one; keep the 37
+source owners and `CommonSourceComplete` unchanged.
+
+The added inline plan owner changes compiled layouts. Temporarily restore the
+same independent DWARF capture in the existing CLI job before refreshing GNU
+leaf expectations. Add no job or test target and replace no acceptance command.
+Record compiler/tree/lock/archive identity and complete reader output, then
+remove the temporary script/step. Failed totals and inferred deltas are not
+layout witnesses. The separate macOS leaves require their own authorized
+capture after the final owners stabilize; do not copy GNU values or weaken
+either target's exact assertions. Physical qualification remains downstream.
+
 Request-action transaction batch, 2026-12-28: add the private
 `general/blocking.rs` owner with inline unit controls through the existing
 exchange unit binary. It consumes an already funded detached request and
@@ -2443,6 +2465,30 @@ before implementing invocation. Same-program valid setups accompany refusal
 controls. These are private composition checks, not live driver integration,
 physical heap bounds, permission to construct before authorization or a waiver
 of the source/receipt/host requirements below.
+
+Hosted invocation RED is confirmed at `34b4cd29`, secure job `162180655970`
+in run `52428134817`, using the unchanged core/exchange/provider command.
+Core reported `test result: ok. 704 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s`.
+Exchange dispatched every new request/response case: all seven request and
+eleven response invocation cases failed on the missing callback, commit or
+setup-disposition boundary. Its result was
+`test result: FAILED. 420 passed; 18 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.92s`.
+The 419 pre-existing exchange units and new bidder-only absent-slot positive
+passed. Some setup guards already reuse the tested kernel; those cases reach
+RED at their valid same-callback positive, not at the pre-existing rejection.
+Unreached later table rows are not credited. Implement the five real callback
+adapters now, keeping explicit commit/discard separation and every assertion.
+
+The same checkpoint's native and guest strict lint owners reported nine
+diagnostics: one large private outcome enum, three implicit pointer borrows,
+two missing length assertions, two unnecessary semicolons and one complex
+new test. Preserve requested storage by replacing the private outcome enum
+with a single-field wrapper of the same `Result`, not a new allocation. Use
+safe explicit reference-to-pointer conversion only for identity comparisons,
+add the literal length assertions, remove the empty semicolons and extract
+unchanged candidate assertions. No allowance, expected-value change, callback
+skip or control removal is authorized. These are lint failures, not the
+functional RED evidence. Full fixing-head GREEN remains mandatory.
 
 Actual transaction RED at `6afc5223`, hosted secure job `161583590194`,
 run `52251453243`: the existing command

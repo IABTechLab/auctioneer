@@ -2645,6 +2645,9 @@ fn run_identity_prefix_gate() -> syn::Block {
         let debug_permission = DebugPermission::resolve(underlying, ctx.debug_requested, ctx.account.config);
         let max_calls = u32::try_from(ctx.host.resource_limits.max_outbound_requests).unwrap_or(u32::MAX);
         if let Some(limits) = ctx.construction_limits { limits.ensure(underlying)?; }
+        if plan.general_plan().is_some() {
+            return Err(AuctionError::Internal("module execution is unavailable".into(),));
+        }
         let ResolvedPrivacy { context: mut privacy, projection, } = resolve_privacy(ctx, underlying, plan)?;
         let mut bundles: BTreeMap<BidderName, BidderResultBundle> = BTreeMap::new();
         let mut seatnonbid: BTreeMap<BidderName, Vec<NonBidRow>> = BTreeMap::new();
@@ -9451,6 +9454,69 @@ pub(super) mod tests {
         }
     }
 
+    fn assert_rehashed_general_plan_guard(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let file = syntax(context.exchange_run);
+        let original: syn::Stmt = syn::parse_quote! {
+            if plan.general_plan().is_some() {
+                return Err(AuctionError::Internal("module execution is unavailable".into(),));
+            }
+        };
+        let controls: [(&str, Option<syn::Stmt>); 4] = [
+            ("deleted General plan guard", None),
+            (
+                "inverted General plan guard",
+                Some(syn::parse_quote! {
+                    if plan.general_plan().is_none() {
+                        return Err(AuctionError::Internal("module execution is unavailable".into(),));
+                    }
+                }),
+            ),
+            (
+                "wrong General plan field",
+                Some(syn::parse_quote! {
+                    if plan.boot_envelope.is_some() {
+                        return Err(AuctionError::Internal("module execution is unavailable".into(),));
+                    }
+                }),
+            ),
+            (
+                "cfg-disabled General plan guard",
+                Some(syn::parse_quote! {
+                    #[cfg(any())]
+                    if plan.general_plan().is_some() {
+                        return Err(AuctionError::Internal("module execution is unavailable".into(),));
+                    }
+                }),
+            ),
+        ];
+        for (label, replacement) in controls {
+            let mut changed = file.clone();
+            let mut block = function(&changed, "run_auction");
+            let positions = block
+                .stmts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, statement)| {
+                    (tokens(statement) == tokens(&original)).then_some(index)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(positions, [4_usize], "one ordered original guard: {label}");
+            assert_eq!(tokens(&block.stmts.remove(4)), tokens(&original));
+            if let Some(statement) = replacement {
+                assert_ne!(tokens(&statement), tokens(&original), "{label}");
+                block.stmts.insert(4, statement);
+            }
+            replace_function_body(&mut changed, "run_auction", &block);
+            assert_rehashed_participation_refusal(
+                context,
+                rows,
+                label,
+                SourceRole::ExchangeRun,
+                &changed,
+            );
+        }
+    }
+
     fn assert_policy_module_composition(context: &ContextSources<'_>, rows: &[CallerSource]) {
         let replacements: [syn::Type; 3] = [
             syn::parse_quote!(SharedAppConfig<BidderSettings>),
@@ -9878,6 +9944,7 @@ pub(super) mod tests {
         assert_changed_effective_floor(&context, &rows);
         assert_rehashed_import_redirects(&context, &rows);
         assert_rehashed_module_execution_guard(&context, &rows);
+        assert_rehashed_general_plan_guard(&context, &rows);
         assert_rehashed_participation_recipes(&context, &rows);
         assert_policy_module_composition(&context, &rows);
         assert_context_preflight_imports(&context, &rows);

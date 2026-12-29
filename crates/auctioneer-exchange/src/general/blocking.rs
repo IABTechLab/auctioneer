@@ -32,55 +32,46 @@ struct Commit<'mask, D> {
 }
 
 /// A discarded invocation exposes neither a request nor a usable selection.
-enum RequestOutcome<'mask, D> {
-    Committed(Commit<'mask, D>),
-    Discarded(GeneralError),
-}
+struct RequestOutcome<'mask, D>(Result<Commit<'mask, D>, GeneralError>);
 
 impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'mask, D> {
     fn from(result: Result<Commit<'mask, D>, GeneralError>) -> Self {
-        match result {
-            Ok(commit) => Self::Committed(commit),
-            Err(error) => Self::Discarded(error),
-        }
+        Self(result)
     }
 }
 
 fn processed_request<'mask>(
-    _module: &dyn GeneralModule,
-    _facts: &ProcessedFacts<'_>,
+    module: &dyn GeneralModule,
+    facts: &ProcessedFacts<'_>,
     prospective: BidRequest,
     scope: &[ImpressionSlot],
     membership: &'mask mut [bool],
     limits: RequestConstructionLimits,
     may_add_blocking: bool,
 ) -> Result<RequestOutcome<'mask, AuctionDecision>, GeneralError> {
-    // Tests-first scaffold: no callback, staged write or committed output.
-    let transaction = RequestTransaction::begin(
+    let mut transaction = RequestTransaction::begin(
         prospective,
         scope,
         Some(membership),
         limits,
         may_add_blocking,
     )?;
-    Ok(transaction
-        .finish(Err(GeneralError::UnsupportedStage))
-        .into())
+    let callback = module.processed_auction_request(facts, &mut transaction);
+    Ok(transaction.finish(callback).into())
 }
 
 fn receiver_request(
-    _module: &dyn GeneralModule,
-    _facts: &BidderFacts<'_>,
+    module: &dyn GeneralModule,
+    facts: &BidderFacts<'_>,
     prospective: BidRequest,
     scope: &[ImpressionSlot],
     limits: RequestConstructionLimits,
     may_add_blocking: bool,
 ) -> Result<RequestOutcome<'static, ReceiverDecision>, GeneralError> {
-    let transaction =
+    let mut transaction =
         RequestTransaction::begin(prospective, scope, None, limits, may_add_blocking)?;
-    Ok(transaction
-        .finish(Err(GeneralError::UnsupportedStage))
-        .into())
+    let callback = module.bidder_request(facts, &mut transaction);
+    Ok(transaction.finish(callback).into())
 }
 
 impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
@@ -582,8 +573,8 @@ mod tests {
 
     fn committed<D>(result: Result<RequestOutcome<'_, D>, GeneralError>) -> Commit<'_, D> {
         match result.unwrap() {
-            RequestOutcome::Committed(commit) => commit,
-            RequestOutcome::Discarded(_error) => panic!("expected a validated invocation commit"),
+            RequestOutcome(Ok(commit)) => commit,
+            RequestOutcome(Err(_error)) => panic!("expected a validated invocation commit"),
         }
     }
 
@@ -764,14 +755,17 @@ mod tests {
         let processed_facts = invocation_processed_facts();
         let bidder_facts = invocation_bidder_facts();
         let processed = |facts: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
-            assert!(ptr::eq(facts, &processed_facts));
+            assert!(ptr::eq(
+                ptr::from_ref(facts),
+                ptr::from_ref(&processed_facts)
+            ));
             calls.fetch_add(1, Ordering::SeqCst);
             actions.add_blocking(BlockingAddition::AppBundles(&["com.fake.discarded"]))?;
             actions.exclude(&[2])?;
             Err(GeneralError::UnsupportedStage)
         };
         let bidder = |facts: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
-            assert!(ptr::eq(facts, &bidder_facts));
+            assert!(ptr::eq(ptr::from_ref(facts), ptr::from_ref(&bidder_facts)));
             calls.fetch_add(1, Ordering::SeqCst);
             actions.add_blocking(BlockingAddition::AppBundles(&["com.fake.discarded"]))?;
             Err(GeneralError::UnsupportedStage)
@@ -791,7 +785,7 @@ mod tests {
                 limits(),
                 true
             ),
-            Ok(RequestOutcome::Discarded(GeneralError::UnsupportedStage))
+            Ok(RequestOutcome(Err(GeneralError::UnsupportedStage)))
         ));
         assert!(matches!(
             receiver_request(
@@ -802,7 +796,7 @@ mod tests {
                 limits(),
                 true
             ),
-            Ok(RequestOutcome::Discarded(GeneralError::UnsupportedStage))
+            Ok(RequestOutcome(Err(GeneralError::UnsupportedStage)))
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert_eq!(
@@ -846,7 +840,7 @@ mod tests {
                 limits(),
                 true
             ),
-            Ok(RequestOutcome::Discarded(GeneralError::TaxonomyConflict))
+            Ok(RequestOutcome(Err(GeneralError::TaxonomyConflict)))
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(scratch, [true, false, false]);
@@ -867,7 +861,7 @@ mod tests {
         for (target, may_write, discard) in [(2, true, false), (7, true, true), (2, false, true)] {
             let calls = AtomicUsize::new(0);
             let hook = |received: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
-                assert!(ptr::eq(received, &facts));
+                assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
                 assert_eq!(received.impressions.len(), 1);
                 assert_eq!(received.impressions[0].original_index, 2);
                 assert_eq!(received.receiver.requested, "fake_alias");
@@ -902,7 +896,7 @@ mod tests {
             if discard {
                 assert!(matches!(
                     outcome,
-                    Ok(RequestOutcome::Discarded(GeneralError::InvalidAction))
+                    Ok(RequestOutcome(Err(GeneralError::InvalidAction)))
                 ));
             } else {
                 let commit = committed(outcome);

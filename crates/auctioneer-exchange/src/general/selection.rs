@@ -19,35 +19,61 @@ enum ObservationOutcome {
 }
 
 fn raw_response<'scratch>(
-    _module: &dyn GeneralModule,
-    _facts: &RawResponseFacts<'_>,
+    module: &dyn GeneralModule,
+    facts: &RawResponseFacts<'_>,
     scope: &[usize],
     keep: &'scratch mut [bool],
 ) -> Result<ResponseOutcome<'scratch>, GeneralError> {
-    // Tests-first scaffold: reuse the existing setup/discard kernel without a callback.
-    let selection = Selection::new(scope, keep)?;
-    match selection.finish(Err(GeneralError::UnsupportedStage)) {
+    if facts.candidates.len() != scope.len()
+        || facts
+            .candidates
+            .iter()
+            .zip(scope)
+            .any(|(candidate, index)| {
+                candidate.original_index != *index
+                    || candidate.receiver.original_index != facts.receiver.original_index
+                    || candidate.receiver.requested != facts.receiver.requested
+                    || candidate.receiver.canonical != facts.receiver.canonical
+            })
+    {
+        return Err(GeneralError::InvalidAction);
+    }
+    let mut selection = Selection::new(scope, keep)?;
+    let callback = module.raw_bidder_response(facts, &mut selection);
+    match selection.finish(callback) {
         Ok(mask) => Ok(ResponseOutcome::Committed(mask)),
         Err(error) => Ok(ResponseOutcome::Discarded(error)),
     }
 }
 
 fn aggregate_response<'scratch>(
-    _module: &dyn GeneralModule,
-    _facts: &AggregateFacts<'_>,
+    module: &dyn GeneralModule,
+    facts: &AggregateFacts<'_>,
     scope: &[usize],
     keep: &'scratch mut [bool],
 ) -> Result<ResponseOutcome<'scratch>, GeneralError> {
-    // Tests-first scaffold: reuse the existing setup/discard kernel without a callback.
-    let selection = Selection::new(scope, keep)?;
-    match selection.finish(Err(GeneralError::UnsupportedStage)) {
+    if facts.candidates.len() != scope.len()
+        || facts
+            .candidates
+            .iter()
+            .zip(scope)
+            .any(|(candidate, index)| candidate.original_index != *index)
+    {
+        return Err(GeneralError::InvalidAction);
+    }
+    let mut selection = Selection::new(scope, keep)?;
+    let callback = module.all_processed_bid_responses(facts, &mut selection);
+    match selection.finish(callback) {
         Ok(mask) => Ok(ResponseOutcome::Committed(mask)),
         Err(error) => Ok(ResponseOutcome::Discarded(error)),
     }
 }
 
-fn observe_final(_module: &dyn GeneralModule, _facts: &FinalFacts<'_>) -> ObservationOutcome {
-    ObservationOutcome::Discarded(GeneralError::UnsupportedStage)
+fn observe_final(module: &dyn GeneralModule, facts: &FinalFacts<'_>) -> ObservationOutcome {
+    match module.auction_response(facts) {
+        Ok(()) => ObservationOutcome::Observed,
+        Err(error) => ObservationOutcome::Discarded(error),
+    }
 }
 
 struct Selection<'scope, 'scratch> {
@@ -183,6 +209,14 @@ mod tests {
 
     fn candidates() -> [CandidateFacts<'static>; 4] {
         [candidate(7), candidate(2), candidate(11), candidate(4)]
+    }
+
+    fn assert_original_candidates(input: &[CandidateFacts<'_>]) {
+        assert_eq!(input.len(), 4);
+        assert_eq!(input[0].original_index, 7);
+        assert_eq!(input[1].original_index, 2);
+        assert_eq!(input[2].original_index, 11);
+        assert_eq!(input[3].original_index, 4);
     }
 
     fn invoke_response<'scratch>(
@@ -442,6 +476,7 @@ mod tests {
         };
         let observed = AtomicBool::new(false);
         let hook = |facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
+            assert_eq!(facts.candidates.len(), 4);
             observed.store(
                 facts.candidates.len() == 4
                     && facts.candidates[1].receiver.original_index == 8
@@ -513,7 +548,7 @@ mod tests {
                 ResponseOutcome::Discarded(error) => {
                     assert_eq!(error, GeneralError::CapacityUnavailable);
                 }
-            };
+            }
             assert!(observed.load(Ordering::Relaxed));
             assert_eq!(scratch, [false, false, false, false]);
             assert_eq!(committed, [true, true, true, true]);
@@ -556,7 +591,7 @@ mod tests {
                 ResponseOutcome::Discarded(error) => {
                     assert_eq!(error, GeneralError::InvalidAction);
                 }
-            };
+            }
             assert!(observed.load(Ordering::Relaxed));
             assert_eq!(scratch, [false, false, false, false]);
             assert_eq!(committed, [true, true, true, true]);
@@ -767,10 +802,7 @@ mod tests {
             );
             assert!(!called.load(Ordering::Relaxed));
             assert_eq!(scratch, [true, false, true, false]);
-            assert_eq!(input[0].original_index, 7);
-            assert_eq!(input[1].original_index, 2);
-            assert_eq!(input[2].original_index, 11);
-            assert_eq!(input[3].original_index, 4);
+            assert_original_candidates(&input);
             for mismatched_scope in [[2, 7, 11, 4], [7, 2, 99, 4]] {
                 assert_eq!(
                     invoke_response(stage, &module, &input, &mismatched_scope, &mut scratch),
@@ -778,10 +810,7 @@ mod tests {
                 );
                 assert!(!called.load(Ordering::Relaxed));
                 assert_eq!(scratch, [true, false, true, false]);
-                assert_eq!(input[0].original_index, 7);
-                assert_eq!(input[1].original_index, 2);
-                assert_eq!(input[2].original_index, 11);
-                assert_eq!(input[3].original_index, 4);
+                assert_original_candidates(&input);
             }
             let mut short_scope_scratch = [true, false, true];
             assert_eq!(
@@ -815,6 +844,7 @@ mod tests {
         let selected = [candidate(11), candidate(4)];
         let observed = AtomicBool::new(false);
         let hook = |facts: &FinalFacts<'_>| {
+            assert_eq!(facts.selected.len(), 2);
             observed.store(
                 ptr::eq(facts.selected.as_ptr(), selected.as_ptr())
                     && facts.selected.len() == 2

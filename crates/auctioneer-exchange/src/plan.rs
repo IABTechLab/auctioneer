@@ -19,6 +19,7 @@ pub struct AuctionPlan {
     /// entry and the sampler reads it. Empty for tests and handlers
     /// that don't sample.
     pub bidder_sample_rates: BTreeMap<BidderName, f64>,
+    general: Option<GeneralPlan>,
 }
 
 impl AuctionPlan {
@@ -35,6 +36,7 @@ impl AuctionPlan {
             budgets,
             boot_envelope: None,
             bidder_sample_rates,
+            general: None,
         }
     }
 
@@ -46,15 +48,15 @@ impl AuctionPlan {
 
     /// Move checked General order into the plan, without granting execution or funding.
     #[must_use]
-    pub fn with_general_plan(self, _general: GeneralPlan) -> Self {
+    pub fn with_general_plan(mut self, general: GeneralPlan) -> Self {
+        self.general = Some(general);
         self
     }
 
     /// Borrow checked General order; this grants no execution or funding authority.
     #[must_use]
     pub const fn general_plan(&self) -> Option<&GeneralPlan> {
-        let _: &Self = self;
-        None
+        self.general.as_ref()
     }
 }
 

@@ -142,6 +142,12 @@ Neutral compiled defaults are product data, never operator input to a build.
 CCPA and LMT enforcement default off; activity
 controls default to allow. GDPR enablement does not bypass independent
 CCPA, LMT, COPPA, or activity decisions. COPPA has no disable override.
+The module contract separately requires General, enrichment and analytics to
+honor US opt-outs and malformed selected US Privacy input regardless of host,
+account or channel CCPA settings: withhold IDs/user FPD, coarsen geo/IP and
+preserve TID permission. Those bidder-policy switches cannot relax module
+data restrictions. Module runtime delivery still has its separate activation
+and qualification gates; this adds no setting or default.
 Activity configuration accepts at most 128 rules per activity, 128 combined
 name/type entries per rule, and 128 UTF-8 bytes per component name. Runtime
 rule arrays replace inherited arrays; `rules = []` clears them.

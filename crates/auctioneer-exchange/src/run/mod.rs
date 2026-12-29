@@ -96,6 +96,11 @@ pub async fn run_auction(
     if let Some(limits) = ctx.construction_limits {
         limits.ensure(underlying)?;
     }
+    if plan.general_plan().is_some() {
+        return Err(AuctionError::Internal(
+            "module execution is unavailable".into(),
+        ));
+    }
 
     // Privacy resolves FIRST: its decisions gate which bidders reach
     // fan-out at all, and its warnings must survive every later exit.
