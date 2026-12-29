@@ -107,8 +107,8 @@ mod tests {
             json!({"banner": {"btype": [], "battr": []}, "video": {"battr": []}, "audio": {"battr": []}, "native": {}}),
         );
         let populated = impression(json!({
-            "banner": {"btype": [4_i64, 1, 4], "battr": [23_i64, 500]},
-            "video": {"battr": [1_i64, 501]}, "audio": {"battr": [2_i64, 600]}
+            "banner": {"btype": [4_i64, 1_i64, 4_i64], "battr": [23_i64, 500_i64]},
+            "video": {"battr": [1_i64, 501_i64]}, "audio": {"battr": [2_i64, 600_i64]}
         }));
         let before = serde_json::to_value(&populated).unwrap();
         let mut storage = backing([3, 2, 2, 2]);
@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn impression_facts_clear_stale_slots_and_replace_successful_views_atomically() {
         let first = impression(
-            json!({"banner": {"btype": [4_i64, 1], "battr": [23_i64]}, "video": {"battr": [500_i64]}, "audio": {"battr": [600_i64]}}),
+            json!({"banner": {"btype": [4_i64, 1_i64], "battr": [23_i64]}, "video": {"battr": [500_i64]}, "audio": {"battr": [600_i64]}}),
         );
         let second = impression(
             json!({"banner": {"btype": [2_i64], "battr": []}, "audio": {"battr": [1_i64]}, "native": {}}),
