@@ -261,9 +261,10 @@ impl<'budget> OutboundRequestSink<'budget> {
         B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
     {
         let validator = self.validator;
-        self.state.push_request(build_metadata, build_body, |url| {
-            validator.validate(url, info)
-        })
+        self.state
+            .push_request(build_metadata, build_body, |url, _raw| {
+                validator.validate(url, info)
+            })
     }
 
     /// Serialize JSON only after call reservation and endpoint validation.
@@ -356,7 +357,7 @@ impl<'budget> RequestSinkState<'budget> {
     where
         M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
         B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
-        V: FnOnce(&url::Url) -> Result<(), EndpointRejectReason>,
+        V: FnOnce(&url::Url, &str) -> Result<(), EndpointRejectReason>,
     {
         // RESERVE. Before this point nothing is allocated, and an
         // exhausted budget returns without allocating anything.
@@ -405,7 +406,7 @@ impl<'budget> RequestSinkState<'budget> {
     where
         M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
         B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
-        V: FnOnce(&url::Url) -> Result<(), EndpointRejectReason>,
+        V: FnOnce(&url::Url, &str) -> Result<(), EndpointRejectReason>,
     {
         // METADATA.
         let mut pool = Vec::with_capacity(META_BYTES_CAPACITY);
@@ -433,7 +434,8 @@ impl<'budget> RequestSinkState<'budget> {
         // VALIDATE. Endpoint policy remains exchange-owned.
         let url =
             url::Url::parse(meta.url()).map_err(|_unparsed| OutboundBuildError::MalformedUrl)?;
-        validate(&url).map_err(|reason| OutboundBuildError::EndpointRejected { reason })?;
+        validate(&url, meta.url())
+            .map_err(|reason| OutboundBuildError::EndpointRejected { reason })?;
 
         // BODY. Only now is the body buffer allocated.
         let cap = self.limits.max_outbound_raw_bytes;

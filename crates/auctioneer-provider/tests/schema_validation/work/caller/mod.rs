@@ -9910,8 +9910,8 @@ pub(super) mod tests {
                 rehashed_participation_semantics(context, rows, "unmutated source", role, &file),
             )
         });
-        for (role, outcomes) in outcomes {
-            for derived in outcomes {
+        for (role, case_outcomes) in outcomes {
+            for derived in case_outcomes {
                 assert_eq!(
                     derived,
                     Ok(expected()),

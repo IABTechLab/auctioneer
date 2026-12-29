@@ -23,10 +23,15 @@ mod tests {
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::config::module_settings::RuntimeModuleSettings;
     use auctioneer_exchange::{AuctionPlan, ResolvedAliases};
-    use auctioneer_provider::ModuleConfigError;
+    use auctioneer_provider::analytics::{
+        self, AnalyticsOutcome, AnalyticsRegistration, AnalyticsSummary,
+    };
     use auctioneer_provider::catalog::{
         CatalogBuildIdentity, CatalogOwner, CatalogRequirement, CatalogRequirements,
         CatalogStorage, QualifiedCatalogContribution,
+    };
+    use auctioneer_provider::enrichment::{
+        self, ContentContext, ContextualFacts, ContextualPatch, EnrichmentRegistration,
     };
     use auctioneer_provider::general::{
         self, AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
@@ -40,6 +45,11 @@ mod tests {
         ModuleResourceRequirements, QualifiedModuleResources,
     };
     use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
+    use auctioneer_provider::{
+        BidderHttpResponse, CallBudget, ConfiguredEndpoint, EndpointRejectReason,
+        ModuleConfigError, ModuleEndpointValidator, ModuleError, ModuleRequestConstruction,
+        SinkLimits, SinkOutcome,
+    };
     use auctioneer_runtime::CatalogResourceCosts;
     use serde_json::{Value, json, to_value};
     use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +59,294 @@ mod tests {
     use std::ptr;
     use std::time::Duration;
     use validator::Validate as _;
+
+    const ENRICHMENT_ENDPOINT: &str = "https://recipient.example.test/patch?role=enrichment";
+    const ANALYTICS_ENDPOINT: &str = "https://recipient.example.test/report?role=analytics";
+
+    fn recipient_registrations() -> (
+        &'static EnrichmentRegistration,
+        &'static AnalyticsRegistration,
+    ) {
+        let enrichment_binding = enrichment::registrations()
+            .iter()
+            .find(|owner| owner.key == "fake_enrichment_recipient");
+        let analytics_binding = analytics::registrations()
+            .iter()
+            .find(|owner| owner.key == "fake_analytics_recipient");
+        assert_eq!(
+            (enrichment_binding.is_some(), analytics_binding.is_some()),
+            (true, true)
+        );
+        let enrichment =
+            enrichment_binding.expect("the copied catalog must discover the enrichment recipient");
+        let analytics =
+            analytics_binding.expect("the copied catalog must discover the analytics recipient");
+        assert_eq!(
+            (enrichment.key, enrichment.resource_contract),
+            ("fake_enrichment_recipient", "fake_enrichment_contract")
+        );
+        assert_eq!(
+            (analytics.key, analytics.resource_contract),
+            ("fake_analytics_recipient", "fake_analytics_contract")
+        );
+        assert_eq!(
+            to_value(&enrichment.data_access).unwrap(),
+            json!({"ufpd": "omit", "precise_geo": "omit", "transaction_ids": "omit"})
+        );
+        assert_eq!(
+            to_value(&analytics.data_access).unwrap(),
+            json!({"ufpd": "optional", "precise_geo": "optional", "transaction_ids": "omit"})
+        );
+        for recipient in [enrichment.recipient, analytics.recipient] {
+            assert_eq!(recipient.vendor_id, 8);
+            assert_eq!(recipient.purposes, [1]);
+            assert!(recipient.legitimate_interests.is_empty());
+            assert_eq!(recipient.special_features, [1]);
+        }
+        (enrichment, analytics)
+    }
+
+    fn recipient_document(enrichment_forbidden: bool, analytics_forbidden: bool) -> Value {
+        json!({
+            "enrichment": ["fake_enrichment_recipient"],
+            "analytics": ["fake_analytics_recipient"],
+            "request_timing": {
+                "minimum_bidder_window_ms": 17_u64, "construction_allowance_ms": 29_u64
+            },
+            "analytics_timing": {"total_lifetime_ms": 31_u64},
+            "enrichment_settings": {"fake_enrichment_recipient": {"settings": {
+                "endpoint": ENRICHMENT_ENDPOINT, "forbid_construction": enrichment_forbidden
+            }}},
+            "analytics_settings": {"fake_analytics_recipient": {"settings": {
+                "endpoint": ANALYTICS_ENDPOINT, "forbid_construction": analytics_forbidden
+            }}}
+        })
+    }
+
+    struct RecipientDestination<'endpoint>(ConfiguredEndpoint<'endpoint>);
+
+    impl ModuleEndpointValidator for RecipientDestination<'_> {
+        fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason> {
+            if url.as_str() == self.0.as_str() {
+                Ok(())
+            } else {
+                Err(EndpointRejectReason::AuthorityMismatch)
+            }
+        }
+    }
+
+    fn assert_recipient_wire(outcome: &SinkOutcome, endpoint: &str, expected: &Value) {
+        assert!(outcome.errors.is_empty());
+        assert!(outcome.diagnostics.is_empty());
+        assert_eq!(outcome.suppressed_error_count, 0);
+        assert_eq!(outcome.rejected_call_count, 0);
+        assert_eq!(outcome.accepted.len(), 1);
+        let request = &outcome.accepted[0];
+        assert_eq!(request.url(), endpoint);
+        assert_eq!(request.method(), "POST");
+        assert_eq!(
+            request.headers().collect::<Vec<_>>(),
+            [("Content-Type", "application/json")]
+        );
+        assert!(request.covered_imp_ids().next().is_none());
+        assert!(!request.body().is_empty());
+        assert_eq!(
+            &serde_json::from_slice::<Value>(request.body()).unwrap(),
+            expected
+        );
+    }
+
+    fn recipient_response(id: &str) -> BidderHttpResponse {
+        BidderHttpResponse::new(200, vec![], serde_json::to_vec(&json!({"id": id})).unwrap())
+            .within_node_budget(16)
+    }
+
+    fn assert_enrichment_wire(owner: &EnrichmentRegistration, retained: &RuntimeModuleSettings) {
+        let view = retained.as_view();
+        let endpoint = (owner.endpoint)(view.enrichment).unwrap();
+        assert_eq!(endpoint.as_str(), ENRICHMENT_ENDPOINT);
+        let destination = RecipientDestination(endpoint);
+        let provider = (owner.factory)(view.enrichment);
+        let remaining = Duration::from_millis(19);
+        let budget = CallBudget::new(1);
+        let mut sink =
+            ModuleRequestConstruction::new(SinkLimits::new(1024, 1), &budget, &destination);
+        assert_eq!(
+            provider.make_requests(
+                &ContextualFacts {
+                    site_domain: Some("publisher.example"),
+                    content_context: Some(ContentContext::Text),
+                },
+                remaining,
+                &mut sink.as_sink()
+            ),
+            Ok(())
+        );
+        assert_eq!(sink.accepted_count(), 1);
+        assert_eq!(budget.remaining(), 0);
+        assert_recipient_wire(
+            &sink.into_outcome(),
+            ENRICHMENT_ENDPOINT,
+            &json!({"site_domain": "publisher.example", "content_context": 5_i64}),
+        );
+        for (code, context) in [("1", ContentContext::Video), ("5", ContentContext::Text)] {
+            let response = recipient_response(code);
+            assert_eq!(
+                provider.make_patch(&response, remaining),
+                Ok(ContextualPatch {
+                    site_content_context: Some(context)
+                })
+            );
+            assert_eq!(
+                provider.make_patch(&response, remaining),
+                Err(ModuleError::InvalidResponse)
+            );
+            assert!(response.parse_bid_response().is_err());
+        }
+        assert_eq!(
+            provider.make_patch(&recipient_response("0"), remaining),
+            Err(ModuleError::InvalidResponse)
+        );
+    }
+
+    fn assert_analytics_wire(owner: &AnalyticsRegistration, retained: &RuntimeModuleSettings) {
+        let view = retained.as_view();
+        let endpoint = (owner.endpoint)(view.analytics).unwrap();
+        assert_eq!(endpoint.as_str(), ANALYTICS_ENDPOINT);
+        let destination = RecipientDestination(endpoint);
+        let provider = (owner.factory)(view.analytics);
+        let remaining = Duration::from_millis(19);
+        let summary = AnalyticsSummary::new(
+            AnalyticsOutcome::Bids,
+            5,
+            3,
+            3,
+            2,
+            Duration::from_millis(17),
+        )
+        .unwrap();
+        let budget = CallBudget::new(1);
+        let mut sink =
+            ModuleRequestConstruction::new(SinkLimits::new(1024, 1), &budget, &destination);
+        assert_eq!(
+            provider.make_requests(&summary, remaining, &mut sink.as_sink()),
+            Ok(())
+        );
+        assert_eq!(sink.accepted_count(), 1);
+        assert_eq!(budget.remaining(), 0);
+        assert_recipient_wire(
+            &sink.into_outcome(),
+            ANALYTICS_ENDPOINT,
+            &json!({"outcome": "bids", "admitted": 5_u32, "attempted": 3_u32,
+                "successful": 3_u32, "failed": 2_u32,
+                "elapsed": {"secs": 0_u64, "nanos": 17_000_000_u32}}),
+        );
+        let response = recipient_response("delivered");
+        assert_eq!(provider.read_status(&response, remaining), Ok(()));
+        assert_eq!(
+            provider.read_status(&response, remaining),
+            Err(ModuleError::InvalidResponse)
+        );
+        assert!(response.parse_bid_response().is_err());
+        assert_eq!(
+            provider.read_status(&recipient_response("rejected"), remaining),
+            Err(ModuleError::InvalidResponse)
+        );
+    }
+
+    fn assert_recipient_factory(construct: impl FnOnce(), expected: Option<&str>) {
+        let result = catch_unwind(AssertUnwindSafe(construct));
+        if let Some(sentinel) = expected {
+            let payload = result.expect_err("the selected canonical factory must refuse");
+            assert_eq!(payload.downcast_ref::<&str>().copied(), Some(sentinel));
+        } else {
+            assert!(
+                result.is_ok(),
+                "the permitted role must construct and emit its wire output"
+            );
+        }
+    }
+
+    #[test]
+    fn generated_recipient_factories_preserve_typed_settings_and_nonempty_wire_outputs() {
+        let (enrichment, analytics) = recipient_registrations();
+        let retained = {
+            let policy: ModulePolicy =
+                serde_json::from_value(recipient_document(false, false)).unwrap();
+            policy.validate().unwrap();
+            validate_config(&policy).unwrap();
+            let before = to_value(&policy).unwrap();
+            let retained = RuntimeModuleSettings::project(&policy);
+            assert_eq!(to_value(&policy).unwrap(), before);
+            retained
+        };
+        let view = retained.as_view();
+        assert!(view.general.is_none());
+        assert_eq!(
+            to_value(view.enrichment.unwrap()).unwrap(),
+            json!({"fake_enrichment_recipient": {"settings": {
+                "endpoint": ENRICHMENT_ENDPOINT, "forbid_construction": false
+            }}})
+        );
+        assert_eq!(
+            to_value(view.analytics.unwrap()).unwrap(),
+            json!({"fake_analytics_recipient": {"settings": {
+                "endpoint": ANALYTICS_ENDPOINT, "forbid_construction": false
+            }}})
+        );
+        assert_enrichment_wire(enrichment, &retained);
+        assert_analytics_wire(analytics, &retained);
+    }
+
+    #[test]
+    fn generated_recipient_validation_and_forbidden_factories_remain_role_local() {
+        let (enrichment, analytics) = recipient_registrations();
+        let mut inactive = recipient_document(true, true);
+        inactive["enrichment"] = json!([]);
+        inactive["analytics"] = json!([]);
+        let inactive_policy: ModulePolicy = serde_json::from_value(inactive.clone()).unwrap();
+        inactive_policy.validate().unwrap();
+        validate_config(&inactive_policy).unwrap();
+        for (section, key) in [
+            ("enrichment_settings", "fake_enrichment_recipient"),
+            ("analytics_settings", "fake_analytics_recipient"),
+        ] {
+            let mut invalid = inactive.clone();
+            invalid[section][key]["settings"]["endpoint"] =
+                json!("https://canary@recipient.example.test/private");
+            let invalid_policy: ModulePolicy = serde_json::from_value(invalid).unwrap();
+            invalid_policy.validate().unwrap();
+            assert_eq!(
+                validate_config(&invalid_policy),
+                Err(ModuleConfigError {
+                    field: "endpoint",
+                    reason: "invalid_endpoint"
+                })
+            );
+        }
+        for enrichment_forbidden in [false, true] {
+            for analytics_forbidden in [false, true] {
+                let retained = {
+                    let selected_policy: ModulePolicy = serde_json::from_value(recipient_document(
+                        enrichment_forbidden,
+                        analytics_forbidden,
+                    ))
+                    .unwrap();
+                    selected_policy.validate().unwrap();
+                    validate_config(&selected_policy).unwrap();
+                    RuntimeModuleSettings::project(&selected_policy)
+                };
+                assert_recipient_factory(
+                    || assert_enrichment_wire(enrichment, &retained),
+                    enrichment_forbidden.then_some("fake_enrichment_forbidden_construction"),
+                );
+                assert_recipient_factory(
+                    || assert_analytics_wire(analytics, &retained),
+                    analytics_forbidden.then_some("fake_analytics_forbidden_construction"),
+                );
+            }
+        }
+    }
 
     fn policy_document() -> Value {
         json!({
