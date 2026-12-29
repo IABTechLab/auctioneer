@@ -2365,7 +2365,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
 handoff; provider role contracts/fakes; core's accepted policy/services.
 
 Move-owned plan batch, 2026-12-28, frozen before hosted execution: add the
-externally private General slot through `AuctionPlan::with_general_plan` and
+checked General slot through `AuctionPlan::with_general_plan` and
 `general_plan`. Publish a safe empty builder/accessor scaffold first. The
 existing copied-core consumer gains exactly
 `auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop`:
@@ -2398,6 +2398,12 @@ Later pointer/factory rows are not credited at RED. The full default workspace
 job `162180655659` also reached the direct unqualified-plan assertion, after
 its ordinary dispatch positive: `test result: FAILED. 16 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`.
 Implement the move-owned slot and explicit refusal, retaining every assertion.
+Hosted strict lint at `b1a4056e` rejected mixed public/private plan fields
+(`clippy::partial_pub_fields`). Keep the slot public consistently with the
+existing plan while retaining the private checked `GeneralPlan` representation,
+builder/accessor and direct-exchange refusal. Neither field assignment nor the
+builder grants execution or funding; do not suppress the lint or weaken the
+checked-type boundary.
 Extend the exact caller prefix with independently rehashed deletion, inversion,
 wrong-field and cfg-disabled controls at attempts zero and one; keep the 37
 source owners and `CommonSourceComplete` unchanged.

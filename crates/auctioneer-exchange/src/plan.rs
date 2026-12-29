@@ -19,7 +19,8 @@ pub struct AuctionPlan {
     /// entry and the sampler reads it. Empty for tests and handlers
     /// that don't sample.
     pub bidder_sample_rates: BTreeMap<BidderName, f64>,
-    general: Option<GeneralPlan>,
+    /// Checked order only; this grants no execution or funding authority.
+    pub general: Option<GeneralPlan>,
 }
 
 impl AuctionPlan {
