@@ -42,6 +42,7 @@ impl AuctionOutcome {
         Self::new(request, response, None, debug)?.into_general_rejection()
     }
 
+    #[cfg(test)]
     pub(crate) fn into_general_rejection(mut self) -> Result<Self, AuctionError> {
         if self.winners.iter().any(Option::is_some)
             || self.response.bundles.values().any(|bundle| {

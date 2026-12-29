@@ -47,6 +47,7 @@ pub(crate) struct BidderParticipation {
 }
 
 impl BidderParticipation {
+    #[cfg(test)]
     pub(crate) fn retain_entries(&mut self, keep: &[bool]) -> Result<(), AuctionError> {
         let count = self
             .per_bidder_imps
