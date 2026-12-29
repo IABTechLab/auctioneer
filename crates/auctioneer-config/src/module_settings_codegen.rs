@@ -359,6 +359,7 @@ fn render_admission(
             } else {
                 quote! { policy.#role_name.iter().any(|name| name.as_str() == #key) }
             };
+            let endpoint = render_endpoint_admission(role, &role_name, &owner, &field);
             callbacks.push(quote! {
                 {
                     use self::#role_name::#owner::Settings;
@@ -371,6 +372,7 @@ fn render_admission(
                         let validate: ModuleConfigValidator<Settings> = validate_owner;
                         validate(ModuleConfigInput { settings, enabled })?;
                     }
+                    #endpoint
                 }
             });
         }
@@ -401,6 +403,32 @@ fn render_admission(
             Ok(())
         }
     })
+}
+
+fn render_endpoint_admission(
+    role: Role,
+    role_name: &syn::Ident,
+    owner: &syn::Ident,
+    field: &str,
+) -> TokenStream {
+    if role == Role::General {
+        return TokenStream::new();
+    }
+    quote! {
+        if enabled {
+            let resolve_endpoint: crate::ModuleEndpointResolver<Settings> =
+                crate::#role_name::#owner::configured_endpoint;
+            let endpoint = resolve_endpoint(settings).map_err(|_error| ModuleConfigError {
+                field: #field, reason: "invalid_endpoint",
+            })?;
+            let parsed = ::url::Url::parse(endpoint.as_str()).map_err(|_error| ModuleConfigError {
+                field: #field, reason: "invalid_endpoint",
+            })?;
+            if !crate::module_contract::module_url_is_canonical(endpoint.as_str(), &parsed) {
+                return Err(ModuleConfigError { field: #field, reason: "noncanonical_endpoint" });
+            }
+        }
+    }
 }
 
 fn render_timing_admission() -> TokenStream {

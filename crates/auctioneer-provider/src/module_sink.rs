@@ -60,7 +60,7 @@ impl<'budget> ModuleRequestConstruction<'budget> {
         self.state
             .push_request(build_metadata, build_body, |url, raw| {
                 // Transport retains the raw spelling, so policy must approve those exact bytes.
-                if raw != url.as_str() {
+                if !crate::module_contract::module_url_is_canonical(raw, url) {
                     return Err(EndpointRejectReason::AuthorityMismatch);
                 }
                 validator.validate(url)

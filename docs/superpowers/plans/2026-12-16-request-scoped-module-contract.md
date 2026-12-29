@@ -2268,6 +2268,16 @@ than cancelling this completed run or claiming its matrix was GREEN.
     supplemented receiver limits remain independently checked; no missing fact
     becomes zero, a fallback or an assumed spare reservation.
 
+  Reviewer-confirmed simulation scope, 2026-12-29: use a finite fixture case
+  inventory, not a new general production clone proof. Name typed-admission
+  cloning and committed/prospective staging overlap explicitly; bound the fixed
+  request, policy, program, action and response shapes and refuse fixture drift.
+  Reuse the existing copied-child allocation tracker to check that independent
+  inventory, never to select a reserve equal to an observed peak. Bind the real
+  native input tuple and the complete Context contribution through the existing
+  aggregation/profile/prepayment path. Keep setup, auction and post-egress
+  owners distinct, and all target-certification gates unchanged.
+
   - [x] Complete the selected logical-data measurement and its real consumer.
     At `3a7d4bfb`, hosted settings job `161567687260`, run `52246505556`,
     executed the actual consumer and strict compiler checks:
@@ -2386,6 +2396,20 @@ then additionally require the complete populated order
 `general, timing, timing, owner, endpoint, owner, endpoint, owner`.
 General registrations and their factory/resolver lifetime oracles stay intact.
 
+Actual hosted endpoint RED is confirmed at `7bcef798`, run `52470222821`.
+Secure job `162319970697` reached the generated call-order assertion:
+`test result: FAILED. 485 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out;
+finished in 8.24s`; the observed sequence lacked both endpoint calls.
+Settings job `162319970354` reached the existing recipient-validation case:
+`Ok(())` versus `Err(ModuleConfigError { field: "modules.enrichment", reason:
+"noncanonical_endpoint" })`. The child result was `47 passed; 1 failed`,
+0.06s; the parent was `24 passed; 1 failed`, 500.23s. Later unreached rows
+are not credited as RED. No setup/compiler error substitutes for this evidence.
+After that RED, wire the generated enabled-only recipient check after owner
+semantics, using one shared raw/canonical predicate with the enforcing sink.
+Preserve constructor behavior, inactive syntax checks, General callbacks and
+all existing assertions; require the fixing head's complete hosted matrix.
+
 Canonical blocking-fact batch, 2026-12-29, frozen before hosted execution: implement
 the existing `RootBlocks` view using only canonical root blocking fields and
 caller-supplied reference buffers. Do not serialize or clone the request,
@@ -2456,6 +2480,14 @@ helpers with the same literal expectations and call order. Retain all ten case
 names, paired positives and buffer/input checks; add no lint allowance.
 This failure is not GREEN or another runtime RED. The new fixing head must
 complete the whole unchanged hosted matrix.
+
+At `65a5fdd2`, secure job `162308716870`, run `52466773768`, executed
+`test result: ok. 449 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+finished in 4.81s`, including all ten new projection cases. Core passed 704
+and provider passed 1380 with nine unchanged environmental ignores. Native
+strict lint and all three guest checks also passed. The later endpoint
+tests-first checkpoint superseded this run before its full matrix completed;
+this is executed projection GREEN, not a 25-check or live-controller claim.
 
 Move-owned plan batch, 2026-12-28, frozen before hosted execution: add the
 checked General slot through `AuctionPlan::with_general_plan` and

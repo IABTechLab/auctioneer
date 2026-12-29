@@ -1720,6 +1720,13 @@ This authorizes bounded test-host simulations, not a production qualification,
 an unproved default reserve or an adapter-readiness claim. Physical target
 certification remains with its existing downstream gates.
 
+Fixture-scope clarification, 2026-12-29: the simulation bounds its own fixed
+request/settings/program/response cases, including the borrowed-source/typed
+admission clone and committed/prospective staging overlap. A general production
+`BidRequest` clone certificate is not a prerequisite for building or testing
+these controllers. Keep the full Context ownership table and receipt/limit
+joins; a finite fixture witness cannot certify other inputs or promote a target.
+
 The existing `AuctionResourceProfile` owns this token, not a separate runtime
 configuration or a second resource source in `AuctionServices`. Its consuming
 `with_module_resources` method refuses an existing binding first, then any

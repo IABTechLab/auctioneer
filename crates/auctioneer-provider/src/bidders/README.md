@@ -71,8 +71,13 @@ factories alongside the existing role/key/resource-contract declarations. A
 non-bidder uses the shared enforcing `ModuleRequestSink`, never fabricated
 bidder names, bidder metadata or a separate HTTP client.
 Its metadata must retain the full canonical URL that destination validation
-compares; noncanonical spellings refuse before body construction. This does
-not rewrite bidder URLs. Module `[endpoint.fields]` is reserved, syntax-checked
+compares. Generated configuration validation resolves each enabled recipient's
+endpoint after its owner callback and rejects noncanonical spellings before
+publication; inactive supplied settings retain their owner syntax checks.
+The pure resolver borrows settings and must not construct a provider, query
+services or perform I/O. Runtime construction retains the same canonicality
+check before body construction. This does not rewrite bidder URLs or grant
+runtime permission/funding. Module `[endpoint.fields]` is reserved, syntax-checked
 metadata rather than an expansion API: the typed `configured_endpoint` hook
 is the sole actual destination resolver.
 
