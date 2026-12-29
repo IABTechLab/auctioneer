@@ -2,6 +2,7 @@
 
 mod blocking;
 mod impression;
+mod instances;
 mod root;
 mod selection;
 mod view;

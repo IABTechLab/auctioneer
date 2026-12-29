@@ -2374,6 +2374,35 @@ than cancelling this completed run or claiming its matrix was GREEN.
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
 
+Instance-owner batch, 2026-12-29, frozen before hosted execution: add one
+private exchange `GeneralInstances` owner over the checked plan and the
+host-filtered eligible descriptor slice. Before any factory, require empty,
+already-funded slot storage with capacity for the complete eligible set;
+reject duplicate, foreign (including same-key impostor) or unselected
+descriptors before constructing any owner. Construct one box per eligible
+owner without growing slot backing. Every stage keeps the checked plan's
+operator order and retrieves that same retained instance. Factories borrow
+only the retained settings; no global counters, alternate implementation,
+catalog, permission or physical qualification is added.
+
+Add five inline cases in the existing exchange library owner:
+`instance_owner_reuses_distinct_boxes_across_all_five_operator_orders`,
+`instance_capacity_refuses_before_factory_and_equality_reaches_its_sentinel`,
+`instance_eligibility_refuses_duplicates_foreign_descriptors_and_nonempty_storage`,
+`instance_owner_never_constructs_ineligible_owners_or_substitutes_same_key_descriptors`
+and `instance_factories_preserve_settings_presence_without_mutating_the_map`.
+Use only the canonical fake's closed program constructor and an independent
+same-program construction sentinel. Pointer reuse proves retained identity,
+not an observed factory-call count. The single same-key impostor is tested
+against its selected canonical descriptor, and lookup uses that same key
+against a retained canonical instance; neither can pass by a key-only check.
+The standalone empty-map fixture pins settings presence and immutability,
+not concrete generated field identity/content. That independent value/lifetime
+oracle remains in the copied-core consumer. Preserve all previous 449 exchange cases;
+publish a refusing constructor first and require actual assertion RED before
+implementing the constructor. Live gates, full Context ownership, generated
+consumer acceptance, funding and all final completion requirements stay open.
+
 Endpoint coherence review repair, 2026-12-29: retain the shared bidder URL
 constructor and module sink's strict raw/canonical check. Extend only the
 existing copied-core recipient-validation case, after all its earlier
@@ -2409,6 +2438,12 @@ After that RED, wire the generated enabled-only recipient check after owner
 semantics, using one shared raw/canonical predicate with the enforcing sink.
 Preserve constructor behavior, inactive syntax checks, General callbacks and
 all existing assertions; require the fixing head's complete hosted matrix.
+
+Fixing head `06c615fb` reached native/guest strict lint, which rejected only
+the new sink helper's qualified call under `clippy::absolute_paths`. Import
+the same function and retain the unchanged call/condition; add no allowance.
+This diagnostic is not behavioral RED or GREEN, and the full corrected-head
+matrix remains required.
 
 Canonical blocking-fact batch, 2026-12-29, frozen before hosted execution: implement
 the existing `RootBlocks` view using only canonical root blocking fields and
