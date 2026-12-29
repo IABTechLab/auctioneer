@@ -112,10 +112,11 @@ fn admit_analytics(
     services: &AuctionServices<'_>,
     input: Option<&ModuleExecutionInput<'_>>,
 ) -> Option<AnalyticsAdmission> {
-    let input = input.filter(|input| !input.selection().analytics.is_empty())?;
+    let selected_input =
+        input.filter(|module_selection| !module_selection.selection().analytics.is_empty())?;
     let host = services.analytics_host?;
-    let peak = input.resources().analytics_peak_bytes()?;
-    let timing = input.analytics_timing()?;
+    let peak = selected_input.resources().analytics_peak_bytes()?;
+    let timing = selected_input.analytics_timing()?;
     match host.try_admit(peak, Duration::from_millis(timing.total_lifetime_ms)) {
         Ok(admission) => Some(admission),
         Err(_error) => {

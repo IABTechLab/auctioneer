@@ -2650,7 +2650,7 @@ fn module_production_recipe(
         .filter(|item| {
             !matches!(item, syn::Item::Mod(module)
             if module.ident == "tests"
-                && module.vis == syn::Visibility::Inherited
+                && matches!(module.vis, syn::Visibility::Inherited)
                 && module.content.is_some()
                 && module.attrs.len() == 1
                 && tokens(&module.attrs[0]) == tokens(&test_attribute))
@@ -2660,6 +2660,7 @@ fn module_production_recipe(
         .collect();
     let actual = syn::File {
         shebang: None,
+        frontmatter: None,
         attrs: Vec::new(),
         items,
     };
@@ -3439,9 +3440,9 @@ fn module_validation_recipe() -> syn::Block {
         let resources = if active {
             Some(services.resources.module_resources().ok_or_else(unavailable)?,)
         } else { None };
-        if let Some(resources) = resources {
+        if let Some(checked_resource) = resources {
             let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable())?;
-            resources.admit_demand(&demand).map_err(|_error| unavailable())?;
+            checked_resource.admit_demand(&demand).map_err(|_error| unavailable())?;
         }
         policy.validate().map_err(|_error| unavailable())?;
         module_settings::validate_config(policy).map_err(|_error| unavailable())?;
@@ -3450,7 +3451,7 @@ fn module_validation_recipe() -> syn::Block {
         { return Err(unavailable()); }
         if !policy.analytics.is_empty()
             && (services.analytics_host.is_none()
-                || resources.and_then(|resources| resources.analytics_peak_bytes()).is_none())
+                || resources.and_then(auctioneer_provider::module_resources::QualifiedModuleResources::analytics_peak_bytes).is_none())
         { return Err(unavailable()); }
         if let Some(analytics_host) = services.analytics_host
             .filter(|_| !policy.analytics.is_empty())
@@ -3522,7 +3523,7 @@ fn module_projection_recipe() -> syn::Block {
                 .collect::<Result<Vec<_>, _>>()?;
             let analytics = policy.analytics.iter().map(resolve_analytics)
                 .collect::<Result<Vec<_>, _>>()?;
-            if let Some(general) = general { plan = plan.with_general_plan(general); }
+            if let Some(checked_general) = general { plan = plan.with_general_plan(checked_general); }
             Some(Box::new(PreparedModules {
                 settings: RuntimeModuleSettings::project(policy), enrichment, analytics,
                 request_timing: policy.request_timing, analytics_timing: policy.analytics_timing,
@@ -3693,17 +3694,17 @@ fn qualified_prepare_middle() -> syn::Block {
 #[rustfmt::skip]
 fn qualified_prepare_tail() -> syn::Block {
     syn::parse_quote! {{
-        let plan = AuctionPlan::new(aliases, disabled, budgets, sample_rates).with_boot_envelope(
+        let base_plan = AuctionPlan::new(aliases, disabled, budgets, sample_rates).with_boot_envelope(
             BootEnvelope {
                 max_transport_bytes: limits.max_transport_bytes,
                 max_decoded_bytes: limits.max_decoded_bytes,
                 construction_costs: services.resources.inputs().construction_costs,
             },
         );
-        let (plan, modules) = prepare_modules(settings, modules_active, plan)?;
+        let (final_plan, modules) = prepare_modules(settings, modules_active, base_plan)?;
         if services.deadline_spent() { return Err(AuctionFailureReason::Deadline); }
         Ok(PreparedState {
-            request, host, account, plan, settings: bidder_settings,
+            request, host, account, plan: final_plan, settings: bidder_settings,
             floor_currency: settings.floor_currency.as_ref().map(|snapshot| FloorCurrencyConfig {
                 expires_at: snapshot.expires_at, usd_per_unit: snapshot.usd_per_unit.clone(),
             }),

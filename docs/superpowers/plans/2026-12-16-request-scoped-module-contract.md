@@ -4883,3 +4883,27 @@ module seam members independently enumerated; add these two plan owners as
 a separate exact roster. The complete join is 66 unique sources, not a
 replacement for the old source/window checks. Mutated plan storage, order
 and borrowed identity must refuse through the same recognizer.
+
+Composed fixture RED is confirmed at `2c796fed15a42ea1ea0d2958d5fdc55ef960d69e`,
+settings job `162832667704` in run `52620254694`. All four newly enumerated
+cases reach `QualificationUnavailable` from the real binder's deliberately
+missing record. The child reports `test result: FAILED. 51 passed; 4 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 0.08s`; the parent reports
+`test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 451.32s`. Every original child case passes. Supply the same
+four computed catalog-owner records, exact contracts/envelope/domain and
+separate post-egress peak through the existing binder; change no assertion
+or bound. Allocation-free wire-fragment controls additionally pin the actual
+analytics outcome/counts and zero elapsed time under the fixed fake clock,
+with independently asserted bidder populations. They add no oracle DOM or
+retained heap owner.
+
+This checkpoint does not establish the enrichment mutable-body control's RED:
+source compilation stopped at Syn 3's non-PartialEq Visibility and required
+File frontmatter field. Repair those API uses while retaining its refusing
+gate. The strict core/guest lanes also exposed eight lint errors previously
+hidden behind the exchange errors. Use distinct local bindings, the exact
+fully qualified method pointer and an ordinary async cleanup function; keep
+the corresponding exact source recipes synchronized. These are setup repairs,
+not passing source proof, runtime behavior changes or waived failures. Obtain
+the new source assertion RED before its accepting matcher is published.

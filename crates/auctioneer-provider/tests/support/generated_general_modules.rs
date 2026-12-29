@@ -2322,18 +2322,25 @@ mod tests {
             let demand = ModuleDemand::measure(corpus.policy())
                 .map_err(|_error| Failure::UnsupportedCorpus)?;
             let contracts = module_settings::resource_contracts();
-            // Tests-first boundary: the composed positives must reach the real
-            // binder's MissingRecord refusal before a qualified token can exist.
-            let missing_record: Option<&ModuleResourceRecord<'_>> = None;
+            let domain = *demand.measured();
+            // These are the same four computed owners used by resource_inputs;
+            // the binder retains their complete totals, not a module-only delta.
+            let record = ModuleResourceRecord {
+                catalog: records,
+                contracts,
+                envelope,
+                domain,
+                post_egress_peak_bytes: Some(post),
+            };
             let qualified = QualifiedModuleResources::try_new(
                 &ModuleResourceRequirements {
                     catalog: binding.catalog,
                     contracts,
                     envelope,
-                    domain: *demand.measured(),
+                    domain,
                     post_egress_peak_bytes: Some(post),
                 },
-                missing_record,
+                Some(&record),
             )
             .map_err(|_error| Failure::QualificationUnavailable)?;
             qualified
@@ -2728,12 +2735,14 @@ mod tests {
                 let mut responses = self.responses.lock().expect("script response mutex");
                 let reply = match role {
                     Role::Enrichment => {
+                        assert!(!contains(call.request.body(), b"fake_user"));
                         let response = responses.enrichment.take().expect("one enrichment send");
                         assert_eq!(responses.counts.enrichment, 0);
                         responses.counts.enrichment = 1;
                         response
                     }
                     Role::Analytics => {
+                        assert_analytics_body(call.request.body(), responses.counts.bidder_calls);
                         let response = responses.analytics.take().expect("one analytics send");
                         assert_eq!(responses.counts.analytics, 0);
                         responses.counts.analytics = 1;
@@ -2803,6 +2812,35 @@ mod tests {
                 serde_json::to_vec(&json!({"id": id})).unwrap(),
             )
             .within_node_budget(max_parsed_nodes)
+        }
+
+        fn contains(body: &[u8], fragment: &[u8]) -> bool {
+            body.windows(fragment.len())
+                .any(|window| window == fragment)
+        }
+
+        fn assert_analytics_body(body: &[u8], attempted: u32) {
+            // Compact scalar fragments are not standalone JSON fixtures. Borrow
+            // the existing wire bytes instead of allocating an oracle JSON tree.
+            for fragment in [
+                b"\"outcome\":\"bids\",".as_slice(),
+                b"\"admitted\":2,",
+                b"\"failed\":0,",
+                b"\"elapsed\":{\"secs\":0,\"nanos\":0}",
+            ] {
+                assert!(contains(body, fragment));
+            }
+            // The enclosing completion control independently pins this count to
+            // one or two calls for its frozen case, before and after handoff.
+            let fields: &[&[u8]] = match attempted {
+                1 => &[b"\"attempted\":1,", b"\"successful\":1,"],
+                2 => &[b"\"attempted\":2,", b"\"successful\":2,"],
+                _ => panic!("only the two frozen bidder populations are admitted"),
+            };
+            for fragment in fields {
+                assert!(contains(body, fragment));
+            }
+            assert!(!contains(body, b"fake_user"));
         }
 
         fn assert_response_caps(response: &BidderHttpResponse, call: &BidderCall) {

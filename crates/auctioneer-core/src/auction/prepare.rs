@@ -148,14 +148,14 @@ fn prepare_state(
         })
         .collect::<BTreeMap<_, _>>();
     let bidder_settings = RuntimeBidderSettings::project(settings, &requested, &aliases.map);
-    let plan = AuctionPlan::new(aliases, disabled, budgets, sample_rates).with_boot_envelope(
+    let base_plan = AuctionPlan::new(aliases, disabled, budgets, sample_rates).with_boot_envelope(
         BootEnvelope {
             max_transport_bytes: limits.max_transport_bytes,
             max_decoded_bytes: limits.max_decoded_bytes,
             construction_costs: services.resources.inputs().construction_costs,
         },
     );
-    let (plan, modules) = prepare_modules(settings, modules_active, plan)?;
+    let (final_plan, modules) = prepare_modules(settings, modules_active, base_plan)?;
     if services.deadline_spent() {
         return Err(AuctionFailureReason::Deadline);
     }
@@ -163,7 +163,7 @@ fn prepare_state(
         request,
         host,
         account,
-        plan,
+        plan: final_plan,
         settings: bidder_settings,
         floor_currency: settings
             .floor_currency
@@ -205,9 +205,9 @@ fn validate_modules(
     } else {
         None
     };
-    if let Some(resources) = resources {
+    if let Some(checked_resource) = resources {
         let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable())?;
-        resources
+        checked_resource
             .admit_demand(&demand)
             .map_err(|_error| unavailable())?;
     }
@@ -221,7 +221,7 @@ fn validate_modules(
     if !policy.analytics.is_empty()
         && (services.analytics_host.is_none()
             || resources
-                .and_then(|resources| resources.analytics_peak_bytes())
+                .and_then(auctioneer_provider::module_resources::QualifiedModuleResources::analytics_peak_bytes)
                 .is_none())
     {
         return Err(unavailable());
@@ -280,8 +280,8 @@ fn prepare_modules(
             .iter()
             .map(resolve_analytics)
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(general) = general {
-            plan = plan.with_general_plan(general);
+        if let Some(checked_general) = general {
+            plan = plan.with_general_plan(checked_general);
         }
         Some(Box::new(PreparedModules {
             settings: RuntimeModuleSettings::project(policy),

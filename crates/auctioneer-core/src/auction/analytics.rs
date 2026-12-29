@@ -18,7 +18,6 @@ use auctioneer_provider::{
 use auctioneer_runtime::aux_work::{AuxWorkBudget, AuxWorkError, OwnedAuxWorkReservation};
 use auctioneer_runtime::{AuxGate, AuxPermit, Clock, MonotonicInstant, ResolvedIsolateLimits};
 use futures::future::LocalBoxFuture;
-use std::future::Future;
 use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -565,10 +564,8 @@ fn start_factory(
     }
 }
 
-fn drop_expired(operation: AnalyticsOperation) -> impl Future<Output = ()> {
-    async move {
-        drop(operation);
-    }
+async fn drop_expired(operation: AnalyticsOperation) {
+    drop(operation);
 }
 
 #[cfg(any(test, feature = "test-support"))]
