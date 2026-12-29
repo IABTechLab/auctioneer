@@ -48,6 +48,7 @@ mod tests {
         check_reference_module_bidder_collision(&workspace);
         install_general_fixture(&workspace);
         install_recipient_fixtures(&workspace);
+        install_tcf_data(&workspace);
         install_native_identity(&workspace);
         let output = workspace.cargo_package(
             "auctioneer-core",
@@ -232,9 +233,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 55 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 65 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -542,6 +543,17 @@ mod tests {
         }
     }
 
+    fn install_tcf_data(workspace: &BuildWorkspace) {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../auctioneer-privacy/tests/data/tcf_v2/valid_full_consent.txt");
+        copy(
+            &source,
+            &workspace.root().join(
+                "crates/auctioneer-core/tests/generated_general_modules/valid_full_consent.txt",
+            ),
+        );
+    }
+
     fn identity_digest(label: &[u8], parts: &[&[u8]]) -> [u8; 32] {
         use sha2::{Digest as _, Sha256};
         let encoded = serde_json::to_vec(&(label, parts)).unwrap();
@@ -553,9 +565,9 @@ mod tests {
         root_lock_matches: bool,
     ) -> syn::Item {
         let constants = identities.iter().map(|(name, digest)| {
-            let name = syn::parse_str::<syn::Ident>(name).unwrap();
+            let identifier = syn::parse_str::<syn::Ident>(name).unwrap();
             quote::quote! {
-                pub(super) const #name: [u8; 32] = [#(#digest),*];
+                pub(super) const #identifier: [u8; 32] = [#(#digest),*];
             }
         });
         syn::parse_quote! {
@@ -610,6 +622,8 @@ mod tests {
         let core = workspace.root().join("crates/auctioneer-core");
         let path = core.join("tests/generated_general_modules/mod.rs");
         let fixture = fs::read(&path).unwrap();
+        let consent =
+            fs::read(core.join("tests/generated_general_modules/valid_full_consent.txt")).unwrap();
         let lock = fs::read(workspace.root().join("Cargo.lock")).unwrap();
         let reviewed_lock = fs::read(root.join("Cargo.lock")).unwrap();
         let tool_versions = fs::read(root.join(".tool-versions")).unwrap();
@@ -651,7 +665,7 @@ mod tests {
         ];
         let qualification = identity_digest(
             b"conditional bounded native host review",
-            &[&evidence, &fixture],
+            &[&evidence, &fixture, &consent],
         );
         let registry_storage = identity_digest(
             b"canonical fixture registry storage",
@@ -688,7 +702,7 @@ mod tests {
         fs::write(path, quote::quote!(#parsed).to_string()).unwrap();
     }
 
-    const EXPECTED_TESTS: [&str; 55] = [
+    const EXPECTED_TESTS: [&str; 65] = [
         "config_callbacks::effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification",
         "config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable",
         "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
@@ -708,6 +722,16 @@ mod tests {
         "generated_general_modules::tests::finite_general_live_receiver_writes_remain_scoped",
         "generated_general_modules::tests::finite_recipients_live_enrichment_and_analytics_complete_once",
         "generated_general_modules::tests::finite_recipients_live_cancellation_and_aux_refusal_do_not_dispatch_analytics",
+        "generated_general_modules::tests::local_general_gdpr_without_bidder_consent_reads_exact",
+        "generated_general_modules::tests::local_general_optional_exact_observed_coarse",
+        "generated_general_modules::tests::local_general_required_exact_denial_skips_always",
+        "generated_general_modules::tests::local_general_required_exact_permitted_runs_always",
+        "generated_general_modules::tests::local_general_required_exact_precision_predicate_rejects",
+        "generated_general_modules::tests::module_host_fetch_controls_same_programs",
+        "generated_general_modules::tests::general_host_mixed_denied_missing_prefers_unavailable",
+        "generated_general_modules::tests::analytics_recipient_id_ceiling_controls_summary",
+        "generated_general_modules::tests::analytics_derived_sf1_optin_controls_summary",
+        "generated_general_modules::tests::analytics_host_skipped_reader_leaves_read_union",
         "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
         "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
         "generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback",
@@ -760,7 +784,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -782,7 +806,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -796,7 +820,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -819,7 +843,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 66 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -827,7 +851,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 55 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 65 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

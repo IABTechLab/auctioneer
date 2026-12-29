@@ -1322,7 +1322,7 @@ mod tests {
     fn plan_identity_refuses_distinct_plans_with_equal_stage_contents() {
         let actual = empty_general_plan();
         let equivalent = empty_general_plan();
-        assert!(!ptr::eq(&actual, &equivalent));
+        assert!(!ptr::eq(ptr::from_ref(&actual), ptr::from_ref(&equivalent),));
         for (stage, _) in GeneralStages::default().entries() {
             assert!(actual.for_stage(stage).is_empty());
             assert!(equivalent.for_stage(stage).is_empty());
@@ -1347,6 +1347,14 @@ mod tests {
         .unwrap()
     }
 
+    fn next_host_call(count: usize) -> usize {
+        count.checked_add(1).expect("bounded test calls")
+    }
+
+    fn next_timed_host_call(count: u32) -> u32 {
+        count.checked_add(1).expect("bounded test calls")
+    }
+
     struct ChangingSource {
         calls: Cell<usize>,
     }
@@ -1358,8 +1366,7 @@ mod tests {
 
         fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
             let ordinal = self.calls.get();
-            self.calls
-                .set(ordinal.checked_add(1).expect("bounded test calls"));
+            self.calls.set(next_host_call(ordinal));
             Some(HostRestrictions {
                 allow_fetch: ordinal == 0,
                 allow_ids: ordinal == 0,
@@ -1404,7 +1411,7 @@ mod tests {
             .unwrap();
         assert_eq!(source.calls.get(), 3);
         assert_eq!(snapshot.entries.len(), 3);
-        for _ in 0..2 {
+        for _ in 0_usize..2_usize {
             let general = snapshot
                 .module_restrictions(Component::General("fake_shared"))
                 .unwrap();
@@ -1521,8 +1528,7 @@ mod tests {
         }
 
         fn module_restrictions(&self, _component: Component<'_>) -> Option<HostRestrictions> {
-            self.calls
-                .set(self.calls.get().checked_add(1).expect("bounded test calls"));
+            self.calls.set(next_timed_host_call(self.calls.get()));
             self.clock.advance(self.elapsed);
             Some(HostRestrictions {
                 allow_fetch: true,

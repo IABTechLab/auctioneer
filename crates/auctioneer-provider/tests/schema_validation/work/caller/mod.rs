@@ -4225,18 +4225,7 @@ fn scope_gate() -> syn::Block {
             }
             let decision = decisions.get(&pbr.bidder)
                 .ok_or_else(|| AuctionError::Internal("missing survivor privacy decision".into()))?;
-            let (pass_id, pass_geo) = match decision.gdpr {
-                AuctionPermissions::AllowAll => (true, true),
-                AuctionPermissions::Partial { pass_id, pass_geo, .. } => (pass_id, pass_geo),
-                AuctionPermissions::DenyBidRequest => (false, false),
-            };
-            let disclosure = ScrubDecisions {
-                pass_id: pass_id && decision.allow_host_ids, pass_geo,
-                transmit_ufpd: decision.transmit_ufpd,
-                transmit_precise_geo: decision.transmit_precise_geo,
-                transmit_tid: decision.transmit_tid, ccpa: decision.ccpa,
-                lmt: decision.lmt, coppa: decision.coppa,
-            };
+            let disclosure = receiver_scrub_decisions(decision);
             match limits {
                 Some(scope_limits) => apply_classified_with_limits(
                     &mut pbr.request, disclosure, keep_bits, audit,
@@ -4247,6 +4236,51 @@ fn scope_gate() -> syn::Block {
         }
         Ok(clock.now_monotonic() < deadline_at)
     }}
+}
+
+fn scope_recipes(parsed: &ParsedSources, matched: &[Matched]) -> Result<(), Refusal> {
+    use super::SourceRole::ExchangeRun;
+    let source = context_anchor(ExchangeRun, "scrub_bidder_requests");
+    exact_body(matched, source, &scope_gate())?;
+    imports(
+        parsed,
+        source.owner,
+        &[
+            ("BidderDecision", "auctioneer_privacy::BidderDecision"),
+            (
+                "AuctionPermissions",
+                "auctioneer_privacy::AuctionPermissions",
+            ),
+            ("ScrubDecisions", "crate::scrub::ScrubDecisions"),
+        ],
+    )?;
+    let expected: syn::ItemFn = syn::parse_quote! {
+        fn receiver_scrub_decisions(decision: &BidderDecision) -> ScrubDecisions {
+            let (pass_id, pass_geo) = match decision.gdpr {
+                AuctionPermissions::AllowAll => (true, true),
+                AuctionPermissions::Partial { pass_id, pass_geo, .. } => (pass_id, pass_geo),
+                AuctionPermissions::DenyBidRequest => (false, false),
+            };
+            ScrubDecisions {
+                pass_id: pass_id && decision.allow_host_ids,
+                pass_geo,
+                transmit_ufpd: decision.transmit_ufpd,
+                transmit_precise_geo: decision.transmit_precise_geo,
+                transmit_tid: decision.transmit_tid,
+                ccpa: decision.ccpa,
+                lmt: decision.lmt,
+                coppa: decision.coppa,
+            }
+        }
+    };
+    let mut header = expected.clone();
+    header.block.stmts.clear();
+    let rule = free_rule(
+        context_anchor(ExchangeRun, "receiver_scrub_decisions"),
+        header.clone(),
+    );
+    let (_, actual) = match_free(parsed.file(source.owner)?, &rule, &header)?;
+    same(source.owner, &actual, expected.block.as_ref())
 }
 
 #[rustfmt::skip]
@@ -5281,11 +5315,16 @@ fn inspect_caller_sources(
     _attempts: u64,
 ) -> Result<CallerInspection, Refusal> {
     super::context::check_sources(context).map_err(Refusal::Context)?;
-    let parsed = ParsedSources::new(context, sources)?;
-    core_bindings(&parsed)?;
-    runtime_bindings(&parsed)?;
-    bidder_identity_bindings(&parsed)?;
-    let matched = match_rules(&parsed)?;
+    let parsed = ParsedSources::new(context, sources)
+        .inspect_err(|_error| super::source_refusal("caller/parsed_sources", None))?;
+    core_bindings(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/core_bindings", None))?;
+    runtime_bindings(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/runtime_bindings", None))?;
+    bidder_identity_bindings(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/bidder_identity_bindings", None))?;
+    let matched = match_rules(&parsed)
+        .inspect_err(|_error| super::source_refusal("caller/match_rules", None))?;
     let mut functions = BTreeMap::new();
     for function in &matched {
         let identity = format!("{:?}::{}", function.anchor.owner, function.anchor.item);
@@ -5840,6 +5879,7 @@ fn checked_storage_recipe(ast: &CallerAst) -> Result<(), Refusal> {
     requested_key_writes(&ast.matched)?;
     split_gates(&ast.matched)?;
     run_locals(&ast.matched, &ast.sources)?;
+    scope_recipes(&ast.sources, &ast.matched)?;
     schema_scope_gates(&ast.matched)?;
     schema_error_reporting_gates(&ast.matched)?;
     Ok(())
@@ -7230,14 +7270,21 @@ fn derive_matched_caller(
     parsed: &ParsedSources,
     matched: &[Matched],
 ) -> Result<CallerContract, Refusal> {
-    core_gates(matched, parsed)?;
-    policy_gates(matched)?;
-    storage_gates(matched)?;
-    operation_gates(matched)?;
-    identity_helper_gates(matched)?;
-    requested_key_writes(matched)?;
-    split_gates(matched)?;
-    run_locals(matched, parsed)?;
+    core_gates(matched, parsed)
+        .inspect_err(|_error| super::source_refusal("caller/core_gates", None))?;
+    policy_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/policy_gates", None))?;
+    storage_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/storage_gates", None))?;
+    operation_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/operation_gates", None))?;
+    identity_helper_gates(matched)
+        .inspect_err(|_error| super::source_refusal("caller/identity_helper_gates", None))?;
+    requested_key_writes(matched)
+        .inspect_err(|_error| super::source_refusal("caller/requested_key_writes", None))?;
+    split_gates(matched).inspect_err(|_error| super::source_refusal("caller/split_gates", None))?;
+    run_locals(matched, parsed)
+        .inspect_err(|_error| super::source_refusal("caller/run_locals", None))?;
     let reporting = context_anchor(super::SourceRole::ExchangeRun, "fold_prefanout_bookkeeping");
     // Ownership evidence only; schema-owned pricing stops at admission return.
     statement(
@@ -7250,11 +7297,8 @@ fn derive_matched_caller(
             }
         },
     )?;
-    exact_body(
-        matched,
-        context_anchor(super::SourceRole::ExchangeRun, "scrub_bidder_requests"),
-        &scope_gate(),
-    )?;
+    scope_recipes(parsed, matched)
+        .inspect_err(|_error| super::source_refusal("caller/scope_recipes", None))?;
     let scope_guards = schema_scope_gates(matched)?;
     schema_error_reporting_gates(matched)?;
     let (original_impressions_upper, effective_bidder_cap, scoped_nodes_upper) =
@@ -8566,6 +8610,8 @@ pub(super) mod tests {
             caller(CallerUnit::CorePrepare, "prepare_state"),
             caller(CallerUnit::CorePrepare, "admit_input"),
             caller(CallerUnit::CorePrepare, "normalization_limits"),
+            caller(CallerUnit::CorePrepare, "validate_modules"),
+            caller(CallerUnit::CorePrepare, "prepare_modules"),
             caller(CallerUnit::NormalizedPrepare, "prepare"),
             caller(CallerUnit::ImplicitFill, "run"),
             caller(CallerUnit::CoreServices, "AuctionFunding::ensure"),
@@ -8597,6 +8643,8 @@ pub(super) mod tests {
             existing(SourceRole::ExchangeSplit, "group_one_imp"),
             existing(SourceRole::ExchangeSplit, "materialize_per_bidder"),
             existing(SourceRole::ExchangeRun, "run_make_requests"),
+            existing(SourceRole::ExchangeRun, "run_receiver_stage"),
+            existing(SourceRole::ExchangeRun, "run_bidder_sink"),
             existing(SourceRole::ExchangeSchema, "admit"),
             existing(SourceRole::ExchangeSchema, "retain_valid"),
             existing(SourceRole::ExchangeSchema, "error"),
@@ -10394,6 +10442,7 @@ pub(super) mod tests {
         let context = context();
         let rows = sources();
         before(&context, &rows);
+        assert_receiver_scrub_helper_source(&context, &rows);
         assert_scope_entry_and_parameter_borrow(&context);
         let contract = expected();
         assert_scoped_ensure_source(&context, &rows);
@@ -10419,6 +10468,44 @@ pub(super) mod tests {
         assert_imp_preservation_drifts(&context, &rows);
         assert_imp_support_identity_receipts();
         assert_imp_support_namespace_and_signature_drifts(&context, &rows);
+    }
+
+    fn assert_receiver_scrub_helper_source(context: &ContextSources<'_>, rows: &[CallerSource]) {
+        let owner = Owner::Context(SourceRole::ExchangeRun);
+        let mut parsed = super::ParsedSources::new(context, &borrowed_sources(rows)).unwrap();
+        let matched = super::match_rules(&parsed).unwrap();
+        assert_eq!(super::scope_recipes(&parsed, &matched), Ok(()));
+        let original_file = parsed.file(owner).unwrap().clone();
+        for replacement in [
+            syn::parse_quote!(pass_id),
+            syn::parse_quote!(decision.allow_host_ids),
+        ] {
+            let changed = module_expression_control(
+                &original_file,
+                "receiver_scrub_decisions",
+                syn::parse_quote!(pass_id && decision.allow_host_ids),
+                replacement,
+            );
+            parsed
+                .files
+                .iter_mut()
+                .find(|(key, _)| *key == owner)
+                .unwrap()
+                .1 = changed;
+            assert_eq!(
+                super::scope_recipes(&parsed, &matched),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        parsed
+            .files
+            .iter_mut()
+            .find(|(key, _)| *key == owner)
+            .unwrap()
+            .1 = original_file;
+        assert_eq!(super::scope_recipes(&parsed, &matched), Ok(()));
     }
 
     fn replace_function_body(file: &mut syn::File, name: &str, replacement: &syn::Block) {

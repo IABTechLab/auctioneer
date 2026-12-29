@@ -5003,3 +5003,47 @@ execution reports 295 passed, 38 failed in 113.87s. This is the direct
 assertion RED prerequisite for the enrichment body recognizer, not a passing
 source proof or full matrix. Preserve every source control/refusal and the
 unchanged `CommonSourceComplete` requirement.
+
+At fixing head `eb9b1365`, schema job `162867287345` executes every new
+module-seam control successfully. The full source summary is `1164 passed;
+22 failed; 6 filtered` in 909.75s; all 350 compiler controls pass in 142.39s,
+and strict conformance Clippy exits 0. Development replay reports `311 passed;
+22 failed` in 200.84s. The remaining canonical refusal is
+`Context(SourceShape(ExchangeRun))`: the old scrub recipe still inlines
+decisions that production now obtains from `receiver_scrub_decisions`.
+Match the call and the complete helper body, preserve original source anchors,
+and explicitly add the four already-checked admission/construction anchors.
+Do not replace the final completion assertion with an incomplete result.
+
+The same head repeats all 55 child and 25 parent case successes (0.16s and
+409.68s respectively); its parent Clippy exposes a remaining identifier-shadow
+lint, not a behavioral failure. The next batch preserves these cases and
+predeclares ten additional same-program protected-fact/TCF/SF1/host-permission
+compositions, bringing the literal child census to 65. Their finite native
+authority/input/transport ownership extension requires advisory review before
+its qualification record is installed. Existing feature lanes, resource
+oracles, limits and physical-certification ownership remain unchanged.
+
+The finite 65-case ledger received advisory source closure on 2026-12-29,
+before its real record was installed. It retains the original 55-case ledger
+and adds only the closed one-banner `fake_wire_base` corpus, exact full/SF1-off
+consent strings, vendor-8/CMP authorities and fixed host-permission rows. The
+complete auction increment pays five maximum-length consent strings, both
+capture backings, the existing worst warning population at the longer bidder
+name, its integer-only selected settings map and any positive ready-future
+size difference. Setup cumulatively charges six encoder histories, three config
+constructions, three setup parses, one production parse and the GDPR oracle
+parse, plus retained authorities, their constructors and the concrete transport.
+Finished denied observations are dropped before the next simulation.
+
+Authority accounting uses the existing native layout, alignment, Vec/B-tree/
+String/Arc and cold-parser rules. The locked `lru 0.19.1` checksum and source
+were independently checked: capacity four selects eight hashbrown buckets,
+two sentinel boxes and one inserted entry; every actual entry field is charged.
+Zero-sized unit payloads add no value array, while all eleven B-tree key slots
+and node headers remain charged; generic layout validation is not relaxed.
+This is one finite constructor bound, not a new general library coefficient.
+No consent, request or authority enters post-egress analytics. Its existing
+complete post row changes only by a nonnegative concrete-future excess.
+This fixture review supplies no physical certificate, timing adequacy claim or
+whole-PR approval; all 65 cases and final hosted gates still require execution.

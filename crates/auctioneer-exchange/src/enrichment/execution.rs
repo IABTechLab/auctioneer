@@ -489,6 +489,7 @@ mod tests {
     use serde_json::{Value, json, to_value};
     use std::collections::VecDeque;
     use std::future::poll_fn;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::{Arc, Mutex};
     use std::task::Poll;
     use std::time::Duration;
@@ -821,10 +822,10 @@ mod tests {
 
         fn make_patch(
             &self,
-            answer: &BidderHttpResponse,
+            response: &BidderHttpResponse,
             remaining: Duration,
         ) -> Result<ContextualPatch, ModuleError> {
-            self.0.make_patch(answer, remaining)
+            self.0.make_patch(response, remaining)
         }
     }
 
@@ -860,10 +861,10 @@ mod tests {
 
         fn make_patch(
             &self,
-            answer: &BidderHttpResponse,
+            response: &BidderHttpResponse,
             remaining: Duration,
         ) -> Result<ContextualPatch, ModuleError> {
-            self.0.make_patch(answer, remaining)
+            self.0.make_patch(response, remaining)
         }
     }
 
@@ -935,6 +936,14 @@ mod tests {
             transaction_ids: Access::Omit,
         },
         ..declaration("fake_required", canonical)
+    };
+    static REQUIRED_FACTORY_SENTINEL: EnrichmentRegistration = EnrichmentRegistration {
+        data_access: DataAccess {
+            ufpd: Access::Required,
+            precise_geo: Access::Omit,
+            transaction_ids: Access::Omit,
+        },
+        ..declaration("fake_required", forbidden)
     };
 
     struct Restrictions<'a> {
@@ -1114,6 +1123,50 @@ mod tests {
         assert!(allowed_outcome.warnings.is_empty());
         assert_eq!(context(&allowed_request), Some(1));
         assert_eq!(allowed_fixture.host.sent.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn required_access_gates_the_same_factory_with_an_authorized_sentinel_control() {
+        let fixture = Fixture::new(Vec::new(), 1);
+        let mut restrictions = Restrictions {
+            missing: None,
+            ceilings: allowed(),
+            lag: None,
+        };
+        restrictions.ceilings.allow_ids = false;
+        let owners = [&REQUIRED_FACTORY_SENTINEL];
+        let mut input_request = request();
+        let before = to_value(&input_request).unwrap();
+        let mut denied_input = fixture.input(&owners);
+        denied_input.restrictions = &restrictions;
+        let denied_outcome = block_on(execute(&mut input_request, denied_input)).unwrap();
+        assert!(!denied_outcome.invoked);
+        assert_eq!(denied_outcome.failure, None);
+        assert_eq!(
+            denied_outcome.warnings,
+            [warning(
+                "fake_required",
+                EnrichmentWarningKind::RequiredAccessDenied
+            )]
+        );
+        assert_eq!(to_value(&input_request).unwrap(), before);
+        assert!(fixture.host.sent.lock().unwrap().is_empty());
+        assert_eq!(fixture.budget.remaining(), 1);
+
+        restrictions.ceilings.allow_ids = true;
+        let mut authorized_input = fixture.input(&owners);
+        authorized_input.restrictions = &restrictions;
+        let construction = catch_unwind(AssertUnwindSafe(|| {
+            block_on(execute(&mut input_request, authorized_input))
+        }));
+        let payload = construction.expect_err("the same authorized factory must be reached");
+        assert_eq!(
+            payload.downcast_ref::<&str>(),
+            Some(&"fake_enrichment_forbidden_construction")
+        );
+        assert_eq!(to_value(&input_request).unwrap(), before);
+        assert!(fixture.host.sent.lock().unwrap().is_empty());
+        assert_eq!(fixture.budget.remaining(), 1);
     }
 
     #[test]
