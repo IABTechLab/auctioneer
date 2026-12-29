@@ -614,7 +614,6 @@ fn uid(uid: &mut EidUid, mutation: &mut Mutation<'_>) -> Result<(), AuctionError
 /// Canonical typed TID ownership shared by protected reads and scrub clearing.
 pub(crate) trait CanonicalTid {
     /// Borrows only the typed slot, without shadow, alias or fallback lookup.
-    #[cfg(test)]
     fn canonical_tid(&self) -> Option<&str>;
 
     /// Clears that slot and its existing scrub-owned shadows, auditing actual changes.
@@ -634,7 +633,6 @@ fn tid_map(other: &mut Map<String, Value>, audit: &mut DisclosureAudit) {
 }
 
 impl CanonicalTid for Source {
-    #[cfg(test)]
     fn canonical_tid(&self) -> Option<&str> {
         self.tid.as_deref()
     }
@@ -657,7 +655,6 @@ impl CanonicalTid for Source {
 }
 
 impl CanonicalTid for Imp {
-    #[cfg(test)]
     fn canonical_tid(&self) -> Option<&str> {
         let extension = self.ext.as_ref()?;
         extension.tid.as_deref()
