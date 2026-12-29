@@ -1,5 +1,6 @@
 //! Request-owned instances over checked declarations, never another catalog.
 
+use auctioneer_config_data::modules::GeneralStage;
 use auctioneer_provider::general::{GeneralError, GeneralModule, GeneralPlan, GeneralRegistration};
 use auctioneer_provider::module_settings::general::SettingsMap;
 use std::ptr;
@@ -16,12 +17,50 @@ struct GeneralInstances<'cfg> {
 /// Eligibility follows the host gates; storage and all boxes need prior funding.
 /// This owner grants no permission and must not grow the supplied slot buffer.
 fn construct_instances<'cfg>(
-    _plan: &GeneralPlan,
-    _eligible: &[&'static GeneralRegistration],
-    _settings: Option<&'cfg SettingsMap>,
-    _storage: Vec<GeneralInstance<'cfg>>,
+    plan: &GeneralPlan,
+    eligible: &[&'static GeneralRegistration],
+    settings: Option<&'cfg SettingsMap>,
+    mut storage: Vec<GeneralInstance<'cfg>>,
 ) -> Result<GeneralInstances<'cfg>, GeneralError> {
-    Err(GeneralError::CapacityUnavailable)
+    if !storage.is_empty() {
+        return Err(GeneralError::InvalidAction);
+    }
+    for (index, owner) in eligible.iter().copied().enumerate() {
+        let duplicate = eligible
+            .iter()
+            .take(index)
+            .any(|earlier| ptr::eq(*earlier, owner));
+        if duplicate || !plan_contains(plan, owner) {
+            return Err(GeneralError::InvalidAction);
+        }
+    }
+    if storage.capacity() < eligible.len() {
+        return Err(GeneralError::CapacityUnavailable);
+    }
+    // Validate the whole selection before the first factory can run.
+    for registration in eligible {
+        storage.push(GeneralInstance {
+            registration,
+            module: (registration.factory)(settings),
+        });
+    }
+    Ok(GeneralInstances { storage })
+}
+
+fn plan_contains(plan: &GeneralPlan, owner: &'static GeneralRegistration) -> bool {
+    [
+        GeneralStage::ProcessedAuctionRequest,
+        GeneralStage::BidderRequest,
+        GeneralStage::RawBidderResponse,
+        GeneralStage::AllProcessedBidResponses,
+        GeneralStage::AuctionResponse,
+    ]
+    .into_iter()
+    .any(|stage| {
+        plan.for_stage(stage)
+            .iter()
+            .any(|selected| ptr::eq(*selected, owner))
+    })
 }
 
 impl<'cfg> GeneralInstances<'cfg> {

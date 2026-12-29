@@ -877,6 +877,30 @@ mod tests {
         }
     }
 
+    fn assert_native_fixture_inputs() {
+        let inputs = crate::config_funding::resource_inputs(CatalogResourceCosts::UNCHANGED);
+        let caps = edgezero_core::config_store::ConfigExtractionLimits::default();
+        assert_eq!(
+            inputs.limits.max_runtime_config_bytes,
+            caps.max_backend_bytes
+        );
+        assert_eq!(
+            inputs.limits.max_runtime_config_blob_bytes,
+            caps.max_blob_bytes
+        );
+        assert_eq!(inputs.limits.max_config_json_nodes, caps.max_json_nodes);
+        assert_eq!(inputs.product_default_bytes, 1_447);
+        assert_eq!(
+            inputs.construction_costs,
+            auctioneer_core::auction::audit::construction_costs()
+        );
+        assert_eq!(
+            inputs.outbound_meta_bytes,
+            auctioneer_provider::outbound_meta_bytes(inputs.limits.max_impressions_per_auction)
+        );
+        assert_eq!(inputs.catalog_costs, CatalogResourceCosts::UNCHANGED);
+    }
+
     #[test]
     fn auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop() {
         assert_catalog_membership();
@@ -938,6 +962,7 @@ mod tests {
             );
         }
         assert_checked_plan_factories(general, &retained);
+        assert_native_fixture_inputs();
     }
 
     // These record the generated factory's proposals, not engine admission or

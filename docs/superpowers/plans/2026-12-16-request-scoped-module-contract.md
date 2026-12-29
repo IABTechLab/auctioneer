@@ -2278,6 +2278,17 @@ than cancelling this completed run or claiming its matrix was GREEN.
   aggregation/profile/prepayment path. Keep setup, auction and post-egress
   owners distinct, and all target-certification gates unchanged.
 
+  Native input bridge, 2026-12-29: extract `resource_inputs(catalog_costs)` from
+  the existing `config_funding_support::install` owner without changing its
+  target literals, workload adjustments, SDK caps or installation assertions.
+  Resolve actual compiled construction/metadata/default inputs with the
+  existing core APIs. The unchanged installer consumes that same tuple; the
+  copied-core plan/settings case additionally checks the three SDK caps,
+  literal product-default bytes and forwarding of compiled owners. Keep all
+  48 child cases, 25 parent controls and resource variants unchanged. This is
+  test-input plumbing, not the missing finite module-storage witness, a
+  physically accepted Context cost or executable module qualification.
+
   - [x] Complete the selected logical-data measurement and its real consumer.
     At `3a7d4bfb`, hosted settings job `161567687260`, run `52246505556`,
     executed the actual consumer and strict compiler checks:
@@ -2403,6 +2414,19 @@ publish a refusing constructor first and require actual assertion RED before
 implementing the constructor. Live gates, full Context ownership, generated
 consumer acceptance, funding and all final completion requirements stay open.
 
+Actual instance-owner RED is confirmed at `89968dea`, run `52473982334`,
+secure job `162332283164`: `test result: FAILED. 449 passed; 5 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 3.99s`, exit 101.
+All five new cases reached their intended assertions: the positive owners
+returned `CapacityUnavailable`, the eligibility control expected
+`InvalidAction`, and the equality boundary did not reach its canonical
+construction sentinel. Later unreached rows are not credited as RED; all
+449 previous cases passed. Source review of the prepared constructor found
+no new blocker; only after this actual RED may its implementation be pushed.
+It checks the whole eligible set by canonical descriptor identity before any
+factory, reuses the supplied empty storage, and constructs exactly one retained
+box per eligible owner without growth. Full fixing-head GREEN remains required.
+
 Endpoint coherence review repair, 2026-12-29: retain the shared bidder URL
 constructor and module sink's strict raw/canonical check. Extend only the
 existing copied-core recipient-validation case, after all its earlier
@@ -2444,6 +2468,16 @@ the new sink helper's qualified call under `clippy::absolute_paths`. Import
 the same function and retain the unchanged call/condition; add no allowance.
 This diagnostic is not behavioral RED or GREEN, and the full corrected-head
 matrix remains required.
+
+Endpoint consumer GREEN at `89968dea`, settings job `162332282801`, run
+`52473982334`: both named recipient cases passed, with
+`test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+finished in 0.04s` for the child and `test result: ok. 25 passed; 0 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 424.77s` for the parent,
+followed by `conformance-clippy exit: 0`. The unchanged original case includes
+all independently varied canonicality positives/refusals for both roles.
+This is endpoint-component GREEN; the same head intentionally failed the
+five new instance-owner cases and is not full-matrix GREEN.
 
 Canonical blocking-fact batch, 2026-12-29, frozen before hosted execution: implement
 the existing `RootBlocks` view using only canonical root blocking fields and
