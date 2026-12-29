@@ -2426,6 +2426,15 @@ buffers with no payload clone, reserve or growth. The complete fixing-head
 hosted matrix, every new row and the original completion/source gates still
 require GREEN. No live execution or physical bound is implied by this step.
 
+The first fixing head `9f7f20a1` compiled the new builders, but native/guest
+strict lint rejected ten diagnostics on the five remaining bare test scopes:
+moving the semicolon outside then triggered the opposing inside-block and
+missing-semicolon lints. Remove those scopes through ordinary narrow assertion
+helpers with the same literal expectations and call order. Retain all ten case
+names, paired positives and buffer/input checks; add no lint allowance.
+This failure is not GREEN or another runtime RED. The new fixing head must
+complete the whole unchanged hosted matrix.
+
 Move-owned plan batch, 2026-12-28, frozen before hosted execution: add the
 checked General slot through `AuctionPlan::with_general_plan` and
 `general_plan`. Publish a safe empty builder/accessor scaffold first. The

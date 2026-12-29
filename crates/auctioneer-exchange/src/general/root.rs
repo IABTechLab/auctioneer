@@ -153,6 +153,15 @@ mod tests {
         }
     }
 
+    fn assert_capacity_neighbor(facts: &RootBlocks<'_>) {
+        assert_eq!(
+            facts.advertiser_domains,
+            Some(["fake_domain.example"].as_slice())
+        );
+        assert_eq!(facts.app_bundles, Some(["fake_app"].as_slice()));
+        assert_eq!(facts.categories, Some(["fake_category"].as_slice()));
+    }
+
     #[test]
     fn root_facts_preserve_absence_empty_order_and_canonical_payload_borrows() {
         let absent = request(json!({}));
@@ -297,15 +306,7 @@ mod tests {
         }
         let mut storage = backing([1, 1, 1]);
         let original_allocation = allocation_shape(&storage);
-        {
-            let facts = root_blocks(&input, &mut storage).unwrap();
-            assert_eq!(
-                facts.advertiser_domains,
-                Some(["fake_domain.example"].as_slice())
-            );
-            assert_eq!(facts.app_bundles, Some(["fake_app"].as_slice()));
-            assert_eq!(facts.categories, Some(["fake_category"].as_slice()))
-        };
+        assert_capacity_neighbor(&root_blocks(&input, &mut storage).unwrap());
         assert_eq!(allocation_shape(&storage), original_allocation);
         assert_eq!(serde_json::to_value(&input).unwrap(), before);
     }

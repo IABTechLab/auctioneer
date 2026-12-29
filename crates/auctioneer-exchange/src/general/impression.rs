@@ -194,6 +194,47 @@ mod tests {
         }
     }
 
+    fn assert_bare_media(facts: &ImpressionFacts<'_>) {
+        assert_eq!(facts.original_index, 4);
+        for slot in 0..4 {
+            assert_eq!(codes(facts, slot), None);
+        }
+        assert!(!facts.has_native);
+    }
+
+    fn assert_empty_media(facts: &ImpressionFacts<'_>) {
+        assert_eq!(facts.original_index, 2);
+        assert_eq!(codes(facts, 0), Some([].as_slice()));
+        assert_eq!(codes(facts, 1), Some([].as_slice()));
+        assert_eq!(codes(facts, 2), Some([].as_slice()));
+        assert_eq!(codes(facts, 3), Some([].as_slice()));
+        assert!(facts.has_native);
+    }
+
+    fn assert_populated_media(facts: &ImpressionFacts<'_>) {
+        assert_eq!(facts.original_index, 11);
+        assert_eq!(codes(facts, 0), Some([4_i64, 1, 4].as_slice()));
+        assert_eq!(codes(facts, 1), Some([23_i64, 500].as_slice()));
+        assert_eq!(codes(facts, 2), Some([1_i64, 501].as_slice()));
+        assert_eq!(codes(facts, 3), Some([2_i64, 600].as_slice()));
+        assert!(!facts.has_native);
+    }
+
+    fn assert_second_media(facts: &ImpressionFacts<'_>) {
+        assert_eq!(facts.original_index, 2);
+        assert_eq!(codes(facts, 0), Some([2_i64].as_slice()));
+        assert_eq!(codes(facts, 1), Some([].as_slice()));
+        assert!(facts.video.is_none());
+        assert_eq!(codes(facts, 3), Some([1_i64].as_slice()));
+        assert!(facts.has_native);
+    }
+
+    fn assert_capacity_neighbor(facts: &ImpressionFacts<'_>) {
+        for (slot, expected) in [1_i64, 2, 3, 4].into_iter().enumerate() {
+            assert_eq!(codes(facts, slot), Some([expected].as_slice()));
+        }
+    }
+
     #[test]
     fn impression_facts_preserve_original_indices_media_presence_and_empty_fields() {
         let absent = impression(json!({}));
@@ -216,32 +257,9 @@ mod tests {
             assert!(facts.banner.is_none() && facts.video.is_none() && facts.audio.is_none());
             assert!(!facts.has_native);
         }
-        {
-            let facts = impression_facts(4, &bare, &mut storage).unwrap();
-            assert_eq!(facts.original_index, 4);
-            for slot in 0..4 {
-                assert_eq!(codes(&facts, slot), None);
-            }
-            assert!(!facts.has_native)
-        };
-        {
-            let facts = impression_facts(2, &empty, &mut storage).unwrap();
-            assert_eq!(facts.original_index, 2);
-            assert_eq!(codes(&facts, 0), Some([].as_slice()));
-            assert_eq!(codes(&facts, 1), Some([].as_slice()));
-            assert_eq!(codes(&facts, 2), Some([].as_slice()));
-            assert_eq!(codes(&facts, 3), Some([].as_slice()));
-            assert!(facts.has_native)
-        };
-        {
-            let facts = impression_facts(11, &populated, &mut storage).unwrap();
-            assert_eq!(facts.original_index, 11);
-            assert_eq!(codes(&facts, 0), Some([4_i64, 1, 4].as_slice()));
-            assert_eq!(codes(&facts, 1), Some([23_i64, 500].as_slice()));
-            assert_eq!(codes(&facts, 2), Some([1_i64, 501].as_slice()));
-            assert_eq!(codes(&facts, 3), Some([2_i64, 600].as_slice()));
-            assert!(!facts.has_native)
-        };
+        assert_bare_media(&impression_facts(4, &bare, &mut storage).unwrap());
+        assert_empty_media(&impression_facts(2, &empty, &mut storage).unwrap());
+        assert_populated_media(&impression_facts(11, &populated, &mut storage).unwrap());
         impression_facts(7, &absent, &mut storage).unwrap();
         assert_empty(&storage);
         assert_eq!(allocation_shape(&storage), original_allocation);
@@ -351,12 +369,7 @@ mod tests {
         }
         let mut storage = backing([1, 1, 1, 1]);
         let original_allocation = allocation_shape(&storage);
-        {
-            let facts = impression_facts(7, &input, &mut storage).unwrap();
-            for (slot, expected) in [1_i64, 2, 3, 4].into_iter().enumerate() {
-                assert_eq!(codes(&facts, slot), Some([expected].as_slice()));
-            }
-        }
+        assert_capacity_neighbor(&impression_facts(7, &input, &mut storage).unwrap());
         assert_eq!(allocation_shape(&storage), original_allocation);
         assert_eq!(serde_json::to_value(&input).unwrap(), before);
     }
@@ -374,15 +387,7 @@ mod tests {
         let mut storage = backing([2, 2, 2, 2]);
         let original_allocation = allocation_shape(&storage);
         impression_facts(7, &first, &mut storage).unwrap();
-        {
-            let facts = impression_facts(2, &second, &mut storage).unwrap();
-            assert_eq!(facts.original_index, 2);
-            assert_eq!(codes(&facts, 0), Some([2_i64].as_slice()));
-            assert_eq!(codes(&facts, 1), Some([].as_slice()));
-            assert!(facts.video.is_none());
-            assert_eq!(codes(&facts, 3), Some([1_i64].as_slice()));
-            assert!(facts.has_native)
-        };
+        assert_second_media(&impression_facts(2, &second, &mut storage).unwrap());
         assert_eq!(
             impression_facts(2, &invalid, &mut storage).err(),
             Some(GeneralError::InvalidAction)
