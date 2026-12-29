@@ -4,10 +4,19 @@
 //! account resolution, `prepare`) and step 12 (serialize) are the
 //! caller's responsibility.
 
-#[cfg(test)]
 mod analytics;
+mod modules;
 mod resource;
 mod schema;
+
+pub use analytics::AnalyticsProjection;
+
+use crate::enrichment::execution::{
+    EnrichmentExecutionError, EnrichmentExecutionInput, EnrichmentOutcome,
+    execute as execute_enrichment,
+};
+use crate::general::execution::{GeneralExecutionError, GeneralWarning, ProcessedDecision};
+use crate::module_timing::EnrichedConstruction;
 
 use crate::construction_costs;
 use crate::construction_diagnostics::construction_diagnostic_costs;
@@ -43,16 +52,20 @@ use crate::{
     tmax::{TmaxResolution, resolve_tmax},
     validate_endpoint::BoundEndpointValidator,
 };
+use auctioneer_config_data::modules::GeneralStage;
 use auctioneer_config_data::types::{
     BidderInfo, Compression as CfgCompression, IpKeepBits, MediaType,
 };
 use auctioneer_openrtb::NormalizedBidRequest;
 use auctioneer_openrtb::ext::bid::{ExtBid, ExtBidPrebid};
 use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_privacy::HostRestrictionSource;
+use auctioneer_privacy::module_decision::DerivedReadSet;
 use auctioneer_privacy::{
     AuctionPermissions, BidderDecision, PrivacyContext, ResolveOptions, ResolvedPrivacy,
     ccpa::NoSale, sources::LegacyProjection,
 };
+use auctioneer_provider::general::ReceiverDecision;
 use auctioneer_provider::schema::{SchemaWorkBudget, native_schema_work_budget};
 use auctioneer_provider::{
     Bidder, BidderHttpRequest, BidderName, BidderRequestInfo, BidderResponse, CallBudget,
@@ -98,10 +111,42 @@ pub async fn run_auction(
     if let Some(limits) = ctx.construction_limits {
         limits.ensure(underlying)?;
     }
-    if plan.general_plan().is_some() {
+    if plan.general_plan().is_some() && ctx.modules.is_none() {
         return Err(AuctionError::Internal(
             "module execution is unavailable".into(),
         ));
+    }
+    if let Some(module_input) = ctx.modules {
+        module_input
+            .resources()
+            .admit_execution(module_input.selection())
+            .map_err(|_error| AuctionError::Internal("module execution is unavailable".into()))?;
+        let receipt = ctx
+            .projection_reservation
+            .ok_or_else(|| AuctionError::Internal("module execution is unavailable".into()))?;
+        if ctx.construction_limits.is_none() || ctx.response_reservation.is_none() {
+            return Err(AuctionError::Internal(
+                "module execution is unavailable".into(),
+            ));
+        }
+        if ((!module_input.selection().enrichment.is_empty()
+            || !module_input.selection().analytics.is_empty())
+            && ctx.host_restrictions.is_none())
+            || (!module_input.selection().enrichment.is_empty()
+                && (ctx.fanout.module_transport().is_none()
+                    || module_input.request_timing().is_none()))
+        {
+            return Err(AuctionError::Internal(
+                "module execution is unavailable".into(),
+            ));
+        }
+        receipt.ensure_capacity(
+            ChargeKind::Projection,
+            module_input
+                .resources()
+                .catalog_costs()
+                .context_per_auction_bytes,
+        )?;
     }
 
     // Privacy resolves FIRST: its decisions gate which bidders reach
@@ -208,6 +253,270 @@ pub async fn run_auction(
         }
     }
 
+    let mut module_root = None;
+    let module_host_result = ctx
+        .modules
+        .map(|input| {
+            let deadline = resolve_tmax(
+                underlying.tmax.and_then(|value| u64::try_from(value).ok()),
+                ctx.host,
+                ctx.request_start,
+            )?
+            .with_outer_deadline(ctx.outer_deadline)
+            .deadline;
+            let selection = input.selection();
+            let request_stage = !selection.enrichment.is_empty()
+                || selection.general.is_some_and(|checked| {
+                    [
+                        GeneralStage::ProcessedAuctionRequest,
+                        GeneralStage::BidderRequest,
+                    ]
+                    .iter()
+                    .any(|stage| !checked.for_stage(*stage).is_empty())
+                });
+            let timing = if request_stage {
+                Some(input.request_timing().ok_or_else(|| {
+                    AuctionError::Internal("module request window unavailable".into())
+                })?)
+            } else {
+                None
+            };
+            let window = modules::HostReadWindow::new(
+                ctx.clock,
+                deadline,
+                timing,
+                input.resources().envelope().maximum_sync_duration,
+            )?;
+            modules::ModuleHostSnapshot::capture(selection, ctx.host_restrictions, window)
+        })
+        .transpose();
+    let (module_host, module_host_failed) = match module_host_result {
+        Ok(snapshot) => (snapshot, false),
+        Err(_error) => {
+            log::warn!(target: "auctioneer::modules", "module host authorization unavailable");
+            (None, true)
+        }
+    };
+    let frozen_module_host = module_host
+        .as_ref()
+        .map(|snapshot| -> &dyn HostRestrictionSource { snapshot });
+    let mut analytics_receivers = if ctx.analytics_admitted {
+        let limits = ctx
+            .construction_limits
+            .ok_or_else(|| AuctionError::Internal("module execution is unavailable".into()))?;
+        Some(
+            analytics::AnalyticsReceivers::capture(
+                &live,
+                usize::try_from(limits.max_nodes)
+                    .map_err(|_error| ResourceError::CapacityOverflow)?,
+            )
+            .map_err(|_error| {
+                AuctionError::Internal("module outcome attribution unavailable".into())
+            })?,
+        )
+    } else {
+        None
+    };
+    let mut general_reads = DerivedReadSet::from_requirements([]);
+    let mut module_scope = None;
+    let mut general = None;
+    let mut module_tmax = None;
+    let mut module_warnings = Vec::new();
+    let call_budget = CallBudget::new(max_calls);
+    let mut enriched_construction = None;
+    let request_modules = plan.general_plan().is_some()
+        || ctx
+            .modules
+            .is_some_and(|input| !input.selection().enrichment.is_empty());
+    if request_modules {
+        let mut resolved = resolve_tmax(
+            underlying.tmax.and_then(|value| u64::try_from(value).ok()),
+            ctx.host,
+            ctx.request_start,
+        )?
+        .with_outer_deadline(ctx.outer_deadline);
+        let mut reject_general = module_host_failed && plan.general_plan().is_some();
+        match modules::general_driver(ctx, plan, resolved.deadline) {
+            Ok(driver) => general = driver.map(Box::new),
+            Err(_error) => reject_general = true,
+        }
+        module_root = Some(Box::new(underlying.clone()));
+        if let Some(driver) = general.as_mut() {
+            participation.retain_receivers(&live);
+            let original_scope = modules::OriginalModuleScope::capture(&participation)?;
+            let entries = original_scope.requested(aliases)?;
+            let processed = if let Some(restrictions) = frozen_module_host {
+                driver.processed(
+                    module_root.as_deref_mut().ok_or_else(|| {
+                        AuctionError::Internal("module execution is unavailable".into())
+                    })?,
+                    &entries,
+                    &privacy,
+                    restrictions,
+                )
+            } else {
+                Err(GeneralExecutionError::Unavailable)
+            };
+            drop(entries);
+            let (processed_outcome, failure) = match processed {
+                Ok(outcome) => (Some(outcome), None),
+                Err(error) => (driver.take_processed_outcome(), Some(error)),
+            };
+            if let Some(outcome) = processed_outcome {
+                reject_general |= !matches!(outcome.decision, ProcessedDecision::Continue);
+                if matches!(outcome.decision, ProcessedDecision::Continue) {
+                    participation.retain_entries(&outcome.keep)?;
+                    live.retain(|name| participation.bidder_imps().contains_key(name));
+                }
+                if !matches!(outcome.decision, ProcessedDecision::HostUnavailable) {
+                    modules::append_warnings(
+                        &outcome.warnings,
+                        &original_scope,
+                        &mut bookkeeping,
+                        &mut bundles,
+                        &mut module_warnings,
+                    )?;
+                }
+            }
+            reject_general |= failure.is_some_and(|error| error != GeneralExecutionError::Expired);
+            general_reads = driver.derived_reads();
+            module_scope = Some(Box::new(original_scope));
+        }
+        // The original timeout keeps precedence over module rejection. No
+        // callback or transport gains a fresh deadline through this branch.
+        if reject_general && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+            let mut warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
+            warnings.append(&mut module_warnings);
+            fold_prefanout_bookkeeping(
+                BTreeMap::new(),
+                disabled_bidder_warnings,
+                Vec::new(),
+                Vec::new(),
+                &mut bundles,
+            );
+            let response = ResponseInput {
+                bidder_visible_tmax_ms: resolved.bidder_visible_tmax_ms,
+                auction_timestamp_ms: auction_timestamp(ctx),
+                return_all_bid_status,
+                seatnonbid,
+                bundles,
+                construction_diagnostics: BTreeMap::new(),
+                prebid_errors: Vec::new(),
+                prebid_warnings: warnings,
+            };
+            let debug = AuctionDebug {
+                permission: debug_permission,
+                capture: (debug_permission == DebugPermission::Allowed)
+                    .then(|| Capture::new(max_calls)),
+                deadline_at: resolved.deadline.deadline_at,
+            };
+            return finish_outcome(
+                underlying,
+                ctx,
+                aliases,
+                response,
+                None,
+                debug,
+                ModuleTerminal {
+                    privacy: &privacy,
+                    reads: general_reads,
+                    host: frozen_module_host,
+                    receivers: analytics_receivers.as_ref(),
+                    general_rejected: true,
+                },
+            )?
+            .into_general_rejection();
+        }
+        if let Some(input) = ctx
+            .modules
+            .filter(|input| !input.selection().enrichment.is_empty())
+            && ctx.clock.now_monotonic() < resolved.deadline.deadline_at
+        {
+            let unavailable = || AuctionError::Internal("module execution is unavailable".into());
+            let timing = input.request_timing().ok_or_else(unavailable)?;
+            let limits = ctx.construction_limits.ok_or_else(unavailable)?;
+            let root = module_root.as_deref_mut().ok_or_else(unavailable)?;
+            let outcome = match execute_enrichment(
+                root,
+                EnrichmentExecutionInput {
+                    owners: input.selection().enrichment,
+                    settings: input.selection().settings.enrichment,
+                    privacy: &privacy,
+                    restrictions: frozen_module_host.ok_or_else(unavailable)?,
+                    transport: ctx.fanout.module_transport().ok_or_else(unavailable)?,
+                    clock: ctx.clock,
+                    deadline: resolved.deadline,
+                    timing,
+                    limits,
+                    call_budget: &call_budget,
+                    maximum_sync_duration: input.resources().envelope().maximum_sync_duration,
+                    max_transport_bytes: ctx.host.resource_limits.max_transport_bytes,
+                    max_decoded_bytes: ctx.host.resource_limits.max_decoded_bytes,
+                    max_outbound_raw_bytes: usize::try_from(
+                        ctx.host.resource_limits.max_outbound_raw_bytes,
+                    )
+                    .map_err(|_error| ResourceError::CapacityOverflow)?,
+                    max_impressions: u16::try_from(underlying.imp.len())
+                        .map_err(|_error| ResourceError::CapacityOverflow)?,
+                    max_outbound_request_bytes: ctx.host.resource_limits.max_outbound_request_bytes,
+                    max_parsed_nodes: ctx.host.resource_limits.max_parsed_nodes,
+                },
+            )
+            .await
+            {
+                Ok(outcome) => outcome,
+                Err(
+                    error @ (EnrichmentExecutionError::CapacityUnavailable
+                    | EnrichmentExecutionError::WindowUnavailable
+                    | EnrichmentExecutionError::Expired),
+                ) => EnrichmentOutcome {
+                    failure: Some(error),
+                    ..EnrichmentOutcome::default()
+                },
+                Err(
+                    EnrichmentExecutionError::Unavailable
+                    | EnrichmentExecutionError::InvalidInput
+                    | EnrichmentExecutionError::ClockRegressed,
+                ) => return Err(unavailable()),
+            };
+            for _warning in outcome.warnings {
+                let message = "enrichment module contribution discarded";
+                bookkeeping.warning(message)?;
+                module_warnings.push(ErrorEntry {
+                    code: 10999,
+                    message: message.into(),
+                });
+            }
+            if outcome.failure == Some(EnrichmentExecutionError::ClockRegressed) {
+                return Err(unavailable());
+            }
+            if outcome.failure.is_some()
+                && ctx.clock.now_monotonic() < resolved.deadline.deadline_at
+            {
+                let message = "enrichment stage unavailable";
+                bookkeeping.warning(message)?;
+                module_warnings.push(ErrorEntry {
+                    code: 10999,
+                    message: message.into(),
+                });
+            }
+            if outcome.invoked && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
+                let stamp = EnrichedConstruction::at_entry(
+                    resolved.deadline.deadline_at,
+                    ctx.clock.now_monotonic(),
+                    Duration::from_millis(timing.minimum_bidder_window_ms),
+                    Duration::from_millis(timing.construction_allowance_ms),
+                    resolved.bidder_visible_tmax_ms,
+                )
+                .map_err(|_error| unavailable())?;
+                resolved.bidder_visible_tmax_ms = stamp.bidder_visible_tmax_ms();
+                enriched_construction = Some(stamp);
+            }
+        }
+        module_tmax = Some(resolved);
+    }
+    let effective_request = module_root.as_deref().unwrap_or(underlying);
+
     // The load-control sampler runs BEFORE the max-bidders cap so a
     // sampled-out bidder frees its slot for another eligible bidder
     // instead of consuming one that never reaches fan-out anyway.
@@ -225,7 +534,7 @@ pub async fn run_auction(
     let cap = ctx.host.resource_limits.max_bidders_per_auction.max(1);
     let (survivors, bidder_cap_drops) = apply_max_bidder_names(sampled, cap);
 
-    let grouped = capture_grouped_request(underlying, participation)?;
+    let grouped = capture_grouped_request(effective_request, participation)?;
     grouped.ensure_supplement_capacity(
         &survivors,
         ctx.host.resource_limits.max_parsed_nodes,
@@ -251,17 +560,25 @@ pub async fn run_auction(
             .map_err(|_overflow| ResourceError::CapacityOverflow)?
             .checked_mul(retained_per_scope_bytes)
             .ok_or(ResourceError::CapacityOverflow)?;
+        let legacy_context = construction_diagnostic_costs(
+            u32::try_from(survivors.len()).map_err(|_error| ResourceError::CapacityOverflow)?,
+        )
+        .context_per_auction_bytes;
+        let complete_context = ctx.modules.map_or(legacy_context, |input| {
+            input.resources().catalog_costs().context_per_auction_bytes
+        });
+        if complete_context < legacy_context {
+            return Err(ResourceError::Exhausted {
+                kind: ChargeKind::Projection,
+            }
+            .into());
+        }
         let charge = grouped
             .projection_charge(&survivors)?
             .checked_add(retained_growth)
             .ok_or(ResourceError::CapacityOverflow)?
             .checked_add(reusable_scratch_bytes)
-            .and_then(|bytes| {
-                bytes.checked_add(
-                    construction_diagnostic_costs(u32::try_from(survivors.len()).ok()?)
-                        .context_per_auction_bytes,
-                )
-            })
+            .and_then(|bytes| bytes.checked_add(complete_context))
             .ok_or(ResourceError::CapacityOverflow)?;
         receipt.ensure_capacity(ChargeKind::Projection, charge)?;
     }
@@ -282,11 +599,12 @@ pub async fn run_auction(
     // Exactly one exit consumes it: the tmax short-circuit takes it by
     // value, or the normal path folds it into its own `ResponseInput`.
     let mut prebid_warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
+    prebid_warnings.append(&mut module_warnings);
     if debug_permission == DebugPermission::AccountDenied {
         bookkeeping.warning("debug disabled for account")?;
         prebid_warnings.push(account_denied_warning());
     }
-    let bookkeeping_charge = bookkeeping.retained_peak()?;
+    let mut bookkeeping_charge = bookkeeping.retained_peak()?;
     if let Some(receipt) = ctx.response_reservation {
         receipt.ensure_capacity(
             ChargeKind::Response,
@@ -294,9 +612,15 @@ pub async fn run_auction(
         )?;
     }
 
-    let req_tmax_ms = underlying.tmax.and_then(|t| u64::try_from(t).ok());
-    let resolved = resolve_tmax(req_tmax_ms, ctx.host, ctx.request_start)?
-        .with_outer_deadline(ctx.outer_deadline);
+    let resolved = match module_tmax {
+        Some(resolved_module_tmax) => resolved_module_tmax,
+        None => resolve_tmax(
+            effective_request.tmax.and_then(|t| u64::try_from(t).ok()),
+            ctx.host,
+            ctx.request_start,
+        )?
+        .with_outer_deadline(ctx.outer_deadline),
+    };
     let bidder_visible_tmax_ms = resolved.bidder_visible_tmax_ms;
     let deadline = resolved.deadline;
     let mut debug = AuctionDebug {
@@ -342,10 +666,22 @@ pub async fn run_auction(
             ctx.features,
             prebid_warnings,
         );
-        return finish_outcome(underlying, ctx, aliases, response, None, debug);
+        return finish_outcome(
+            underlying,
+            ctx,
+            aliases,
+            response,
+            None,
+            debug,
+            ModuleTerminal {
+                privacy: &privacy,
+                reads: general_reads,
+                host: frozen_module_host,
+                receivers: analytics_receivers.as_ref(),
+                general_rejected: false,
+            },
+        );
     }
-    drop(decisions);
-
     let gpc = underlying
         .regs
         .as_ref()
@@ -357,25 +693,48 @@ pub async fn run_auction(
         bidder_pre_errors: BTreeMap::new(),
         construction_diagnostics: BTreeMap::new(),
         timing: BTreeMap::new(),
-        budget: CallBudget::new(
-            u32::try_from(ctx.host.resource_limits.max_outbound_requests).unwrap_or(u32::MAX),
-        ),
+        budget: call_budget,
         outbound_drops: Vec::new(),
         schema_work: native_schema_work_budget(ctx.schema_scratch_bytes),
+        module_warnings: Vec::new(),
+        module_drops: Vec::new(),
     };
 
     for pbr in &mut capped {
         if ctx.clock.now_monotonic() >= deadline.deadline_at {
             break;
         }
+        let receiver_stage = match (general.as_deref_mut(), module_scope.as_deref()) {
+            (Some(driver), Some(original))
+                if plan.general_plan().is_some_and(|checked| {
+                    !checked.for_stage(GeneralStage::BidderRequest).is_empty()
+                }) =>
+            {
+                let decision = decisions.get(&pbr.bidder).ok_or_else(|| {
+                    AuctionError::Internal("missing survivor privacy decision".into())
+                })?;
+                Some(modules::ReceiverStage {
+                    driver,
+                    original,
+                    aliases,
+                    source: underlying,
+                    disclosure: crate::scrub::decision::Disclosure::resolve(
+                        receiver_scrub_decisions(decision),
+                        ctx.account.config.ip_keep_bits(),
+                    ),
+                })
+            }
+            _ => None,
+        };
         run_make_requests(
             ctx,
-            underlying,
+            effective_request,
             pbr,
             gpc,
             &resolved,
             projection,
             &mut make_requests_output,
+            receiver_stage,
         )
         .await;
     }
@@ -385,8 +744,31 @@ pub async fn run_auction(
         construction_diagnostics,
         mut timing,
         outbound_drops,
+        module_warnings,
+        module_drops,
         ..
     } = make_requests_output;
+    drop(decisions);
+
+    if let Some(scope) = module_scope.as_deref() {
+        modules::append_warnings(
+            &module_warnings,
+            scope,
+            &mut bookkeeping,
+            &mut bundles,
+            &mut prebid_warnings,
+        )?;
+    }
+    for bidder in module_drops {
+        modules::engine_warning(
+            "General receiver stage unavailable",
+            Some(&bidder),
+            &mut bookkeeping,
+            &mut bundles,
+            &mut prebid_warnings,
+        )?;
+    }
+    bookkeeping_charge = bookkeeping.retained_peak()?;
 
     // Fold once before the final checkpoints so expiry retains errors and cap
     // warnings produced by siblings that completed construction earlier.
@@ -412,7 +794,21 @@ pub async fn run_auction(
             ctx.features,
             prebid_warnings,
         );
-        return finish_outcome(underlying, ctx, aliases, response, None, debug);
+        return finish_outcome(
+            underlying,
+            ctx,
+            aliases,
+            response,
+            None,
+            debug,
+            ModuleTerminal {
+                privacy: &privacy,
+                reads: general_reads,
+                host: frozen_module_host,
+                receivers: analytics_receivers.as_ref(),
+                general_rejected: false,
+            },
+        );
     }
 
     let (calls, slots) = build_call_list(
@@ -442,7 +838,21 @@ pub async fn run_auction(
             ctx.features,
             prebid_warnings,
         );
-        return finish_outcome(underlying, ctx, aliases, response, None, debug);
+        return finish_outcome(
+            underlying,
+            ctx,
+            aliases,
+            response,
+            None,
+            debug,
+            ModuleTerminal {
+                privacy: &privacy,
+                reads: general_reads,
+                host: frozen_module_host,
+                receivers: analytics_receivers.as_ref(),
+                general_rejected: false,
+            },
+        );
     }
     if debug.permission == DebugPermission::Allowed {
         for slot in &slots {
@@ -459,6 +869,14 @@ pub async fn run_auction(
         }
     }
     let expected_results = calls.len();
+
+    if let Some(stamp) = enriched_construction {
+        stamp
+            .check_dispatch(ctx.clock.now_monotonic())
+            .map_err(|_error| {
+                AuctionError::Internal("module construction window unavailable".into())
+            })?;
+    }
 
     let results = if calls.is_empty() {
         Vec::new()
@@ -511,6 +929,21 @@ pub async fn run_auction(
     // timeout on its own: code 1 / statuscode 101, unchanged.
     let auction_deadline_elapsed = ctx.clock.now_monotonic() >= deadline.deadline_at;
 
+    if let Some(receivers) = analytics_receivers.as_mut() {
+        for slot in &slots {
+            if let Some(index) = slot.call_index {
+                let result = results.get(index).ok_or_else(|| {
+                    AuctionError::Internal("module outcome attribution unavailable".into())
+                })?;
+                receivers
+                    .record(&slot.bidder, result.result.is_ok())
+                    .map_err(|_error| {
+                        AuctionError::Internal("module outcome attribution unavailable".into())
+                    })?;
+            }
+        }
+    }
+
     process_results(
         ctx,
         &capped,
@@ -524,6 +957,35 @@ pub async fn run_auction(
         &mut debug,
     );
 
+    let mut general_candidate_ids = None;
+    if let (Some(driver), Some(scope), Some(checked_plan)) = (
+        general.as_deref_mut(),
+        module_scope.as_deref(),
+        plan.general_plan(),
+    ) && [
+        GeneralStage::RawBidderResponse,
+        GeneralStage::AllProcessedBidResponses,
+        GeneralStage::AuctionResponse,
+    ]
+    .iter()
+    .any(|stage| !checked_plan.for_stage(*stage).is_empty())
+    {
+        let response_scope = modules::ResponseScope {
+            original: scope,
+            plan,
+            aliases,
+            request: effective_request,
+        };
+        general_candidate_ids = Some(Box::new(modules::response_stages(
+            driver,
+            &response_scope,
+            &mut bundles,
+            &mut bookkeeping,
+            &mut prebid_warnings,
+        )?));
+        bookkeeping_charge = bookkeeping.retained_peak()?;
+    }
+
     if let Some(receipt) = ctx.response_reservation {
         receipt.ensure_capacity(
             ChargeKind::Response,
@@ -531,14 +993,58 @@ pub async fn run_auction(
                 resource::targeting(
                     bookkeeping_charge,
                     decoded_charge,
-                    targeting_prefix(ctx, underlying),
+                    targeting_prefix(ctx, effective_request),
                     &bundles,
                 )?,
                 max_calls,
             )?,
         )?;
     }
-    let winners = apply_targeting(ctx, underlying, &mut bundles, &mut prebid_warnings);
+    let winners = apply_targeting(ctx, effective_request, &mut bundles, &mut prebid_warnings);
+    if let (Some(driver), Some(scope), Some(ids), Some(checked_plan)) = (
+        general.as_deref_mut(),
+        module_scope.as_deref(),
+        general_candidate_ids.as_deref(),
+        plan.general_plan(),
+    ) && !checked_plan
+        .for_stage(GeneralStage::AuctionResponse)
+        .is_empty()
+    {
+        let response_scope = modules::ResponseScope {
+            original: scope,
+            plan,
+            aliases,
+            request: effective_request,
+        };
+        modules::observe_selected(
+            driver,
+            &response_scope,
+            &bundles,
+            modules::SelectedScope {
+                ids,
+                winners: &winners,
+            },
+            &mut bookkeeping,
+            &mut prebid_warnings,
+            |charge| {
+                if let Some(receipt) = ctx.response_reservation {
+                    receipt.ensure_capacity(
+                        ChargeKind::Response,
+                        resource::with_debug(
+                            resource::targeting(
+                                charge,
+                                decoded_charge,
+                                targeting_prefix(ctx, effective_request),
+                                &bundles,
+                            )?,
+                            max_calls,
+                        )?,
+                    )?;
+                }
+                Ok(())
+            },
+        );
+    }
 
     let response_input = ResponseInput {
         construction_diagnostics,
@@ -561,7 +1067,22 @@ pub async fn run_auction(
         response_input,
         Some(winners),
         debug,
+        ModuleTerminal {
+            privacy: &privacy,
+            reads: general_reads,
+            host: frozen_module_host,
+            receivers: analytics_receivers.as_ref(),
+            general_rejected: false,
+        },
     )
+}
+
+struct ModuleTerminal<'a> {
+    privacy: &'a PrivacyContext,
+    reads: DerivedReadSet,
+    host: Option<&'a dyn HostRestrictionSource>,
+    receivers: Option<&'a analytics::AnalyticsReceivers>,
+    general_rejected: bool,
 }
 
 fn finish_outcome(
@@ -571,6 +1092,7 @@ fn finish_outcome(
     mut response: ResponseInput,
     winners: Option<Vec<Option<Winner>>>,
     debug: AuctionDebug,
+    terminal: ModuleTerminal<'_>,
 ) -> Result<AuctionOutcome, AuctionError> {
     for (bidder, bundle) in &mut response.bundles {
         let base = aliases.bases.get(bidder).unwrap_or(bidder);
@@ -581,7 +1103,48 @@ fn finish_outcome(
             .and_then(|index| ctx.bidder_bindings.get(index))
             .map(|binding| binding.implementation);
     }
-    AuctionOutcome::new(request, response, winners, debug.finish(ctx))
+    let projection = if let (Some(input), Some(receivers)) = (ctx.modules, terminal.receivers) {
+        let prepare = || {
+            let receiver_facts = receivers.facts()?;
+            let recipient_capacity = usize::try_from(input.resources().domain().active_owners)
+                .map_err(|_error| analytics::AnalyticsProjectionError::CapacityUnavailable)?;
+            let receiver_capacity = usize::try_from(
+                ctx.construction_limits
+                    .ok_or(analytics::AnalyticsProjectionError::CapacityUnavailable)?
+                    .max_nodes,
+            )
+            .map_err(|_error| analytics::AnalyticsProjectionError::CapacityUnavailable)?;
+            analytics::project_terminal(&analytics::AnalyticsTerminalInput {
+                privacy: terminal.privacy,
+                reads: terminal.reads,
+                host_restrictions: terminal.host,
+                selected: input.selection().analytics,
+                response: &response,
+                winners: winners.as_deref(),
+                general_rejected: terminal.general_rejected,
+                request_started: ctx.request_start,
+                now: ctx.clock.now_monotonic(),
+                receivers: &receiver_facts,
+                limits: analytics::AnalyticsProjectionLimits {
+                    recipient_capacity,
+                    receiver_capacity,
+                },
+            })
+        };
+        match prepare() {
+            Ok(projection) => projection,
+            Err(_error) => {
+                log::warn!(target: "auctioneer::modules", "analytics outcome projection unavailable");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    Ok(
+        AuctionOutcome::new(request, response, winners, debug.finish(ctx))?
+            .with_analytics(projection),
+    )
 }
 
 struct AuctionDebug {
@@ -738,23 +1301,7 @@ fn scrub_bidder_requests(
         let decision = decisions
             .get(&pbr.bidder)
             .ok_or_else(|| AuctionError::Internal("missing survivor privacy decision".into()))?;
-        let (pass_id, pass_geo) = match decision.gdpr {
-            AuctionPermissions::AllowAll => (true, true),
-            AuctionPermissions::Partial {
-                pass_id, pass_geo, ..
-            } => (pass_id, pass_geo),
-            AuctionPermissions::DenyBidRequest => (false, false),
-        };
-        let disclosure = ScrubDecisions {
-            pass_id: pass_id && decision.allow_host_ids,
-            pass_geo,
-            transmit_ufpd: decision.transmit_ufpd,
-            transmit_precise_geo: decision.transmit_precise_geo,
-            transmit_tid: decision.transmit_tid,
-            ccpa: decision.ccpa,
-            lmt: decision.lmt,
-            coppa: decision.coppa,
-        };
+        let disclosure = receiver_scrub_decisions(decision);
         match limits {
             Some(scope_limits) => apply_classified_with_limits(
                 &mut pbr.request,
@@ -768,6 +1315,26 @@ fn scrub_bidder_requests(
         }
     }
     Ok(clock.now_monotonic() < deadline_at)
+}
+
+fn receiver_scrub_decisions(decision: &BidderDecision) -> ScrubDecisions {
+    let (pass_id, pass_geo) = match decision.gdpr {
+        AuctionPermissions::AllowAll => (true, true),
+        AuctionPermissions::Partial {
+            pass_id, pass_geo, ..
+        } => (pass_id, pass_geo),
+        AuctionPermissions::DenyBidRequest => (false, false),
+    };
+    ScrubDecisions {
+        pass_id: pass_id && decision.allow_host_ids,
+        pass_geo,
+        transmit_ufpd: decision.transmit_ufpd,
+        transmit_precise_geo: decision.transmit_precise_geo,
+        transmit_tid: decision.transmit_tid,
+        ccpa: decision.ccpa,
+        lmt: decision.lmt,
+        coppa: decision.coppa,
+    }
 }
 
 /// The `[bidders.<name>] sample_rate` load-control filter — the quiet
@@ -1026,6 +1593,8 @@ struct MakeRequestsOutput {
     budget: CallBudget,
     outbound_drops: Vec<OutboundCapDrop>,
     schema_work: SchemaWorkBudget,
+    module_warnings: Vec<GeneralWarning>,
+    module_drops: Vec<BidderName>,
 }
 
 fn bind_bidder_configuration<'a>(
@@ -1066,6 +1635,10 @@ fn bind_bidder_configuration<'a>(
     Ok(endpoint.is_some())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one borrowed receiver stage joins the existing construction owners"
+)]
 async fn run_make_requests(
     ctx: &AuctionContext<'_>,
     underlying: &BidRequest,
@@ -1074,6 +1647,7 @@ async fn run_make_requests(
     tmax: &TmaxResolution,
     projection: LegacyProjection<'_>,
     out: &mut MakeRequestsOutput,
+    receiver_stage: Option<modules::ReceiverStage<'_, '_, '_>>,
 ) {
     let t_mr = ctx.clock.now_monotonic();
     let Some((info, adapter)) = ctx.bidders.get(pbr.base.as_str()) else {
@@ -1115,6 +1689,15 @@ async fn run_make_requests(
         };
     pbr.request.tmax = Some(i64::from(tmax.bidder_visible_tmax_ms));
     apply_legacy_projection(&mut pbr.request, projection, info.openrtb.gpp_supported);
+    if !run_receiver_stage(
+        pbr,
+        out,
+        receiver_stage,
+        ctx.clock,
+        tmax.deadline.deadline_at,
+    ) {
+        return;
+    }
     if !schema::admit(ctx, pbr, tmax, out) {
         return;
     }
@@ -1143,15 +1726,27 @@ async fn run_make_requests(
     info_for_adapter.credentials = credentials.as_ref();
 
     let validator = BoundEndpointValidator::new(info, &info_for_adapter, has_configured_endpoint);
+    run_bidder_sink(ctx, pbr, adapter, &info_for_adapter, &validator, t_mr, out);
+}
+
+fn run_bidder_sink(
+    ctx: &AuctionContext<'_>,
+    pbr: &PerBidderRequest,
+    adapter: &dyn Bidder,
+    info_for_adapter: &BidderRequestInfo<'_>,
+    validator: &BoundEndpointValidator<'_>,
+    t_mr: auctioneer_runtime::MonotonicInstant,
+    out: &mut MakeRequestsOutput,
+) {
     let mut sink = OutboundRequestSink::new(
         SinkLimits::new(
             usize::try_from(ctx.host.resource_limits.max_outbound_raw_bytes).unwrap_or(usize::MAX),
             u16::try_from(pbr.request.imp.len()).unwrap_or(u16::MAX),
         ),
         &out.budget,
-        &validator,
+        validator,
     );
-    let outcome = match adapter.make_requests(&pbr.request, &info_for_adapter, &mut sink) {
+    let outcome = match adapter.make_requests(&pbr.request, info_for_adapter, &mut sink) {
         Ok(()) => sink.into_outcome(),
         Err(errs) => {
             let outcome = sink.into_outcome_discarding_accepted();
@@ -1173,6 +1768,35 @@ async fn run_make_requests(
         ctx.clock.now_monotonic().saturating_duration_since(t_mr),
         out,
     );
+}
+
+fn run_receiver_stage(
+    pbr: &mut PerBidderRequest,
+    out: &mut MakeRequestsOutput,
+    mut receiver_stage: Option<modules::ReceiverStage<'_, '_, '_>>,
+    clock: &dyn auctioneer_runtime::Clock,
+    deadline: auctioneer_runtime::MonotonicInstant,
+) -> bool {
+    if let Some(stage) = receiver_stage.as_mut() {
+        let (outcome, failure) = match stage.apply(&pbr.bidder, &mut pbr.request) {
+            Ok(outcome) => (Some(outcome), None),
+            Err(error) => (stage.driver.take_receiver_outcome(), Some(error)),
+        };
+        let mut rejected = failure.is_some();
+        if let Some(outcome) = outcome {
+            rejected |= outcome.decision == ReceiverDecision::RejectReceiver;
+            out.module_warnings.extend(outcome.warnings);
+        }
+        if rejected {
+            if failure.is_some_and(|error| error != GeneralExecutionError::Expired)
+                && clock.now_monotonic() < deadline
+            {
+                out.module_drops.push(pbr.bidder.clone());
+            }
+            return false;
+        }
+    }
+    true
 }
 
 fn record_construction_outcome(

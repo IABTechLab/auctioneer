@@ -38,25 +38,26 @@ use std::time::Duration;
 
 /// All references borrow external engine owners, never another field of this input.
 /// The caller has matched the complete profile/demand and funded Context overlap.
+#[derive(Clone, Copy)]
 pub(crate) struct GeneralExecutionInput<'run, 'budget> {
-    pub(crate) plan: &'run GeneralPlan,
-    pub(crate) resources: &'run QualifiedModuleResources,
-    pub(crate) settings: Option<&'run SettingsMap>,
-    pub(crate) clock: &'run dyn Clock,
-    pub(crate) deadline: AuctionDeadline,
-    pub(crate) request_timing: Option<ModuleRequestTiming>,
-    pub(crate) keep_bits: IpKeepBits,
-    pub(crate) limits: RequestConstructionLimits,
-    pub(crate) receiver_limits: RequestConstructionLimits,
-    pub(crate) projection_receipt: &'run Reservation<'budget>,
+    pub plan: &'run GeneralPlan,
+    pub resources: &'run QualifiedModuleResources,
+    pub settings: Option<&'run SettingsMap>,
+    pub clock: &'run dyn Clock,
+    pub deadline: AuctionDeadline,
+    pub request_timing: Option<ModuleRequestTiming>,
+    pub keep_bits: IpKeepBits,
+    pub limits: RequestConstructionLimits,
+    pub receiver_limits: RequestConstructionLimits,
+    pub projection_receipt: &'run Reservation<'budget>,
 }
 
 /// Stable attribution supplied by the engine before any response filtering.
 pub(crate) struct ScopedBid<'bid> {
-    pub(crate) original_index: usize,
-    pub(crate) receiver: ReceiverFacts<'bid>,
-    pub(crate) impression_index: usize,
-    pub(crate) bid: &'bid TypedBid,
+    pub original_index: usize,
+    pub receiver: ReceiverFacts<'bid>,
+    pub impression_index: usize,
+    pub bid: &'bid TypedBid,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,34 +116,34 @@ pub(crate) enum GeneralWarningKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GeneralWarning {
-    pub(crate) owner: &'static str,
-    pub(crate) stage: GeneralStage,
-    pub(crate) receiver_index: Option<usize>,
-    pub(crate) kind: GeneralWarningKind,
+    pub owner: &'static str,
+    pub stage: GeneralStage,
+    pub receiver_index: Option<usize>,
+    pub kind: GeneralWarningKind,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct ProcessedOutcome {
-    pub(crate) decision: ProcessedDecision,
-    pub(crate) keep: Vec<bool>,
-    pub(crate) warnings: Vec<GeneralWarning>,
+    pub decision: ProcessedDecision,
+    pub keep: Vec<bool>,
+    pub warnings: Vec<GeneralWarning>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct ReceiverOutcome {
-    pub(crate) decision: ReceiverDecision,
-    pub(crate) warnings: Vec<GeneralWarning>,
+    pub decision: ReceiverDecision,
+    pub warnings: Vec<GeneralWarning>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct SelectionOutcome {
-    pub(crate) keep: Vec<bool>,
-    pub(crate) warnings: Vec<GeneralWarning>,
+    pub keep: Vec<bool>,
+    pub warnings: Vec<GeneralWarning>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct FinalOutcome {
-    pub(crate) warnings: Vec<GeneralWarning>,
+    pub warnings: Vec<GeneralWarning>,
 }
 
 /// Only external settings may be borrowed by retained instances. Stage facts,
@@ -310,7 +311,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
     pub(crate) fn receiver(
         &mut self,
         request: &mut BidRequest,
-        receiver: ReceiverFacts<'_>,
+        receiver: &ReceiverFacts<'_>,
         original_impressions: &[usize],
         disclosure: Disclosure,
     ) -> Result<ReceiverOutcome, GeneralExecutionError> {
@@ -328,7 +329,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         };
         if let Err(error) = self.receiver_stages(
             request,
-            &receiver,
+            receiver,
             original_impressions,
             disclosure,
             &mut outcome,
@@ -404,7 +405,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
 
     pub(crate) fn raw(
         &mut self,
-        receiver: ReceiverFacts<'_>,
+        receiver: &ReceiverFacts<'_>,
         bids: &[ScopedBid<'_>],
     ) -> Result<SelectionOutcome, GeneralExecutionError> {
         self.select_responses(GeneralStage::RawBidderResponse, Some(receiver), bids)
@@ -441,8 +442,9 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
             );
             let failure = if !self.work_finished(started)? {
                 Some(GeneralWarningKind::WorkLimitExceeded)
-            } else if let ObservationOutcome::Discarded(error) = observed {
-                Some(callback_warning(error))
+            } else if let ObservationOutcome::Discarded(_) = observed {
+                // Final observers have no staged actions to taint.
+                Some(GeneralWarningKind::CallbackFailed)
             } else {
                 None
             };
@@ -767,12 +769,12 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
     fn select_responses(
         &mut self,
         stage: GeneralStage,
-        receiver: Option<ReceiverFacts<'_>>,
+        receiver: Option<&ReceiverFacts<'_>>,
         bids: &[ScopedBid<'_>],
     ) -> Result<SelectionOutcome, GeneralExecutionError> {
         self.check_context()?;
         self.require_initialized()?;
-        let backing = candidate_backing(bids, receiver.as_ref())?;
+        let backing = candidate_backing(bids, receiver)?;
         let mut outcome = SelectionOutcome {
             keep: identity(bids.len())?,
             warnings: Vec::new(),
@@ -790,7 +792,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
             let states = blocking_views(&state_backing)?;
             let started = self.clock.now_monotonic();
             let module = self.instances.ensure(plan, owner, self.settings)?;
-            let result = if let Some(header) = receiver.as_ref() {
+            let result = if let Some(header) = receiver {
                 raw_response(
                     module,
                     &RawResponseFacts {
@@ -819,7 +821,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                     &mut outcome.warnings,
                     owner,
                     stage,
-                    receiver.as_ref().map(|header| header.original_index),
+                    receiver.map(|header| header.original_index),
                     GeneralWarningKind::WorkLimitExceeded,
                 )?;
                 continue;
@@ -830,7 +832,7 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
                     &mut outcome.warnings,
                     owner,
                     stage,
-                    receiver.as_ref().map(|header| header.original_index),
+                    receiver.map(|header| header.original_index),
                     callback_warning(error),
                 )?,
             }
@@ -871,15 +873,19 @@ fn request_window(
     {
         return Err(GeneralExecutionError::Expired);
     }
-    if plan_entries(plan).next().is_none() {
+    if plan
+        .for_stage(GeneralStage::ProcessedAuctionRequest)
+        .is_empty()
+        && plan.for_stage(GeneralStage::BidderRequest).is_empty()
+    {
         return Ok(());
     }
-    let timing = timing.ok_or(GeneralExecutionError::InvalidInput)?;
+    let configured_timing = timing.ok_or(GeneralExecutionError::InvalidInput)?;
     request_stage_cutoff(
         deadline,
         now,
-        Duration::from_millis(timing.minimum_bidder_window_ms),
-        Duration::from_millis(timing.construction_allowance_ms),
+        Duration::from_millis(configured_timing.minimum_bidder_window_ms),
+        Duration::from_millis(configured_timing.construction_allowance_ms),
     )?;
     Ok(())
 }
@@ -887,10 +893,9 @@ fn request_window(
 fn slots<T>(count: usize) -> Result<Vec<T>, GeneralError> {
     let bytes = u64::try_from(count)
         .ok()
-        .and_then(|count| {
-            u64::try_from(size_of::<T>())
-                .ok()
-                .and_then(|width| count.checked_mul(width))
+        .and_then(|population| {
+            let width = u64::try_from(size_of::<T>()).ok()?;
+            population.checked_mul(width)
         })
         .ok_or(GeneralError::CapacityUnavailable)?;
     checked_allocation_capacity(bytes).map_err(|_error| GeneralError::CapacityUnavailable)?;
@@ -901,9 +906,8 @@ fn reserve_slots<T>(storage: &mut Vec<T>, required: usize) -> Result<(), General
     let bytes = u64::try_from(required)
         .ok()
         .and_then(|count| {
-            u64::try_from(size_of::<T>())
-                .ok()
-                .and_then(|width| count.checked_mul(width))
+            let width = u64::try_from(size_of::<T>()).ok()?;
+            count.checked_mul(width)
         })
         .ok_or(GeneralError::CapacityUnavailable)?;
     checked_allocation_capacity(bytes).map_err(|_error| GeneralError::CapacityUnavailable)?;
@@ -1622,6 +1626,32 @@ fn general_population(plan: &GeneralPlan) -> Result<usize, GeneralExecutionError
         })
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 18] {
+    [
+        super::layout::<GeneralExecution<'static, 'static>>("GeneralExecution"),
+        super::layout::<GeneralExecutionInput<'static, 'static>>("GeneralExecutionInput"),
+        super::layout::<ProjectionBinding<'static, 'static>>("ProjectionBinding"),
+        super::layout::<ScopedBid<'static>>("ScopedBid"),
+        super::layout::<GeneralWarning>("GeneralWarning"),
+        super::layout::<ProcessedOutcome>("ProcessedOutcome"),
+        super::layout::<ReceiverOutcome>("ReceiverOutcome"),
+        super::layout::<SelectionOutcome>("SelectionOutcome"),
+        super::layout::<FinalOutcome>("FinalOutcome"),
+        super::layout::<RequestBacking<'static>>("RequestBacking"),
+        super::layout::<CandidateBacking<'static>>("CandidateBacking"),
+        super::layout::<OwnedRoot>("OwnedRoot"),
+        super::layout::<OwnedBanner>("OwnedBanner"),
+        super::layout::<OwnedAttributes>("OwnedAttributes"),
+        super::layout::<OwnedImpression>("OwnedImpression"),
+        super::layout::<RetainedBlocking>("RetainedBlocking"),
+        super::layout::<BlockingBacking<'static>>("BlockingBacking"),
+        super::layout::<(&'static GeneralRegistration, GeneralDisclosure)>(
+            "GeneralDisclosureEntry",
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1631,6 +1661,7 @@ mod tests {
     };
     use crate::context::RequestConstructionLimits;
     use crate::fanout::{AuctionDeadline, TmaxSource};
+    use crate::scrub::construction_costs;
     use crate::scrub::decision::{Disclosure, GeoMode};
     use auctioneer_config_data::modules::{
         GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStage,
@@ -1665,7 +1696,7 @@ mod tests {
         RequestConstructionCosts, ResolvedIsolateLimits, TargetPlatformConstants,
     };
     use serde_json::json;
-    use std::time::Duration;
+    use std::{ptr, time::Duration};
 
     const fn capabilities(
         processed: &'static [GeneralFactRequirement],
@@ -1976,9 +2007,10 @@ mod tests {
         let mut disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure)> = Vec::new();
         if ready {
             for owner in plan_entries(checked) {
-                if disclosures.iter().any(|(existing, _)| {
-                    std::ptr::eq(std::ptr::from_ref(*existing), std::ptr::from_ref(owner))
-                }) {
+                if disclosures
+                    .iter()
+                    .any(|(existing, _)| ptr::eq(ptr::from_ref(*existing), ptr::from_ref(owner)))
+                {
                     continue;
                 }
                 let GeneralDecision::Run(grant) = privacy
@@ -1990,7 +2022,7 @@ mod tests {
                 disclosures.push((owner, grant));
             }
         }
-        let costs = crate::scrub::construction_costs();
+        let costs = construction_costs();
         let limits = RequestConstructionLimits {
             max_nodes: u64::MAX,
             max_serialized_bytes: u64::MAX,
@@ -2216,7 +2248,7 @@ mod tests {
             registry: requirement,
             context: requirement,
         };
-        let storage = [CatalogStorage {
+        let context_storage = [CatalogStorage {
             identity: [6; 32],
             costs: CatalogResourceCosts {
                 context_per_auction_bytes: 1,
@@ -2227,7 +2259,7 @@ mod tests {
             (CatalogOwner::Metadata, &[][..]),
             (CatalogOwner::Validators, &[][..]),
             (CatalogOwner::Registry, &[][..]),
-            (CatalogOwner::Context, &storage[..]),
+            (CatalogOwner::Context, &context_storage[..]),
         ]
         .map(|(owner, storage)| QualifiedCatalogContribution {
             owner,
@@ -2306,9 +2338,9 @@ mod tests {
         let checked = plan([&[0, 1], &[], &[], &[], &[]]);
         let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
         let mut lazy = construct_instances(&checked, &[], None, Vec::with_capacity(1)).unwrap();
-        let inserted = std::ptr::from_ref(lazy.ensure(&checked, &OWNERS[0], None).unwrap());
-        let reused = std::ptr::from_ref(lazy.ensure(&checked, &OWNERS[0], None).unwrap());
-        assert!(std::ptr::eq(inserted, reused));
+        let inserted = ptr::from_ref(lazy.ensure(&checked, &OWNERS[0], None).unwrap());
+        let reused = ptr::from_ref(lazy.ensure(&checked, &OWNERS[0], None).unwrap());
+        assert!(ptr::eq(inserted, reused));
         let mut execution = driver(&checked, &clock);
         let mut input = request();
         let roster = entries();
@@ -2358,7 +2390,7 @@ mod tests {
         let mut input = request();
         assert!(input.other.get("badv").is_none());
         let outcome = execution
-            .receiver(&mut input, receiver(), &[0], disclosure(GeoMode::Pass))
+            .receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass))
             .unwrap();
         assert_eq!(outcome.decision, ReceiverDecision::Continue);
         assert_eq!(input.other["badv"], json!(["fake_first"]));
@@ -2376,10 +2408,13 @@ mod tests {
         assert_eq!(original.original_index, 7);
         assert_eq!(original.receiver.original_index, 3);
         assert_eq!(original.impression_index, 0);
-        assert!(std::ptr::eq(original.bid, &bids[0]));
+        assert!(ptr::eq(
+            ptr::from_ref(original.bid),
+            ptr::from_ref(&bids[0])
+        ));
         let raw = execution
             .raw(
-                receiver(),
+                &receiver(),
                 &[original, scoped(2, &bids[1]), scoped(11, &bids[2])],
             )
             .unwrap();
@@ -2555,7 +2590,7 @@ mod tests {
         let mut execution =
             component_driver(&checked, &clock, clock.now_monotonic(), true, instances);
         let input = bid("fake_retained");
-        let outcome = execution.raw(receiver(), &[scoped(7, &input)]).unwrap();
+        let outcome = execution.raw(&receiver(), &[scoped(7, &input)]).unwrap();
         assert_eq!(outcome.keep, [true]);
         warning(
             &outcome.warnings,
@@ -2600,7 +2635,7 @@ mod tests {
         input.bid.other.insert("attr".into(), json!([u64::MAX]));
         assert_eq!(input.bid.other["attr"], json!([u64::MAX]));
         assert_eq!(
-            execution.raw(receiver(), &[scoped(7, &input)]),
+            execution.raw(&receiver(), &[scoped(7, &input)]),
             Err(GeneralExecutionError::InvalidInput)
         );
     }
@@ -2614,7 +2649,7 @@ mod tests {
         let before = serde_json::to_value(&input).unwrap();
         assert_eq!(
             execution
-                .receiver(&mut input, receiver(), &[0], disclosure(GeoMode::Coarsen))
+                .receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Coarsen))
                 .unwrap()
                 .decision,
             ReceiverDecision::Continue
@@ -2622,7 +2657,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&input).unwrap(), before);
         assert_eq!(
             execution
-                .receiver(&mut input, receiver(), &[0], disclosure(GeoMode::Pass))
+                .receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass))
                 .unwrap()
                 .decision,
             ReceiverDecision::RejectReceiver
@@ -2720,7 +2755,7 @@ mod tests {
         let mut input = request();
         assert!(input.other.get("badv").is_none());
         assert_eq!(
-            execution.receiver(&mut input, receiver(), &[0], disclosure(GeoMode::Pass)),
+            execution.receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass)),
             Err(GeneralExecutionError::Expired)
         );
         assert_eq!(input.other["badv"], json!(["fake_first"]));
@@ -2795,7 +2830,10 @@ mod tests {
             .iter()
             .find(|state| state.receiver_index == 3)
             .unwrap();
-        assert!(std::ptr::eq(first_state.owner, &OWNERS[1]));
+        assert!(ptr::eq(
+            ptr::from_ref(first_state.owner),
+            ptr::from_ref(&OWNERS[1])
+        ));
         assert_eq!(
             first_state
                 .root
@@ -2808,7 +2846,7 @@ mod tests {
             ["fake_first", "fake_second"]
         );
         assert_eq!(
-            execution.receiver(&mut input, receiver(), &[0], disclosure(GeoMode::Pass)),
+            execution.receiver(&mut input, &receiver(), &[0], disclosure(GeoMode::Pass)),
             Err(GeneralExecutionError::CapacityUnavailable)
         );
         assert_eq!(input.other["badv"], json!(["fake_first", "fake_second"]));
@@ -2819,7 +2857,7 @@ mod tests {
         let received = receiver_only
             .receiver(
                 &mut receiver_input,
-                receiver(),
+                &receiver(),
                 &[0],
                 disclosure(GeoMode::Pass),
             )
@@ -2868,7 +2906,7 @@ mod tests {
         assert_eq!(bids.len(), 3);
         let raw = execution
             .raw(
-                receiver(),
+                &receiver(),
                 &[
                     scoped(7, &bids[0]),
                     scoped(2, &bids[1]),

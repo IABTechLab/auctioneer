@@ -7,9 +7,9 @@ use auctioneer_provider::general::{GeneralError, RootBlocks};
 /// Backing storage is supplied and funded before constructing a stage view.
 /// Filling it must never reserve, grow, or copy any string payload.
 pub(super) struct RootBacking<'request> {
-    pub(super) advertiser_domains: Vec<&'request str>,
-    pub(super) app_bundles: Vec<&'request str>,
-    pub(super) categories: Vec<&'request str>,
+    pub advertiser_domains: Vec<&'request str>,
+    pub app_bundles: Vec<&'request str>,
+    pub categories: Vec<&'request str>,
 }
 
 pub(super) fn root_blocks<'request, 'view>(
@@ -62,6 +62,11 @@ where
         categories: categories.map(|_values| backing.categories.as_slice()),
         taxonomy,
     })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 1] {
+    [super::layout::<RootBacking<'static>>("RootBacking")]
 }
 
 #[cfg(test)]

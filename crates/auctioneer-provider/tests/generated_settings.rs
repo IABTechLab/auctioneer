@@ -540,7 +540,7 @@ mod tests {
     }
 
     const EXPECTED_TESTS: [&str; 48] = [
-        "config_callbacks::effective_policy_refuses_linked_module_activation_until_executor_is_installed",
+        "config_callbacks::effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification",
         "config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable",
         "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
         "generated_general_modules::tests::generated_general_predicates_observe_presence_and_supplied_precision",

@@ -21,14 +21,14 @@ use auctioneer_provider::general::{
 use std::net::IpAddr;
 
 pub(super) struct ScopedImpression<'a> {
-    pub(super) original_index: usize,
-    pub(super) impression: &'a Imp,
+    pub original_index: usize,
+    pub impression: &'a Imp,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct ViewInput<'request, 'scope> {
-    pub(super) request: &'request BidRequest,
-    pub(super) impressions: &'scope [ScopedImpression<'request>],
+    pub request: &'request BidRequest,
+    pub impressions: &'scope [ScopedImpression<'request>],
 }
 
 // One identifier owns both the compiled binding check and the typed borrow.
@@ -596,6 +596,14 @@ fn scoped_tids<'request>(
         }
     }
     Ok(())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 2] {
+    [
+        super::layout::<ScopedImpression<'static>>("ScopedImpression"),
+        super::layout::<ViewInput<'static, 'static>>("ViewInput"),
+    ]
 }
 
 #[cfg(test)]

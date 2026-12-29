@@ -104,6 +104,31 @@ automatically inspect these layouts. The registry owner's contribution and
 startup peak therefore need their owner accounting even before callbacks are invoked.
 This contract is not resource-readiness evidence.
 
+## Runtime Execution
+
+Adding a bidder still requires only its discovered owner directory; do not add
+its name to core, exchange, a transport switch or shared fixtures. Bidder
+requests continue through the same privacy, schema, credential, enforcing sink
+and fanout path. A module is a separate declared role, not a bidder alias or an
+alternate way to bypass that path.
+
+Portable preparation accepts the one runtime policy first. Active modules
+require an accepted resource profile, measured selected-policy applicability
+and existing prepaid receipts before selected settings are copied. The checked
+General order moves into the request plan; only selected module settings are
+retained. Empty activation lists do not require a module executor. Successful
+configuration validation alone does not authorize execution.
+
+Analytics additionally needs the host's explicit productive post-egress
+capability and its existing auxiliary permit and work ledger. The result
+retains only an authorized summary, selected settings and originating grants,
+not the request or authoring policy. Call `finish` on the completed portable
+result only when response delivery actually finishes; projecting or building
+the response is not completion. Errors and abandoned results do not dispatch
+analytics. An adapter without the required completion capability must leave
+analytics unavailable rather than construct another client, pool or ledger.
+Physical adapter qualification remains separate from native fixture execution.
+
 ## Source Layout
 
 ```text

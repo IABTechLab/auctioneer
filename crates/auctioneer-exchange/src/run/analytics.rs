@@ -2,11 +2,14 @@
 
 use crate::response::ResponseInput;
 use crate::targeting::Winner;
-use auctioneer_privacy::module_decision::{DerivedReadSet, RecipientGrants};
-use auctioneer_privacy::{HostRestrictionSource, PrivacyContext};
+use auctioneer_privacy::module_decision::{
+    DerivedReadSet, RecipientGrants, derived_analytics_allowed,
+};
+use auctioneer_privacy::{Component, HostRestrictionSource, PrivacyContext};
 use auctioneer_provider::BidderName;
-use auctioneer_provider::analytics::{AnalyticsRegistration, AnalyticsSummary};
+use auctioneer_provider::analytics::{AnalyticsOutcome, AnalyticsRegistration, AnalyticsSummary};
 use auctioneer_runtime::{MonotonicInstant, checked_allocation_capacity};
+use std::time::Duration;
 
 /// Actual transport facts for one original privacy-admitted requested receiver.
 /// The collector supplies these before diagnostics/decoding lose that distinction.
@@ -52,14 +55,17 @@ impl AnalyticsReceivers {
     pub(super) fn record(
         &mut self,
         name: &BidderName,
-        _result_is_ok: bool,
+        result_is_ok: bool,
     ) -> Result<(), AnalyticsProjectionError> {
-        self.receivers
+        let row = self
+            .receivers
             .iter_mut()
-            .find(|(original, _, _, _)| original == name)
+            .find(|row| &row.0 == name)
             .ok_or(AnalyticsProjectionError::InvalidInput)?;
-        // Tests-first refusal: never publish invented transport facts.
-        Err(AnalyticsProjectionError::Unavailable)
+        row.1 = true;
+        row.2 |= result_is_ok;
+        row.3 |= !result_is_ok;
+        Ok(())
     }
 
     pub(super) fn facts(
@@ -124,18 +130,145 @@ pub(super) enum AnalyticsProjectionError {
 pub(super) fn project_terminal(
     input: &AnalyticsTerminalInput<'_>,
 ) -> Result<Option<AnalyticsProjection>, AnalyticsProjectionError> {
-    let _activation_inputs = (
-        input.privacy,
-        input.reads,
-        input.host_restrictions,
-        input.winners,
-        input.general_rejected,
-        input.request_started,
-        input.now,
-    );
     validate_storage(input)?;
-    // Tests-first refusal: no grant, summary, factory, request or handoff is built.
-    Err(AnalyticsProjectionError::Unavailable)
+    let recipients = authorized_recipients(input)?;
+    if recipients.is_empty() {
+        return Ok(None);
+    }
+    let elapsed = input
+        .now
+        .checked_duration_since(input.request_started)
+        .ok_or(AnalyticsProjectionError::ClockRegressed)?;
+    validate_terminal(input)?;
+    let summary = terminal_summary(input, elapsed)?;
+    Ok(Some(AnalyticsProjection {
+        summary,
+        recipients,
+        reads: input.reads,
+    }))
+}
+
+fn authorized_recipients(
+    input: &AnalyticsTerminalInput<'_>,
+) -> Result<Vec<(&'static AnalyticsRegistration, RecipientGrants)>, AnalyticsProjectionError> {
+    let mut recipients = Vec::with_capacity(input.selected.len());
+    if input.selected.is_empty() {
+        return Ok(recipients);
+    }
+    let source = input
+        .host_restrictions
+        .ok_or(AnalyticsProjectionError::HostUnavailable)?;
+    for (index, &owner) in input.selected.iter().enumerate() {
+        if input
+            .selected
+            .iter()
+            .take(index)
+            .any(|prior| prior.key == owner.key)
+        {
+            return Err(AnalyticsProjectionError::InvalidInput);
+        }
+        let host = source
+            .module_restrictions(Component::Analytics(owner.key))
+            .ok_or(AnalyticsProjectionError::HostUnavailable)?;
+        let grants = input
+            .privacy
+            .recipient_decision(
+                Component::Analytics(owner.key),
+                &owner.recipient,
+                Some(host),
+            )
+            .map_err(|_error| AnalyticsProjectionError::Unavailable)?;
+        if derived_analytics_allowed(input.reads, &owner.data_access, &grants) {
+            recipients.push((owner, grants));
+        }
+    }
+    Ok(recipients)
+}
+
+fn validate_terminal(input: &AnalyticsTerminalInput<'_>) -> Result<(), AnalyticsProjectionError> {
+    for (index, row) in input.receivers.iter().enumerate() {
+        let duplicate = input
+            .receivers
+            .iter()
+            .take(index)
+            .any(|prior| prior.requested == row.requested);
+        let invalid_terminal = (row.successful || row.failed) && !row.attempted;
+        let unbound_attempt = row.attempted
+            && !input
+                .response
+                .bundles
+                .get(row.requested)
+                .is_some_and(|bundle| bundle.dispatched);
+        if duplicate || invalid_terminal || unbound_attempt {
+            return Err(AnalyticsProjectionError::InvalidInput);
+        }
+    }
+    if input.response.bundles.iter().any(|(name, bundle)| {
+        bundle.dispatched && !input.receivers.iter().any(|row| row.requested == name)
+    }) {
+        return Err(AnalyticsProjectionError::InvalidInput);
+    }
+    if let Some(winners) = input.winners {
+        for winner in winners.iter().flatten() {
+            if input
+                .response
+                .bundles
+                .get(&winner.bidder)
+                .and_then(|bundle| bundle.bids.get(winner.bid_index))
+                .is_none()
+            {
+                return Err(AnalyticsProjectionError::InvalidInput);
+            }
+        }
+    }
+    if input.general_rejected
+        && (input.receivers.iter().any(|row| row.attempted)
+            || input
+                .winners
+                .is_some_and(|winners| winners.iter().any(Option::is_some))
+            || input.response.bundles.values().any(|bundle| {
+                bundle.dispatched || !bundle.bids.is_empty() || bundle.browser_auctions.is_some()
+            }))
+    {
+        return Err(AnalyticsProjectionError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn terminal_summary(
+    input: &AnalyticsTerminalInput<'_>,
+    elapsed: Duration,
+) -> Result<AnalyticsSummary, AnalyticsProjectionError> {
+    let admitted = u32::try_from(input.receivers.len())
+        .map_err(|_error| AnalyticsProjectionError::CapacityUnavailable)?;
+    let mut attempted = 0_u32;
+    let mut successful = 0_u32;
+    let mut failed = 0_u32;
+    for row in input.receivers {
+        attempted = attempted
+            .checked_add(u32::from(row.attempted))
+            .ok_or(AnalyticsProjectionError::CapacityUnavailable)?;
+        successful = successful
+            .checked_add(u32::from(row.successful))
+            .ok_or(AnalyticsProjectionError::CapacityUnavailable)?;
+        failed = failed
+            .checked_add(u32::from(row.failed))
+            .ok_or(AnalyticsProjectionError::CapacityUnavailable)?;
+    }
+    let outcome = if input.general_rejected {
+        AnalyticsOutcome::GeneralRejected
+    } else if input
+        .response
+        .bundles
+        .values()
+        .any(|bundle| !bundle.bids.is_empty())
+    {
+        AnalyticsOutcome::Bids
+    } else {
+        AnalyticsOutcome::NoBid
+    };
+    AnalyticsSummary::new(outcome, admitted, attempted, successful, failed, elapsed)
+        .map_err(|_error| AnalyticsProjectionError::InvalidInput)
 }
 
 fn validate_storage(input: &AnalyticsTerminalInput<'_>) -> Result<(), AnalyticsProjectionError> {
@@ -154,10 +287,9 @@ fn validate_storage(input: &AnalyticsTerminalInput<'_>) -> Result<(), AnalyticsP
 fn bounded_slots<T>(count: usize) -> Result<(), AnalyticsProjectionError> {
     let bytes = u64::try_from(count)
         .ok()
-        .and_then(|count| {
-            u64::try_from(size_of::<T>())
-                .ok()
-                .and_then(|width| count.checked_mul(width))
+        .and_then(|population| {
+            let width = u64::try_from(size_of::<T>()).ok()?;
+            population.checked_mul(width)
         })
         .ok_or(AnalyticsProjectionError::CapacityUnavailable)?;
     checked_allocation_capacity(bytes)
@@ -191,7 +323,7 @@ mod tests {
     use auctioneer_provider::{BidderName, ConfiguredEndpoint, ModuleError, TypedBid};
     use auctioneer_runtime::MonotonicInstant;
     use serde_json::json;
-    use std::{collections::BTreeMap, ptr, time::Duration};
+    use std::{collections::BTreeMap, iter, ptr, time::Duration};
 
     static SETTINGS: FakeAnalyticsSettingsView<'static> = FakeAnalyticsSettingsView {
         endpoint: Some("https://recipient.example.test/report"),
@@ -313,7 +445,7 @@ mod tests {
     }
 
     fn no_reads() -> DerivedReadSet {
-        DerivedReadSet::from_requirements(std::iter::empty())
+        DerivedReadSet::from_requirements(iter::empty())
     }
 
     fn read(fact: GeneralFact) -> DerivedReadSet {
@@ -541,8 +673,8 @@ mod tests {
         let [(first, first_grants), (second, _)] = projection.recipients.as_slice() else {
             panic!("two recipients expected");
         };
-        assert!(ptr::eq(*first, &REGISTRY[1]));
-        assert!(ptr::eq(*second, &REGISTRY[0]));
+        assert!(ptr::eq(ptr::from_ref(*first), ptr::from_ref(&REGISTRY[1])));
+        assert!(ptr::eq(ptr::from_ref(*second), ptr::from_ref(&REGISTRY[0])));
         assert!(first_grants.allow_work());
         assert!(!projection.reads.ids());
         assert!(!projection.reads.user_fpd());

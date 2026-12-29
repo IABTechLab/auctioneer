@@ -1,39 +1,44 @@
 //! One funded contextual stage; admission and storage qualification belong to its caller.
 
+use super::contextual;
 use crate::context::RequestConstructionLimits;
-use crate::fanout::AuctionDeadline;
+use crate::fanout::{AuctionDeadline, BidderCall, BidderCallResult};
 use crate::module_timing::{ModuleTimingError, request_stage_cutoff};
 use crate::module_transport::ModuleTransport;
-use auctioneer_config_data::modules::ModuleRequestTiming;
+use auctioneer_config_data::modules::{ModuleRequestTiming, Role};
 use auctioneer_openrtb::types::bid_request::BidRequest;
-use auctioneer_privacy::{HostRestrictionSource, PrivacyContext};
-use auctioneer_provider::CallBudget;
-use auctioneer_provider::enrichment::EnrichmentRegistration;
+use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions, PrivacyContext};
+use auctioneer_provider::enrichment::{
+    ContextualFacts, EnrichmentProvider, EnrichmentRegistration,
+};
 use auctioneer_provider::module_settings::enrichment::SettingsMap;
-use auctioneer_runtime::Clock;
-use std::future;
+use auctioneer_provider::{
+    CallBudget, ConfiguredEndpoint, EndpointRejectReason, ModuleEndpointValidator,
+    ModuleRequestConstruction, SinkLimits, TransportFinalize, finalize_for_transport,
+};
+use auctioneer_runtime::{Clock, MonotonicInstant};
 use std::time::Duration;
 
 /// Borrow the actual retained selection and the existing shared host owners.
 /// The caller has already joined its complete Context, profile and receipts.
 pub(crate) struct EnrichmentExecutionInput<'a> {
-    pub(crate) owners: &'a [&'static EnrichmentRegistration],
-    pub(crate) settings: Option<&'a SettingsMap>,
-    pub(crate) privacy: &'a PrivacyContext,
-    pub(crate) restrictions: &'a dyn HostRestrictionSource,
-    pub(crate) transport: &'a dyn ModuleTransport,
-    pub(crate) clock: &'a dyn Clock,
-    pub(crate) deadline: AuctionDeadline,
-    pub(crate) timing: ModuleRequestTiming,
-    pub(crate) limits: RequestConstructionLimits,
-    pub(crate) call_budget: &'a CallBudget,
-    pub(crate) maximum_sync_duration: Duration,
-    pub(crate) max_transport_bytes: u64,
-    pub(crate) max_decoded_bytes: u64,
-    pub(crate) max_outbound_raw_bytes: usize,
-    pub(crate) max_impressions: u16,
-    pub(crate) max_outbound_request_bytes: u64,
-    pub(crate) max_parsed_nodes: u32,
+    pub owners: &'a [&'static EnrichmentRegistration],
+    pub settings: Option<&'a SettingsMap>,
+    pub privacy: &'a PrivacyContext,
+    pub restrictions: &'a dyn HostRestrictionSource,
+    pub transport: &'a dyn ModuleTransport,
+    pub clock: &'a dyn Clock,
+    pub deadline: AuctionDeadline,
+    pub timing: ModuleRequestTiming,
+    pub limits: RequestConstructionLimits,
+    pub call_budget: &'a CallBudget,
+    pub maximum_sync_duration: Duration,
+    pub max_transport_bytes: u64,
+    pub max_decoded_bytes: u64,
+    pub max_outbound_raw_bytes: usize,
+    pub max_impressions: u16,
+    pub max_outbound_request_bytes: u64,
+    pub max_parsed_nodes: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,17 +58,17 @@ pub(crate) enum EnrichmentWarningKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EnrichmentWarning {
-    pub(crate) owner: &'static str,
-    pub(crate) kind: EnrichmentWarningKind,
+    pub owner: &'static str,
+    pub kind: EnrichmentWarningKind,
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct EnrichmentOutcome {
     /// True only after entering make_requests, including a failed callback.
-    pub(crate) invoked: bool,
-    pub(crate) warnings: Vec<EnrichmentWarning>,
+    pub invoked: bool,
+    pub warnings: Vec<EnrichmentWarning>,
     /// Post-invocation fences preserve the invocation flag and earlier commits.
-    pub(crate) failure: Option<EnrichmentExecutionError>,
+    pub failure: Option<EnrichmentExecutionError>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,6 +94,161 @@ impl From<ModuleTimingError> for EnrichmentExecutionError {
     }
 }
 
+enum Stop {
+    Fatal(EnrichmentExecutionError),
+    Warning(EnrichmentWarningKind),
+    Cutoff,
+}
+
+struct Measured<T> {
+    value: T,
+    within_work: bool,
+}
+
+struct Fence<'a> {
+    clock: &'a dyn Clock,
+    deadline: MonotonicInstant,
+    cutoff: MonotonicInstant,
+    last: MonotonicInstant,
+    maximum_sync_duration: Duration,
+}
+
+impl<'a> Fence<'a> {
+    fn new(input: &EnrichmentExecutionInput<'a>) -> Result<Self, EnrichmentExecutionError> {
+        let now = input.clock.now_monotonic();
+        let cutoff = request_stage_cutoff(
+            input.deadline.deadline_at,
+            now,
+            Duration::from_millis(input.timing.minimum_bidder_window_ms),
+            Duration::from_millis(input.timing.construction_allowance_ms),
+        )?;
+        if input.maximum_sync_duration.is_zero() {
+            return Err(EnrichmentExecutionError::InvalidInput);
+        }
+        Ok(Self {
+            clock: input.clock,
+            deadline: input.deadline.deadline_at,
+            cutoff,
+            last: now,
+            maximum_sync_duration: input.maximum_sync_duration,
+        })
+    }
+
+    fn observe(&mut self) -> Result<MonotonicInstant, Stop> {
+        let now = self.clock.now_monotonic();
+        if now < self.last {
+            return Err(Stop::Fatal(EnrichmentExecutionError::ClockRegressed));
+        }
+        self.last = now;
+        if now >= self.deadline {
+            return Err(Stop::Fatal(EnrichmentExecutionError::Expired));
+        }
+        if now >= self.cutoff {
+            return Err(Stop::Cutoff);
+        }
+        Ok(now)
+    }
+
+    fn measured<T>(&mut self, call: impl FnOnce(Duration) -> T) -> Result<Measured<T>, Stop> {
+        let started = self.observe()?;
+        let remaining = self
+            .cutoff
+            .checked_duration_since(started)
+            .ok_or(Stop::Cutoff)?;
+        let value = call(remaining);
+        let finished = self.observe()?;
+        let elapsed = finished
+            .checked_duration_since(started)
+            .ok_or(Stop::Fatal(EnrichmentExecutionError::ClockRegressed))?;
+        Ok(Measured {
+            value,
+            within_work: elapsed <= self.maximum_sync_duration,
+        })
+    }
+
+    fn pure<T>(&mut self, call: impl FnOnce(Duration) -> T) -> Result<T, Stop> {
+        let measured = self.measured(call)?;
+        if !measured.within_work {
+            return Err(Stop::Warning(EnrichmentWarningKind::WorkLimitExceeded));
+        }
+        Ok(measured.value)
+    }
+}
+
+fn slots<T>(count: usize) -> Result<Vec<T>, EnrichmentExecutionError> {
+    let mut storage = Vec::new();
+    storage
+        .try_reserve_exact(count)
+        .map_err(|_error| EnrichmentExecutionError::CapacityUnavailable)?;
+    Ok(storage)
+}
+
+fn record_stop(
+    outcome: &mut EnrichmentOutcome,
+    owner: &'static str,
+    stop: Stop,
+) -> Result<bool, EnrichmentExecutionError> {
+    let kind = match stop {
+        Stop::Fatal(error) => {
+            if !outcome.invoked {
+                return Err(error);
+            }
+            outcome.failure = Some(error);
+            return Ok(false);
+        }
+        Stop::Warning(kind) => kind,
+        Stop::Cutoff => {
+            if !outcome.invoked {
+                return Err(EnrichmentExecutionError::WindowUnavailable);
+            }
+            outcome.failure = Some(EnrichmentExecutionError::WindowUnavailable);
+            outcome.warnings.push(EnrichmentWarning {
+                owner,
+                kind: EnrichmentWarningKind::StageWindowUnavailable,
+            });
+            return Ok(false);
+        }
+    };
+    outcome.warnings.push(EnrichmentWarning { owner, kind });
+    Ok(true)
+}
+
+fn host_answers(
+    input: &EnrichmentExecutionInput<'_>,
+    fence: &mut Fence<'_>,
+    outcome: &mut EnrichmentOutcome,
+) -> Result<Option<Vec<Option<HostRestrictions>>>, EnrichmentExecutionError> {
+    let mut answers = slots(input.owners.len())?;
+    for owner in input.owners {
+        let measured = match fence.measured(|_remaining| {
+            input
+                .restrictions
+                .module_restrictions(Component::Rtd(owner.key))
+        }) {
+            Ok(value) => value,
+            Err(stop) => {
+                record_stop(outcome, owner.key, stop)?;
+                return Ok(None);
+            }
+        };
+        // A missing capability anywhere refuses before the first factory,
+        // including when that host query also exceeded its synchronous bound.
+        let answer = measured
+            .value
+            .ok_or(EnrichmentExecutionError::Unavailable)?;
+        if measured.within_work {
+            answers.push(Some(answer));
+        } else {
+            outcome.warnings.push(EnrichmentWarning {
+                owner: owner.key,
+                kind: EnrichmentWarningKind::WorkLimitExceeded,
+            });
+            answers.push(None);
+        }
+    }
+    Ok(Some(answers))
+}
+
 /// Run sequential providers under one absolute protected stage cutoff.
 /// No input to this component supplies qualification or a new reservation.
 /// An Err is pre-invocation only; later fences return an outcome with failure.
@@ -96,31 +256,189 @@ pub(crate) async fn execute(
     request: &mut BidRequest,
     input: EnrichmentExecutionInput<'_>,
 ) -> Result<EnrichmentOutcome, EnrichmentExecutionError> {
-    request_stage_cutoff(
-        input.deadline.deadline_at,
-        input.clock.now_monotonic(),
-        Duration::from_millis(input.timing.minimum_bidder_window_ms),
-        Duration::from_millis(input.timing.construction_allowance_ms),
-    )?;
-    let _ = (
-        request,
-        input.owners,
-        input.settings,
-        input.privacy,
-        input.restrictions,
-        input.transport,
-        input.limits,
+    if input.owners.is_empty() {
+        return Ok(EnrichmentOutcome::default());
+    }
+    let mut fence = Fence::new(&input)?;
+    let mut outcome = EnrichmentOutcome {
+        invoked: false,
+        warnings: slots(input.owners.len())?,
+        failure: None,
+    };
+    let Some(answers) = host_answers(&input, &mut fence, &mut outcome)? else {
+        return Ok(outcome);
+    };
+    for (owner, answer) in input.owners.iter().copied().zip(answers) {
+        let Some(ceilings) = answer else {
+            continue;
+        };
+        let result = execute_owner(
+            request,
+            &input,
+            owner,
+            ceilings,
+            &mut fence,
+            &mut outcome.invoked,
+        )
+        .await;
+        if let Err(stop) = result
+            && !record_stop(&mut outcome, owner.key, stop)?
+        {
+            break;
+        }
+    }
+    Ok(outcome)
+}
+
+struct Destination<'a>(ConfiguredEndpoint<'a>);
+
+impl ModuleEndpointValidator for Destination<'_> {
+    fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason> {
+        if url.as_str() == self.0.as_str() {
+            Ok(())
+        } else {
+            Err(EndpointRejectReason::AuthorityMismatch)
+        }
+    }
+}
+
+async fn execute_owner(
+    request: &mut BidRequest,
+    input: &EnrichmentExecutionInput<'_>,
+    owner: &'static EnrichmentRegistration,
+    ceilings: HostRestrictions,
+    fence: &mut Fence<'_>,
+    invoked: &mut bool,
+) -> Result<(), Stop> {
+    let grants = fence
+        .pure(|_remaining| {
+            input.privacy.recipient_decision(
+                Component::Rtd(owner.key),
+                &owner.recipient,
+                Some(ceilings),
+            )
+        })?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::RecipientUnavailable))?;
+    if !grants.allow_work() {
+        return Err(Stop::Warning(EnrichmentWarningKind::HostExecutionDenied));
+    }
+    if !grants.satisfies(&owner.data_access) {
+        return Err(Stop::Warning(EnrichmentWarningKind::RequiredAccessDenied));
+    }
+    let endpoint = fence
+        .pure(|_remaining| (owner.endpoint)(input.settings))?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidEndpoint))?;
+    let facts = fence
+        .pure(|_remaining| contextual::facts(request))?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidFacts))?;
+    fence
+        .pure(|_remaining| input.limits.ensure(request))?
+        .map_err(|_error| Stop::Fatal(EnrichmentExecutionError::InvalidInput))?;
+    let module = fence.pure(|_remaining| (owner.factory)(input.settings))?;
+    let calls = construct_calls(module.as_ref(), &facts, endpoint, input, fence, invoked)?;
+    if calls.is_empty() {
+        return Ok(());
+    }
+    let count = calls.len();
+    fence.observe()?;
+    let returned = input
+        .transport
+        .send_all(Role::Enrichment, owner.key, calls, fence.cutoff)
+        .await;
+    fence.observe()?;
+    let responses =
+        returned.map_err(|_error| Stop::Warning(EnrichmentWarningKind::TransportFailed))?;
+    if responses.len() != count {
+        return Err(Stop::Warning(EnrichmentWarningKind::TransportFailed));
+    }
+    let prospective = apply_responses(request, module.as_ref(), responses, input, fence)?;
+    fence.observe()?;
+    *request = prospective;
+    Ok(())
+}
+
+fn construct_calls(
+    module: &dyn EnrichmentProvider,
+    facts: &ContextualFacts<'_>,
+    endpoint: ConfiguredEndpoint<'_>,
+    input: &EnrichmentExecutionInput<'_>,
+    fence: &mut Fence<'_>,
+    invoked: &mut bool,
+) -> Result<Vec<BidderCall>, Stop> {
+    let destination = Destination(endpoint);
+    let mut construction = ModuleRequestConstruction::new(
+        SinkLimits::new(input.max_outbound_raw_bytes, input.max_impressions),
         input.call_budget,
-        input.maximum_sync_duration,
-        input.max_transport_bytes,
-        input.max_decoded_bytes,
-        input.max_outbound_raw_bytes,
-        input.max_impressions,
-        input.max_outbound_request_bytes,
-        input.max_parsed_nodes,
+        &destination,
     );
-    // Tests-first: no endpoint, factory, payload or dispatch before behavioral RED.
-    future::ready(Err(EnrichmentExecutionError::Unavailable)).await
+    fence
+        .pure(|remaining| {
+            *invoked = true;
+            module.make_requests(facts, remaining, &mut construction.as_sink())
+        })?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::CallbackFailed))?;
+    let outcome = construction.into_outcome();
+    if !outcome.errors.is_empty()
+        || outcome.suppressed_error_count != 0
+        || outcome.rejected_call_count != 0
+    {
+        return Err(Stop::Warning(EnrichmentWarningKind::ConstructionFailed));
+    }
+    let mut calls = slots(outcome.accepted.len()).map_err(Stop::Fatal)?;
+    for request in outcome.accepted {
+        let call = fence
+            .pure(|remaining| {
+                let (_sent, finalized) = finalize_for_transport(
+                    request,
+                    &TransportFinalize {
+                        gpc: None,
+                        compression: None,
+                        max_encoded_bytes: input.max_outbound_request_bytes,
+                    },
+                );
+                finalized.map(|ready_request| BidderCall {
+                    request: ready_request,
+                    timeout: remaining,
+                    max_transport_bytes: input.max_transport_bytes,
+                    max_decoded_bytes: input.max_decoded_bytes,
+                })
+            })?
+            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::ConstructionFailed))?;
+        calls.push(call);
+    }
+    Ok(calls)
+}
+
+fn apply_responses(
+    request: &BidRequest,
+    module: &dyn EnrichmentProvider,
+    responses: Vec<BidderCallResult>,
+    input: &EnrichmentExecutionInput<'_>,
+    fence: &mut Fence<'_>,
+) -> Result<BidRequest, Stop> {
+    let mut prospective = fence.pure(|_remaining| request.clone())?;
+    for result in responses {
+        let response = result
+            .result
+            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::TransportFailed))?;
+        if u64::try_from(response.body_len())
+            .map_err(|_error| Stop::Fatal(EnrichmentExecutionError::CapacityUnavailable))?
+            > input.max_decoded_bytes
+        {
+            return Err(Stop::Warning(EnrichmentWarningKind::TransportFailed));
+        }
+        let sealed = response.within_node_budget(input.max_parsed_nodes);
+        let patch = fence
+            .pure(|remaining| module.make_patch(&sealed, remaining))?
+            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::CallbackFailed))?;
+        fence
+            .pure(|_remaining| contextual::apply(&mut prospective, patch, input.limits))?
+            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidPatch))?;
+    }
+    fence
+        .pure(|_remaining| input.limits.ensure(&prospective))?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidPatch))?;
+    Ok(prospective)
 }
 
 #[cfg(test)]

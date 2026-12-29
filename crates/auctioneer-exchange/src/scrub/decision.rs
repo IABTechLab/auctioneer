@@ -3,7 +3,6 @@
 use super::{ChangeKind, ScrubDecisions};
 use auctioneer_config_data::disclosure::{Delegate, FieldRule, Rule, SchemaId, Transform};
 use auctioneer_config_data::types::IpKeepBits;
-#[cfg(test)]
 use auctioneer_privacy::module_decision::{GeneralDisclosure, GeoMode as GeneralGeoMode};
 
 /// Resolved location disclosure; COPPA dominates coarsening.
@@ -26,7 +25,6 @@ pub struct Disclosure {
 
 impl Disclosure {
     /// Map privacy-owned General grants without inventing bidder consent flags.
-    #[cfg(test)]
     #[must_use]
     pub(crate) const fn general(local: GeneralDisclosure, ip_keep_bits: IpKeepBits) -> Self {
         Self {
@@ -43,7 +41,6 @@ impl Disclosure {
     }
 
     /// A receiver can only withhold more data; transformed inputs stay coarse.
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn intersect(self, receiver: Self) -> Self {
         Self {

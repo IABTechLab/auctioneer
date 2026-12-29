@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 pub(super) struct ImpressionSlot {
-    pub(super) original_index: usize,
-    pub(super) request_index: usize,
+    pub original_index: usize,
+    pub request_index: usize,
 }
 
 struct RequestTransaction<'scope, 'mask> {
@@ -26,13 +26,13 @@ struct RequestTransaction<'scope, 'mask> {
 }
 
 pub(super) struct Commit<'mask, D> {
-    pub(super) request: BidRequest,
-    pub(super) membership: Option<GeneralSelection<'mask>>,
-    pub(super) decision: D,
+    pub request: BidRequest,
+    pub membership: Option<GeneralSelection<'mask>>,
+    pub decision: D,
 }
 
 /// A discarded invocation exposes neither a request nor a usable selection.
-pub(super) struct RequestOutcome<'mask, D>(pub(super) Result<Commit<'mask, D>, GeneralError>);
+pub(super) struct RequestOutcome<'mask, D>(pub Result<Commit<'mask, D>, GeneralError>);
 
 impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'mask, D> {
     fn from(result: Result<Commit<'mask, D>, GeneralError>) -> Self {
@@ -434,6 +434,18 @@ impl BidderActions for RequestTransaction<'_, '_> {
     fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
         self.stage(change)
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 6] {
+    [
+        super::layout::<ImpressionSlot>("ImpressionSlot"),
+        super::layout::<RequestTransaction<'static, 'static>>("RequestTransaction"),
+        super::layout::<Commit<'static, AuctionDecision>>("ProcessedCommit"),
+        super::layout::<Commit<'static, ReceiverDecision>>("ReceiverCommit"),
+        super::layout::<RequestOutcome<'static, AuctionDecision>>("ProcessedRequestOutcome"),
+        super::layout::<RequestOutcome<'static, ReceiverDecision>>("ReceiverRequestOutcome"),
+    ]
 }
 
 #[cfg(test)]

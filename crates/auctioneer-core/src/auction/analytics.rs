@@ -1,20 +1,30 @@
 //! Owned analytics handoff, not an SDK post-egress capability or qualification.
 
 use super::audit::CompletionStatus;
+use auctioneer_config_data::modules::Role;
 use auctioneer_exchange::module_timing::{ModuleTimingError, analytics_deadline};
 use auctioneer_exchange::module_transport::ModuleTransport;
+use auctioneer_exchange::validate_endpoint::BoundModuleEndpointValidator;
+use auctioneer_exchange::{BidderCall, BidderCallResult};
 use auctioneer_privacy::module_decision::{
     DerivedReadSet, RecipientGrants, derived_analytics_allowed,
 };
-use auctioneer_provider::analytics::{AnalyticsRegistration, AnalyticsSummary};
+use auctioneer_provider::analytics::{AnalyticsProvider, AnalyticsRegistration, AnalyticsSummary};
 use auctioneer_provider::module_settings::analytics::SettingsMap;
+use auctioneer_provider::{
+    BidderHttpRequest, CallBudget, ModuleRequestConstruction, SinkLimits, TransportFinalize,
+    finalize_for_transport,
+};
 use auctioneer_runtime::aux_work::{AuxWorkBudget, AuxWorkError, OwnedAuxWorkReservation};
 use auctioneer_runtime::{AuxGate, AuxPermit, Clock, MonotonicInstant, ResolvedIsolateLimits};
 use futures::future::LocalBoxFuture;
-use std::future::ready;
+use std::future::Future;
 use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
+
+#[cfg(any(test, feature = "test-support"))]
+use crate::test_support::module_layouts::{LayoutFact, fact};
 
 /// Move only owned data to the admitted host lane, then construct its local future.
 /// A Send factory does not make the resulting future Send.
@@ -81,7 +91,12 @@ impl AnalyticsHost {
         transport: &dyn ModuleTransport,
         clock: &dyn Clock,
     ) -> bool {
-        ptr::eq(self.transport.as_ref(), transport) && ptr::eq(self.clock.as_ref(), clock)
+        // Both views must originate from the same owning fanout/clock allocations,
+        // not arbitrary subobjects. Vtable identity may differ across codegen units.
+        ptr::addr_eq(
+            ptr::from_ref(self.transport.as_ref()),
+            ptr::from_ref(transport),
+        ) && ptr::addr_eq(ptr::from_ref(self.clock.as_ref()), ptr::from_ref(clock))
     }
 
     /// Admit existing capacity before any summary/settings handoff is copied.
@@ -106,17 +121,14 @@ impl AnalyticsHost {
             .aux_work
             .reserve_owned(qualified_peak)
             .map_err(AnalyticsAdmissionError::Work)?;
-        let admission = AnalyticsAdmission {
+        Ok(AnalyticsAdmission {
             host: Arc::clone(self),
             total_lifetime,
             funding: AnalyticsFunding {
                 _permit: permit,
                 work,
             },
-        };
-        // Tests-first refusal: retain no admitted owner or copied payload.
-        drop(admission);
-        Err(AnalyticsAdmissionError::CapacityUnavailable)
+        })
     }
 }
 
@@ -267,11 +279,7 @@ impl PendingAnalytics {
             return AnalyticsStart::Timing(ModuleTimingError::Expired);
         }
         let Self { payload, admission } = self;
-        let AnalyticsAdmission {
-            host,
-            total_lifetime: _,
-            funding,
-        } = admission;
+        let AnalyticsAdmission { host, funding, .. } = admission;
         let operation = AnalyticsOperation {
             payload,
             transport: Arc::clone(&host.transport),
@@ -279,14 +287,7 @@ impl PendingAnalytics {
             deadline,
             funding,
         };
-        let start: PostEgressStart = Box::new(move || -> LocalBoxFuture<'static, ()> {
-            if operation.clock.now_monotonic() >= operation.deadline {
-                return Box::pin(async move {
-                    drop(operation);
-                });
-            }
-            driver(operation)
-        });
+        let start: PostEgressStart = Box::new(start_factory(operation, driver, completed_at));
         match host.executor.try_start(start) {
             Ok(()) => AnalyticsStart::Started,
             Err(error) => AnalyticsStart::Executor(error),
@@ -338,21 +339,260 @@ struct AnalyticsDelivery {
     acknowledgements: u32,
 }
 
-async fn deliver(operation: &AnalyticsOperation) -> AnalyticsDelivery {
-    let _view = operation.as_view();
-    // Tests-first: no endpoint, factory, provider callback or transport work.
-    ready(AnalyticsDelivery {
-        callbacks: 0,
-        acknowledgements: 0,
-    })
-    .await
+struct AnalyticsWindow<'clock> {
+    clock: &'clock dyn Clock,
+    deadline: MonotonicInstant,
+    maximum_sync_duration: Duration,
+    observed: MonotonicInstant,
 }
 
-/// Core driver entry; its tests-first body releases without provider or I/O work.
+impl<'clock> AnalyticsWindow<'clock> {
+    fn new(view: &AnalyticsView<'clock>) -> Option<Self> {
+        if view.maximum_sync_duration.is_zero() {
+            return None;
+        }
+        let observed = view.clock.now_monotonic();
+        if observed >= view.deadline {
+            return None;
+        }
+        Some(Self {
+            clock: view.clock,
+            deadline: view.deadline,
+            maximum_sync_duration: view.maximum_sync_duration,
+            observed,
+        })
+    }
+
+    fn sample(&mut self) -> Option<(MonotonicInstant, Duration)> {
+        let now = self.clock.now_monotonic();
+        if now < self.observed || now >= self.deadline {
+            return None;
+        }
+        let remaining = self.deadline.checked_duration_since(now)?;
+        self.observed = now;
+        Some((now, remaining))
+    }
+
+    fn fence(&mut self) -> Option<()> {
+        self.sample().map(|_sample| ())
+    }
+
+    fn finished(&mut self, started: MonotonicInstant) -> Option<bool> {
+        let (now, _) = self.sample()?;
+        let elapsed = now.checked_duration_since(started)?;
+        Some(elapsed <= self.maximum_sync_duration)
+    }
+}
+
+async fn deliver(operation: &AnalyticsOperation) -> AnalyticsDelivery {
+    let mut delivery = AnalyticsDelivery {
+        callbacks: 0,
+        acknowledgements: 0,
+    };
+    let view = operation.as_view();
+    if view.peak_bytes == 0 {
+        return delivery;
+    }
+    let Some(mut window) = AnalyticsWindow::new(&view) else {
+        return delivery;
+    };
+    let Ok(max_outbound_raw_bytes) = usize::try_from(view.limits.max_outbound_raw_bytes) else {
+        return delivery;
+    };
+    let sink_limits = SinkLimits::new(
+        max_outbound_raw_bytes,
+        view.limits.max_impressions_per_auction,
+    );
+    let budget = CallBudget::new(view.limits.max_outbound_requests);
+    for recipient in view.recipients {
+        if deliver_recipient(
+            &view,
+            recipient,
+            &budget,
+            sink_limits,
+            &mut window,
+            &mut delivery,
+        )
+        .await
+        .is_none()
+        {
+            break;
+        }
+    }
+    delivery
+}
+
+// None ends this operation; a recipient failure otherwise leaves siblings eligible.
+async fn deliver_recipient(
+    view: &AnalyticsView<'_>,
+    recipient: &AnalyticsRecipient,
+    budget: &CallBudget,
+    sink_limits: SinkLimits,
+    window: &mut AnalyticsWindow<'_>,
+    delivery: &mut AnalyticsDelivery,
+) -> Option<()> {
+    window.fence()?;
+    let registration = recipient.registration();
+    // Derived-data authorization was sealed before constructing this payload.
+    if !recipient.grants().satisfies(&registration.data_access) {
+        return Some(());
+    }
+    // A refundable preflight prevents factory work on an exhausted serial budget.
+    // The sink still owns the real per-request reservation and commit.
+    let preflight = budget.try_reserve()?;
+    drop(preflight);
+    let (endpoint_started, _) = window.sample()?;
+    let resolved_endpoint = (registration.endpoint)(view.settings);
+    if !window.finished(endpoint_started)? {
+        return Some(());
+    }
+    let Ok(endpoint) = resolved_endpoint else {
+        return Some(());
+    };
+    let (factory_started, _) = window.sample()?;
+    let provider = (registration.factory)(view.settings);
+    if !window.finished(factory_started)? {
+        return Some(());
+    }
+    let validator = BoundModuleEndpointValidator::new(endpoint);
+    let mut construction = ModuleRequestConstruction::new(sink_limits, budget, &validator);
+    let (request_started, request_remaining) = window.sample()?;
+    delivery.callbacks = delivery.callbacks.checked_add(1)?;
+    let constructed =
+        provider.make_requests(view.summary, request_remaining, &mut construction.as_sink());
+    if !window.finished(request_started)? || constructed.is_err() {
+        drop(construction.into_outcome_discarding_accepted());
+        return Some(());
+    }
+    let accepted = construction.into_outcome().accepted;
+    let mut calls = finalize_calls(view, window, accepted)?;
+    if calls.is_empty() {
+        return Some(());
+    }
+    let (_, dispatch_remaining) = window.sample()?;
+    for call in &mut calls {
+        call.timeout = dispatch_remaining;
+    }
+    let expected_results = calls.len();
+    window.fence()?;
+    let returned = view
+        .transport
+        .send_all(Role::Analytics, registration.key, calls, view.deadline)
+        .await;
+    window.fence()?;
+    let Ok(results) = returned else {
+        return Some(());
+    };
+    if results.len() != expected_results {
+        return Some(());
+    }
+    read_acknowledgements(view, window, provider.as_ref(), results, delivery)
+}
+
+fn finalize_calls(
+    view: &AnalyticsView<'_>,
+    window: &mut AnalyticsWindow<'_>,
+    requests: Vec<BidderHttpRequest>,
+) -> Option<Vec<BidderCall>> {
+    let mut calls = Vec::new();
+    calls.try_reserve_exact(requests.len()).ok()?;
+    let options = TransportFinalize {
+        gpc: None,
+        compression: None,
+        max_encoded_bytes: view.limits.max_outbound_request_bytes,
+    };
+    for request in requests {
+        window.fence()?;
+        let (_metadata, finalized) = finalize_for_transport(request, &options);
+        let (_, remaining) = window.sample()?;
+        if let Ok(ready_request) = finalized {
+            calls.push(BidderCall {
+                request: ready_request,
+                timeout: remaining,
+                max_transport_bytes: view.limits.max_transport_bytes,
+                max_decoded_bytes: view.limits.max_decoded_bytes,
+            });
+        }
+    }
+    Some(calls)
+}
+
+fn read_acknowledgements(
+    view: &AnalyticsView<'_>,
+    window: &mut AnalyticsWindow<'_>,
+    provider: &dyn AnalyticsProvider,
+    results: Vec<BidderCallResult>,
+    delivery: &mut AnalyticsDelivery,
+) -> Option<()> {
+    for completed in results {
+        window.fence()?;
+        let Ok(response) = completed.result else {
+            continue;
+        };
+        let bounded = response.within_node_budget(view.limits.max_parsed_nodes);
+        let (status_started, remaining) = window.sample()?;
+        let status = provider.read_status(&bounded, remaining);
+        if !window.finished(status_started)? {
+            return Some(());
+        }
+        if status.is_ok() {
+            delivery.acknowledgements = delivery.acknowledgements.checked_add(1)?;
+        }
+    }
+    Some(())
+}
+
+/// Run only on the admitted post-egress lane while retaining both owned receipts.
 pub(super) fn run(operation: AnalyticsOperation) -> LocalBoxFuture<'static, ()> {
-    Box::pin(async move {
-        let _ = deliver(&operation).await;
-    })
+    Box::pin(run_inner(operation))
+}
+
+async fn run_inner(operation: AnalyticsOperation) {
+    let _: AnalyticsDelivery = deliver(&operation).await;
+}
+
+fn start_factory(
+    operation: AnalyticsOperation,
+    driver: AnalyticsDriver,
+    completed_at: MonotonicInstant,
+) -> impl FnOnce() -> LocalBoxFuture<'static, ()> + Send {
+    move || -> LocalBoxFuture<'static, ()> {
+        let entry_now = operation.clock.now_monotonic();
+        if entry_now < completed_at || entry_now >= operation.deadline {
+            return Box::pin(drop_expired(operation));
+        }
+        driver(operation)
+    }
+}
+
+fn drop_expired(operation: AnalyticsOperation) -> impl Future<Output = ()> {
+    async move {
+        drop(operation);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn module_future_layouts() -> [LayoutFact; 4] {
+    type Delivery<F> = fn(&'static AnalyticsOperation) -> F;
+    type Owned<F> = fn(AnalyticsOperation) -> F;
+    type Start<F> = fn(AnalyticsOperation, AnalyticsDriver, MonotonicInstant) -> F;
+
+    const fn delivery_output<F>(_function: Delivery<F>) -> LayoutFact {
+        fact::<F>("analytics_deliver_future_embedded")
+    }
+    const fn owned_output<F>(_function: Owned<F>, label: &'static str) -> LayoutFact {
+        fact::<F>(label)
+    }
+    const fn start_output<F>(_function: Start<F>) -> LayoutFact {
+        fact::<F>("analytics_start_closure_boxed")
+    }
+
+    [
+        delivery_output(deliver),
+        owned_output(run_inner, "analytics_run_future_boxed"),
+        start_output(start_factory),
+        owned_output(drop_expired, "analytics_expired_future_boxed"),
+    ]
 }
 
 #[cfg(test)]
@@ -568,7 +808,7 @@ mod tests {
             if self.refuse {
                 return Err(AnalyticsStartError::Unavailable);
             }
-            let mut slot = self.start.lock().unwrap();
+            let mut slot = self.start.lock().expect("test execution slot mutex");
             if slot.is_some() {
                 return Err(AnalyticsStartError::CapacityUnavailable);
             }
@@ -1110,10 +1350,10 @@ mod tests {
             gate,
             work,
             executor,
-            host: owner,
+            host: retained_host,
             client,
         } = fixture;
-        drop(owner);
+        drop(retained_host);
         assert!(host.upgrade().is_none());
         let lane = spawn(move || {
             let mut future = start();

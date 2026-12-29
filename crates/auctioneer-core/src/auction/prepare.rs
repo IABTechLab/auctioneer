@@ -1,7 +1,8 @@
 //! Shared admission and policy projection for both auction representations.
 
-use super::operation::{PreparedAuction, PreparedState};
+use super::operation::{PreparedAuction, PreparedModules, PreparedState};
 use super::{AuctionFailure, AuctionFailureReason, AuctionFunding, AuctionServices};
+use crate::config::module_settings::RuntimeModuleSettings;
 use crate::config::{
     AuctioneerAppConfig, bidder_settings::RuntimeBidderSettings, budgets::resolve_policy_budgets,
     policy_host::resolve_policy_host, resolve,
@@ -11,13 +12,17 @@ use auctioneer_config_data::types::HostConfig;
 use auctioneer_exchange::debug::DebugPermission;
 use auctioneer_exchange::{AuctionPlan, BootEnvelope, participating_bidders, resolve_aliases};
 use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare, types::bid_request::BidRequest};
-use auctioneer_provider::{BidderName, BidderRegistry};
+use auctioneer_provider::general::{self, GeneralPlan};
+use auctioneer_provider::module_resources::ModuleDemand;
+use auctioneer_provider::module_settings;
+use auctioneer_provider::{BidderName, BidderRegistry, analytics, enrichment};
 use auctioneer_runtime::{
     BoundedJsonError, bounded_json,
     json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight},
     serialized_json_bytes,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use validator::Validate as _;
 
 pub(crate) const MAX_AUCTION_BODY: usize = 0x0004_0000;
 pub(crate) const MAX_AUCTION_IMPRESSIONS: u16 = 100;
@@ -89,11 +94,7 @@ fn prepare_state(
             "bidder implementation bindings do not match registry",
         ));
     }
-    if settings.modules.is_some() {
-        return Err(AuctionFailureReason::Unavailable(
-            "module execution is unavailable",
-        ));
-    }
+    let modules_active = validate_modules(settings, services)?;
     let limits = &services.resources.inputs().limits;
     let host = resolve_policy_host(services.product_host, settings, limits);
     let AdmittedInput {
@@ -154,6 +155,7 @@ fn prepare_state(
             construction_costs: services.resources.inputs().construction_costs,
         },
     );
+    let (plan, modules) = prepare_modules(settings, modules_active, plan)?;
     if services.deadline_spent() {
         return Err(AuctionFailureReason::Deadline);
     }
@@ -174,7 +176,124 @@ fn prepare_state(
         features: resolve::resolved_features(settings),
         original_ext,
         debug_requested: *debug_requested,
+        modules,
     })
+}
+
+fn validate_modules(
+    settings: &AuctioneerAppConfig,
+    services: &AuctionServices<'_>,
+) -> Result<bool, AuctionFailureReason> {
+    let Some(policy) = settings.modules.as_deref() else {
+        return Ok(false);
+    };
+    let active = !policy.enrichment.is_empty()
+        || !policy.analytics.is_empty()
+        || policy
+            .general
+            .entries()
+            .iter()
+            .any(|(_, names)| !names.is_empty());
+    let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
+    let resources = if active {
+        Some(
+            services
+                .resources
+                .module_resources()
+                .ok_or_else(unavailable)?,
+        )
+    } else {
+        None
+    };
+    if let Some(resources) = resources {
+        let demand = ModuleDemand::measure(policy).map_err(|_error| unavailable())?;
+        resources
+            .admit_demand(&demand)
+            .map_err(|_error| unavailable())?;
+    }
+    policy.validate().map_err(|_error| unavailable())?;
+    module_settings::validate_config(policy).map_err(|_error| unavailable())?;
+    if (!policy.enrichment.is_empty() || !policy.analytics.is_empty())
+        && services.fanout.module_transport().is_none()
+    {
+        return Err(unavailable());
+    }
+    if !policy.analytics.is_empty()
+        && (services.analytics_host.is_none()
+            || resources
+                .and_then(|resources| resources.analytics_peak_bytes())
+                .is_none())
+    {
+        return Err(unavailable());
+    }
+    if let Some(analytics_host) = services
+        .analytics_host
+        .filter(|_| !policy.analytics.is_empty())
+    {
+        let transport = services.fanout.module_transport().ok_or_else(unavailable)?;
+        if !analytics_host.matches_request_owner(transport, services.clock) {
+            return Err(unavailable());
+        }
+    }
+    Ok(active)
+}
+
+fn prepare_modules(
+    settings: &AuctioneerAppConfig,
+    active: bool,
+    mut plan: AuctionPlan,
+) -> Result<(AuctionPlan, Option<Box<PreparedModules>>), AuctionFailureReason> {
+    let modules = if let Some(policy) = settings.modules.as_deref().filter(|_| active) {
+        let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
+        let general = if policy
+            .general
+            .entries()
+            .iter()
+            .any(|(_, names)| !names.is_empty())
+        {
+            Some(
+                GeneralPlan::try_new(&policy.general, general::registrations())
+                    .map_err(|_error| unavailable())?,
+            )
+        } else {
+            None
+        };
+        let resolve_enrichment = |name: &String| {
+            enrichment::registrations()
+                .iter()
+                .find(|owner| owner.key == name.as_str())
+                .ok_or_else(unavailable)
+        };
+        let resolve_analytics = |name: &String| {
+            analytics::registrations()
+                .iter()
+                .find(|owner| owner.key == name.as_str())
+                .ok_or_else(unavailable)
+        };
+        let enrichment = policy
+            .enrichment
+            .iter()
+            .map(resolve_enrichment)
+            .collect::<Result<Vec<_>, _>>()?;
+        let analytics = policy
+            .analytics
+            .iter()
+            .map(resolve_analytics)
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(general) = general {
+            plan = plan.with_general_plan(general);
+        }
+        Some(Box::new(PreparedModules {
+            settings: RuntimeModuleSettings::project(policy),
+            enrichment,
+            analytics,
+            request_timing: policy.request_timing,
+            analytics_timing: policy.analytics_timing,
+        }))
+    } else {
+        None
+    };
+    Ok((plan, modules))
 }
 
 fn normalization_limits(limits: &auctioneer_runtime::ResolvedIsolateLimits) -> PrepareLimits {
@@ -413,6 +532,7 @@ mod tests {
                 gcl: Gcl::baked(),
                 restrictions: &UnrestrictedHostRestrictions,
                 credentials: None,
+                analytics_host: None,
                 request_start: self.clock.now_monotonic(),
                 outer_deadline: None,
                 now: self.clock.now(),
@@ -614,13 +734,11 @@ mod tests {
     }
 
     #[test]
-    fn supplied_module_policy_never_silently_falls_back_in_either_input_representation() {
+    fn active_module_policy_never_silently_falls_back_in_either_input_representation() {
         for module_document in [
-            json!({}),
             json!({"general": {"bidder_request": ["fake_unregistered"]}}),
             json!({"enrichment": ["fake_unregistered"]}),
             json!({"analytics": ["fake_unregistered"]}),
-            json!({"enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}}),
         ] {
             let policy = AuctioneerAppConfig {
                 modules: Some(Box::new(serde_json::from_value(module_document).unwrap())),

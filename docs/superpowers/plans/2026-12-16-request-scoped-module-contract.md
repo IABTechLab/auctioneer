@@ -2289,6 +2289,683 @@ than cancelling this completed run or claiming its matrix was GREEN.
   test-input plumbing, not the missing finite module-storage witness, a
   physically accepted Context cost or executable module qualification.
 
+  **Finite native live-controller review packet, 2026-12-29.** This is the
+  initial closed corpus and a requested-storage inventory for review, not an
+  installed bound. Use `core::test_support::bidder_fixture::registry()` and its
+  canonical provider `FakeBidder`; do not install generated integer-probe or
+  `fake_wire_*` metadata as a bidder implementation. Add only the existing
+  config alias `fake_alias -> fake_aaa`. Other registry identities are not
+  requested. Preserve the registry's ordinary capabilities and endpoint.
+
+  The proposed literal request is below; implement valid JSON fixtures with
+  `serde_json::json!`. Banner dimensions reuse the existing canonical core
+  fixture. Bidder declarations are the only impression extensions. Omitted
+  fields remain absent/empty, not arbitrary optional input to this witness.
+
+  ```json
+  {
+    "id": "fake_module_auction",
+    "imp": [{
+      "id": "fake_imp", "banner": {"w": 300, "h": 250},
+      "ext": {"prebid": {"bidder": {"fake_aaa": {}, "fake_alias": {}}}}
+    }],
+    "site": {"domain": "publisher.example", "publisher": {"id": "fake_account"}},
+    "user": {"id": "fake_user"},
+    "device": {"ip": "198.51.100.42"},
+    "regs": {"gdpr": 0}
+  }
+  ```
+
+  Use empty `RequestHeaders`, explicit `UnrestrictedHostRestrictions` and one
+  `FakeClock` at `OffsetDateTime::UNIX_EPOCH`, without advances in these initial
+  rows. Resolve the ordinary auction deadline from the existing native tuple;
+  do not invent a fixture work/stack limit or replace product timing defaults.
+  No URL, header copy, extra media, transaction ID, supplement, FPD, currency
+  list, arbitrary RawValue or protected-data field beyond those above belongs
+  to this initial request. Assert the normalized before-state, including any
+  inline fill/IP transformation, rather than assuming the input IP is public
+  or that a missing optional fact was disclosed. This GDPR-zero corpus does
+  not replace the independent TCF/opt-out evaluator controls. Add the same
+  independently authorized TCF corpus later if a composed TCF row is needed.
+
+  Let R/W/B name the existing immutable declarations
+  `fake_general_reader`, `fake_general_writer`, and
+  `fake_general_receiver_writer`, respectively. Each selected owner has
+  `forbid_factory = false`; every General setting not listed here is absent.
+
+  | Corpus row | Checked stage lists and exact closed settings |
+  | --- | --- |
+  | A, both orders | Processed `[R,W]` and `[W,R]`; bidder-request `[]`; raw, aggregate and final `[W]`. R: `processed_action="exclude"`, `processed_when="present_user_id"`, `processed_index=0`. W: `processed_action="block_receiver_names"`, with the response settings below. |
+  | A response product | Independently choose `raw_action` and `aggregate_action` from `"continue"`, `"error"`, `"exclude"`. Supply the corresponding index `0` only for `"exclude"`; omit it for the other actions. Independently choose `final_selected` from `1` and `2`. These are the complete parameter rows, not new test targets or a replacement census. |
+  | B | Processed `[]`, bidder-request `[B]`, all response lists `[]`. B: `receiver_action="block_receiver_name"`. No reader coactivation and no capability change to W's bidder-request declaration. |
+
+  The original immutable roster is `fake_aaa` then `fake_alias` in the
+  participation B-tree's order: two receiver identities, each containing
+  original impression index `0`, with requested-entry indices `0` and `1`.
+  Both canonical names resolve to `fake_aaa`. R's exclusion removes original
+  entry `0`; it must not compact or rebuild that roster before W observes it.
+  W receives both original names in either order and can add at most those
+  two distinct `badv` strings. B adds only its own requested name per receiver.
+  No `bapp`, category, taxonomy or media-code addition is in these programs.
+
+  Compose recipient rows from the existing `recipient_document(false, false)`:
+  enrichment key `fake_enrichment_recipient`, endpoint
+  `https://recipient.example.test/patch?role=enrichment`; analytics key
+  `fake_analytics_recipient`, endpoint
+  `https://recipient.example.test/report?role=analytics`. Preserve its request
+  timing `17/29` and analytics lifetime `31` milliseconds as fixture inputs,
+  not synchronous-work/stack evidence. Keep the existing canonical
+  `Run { request: Send, response: Decode { remaining: None } }` adapters,
+  immutable access/recipient declarations and exact endpoint validation.
+  The initial successful module response bodies are `{"id":"1"}` for
+  enrichment and `{"id":"delivered"}` for analytics, status 200 and no
+  response headers. Context patching and the live analytics summary must
+  reflect actual engine outcomes; do not copy the separate factory unit's
+  synthetic summary counts into a live auction.
+
+  Reuse the canonical core bidder response shape, once per surviving receiver:
+  `id="fake_response"`, `cur="USD"`, one seat `"fake_upstream"`, one banner
+  bid with `id="fake_bid"`, `impid="fake_imp"`, `price=1.5`,
+  `adm="fake_creative"`, `crid="fake_creative_id"`, `w=300`, `h=250`,
+  `mtype=1`; all other bid fields absent. Status is 200 with no headers.
+  These are finite payload values, not new resource ceilings. In A there is
+  at most one decoded candidate when the reader's processed exclusion commits;
+  a privacy-denied reader can leave both receivers active. Price at most two
+  candidates in either A or B. Stable candidate IDs are assigned over the actual bundles
+  before masking, never assumed equal to receiver/requested-entry indices.
+  A raw/aggregate error discards that invocation's mask; exclusion can only
+  remove an existing candidate; a failed final observation cannot restore one.
+
+  Requested-storage notation below is checked arithmetic, evaluated from the
+  pinned source and native layout, not a fitted coefficient:
+
+  - `V(T,n) = n * size_of::<T>()` for `slots(n)`/fresh exact-capacity buffers;
+    zero capacity requests no backing. Inline Vec/Option headers are charged
+    by their actual parent, not as a second heap allocation.
+  - `L(s) = s.len()` for a fresh cloned/to-owned string or boxed name. Source
+    storage uses its separately enumerated retained capacities, not `L(s)`.
+    The pinned `Vec::clone`/slice `to_vec_in` allocates initialized length;
+    `String::clone` follows its byte Vec. Partial clones overlap their source.
+  - `G(T,c,n)` follows the pinned RawVec amortized-growth branch, including its
+    `min_non_zero_cap(size_of::<T>())`; `reserve_slots` instead follows
+    `try_reserve_exact`. Charge old and new allocations together during
+    realloc. `F(T,n)` follows the actual fallible/filtering collect path and
+    its size hints, not a claim that capacity equals output length. The source
+    leaves are `library/alloc/src/{vec,slice,string,raw_vec}` in the pinned
+    toolchain. For the actual Result-collect sites, core's GenericShunt has
+    size-hint lower bound zero: alloc's `spec_from_iter_nested` starts a
+    nonempty destination at `min_non_zero_cap(size_of::<T>())`, then follows G
+    if more entries need growth. Zero entries allocate nothing. This fixes F's
+    algorithm, rather than leaving a fitted collector multiplier. The range
+    collect in candidate_ids uses its TrustedLen upper bound instead.
+  - `M(K,V,k)` prices the pinned B-tree node layout plus recursively owned
+    keys/values. For the enumerated small maps, verify k fits one leaf using
+    `library/alloc/src/collections/btree/node.rs`'s own capacity, then bound
+    its parent pointer/index, length, key and value arrays with their actual
+    alignment/padding. Empty maps allocate no node. No empirical map factor
+    or general typed-request multiplier is substituted.
+
+  Source keys in the inventory are filenames plus item names; bind the final
+  reviewed source/build identities before installing any record. Each row
+  names requested heap storage; separately retain the existing native frame/
+  construction layout owner for inline state and partial-construction cleanup.
+
+  | Source owner / operation | Finite requested-storage expression and lifetime |
+  | --- | --- |
+  | Core `test_support/bidder_fixture.rs::registry` | Existing three canonical registry/info/FakeBidder owners are setup storage. Record the OnceLock/Box-backed baseline and its retained payloads even if initialized before allocation tracking; do not charge a duplicate registry to each auction. The config alias map adds its actual node and cloned name payloads under its existing owner. |
+  | Core `auction/prepare.rs::admit_input`, typed branch | For the initial typed request q0, clone heap `H(q0) = V(Imp,1) + sum L(s)` over request id, impression id, site domain, publisher id, user id, IP and the two bidder keys, plus the single nonempty `BTreeMap<String,Value>` leaf of `ExtImpPrebid::bidder`. Its two empty parameter objects add no map nodes. Other typed records are inline and other collections empty. Charge the caller's source capacities separately while q0's clone/normalization is live. Enumerate newly initialized normalization/patch/hoisting fields before using H for a later request shape. |
+  | Provider `general_plan.rs::GeneralPlan::try_new` and core `config/module_settings.rs::RuntimeModuleSettings::project` | Plan buffers are `sum_s V(&GeneralRegistration,n_s)`: A stage populations `(2,0,1,1,1)`, B `(0,1,0,0,0)`. Move into AuctionPlan adds no clone. Independently sum the listed selected setting-string lengths; absent lists/scalars add no heap. E/A add their selected endpoint lengths. Count authoring/partial-projection overlap and the recipient-reference collect buffers; do not use the demand byte helper as its own physical oracle. |
+  | `exchange/run/modules.rs::OriginalModuleScope::{capture,requested}` | `V(BidderName,2) + V((usize,usize),2) + L("fake_aaa") + L("fake_alias")`, plus `F(RequestedEntryFacts,2)` for the Result-collect returned by `requested`. The original vectors and boxed name bytes survive membership filtering through their last receiver/response attribution consumer. Borrowed requested/canonical string views add no new payload. |
+  | `exchange/run/modules.rs::ModuleHostSnapshot::{capture,insert}` | One Vec of `(Component<'static>,Option<HostRestrictions>)`, reserved with `Vec::with_capacity(sum_s stage_entries + enrichment.len() + analytics.len())`. A reserves seven cells but initializes four unique role/key answers; B reserves and initializes three. Charge `V((Component<'static>,Option<HostRestrictions>),7)` for A or the corresponding three-cell buffer for B, never only A's deduplicated length. Components borrow static declaration keys; there is no String clone or separate payload. Capture queries each exact role/key once, retaining None as unavailable, and every controller reads the same immutable answers. Keep the backing through the last grant/decision consumer; post-egress keeps issued grants, not a later host-policy lookup. The snapshot's header is inline in its actual caller/frame unless that caller explicitly boxes it. |
+  | `general/execution.rs::GeneralExecution::{new,initialize}` and `general/instances.rs` | A has two unique General owners, B one. Charge the `GeneralInstance` slot capacity and actual canonical FakeGeneral Box layouts once per constructed owner; lazy initialization may retain an instance across stages. Include the initial disclosures buffer, temporary host-answer buffer, replacement disclosures buffer and their overlap during initialize. E/A boxes use their actual view/program layout, not another implementation or authoring settings clone. |
+  | `execution.rs::RequestBacking::new`, `impression_views` | With one original impression, `RB(q) = V(ScopedImpression,1) + V(ImpressionBacking,1) + V(ImpressionSlot,1) + V(ImpressionTid,1) + V(&str,d)`, where d is the current `badv` length (A at most two, B at most one per receiver). `bapp/bcat` and all four media-code backing lengths are zero. Add `V(ImpressionFacts,1)` from `impression_views`. TID capacity is still one even though no TID is populated. Protected GeneralData is borrowed/inline, not a retained string copy. |
+  | `execution.rs::{processed_stages,invoke_processed,accept_processed}` | In addition to RB/facts and `H(q)` for the prospective clone, include `V(usize,1)` original indices, `V(usize,e)` selected indices, `V(RequestedEntryFacts,2)` visible capacity, and the separate outcome/staged/accepted `V(bool,2)` masks when live (e is visible-entry population). The committed request, prospective request, prior retained snapshots and newly captured snapshots overlap until commit/discard; the original caller request also remains live. Partial builds and refusal use the same prefixes, not zero storage. |
+  | `general/blocking.rs::union_strings`, canonical closed programs | Starting with absent `badv`, A performs at most two distinct inserts and B one per receiver. Price the `"badv"` map key/node, copied requested-name strings and the Value-array push path G, including old/new backing. Include this growth before the post-apply construction-limit check, even if later discarded. No other blocking-field growth is authorized by this corpus. |
+  | `execution.rs::{retained_processed,RetainedBlocking::capture,prepare_retention,commit_retention}` | One capture owns `V(OwnedImpression,1) + V(String,d) + sum L(domain)`, with no media-code payload. Temporary capture RB/facts, original-index and included-entry buffers remain additional rows. Each A processed owner captures both original receivers even after a mask: up to four distinct `(owner,receiver)` snapshots, each with one impression and at most two domains. Writer-first can make R's snapshots include both domains too; reader-first must not be priced as the maximum. Charge staging `V(RetainedBlocking,2)` and the retained table's exact-reserve steps, with prior/new snapshots and old/new tables overlapping. |
+  | `execution.rs::{invoke_receiver,accept_receiver}` | B has two sequential receiver invocations, each with original-index slice length one, RB/facts, prospective H(q), staging `V(RetainedBlocking,1)` and one retained snapshot. The retained table grows to two entries and retains the first receiver while constructing the second. Per-bidder requests and their ordinary source/projection owners remain independently live. |
+  | `run/modules.rs::{CandidateIds,candidate_ids,scoped_bids,selected_bids}` | Map keys are the actual bundle identities (at most the two original receivers, including an empty bundle if retained for warnings). Charge `M(BidderName,Vec<usize>,k)`, every cloned key byte, and each range-collect `V(usize,b_r)`; sum b_r is at most two in either profile, including the privacy-denied-reader case. Masking retains allocated capacities. Add F for each returned ScopedBid vector; one impression allows at most one final selected winner. IDs are stable after removals, not renumbered or inferred from vector position. |
+  | `execution.rs::{candidate_backing,candidates,select_responses}` | For n supplied candidates, charge `V(CandidateBacking,n)`, `V(CandidateFacts,n)`, outcome `V(bool,n)`, per-invocation scope `V(usize,f)` and scratch `V(bool,f)` (f is the current visible count). Candidate `adomain/cat/attr` fields are absent, so their nested buffers are zero. The backing, retained states and ordinary decoded bundles overlap through raw/aggregate processing. |
+  | `execution.rs::{blocking_backing,blocking_views,final_response}` | For a response owner with r retained receiver states, include `V(BlockingBacking,r) + V(OwnBlockingState,r)` and, per state, `V(&str,d) + V(ImpressionFacts,1)`. No owned strings are copied by these views. Final observation additionally builds its own candidate backing/facts and temporary identity mask for the selected population, while retained states still live. |
+  | `execution.rs::{add_warning,record_drops}` and `run/modules.rs::append_warnings` | Use each closed row's actual fixed warning count, exact-reserve steps and source-owned fixed text lengths. Temporary and destination warning vectors overlap during transfer. A masks one original receiver; error/final mismatch rows add their fixed warnings without dropping earlier bookkeeping. Warning bundle keys/payloads belong to their ordinary response owner and must not be counted as free or counted twice. |
+  | Core `auction/analytics.rs::{AnalyticsPayload,PendingAnalytics,AnalyticsOperation}` | Separate post-egress rows retain only the owned summary, selected analytics SettingsMap/endpoint, recipient/grant vector, operation/start/future boxes, constructed request and transport/completion state. Keep `AnalyticsFunding`'s existing AuxPermit and OwnedAuxWorkReservation through cleanup. Price payload, host Arc references and any overlapping original auction snapshot explicitly; no request, original scope or completed response may be retained as a shortcut. |
+
+  **Prepared/caller ownership closure for independent challenge.** Extend only
+  this same finite corpus in the existing copied-core
+  `generated_general_modules` consumer with canonical `bidder_fixture`; no
+  dynamic target is involved. Applicability is enforced by the test host:
+  canonically serialize the borrowed input and module policy and require exact
+  byte equality with the same single frozen literal case BEFORE constructing
+  or installing qualification, calling prepare_auction, projecting settings,
+  cloning a typed request or constructing any provider. A request from one row
+  and policy from another is not a match. Unknown bytes refuse as unsupported
+  corpus without a qualification token or fallback to the broad profile.
+
+  Each reviewed finite privacy variant must have its own literal request/
+  policy row and explicit matching authority, host ceilings, clock, advisory
+  headers and transport program; no consent, opt-out or authority wildcard is
+  implied by the GDPR-zero base row. A reviewed variant not yet entered in the
+  literal table remains unsupported by this fixture installation, not exempt
+  from the separately mandatory evaluator/integration controls. Include the
+  table's complete finite variant set in the requested-storage maximum before
+  installing the witness. Source fixture construction/spare capacity retains
+  its separately inventoried setup owner; byte equality does not turn source
+  capacities into initialized lengths or certify physical allocator overhead.
+
+  The accepted native profile and its original workload/resource caps remain
+  unchanged. A one-impression literal witness does not cover arbitrary inputs
+  admitted by the broader profile, including its 100-cap populations. The
+  logical applicability box alone is not that certificate; the fixture cannot
+  reuse its accepted fact for another in-domain request. Keep this closed-case
+  simulation private to the existing child rather than expose it as serving
+  qualification. Positive config validation remains separate from the actual
+  portable missing-qualification refusal and every runtime admission join.
+
+  Use `B(T) = size_of::<T>()` for a fresh Box's requested pointee allocation,
+  retaining its target alignment as a separate layout leaf. Use `AR(T)` for
+  the pinned std Arc allocation layout: its actual strong/weak atomic fields,
+  then T, including repr/alignment padding. Arc clones only add handles in
+  their parent; charge each shared allocation once. These are compiler/source
+  layout expressions, not allocator rounding or new reserve coefficients.
+
+  | Exact current type / construction | Allocation and overlap rule |
+  | --- | --- |
+  | Core `auction/operation.rs::PreparedState.modules: Option<Box<PreparedModules>>` | New requested heap `B(PreparedModules)`. PreparedModules owns `RuntimeModuleSettings`, enrichment/analytics declaration Vecs and optional request/analytics timings. The map headers and timings are inline in that Box; selected string/list allocations and the two declaration buffers are separate rows. |
+  | Core `auction/prepare.rs::prepare_state` | Actual declaration buffers use `.map(resolve_ROLE).collect::<Result<Vec<_>, _>>()`; charge F for one enrichment and one analytics reference, including nonzero minimum capacity, not V of their initialized length. All five General buffers are moved into AuctionPlan. RuntimeModuleSettings projection is performed while the authoring policy still exists. |
+  | Exchange `context.rs::ModuleExecutionInput` | Contains one borrowed qualified-resource reference, data-only ModuleExecutionSelection and two optional timing values. Its constructor only admits/borrows; it allocates nothing and owns no settings, plan or declaration buffers. The local Option and AuctionContext reference live in the actual consuming-run frame. Public type layouts can be obtained directly without a getter. |
+  | Exchange `run/mod.rs::run_auction` | The actual caller boxes GeneralExecution, boxes `underlying.clone()` as module_root, and later boxes OriginalModuleScope. Add `B(GeneralExecution)`, `B(BidRequest) + H(normalized request)` and `B(OriginalModuleScope)` respectively, beyond their heap children already listed. The original prepared normalized request remains live while the mutable root and any prospective clone exist. An inline Box pointer in the frame does not pay for its pointee. |
+  | Exchange `general/execution.rs::GeneralExecution` | Inline plan/settings/clock references, deadline, both root/receiver construction limits, ProjectionBinding, maximum synchronous duration, GeneralInstances, disclosures, initialized flag, blocking table and optional pending processed/receiver outcomes all belong to `B(GeneralExecution)`. Its Vec backing, fake Boxes, owned blocking strings/media and pending outcome masks/warnings do not. |
+  | Core `auction/analytics.rs::AnalyticsAdmission` | Inline `Arc<AnalyticsHost>`, total lifetime and AnalyticsFunding; no Box or new ledger is constructed by try_admit. AnalyticsFunding owns one AuxPermit and one OwnedAuxWorkReservation. Their Arc clones retain the existing gate/work allocations rather than duplicate them. Missing admission releases prior partial owners. |
+  | Core `auction/analytics.rs::AnalyticsPayload` | Inline AnalyticsSummary, Option<analytics SettingsMap>, recipients Vec header and copied ResolvedIsolateLimits. Its heap is exactly the selected analytics setting payload plus the actual recipient vector backing. AnalyticsRecipient contains a static registration reference and originating RecipientGrants, with no owned strings. The payload constructor consumes/moves its arguments. |
+  | Core `auction/analytics.rs::{PendingAnalytics,AnalyticsOperation}` | bind_owned moves admission/payload into PendingAnalytics. Completion moves payload/funding into AnalyticsOperation and clones only existing host transport/clock Arcs. The PostEgressStart Box and later LocalBoxFuture are distinct allocations; count their actual compiler layouts during the handoff overlap, not B of a trait-object pointer. No request/General snapshot belongs in either owner. |
+  | Core `auction/result.rs::{CompletedAuction,CompletedResponse}` | Each holds pending analytics inline, not in another Box. into_wire_response moves the same pending owner; finish takes it exactly once. Response projection/funding remains its existing owner. Pending analytics and its heap survive until actual completion/error/cancellation, not merely until response construction. |
+  | Core `auction/analytics.rs::AnalyticsHost` and runtime `aux_gate.rs`, `aux_work.rs` | Setup retains `AR(AnalyticsHost)` and its existing transport/clock/executor/gate/work shared allocations. AuxGate itself has inline counter/capacity; AuxWorkBudget has inline limit/in-use counter. Acquiring a permit or reserve_owned adds no new ledger allocation. Record setup owners outside a reset allocation baseline; do not silently omit them. |
+
+  Instantiate the retained General heap explicitly, rather than an unspecified
+  "receiver state" reserve. A's largest writer-first state is
+  `B(GeneralExecution) + V(GeneralInstance,2) + 2*B(FakeGeneral)
+  + V((registration,GeneralDisclosure),2) + V(RetainedBlocking,4)
+  + 4*V(OwnedImpression,1) + 4*V(String,2)
+  + 4*(L("fake_aaa") + L("fake_alias"))`.
+  The four snapshots are two processed owners times two original receivers;
+  the four separate string buffers each contain both domain names. B's state
+  is `B(GeneralExecution) + V(GeneralInstance,1) + B(FakeGeneral)
+  + V((registration,GeneralDisclosure),1) + V(RetainedBlocking,2)
+  + 2*V(OwnedImpression,1) + 2*V(String,1)
+  + L("fake_aaa") + L("fake_alias")`.
+  Nested media-code buffers are zero for this corpus. These retained terms
+  exclude call-local capture/staging buffers, old/new table realloc overlap,
+  initial/replacement disclosure overlap and pending outcome mask/warning
+  buffers: add the separately listed source rows when they coexist. Do not
+  multiply owned payload merely because its pointer table is reallocating.
+
+  **Cumulative requested-allocation formula, 2026-12-29.** Use the approved
+  conservative alternative to a tight phase maximum: add every fresh allocation
+  request in every bounded success/refusal branch. Mutually exclusive branches
+  may both be charged. Reallocation contributes each new backing request,
+  including the initial one; summing those requests already covers old/new
+  overlap, so do not add the old backing a second time at each growth step.
+  Cumulative requested bytes bound live requested bytes, not allocator metadata,
+  rounding, stack use or RSS. All arithmetic is checked; overflow refuses.
+
+  For the following equations, `V`, `B`, `L` and M_layout have the meanings
+  above, with map-node layout excluding separately priced key/value pointees.
+  `P(T,n)` sums every capacity requested by n pushes starting from an empty
+  Vec, following pinned RawVec's minimum nonzero capacity and growth recurrence.
+  `F(T,n)` sums the corresponding actual Result/filter-collect allocation
+  requests, not just its final buffer. In-place collection is safely covered
+  by charging its source backing and a hypothetical fresh destination F;
+  these are alternatives being conservatively added, not proof of two actual
+  allocations. Exact-reserve buffers use their source's capacity sequence.
+
+  Define H(q) recursively on each finite typed-request body selector: sum the
+  initialized-length Vec/Box/String clone requests, every nonempty small-map
+  node, and recursively owned Value keys/arrays/strings. Optional inline typed
+  records contribute no separate header allocation. For q0 this is the typed
+  admission row above. Later selectors are the exact normalized qN, contextual
+  qE, processed qP with badv absent or the two original names, and per-receiver
+  qB with at most its own name. Enumerate finite privacy field omissions/fills
+  and bidder-map pruning in these selectors. H never includes arbitrary
+  normalized input or source spare capacity. Price new Value construction
+  separately: `J(v)` follows the literal tree's constructors, map insertion,
+  array push/reserve and owned string paths. H clones initialized arrays; J
+  charges their actual growth. No generic typed-request multiplier applies.
+
+  The per-case coefficients are fixed by source loops, not free demand inputs:
+  one impression I, two original receivers R, one E and one A; in profile A,
+  `(g,p,r,s,f)=(2,2,0,3,1)`, in B `(1,0,2,0,1)`. Here g is unique General
+  owners, p processed owner invocations, r receiver invocations, s raw plus
+  aggregate invocations (two raw plus one aggregate), and f final-response
+  visits. Privacy/failures may reduce these counts but cannot increase them.
+  The final visit's backing is included even when B's final owner list is
+  empty. Use two candidates for either profile; one winner for final views.
+
+  Let `SV(d)=V(ScopedImpression,1)+V(ImpressionBacking,1)
+  +V(ImpressionSlot,1)+V(ImpressionTid,1)+V(&str,d)
+  +V(ImpressionFacts,1)`, with all other root/media arrays empty here.
+  Let `Capture(d)=SV(d)+V(OwnedImpression,1)+V(String,d)
+  +sum_domain L(domain)`. A uses d=2 and B d=1 as conservative ceilings.
+  Empty domain arrays and partial snapshots are prefixes of these terms.
+
+  | Cumulative auction summand | Explicit source-derived selector/body |
+  | --- | --- |
+  | Admission/preparation | `H(q0)+B(PreparedModules)+F(&EnrichmentRegistration,1)+F(&AnalyticsRegistration,1)+sum_stage V(&GeneralRegistration,stage_len)+S_G+S_E+S_A`. `S_G` is exactly the selected action/predicate string lengths in the corpus table; `S_E/S_A` are the two literal endpoint lengths. Lists are absent; scalar values add no allocation. The authoring source remains separately owned during this projection. |
+  | Caller root/scope/host | `B(BidRequest)+H(qN)+B(OriginalModuleScope)+V(BidderName,2)+V((usize,usize),2)+L("fake_aaa")+L("fake_alias")+F(RequestedEntryFacts,2)+V((Component,Option<HostRestrictions>),h)`, where h is seven for A and three for B. The host snapshot header is inline, not boxed. |
+  | General initialization | `B(GeneralExecution)+V(GeneralInstance,g)+g*B(FakeGeneral)+2*V(GeneralDisclosureEntry,g)+V((&GeneralRegistration,Option<HostRestrictions>),g)`. Two disclosure allocations are initial and replacement; include the temporary host answers. No clone of protected facts is hidden here. |
+  | Processed view/transaction, each of p visits | `V(RequestedEntryFacts,2)+2*V(bool,2)+V(usize,1)+V(usize,2)+SV(2)+H(qP)`. Add the single outer processed identity `V(bool,2)` once, also in B. The two per-visit masks are staged/accepted; include both even on discard. |
+  | Processed retained capture, each of p visits | `V(usize,1)+V(RetainedBlocking,2)+2*(V(usize,2)+Capture(2))`. Add retained-table exact-reserve allocations `V(RetainedBlocking,2)+V(RetainedBlocking,4)` for A. Prior owned pointees remain live but are not cloned merely because the table reallocates. |
+  | Receiver transaction, each of r visits | `V(usize,1)+SV(1)+H(qB)+V(RetainedBlocking,1)+Capture(1)`. Add B's retained-table allocations `V(RetainedBlocking,1)+V(RetainedBlocking,2)`. The already existing per-bidder request and original root are not replaced until commit. |
+  | Closed blocking growth | Once for A, charge the new badv map node if absent, two owned `"badv"` entry-key conversions, `P(Value,2)` and both copied receiver-name strings. For B charge one node/key/one-name array per receiver. `serde_json::Map::entry` converts its Into<String> key before checking occupancy, so A's second key conversion is not free. Existing cloned badv payload belongs to H; new union insertions belong to this row. Charge both before any post-apply refusal. |
+  | Stable IDs and caller response views | One small `BTreeMap<BidderName,Vec<usize>>` leaf, both cloned name payloads and two `V(usize,1)` range collections. Add two raw `F(ScopedBid,1)`, aggregate `V(ScopedBid,2)+2*F(ScopedBid,1)`, and final `F(ScopedBid,1)`. Dropping/masking elements does not return the retained capacities. |
+  | Raw/aggregate driver views | For a visit with n candidates, use `V(CandidateBacking,n)+V(CandidateFacts,n)+2*V(bool,n)+V(usize,n)+V(BlockingBacking,2)+V(OwnBlockingState,2)+2*(V(&str,2)+V(ImpressionFacts,1))`. Charge twice with n=1 and once with n=2 in A; none in B. These are separate invocation allocations while retained snapshots remain owned. Candidate adomain/cat/attr arrays are absent. |
+  | Final visit | `V(CandidateBacking,1)+V(CandidateFacts,1)+V(bool,1)` in both profiles. No final callback can resurrect a removed candidate; failed selection/observation only adds its bounded warning branch. |
+  | Fixed warning/diagnostic construction | Enumerate each `initialize`, `request_commit`, `record_drops`, response invocation and caller fallback site with its enclosing finite loop above; sum its exact-reserve/push requests and J of its fixed warning/error entry. A callback site can add its fixed failure warning or at most R drop warnings; include both branches cumulatively. Transfer to the engine diagnostic owner adds its fresh entry/map/string requests without subtracting the temporary General/RTD warning buffer. No warning text contains raw callback errors. |
+  | RTD | The exact request/decode `Wire_E` row below (including its canonical fake Box once), `H(qP)` prospective clone and J of the approved contextual insertion. The current successful body adds only the approved contextual video mapping from `{"id":"1"}`; charge new keys/maps/strings even if the prospective clone is later discarded. Earlier General/root/retained source allocations remain included. |
+  | Terminal analytics collection/transfer | `V((BidderName,bool,bool,bool),2)+L("fake_aaa")+L("fake_alias")+V(AnalyticsReceiverFacts,2)+B(AnalyticsProjection)+Q(c)+F(AnalyticsRecipient,1)+S_A`. Q is the source recipient buffer's constructor request, not its initialized length. Destination collection may reuse Q's backing; adding the fresh F still bounds both alternatives. The extra S_A is a real selected-settings copy while the PreparedModules source is still live. |
+
+  **One-call common wire reuse, not a new URI model.** Use the existing full
+  [per-call summands in runtime budget.rs](../../../crates/auctioneer-runtime/src/budget.rs#L1592)
+  (outbound_bodies through response), provider
+  [outbound_meta_bytes](../../../crates/auctioneer-provider/src/meta.rs#L88),
+  and the same
+  [bounded-fetch stream owner](../../../crates/auctioneer-runtime/src/budget.rs#L1684).
+  With every limit taken unchanged from the actual native resource_inputs:
+
+  ```text
+  CommonCall = max_outbound_raw_bytes + max_outbound_request_bytes
+             + outbound_meta_bytes + OUTBOUND_HEADER_MAP_CHARGE
+             + max_decoded_bytes + HEADER_MAP_CHARGE
+             + max_decoded_bytes*response_parse_factor
+             + max_parsed_nodes*response_node_peak_bytes
+             + max_decoded_bytes*(RESPONSE_ASSEMBLY_FACTOR+ASSEMBLY_FACTOR)
+             + OUTBOUND_FINALIZE_FIXED_BYTES
+  CommonWire = CommonCall + derived.per_stream_peak
+  WireOwn(role) = B(canonical FakeRole)
+                +V(OutboundBuildError,MAX_RETAINED_SINK_ERRORS)
+                +P(AcceptedRequest,1)+F(BidderHttpRequest,1)
+                +V(BidderCall,1)+V(BidderCallResult,1)
+                +sum_actual_boxed_module_transport_future_layouts
+  Wire_ROLE = CommonWire + WireOwn(role)
+  ```
+
+  `CommonCall` is the complete existing one-call expression, with the existing
+  sequential finalizer allowance charged again for this invocation; it is not
+  a new per-byte coefficient. `derived.per_stream_peak` includes transport and
+  decoded staging, the existing max-rule decoder and header-stream charge.
+  Source joins are provider
+  [ModuleRequestConstruction](../../../crates/auctioneer-provider/src/module_sink.rs#L47)
+  forwarding to RequestSinkState, unchanged
+  [finalize_for_transport](../../../crates/auctioneer-provider/src/finalize.rs#L29),
+  and core
+  [ModuleTransportAdapter::send_all -> drive_modules -> drive_until](../../../crates/auctioneer-core/src/outbound/module_transport.rs#L34) with the
+  same BoundedFetch/StreamGate/limits. Sealed response parsing retains the same
+  transport-byte/decoded-byte/node gates. Literal header-empty, uncompressed
+  replies and disabled outgoing GPC/compression permit conservative unused
+  assembly/compression/header charges. They do not waive any cap or gate.
+  Request/response/metadata children covered by CommonWire are not rederived
+  as URL internals or added again as their own literal body/DTO heap. The exact
+  new sink error/collection cells, fake Box and boxed facade futures remain
+  explicit native leaves. Unboxed delivery/run subfutures embedded in an
+  already funded frame or Box are not additional allocations.
+
+  A separate, precise applicability question remains: pure configured-endpoint
+  validation is reached once during authoring validation and once by the
+  role's runtime resolver. `ConfiguredEndpoint::new` forwards to config
+  `validate_configured_bidder_endpoint`; it is outside the shared sink build.
+  Metadata layout, HEADER_MAP_CHARGE and the gzip-only finalizer allowance
+  alone do not prove that callback's complete allocation bound. Let
+  `EndpointOwner` be a cited existing complete construction/configuration
+  owner covering that exact callback, native tuple and fixed ASCII endpoints.
+  If no such accepted scope receipt exists, T05 needs one explicit manual
+  applicability premise: one invocation is bounded by CommonWire, charged
+  independently per invocation. This proposes reuse of a whole existing
+  charge, not a URI coefficient or a size fitted from observations. Until that
+  receipt/decision exists, keep EndpointOwner unresolved rather than zero.
+  Auction E adds both endpoint invocations; auction A adds its authoring one
+  and post-egress A adds its runtime resolver one. Setup-only validations, if
+  added by the fixture wrapper, belong to its separate constructor ledger.
+
+  The auction candidate is
+  `CompleteContext = construction_diagnostic_costs(...).context_per_auction_bytes
+  + max_literal_case CumulativeAuction(case)`.
+  Existing diagnostic Context is included exactly once; sum the module rows
+  conservatively without subtracting unproved ordinary live growth. Existing
+  construction_costs separately owns PreparedState/failure, actual handler
+  execution frame and shared auction ledger. Do not add those inline/frame
+  layouts again. A future embedded in that frame is not a new heap Box.
+
+  Q is now source-bound by Volta's held
+  `/private/tmp/pr287-terminal-analytics-semantics.patch`, specifically
+  `authorized_recipients`: it allocates Vec::with_capacity(input.selected.len())
+  and pushes at most once for each selected owner. This corpus selects one A,
+  so `Q(c)=V((&AnalyticsRegistration,RecipientGrants),1)` in both A and B.
+  A denied recipient still reaches that one-cell allocation before the empty
+  result is dropped. validate_storage's qualified recipient-capacity check
+  allocates nothing: that domain cap is not Q's requested capacity. record and
+  terminal_summary update inline booleans/counters/Duration; they allocate no
+  collection or request clone. Read the held patch as source evidence only;
+  this packet neither applies it nor credits its pending behavioral execution.
+
+  At actual analytics handoff retain the moved source backing or a fresh
+  F(AnalyticsRecipient,1) destination. Conservatively charge `2*Q+F` for source,
+  any one in-place conversion/shrink request no larger than source, and the
+  fresh-collector alternative, even though those branches are exclusive.
+  The distinct post candidate is `max_case [S_A + 2*Q(c) + F(AnalyticsRecipient,1)
+  +layout(analytics_start_closure_boxed)+layout(analytics_run_future_boxed)
+  +layout(analytics_expired_future_boxed)+Wire_A+EndpointOwner]`. The layout operands here
+  are the getter's actual requested pointee sizes. Charging expiry and delivery
+  is deliberate branch overcount. AnalyticsPayload/Admission/Pending headers
+  are inline; the operation is captured by the start/future layouts, not an
+  additional invented Box. `analytics_deliver_future_embedded` belongs inside
+  the run future, not another allocation. Acquire the same Aux permit and
+  owned work reservation before recipients/settings capture; retain them
+  through cancellation/cleanup. An auction Context receipt cannot replace it.
+
+  Main's zero-active cutover is a separate ordinary path. It validates inactive
+  settings but has no selected E/A rows or General stage entries, constructs no
+  PreparedModules Box and needs no module qualification, Context or post owner.
+  It does not evaluate this active-corpus formula or silently enable an owner.
+  Unknown/nonempty selections still refuse before factories without admission.
+
+  Core `test_support::module_layouts::{core,analytics_futures}` and Volta's
+  `test_support::general_layouts` are compiler-only layout gateways, not bounds
+  or constructors. Use their exact labels for PreparedModules, driver/backing/
+  retained structs and concrete unboxed closure/future layouts. Public types
+  can use size_of/align_of directly. Sagan's actual delivery helper and paired
+  four-layout gateway are now present in core analytics.rs. They expose the
+  concrete deliver, run_inner, start_factory and drop_expired output types
+  before boxing, with completed_at included in the start closure's actual
+  capture. The source is no longer a no-delivery scaffold. Raw numeric output
+  is not a prerequisite to writing these symbolic expressions; do not measure
+  an erased future pointer or charge the embedded deliver future a second time.
+
+  Approval-pending source branches are explicit, not zero-valued operands:
+
+  1. `AP_TERMINAL` source operand is closed by the held patch: Q is exactly
+     one source cell, independently of the qualified capacity argument. The
+     patch's own behavioral RED/fix/apply sequence remains Volta's responsibility.
+  2. `AP_DELIVERY` source operand is closed by actual core analytics.rs. One
+     recipient borrows its retained settings/summary, preflights the same serial
+     CallBudget, constructs one canonical Send, finalizes without compression/
+     GPC, then seals and reads one response. The sole CallBudget is inline;
+     no new pool or per-recipient reset is constructed. The one-request call
+     Vec uses try_reserve_exact; its actual Box/future layouts are the native
+     leaves above. Early exits drop the constructed prefix without retries.
+  3. `AP_HOST`: freeze the existing-dependency finite transport script and its
+     actual future layout. A move-only bounded host may consume a request and
+     return the literal body without payload recording/cloning; if the chosen
+     real fanout does more, include its accepted owner/allocations instead.
+     Reuse CommonWire only through those identical shared paths/caps. Close the
+     separate EndpointOwner applicability receipt/decision above; do not start
+     a pinned URL-internals model or invent a URI factor.
+  4. Freeze the concrete qN/qE/qP/qB trees, warning-entry trees and privacy
+     variants with their constructor paths/capacities; supply the compiler
+     layouts (including actual private fake Boxes). These are finite source
+     receipts/ABI operands, not a production typed-clone premise. Independently
+     accept the finite synchronous/stack facts and native allocator applicability;
+     timing inputs/async-frame extent are not those facts.
+
+  **Closed General A/B reuse expression.** This closes the General increment
+  first; recipient additions below do not postpone it. Reuse the same literal
+  one-impression input, A's two orders/closed response-program product and B's
+  receiver writer. No additional privacy/TCF/input rows are admitted by this
+  expression. A separately reviewed literal variant must still pass its own
+  guard and finite inventory. All terms below remain symbolic native layouts.
+
+  This subsection is the single packet; preceding phase rows are its ownership
+  inventory and the temporary note is only an index. Its first whitelist is
+  exactly the A/B literal table, empty advisory headers, fixed unrestricted
+  host answers, the unchanged native resource_inputs tuple, fixed FakeClock
+  without advances and ready status-200/header-empty canonical reply scripts.
+  No timeout/pending/error-injection mode or extra privacy/TCF input is admitted
+  by this packet. Match the same actual request/policy row and this host mode
+  BEFORE q construction/profile installation/preparation/projection/clone/
+  factory. The private wrapper owns the closed constructors, presence states
+  and source-capacity witness; arbitrary equal-serialization objects or trait
+  implementations do not inherit it. Keep q/profile scoped to that matched
+  operation. Expected/supplied identity equality is not the storage calculation:
+  the value must come from these source expressions and the actual native
+  leaves, never a fitted or copied arbitrary number. Unsupported rows refuse;
+  the broader native caps and separate component/evaluator controls remain.
+
+  Reusable std/layout evidence is the pinned algorithm and ownership basis in
+  [the accepted node/vector packet](../specs/2026-11-22-schema-validation-resources-design.md),
+  especially its Node storage, Vector history and 2026-12-08 joint decision,
+  and the existing
+  [private_struct_slot_bound](../../../crates/auctioneer-provider/tests/schema_heap_layout/mod.rs#L33),
+  `fresh_resize_vector` and `append_vector` implementation. Their requested
+  allocation/layout rules can be reused with the same compiler/std/backend
+  conditions; this is not reuse of an empirical protocol-fixture peak, an
+  unrelated work coefficient, or approval of a new population. The protocol
+  fixtures' own observations do not prove this typed request's clone count.
+
+  Write `N(K,V)` for one leaf's private-slot bound with fields
+  `(parent,MaybeUninit<u16>,u16,[MaybeUninit<K>;11],[MaybeUninit<V>;11])`.
+  Eleven is pinned std's leaf capacity, not a new allowance. In the exact
+  typed clone trees, `imp.ext.prebid.bidder` has two entries, top-level other
+  has at most the one badv entry, and every other typed flat map is empty in
+  the General-only case. CandidateIds and warning bundle maps have at most
+  the two original names. New insertion and clone therefore need at most one
+  leaf for each such map. Empty-but-allocated roots can be conservatively
+  charged the same leaf. The optional contextual addition has one content
+  member and one context member in two distinct one-entry maps. No claim that
+  every serialized response object or arbitrary map fits one leaf is needed.
+
+  Bind presence tags as well as JSON values: the literal impression has
+  `prebid=JsonField::Value(ExtImpPrebid)` and `bidder=JsonField::Missing`;
+  materialization leaves an empty prebid value and hoists the selected empty
+  object into `bidder=JsonField::Value(Value::Object(empty))`. Unlisted optional
+  strings/lists/media and RawValue fields stay absent/empty, not arbitrary
+  null/object variants. General R is `ProcessedProgram::Exclude` with
+  `Predicate::Present(UserId)` and original index zero; W is
+  `ProcessedProgram::BlockReceiverNames`; B is `ReceiverProgram::BlockReceiverName`.
+  Response controls range only over `SelectionProgram::{Continue,Exclude(0),Error}`,
+  and final_selected is Some(1) or Some(2). No custom hook/captured program heap
+  is admitted. These exact enum payloads justify the bounded source loops;
+  the enclosing native enum/Option sizes remain compiler leaves.
+
+  Let `Names=L("fake_aaa")+L("fake_alias")` and let S be the sum of the five
+  initialized typed strings `fake_module_auction`, `fake_imp`,
+  `publisher.example`, `fake_account`, `fake_user`. Then
+  `H0=V(Imp,1)+S+L("198.51.100.42")+Names+N(String,Value)`.
+  This is the exact initialized clone heap before normalization; source spare
+  capacity remains setup-owned. `prepare::implicit_fill` removes this
+  documentation IP, adds inline site.ext.amp=0 and at=1, copies no empty
+  advisory headers, adds no app channel and adds no GPC. Hence
+  `HN=V(Imp,1)+S+Names+N(String,Value)` is the normalized clone heap.
+  Cold normalization can also initialize `V4_BLOCK` and `V6_BLOCK`: their
+  pinned literal arrays contain eight and eleven IpNetwork values and use
+  TrustedLen map/collect, so `ColdIP=V(IpNetwork,8)+V(IpNetwork,11)` bounds both
+  requests. The CIDR parse is inline IpNetwork construction, not a string copy.
+  Keep these process-retained owners in setup inventory even if created before
+  the tracker baseline; conservatively include ColdIP in the fixture expression
+  as well, rather than require an unverified warm-thread/setup precondition.
+  The receiver body hoists empty bidder params to imp.ext.bidder, removes the
+  competitor map, may lose protected strings and adds scalar tmax. Its typed
+  heap is no larger than the following shared General clone expression:
+  `H*=H0+N(String,Value)+L("badv")+V(Value,2)+Names`.
+  The H0 IP and competitor-name/node terms deliberately overcover the pruned
+  receiver; no unspecified fill or custom Clone is allowed.
+
+  The reached typed Clone sites are admission once (`prepare::admit_input`),
+  module-root once (`run_auction`), plus two `invoke_processed` sites in A
+  or two `invoke_receiver` sites in B. Thus `HC=H0+3*H*` bounds their cumulative
+  requested allocations in either case. These are four clone invocations,
+  not four simultaneous temporaries. At most one General prospective request
+  exists at a time; A's second invocation borrows the first committed root.
+  B can retain both materialized bidder requests while staging one receiver.
+  The ordinary typed roundtrip constructs up to two requests rather than
+  calling Clone: keep that existing Projection owner and its JSON temporary/
+  request overlap distinct. H is not a certificate for serde's constructor
+  internals or permission to subtract that ordinary funded owner.
+
+  Define the following fixed constructor expressions from the table above:
+
+  ```text
+  Init(g) = B(GeneralExecution)+V(GeneralInstance,g)+g*B(FakeGeneral)
+          +2*V(GeneralDisclosureEntry,g)
+          +V((&GeneralRegistration,Option<HostRestrictions>),g)
+  Scope   = B(BidRequest)+B(OriginalModuleScope)+V(BidderName,2)
+          +V((usize,usize),2)+Names+F(RequestedEntryFacts,2)
+  Proc    = V(RequestedEntryFacts,2)+2*V(bool,2)+2*V(usize,1)
+          +V(usize,2)+SV(2)+V(RetainedBlocking,2)
+          +2*(V(usize,2)+Capture(2))
+  Recv    = F(usize,1)+SV(1)+V(RetainedBlocking,1)+Capture(1)
+  Resp(n) = V(CandidateBacking,n)+V(CandidateFacts,n)+2*V(bool,n)
+          +V(usize,n)+V(BlockingBacking,2)+V(OwnBlockingState,2)
+          +2*(V(&str,2)+V(ImpressionFacts,1))
+  Final   = V(CandidateBacking,1)+V(CandidateFacts,1)+V(bool,1)
+  Ids     = N(BidderName,Vec<usize>)+Names+2*V(usize,1)
+  CallsA  = 4*F(ScopedBid,1)+V(ScopedBid,2)+F(ScopedBid,1)
+  CallsB  = F(ScopedBid,1)
+  GrowA   = N(String,Value)+2*L("badv")+P(Value,2)+Names
+  GrowB   = 2*N(String,Value)+2*L("badv")+2*P(Value,1)+Names
+  ```
+
+  Proc includes original-index allocation for both invocation and retention;
+  its H clone is already in HC. Recv's original-index Vec is the actual
+  ReceiverStage::apply Result-collect, including its minimum nonzero capacity,
+  not a borrowed slice or an exact one-cell allocation. For these equations,
+  Capture(1)'s string payload is bounded by NameMax and Capture(2)'s by Names.
+  The only nonempty F/P lengths here are one or two: with native stride s and
+  pinned minimum mu, F(T,1)=P(T,1)=mu*s; F(T,2)=P(T,2)=(mu+if(mu<2,2,0))*s.
+  These are fresh lower-size-hint-zero collectors/pushes; cloned Vecs instead
+  retain their separately listed initialized-length allocation path. SV includes TID
+  capacity one even when zero entries are populated. CallsA counts two raw
+  and two per-receiver aggregate collections plus one final collection;
+  CallsB has no raw/aggregate stage. Ids is retained even as masks shrink.
+
+  Close warning capacities without a guessed reserve. For n emitted elements,
+  `T(Ty,n)=sum_{j=1..n} V(Ty,j)` bounds every exact-reserve history across all
+  partitioned temporary/outcome Vecs (partitioned triangular sums cannot exceed
+  the combined triangular sum). `A(Ty,0)=0`; for positive n,
+  `A(Ty,n)=2*max(mu(Ty),2*n)*size_of(Ty)` bounds cumulative amortized backing
+  requests, including bulk extend, from an empty Vec. Each successful RawVec
+  growth at least doubles the prior capacity; its final capacity is at most
+  max(mu,2*n). No reserve/shrink/reset history is silently inserted here.
+
+  The direct General-warning count is bounded by
+  `w(g,p,r,s,f)=g+1+p*(1+R)+2*r+s+f`, with R=2. The terms are initialization
+  owner/host branches; one callback failure plus up to R accepted drop records
+  per processed visit; callback/drop branches per receiver; one per selection
+  visit and one final failure. Adding exclusive branches is intentional.
+  Thus wA=13 and wB=7 are derived event populations, not budget allowances.
+  Caller engine-warning sites contribute `e=R+R+1+1`: receiver construction
+  drops, raw failure per receiver, aggregate failure and final failure.
+  Let `Msg` be the maximum byte length of the finite fixed strings in
+  `warning_message`, `engine_warning` callers and the receiver-drop literal,
+  and `NameMax=max(L("fake_aaa"),L("fake_alias"))`. A shared warning bound is
+
+  ```text
+  Warn(w) = 2*T(GeneralWarning,w)+A(GeneralWarning,w)
+          +(R+2)*A(ErrorEntry,w+e)+(w+e)*Msg
+          +N(BidderName,BidderResultBundle)+(w+e)*NameMax
+          +A(BidderName,R)+R*NameMax
+  ```
+
+  The two exact-reserve histories cover original temporary/outcome emission
+  and transfer into the stage outcome; the amortized GeneralWarning buffer
+  covers make_requests output aggregation. No payload is cloned by a move,
+  but a destination buffer can allocate while its source still exists.
+  ErrorEntry buffers cover both early module/prebid sinks and both receiver
+  bundles, each pessimistically given the whole warning population. Eager
+  bundle-entry name clones and module-drop name storage are included. Message
+  strings are fixed categories, never raw callback errors. Existing ordinary
+  diagnostic/response serialization owners remain present, not free capacity.
+
+  The General selected strings are
+  `SGA=L("exclude")+L("present_user_id")+L("block_receiver_names")
+  +2*max(L("continue"),L("error"),L("exclude"))` and
+  `SGB=L("block_receiver_name")`; all indices/final counts are inline and
+  all list fields absent. Define `VH=V((Component,Option<HostRestrictions>),1)`.
+  The two General increments, with recipient lists empty, are now closed:
+
+  ```text
+  GA = ColdIP+B(PreparedModules)+5*V(&GeneralRegistration,1)+SGA
+     +HC+Scope+5*VH+Init(2)+V(bool,2)+2*Proc
+     +V(RetainedBlocking,2)+V(RetainedBlocking,4)+GrowA
+     +B(BTreeMap<BidderName,Vec<usize>>)+Ids+CallsA
+     +2*Resp(1)+Resp(2)+Final+Warn(13)
+  GB = ColdIP+B(PreparedModules)+V(&GeneralRegistration,1)+SGB
+     +HC+Scope+VH+Init(1)+V(bool,2)+2*Recv
+     +V(RetainedBlocking,1)+V(RetainedBlocking,2)+GrowB
+     +Ids+CallsB+Final+Warn(7)
+  GeneralReuse = max(GA,GB)
+  FixtureContext = existing diagnostic Context once + GeneralReuse
+                 + DeltaEnrichment + DeltaAnalyticsAuction
+  ```
+
+  A's five General cells are `(2,0,1,1,1)` in separate stage allocations;
+  multiplication above sums their requested bytes, not one combined Vec.
+  The host snapshot capacities are five/one before recipient additions;
+  E/A together add exactly two reference-cell capacities, not duplicate
+  snapshots. Keeping B(PreparedModules) in both cases does not charge an empty
+  policy: both General cases are active. The empty-selection path is unchanged.
+
+  Euler's independent General review identified one missing pointee allocation:
+  run_auction boxes CandidateIds when A has response-stage owners. GA now adds
+  `B(BTreeMap<BidderName,Vec<usize>>)` using that native map-header size/alignment
+  leaf, beyond Ids' leaf/key/index backing. Its Box handle is already in the
+  caller frame. B has no response-stage owner and does not take this Box branch,
+  so GB has no corresponding term. Euler found no other missing General term;
+  the corrected formula still requires his recheck before acceptance or q use.
+  Main's HostReadWindow is borrowed inline state with no new heap term; the
+  actual caller-frame owner remains separately funded.
+
+  The source-state closure is finite: lazy instance absent/present; privacy
+  `Run`/`HostSkipped` or missing host; request `RequestOutcome(Ok(Commit))` or
+  `RequestOutcome(Err(GeneralError))` versus outer engine Err with pending
+  outcome; response `Committed`/`Discarded` and outer setup Err; final
+  `Observed`/`Discarded`. Sticky transaction refusal cannot expose scratch or
+  resurrect a mask. Each failure allocates a prefix of the same transaction/
+  capture construction and its warning branch; it introduces no retry loop.
+  FakeGeneralProgram contains inline closed enum/index controls only, not
+  strings, nested heap programs or retained protected data. Root/scope/retained
+  tables survive their last consumer; cumulative HC/Proc/Recv/Resp include
+  their staging overlap without pretending all four clone calls coexist.
+
+  GeneralReuse has explicit clone-count, small-map-population, warning and
+  vector-capacity coefficients. For one E, the additive terms are its selected
+  endpoint/ref/host-answer/warning storage, Wire_E, two EndpointOwner calls,
+  one prospective H* clone and contextual insertion/suffix payload. The latter
+  is `C=2*N(String,Value)+L("content")+L("context")`: add C for insertion and
+  at most two further C clone payloads for B's receiver stages. Ordinary bidder
+  materialization/JSON suffix work keeps its existing Projection owner.
+  For one A, add its selected endpoint/ref, original receiver ledger/facts,
+  projection Box, 2*Q source/conversion buffer charge, destination recipient collect and second
+  selected endpoint copy to auction storage, plus one EndpointOwner call.
+  Post storage retains the selected copy/recipient backing, actual start/run/
+  expiry Box layouts, Wire_A and one EndpointOwner call. Shared Arc/ledger
+  handles allocate no new pool. CommonWire is added separately to each owner;
+  ordinary-call receipts are not borrowed as spare module/Aux capacity.
+
+  Q and analytics delivery no longer leave a source-constructor operand open.
+  The full E/A addition remains conditional only on EndpointOwner's existing
+  scope receipt or explicit manual applicability decision. Native Box/future
+  sizes remain symbolic until hosted capture; the finite fixture's actual
+  source/build/mode binding and ordinary receipt joins still precede use.
+  Intended hosted RTD RED at e9b4ffef now authorizes its semantic implementation;
+  all nineteen component cases and field-visibility repairs remain unchanged.
+  This is not hosted GREEN or native fixture qualification. No new URL model
+  or production typed-clone certificate is required. Keep
+  the ordinary Projection/Response and original setup-owner joins explicit
+  when composing the final complete record; no numeric bound is installed.
+
+  This is a source-keyed cumulative recipe ready for independent challenge,
+  not a numerically closed/installable witness while those branches remain.
+  Keep literal/authority/source/build identities and all four catalog totals
+  joined through `resource_inputs`, profile binding and existing prepayment.
+  Setup retains original input/policy spare capacities, canonical guard
+  serialization, registry/config/native-profile/shared Arc owners separately;
+  include their actual constructor requests even if created before a tracker
+  reset. The tracker checks the reviewed source-derived sum, never determines
+  its value. No module qualification or numerical bound is installed here.
+
+  Keep installation unchecked until this packet and those exact operands are
+  reviewed, then use the existing allocation tracker as an independent
+  verification of the source-derived row sum, never its numerical authority.
+  No general production BidRequest clone certificate, new reserve, default,
+  pool, target, job, test-count substitution or activation shortcut is added.
+
   - [x] Complete the selected logical-data measurement and its real consumer.
     At `3a7d4bfb`, hosted settings job `161567687260`, run `52246505556`,
     executed the actual consumer and strict compiler checks:
@@ -4020,11 +4697,11 @@ vector rules, for independent review before use. It must cover the source clone,
 selected settings/plan, prospective state, views and scratch overlap. Never fit
 the bound to observations or reuse an identity-only matcher envelope.
 
-- [ ] Publish one combined hosted tests-first batch for retained execution
+- [x] Publish the combined hosted tests-first controls for retained execution
   demand, ordered General stages, role-aware shared transport, exact terminal
   rejection wire shape and owned auxiliary-ledger contention/cancellation.
   Refusing scaffolds may produce RED but must not report successful execution.
-- [ ] Confirm intended assertion failures in each affected owner before pushing
+- [x] Confirm intended assertion failures in each controller owner before pushing
   its semantic fix; compiler/setup/lint failures do not establish RED. Continue
   implementation locally while those hosted controls run.
 - [ ] Join selected request-owned values, checked order, complete installed
@@ -4039,3 +4716,33 @@ the bound to observations or reuse an identity-only matcher envelope.
 Baseline for this batch is `15bf18d8409205c1d9d33c00e7757e05c4e3e7a5`,
 whose 25 hosted checks passed. That baseline validates preceding components,
 not the new unexecuted batch or whole-feature completion.
+
+Executed controller RED, 2026-12-29, at
+`e9b4ffefcaa594bab1cc5982808ae1c1b2e9aad7`: secure job `162755535120`
+ran `cargo test --locked -p auctioneer-provider -p auctioneer-exchange
+-p auctioneer-core --all-targets` and reported
+`test result: FAILED. 718 passed; 16 failed; 0 ignored; 0 measured;
+0 filtered out; finished in 0.52s`. Fourteen failures cover analytics
+ownership/delivery/completion; two cover empty activation in authoring and
+portable execution. Existing same-owner identity and refusal controls passed.
+
+The existing insecure-feature workspace lane, job `162755535506` in the
+same run `52597737603`, continued through exchange and reported
+`test result: FAILED. 479 passed; 34 failed; 0 ignored; 0 measured;
+0 filtered out; finished in 2.99s`. Seventeen failures cover the RTD refusing
+controller, fourteen cover terminal analytics/transport attribution, and two
+cover response-only General's inappropriate request-timing requirement. The
+remaining failure is an existing final-observer classification regression:
+`InvalidAction` versus the required `CallbackFailed`; retain its assertion and
+repair the callback classification. These are executed assertions, not the
+earlier compiler/lint setup failures. They authorize the corresponding
+controller fixes, not source-proof migration, full GREEN or qualification.
+
+The same implementation batch joins the accepted selection/profile/receipts,
+holds only selected request-owned settings, captures host answers once under
+the original timing fences, and transfers analytics to its independently
+owned auxiliary lifetime. Its new four-seam source controls still require
+their own hosted RED and matcher/identity migration. The finite native
+fixture ledger is a separate reviewed prerequisite; its identity-only test
+rows remain ineligible for live invocation. No physical adapter certification
+or complete-feature acceptance is claimed by publishing these changes.

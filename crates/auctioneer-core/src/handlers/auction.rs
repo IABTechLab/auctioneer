@@ -412,6 +412,7 @@ async fn auction_inner(
             gcl: Gcl::baked(),
             restrictions: &auctioneer_privacy::UnrestrictedHostRestrictions,
             credentials: Some(&credential_loader),
+            analytics_host: None,
             request_start,
             outer_deadline: None,
             now: clock.now(),

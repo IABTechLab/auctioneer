@@ -40,7 +40,7 @@ pub(super) fn construct_instances<'cfg>(
     // Validate the whole selection before the first factory can run.
     let mut instances = GeneralInstances { storage };
     for registration in eligible {
-        instances.insert(*registration, settings)?;
+        instances.insert(registration, settings)?;
     }
     Ok(instances)
 }
@@ -137,6 +137,14 @@ impl<'cfg> GeneralInstances<'cfg> {
             .map(|entry| entry.module.as_ref())
             .ok_or(GeneralError::UnsupportedStage)
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 2] {
+    [
+        super::layout::<GeneralInstance<'static>>("GeneralInstance"),
+        super::layout::<GeneralInstances<'static>>("GeneralInstances"),
+    ]
 }
 
 #[cfg(test)]

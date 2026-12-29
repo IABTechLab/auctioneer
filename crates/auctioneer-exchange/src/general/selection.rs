@@ -163,6 +163,15 @@ impl AggregateActions for Selection<'_, '_> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 3] {
+    [
+        super::layout::<Selection<'static, 'static>>("Selection"),
+        super::layout::<ResponseOutcome<'static>>("ResponseOutcome"),
+        super::layout::<ObservationOutcome>("ObservationOutcome"),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

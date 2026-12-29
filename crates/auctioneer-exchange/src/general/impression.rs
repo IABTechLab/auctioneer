@@ -5,10 +5,10 @@ use auctioneer_openrtb::types::bid_request::Imp;
 use auctioneer_provider::general::{AttributeBlocks, BannerBlocks, GeneralError, ImpressionFacts};
 
 pub(super) struct ImpressionBacking {
-    pub(super) banner_types: Vec<i64>,
-    pub(super) banner_attributes: Vec<i64>,
-    pub(super) video_attributes: Vec<i64>,
-    pub(super) audio_attributes: Vec<i64>,
+    pub banner_types: Vec<i64>,
+    pub banner_attributes: Vec<i64>,
+    pub video_attributes: Vec<i64>,
+    pub audio_attributes: Vec<i64>,
 }
 
 pub(super) fn impression_facts<'view>(
@@ -95,6 +95,11 @@ pub(super) fn impression_facts<'view>(
         }),
         has_native: impression.native.is_some(),
     })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 1] {
+    [super::layout::<ImpressionBacking>("ImpressionBacking")]
 }
 
 #[cfg(test)]

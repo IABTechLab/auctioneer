@@ -2,6 +2,7 @@
 
 use crate::AuctionError;
 use crate::response::{BidderResultBundle, ResponseInput, build_response};
+use crate::run::AnalyticsProjection;
 use crate::targeting::Winner;
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_openrtb::types::bid_response::BidResponse;
@@ -30,6 +31,7 @@ pub struct AuctionOutcome {
     response: ResponseInput,
     debug: Option<serde_json::Value>,
     general_rejected: bool,
+    analytics: Option<Box<AnalyticsProjection>>,
 }
 
 impl AuctionOutcome {
@@ -42,7 +44,6 @@ impl AuctionOutcome {
         Self::new(request, response, None, debug)?.into_general_rejection()
     }
 
-    #[cfg(test)]
     pub(crate) fn into_general_rejection(mut self) -> Result<Self, AuctionError> {
         if self.winners.iter().any(Option::is_some)
             || self.response.bundles.values().any(|bundle| {
@@ -87,6 +88,7 @@ impl AuctionOutcome {
             response,
             debug,
             general_rejected: false,
+            analytics: None,
         })
     }
 
@@ -99,6 +101,18 @@ impl AuctionOutcome {
     #[must_use]
     pub const fn is_general_rejected(&self) -> bool {
         self.general_rejected
+    }
+
+    pub(crate) fn with_analytics(mut self, analytics: Option<AnalyticsProjection>) -> Self {
+        self.analytics = analytics.map(Box::new);
+        self
+    }
+
+    /// Transfer only the already-authorized terminal projection to its prepaid
+    /// post-response owner. This never exposes a request or starts delivery.
+    #[must_use]
+    pub fn take_analytics(&mut self) -> Option<AnalyticsProjection> {
+        self.analytics.take().map(|projection| *projection)
     }
 
     #[must_use]
@@ -238,7 +252,7 @@ mod tests {
         assert!(outcome.winners().iter().all(Option::is_none));
         let wire = outcome.into_bid_response().unwrap();
         assert_eq!(wire.id, "private-request");
-        assert_eq!(wire.nbr, Some(0));
+        assert_eq!(wire.nbr, Some(0_i32));
         assert!(wire.cur.is_empty());
         assert!(wire.seatbid.is_empty());
         let value = serde_json::to_value(wire).unwrap();
@@ -250,7 +264,8 @@ mod tests {
     fn general_rejection_cannot_relabel_a_dispatched_auction_as_pre_dispatch() {
         let prior = response(Vec::new());
         assert!(prior.bundles.values().any(|bundle| bundle.dispatched));
-        assert!(AuctionOutcome::general_rejection(&request(), prior, None).is_err());
+        AuctionOutcome::general_rejection(&request(), prior, None)
+            .expect_err("a dispatched auction cannot become a pre-dispatch General rejection");
     }
 
     #[test]
