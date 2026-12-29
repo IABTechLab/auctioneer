@@ -12,8 +12,9 @@ use auctioneer_config_data::types::HostConfig;
 use auctioneer_exchange::debug::DebugPermission;
 use auctioneer_exchange::{AuctionPlan, BootEnvelope, participating_bidders, resolve_aliases};
 use auctioneer_openrtb::{PrepareLimits, RequestHeaders, prepare, types::bid_request::BidRequest};
-use auctioneer_provider::general::{self, GeneralPlan};
-use auctioneer_provider::module_resources::ModuleDemand;
+use auctioneer_provider::general;
+use auctioneer_provider::general::GeneralPlan;
+use auctioneer_provider::module_resources::{ModuleDemand, QualifiedModuleResources};
 use auctioneer_provider::module_settings;
 use auctioneer_provider::{BidderName, BidderRegistry, analytics, enrichment};
 use auctioneer_runtime::{
@@ -221,7 +222,7 @@ fn validate_modules(
     if !policy.analytics.is_empty()
         && (services.analytics_host.is_none()
             || resources
-                .and_then(auctioneer_provider::module_resources::QualifiedModuleResources::analytics_peak_bytes)
+                .and_then(QualifiedModuleResources::analytics_peak_bytes)
                 .is_none())
     {
         return Err(unavailable());

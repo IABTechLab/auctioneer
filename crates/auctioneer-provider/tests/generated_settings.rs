@@ -544,13 +544,26 @@ mod tests {
 
     fn identity_digest(label: &[u8], parts: &[&[u8]]) -> [u8; 32] {
         use sha2::{Digest as _, Sha256};
-        let mut digest = Sha256::new();
-        digest.update(label);
-        for part in parts {
-            digest.update(u64::try_from(part.len()).unwrap().to_le_bytes());
-            digest.update(part);
+        let encoded = serde_json::to_vec(&(label, parts)).unwrap();
+        Sha256::digest(encoded).into()
+    }
+
+    fn native_identity_receipt(
+        identities: &[(&str, [u8; 32])],
+        root_lock_matches: bool,
+    ) -> syn::Item {
+        let constants = identities.iter().map(|(name, digest)| {
+            let name = syn::parse_str::<syn::Ident>(name).unwrap();
+            quote::quote! {
+                pub(super) const #name: [u8; 32] = [#(#digest),*];
+            }
+        });
+        syn::parse_quote! {
+            mod fixture_identity {
+                #(#constants)*
+                pub(super) const ROOT_LOCK_MATCHES_CAPTURE: bool = #root_lock_matches;
+            }
         }
-        digest.finalize().into()
     }
 
     fn native_compiler_identity(workspace: &BuildWorkspace, pins: &[u8]) -> Vec<u8> {
@@ -654,22 +667,22 @@ mod tests {
             registry_source,
             context_source,
         ] = source;
-        let receipt: syn::Item = syn::parse_quote! {
-            mod fixture_identity {
-                pub(super) const FEATURES: [u8; 32] = [#(#features),*];
-                pub(super) const TOOLCHAIN: [u8; 32] = [#(#toolchain),*];
-                pub(super) const LOCK: [u8; 32] = [#(#lock_id),*];
-                pub(super) const ROOT_LOCK: [u8; 32] = [#(#root_lock),*];
-                pub(super) const ROOT_LOCK_MATCHES_CAPTURE: bool = #root_lock_matches;
-                pub(super) const METADATA: [u8; 32] = [#(#metadata_source),*];
-                pub(super) const VALIDATORS: [u8; 32] = [#(#validator_source),*];
-                pub(super) const REGISTRY: [u8; 32] = [#(#registry_source),*];
-                pub(super) const CONTEXT: [u8; 32] = [#(#context_source),*];
-                pub(super) const QUALIFICATION: [u8; 32] = [#(#qualification),*];
-                pub(super) const REGISTRY_STORAGE: [u8; 32] = [#(#registry_storage),*];
-                pub(super) const CONTEXT_STORAGE: [u8; 32] = [#(#context_storage),*];
-            }
-        };
+        let receipt = native_identity_receipt(
+            &[
+                ("FEATURES", features),
+                ("TOOLCHAIN", toolchain),
+                ("LOCK", lock_id),
+                ("ROOT_LOCK", root_lock),
+                ("METADATA", metadata_source),
+                ("VALIDATORS", validator_source),
+                ("REGISTRY", registry_source),
+                ("CONTEXT", context_source),
+                ("QUALIFICATION", qualification),
+                ("REGISTRY_STORAGE", registry_storage),
+                ("CONTEXT_STORAGE", context_storage),
+            ],
+            root_lock_matches,
+        );
         let mut parsed = syn::parse_file(from_utf8(&fixture).unwrap()).unwrap();
         parsed.items.push(receipt);
         fs::write(path, quote::quote!(#parsed).to_string()).unwrap();

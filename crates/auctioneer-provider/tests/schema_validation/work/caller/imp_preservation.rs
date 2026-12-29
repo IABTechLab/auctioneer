@@ -2897,6 +2897,7 @@ pub(super) fn module_imp_handoff_gate(
 }
 
 fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
+    enrichment_type_bindings(parsed)?;
     enrichment_execution_gate(
         parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentExecution))?,
     )?;
@@ -2909,10 +2910,278 @@ fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
     )
 }
 
-pub(super) fn enrichment_execution_gate(_file: &syn::File) -> Result<(), Refusal> {
-    Err(super::shape(Owner::Caller(
-        CallerUnit::ExchangeEnrichmentExecution,
-    )))
+pub(super) fn enrichment_execution_gate(file: &syn::File) -> Result<(), Refusal> {
+    let owner = Owner::Caller(CallerUnit::ExchangeEnrichmentExecution);
+    super::checked_work_prelude_scope(file).map_err(|_error| super::shape(owner))?;
+    super::imports_file(
+        file,
+        owner,
+        &[
+            (
+                "BidRequest",
+                "auctioneer_openrtb::types::bid_request::BidRequest",
+            ),
+            ("contextual", "super::contextual"),
+            (
+                "RequestConstructionLimits",
+                "crate::context::RequestConstructionLimits",
+            ),
+            (
+                "EnrichmentProvider",
+                "auctioneer_provider::enrichment::EnrichmentProvider",
+            ),
+            (
+                "ContextualFacts",
+                "auctioneer_provider::enrichment::ContextualFacts",
+            ),
+            (
+                "EnrichmentRegistration",
+                "auctioneer_provider::enrichment::EnrichmentRegistration",
+            ),
+        ],
+    )?;
+    for (name, expected) in [
+        ("execute", enrichment_stage_recipe()),
+        ("execute_owner", enrichment_owner_recipe()),
+        ("apply_responses", enrichment_responses_recipe()),
+    ] {
+        module_free_recipe(
+            file,
+            CallerUnit::ExchangeEnrichmentExecution,
+            name,
+            &expected,
+        )?;
+    }
+    Ok(())
+}
+
+fn enrichment_type_bindings(parsed: &ParsedSources) -> Result<(), Refusal> {
+    let owner = Owner::Caller(CallerUnit::ProviderEnrichment);
+    let role = parsed.file(owner)?;
+    for expected in [
+        syn::parse_quote! {
+            pub use crate::contextual::{
+                ContentContext, ContentContextError, ContextualFacts, ContextualPatch,
+            };
+        },
+        syn::parse_quote! {
+            pub use crate::enrichment_contract::{
+                EnrichmentFactory, EnrichmentProvider, EnrichmentRegistration,
+            };
+        },
+    ] {
+        checked_reexport(role, owner, &expected)?;
+    }
+    for expected in [
+        syn::parse_quote!(
+            mod contextual;
+        ),
+        syn::parse_quote!(
+            mod enrichment_contract;
+        ),
+        syn::parse_quote!(
+            pub mod enrichment;
+        ),
+    ] {
+        module(parsed, CallerUnit::BidderRoot, &expected)?;
+    }
+    let unit = CallerUnit::ProviderEnrichmentContract;
+    imports(
+        parsed,
+        Owner::Caller(unit),
+        &[
+            ("ContextualFacts", "crate::contextual::ContextualFacts"),
+            ("ContextualPatch", "crate::contextual::ContextualPatch"),
+            ("ModuleError", "crate::module_contract::ModuleError"),
+            ("ModuleRequestSink", "crate::sink::ModuleRequestSink"),
+            ("BidderHttpResponse", "crate::BidderHttpResponse"),
+            ("Duration", "std::time::Duration"),
+        ],
+    )?;
+    let file = parsed.file(Owner::Caller(unit))?;
+    super::checked_work_prelude_scope(file).map_err(|_error| super::shape(Owner::Caller(unit)))?;
+    let actual = only(
+        file.items.iter().filter_map(|item| {
+            if let syn::Item::Trait(declaration) = item
+                && declaration.ident == "EnrichmentProvider"
+            {
+                Some(declaration)
+            } else {
+                None
+            }
+        }),
+        Owner::Caller(unit),
+    )?;
+    let mut declaration = actual.clone();
+    declaration
+        .attrs
+        .retain(|attribute| !literal_doc(attribute));
+    for member in &mut declaration.items {
+        if let syn::TraitItem::Fn(method) = member {
+            method.attrs.retain(|attribute| !literal_doc(attribute));
+        }
+    }
+    same(
+        Owner::Caller(unit),
+        &declaration,
+        &enrichment_trait_recipe(),
+    )
+}
+
+#[rustfmt::skip]
+fn enrichment_trait_recipe() -> syn::ItemTrait {
+    syn::parse_quote! {
+        pub trait EnrichmentProvider: Send + Sync {
+            fn make_requests(
+                &self, facts: &ContextualFacts<'_>, remaining: Duration,
+                sink: &mut ModuleRequestSink<'_, '_>,
+            ) -> Result<(), ModuleError>;
+            fn make_patch(
+                &self, response: &BidderHttpResponse, remaining: Duration,
+            ) -> Result<ContextualPatch, ModuleError>;
+        }
+    }
+}
+
+#[rustfmt::skip]
+fn enrichment_stage_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+pub(crate) async fn execute(
+    request: &mut BidRequest,
+    input: EnrichmentExecutionInput<'_>,
+) -> Result<EnrichmentOutcome, EnrichmentExecutionError> {
+    if input.owners.is_empty() {
+        return Ok(EnrichmentOutcome::default());
+    }
+    let mut fence = Fence::new(&input)?;
+    let mut outcome = EnrichmentOutcome {
+        invoked: false,
+        warnings: slots(input.owners.len())?,
+        failure: None,
+    };
+    let Some(answers) = host_answers(&input, &mut fence, &mut outcome)? else {
+        return Ok(outcome);
+    };
+    for (owner, answer) in input.owners.iter().copied().zip(answers) {
+        let Some(ceilings) = answer else {
+            continue;
+        };
+        let result = execute_owner(
+            request,
+            &input,
+            owner,
+            ceilings,
+            &mut fence,
+            &mut outcome.invoked,
+        )
+        .await;
+        if let Err(stop) = result
+            && !record_stop(&mut outcome, owner.key, stop)?
+        {
+            break;
+        }
+    }
+    Ok(outcome)
+}
+    }
+}
+
+#[rustfmt::skip]
+fn enrichment_owner_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+async fn execute_owner(
+    request: &mut BidRequest,
+    input: &EnrichmentExecutionInput<'_>,
+    owner: &'static EnrichmentRegistration,
+    ceilings: HostRestrictions,
+    fence: &mut Fence<'_>,
+    invoked: &mut bool,
+) -> Result<(), Stop> {
+    let grants = fence
+        .pure(|_remaining| {
+            input.privacy.recipient_decision(
+                Component::Rtd(owner.key),
+                &owner.recipient,
+                Some(ceilings),
+            )
+        })?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::RecipientUnavailable))?;
+    if !grants.allow_work() {
+        return Err(Stop::Warning(EnrichmentWarningKind::HostExecutionDenied));
+    }
+    if !grants.satisfies(&owner.data_access) {
+        return Err(Stop::Warning(EnrichmentWarningKind::RequiredAccessDenied));
+    }
+    let endpoint = fence
+        .pure(|_remaining| (owner.endpoint)(input.settings))?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidEndpoint))?;
+    let facts = fence
+        .pure(|_remaining| contextual::facts(request))?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidFacts))?;
+    fence
+        .pure(|_remaining| input.limits.ensure(request))?
+        .map_err(|_error| Stop::Fatal(EnrichmentExecutionError::InvalidInput))?;
+    let module = fence.pure(|_remaining| (owner.factory)(input.settings))?;
+    let calls = construct_calls(module.as_ref(), &facts, endpoint, input, fence, invoked)?;
+    if calls.is_empty() {
+        return Ok(());
+    }
+    let count = calls.len();
+    fence.observe()?;
+    let returned = input
+        .transport
+        .send_all(Role::Enrichment, owner.key, calls, fence.cutoff)
+        .await;
+    fence.observe()?;
+    let responses =
+        returned.map_err(|_error| Stop::Warning(EnrichmentWarningKind::TransportFailed))?;
+    if responses.len() != count {
+        return Err(Stop::Warning(EnrichmentWarningKind::TransportFailed));
+    }
+    let prospective = apply_responses(request, module.as_ref(), responses, input, fence)?;
+    fence.observe()?;
+    *request = prospective;
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn enrichment_responses_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+fn apply_responses(
+    request: &BidRequest,
+    module: &dyn EnrichmentProvider,
+    responses: Vec<BidderCallResult>,
+    input: &EnrichmentExecutionInput<'_>,
+    fence: &mut Fence<'_>,
+) -> Result<BidRequest, Stop> {
+    let mut prospective = fence.pure(|_remaining| request.clone())?;
+    for result in responses {
+        let response = result
+            .result
+            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::TransportFailed))?;
+        if u64::try_from(response.body_len())
+            .map_err(|_error| Stop::Fatal(EnrichmentExecutionError::CapacityUnavailable))?
+            > input.max_decoded_bytes
+        {
+            return Err(Stop::Warning(EnrichmentWarningKind::TransportFailed));
+        }
+        let sealed = response.within_node_budget(input.max_parsed_nodes);
+        let patch = fence
+            .pure(|remaining| module.make_patch(&sealed, remaining))?
+            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::CallbackFailed))?;
+        fence
+            .pure(|_remaining| contextual::apply(&mut prospective, patch, input.limits))?
+            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidPatch))?;
+    }
+    fence
+        .pure(|_remaining| input.limits.ensure(&prospective))?
+        .map_err(|_error| Stop::Warning(EnrichmentWarningKind::InvalidPatch))?;
+    Ok(prospective)
+}
+
+    }
 }
 
 fn module_handoff_recipe(

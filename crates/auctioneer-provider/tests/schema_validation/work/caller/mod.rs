@@ -1631,7 +1631,10 @@ fn import_leaves(tree: &syn::UseTree, prefix: &str, leaves: &mut Vec<(String, St
 }
 
 fn imports(sources: &ParsedSources, owner: Owner, wanted: &[(&str, &str)]) -> Result<(), Refusal> {
-    let file = sources.file(owner)?;
+    imports_file(sources.file(owner)?, owner, wanted)
+}
+
+fn imports_file(file: &syn::File, owner: Owner, wanted: &[(&str, &str)]) -> Result<(), Refusal> {
     for (name, target) in wanted {
         let mut found = Vec::new();
         for item in &file.items {
@@ -1735,6 +1738,15 @@ fn core_bindings(sources: &ParsedSources) -> Result<(), Refusal> {
             ("AuctionFunding", "super::AuctionFunding"),
             ("AuctionServices", "super::AuctionServices"),
             ("AuctioneerAppConfig", "crate::config::AuctioneerAppConfig"),
+            ("GeneralPlan", "auctioneer_provider::general::GeneralPlan"),
+            (
+                "ModuleDemand",
+                "auctioneer_provider::module_resources::ModuleDemand",
+            ),
+            (
+                "QualifiedModuleResources",
+                "auctioneer_provider::module_resources::QualifiedModuleResources",
+            ),
             (
                 "resolve_policy_host",
                 "crate::config::policy_host::resolve_policy_host",
@@ -2176,6 +2188,7 @@ fn exchange_limit_rules() -> [Rule; 2] {
 fn exchange_rules() -> Vec<Rule> {
     use super::SourceRole::{ExchangeRun, ExchangeSchema, ExchangeSplit};
     let [name_cap, entry_cap] = exchange_limit_rules();
+    let [make_requests, receiver_stage, bidder_sink] = receiver_construction_rules();
     vec![
         name_cap,
         entry_cap,
@@ -2225,6 +2238,46 @@ fn exchange_rules() -> Vec<Rule> {
                 ) -> Result<Vec<PerBidderRequest>, AuctionError> {}
             },
         ),
+        make_requests,
+        receiver_stage,
+        bidder_sink,
+        free_rule(
+            context_anchor(ExchangeSchema, "admit"),
+            syn::parse_quote! {
+                pub(super) fn admit(ctx: &AuctionContext<'_>, pbr: &mut PerBidderRequest,
+                    tmax: &TmaxResolution, out: &mut MakeRequestsOutput) -> bool {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeSchema, "retain_valid"),
+            syn::parse_quote! {
+                fn retain_valid<F>(request: &mut BidRequest, errors: &mut Vec<ErrorEntry>, mut validate: F)
+                where F: FnMut(&Value) -> Result<(), NativeSchemaError>, {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeSchema, "error"),
+            syn::parse_quote! {
+                fn error(reason: NativeSchemaError) -> ErrorEntry {}
+            },
+        ),
+        free_rule(
+            context_anchor(ExchangeRun, "fold_prefanout_bookkeeping"),
+            syn::parse_quote! {
+                fn fold_prefanout_bookkeeping(
+                    bidder_pre_errors: BTreeMap<BidderName, Vec<ErrorEntry>>,
+                    disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
+                    bidder_cap_drops: Vec<BidderCapDrop>, outbound_drops: Vec<OutboundCapDrop>,
+                    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+                ) {}
+            },
+        ),
+    ]
+}
+
+fn receiver_construction_rules() -> [Rule; 3] {
+    use super::SourceRole::ExchangeRun;
+    [
         free_rule(
             context_anchor(ExchangeRun, "run_make_requests"),
             syn::parse_quote! {
@@ -2258,37 +2311,6 @@ fn exchange_rules() -> Vec<Rule> {
                     ctx: &AuctionContext<'_>, pbr: &PerBidderRequest, adapter: &dyn Bidder,
                     info_for_adapter: &BidderRequestInfo<'_>, validator: &BoundEndpointValidator<'_>,
                     t_mr: auctioneer_runtime::MonotonicInstant, out: &mut MakeRequestsOutput,
-                ) {}
-            },
-        ),
-        free_rule(
-            context_anchor(ExchangeSchema, "admit"),
-            syn::parse_quote! {
-                pub(super) fn admit(ctx: &AuctionContext<'_>, pbr: &mut PerBidderRequest,
-                    tmax: &TmaxResolution, out: &mut MakeRequestsOutput) -> bool {}
-            },
-        ),
-        free_rule(
-            context_anchor(ExchangeSchema, "retain_valid"),
-            syn::parse_quote! {
-                fn retain_valid<F>(request: &mut BidRequest, errors: &mut Vec<ErrorEntry>, mut validate: F)
-                where F: FnMut(&Value) -> Result<(), NativeSchemaError>, {}
-            },
-        ),
-        free_rule(
-            context_anchor(ExchangeSchema, "error"),
-            syn::parse_quote! {
-                fn error(reason: NativeSchemaError) -> ErrorEntry {}
-            },
-        ),
-        free_rule(
-            context_anchor(ExchangeRun, "fold_prefanout_bookkeeping"),
-            syn::parse_quote! {
-                fn fold_prefanout_bookkeeping(
-                    bidder_pre_errors: BTreeMap<BidderName, Vec<ErrorEntry>>,
-                    disabled_bidder_warnings: Vec<(BidderName, ErrorEntry)>,
-                    bidder_cap_drops: Vec<BidderCapDrop>, outbound_drops: Vec<OutboundCapDrop>,
-                    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
                 ) {}
             },
         ),
@@ -2652,8 +2674,8 @@ fn module_production_recipe(
             if module.ident == "tests"
                 && matches!(module.vis, syn::Visibility::Inherited)
                 && module.content.is_some()
-                && module.attrs.len() == 1
-                && tokens(&module.attrs[0]) == tokens(&test_attribute))
+                && matches!(module.attrs.as_slice(), [attribute]
+                    if tokens(attribute) == tokens(&test_attribute)))
         })
         .cloned()
         .map(without_docs)
@@ -2675,17 +2697,17 @@ fn module_function_group(
     expected: &syn::File,
 ) -> Result<(), Refusal> {
     let owner = Owner::Caller(unit);
-    for item in &expected.items {
-        let syn::Item::Fn(wanted) = item else {
+    for expected_item in &expected.items {
+        let syn::Item::Fn(wanted) = expected_item else {
             return Err(shape(owner));
         };
-        let actual = only(file.items.iter().filter(|item| {
-            matches!(item, syn::Item::Fn(function) if function.sig.ident == wanted.sig.ident)
+        let actual = only(file.items.iter().filter(|candidate| {
+            matches!(candidate, syn::Item::Fn(function) if function.sig.ident == wanted.sig.ident)
         }), owner)?;
         same(
             owner,
             &without_docs(actual.clone()),
-            &without_docs(item.clone()),
+            &without_docs(expected_item.clone()),
         )?;
     }
     Ok(())
@@ -2846,6 +2868,7 @@ fn module_seam_bindings(parsed: &ParsedSources) -> Result<(), Refusal> {
         CallerUnit::ExchangeModules,
         CallerUnit::ExchangeGeneralExecution,
         CallerUnit::ExchangeGeneralBlocking,
+        CallerUnit::ExchangeEnrichmentExecution,
         CallerUnit::ExchangeEnrichmentContextual,
         CallerUnit::ExchangeModuleTiming,
         CallerUnit::ExchangePlan,
@@ -3451,7 +3474,7 @@ fn module_validation_recipe() -> syn::Block {
         { return Err(unavailable()); }
         if !policy.analytics.is_empty()
             && (services.analytics_host.is_none()
-                || resources.and_then(auctioneer_provider::module_resources::QualifiedModuleResources::analytics_peak_bytes).is_none())
+                || resources.and_then(QualifiedModuleResources::analytics_peak_bytes).is_none())
         { return Err(unavailable()); }
         if let Some(analytics_host) = services.analytics_host
             .filter(|_| !policy.analytics.is_empty())
@@ -3940,9 +3963,9 @@ struct ModuleTimingBindings {
 }
 
 impl visit_mut::VisitMut for ModuleTimingBindings {
-    fn visit_pat_ident_mut(&mut self, node: &mut syn::PatIdent) {
-        self.names.push(node.ident.clone());
-        visit_mut::visit_pat_ident_mut(self, node);
+    fn visit_pat_ident_mut(&mut self, i: &mut syn::PatIdent) {
+        self.names.push(i.ident.clone());
+        visit_mut::visit_pat_ident_mut(self, i);
     }
 }
 
@@ -4802,7 +4825,12 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
             .ok_or_else(|| shape(admit.owner))?,
         &returned,
     )?;
-    Ok(vec![
+    Ok(schema_scope_sources(anchor, admit))
+}
+
+fn schema_scope_sources(anchor: SourceAnchor, admit: SourceAnchor) -> Vec<GuardSource> {
+    use super::SourceRole::ExchangeRun;
+    vec![
         GuardSource {
             guard: ScopeGuard::DeadlineBeforeScope,
             source: context_anchor(ExchangeRun, "run_auction"),
@@ -4831,7 +4859,7 @@ fn schema_scope_gates(matched: &[Matched]) -> Result<Vec<GuardSource>, Refusal> 
             guard: ScopeGuard::RetainedNonemptyResult,
             source: admit,
         },
-    ])
+    ]
 }
 
 fn schema_error_reporting_gates(matched: &[Matched]) -> Result<(), Refusal> {
@@ -8797,9 +8825,28 @@ pub(super) mod tests {
         );
         assert_eq!(
             rows.iter()
-                .filter(|row| super::module_support_unit(row.unit))
+                .filter(|row| super::module_support_unit(row.unit)
+                    && !matches!(
+                        row.unit,
+                        CallerUnit::ExchangePlan | CallerUnit::ProviderGeneralPlan
+                    ))
                 .count(),
             19
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| matches!(
+                    row.unit,
+                    CallerUnit::ExchangePlan | CallerUnit::ProviderGeneralPlan
+                ))
+                .count(),
+            2
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| super::module_support_unit(row.unit))
+                .count(),
+            21
         );
         assert_eq!(rows.len(), 42);
         for (unit, path, bytes) in CALLER_SOURCES {
@@ -12620,12 +12667,12 @@ pub(super) mod tests {
     }
 
     impl VisitMut for ModuleExpressionControl {
-        fn visit_expr_mut(&mut self, node: &mut syn::Expr) {
-            if tokens(node) == tokens(&self.original) {
-                node.clone_from(&self.replacement);
+        fn visit_expr_mut(&mut self, i: &mut syn::Expr) {
+            if tokens(i) == tokens(&self.original) {
+                i.clone_from(&self.replacement);
                 self.hits = self.hits.checked_add(1).unwrap();
             } else {
-                visit_mut::visit_expr_mut(self, node);
+                visit_mut::visit_expr_mut(self, i);
             }
         }
     }
@@ -12803,11 +12850,11 @@ pub(super) mod tests {
             ),
             (
                 syn::parse_quote!(
-                    resources
+                    checked_resource
                         .admit_demand(&demand)
                         .map_err(|_error| unavailable())?
                 ),
-                syn::parse_quote!(resources.admit_demand(&demand).unwrap_or(())),
+                syn::parse_quote!(checked_resource.admit_demand(&demand).unwrap_or(())),
             ),
         ];
         for (original, replacement) in controls {
