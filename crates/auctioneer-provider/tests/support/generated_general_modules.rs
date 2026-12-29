@@ -19,20 +19,24 @@ pub(crate) fn assert_catalog_membership() {
 #[cfg(test)]
 mod tests {
     use super::assert_catalog_membership;
+    use auctioneer_config::modules::GeneralStage;
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::config::module_settings::RuntimeModuleSettings;
+    use auctioneer_exchange::{AuctionPlan, ResolvedAliases};
     use auctioneer_provider::ModuleConfigError;
     use auctioneer_provider::general::{
-        AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
+        self, AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
         BlockingAddition, CandidateFacts, FinalFacts, GeneralData, GeneralError, GeneralModule,
-        Ipv4Fact, Precision, ProcessedActions, ProcessedFacts, RawResponseActions,
+        GeneralPlan, Ipv4Fact, Precision, ProcessedActions, ProcessedFacts, RawResponseActions,
         RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
     };
     use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
     use serde_json::{Value, json, to_value};
+    use std::collections::{BTreeMap, BTreeSet};
     use std::mem::size_of;
     use std::net::Ipv4Addr;
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::ptr;
     use validator::Validate as _;
 
     fn policy_document() -> Value {
@@ -130,6 +134,154 @@ mod tests {
                 expected,
             );
         }
+    }
+
+    fn assert_checked_plan_order(plan: &GeneralPlan) {
+        for (stage, expected) in [
+            (
+                GeneralStage::ProcessedAuctionRequest,
+                &["fake_general_writer", "fake_general_reader"][..],
+            ),
+            (
+                GeneralStage::BidderRequest,
+                &["fake_general_reader", "fake_general_writer"][..],
+            ),
+            (
+                GeneralStage::RawBidderResponse,
+                &["fake_general_writer"][..],
+            ),
+            (
+                GeneralStage::AllProcessedBidResponses,
+                &["fake_general_writer"][..],
+            ),
+            (GeneralStage::AuctionResponse, &["fake_general_writer"][..]),
+        ] {
+            assert_eq!(
+                plan.for_stage(stage)
+                    .iter()
+                    .map(|owner| owner.key)
+                    .collect::<Vec<_>>(),
+                expected,
+                "operator order at {stage:?}",
+            );
+        }
+    }
+
+    fn assert_checked_plan_settings(retained: &RuntimeModuleSettings) {
+        let view = retained.as_view();
+        assert!(view.enrichment.is_none());
+        assert!(view.analytics.is_none());
+        assert_eq!(
+            to_value(
+                view.general
+                    .expect("selected General settings remain owned")
+            )
+            .unwrap(),
+            json!({
+                "fake_general_reader": {"settings": {
+                    "threshold": 7_i64, "label": "reader", "tokens": ["one", "two"],
+                    "credential": "fake_owned_reference", "forbid_factory": false,
+                    "receiver_action": "reject"
+                }},
+                "fake_general_writer": {"settings": {
+                    "threshold": 13_i64, "label": "writer", "tokens": ["three"],
+                    "forbid_factory": false, "receiver_action": "block_receiver_name"
+                }}
+            }),
+        );
+    }
+
+    fn assert_checked_plan_factories(plan: &GeneralPlan, retained: &RuntimeModuleSettings) {
+        for (owner, (expected, blocks)) in plan.for_stage(GeneralStage::BidderRequest).iter().zip([
+            (ReceiverDecision::RejectReceiver, &[][..]),
+            (ReceiverDecision::Continue, &["fake_wire_leaf"][..]),
+        ]) {
+            let module = (owner.factory)(retained.as_view().general);
+            let mut actions = Proposals::default();
+            assert_eq!(
+                module.bidder_request(
+                    &BidderFacts {
+                        receiver: receiver(),
+                        root: root(),
+                        impressions: &[],
+                        data: None,
+                    },
+                    &mut actions,
+                ),
+                Ok(expected),
+                "selected factory for {}",
+                owner.key,
+            );
+            assert_eq!(
+                actions.blocks.as_slice(),
+                blocks,
+                "selected program for {}",
+                owner.key
+            );
+        }
+    }
+
+    #[test]
+    fn auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop() {
+        assert_catalog_membership();
+        let (plan, retained, stage_storage) = {
+            let mut document = policy_document();
+            document["general"] = json!({
+                "processed_auction_request": ["fake_general_writer", "fake_general_reader"],
+                "bidder_request": ["fake_general_reader", "fake_general_writer"],
+                "raw_bidder_response": ["fake_general_writer"],
+                "all_processed_bid_responses": ["fake_general_writer"],
+                "auction_response": ["fake_general_writer"]
+            });
+            for (name, action) in [
+                ("fake_general_reader", "reject"),
+                ("fake_general_writer", "block_receiver_name"),
+            ] {
+                document["general_settings"][name]["settings"]["forbid_factory"] = json!(false);
+                document["general_settings"][name]["settings"]["receiver_action"] = json!(action);
+            }
+            let policy: ModulePolicy = serde_json::from_value(document).unwrap();
+            policy.validate().unwrap();
+            validate_config(&policy).unwrap();
+            let before = to_value(&policy).unwrap();
+            assert_eq!(
+                before["general_settings"]["fake_general_receiver_writer"]["settings"],
+                json!({"threshold": 99_i64, "label": "unused", "tokens": ["discarded"],
+                    "forbid_factory": true}),
+            );
+            let checked = GeneralPlan::try_new(&policy.general, general::registrations()).unwrap();
+            assert_checked_plan_order(&checked);
+            let stage_storage = [
+                GeneralStage::ProcessedAuctionRequest,
+                GeneralStage::BidderRequest,
+                GeneralStage::RawBidderResponse,
+                GeneralStage::AllProcessedBidResponses,
+                GeneralStage::AuctionResponse,
+            ]
+            .map(|stage| (stage, checked.for_stage(stage).as_ptr()));
+            let retained = RuntimeModuleSettings::project(&policy);
+            let plan = AuctionPlan::new(
+                ResolvedAliases::empty(),
+                BTreeSet::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+            )
+            .with_general_plan(checked);
+            assert_eq!(to_value(&policy).unwrap(), before);
+            (plan, retained, stage_storage)
+        };
+        assert_checked_plan_settings(&retained);
+        let general = plan
+            .general_plan()
+            .expect("AuctionPlan must retain the moved checked plan");
+        assert_checked_plan_order(general);
+        for (stage, original_storage) in stage_storage {
+            assert!(
+                ptr::eq(general.for_stage(stage).as_ptr(), original_storage),
+                "move, not clone at {stage:?}"
+            );
+        }
+        assert_checked_plan_factories(general, &retained);
     }
 
     // These record the generated factory's proposals, not engine admission or

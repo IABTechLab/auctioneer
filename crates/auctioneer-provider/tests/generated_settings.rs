@@ -228,9 +228,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 45 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 46 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -457,7 +457,7 @@ mod tests {
         }
     }
 
-    const EXPECTED_TESTS: [&str; 45] = [
+    const EXPECTED_TESTS: [&str; 46] = [
         "config_callbacks::effective_policy_refuses_linked_module_activation_until_executor_is_installed",
         "config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable",
         "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
@@ -467,6 +467,7 @@ mod tests {
         "generated_general_modules::tests::generated_general_forbidden_constructor_requires_the_exact_sentinel",
         "generated_general_modules::tests::generated_general_instances_do_not_share_programs_or_call_history",
         "generated_general_modules::tests::projected_general_settings_outlive_authoring_policy_and_prune_unselected_owners",
+        "generated_general_modules::tests::auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop",
         "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
         "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
         "generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback",
@@ -519,7 +520,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -541,7 +542,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -555,7 +556,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -578,7 +579,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -586,7 +587,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 45 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 46 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

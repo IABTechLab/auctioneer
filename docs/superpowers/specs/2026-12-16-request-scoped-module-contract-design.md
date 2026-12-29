@@ -1853,6 +1853,19 @@ Qualification/funding remain separate prerequisites, not conferred by
 `GeneralPlan`. This replaces the earlier
 unapproved request-time co-activation proposal, not an additional path.
 
+Ownership implementation detail, 2026-12-28: name the consuming plan builder
+`AuctionPlan::with_general_plan(GeneralPlan) -> Self` and its borrowed accessor
+`general_plan(&self) -> Option<&GeneralPlan>`. The slot is externally private;
+the ordinary bidder-only constructor leaves it absent. Moving a checked plan
+must preserve its five original order buffers without cloning them. Neither
+method grants execution, qualified storage or host capabilities. During staged
+delivery, a direct exchange call with a supplied General plan but no executable
+qualified binding must refuse with the existing unavailable internal category
+before dispatch, rather than silently using the bidder-only path. This bridge
+does not implement the distinct admitted-General missing-host-ceiling no-bid
+contract. Full activation remains closed until the live joins and controllers
+below are complete.
+
 Core moves the owned checked plan into `PreparedState.plan`. It separately
 projects only the active owners' typed settings into request-owned
 `RuntimeModuleSettings`, analogous to its existing `RuntimeBidderSettings`;

@@ -3,8 +3,9 @@
 use crate::context::RequestConstructionLimits;
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_provider::general::{
-    AttributeMedia, BidderActions, BlockingAddition, GeneralError, GeneralMembership,
-    GeneralSelection, ProcessedActions,
+    AttributeMedia, AuctionDecision, BidderActions, BidderFacts, BlockingAddition, GeneralError,
+    GeneralMembership, GeneralModule, GeneralSelection, ProcessedActions, ProcessedFacts,
+    ReceiverDecision,
 };
 use auctioneer_runtime::serialized_json_bytes;
 use serde::Serialize;
@@ -28,6 +29,58 @@ struct Commit<'mask, D> {
     request: BidRequest,
     membership: Option<GeneralSelection<'mask>>,
     decision: D,
+}
+
+/// A discarded invocation exposes neither a request nor a usable selection.
+enum RequestOutcome<'mask, D> {
+    Committed(Commit<'mask, D>),
+    Discarded(GeneralError),
+}
+
+impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'mask, D> {
+    fn from(result: Result<Commit<'mask, D>, GeneralError>) -> Self {
+        match result {
+            Ok(commit) => Self::Committed(commit),
+            Err(error) => Self::Discarded(error),
+        }
+    }
+}
+
+fn processed_request<'mask>(
+    _module: &dyn GeneralModule,
+    _facts: &ProcessedFacts<'_>,
+    prospective: BidRequest,
+    scope: &[ImpressionSlot],
+    membership: &'mask mut [bool],
+    limits: RequestConstructionLimits,
+    may_add_blocking: bool,
+) -> Result<RequestOutcome<'mask, AuctionDecision>, GeneralError> {
+    // Tests-first scaffold: no callback, staged write or committed output.
+    let transaction = RequestTransaction::begin(
+        prospective,
+        scope,
+        Some(membership),
+        limits,
+        may_add_blocking,
+    )?;
+    Ok(transaction
+        .finish(Err(GeneralError::UnsupportedStage))
+        .into())
+}
+
+fn receiver_request(
+    _module: &dyn GeneralModule,
+    _facts: &BidderFacts<'_>,
+    prospective: BidRequest,
+    scope: &[ImpressionSlot],
+    limits: RequestConstructionLimits,
+    may_add_blocking: bool,
+) -> Result<RequestOutcome<'static, ReceiverDecision>, GeneralError> {
+    let transaction =
+        RequestTransaction::begin(prospective, scope, None, limits, may_add_blocking)?;
+    Ok(transaction
+        .finish(Err(GeneralError::UnsupportedStage))
+        .into())
 }
 
 impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
@@ -376,15 +429,24 @@ impl BidderActions for RequestTransaction<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ImpressionSlot, RequestTransaction};
+    use super::{
+        Commit, ImpressionSlot, RequestOutcome, RequestTransaction, processed_request,
+        receiver_request,
+    };
     use crate::context::RequestConstructionLimits;
     use auctioneer_openrtb::types::bid_request::BidRequest;
     use auctioneer_provider::general::{
-        AttributeMedia, AuctionDecision, BidderActions, BlockingAddition, GeneralError,
-        ProcessedActions, ReceiverDecision,
+        AttributeBlocks, AttributeMedia, AuctionDecision, BannerBlocks, BidderActions, BidderFacts,
+        BlockingAddition, GeneralError, ImpressionFacts, ProcessedActions, ProcessedFacts,
+        ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
+    };
+    use auctioneer_provider::test_support::fake_general::{
+        FakeGeneral, FakeGeneralProgram, Predicate, ProcessedProgram, ReceiverProgram,
     };
     use auctioneer_runtime::{json_preflight::preflight, serialized_json_bytes};
     use serde_json::{Value, json};
+    use std::ptr;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const SCOPE: [ImpressionSlot; 2] = [
         ImpressionSlot {
@@ -433,6 +495,467 @@ mod tests {
                 .request,
         )
         .unwrap()
+    }
+
+    const INVOCATION_IMPRESSIONS: [ImpressionFacts<'static>; 2] = [
+        ImpressionFacts {
+            original_index: 7,
+            banner: Some(BannerBlocks {
+                types: Some(&[1]),
+                attributes: Some(&[2]),
+            }),
+            video: Some(AttributeBlocks {
+                attributes: Some(&[3]),
+            }),
+            audio: Some(AttributeBlocks {
+                attributes: Some(&[4]),
+            }),
+            has_native: false,
+        },
+        ImpressionFacts {
+            original_index: 2,
+            banner: Some(BannerBlocks {
+                types: Some(&[]),
+                attributes: None,
+            }),
+            video: None,
+            audio: None,
+            has_native: false,
+        },
+    ];
+
+    const fn invocation_receiver() -> ReceiverFacts<'static> {
+        ReceiverFacts {
+            original_index: 3,
+            requested: "fake_alias",
+            canonical: "fake_bidder",
+        }
+    }
+
+    const INVOCATION_ENTRIES: [RequestedEntryFacts<'static>; 2] = [
+        RequestedEntryFacts {
+            original_index: 0,
+            receiver: invocation_receiver(),
+            impression_index: 7,
+        },
+        RequestedEntryFacts {
+            original_index: 2,
+            receiver: ReceiverFacts {
+                original_index: 4,
+                requested: "fake_other",
+                canonical: "fake_other_bidder",
+            },
+            impression_index: 2,
+        },
+    ];
+
+    const fn invocation_root() -> RootBlocks<'static> {
+        RootBlocks {
+            advertiser_domains: Some(&["before.example"]),
+            app_bundles: None,
+            categories: Some(&["IAB1"]),
+            taxonomy: None,
+        }
+    }
+
+    fn invocation_processed_facts() -> ProcessedFacts<'static> {
+        ProcessedFacts {
+            root: invocation_root(),
+            impressions: &INVOCATION_IMPRESSIONS,
+            requested_entries: &INVOCATION_ENTRIES,
+            data: None,
+        }
+    }
+
+    fn invocation_bidder_facts() -> BidderFacts<'static> {
+        BidderFacts {
+            receiver: invocation_receiver(),
+            root: invocation_root(),
+            impressions: &INVOCATION_IMPRESSIONS,
+            data: None,
+        }
+    }
+
+    fn invocation_request() -> BidRequest {
+        request(json!({"badv":["before.example"], "bcat":["IAB1"]}))
+    }
+
+    fn committed<D>(result: Result<RequestOutcome<'_, D>, GeneralError>) -> Commit<'_, D> {
+        match result.unwrap() {
+            RequestOutcome::Committed(commit) => commit,
+            RequestOutcome::Discarded(_error) => panic!("expected a validated invocation commit"),
+        }
+    }
+
+    fn assert_setup_refusal(
+        bounds: RequestConstructionLimits,
+        scope: &[ImpressionSlot],
+        expected: GeneralError,
+    ) {
+        let calls = AtomicUsize::new(0);
+        let processed = |_facts: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            actions.add_blocking(BlockingAddition::AppBundles(&["com.fake.callback"]))?;
+            Ok(AuctionDecision::Continue)
+        };
+        let bidder = |_facts: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            actions.add_blocking(BlockingAddition::AppBundles(&["com.fake.callback"]))?;
+            Ok(ReceiverDecision::Continue)
+        };
+        let module = FakeGeneral {
+            processed: Some(&processed),
+            bidder: Some(&bidder),
+            ..FakeGeneral::default()
+        };
+        let mut scratch = [true, false, true];
+        assert!(matches!(
+            processed_request(&module, &invocation_processed_facts(), invocation_request(),
+                scope, &mut scratch, bounds, true),
+            Err(error) if error == expected
+        ));
+        assert!(matches!(
+            receiver_request(&module, &invocation_bidder_facts(), invocation_request(),
+                scope, bounds, true),
+            Err(error) if error == expected
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(scratch, [true, false, true]);
+        let processed_commit = committed(processed_request(
+            &module,
+            &invocation_processed_facts(),
+            invocation_request(),
+            &SCOPE,
+            &mut scratch,
+            limits(),
+            true,
+        ));
+        assert_eq!(
+            processed_commit.request.other["bapp"],
+            json!(["com.fake.callback"])
+        );
+        assert_eq!(
+            processed_commit
+                .membership
+                .unwrap()
+                .indices()
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+        let receiver_commit = committed(receiver_request(
+            &module,
+            &invocation_bidder_facts(),
+            invocation_request(),
+            &SCOPE,
+            limits(),
+            true,
+        ));
+        assert_eq!(
+            receiver_commit.request.other["bapp"],
+            json!(["com.fake.callback"])
+        );
+        assert!(receiver_commit.membership.is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn processed_invocation_commits_real_program_blocks_and_entry_masks() {
+        let original = invocation_request();
+        let before = serde_json::to_vec(&original).unwrap();
+        for (program, domains, indices) in [
+            (
+                ProcessedProgram::BlockReceiverNames,
+                json!(["before.example", "fake_alias", "fake_other"]),
+                &[0, 2][..],
+            ),
+            (
+                ProcessedProgram::Exclude {
+                    when: Predicate::Always,
+                    original_index: 2,
+                },
+                json!(["before.example"]),
+                &[0][..],
+            ),
+        ] {
+            let module = FakeGeneral {
+                program: Some(FakeGeneralProgram {
+                    processed: program,
+                    ..FakeGeneralProgram::default()
+                }),
+                ..FakeGeneral::default()
+            };
+            let mut scratch = [true, false, true];
+            let commit = committed(processed_request(
+                &module,
+                &invocation_processed_facts(),
+                invocation_request(),
+                &SCOPE,
+                &mut scratch,
+                limits(),
+                true,
+            ));
+            assert_eq!(commit.decision, AuctionDecision::Continue);
+            assert_eq!(commit.request.other["badv"], domains);
+            assert_eq!(commit.request.other["bcat"], json!(["IAB1"]));
+            assert_eq!(
+                commit.membership.unwrap().indices().collect::<Vec<_>>(),
+                indices
+            );
+            assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn request_invocations_preserve_valid_explicit_rejections() {
+        let module = FakeGeneral {
+            program: Some(FakeGeneralProgram {
+                processed: ProcessedProgram::Reject {
+                    when: Predicate::Always,
+                },
+                receiver: ReceiverProgram::Reject {
+                    when: Predicate::Always,
+                },
+                ..FakeGeneralProgram::default()
+            }),
+            ..FakeGeneral::default()
+        };
+        let mut scratch = [true, false, true];
+        let processed = committed(processed_request(
+            &module,
+            &invocation_processed_facts(),
+            invocation_request(),
+            &SCOPE,
+            &mut scratch,
+            limits(),
+            false,
+        ));
+        assert_eq!(processed.decision, AuctionDecision::RejectAuction);
+        assert_eq!(
+            processed.membership.unwrap().indices().collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert_eq!(
+            serde_json::to_value(processed.request).unwrap(),
+            serde_json::to_value(invocation_request()).unwrap()
+        );
+        let receiver = committed(receiver_request(
+            &module,
+            &invocation_bidder_facts(),
+            invocation_request(),
+            &SCOPE,
+            limits(),
+            false,
+        ));
+        assert_eq!(receiver.decision, ReceiverDecision::RejectReceiver);
+        assert!(receiver.membership.is_none());
+        assert_eq!(
+            serde_json::to_value(receiver.request).unwrap(),
+            serde_json::to_value(invocation_request()).unwrap()
+        );
+    }
+
+    #[test]
+    fn request_invocations_discard_callback_errors_after_valid_actions() {
+        let original = invocation_request();
+        let before = serde_json::to_vec(&original).unwrap();
+        let live_membership = [true, false, true];
+        let mut scratch = live_membership;
+        let calls = AtomicUsize::new(0);
+        let processed_facts = invocation_processed_facts();
+        let bidder_facts = invocation_bidder_facts();
+        let processed = |facts: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
+            assert!(ptr::eq(facts, &processed_facts));
+            calls.fetch_add(1, Ordering::SeqCst);
+            actions.add_blocking(BlockingAddition::AppBundles(&["com.fake.discarded"]))?;
+            actions.exclude(&[2])?;
+            Err(GeneralError::UnsupportedStage)
+        };
+        let bidder = |facts: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
+            assert!(ptr::eq(facts, &bidder_facts));
+            calls.fetch_add(1, Ordering::SeqCst);
+            actions.add_blocking(BlockingAddition::AppBundles(&["com.fake.discarded"]))?;
+            Err(GeneralError::UnsupportedStage)
+        };
+        let module = FakeGeneral {
+            processed: Some(&processed),
+            bidder: Some(&bidder),
+            ..FakeGeneral::default()
+        };
+        assert!(matches!(
+            processed_request(
+                &module,
+                &processed_facts,
+                invocation_request(),
+                &SCOPE,
+                &mut scratch,
+                limits(),
+                true
+            ),
+            Ok(RequestOutcome::Discarded(GeneralError::UnsupportedStage))
+        ));
+        assert!(matches!(
+            receiver_request(
+                &module,
+                &bidder_facts,
+                invocation_request(),
+                &SCOPE,
+                limits(),
+                true
+            ),
+            Ok(RequestOutcome::Discarded(GeneralError::UnsupportedStage))
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            scratch,
+            [true, false, false],
+            "only detached scratch changed"
+        );
+        assert_eq!(live_membership, [true, false, true]);
+        assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+    }
+
+    #[test]
+    fn processed_invocation_sticky_taint_overrides_later_rejection() {
+        let original = invocation_request();
+        let before = serde_json::to_vec(&original).unwrap();
+        let live_membership = [true, false, true];
+        let mut scratch = live_membership;
+        let calls = AtomicUsize::new(0);
+        let hook = |_facts: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            actions.add_blocking(BlockingAddition::AppBundles(&["com.fake.discarded"]))?;
+            actions.exclude(&[2])?;
+            let _ignored = actions.add_blocking(BlockingAddition::Categories {
+                taxonomy: 2,
+                values: &["100"],
+            });
+            assert_eq!(actions.exclude(&[0]), Err(GeneralError::TaxonomyConflict));
+            Ok(AuctionDecision::RejectAuction)
+        };
+        let module = FakeGeneral {
+            processed: Some(&hook),
+            ..FakeGeneral::default()
+        };
+        assert!(matches!(
+            processed_request(
+                &module,
+                &invocation_processed_facts(),
+                invocation_request(),
+                &SCOPE,
+                &mut scratch,
+                limits(),
+                true
+            ),
+            Ok(RequestOutcome::Discarded(GeneralError::TaxonomyConflict))
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(scratch, [true, false, false]);
+        assert_eq!(live_membership, [true, false, true]);
+        assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+    }
+
+    #[test]
+    fn receiver_invocation_commits_only_its_scope_and_discards_foreign_actions() {
+        let original = invocation_request();
+        let before = serde_json::to_vec(&original).unwrap();
+        let scope = [ImpressionSlot {
+            original_index: 2,
+            request_index: 0,
+        }];
+        let mut facts = invocation_bidder_facts();
+        facts.impressions = &INVOCATION_IMPRESSIONS[1..];
+        for (target, may_write, discard) in [(2, true, false), (7, true, true), (2, false, true)] {
+            let calls = AtomicUsize::new(0);
+            let hook = |received: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
+                assert!(ptr::eq(received, &facts));
+                assert_eq!(received.impressions.len(), 1);
+                assert_eq!(received.impressions[0].original_index, 2);
+                assert_eq!(received.receiver.requested, "fake_alias");
+                calls.fetch_add(1, Ordering::SeqCst);
+                let _ignored = actions.add_blocking(BlockingAddition::BannerTypes {
+                    impression_index: target,
+                    values: &[4],
+                });
+                let later = actions.add_blocking(BlockingAddition::AdvertiserDomains(&[received
+                    .receiver
+                    .requested]));
+                if discard {
+                    assert_eq!(later, Err(GeneralError::InvalidAction));
+                    Ok(ReceiverDecision::RejectReceiver)
+                } else {
+                    later?;
+                    Ok(ReceiverDecision::Continue)
+                }
+            };
+            let module = FakeGeneral {
+                bidder: Some(&hook),
+                ..FakeGeneral::default()
+            };
+            let mut prospective = invocation_request();
+            let _removed = prospective.imp.remove(0);
+            assert_eq!(
+                serde_json::to_value(&prospective).unwrap()["imp"][0]["banner"]["btype"],
+                json!([])
+            );
+            let outcome =
+                receiver_request(&module, &facts, prospective, &scope, limits(), may_write);
+            if discard {
+                assert!(matches!(
+                    outcome,
+                    Ok(RequestOutcome::Discarded(GeneralError::InvalidAction))
+                ));
+            } else {
+                let commit = committed(outcome);
+                assert_eq!(commit.decision, ReceiverDecision::Continue);
+                assert!(commit.membership.is_none());
+                let result = serde_json::to_value(commit.request).unwrap();
+                assert_eq!(result["badv"], json!(["before.example", "fake_alias"]));
+                assert_eq!(result["imp"].as_array().unwrap().len(), 1);
+                assert_eq!(result["imp"][0]["id"], "fake_two");
+                assert_eq!(result["imp"][0]["banner"]["btype"], json!([4_i64]));
+            }
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn request_invocation_capacity_refuses_before_callback() {
+        let input = invocation_request();
+        for bounds in [
+            RequestConstructionLimits {
+                max_nodes: preflight(&input, u64::MAX, 128)
+                    .unwrap()
+                    .nodes
+                    .checked_sub(1)
+                    .unwrap(),
+                ..limits()
+            },
+            RequestConstructionLimits {
+                max_serialized_bytes: serialized_json_bytes(&input)
+                    .unwrap()
+                    .checked_sub(1)
+                    .unwrap(),
+                ..limits()
+            },
+        ] {
+            assert_setup_refusal(bounds, &SCOPE, GeneralError::CapacityUnavailable);
+        }
+    }
+
+    #[test]
+    fn request_invocation_scope_refuses_before_callback() {
+        let scope = [
+            ImpressionSlot {
+                original_index: 7,
+                request_index: 0,
+            },
+            ImpressionSlot {
+                original_index: 2,
+                request_index: 0,
+            },
+        ];
+        assert_setup_refusal(limits(), &scope, GeneralError::InvalidAction);
     }
 
     #[test]

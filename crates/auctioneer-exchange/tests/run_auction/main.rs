@@ -251,6 +251,83 @@ mod tests {
 
     const RESPONSE_BIDDERS: &[&str] = &["fake_aaa", "fake_bb", "fake_ccc", "fake_bmmmmm"];
 
+    #[test]
+    fn direct_general_plan_refuses_missing_execution_qualification_before_dispatch() {
+        use auctioneer_config_data::modules::GeneralStages;
+        use auctioneer_exchange::AuctionError;
+        use auctioneer_provider::general::GeneralPlan;
+
+        const ENDPOINT: &str = "https://fake.example.test/auction";
+        for supplied in [false, true] {
+            let mut registry = BidderRegistry::new();
+            registry
+                .register(leak_info("fake_bb", ENDPOINT), Box::<FakeBidder>::default())
+                .unwrap();
+            let request = prepare(
+                serde_json::from_value(json!({
+                    "id": "fake_module_admission", "site": {"id": "fake_site"},
+                    "regs": {"gdpr": 0_i32},
+                    "imp": [{"id": "fake_imp", "banner": {"w": 300_i32, "h": 250_i32},
+                        "ext": {"bidder": {"fake_bb": {}}}}]
+                }))
+                .unwrap(),
+                &RequestHeaders::default(),
+                &IMP_CAP_NOT_UNDER_TEST,
+            )
+            .unwrap();
+            let before = serde_json::to_value(&*request).unwrap();
+            let host = host_with_caps(1000, 2000);
+            let config = AccountConfig::default();
+            let account = ResolvedAccount {
+                id: "fake_publisher".into(),
+                source: AccountSource::DefaultFallback,
+                config: &config,
+            };
+            let fanout = EndpointFanout::default();
+            let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+            let rng = SeededRng::new(42);
+            let ctx = AuctionContext::with_request_start(
+                clock.now_monotonic(),
+                &host,
+                &account,
+                &registry,
+                &fanout,
+                &clock,
+                &rng,
+                GvlStore::baked(),
+                Gcl::baked(),
+                clock.now(),
+                false,
+            );
+            let mut plan = AuctionPlan::new(
+                ResolvedAliases::empty(),
+                BTreeSet::new(),
+                response_budgets(ctx.bidders, ctx.host),
+                BTreeMap::new(),
+            );
+            if supplied {
+                let checked = GeneralPlan::try_new(&GeneralStages::default(), &[]).unwrap();
+                plan = plan.with_general_plan(checked);
+            }
+            let result = block_on(run_auction(
+                &request,
+                &ctx,
+                &plan,
+                &mut DisclosureAudit::default(),
+            ));
+            if supplied {
+                assert!(matches!(result, Err(AuctionError::Internal(message))
+                    if message == "module execution is unavailable"));
+                assert!(fanout.0.lock().unwrap().is_empty());
+            } else {
+                let response = result.unwrap().into_bid_response().unwrap();
+                assert_eq!(response.id, "fake_module_admission");
+                assert_eq!(fanout.0.lock().unwrap().as_slice(), [ENDPOINT]);
+            }
+            assert_eq!(serde_json::to_value(&*request).unwrap(), before);
+        }
+    }
+
     fn auction_with_bidder_response(body: &[u8]) -> BidResponse {
         let mut registry = BidderRegistry::new();
         let endpoint = "https://bidder.example.test/openrtb";

@@ -1297,9 +1297,19 @@ No new setting; LMT/TCF settings and #180's defaults ownership stay unchanged.
   opt-out data restrictions and prove required-UFPD refusal against an
   optional positive. The existing CCPA tuple's user-FPD expectation alone
   changes true to false by explicit maintainer approval.
-- [ ] Obtain full hosted GREEN and reply to the original privacy thread with
+- [x] Obtain full hosted GREEN and reply to the original privacy thread with
   exact executed case names/result lines. Do not call a dependent build test
   execution or claim bidder-section decoding shipped.
+
+Verified at `afe3167cb73ec3edc07c86c85d1071c44cc033a6`: all 25 hosted checks
+passed. Workspace-default job `162086780165`, run `52400264228`, executed the
+host/account/channel-disabled controls and all fourteen new privacy cases:
+`test result: ok. 353 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.55s`.
+The schema owner `162086779882` separately completed 1,180 source cases,
+350 compiler controls and both strict conformance Clippy passes with exit 0.
+The original privacy thread has the scoped verified reply; it remains open
+for REVIEWER. Live controllers and whole-feature acceptance are not closed
+by this component verification.
 
 The privacy tests-first checkpoint has fourteen new inline controls, each
 checking the General disclosure and both real recipient roles. The GPP
@@ -2240,16 +2250,16 @@ than cancelling this completed run or claiming its matrix was GREEN.
   actual profile and receipt joins remain mandatory. Also reject actual selected
   initialized settings larger than the complete Context total: this is only a
   necessary consistency floor, never a substitute for its qualification.
-  - [ ] Add a pure checked selected list-cell measurement through the same
+  - [x] Add a pure checked selected list-cell measurement through the same
     generated SettingsMap owner, preserving the existing byte query and its
     list-cell storage contribution. Empty strings contribute cells; unselected
     fields and source spare capacity contribute nothing to selected demand.
-  - [ ] Publish domain-identity and demand-boundary controls in the existing
+  - [x] Publish domain-identity and demand-boundary controls in the existing
     provider/core units and actual settings compiler consumer. Vary every
     independent dimension, cover equality/one-over/overflow, count one owner
     across multiple stages once, and retain every original matcher/profile
     assertion and resource variant.
-  - [ ] Implement exact expected/record domain matching and borrowed-policy
+  - [x] Implement exact expected/record domain matching and borrowed-policy
     demand construction after hosted RED. Reuse one role/name selector for
     measurement and projection; no caller-authored count record may authorize
     itself, and no constructor, secret lookup or clone runs during measurement.
@@ -2354,6 +2364,31 @@ than cancelling this completed run or claiming its matrix was GREEN.
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
 
+Move-owned plan batch, 2026-12-28, frozen before hosted execution: add the
+externally private General slot through `AuctionPlan::with_general_plan` and
+`general_plan`. Publish a safe empty builder/accessor scaffold first. The
+existing copied-core consumer gains exactly
+`auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop`:
+check all five stage orders, repeated-stage owner reuse, exact selected values,
+unselected-owner pruning and canonical factory behavior after destroying the
+authoring policy. Compare every moved order-buffer pointer independently to
+the original, proving a move rather than allocating a plan clone. Retain all
+45 previous child cases and all 25 parent controls; the child census becomes
+46, the resource-only filtered count 46 and its zero-test negative 47.
+Bidder-only plan construction remains an independent absent-slot positive.
+
+The existing direct exchange target also gains
+`direct_general_plan_refuses_missing_execution_qualification_before_dispatch`.
+With identical request/registry/host input, ordinary construction must still
+dispatch to the real fake endpoint; supplying the checked plan without an
+executable qualified binding must refuse before dispatch, preserving the
+caller request. This avoids exposing a silently ignored public slot while
+controllers remain staged. After actual assertion RED, install the private
+move-owned field and fail-closed bridge, retaining the exact source prefix
+and its refusal/completion controls. No activation, new resource number or
+physical qualification follows from this ownership component; full prepared
+execution after authoring destruction remains a separate required case.
+
 Request-action transaction batch, 2026-12-28: add the private
 `general/blocking.rs` owner with inline unit controls through the existing
 exchange unit binary. It consumes an already funded detached request and
@@ -2379,6 +2414,35 @@ the source and live committed request: no partially successful transaction
 is a substitute for case (a)'s whole-invocation discard. A tests-first
 refusal scaffold must reach real assertion RED before implementing additions.
 These private controls do not certify physical allocation or wire controllers.
+
+Request invocation composition, 2026-12-28: wire the actual canonical
+General callbacks to the existing detached transaction in the same owner.
+The engine supplies an already funded, move-owned prospective request; the
+adapter must not clone a whole typed request. Setup/capacity errors are outer
+refusals before invocation, not callback skips. After invocation, only an
+explicit validated commit exposes the owned request, membership and decision.
+Callback failure or sticky action taint exposes none of those outputs; a later
+rejection cannot rescue an invalid action. Temporary membership scratch may
+have changed, but it is not the committed live selection. The original caller
+request and live membership remain unchanged. Reuse the same finite fake
+programs or request-local callbacks, not a second fake or bidder identity.
+Freeze seven new inline cases before hosted execution, retaining every prior
+transaction assertion:
+
+- `processed_invocation_commits_real_program_blocks_and_entry_masks`
+- `request_invocations_preserve_valid_explicit_rejections`
+- `request_invocations_discard_callback_errors_after_valid_actions`
+- `processed_invocation_sticky_taint_overrides_later_rejection`
+- `receiver_invocation_commits_only_its_scope_and_discards_foreign_actions`
+- `request_invocation_capacity_refuses_before_callback`
+- `request_invocation_scope_refuses_before_callback`
+
+The initial no-callback adapters may reuse the already proved setup kernel,
+but return no commit. Require actual hosted callback/effect assertion RED
+before implementing invocation. Same-program valid setups accompany refusal
+controls. These are private composition checks, not live driver integration,
+physical heap bounds, permission to construct before authorization or a waiver
+of the source/receipt/host requirements below.
 
 Actual transaction RED at `6afc5223`, hosted secure job `161583590194`,
 run `52251453243`: the existing command
@@ -3204,6 +3268,35 @@ Publish against a fail-closed scaffold and require actual intended hosted
 RED before its semantic implementation. Preserve these controls for GREEN;
 they do not replace the copied-core three-stage execution, callback/fence,
 funding or no-I/O acceptance. No Task-9 completion follows from this seed.
+
+Response invocation batch, 2026-12-28, frozen before hosted execution: compose
+the same selection transaction with the canonical fake's real raw/aggregate
+callbacks and final observer, without cloning a typed request or allocating
+another candidate tree. Keep setup/capacity refusal outside the callback's
+discard-and-continue outcome. Only a successful explicit commit exposes a
+mask; cleared scratch after an error is never a committed all-drop selection.
+Require exact original candidate scope and raw receiver binding before any
+callback. Final observation has no result-replacement or veto channel.
+All ten current selection units remain, with eleven new inline controls:
+
+- `raw_controller_commits_original_candidate_mask`
+- `aggregate_controller_commits_original_candidate_mask`
+- `response_controllers_discard_callback_error_after_valid_action`
+- `response_controllers_discard_ignored_invalid_action`
+- `response_controllers_do_not_resurrect_or_renumber_candidates`
+- `response_controllers_commit_a_valid_empty_selection`
+- `raw_controller_refuses_foreign_receiver_before_callback`
+- `response_controllers_refuse_workspace_length_before_callback`
+- `response_controllers_refuse_duplicate_or_mismatched_scope_before_callback`
+- `final_controller_observes_selected_facts_without_mutation`
+- `final_controller_discards_callback_error_without_veto`
+
+Publish the no-callback/no-commit scaffolds alongside these cases and require
+actual hosted assertion RED before their semantic replacement. Private
+composition does not grant serving activation or replace the ordered live
+driver, qualified work/funding fences, canonical fact construction, completed
+decoded-response ownership or copied-core acceptance below. Do not add a
+per-candidate deadline gate or change any prior selection assertion.
 
 - [ ] Run bounded synchronous General hooks after collection at all three
   response stages, retaining the single decoded charge and normal selection.

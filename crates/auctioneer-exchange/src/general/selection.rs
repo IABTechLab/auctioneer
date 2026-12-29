@@ -1,6 +1,54 @@
 //! One prepaid, tainting selection transaction for response-stage masks.
 
-use auctioneer_provider::general::{AggregateActions, GeneralError, RawResponseActions};
+use auctioneer_provider::general::{
+    AggregateActions, AggregateFacts, FinalFacts, GeneralError, GeneralModule, RawResponseActions,
+    RawResponseFacts,
+};
+
+/// Only an explicit commit exposes a mask; discarded scratch is never a selection.
+#[derive(Debug, Eq, PartialEq)]
+enum ResponseOutcome<'scratch> {
+    Committed(&'scratch [bool]),
+    Discarded(GeneralError),
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum ObservationOutcome {
+    Observed,
+    Discarded(GeneralError),
+}
+
+fn raw_response<'scratch>(
+    _module: &dyn GeneralModule,
+    _facts: &RawResponseFacts<'_>,
+    scope: &[usize],
+    keep: &'scratch mut [bool],
+) -> Result<ResponseOutcome<'scratch>, GeneralError> {
+    // Tests-first scaffold: reuse the existing setup/discard kernel without a callback.
+    let selection = Selection::new(scope, keep)?;
+    match selection.finish(Err(GeneralError::UnsupportedStage)) {
+        Ok(mask) => Ok(ResponseOutcome::Committed(mask)),
+        Err(error) => Ok(ResponseOutcome::Discarded(error)),
+    }
+}
+
+fn aggregate_response<'scratch>(
+    _module: &dyn GeneralModule,
+    _facts: &AggregateFacts<'_>,
+    scope: &[usize],
+    keep: &'scratch mut [bool],
+) -> Result<ResponseOutcome<'scratch>, GeneralError> {
+    // Tests-first scaffold: reuse the existing setup/discard kernel without a callback.
+    let selection = Selection::new(scope, keep)?;
+    match selection.finish(Err(GeneralError::UnsupportedStage)) {
+        Ok(mask) => Ok(ResponseOutcome::Committed(mask)),
+        Err(error) => Ok(ResponseOutcome::Discarded(error)),
+    }
+}
+
+fn observe_final(_module: &dyn GeneralModule, _facts: &FinalFacts<'_>) -> ObservationOutcome {
+    ObservationOutcome::Discarded(GeneralError::UnsupportedStage)
+}
 
 struct Selection<'scope, 'scratch> {
     scope: &'scope [usize],
@@ -88,11 +136,84 @@ impl AggregateActions for Selection<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::Selection;
-    use auctioneer_provider::general::{AggregateActions, GeneralError, RawResponseActions};
+    use super::{
+        ObservationOutcome, ResponseOutcome, Selection, aggregate_response, observe_final,
+        raw_response,
+    };
+    use auctioneer_config_data::types::MediaType;
+    use auctioneer_provider::general::{
+        AggregateActions, AggregateFacts, CandidateFacts, FinalFacts, GeneralError, GeneralModule,
+        RawResponseActions, RawResponseFacts, ReceiverFacts,
+    };
+    use auctioneer_provider::test_support::fake_general::{
+        FakeGeneral, FakeGeneralProgram, SelectionProgram,
+    };
     use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const SCOPE: [usize; 4] = [7, 2, 11, 4];
+
+    #[derive(Clone, Copy)]
+    enum ResponseStage {
+        Raw,
+        Aggregate,
+    }
+
+    fn receiver() -> ReceiverFacts<'static> {
+        ReceiverFacts {
+            original_index: 3,
+            requested: "fake_alias",
+            canonical: "fake_bidder",
+        }
+    }
+
+    fn candidate(original_index: usize) -> CandidateFacts<'static> {
+        CandidateFacts {
+            original_index,
+            receiver: receiver(),
+            impression_index: 5,
+            media: MediaType::Banner,
+            advertiser_domains: Some(&["advertiser.example"]),
+            categories: Some(&["IAB1"]),
+            taxonomy: Some(1),
+            attributes: Some(&[2]),
+            deal_id: Some("fake_deal"),
+        }
+    }
+
+    fn candidates() -> [CandidateFacts<'static>; 4] {
+        [candidate(7), candidate(2), candidate(11), candidate(4)]
+    }
+
+    fn invoke_response<'scratch>(
+        stage: ResponseStage,
+        module: &dyn GeneralModule,
+        input: &[CandidateFacts<'_>],
+        scope: &[usize],
+        scratch: &'scratch mut [bool],
+    ) -> Result<ResponseOutcome<'scratch>, GeneralError> {
+        match stage {
+            ResponseStage::Raw => raw_response(
+                module,
+                &RawResponseFacts {
+                    receiver: receiver(),
+                    candidates: input,
+                    blocking_state: None,
+                },
+                scope,
+                scratch,
+            ),
+            ResponseStage::Aggregate => aggregate_response(
+                module,
+                &AggregateFacts {
+                    candidates: input,
+                    blocking_states: &[],
+                },
+                scope,
+                scratch,
+            ),
+        }
+    }
 
     #[test]
     fn unmodified_selection_preserves_original_scope_and_prepaid_storage() {
@@ -269,5 +390,487 @@ mod tests {
             aggregate.finish(Ok(())).unwrap(),
             [false, false, true, false]
         );
+    }
+
+    #[test]
+    fn raw_controller_commits_original_candidate_mask() {
+        let input = candidates();
+        let observed = AtomicBool::new(false);
+        let hook = |facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
+            observed.store(
+                facts.receiver.original_index == 3
+                    && facts.receiver.requested == "fake_alias"
+                    && facts.receiver.canonical == "fake_bidder"
+                    && facts.candidates.len() == 4
+                    && facts.candidates[2].original_index == 11,
+                Ordering::Relaxed,
+            );
+            actions.restrict_to(&[4, 7])
+        };
+        let module = FakeGeneral {
+            raw_response: Some(&hook),
+            ..FakeGeneral::default()
+        };
+        let mut scratch = [false; 4];
+        let storage = scratch.as_ptr();
+        assert_eq!(input.len(), 4);
+        assert_eq!(input[0].original_index, 7);
+        assert_eq!(input[3].original_index, 4);
+        assert!(!observed.load(Ordering::Relaxed));
+        let outcome = invoke_response(ResponseStage::Raw, &module, &input, &SCOPE, &mut scratch)
+            .expect("valid raw setup");
+        assert_eq!(
+            outcome,
+            ResponseOutcome::Committed(&[true, false, false, true])
+        );
+        let ResponseOutcome::Committed(mask) = outcome else {
+            panic!("a valid selection must commit its mask");
+        };
+        assert!(ptr::eq(mask.as_ptr(), storage));
+        assert!(observed.load(Ordering::Relaxed));
+        assert_eq!(input[0].original_index, 7);
+        assert_eq!(input[3].original_index, 4);
+    }
+
+    #[test]
+    fn aggregate_controller_commits_original_candidate_mask() {
+        let mut input = candidates();
+        input[1].receiver = ReceiverFacts {
+            original_index: 8,
+            requested: "fake_other_alias",
+            canonical: "fake_other_bidder",
+        };
+        let observed = AtomicBool::new(false);
+        let hook = |facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
+            observed.store(
+                facts.candidates.len() == 4
+                    && facts.candidates[1].receiver.original_index == 8
+                    && facts.candidates[2].original_index == 11,
+                Ordering::Relaxed,
+            );
+            actions.restrict_to(&[11, 2])
+        };
+        let module = FakeGeneral {
+            aggregate: Some(&hook),
+            ..FakeGeneral::default()
+        };
+        let mut scratch = [false; 4];
+        let storage = scratch.as_ptr();
+        assert_eq!(input.len(), 4);
+        assert_eq!(input[1].original_index, 2);
+        assert_eq!(input[1].receiver.original_index, 8);
+        assert!(!observed.load(Ordering::Relaxed));
+        let outcome = invoke_response(
+            ResponseStage::Aggregate,
+            &module,
+            &input,
+            &SCOPE,
+            &mut scratch,
+        )
+        .expect("valid aggregate setup");
+        assert_eq!(
+            outcome,
+            ResponseOutcome::Committed(&[false, true, true, false])
+        );
+        let ResponseOutcome::Committed(mask) = outcome else {
+            panic!("a valid aggregate selection must commit its mask");
+        };
+        assert!(ptr::eq(mask.as_ptr(), storage));
+        assert!(observed.load(Ordering::Relaxed));
+        assert_eq!(input[1].original_index, 2);
+        assert_eq!(input[1].receiver.original_index, 8);
+    }
+
+    #[test]
+    fn response_controllers_discard_callback_error_after_valid_action() {
+        for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {
+            let input = candidates();
+            let observed = AtomicBool::new(false);
+            let raw = |_facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
+                actions.exclude(&[2, 4])?;
+                observed.store(true, Ordering::Relaxed);
+                Err(GeneralError::CapacityUnavailable)
+            };
+            let aggregate = |_facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
+                actions.exclude(&[2, 4])?;
+                observed.store(true, Ordering::Relaxed);
+                Err(GeneralError::CapacityUnavailable)
+            };
+            let module = FakeGeneral {
+                raw_response: Some(&raw),
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            };
+            let mut committed = [true; 4];
+            let mut scratch = [false; 4];
+            assert_eq!(committed, [true, true, true, true]);
+            assert_eq!(input[1].original_index, 2);
+            assert_eq!(input[3].original_index, 4);
+            match invoke_response(stage, &module, &input, &SCOPE, &mut scratch)
+                .expect("callback errors are not setup failures")
+            {
+                ResponseOutcome::Committed(mask) => committed.copy_from_slice(mask),
+                ResponseOutcome::Discarded(error) => {
+                    assert_eq!(error, GeneralError::CapacityUnavailable);
+                }
+            };
+            assert!(observed.load(Ordering::Relaxed));
+            assert_eq!(scratch, [false, false, false, false]);
+            assert_eq!(committed, [true, true, true, true]);
+            assert_eq!(input[1].original_index, 2);
+            assert_eq!(input[3].original_index, 4);
+        }
+    }
+
+    #[test]
+    fn response_controllers_discard_ignored_invalid_action() {
+        for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {
+            let input = candidates();
+            let observed = AtomicBool::new(false);
+            let raw = |_facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
+                actions.restrict_to(&[7, 11])?;
+                let _ignored = actions.exclude(&[99]);
+                observed.store(true, Ordering::Relaxed);
+                Ok(())
+            };
+            let aggregate = |_facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
+                actions.restrict_to(&[7, 11])?;
+                let _ignored = actions.exclude(&[99]);
+                observed.store(true, Ordering::Relaxed);
+                Ok(())
+            };
+            let module = FakeGeneral {
+                raw_response: Some(&raw),
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            };
+            let mut committed = [true; 4];
+            let mut scratch = [false; 4];
+            assert_eq!(committed, [true, true, true, true]);
+            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[2].original_index, 11);
+            match invoke_response(stage, &module, &input, &SCOPE, &mut scratch)
+                .expect("invalid callback actions are not setup failures")
+            {
+                ResponseOutcome::Committed(mask) => committed.copy_from_slice(mask),
+                ResponseOutcome::Discarded(error) => {
+                    assert_eq!(error, GeneralError::InvalidAction);
+                }
+            };
+            assert!(observed.load(Ordering::Relaxed));
+            assert_eq!(scratch, [false, false, false, false]);
+            assert_eq!(committed, [true, true, true, true]);
+            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[2].original_index, 11);
+        }
+    }
+
+    #[test]
+    fn response_controllers_do_not_resurrect_or_renumber_candidates() {
+        for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {
+            let input = candidates();
+            let raw = |_facts: &RawResponseFacts<'_>, actions: &mut dyn RawResponseActions| {
+                actions.restrict_to(&[11, 7])?;
+                actions.exclude(&[7])?;
+                actions.restrict_to(&[4, 11, 7])
+            };
+            let aggregate = |_facts: &AggregateFacts<'_>, actions: &mut dyn AggregateActions| {
+                actions.restrict_to(&[11, 7])?;
+                actions.exclude(&[7])?;
+                actions.restrict_to(&[4, 11, 7])
+            };
+            let module = FakeGeneral {
+                raw_response: Some(&raw),
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            };
+            let mut scratch = [false; 4];
+            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[1].original_index, 2);
+            assert_eq!(input[2].original_index, 11);
+            assert_eq!(input[3].original_index, 4);
+            assert_eq!(
+                invoke_response(stage, &module, &input, &SCOPE, &mut scratch),
+                Ok(ResponseOutcome::Committed(&[false, false, true, false]))
+            );
+            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[1].original_index, 2);
+            assert_eq!(input[2].original_index, 11);
+            assert_eq!(input[3].original_index, 4);
+        }
+    }
+
+    #[test]
+    fn response_controllers_commit_a_valid_empty_selection() {
+        let input = [candidate(11)];
+        let module = FakeGeneral {
+            program: Some(FakeGeneralProgram {
+                raw_response: SelectionProgram::Exclude(11),
+                aggregate: SelectionProgram::Exclude(11),
+                ..FakeGeneralProgram::default()
+            }),
+            ..FakeGeneral::default()
+        };
+        for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {
+            let mut scratch = [false];
+            assert_eq!(input.len(), 1);
+            assert_eq!(input[0].original_index, 11);
+            assert_eq!(
+                invoke_response(stage, &module, &input, &[11], &mut scratch),
+                Ok(ResponseOutcome::Committed(&[false]))
+            );
+            assert_eq!(input.len(), 1);
+            assert_eq!(input[0].original_index, 11);
+        }
+    }
+
+    #[test]
+    fn raw_controller_refuses_foreign_receiver_before_callback() {
+        let input = candidates();
+        let called = AtomicBool::new(false);
+        let hook = |_facts: &RawResponseFacts<'_>, _actions: &mut dyn RawResponseActions| {
+            called.store(true, Ordering::Relaxed);
+            Ok(())
+        };
+        let module = FakeGeneral {
+            raw_response: Some(&hook),
+            ..FakeGeneral::default()
+        };
+        assert_eq!(input[0].receiver.original_index, 3);
+        assert_eq!(input[0].receiver.requested, "fake_alias");
+        assert_eq!(input[0].receiver.canonical, "fake_bidder");
+        for foreign_receiver in [
+            ReceiverFacts {
+                original_index: 8,
+                ..receiver()
+            },
+            ReceiverFacts {
+                requested: "fake_other_alias",
+                ..receiver()
+            },
+            ReceiverFacts {
+                canonical: "fake_other_bidder",
+                ..receiver()
+            },
+        ] {
+            let facts = RawResponseFacts {
+                receiver: foreign_receiver,
+                candidates: &input,
+                blocking_state: None,
+            };
+            let mut scratch = [true, false, true, false];
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(
+                raw_response(&module, &facts, &SCOPE, &mut scratch),
+                Err(GeneralError::InvalidAction)
+            );
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(scratch, [true, false, true, false]);
+            assert_eq!(input[0].receiver.original_index, 3);
+            assert_eq!(input[0].receiver.requested, "fake_alias");
+            assert_eq!(input[0].receiver.canonical, "fake_bidder");
+            let valid_facts = RawResponseFacts {
+                receiver: receiver(),
+                candidates: &input,
+                blocking_state: None,
+            };
+            assert_eq!(
+                raw_response(&module, &valid_facts, &SCOPE, &mut scratch),
+                Ok(ResponseOutcome::Committed(&[true, true, true, true]))
+            );
+            assert!(called.load(Ordering::Relaxed));
+            called.store(false, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn response_controllers_refuse_workspace_length_before_callback() {
+        let input = candidates();
+        for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {
+            let called = AtomicBool::new(false);
+            let raw = |_facts: &RawResponseFacts<'_>, _actions: &mut dyn RawResponseActions| {
+                called.store(true, Ordering::Relaxed);
+                Ok(())
+            };
+            let aggregate = |_facts: &AggregateFacts<'_>, _actions: &mut dyn AggregateActions| {
+                called.store(true, Ordering::Relaxed);
+                Ok(())
+            };
+            let module = FakeGeneral {
+                raw_response: Some(&raw),
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            };
+            let mut short = [true, false, true];
+            let mut long = [true, false, true, false, true];
+            assert_eq!(input.len(), 4);
+            assert_eq!(short, [true, false, true]);
+            assert_eq!(long, [true, false, true, false, true]);
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(
+                invoke_response(stage, &module, &input, &SCOPE, &mut short),
+                Err(GeneralError::CapacityUnavailable)
+            );
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(short, [true, false, true]);
+            assert_eq!(
+                invoke_response(stage, &module, &input, &SCOPE, &mut long),
+                Err(GeneralError::CapacityUnavailable)
+            );
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(short, [true, false, true]);
+            assert_eq!(long, [true, false, true, false, true]);
+            assert_eq!(input.len(), 4);
+            let mut valid_scratch = [true, false, true, false];
+            assert_eq!(valid_scratch, [true, false, true, false]);
+            assert_eq!(
+                invoke_response(stage, &module, &input, &SCOPE, &mut valid_scratch),
+                Ok(ResponseOutcome::Committed(&[true, true, true, true]))
+            );
+            assert!(called.load(Ordering::Relaxed));
+        }
+    }
+
+    #[test]
+    fn response_controllers_refuse_duplicate_or_mismatched_scope_before_callback() {
+        for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {
+            let input = candidates();
+            let called = AtomicBool::new(false);
+            let raw = |_facts: &RawResponseFacts<'_>, _actions: &mut dyn RawResponseActions| {
+                called.store(true, Ordering::Relaxed);
+                Ok(())
+            };
+            let aggregate = |_facts: &AggregateFacts<'_>, _actions: &mut dyn AggregateActions| {
+                called.store(true, Ordering::Relaxed);
+                Ok(())
+            };
+            let module = FakeGeneral {
+                raw_response: Some(&raw),
+                aggregate: Some(&aggregate),
+                ..FakeGeneral::default()
+            };
+            let mut duplicate_input = candidates();
+            assert_eq!(duplicate_input[2].original_index, 11);
+            duplicate_input[2].original_index = 7;
+            assert_eq!(duplicate_input[2].original_index, 7);
+            let mut scratch = [true, false, true, false];
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(
+                invoke_response(
+                    stage,
+                    &module,
+                    &duplicate_input,
+                    &[7, 2, 7, 4],
+                    &mut scratch
+                ),
+                Err(GeneralError::InvalidAction)
+            );
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(scratch, [true, false, true, false]);
+            assert_eq!(input[0].original_index, 7);
+            assert_eq!(input[1].original_index, 2);
+            assert_eq!(input[2].original_index, 11);
+            assert_eq!(input[3].original_index, 4);
+            for mismatched_scope in [[2, 7, 11, 4], [7, 2, 99, 4]] {
+                assert_eq!(
+                    invoke_response(stage, &module, &input, &mismatched_scope, &mut scratch),
+                    Err(GeneralError::InvalidAction)
+                );
+                assert!(!called.load(Ordering::Relaxed));
+                assert_eq!(scratch, [true, false, true, false]);
+                assert_eq!(input[0].original_index, 7);
+                assert_eq!(input[1].original_index, 2);
+                assert_eq!(input[2].original_index, 11);
+                assert_eq!(input[3].original_index, 4);
+            }
+            let mut short_scope_scratch = [true, false, true];
+            assert_eq!(
+                invoke_response(
+                    stage,
+                    &module,
+                    &input,
+                    &[7, 2, 11],
+                    &mut short_scope_scratch
+                ),
+                Err(GeneralError::InvalidAction)
+            );
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(short_scope_scratch, [true, false, true]);
+            assert_eq!(
+                invoke_response(stage, &module, &input[..3], &SCOPE, &mut scratch),
+                Err(GeneralError::InvalidAction)
+            );
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(scratch, [true, false, true, false]);
+            assert_eq!(
+                invoke_response(stage, &module, &input, &SCOPE, &mut scratch),
+                Ok(ResponseOutcome::Committed(&[true, true, true, true]))
+            );
+            assert!(called.load(Ordering::Relaxed));
+        }
+    }
+
+    #[test]
+    fn final_controller_observes_selected_facts_without_mutation() {
+        let selected = [candidate(11), candidate(4)];
+        let observed = AtomicBool::new(false);
+        let hook = |facts: &FinalFacts<'_>| {
+            observed.store(
+                ptr::eq(facts.selected.as_ptr(), selected.as_ptr())
+                    && facts.selected.len() == 2
+                    && facts.selected[0].original_index == 11
+                    && facts.selected[1].original_index == 4,
+                Ordering::Relaxed,
+            );
+            Ok(())
+        };
+        let module = FakeGeneral {
+            final_response: Some(&hook),
+            ..FakeGeneral::default()
+        };
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].original_index, 11);
+        assert_eq!(selected[1].original_index, 4);
+        assert!(!observed.load(Ordering::Relaxed));
+        assert_eq!(
+            observe_final(
+                &module,
+                &FinalFacts {
+                    selected: &selected
+                }
+            ),
+            ObservationOutcome::Observed
+        );
+        assert!(observed.load(Ordering::Relaxed));
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].original_index, 11);
+        assert_eq!(selected[1].original_index, 4);
+    }
+
+    #[test]
+    fn final_controller_discards_callback_error_without_veto() {
+        let selected = [candidate(11), candidate(4)];
+        let module = FakeGeneral {
+            program: Some(FakeGeneralProgram {
+                final_selected: Some(3),
+                ..FakeGeneralProgram::default()
+            }),
+            ..FakeGeneral::default()
+        };
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].original_index, 11);
+        assert_eq!(selected[1].original_index, 4);
+        assert_eq!(
+            observe_final(
+                &module,
+                &FinalFacts {
+                    selected: &selected
+                }
+            ),
+            ObservationOutcome::Discarded(GeneralError::InvalidAction)
+        );
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].original_index, 11);
+        assert_eq!(selected[1].original_index, 4);
     }
 }
