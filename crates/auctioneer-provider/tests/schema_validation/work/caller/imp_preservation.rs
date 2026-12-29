@@ -1040,3 +1040,15 @@ fn checked_tid_impl(
         body: method.block.clone().into(),
     })
 }
+
+// New hook support must be source-bound before extending the old scrub receipt.
+#[cfg(test)]
+pub(super) fn module_imp_handoff_gate(
+    _split: &syn::File,
+    _modules: &syn::File,
+    _execution: &syn::File,
+    _blocking: &syn::File,
+    _contextual: &syn::File,
+) -> Result<(), Refusal> {
+    Err(super::shape(Owner::Context(SourceRole::ExchangeRun)))
+}

@@ -49,6 +49,25 @@ pub(in crate::schema_validation) enum CallerUnit {
     ScrubFields,
     ScrubRoot,
     ScrubLimits,
+    ExchangeModules,
+    ExchangeGeneral,
+    ExchangeGeneralExecution,
+    ExchangeGeneralBlocking,
+    ExchangeGeneralInstances,
+    ExchangeGeneralView,
+    ExchangeGeneralRoot,
+    ExchangeGeneralImpression,
+    ExchangeEnrichment,
+    ExchangeEnrichmentExecution,
+    ExchangeEnrichmentContextual,
+    ExchangeModuleTiming,
+    ProviderGeneral,
+    ProviderGeneralContract,
+    ProviderGeneralMembership,
+    ProviderEnrichment,
+    ProviderEnrichmentContract,
+    ProviderModuleResources,
+    ProviderModuleApplicability,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,6 +85,31 @@ fn imp_support_unit(unit: CallerUnit) -> bool {
             | CallerUnit::ScrubFields
             | CallerUnit::ScrubRoot
             | CallerUnit::ScrubLimits
+    )
+}
+
+fn module_support_unit(unit: CallerUnit) -> bool {
+    matches!(
+        unit,
+        CallerUnit::ExchangeModules
+            | CallerUnit::ExchangeGeneral
+            | CallerUnit::ExchangeGeneralExecution
+            | CallerUnit::ExchangeGeneralBlocking
+            | CallerUnit::ExchangeGeneralInstances
+            | CallerUnit::ExchangeGeneralView
+            | CallerUnit::ExchangeGeneralRoot
+            | CallerUnit::ExchangeGeneralImpression
+            | CallerUnit::ExchangeEnrichment
+            | CallerUnit::ExchangeEnrichmentExecution
+            | CallerUnit::ExchangeEnrichmentContextual
+            | CallerUnit::ExchangeModuleTiming
+            | CallerUnit::ProviderGeneral
+            | CallerUnit::ProviderGeneralContract
+            | CallerUnit::ProviderGeneralMembership
+            | CallerUnit::ProviderEnrichment
+            | CallerUnit::ProviderEnrichmentContract
+            | CallerUnit::ProviderModuleResources
+            | CallerUnit::ProviderModuleApplicability
     )
 }
 
@@ -863,7 +907,7 @@ pub(in crate::schema_validation) enum Refusal {
     Context(super::Refusal),
 }
 
-const CALLER_PATHS: [(CallerUnit, &str); 21] = [
+const CALLER_PATHS: [(CallerUnit, &str); 40] = [
     (
         CallerUnit::CorePrepare,
         "crates/auctioneer-core/src/auction/prepare.rs",
@@ -948,6 +992,82 @@ const CALLER_PATHS: [(CallerUnit, &str); 21] = [
         CallerUnit::ScrubLimits,
         "crates/auctioneer-exchange/src/scrub/limits.rs",
     ),
+    (
+        CallerUnit::ExchangeModules,
+        "crates/auctioneer-exchange/src/run/modules.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneral,
+        "crates/auctioneer-exchange/src/general/mod.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralExecution,
+        "crates/auctioneer-exchange/src/general/execution.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralBlocking,
+        "crates/auctioneer-exchange/src/general/blocking.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralInstances,
+        "crates/auctioneer-exchange/src/general/instances.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralView,
+        "crates/auctioneer-exchange/src/general/view.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralRoot,
+        "crates/auctioneer-exchange/src/general/root.rs",
+    ),
+    (
+        CallerUnit::ExchangeGeneralImpression,
+        "crates/auctioneer-exchange/src/general/impression.rs",
+    ),
+    (
+        CallerUnit::ExchangeEnrichment,
+        "crates/auctioneer-exchange/src/enrichment/mod.rs",
+    ),
+    (
+        CallerUnit::ExchangeEnrichmentExecution,
+        "crates/auctioneer-exchange/src/enrichment/execution.rs",
+    ),
+    (
+        CallerUnit::ExchangeEnrichmentContextual,
+        "crates/auctioneer-exchange/src/enrichment/contextual.rs",
+    ),
+    (
+        CallerUnit::ExchangeModuleTiming,
+        "crates/auctioneer-exchange/src/module_timing.rs",
+    ),
+    (
+        CallerUnit::ProviderGeneral,
+        "crates/auctioneer-provider/src/general/mod.rs",
+    ),
+    (
+        CallerUnit::ProviderGeneralContract,
+        "crates/auctioneer-provider/src/general_contract.rs",
+    ),
+    (
+        CallerUnit::ProviderGeneralMembership,
+        "crates/auctioneer-provider/src/general_membership.rs",
+    ),
+    (
+        CallerUnit::ProviderEnrichment,
+        "crates/auctioneer-provider/src/enrichment/mod.rs",
+    ),
+    (
+        CallerUnit::ProviderEnrichmentContract,
+        "crates/auctioneer-provider/src/enrichment_contract.rs",
+    ),
+    (
+        CallerUnit::ProviderModuleResources,
+        "crates/auctioneer-provider/src/module_resources.rs",
+    ),
+    (
+        CallerUnit::ProviderModuleApplicability,
+        "crates/auctioneer-provider/src/module_applicability.rs",
+    ),
 ];
 
 struct ParsedSources {
@@ -1003,7 +1123,7 @@ fn check_imp_support_identity(
     sha256: &str,
     manifest: &Value,
 ) -> Result<(), Refusal> {
-    if !imp_support_unit(unit) {
+    if !imp_support_unit(unit) && !module_support_unit(unit) {
         return Ok(());
     }
     let rows = manifest
@@ -2401,6 +2521,41 @@ fn prefix(block: &syn::Block, anchor: SourceAnchor, supported: syn::Block) -> Re
         statement(block, anchor, ordinal, &expected)?;
     }
     Ok(())
+}
+
+// Refusing component checkpoints until the four-seam source recipe is joined.
+// These do not replace any existing exact-body or source-identity check.
+#[cfg(test)]
+fn qualified_module_admission_gate(
+    _preparation: &syn::Block,
+    _validation: &syn::Block,
+    _projection: &syn::Block,
+    _modules: &syn::File,
+) -> Result<(), Refusal> {
+    Err(shape(Owner::Caller(CallerUnit::CorePrepare)))
+}
+
+#[cfg(test)]
+fn processed_enrichment_gate(_body: &syn::Block, _modules: &syn::File) -> Result<(), Refusal> {
+    Err(shape(Owner::Context(super::SourceRole::ExchangeRun)))
+}
+
+#[cfg(test)]
+fn enriched_tmax_gate(
+    _body: &syn::Block,
+    _modules: &syn::File,
+    _timing: &syn::File,
+) -> Result<(), Refusal> {
+    Err(shape(Owner::Context(super::SourceRole::ExchangeRun)))
+}
+
+#[cfg(test)]
+fn receiver_module_gate(
+    _body: &syn::Block,
+    _receiver: &syn::Block,
+    _sink: &syn::Block,
+) -> Result<(), Refusal> {
+    Err(shape(Owner::Context(super::SourceRole::ExchangeRun)))
 }
 
 fn core_gates(matched: &[Matched]) -> Result<(), Refusal> {
@@ -6332,7 +6487,7 @@ pub(super) mod tests {
         super::derive_caller_sources(context, &borrowed, attempts)
     }
 
-    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 21] = [
+    const CALLER_SOURCES: [(CallerUnit, &str, &[u8]); 40] = [
         (
             CallerUnit::CorePrepare,
             "crates/auctioneer-core/src/auction/prepare.rs",
@@ -6438,6 +6593,101 @@ pub(super) mod tests {
             "crates/auctioneer-exchange/src/scrub/limits.rs",
             include_bytes!("../../../../../auctioneer-exchange/src/scrub/limits.rs"),
         ),
+        (
+            CallerUnit::ExchangeModules,
+            "crates/auctioneer-exchange/src/run/modules.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/run/modules.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneral,
+            "crates/auctioneer-exchange/src/general/mod.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/mod.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralExecution,
+            "crates/auctioneer-exchange/src/general/execution.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/execution.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralBlocking,
+            "crates/auctioneer-exchange/src/general/blocking.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/blocking.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralInstances,
+            "crates/auctioneer-exchange/src/general/instances.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/instances.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralView,
+            "crates/auctioneer-exchange/src/general/view.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/view.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralRoot,
+            "crates/auctioneer-exchange/src/general/root.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/root.rs"),
+        ),
+        (
+            CallerUnit::ExchangeGeneralImpression,
+            "crates/auctioneer-exchange/src/general/impression.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/general/impression.rs"),
+        ),
+        (
+            CallerUnit::ExchangeEnrichment,
+            "crates/auctioneer-exchange/src/enrichment/mod.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/enrichment/mod.rs"),
+        ),
+        (
+            CallerUnit::ExchangeEnrichmentExecution,
+            "crates/auctioneer-exchange/src/enrichment/execution.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/enrichment/execution.rs"),
+        ),
+        (
+            CallerUnit::ExchangeEnrichmentContextual,
+            "crates/auctioneer-exchange/src/enrichment/contextual.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/enrichment/contextual.rs"),
+        ),
+        (
+            CallerUnit::ExchangeModuleTiming,
+            "crates/auctioneer-exchange/src/module_timing.rs",
+            include_bytes!("../../../../../auctioneer-exchange/src/module_timing.rs"),
+        ),
+        (
+            CallerUnit::ProviderGeneral,
+            "crates/auctioneer-provider/src/general/mod.rs",
+            include_bytes!("../../../../src/general/mod.rs"),
+        ),
+        (
+            CallerUnit::ProviderGeneralContract,
+            "crates/auctioneer-provider/src/general_contract.rs",
+            include_bytes!("../../../../src/general_contract.rs"),
+        ),
+        (
+            CallerUnit::ProviderGeneralMembership,
+            "crates/auctioneer-provider/src/general_membership.rs",
+            include_bytes!("../../../../src/general_membership.rs"),
+        ),
+        (
+            CallerUnit::ProviderEnrichment,
+            "crates/auctioneer-provider/src/enrichment/mod.rs",
+            include_bytes!("../../../../src/enrichment/mod.rs"),
+        ),
+        (
+            CallerUnit::ProviderEnrichmentContract,
+            "crates/auctioneer-provider/src/enrichment_contract.rs",
+            include_bytes!("../../../../src/enrichment_contract.rs"),
+        ),
+        (
+            CallerUnit::ProviderModuleResources,
+            "crates/auctioneer-provider/src/module_resources.rs",
+            include_bytes!("../../../../src/module_resources.rs"),
+        ),
+        (
+            CallerUnit::ProviderModuleApplicability,
+            "crates/auctioneer-provider/src/module_applicability.rs",
+            include_bytes!("../../../../src/module_applicability.rs"),
+        ),
     ];
 
     fn digest(bytes: &[u8]) -> String {
@@ -6490,7 +6740,7 @@ pub(super) mod tests {
         seed: &CapturedSeed,
         view: ValidationView<'_>,
     ) -> Result<(), &'static str> {
-        if inputs.source_count() != 45 {
+        if inputs.source_count() != 64 {
             return Err("exact caller/context source census");
         }
         for unknown in [
@@ -6909,7 +7159,8 @@ pub(super) mod tests {
         assert_eq!(bind_attempt_context(&binding, context).map(|_| ()), Ok(()));
         assert_eq!(
             rows.iter()
-                .filter(|row| !super::imp_support_unit(row.unit))
+                .filter(|row| !super::imp_support_unit(row.unit)
+                    && !super::module_support_unit(row.unit))
                 .count(),
             16
         );
@@ -6919,7 +7170,19 @@ pub(super) mod tests {
                 .count(),
             5
         );
-        assert_eq!(rows.len(), 21);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| !super::module_support_unit(row.unit))
+                .count(),
+            21
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| super::module_support_unit(row.unit))
+                .count(),
+            19
+        );
+        assert_eq!(rows.len(), 40);
         for (unit, path, bytes) in CALLER_SOURCES {
             let matching: Vec<_> = rows.iter().filter(|row| row.unit == unit).collect();
             assert_eq!(matching.len(), 1);
@@ -10737,6 +11000,817 @@ pub(super) mod tests {
                 .iter()
                 .any(|site| site.source() == source && site.expression() == call.expression)
         );
+    }
+
+    const MODULE_TIMING_SOURCE: &[u8] =
+        include_bytes!("../../../../../auctioneer-exchange/src/module_timing.rs");
+    const MODULE_RUN_SOURCE: &[u8] =
+        include_bytes!("../../../../../auctioneer-exchange/src/run/modules.rs");
+    const MODULE_IMP_SOURCES: [&[u8]; 5] = [
+        EXCHANGE_SPLIT,
+        MODULE_RUN_SOURCE,
+        include_bytes!("../../../../../auctioneer-exchange/src/general/execution.rs"),
+        include_bytes!("../../../../../auctioneer-exchange/src/general/blocking.rs"),
+        include_bytes!("../../../../../auctioneer-exchange/src/enrichment/contextual.rs"),
+    ];
+
+    struct ModuleExpressionControl {
+        original: syn::Expr,
+        replacement: syn::Expr,
+        hits: usize,
+    }
+
+    impl VisitMut for ModuleExpressionControl {
+        fn visit_expr_mut(&mut self, expression: &mut syn::Expr) {
+            if tokens(expression) == tokens(&self.original) {
+                expression.clone_from(&self.replacement);
+                self.hits = self.hits.checked_add(1).unwrap();
+            } else {
+                visit_mut::visit_expr_mut(self, expression);
+            }
+        }
+    }
+
+    fn replace_module_body(file: &mut syn::File, name: &str, replacement: &syn::Block) {
+        let mut hits = 0_usize;
+        for item in &mut file.items {
+            if let syn::Item::Fn(definition) = item
+                && definition.sig.ident == name
+            {
+                definition.block.as_mut().clone_from(replacement);
+                hits = hits.checked_add(1).unwrap();
+            }
+            if let Some((owner, method)) = name.split_once("::")
+                && let syn::Item::Impl(implementation) = item
+                && let syn::Type::Path(ty) = implementation.self_ty.as_ref()
+                && ty.qself.is_none()
+                && ty
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == owner)
+            {
+                for member in &mut implementation.items {
+                    if let syn::ImplItem::Fn(definition) = member
+                        && definition.sig.ident == method
+                    {
+                        definition.block.clone_from(replacement);
+                        hits = hits.checked_add(1).unwrap();
+                    }
+                }
+            }
+        }
+        assert_eq!(hits, 1, "one original module fixture function: {name}");
+    }
+
+    fn module_expression_control(
+        file: &syn::File,
+        name: &str,
+        original: syn::Expr,
+        replacement: syn::Expr,
+    ) -> syn::File {
+        assert_ne!(tokens(&original), tokens(&replacement));
+        let before = tokens(file).into_bytes();
+        let mut block = function(file, name);
+        let mut control = ModuleExpressionControl {
+            original,
+            replacement,
+            hits: 0,
+        };
+        control.visit_block_mut(&mut block);
+        assert_eq!(control.hits, 1, "one original expression in {name}");
+        let mut changed = file.clone();
+        replace_module_body(&mut changed, name, &block);
+        let changed_bytes = tokens(&changed).into_bytes();
+        assert_ne!(before, changed_bytes);
+        assert_ne!(digest(&before), digest(&changed_bytes));
+        let reparsed = syntax(&changed_bytes);
+        assert_eq!(tokens(&function(&reparsed, name)), tokens(&block));
+        reparsed
+    }
+
+    fn module_call_expression(file: &syn::File, name: &str, callee: &syn::Expr) -> syn::Expr {
+        let calls = super::original_calls(name, &function(file, name));
+        let matching = calls
+            .iter()
+            .filter(|call| call.callee == tokens(callee))
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        syn::parse_str(&matching.first().unwrap().expression).unwrap()
+    }
+
+    fn module_argument_control(
+        file: &syn::File,
+        name: &str,
+        callee: &syn::Expr,
+        index: usize,
+        expected: &syn::Expr,
+        replacement: syn::Expr,
+    ) -> (syn::Expr, syn::Expr) {
+        let original = module_call_expression(file, name, callee);
+        let syn::Expr::Call(mut changed) = original.clone() else {
+            panic!("the original module operation must be a call");
+        };
+        let argument = changed.args.iter_mut().nth(index).unwrap();
+        assert_eq!(tokens(argument), tokens(expected));
+        *argument = replacement;
+        (original, syn::Expr::Call(changed))
+    }
+
+    fn module_call_position(block: &syn::Block, callee: &str) -> usize {
+        let calls = super::original_calls("module component setup", block);
+        assert_eq!(calls.iter().filter(|call| call.callee == callee).count(), 1);
+        calls.iter().position(|call| call.callee == callee).unwrap()
+    }
+
+    fn module_activation_control(
+        block: &syn::Block,
+        original: syn::Expr,
+        replacement: syn::Expr,
+    ) -> (syn::Expr, syn::Expr) {
+        let active = local(block, "active")
+            .init
+            .as_ref()
+            .unwrap()
+            .expr
+            .as_ref()
+            .clone();
+        let mut changed = active.clone();
+        let mut control = ModuleExpressionControl {
+            original,
+            replacement,
+            hits: 0,
+        };
+        control.visit_expr_mut(&mut changed);
+        assert_eq!(
+            control.hits, 1,
+            "one independently varied activation operand"
+        );
+        (active, changed)
+    }
+
+    #[test]
+    fn qualified_module_admission_preserves_profile_and_preparation_precedence() {
+        let rows = sources();
+        let source = rows
+            .iter()
+            .find(|row| row.unit == CallerUnit::CorePrepare)
+            .unwrap();
+        let file = syntax(&source.bytes);
+        let preparation = function(&file, "prepare_state");
+        let block = function(&file, "validate_modules");
+        let projection = function(&file, "prepare_modules");
+        let modules = syntax(MODULE_RUN_SOURCE);
+        assert_eq!(
+            super::qualified_module_admission_gate(&preparation, &block, &projection, &modules),
+            Ok(())
+        );
+        let admitted = module_call_position(&block, "admit_demand");
+        assert!(module_call_position(&block, "module_resources") < admitted);
+        assert!(admitted < module_call_position(&block, "module_settings :: validate_config"));
+        assert!(
+            module_call_position(&preparation, "validate_modules")
+                < module_call_position(&preparation, "admit_input")
+        );
+        assert!(
+            module_call_position(&preparation, "prepare")
+                < module_call_position(&preparation, "prepare_modules")
+        );
+        let controls = [
+            module_activation_control(
+                &block,
+                syn::parse_quote!(!policy.enrichment.is_empty()),
+                syn::parse_quote!(false),
+            ),
+            module_activation_control(
+                &block,
+                syn::parse_quote!(!policy.analytics.is_empty()),
+                syn::parse_quote!(false),
+            ),
+            module_activation_control(
+                &block,
+                syn::parse_quote!(
+                    policy
+                        .general
+                        .entries()
+                        .iter()
+                        .any(|(_, names)| !names.is_empty())
+                ),
+                syn::parse_quote!(false),
+            ),
+            (
+                module_call_expression(&file, "validate_modules", &syn::parse_quote!(Some)),
+                syn::parse_quote!(None),
+            ),
+            (
+                syn::parse_quote!(
+                    resources
+                        .admit_demand(&demand)
+                        .map_err(|_error| unavailable())?
+                ),
+                syn::parse_quote!(resources.admit_demand(&demand).unwrap_or(())),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed =
+                module_expression_control(&file, "validate_modules", original, replacement);
+            assert_eq!(
+                super::qualified_module_admission_gate(
+                    &preparation,
+                    &function(&changed, "validate_modules"),
+                    &projection,
+                    &modules
+                ),
+                Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+            );
+        }
+        assert_module_projection_refusals(&file, &modules);
+        assert_initial_plan_binding_refusal(&preparation, &block, &projection, &modules);
+    }
+
+    fn assert_module_projection_refusals(file: &syn::File, modules: &syn::File) {
+        for (name, original, replacement) in [
+            (
+                "prepare_state",
+                syn::parse_quote!(validate_modules(settings, services)?),
+                syn::parse_quote!(false),
+            ),
+            (
+                "prepare_modules",
+                syn::parse_quote!(settings.modules.as_deref().filter(|_| active)),
+                syn::parse_quote!(settings.modules.as_deref()),
+            ),
+        ] {
+            let changed = module_expression_control(file, name, original, replacement);
+            assert_eq!(
+                super::qualified_module_admission_gate(
+                    &function(&changed, "prepare_state"),
+                    &function(&changed, "validate_modules"),
+                    &function(&changed, "prepare_modules"),
+                    modules
+                ),
+                Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+            );
+        }
+    }
+
+    fn assert_initial_plan_binding_refusal(
+        preparation: &syn::Block,
+        validation: &syn::Block,
+        projection: &syn::Block,
+        modules: &syn::File,
+    ) {
+        let unbound: syn::Block = syn::parse_quote!({
+            if plan.general_plan().is_some() && ctx.modules.is_none() {
+                return Err(unavailable());
+            }
+            if let Some(input) = ctx.modules {
+                input
+                    .resources()
+                    .admit_execution(input.selection())
+                    .map_err(|_error| unavailable())?;
+                let receipt = ctx.projection_reservation.ok_or_else(unavailable)?;
+                if ctx.construction_limits.is_none() || ctx.response_reservation.is_none() {
+                    return Err(unavailable());
+                }
+                if ((!input.selection().enrichment.is_empty()
+                    || !input.selection().analytics.is_empty())
+                    && ctx.host_restrictions.is_none())
+                    || (!input.selection().enrichment.is_empty()
+                        && (ctx.fanout.module_transport().is_none()
+                            || input.request_timing().is_none()))
+                {
+                    return Err(unavailable());
+                }
+                receipt.ensure_capacity(
+                    ChargeKind::Projection,
+                    input.resources().catalog_costs().context_per_auction_bytes,
+                )?;
+            }
+            Ok(())
+        });
+        let mut weaker = modules.clone();
+        replace_module_body(&mut weaker, "admit_execution", &unbound);
+        assert_eq!(
+            super::qualified_module_admission_gate(preparation, validation, projection, &weaker),
+            Err(Refusal::SourceShape(CallerUnit::CorePrepare))
+        );
+    }
+
+    #[test]
+    fn module_request_hooks_preserve_privacy_writer_snapshot_order() {
+        let file = syntax(EXCHANGE_RUN);
+        let block = function(&file, "run_auction");
+        let modules = syntax(MODULE_RUN_SOURCE);
+        assert_eq!(super::processed_enrichment_gate(&block, &modules), Ok(()));
+        let processed = function(&modules, "RequestModuleOutput::processed");
+        let filter = module_call_position(&processed, "retain_receivers");
+        assert!(
+            module_call_position(&block, "privacy_allows_bidder")
+                < module_call_position(&block, "modules :: capture_host")
+        );
+        assert!(
+            module_call_position(&block, "modules :: capture_host")
+                < module_call_position(&block, "run_general")
+        );
+        assert!(filter < module_call_position(&processed, "requested"));
+        assert!(
+            module_call_position(&block, "run_general") < module_call_position(&block, "enrich")
+        );
+        assert!(
+            module_call_position(&block, "enrich")
+                < module_call_position(&block, "capture_grouped_request")
+        );
+        let controls = [
+            (
+                syn::parse_quote!(module_root.as_deref().unwrap_or(underlying)),
+                syn::parse_quote!(underlying),
+            ),
+            (
+                syn::parse_quote!(capture_grouped_request(effective_request, participation)?),
+                syn::parse_quote!(capture_grouped_request(underlying, participation)?),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed = module_expression_control(&file, "run_auction", original, replacement);
+            assert_eq!(
+                super::processed_enrichment_gate(&function(&changed, "run_auction"), &modules),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        assert_processed_source_refusals(&block, &modules);
+        assert_host_read_window_refusals(&block, &modules);
+    }
+
+    fn assert_processed_source_refusals(block: &syn::Block, modules: &syn::File) {
+        let controls = [
+            (
+                syn::parse_quote!(state.participation.retain_receivers(state.live)),
+                syn::parse_quote!(()),
+            ),
+            (
+                syn::parse_quote!(state.participation.retain_entries(&outcome.keep)?),
+                syn::parse_quote!(()),
+            ),
+            (
+                syn::parse_quote!(
+                    state
+                        .live
+                        .retain(|name| state.participation.bidder_imps().contains_key(name))
+                ),
+                syn::parse_quote!(()),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed = module_expression_control(
+                modules,
+                "RequestModuleOutput::processed",
+                original,
+                replacement,
+            );
+            assert_eq!(
+                super::processed_enrichment_gate(block, &changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        let unfiltered = module_expression_control(
+            modules,
+            "RequestModuleOutput::processed",
+            syn::parse_quote!(state.participation.retain_receivers(state.live)),
+            syn::parse_quote!(()),
+        );
+        let late_filter = module_expression_control(
+            &unfiltered,
+            "RequestModuleOutput::processed",
+            syn::parse_quote!(OriginalModuleScope::capture(state.participation)?),
+            syn::parse_quote!({
+                let scope = OriginalModuleScope::capture(state.participation)?;
+                state.participation.retain_receivers(state.live);
+                scope
+            }),
+        );
+        assert_eq!(
+            super::processed_enrichment_gate(block, &late_filter),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    fn assert_host_read_window_refusals(block: &syn::Block, modules: &syn::File) {
+        let controls = [
+            (
+                "HostReadWindow::sample",
+                syn::parse_quote!(now < self.last || now >= self.cutoff),
+                syn::parse_quote!(now >= self.cutoff),
+            ),
+            (
+                "HostReadWindow::read",
+                syn::parse_quote!(elapsed > self.maximum_sync_duration),
+                syn::parse_quote!(false),
+            ),
+            (
+                "ModuleHostSnapshot::capture",
+                syn::parse_quote!(window.sample()?),
+                syn::parse_quote!(()),
+            ),
+            (
+                "ModuleHostSnapshot::insert",
+                syn::parse_quote!(window.read(component, source)?),
+                syn::parse_quote!(window.read(component, source).unwrap_or(None)),
+            ),
+        ];
+        for (name, original, replacement) in controls {
+            let changed = module_expression_control(modules, name, original, replacement);
+            assert_eq!(
+                super::processed_enrichment_gate(block, &changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        let (original, replacement) = module_argument_control(
+            modules,
+            "capture_host",
+            &syn::parse_quote!(HostReadWindow::new),
+            2,
+            &syn::parse_quote!(timing),
+            syn::parse_quote!(None),
+        );
+        let changed = module_expression_control(modules, "capture_host", original, replacement);
+        assert_eq!(
+            super::processed_enrichment_gate(block, &changed),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    #[test]
+    fn enrichment_tmax_preserves_one_original_deadline_and_shared_stamp() {
+        let file = syntax(EXCHANGE_RUN);
+        let block = function(&file, "run_auction");
+        let modules = syntax(MODULE_RUN_SOURCE);
+        let timing = syntax(MODULE_TIMING_SOURCE);
+        assert_eq!(super::enriched_tmax_gate(&block, &modules, &timing), Ok(()));
+        let (original_stamp, fresh_deadline) = module_argument_control(
+            &modules,
+            "finish_enrichment",
+            &syn::parse_quote!(EnrichedConstruction::at_entry),
+            0,
+            &syn::parse_quote!(resolved.deadline.deadline_at),
+            syn::parse_quote!(ctx.clock.now_monotonic()),
+        );
+        let controls = [
+            (
+                syn::parse_quote!(
+                    outcome.invoked && ctx.clock.now_monotonic() < resolved.deadline.deadline_at
+                ),
+                syn::parse_quote!(ctx.clock.now_monotonic() < resolved.deadline.deadline_at),
+            ),
+            (original_stamp, fresh_deadline),
+            (
+                syn::parse_quote!(resolved.bidder_visible_tmax_ms = stamp.bidder_visible_tmax_ms()),
+                syn::parse_quote!(()),
+            ),
+        ];
+        for (original, replacement) in controls {
+            let changed =
+                module_expression_control(&modules, "finish_enrichment", original, replacement);
+            assert_eq!(
+                super::enriched_tmax_gate(&block, &changed, &timing),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+        assert_shared_stamp_refusals(&file, &modules, &timing);
+        let changed_timing = module_expression_control(
+            &timing,
+            "EnrichedConstruction::at_entry",
+            syn::parse_quote!(
+                bidder_window
+                    .as_millis()
+                    .min(u128::from(existing_bidder_visible_tmax_ms))
+            ),
+            syn::parse_quote!(bidder_window.as_millis()),
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(&block, &modules, &changed_timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    fn assert_shared_stamp_refusals(run: &syn::File, modules: &syn::File, timing: &syn::File) {
+        let block = function(run, "run_auction");
+        let finish = module_call_expression(
+            modules,
+            "RequestModuleOutput::enrich",
+            &syn::parse_quote!(finish_enrichment),
+        );
+        let assignment: syn::Expr = syn::parse_quote!(self.construction = #finish?);
+        let lost_stamp = module_expression_control(
+            modules,
+            "RequestModuleOutput::enrich",
+            assignment,
+            syn::parse_quote!(()),
+        );
+        assert_eq!(
+            super::enriched_tmax_gate(&block, &lost_stamp, timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+        let check = module_call_expression(run, "run_auction", &syn::parse_quote!(check_dispatch));
+        let original: syn::Expr = syn::parse_quote!(#check.map_err(|_error| {
+            AuctionError::Internal("module construction window unavailable".into())
+        })?);
+        let unfenced =
+            module_expression_control(run, "run_auction", original, syn::parse_quote!(()));
+        assert_eq!(
+            super::enriched_tmax_gate(&function(&unfenced, "run_auction"), modules, timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    #[test]
+    fn receiver_module_hook_precedes_schema_credentials_and_construction() {
+        let file = syntax(EXCHANGE_RUN);
+        let block = function(&file, "run_make_requests");
+        let receiver = function(&file, "run_receiver_stage");
+        let sink = function(&file, "run_bidder_sink");
+        assert_eq!(
+            super::receiver_module_gate(&block, &receiver, &sink),
+            Ok(())
+        );
+        let stage = module_call_position(&block, "run_receiver_stage");
+        assert!(
+            module_call_position(&receiver, "apply")
+                < module_call_position(&receiver, "take_receiver_outcome")
+        );
+        assert!(module_call_position(&block, "apply_legacy_projection") < stage);
+        assert!(stage < module_call_position(&block, "schema :: admit"));
+        assert!(
+            module_call_position(&block, "schema :: admit")
+                < module_call_position(&block, "credentials_for")
+        );
+        assert!(
+            module_call_position(&block, "credentials_for")
+                < module_call_position(&block, "run_bidder_sink")
+        );
+        assert!(
+            module_call_position(&sink, "make_requests")
+                < module_call_position(&sink, "record_construction_outcome")
+        );
+        assert_receiver_source_refusals(&file);
+        assert_receiver_order_refusal(&file);
+    }
+
+    fn assert_receiver_source_refusals(file: &syn::File) {
+        let controls = [
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(receiver_stage.as_mut()),
+                syn::parse_quote!(None),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(stage.apply(&pbr.bidder, &mut pbr.request)),
+                syn::parse_quote!(stage.apply(&pbr.base, &mut pbr.request)),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(stage.driver.take_receiver_outcome()),
+                syn::parse_quote!(None),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(out.module_warnings.extend(outcome.warnings)),
+                syn::parse_quote!(()),
+            ),
+            (
+                "run_receiver_stage",
+                syn::parse_quote!(rejected |= outcome.decision == ReceiverDecision::RejectReceiver),
+                syn::parse_quote!(()),
+            ),
+            (
+                "run_make_requests",
+                syn::parse_quote!(!schema::admit(ctx, pbr, tmax, out)),
+                syn::parse_quote!(false),
+            ),
+            (
+                "run_bidder_sink",
+                syn::parse_quote!(sink.into_outcome_discarding_accepted()),
+                syn::parse_quote!(sink.into_outcome()),
+            ),
+        ];
+        for (name, original, replacement) in controls {
+            let changed = module_expression_control(file, name, original, replacement);
+            assert_eq!(
+                super::receiver_module_gate(
+                    &function(&changed, "run_make_requests"),
+                    &function(&changed, "run_receiver_stage"),
+                    &function(&changed, "run_bidder_sink")
+                ),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+    }
+
+    fn assert_receiver_order_refusal(file: &syn::File) {
+        let no_schema = module_expression_control(
+            file,
+            "run_make_requests",
+            syn::parse_quote!(!schema::admit(ctx, pbr, tmax, out)),
+            syn::parse_quote!(false),
+        );
+        let early_schema = module_expression_control(
+            &no_schema,
+            "run_make_requests",
+            syn::parse_quote!(run_receiver_stage(
+                pbr,
+                out,
+                receiver_stage,
+                ctx.clock,
+                tmax.deadline.deadline_at,
+            )),
+            syn::parse_quote!({
+                if !schema::admit(ctx, pbr, tmax, out) {
+                    return;
+                }
+                run_receiver_stage(
+                    pbr,
+                    out,
+                    receiver_stage,
+                    ctx.clock,
+                    tmax.deadline.deadline_at,
+                )
+            }),
+        );
+        assert_eq!(
+            super::receiver_module_gate(
+                &function(&early_schema, "run_make_requests"),
+                &function(&early_schema, "run_receiver_stage"),
+                &function(&early_schema, "run_bidder_sink")
+            ),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+    }
+
+    fn module_imp_gate(files: &[syn::File; 5]) -> Result<(), Refusal> {
+        let [split, modules, execution, blocking, contextual] = files;
+        super::imp_preservation::module_imp_handoff_gate(
+            split, modules, execution, blocking, contextual,
+        )
+    }
+
+    #[test]
+    fn module_original_roster_only_filters_before_original_identity_handoffs() {
+        let files = MODULE_IMP_SOURCES.map(syntax);
+        assert_eq!(module_imp_gate(&files), Ok(()));
+        let controls = [
+            (
+                0,
+                "BidderParticipation::retain_receivers",
+                syn::parse_quote!(permitted.contains(name)),
+                syn::parse_quote!(true),
+            ),
+            (
+                0,
+                "BidderParticipation::retain_entries",
+                syn::parse_quote!(count != keep.len()),
+                syn::parse_quote!(false),
+            ),
+            (
+                0,
+                "BidderParticipation::retain_entries",
+                syn::parse_quote!(entries.next().copied().unwrap_or(false)),
+                syn::parse_quote!(true),
+            ),
+            (
+                1,
+                "ReceiverStage::apply",
+                syn::parse_quote!(original.id == imp.id),
+                syn::parse_quote!(true),
+            ),
+            (
+                1,
+                "ReceiverStage::apply",
+                syn::parse_quote!(self.original.receiver(name, self.aliases)),
+                syn::parse_quote!(
+                    self.original
+                        .receiver(&BidderName::new("fake_foreign"), self.aliases)
+                ),
+            ),
+            (
+                3,
+                "RequestTransaction::stage",
+                syn::parse_quote!(self.apply(change)),
+                syn::parse_quote!({
+                    let duplicate = self
+                        .prospective
+                        .imp
+                        .first()
+                        .cloned()
+                        .ok_or(GeneralError::InvalidAction)?;
+                    self.prospective.imp.push(duplicate);
+                    self.apply(change)
+                }),
+            ),
+        ];
+        for (index, name, original, replacement) in controls {
+            let mut changed = files.clone();
+            let target = changed.get_mut(index).unwrap();
+            *target = module_expression_control(target, name, original, replacement);
+            assert_eq!(
+                module_imp_gate(&changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn module_request_commits_preserve_whole_request_capacity_before_visibility() {
+        let files = MODULE_IMP_SOURCES.map(syntax);
+        assert_eq!(module_imp_gate(&files), Ok(()));
+        let controls = [
+            (
+                1,
+                "general_driver",
+                syn::parse_quote!(limits.with_supplement(
+                    ctx.host.resource_limits.max_parsed_nodes,
+                    ctx.host.resource_limits.max_outbound_raw_bytes,
+                )?),
+                syn::parse_quote!(limits),
+            ),
+            (
+                2,
+                "GeneralExecution::invoke_receiver",
+                syn::parse_quote!(self.receiver_limits),
+                syn::parse_quote!(self.limits),
+            ),
+            (
+                3,
+                "RequestTransaction::begin",
+                syn::parse_quote!(
+                    limits
+                        .ensure(&prospective)
+                        .map_err(|_error| GeneralError::CapacityUnavailable)?
+                ),
+                syn::parse_quote!(()),
+            ),
+            (
+                3,
+                "RequestTransaction::stage",
+                syn::parse_quote!(
+                    self.limits
+                        .ensure(&self.prospective)
+                        .map_err(|_error| GeneralError::InvalidAction)
+                ),
+                syn::parse_quote!(Ok(())),
+            ),
+            (
+                3,
+                "RequestTransaction::finish",
+                syn::parse_quote!(
+                    self.limits
+                        .ensure(&self.prospective)
+                        .map_err(|_error| GeneralError::InvalidAction)?
+                ),
+                syn::parse_quote!(()),
+            ),
+            (
+                4,
+                "apply",
+                syn::parse_quote!(ensure_growth(request, limits, added_nodes, added_bytes)?),
+                syn::parse_quote!(()),
+            ),
+        ];
+        for (index, name, original, replacement) in controls {
+            let mut changed = files.clone();
+            let target = changed.get_mut(index).unwrap();
+            *target = module_expression_control(target, name, original, replacement);
+            assert_eq!(
+                module_imp_gate(&changed),
+                Err(Refusal::Context(ContextRefusal::SourceShape(
+                    SourceRole::ExchangeRun
+                )))
+            );
+        }
     }
 
     fn assert_imp_support_refusal(context: &ContextSources<'_>, rows: &[CallerSource]) {

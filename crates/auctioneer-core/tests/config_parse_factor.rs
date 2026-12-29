@@ -1046,7 +1046,23 @@ mod tests {
             "analytics_timing": {"total_lifetime_ms": 31_u64},
             "enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}
         });
-        for modules in [json!({}), complete.clone()] {
+        let empty = json!({"schema_version": 1_u64, "modules": {}});
+        let structural: AuctioneerAppConfig = serde_json::from_value(empty.clone()).unwrap();
+        structural
+            .validate()
+            .expect("empty activation is valid authoring");
+        let resolved =
+            guard_production_peak("empty-module-policy", &Fixture::new(&envelope(&empty)));
+        let retained = resolved.app.modules.as_deref().expect(
+            "valid empty module policy must remain present rather than become baked defaults",
+        );
+        assert!(retained.enrichment.is_empty());
+        assert!(retained.analytics.is_empty());
+        for (_stage, names) in retained.general.entries() {
+            assert!(names.is_empty());
+        }
+        {
+            let modules = complete.clone();
             let data = json!({"schema_version": 1_u64, "modules": modules});
             let structural: AuctioneerAppConfig = serde_json::from_value(data.clone()).unwrap();
             structural

@@ -15,7 +15,6 @@ use crate::general::execution::{GeneralExecutionError, GeneralWarning};
 
 use crate::construction_costs;
 use crate::construction_diagnostics::construction_diagnostic_costs;
-use crate::scrub::decision::Disclosure;
 use crate::{
     account::UNRESOLVED_ACCOUNT_ID,
     alias::AliasMap,
@@ -48,7 +47,6 @@ use crate::{
     tmax::{TmaxResolution, resolve_tmax},
     validate_endpoint::BoundEndpointValidator,
 };
-use auctioneer_config_data::modules::GeneralStage;
 use auctioneer_config_data::types::{
     BidderInfo, Compression as CfgCompression, IpKeepBits, MediaType,
 };
@@ -218,23 +216,7 @@ pub async fn run_auction(
     let frozen_module_host = module_host
         .as_ref()
         .map(|snapshot| -> &dyn HostRestrictionSource { snapshot });
-    let mut analytics_receivers = if ctx.analytics_admitted {
-        let limits = ctx
-            .construction_limits
-            .ok_or_else(|| AuctionError::Internal("module execution is unavailable".into()))?;
-        Some(
-            analytics::AnalyticsReceivers::capture(
-                &live,
-                usize::try_from(limits.max_nodes)
-                    .map_err(|_error| ResourceError::CapacityOverflow)?,
-            )
-            .map_err(|_error| {
-                AuctionError::Internal("module outcome attribution unavailable".into())
-            })?,
-        )
-    } else {
-        None
-    };
+    let mut analytics_receivers = modules::capture_analytics(ctx, &live)?;
     let mut request_modules = modules::RequestModuleOutput::new();
     let call_budget = CallBudget::new(max_calls);
     request_modules.run_general(
@@ -511,28 +493,15 @@ pub async fn run_auction(
         if ctx.clock.now_monotonic() >= deadline.deadline_at {
             break;
         }
-        let receiver_stage = match (general.as_deref_mut(), module_scope.as_deref()) {
-            (Some(driver), Some(original))
-                if plan.general_plan().is_some_and(|checked| {
-                    !checked.for_stage(GeneralStage::BidderRequest).is_empty()
-                }) =>
-            {
-                let decision = decisions.get(&pbr.bidder).ok_or_else(|| {
-                    AuctionError::Internal("missing survivor privacy decision".into())
-                })?;
-                Some(modules::ReceiverStage {
-                    driver,
-                    original,
-                    aliases,
-                    source: underlying,
-                    disclosure: Disclosure::resolve(
-                        receiver_scrub_decisions(decision),
-                        ctx.account.config.ip_keep_bits(),
-                    ),
-                })
-            }
-            _ => None,
-        };
+        let receiver_stage = modules::receiver_stage(
+            general.as_deref_mut(),
+            module_scope.as_deref(),
+            plan,
+            underlying,
+            &pbr.bidder,
+            &decisions,
+            ctx.account.config.ip_keep_bits(),
+        )?;
         run_make_requests(
             ctx,
             effective_request,
@@ -557,24 +526,14 @@ pub async fn run_auction(
     } = make_requests_output;
     drop(decisions);
 
-    if let Some(scope) = module_scope.as_deref() {
-        modules::append_warnings(
-            &receiver_warnings,
-            scope,
-            &mut bookkeeping,
-            &mut bundles,
-            &mut prebid_warnings,
-        )?;
-    }
-    for bidder in module_drops {
-        modules::engine_warning(
-            "General receiver stage unavailable",
-            Some(&bidder),
-            &mut bookkeeping,
-            &mut bundles,
-            &mut prebid_warnings,
-        )?;
-    }
+    modules::receiver_warnings(
+        module_scope.as_deref(),
+        &receiver_warnings,
+        module_drops,
+        &mut bookkeeping,
+        &mut bundles,
+        &mut prebid_warnings,
+    )?;
     bookkeeping_charge = bookkeeping.retained_peak()?;
 
     // Fold once before the final checkpoints so expiry retains errors and cap
@@ -736,20 +695,7 @@ pub async fn run_auction(
     // timeout on its own: code 1 / statuscode 101, unchanged.
     let auction_deadline_elapsed = ctx.clock.now_monotonic() >= deadline.deadline_at;
 
-    if let Some(receivers) = analytics_receivers.as_mut() {
-        for slot in &slots {
-            if let Some(index) = slot.call_index {
-                let result = results.get(index).ok_or_else(|| {
-                    AuctionError::Internal("module outcome attribution unavailable".into())
-                })?;
-                receivers
-                    .record(&slot.bidder, result.result.is_ok())
-                    .map_err(|_error| {
-                        AuctionError::Internal("module outcome attribution unavailable".into())
-                    })?;
-            }
-        }
-    }
+    modules::record_analytics(analytics_receivers.as_mut(), &slots, &results)?;
 
     process_results(
         ctx,
@@ -764,34 +710,20 @@ pub async fn run_auction(
         &mut debug,
     );
 
-    let mut general_candidate_ids = None;
-    if let (Some(driver), Some(scope), Some(checked_plan)) = (
+    let general_candidate_ids = modules::run_response_stages(
         general.as_deref_mut(),
-        module_scope.as_deref(),
-        plan.general_plan(),
-    ) && [
-        GeneralStage::RawBidderResponse,
-        GeneralStage::AllProcessedBidResponses,
-        GeneralStage::AuctionResponse,
-    ]
-    .iter()
-    .any(|stage| !checked_plan.for_stage(*stage).is_empty())
-    {
-        let response_scope = modules::ResponseScope {
-            original: scope,
+        &modules::ResponseStageInput {
+            original: module_scope.as_deref(),
             plan,
-            aliases,
             request: effective_request,
-        };
-        general_candidate_ids = Some(Box::new(modules::response_stages(
-            driver,
-            &response_scope,
-            &mut bundles,
-            &mut bookkeeping,
-            &mut prebid_warnings,
-        )?));
-        bookkeeping_charge = bookkeeping.retained_peak()?;
-    }
+        },
+        &mut bundles,
+        modules::ResponseDiagnostics {
+            bookkeeping: &mut bookkeeping,
+            warnings: &mut prebid_warnings,
+        },
+        &mut bookkeeping_charge,
+    )?;
 
     if let Some(receipt) = ctx.response_reservation {
         receipt.ensure_capacity(
@@ -808,50 +740,38 @@ pub async fn run_auction(
         )?;
     }
     let winners = apply_targeting(ctx, effective_request, &mut bundles, &mut prebid_warnings);
-    if let (Some(driver), Some(scope), Some(ids), Some(checked_plan)) = (
+    modules::observe_response(
         general.as_deref_mut(),
-        module_scope.as_deref(),
-        general_candidate_ids.as_deref(),
-        plan.general_plan(),
-    ) && !checked_plan
-        .for_stage(GeneralStage::AuctionResponse)
-        .is_empty()
-    {
-        let response_scope = modules::ResponseScope {
-            original: scope,
+        &modules::ResponseStageInput {
+            original: module_scope.as_deref(),
             plan,
-            aliases,
             request: effective_request,
-        };
-        modules::observe_selected(
-            driver,
-            &response_scope,
-            &bundles,
-            modules::SelectedScope {
-                ids,
-                winners: &winners,
-            },
-            &mut bookkeeping,
-            &mut prebid_warnings,
-            |charge| {
-                if let Some(receipt) = ctx.response_reservation {
-                    receipt.ensure_capacity(
-                        ChargeKind::Response,
-                        resource::with_debug(
-                            resource::targeting(
-                                charge,
-                                decoded_charge,
-                                targeting_prefix(ctx, effective_request),
-                                &bundles,
-                            )?,
-                            max_calls,
+        },
+        &bundles,
+        general_candidate_ids.as_deref(),
+        &winners,
+        modules::ResponseDiagnostics {
+            bookkeeping: &mut bookkeeping,
+            warnings: &mut prebid_warnings,
+        },
+        |charge| {
+            if let Some(receipt) = ctx.response_reservation {
+                receipt.ensure_capacity(
+                    ChargeKind::Response,
+                    resource::with_debug(
+                        resource::targeting(
+                            charge,
+                            decoded_charge,
+                            targeting_prefix(ctx, effective_request),
+                            &bundles,
                         )?,
-                    )?;
-                }
-                Ok(())
-            },
-        );
-    }
+                        max_calls,
+                    )?,
+                )?;
+            }
+            Ok(())
+        },
+    );
 
     let response_input = ResponseInput {
         construction_diagnostics,

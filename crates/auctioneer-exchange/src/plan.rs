@@ -20,7 +20,7 @@ pub struct AuctionPlan {
     /// that don't sample.
     pub bidder_sample_rates: BTreeMap<BidderName, f64>,
     /// Checked order only; this grants no execution or funding authority.
-    pub general: Option<GeneralPlan>,
+    pub general: Option<Box<GeneralPlan>>,
 }
 
 impl AuctionPlan {
@@ -50,14 +50,14 @@ impl AuctionPlan {
     /// Move checked General order into the plan, without granting execution or funding.
     #[must_use]
     pub fn with_general_plan(mut self, general: GeneralPlan) -> Self {
-        self.general = Some(general);
+        self.general = Some(Box::new(general));
         self
     }
 
     /// Borrow checked General order; this grants no execution or funding authority.
     #[must_use]
-    pub const fn general_plan(&self) -> Option<&GeneralPlan> {
-        self.general.as_ref()
+    pub fn general_plan(&self) -> Option<&GeneralPlan> {
+        self.general.as_deref()
     }
 }
 

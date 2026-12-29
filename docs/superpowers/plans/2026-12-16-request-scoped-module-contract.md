@@ -2414,7 +2414,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   | --- | --- |
   | Core `test_support/bidder_fixture.rs::registry` | Existing three canonical registry/info/FakeBidder owners are setup storage. Record the OnceLock/Box-backed baseline and its retained payloads even if initialized before allocation tracking; do not charge a duplicate registry to each auction. The config alias map adds its actual node and cloned name payloads under its existing owner. |
   | Core `auction/prepare.rs::admit_input`, typed branch | For the initial typed request q0, clone heap `H(q0) = V(Imp,1) + sum L(s)` over request id, impression id, site domain, publisher id, user id, IP and the two bidder keys, plus the single nonempty `BTreeMap<String,Value>` leaf of `ExtImpPrebid::bidder`. Its two empty parameter objects add no map nodes. Other typed records are inline and other collections empty. Charge the caller's source capacities separately while q0's clone/normalization is live. Enumerate newly initialized normalization/patch/hoisting fields before using H for a later request shape. |
-  | Provider `general_plan.rs::GeneralPlan::try_new` and core `config/module_settings.rs::RuntimeModuleSettings::project` | Plan buffers are `sum_s V(&GeneralRegistration,n_s)`: A stage populations `(2,0,1,1,1)`, B `(0,1,0,0,0)`. Move into AuctionPlan adds no clone. Independently sum the listed selected setting-string lengths; absent lists/scalars add no heap. E/A add their selected endpoint lengths. Count authoring/partial-projection overlap and the recipient-reference collect buffers; do not use the demand byte helper as its own physical oracle. |
+  | Provider `general_plan.rs::GeneralPlan::try_new` and core `config/module_settings.rs::RuntimeModuleSettings::project` | Plan buffers are `sum_s V(&GeneralRegistration,n_s)`: A stage populations `(2,0,1,1,1)`, B `(0,1,0,0,0)`. The approved live-cutover representation additionally owns `B(GeneralPlan)`; it moves the checked plan without cloning those buffers. The runtime Box change awaits its own hosted assertion RED; charging the pointee before that change is conservative overcount, not evidence it is already applied. Independently sum the listed selected setting-string lengths; absent lists/scalars add no heap. E/A add their selected endpoint lengths. Count authoring/partial-projection overlap and the recipient-reference collect buffers; do not use the demand byte helper as its own physical oracle. |
   | `exchange/run/modules.rs::OriginalModuleScope::{capture,requested}` | `V(BidderName,2) + V((usize,usize),2) + L("fake_aaa") + L("fake_alias")`, plus `F(RequestedEntryFacts,2)` for the Result-collect returned by `requested`. The original vectors and boxed name bytes survive membership filtering through their last receiver/response attribution consumer. Borrowed requested/canonical string views add no new payload. |
   | `exchange/run/modules.rs::ModuleHostSnapshot::{capture,insert}` | One Vec of `(Component<'static>,Option<HostRestrictions>)`, reserved with `Vec::with_capacity(sum_s stage_entries + enrichment.len() + analytics.len())`. A reserves seven cells but initializes four unique role/key answers; B reserves and initializes three. Charge `V((Component<'static>,Option<HostRestrictions>),7)` for A or the corresponding three-cell buffer for B, never only A's deduplicated length. Components borrow static declaration keys; there is no String clone or separate payload. Capture queries each exact role/key once, retaining None as unavailable, and every controller reads the same immutable answers. Keep the backing through the last grant/decision consumer; post-egress keeps issued grants, not a later host-policy lookup. The snapshot's header is inline in its actual caller/frame unless that caller explicitly boxes it. |
   | `general/execution.rs::GeneralExecution::{new,initialize}` and `general/instances.rs` | A has two unique General owners, B one. Charge the `GeneralInstance` slot capacity and actual canonical FakeGeneral Box layouts once per constructed owner; lazy initialization may retain an instance across stages. Include the initial disclosures buffer, temporary host-answer buffer, replacement disclosures buffer and their overlap during initialize. E/A boxes use their actual view/program layout, not another implementation or authoring settings clone. |
@@ -2471,6 +2471,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   | --- | --- |
   | Core `auction/operation.rs::PreparedState.modules: Option<Box<PreparedModules>>` | New requested heap `B(PreparedModules)`. PreparedModules owns `RuntimeModuleSettings`, enrichment/analytics declaration Vecs and optional request/analytics timings. The map headers and timings are inline in that Box; selected string/list allocations and the two declaration buffers are separate rows. |
   | Core `auction/prepare.rs::prepare_state` | Actual declaration buffers use `.map(resolve_ROLE).collect::<Result<Vec<_>, _>>()`; charge F for one enrichment and one analytics reference, including nonzero minimum capacity, not V of their initialized length. All five General buffers are moved into AuctionPlan. RuntimeModuleSettings projection is performed while the authoring policy still exists. |
+  | Exchange `plan.rs::AuctionPlan::with_general_plan`, approved Box cutover | Charge the actual native `GeneralPlan` pointee once in A and B, in addition to all five source-owned order buffers above. The pointer belongs to AuctionPlan's inline owner. Ordinary construction has no plan or Box. No plan clone is reached by this corpus; an additional clone would require a separate buffer history. The one-pointer field-size control is tests-first; do not infer runtime cutover from this formula. |
   | Exchange `context.rs::ModuleExecutionInput` | Contains one borrowed qualified-resource reference, data-only ModuleExecutionSelection and two optional timing values. Its constructor only admits/borrows; it allocates nothing and owns no settings, plan or declaration buffers. The local Option and AuctionContext reference live in the actual consuming-run frame. Public type layouts can be obtained directly without a getter. |
   | Exchange `run/mod.rs::run_auction` | The actual caller boxes GeneralExecution, boxes `underlying.clone()` as module_root, and later boxes OriginalModuleScope. Add `B(GeneralExecution)`, `B(BidRequest) + H(normalized request)` and `B(OriginalModuleScope)` respectively, beyond their heap children already listed. The original prepared normalized request remains live while the mutable root and any prospective clone exist. An inline Box pointer in the frame does not pay for its pointee. |
   | Exchange `general/execution.rs::GeneralExecution` | Inline plan/settings/clock references, deadline, both root/receiver construction limits, ProjectionBinding, maximum synchronous duration, GeneralInstances, disclosures, initialized flag, blocking table and optional pending processed/receiver outcomes all belong to `B(GeneralExecution)`. Its Vec backing, fake Boxes, owned blocking strings/media and pending outcome masks/warnings do not. |
@@ -2548,7 +2549,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
 
   | Cumulative auction summand | Explicit source-derived selector/body |
   | --- | --- |
-  | Admission/preparation | `H(q0)+B(PreparedModules)+F(&EnrichmentRegistration,1)+F(&AnalyticsRegistration,1)+sum_stage V(&GeneralRegistration,stage_len)+S_G+S_E+S_A`. `S_G` is exactly the selected action/predicate string lengths in the corpus table; `S_E/S_A` are the two literal endpoint lengths. Lists are absent; scalar values add no allocation. The authoring source remains separately owned during this projection. |
+  | Admission/preparation | `H(q0)+B(PreparedModules)+B(GeneralPlan)+F(&EnrichmentRegistration,1)+F(&AnalyticsRegistration,1)+sum_stage V(&GeneralRegistration,stage_len)+S_G+S_E+S_A`. `S_G` is exactly the selected action/predicate string lengths in the corpus table; `S_E/S_A` are the two literal endpoint lengths. Lists are absent; scalar values add no allocation. The authoring source remains separately owned during this projection. The plan-pointee term conservatively includes the approved, still tests-first Box cutover. |
   | Caller root/scope/host | `B(BidRequest)+H(qN)+B(OriginalModuleScope)+V(BidderName,2)+V((usize,usize),2)+L("fake_aaa")+L("fake_alias")+F(RequestedEntryFacts,2)+V((Component,Option<HostRestrictions>),h)`, where h is seven for A and three for B. The host snapshot header is inline, not boxed. |
   | General initialization | `B(GeneralExecution)+V(GeneralInstance,g)+g*B(FakeGeneral)+2*V(GeneralDisclosureEntry,g)+V((&GeneralRegistration,Option<HostRestrictions>),g)`. Two disclosure allocations are initial and replacement; include the temporary host answers. No clone of protected facts is hidden here. |
   | Processed view/transaction, each of p visits | `V(RequestedEntryFacts,2)+2*V(bool,2)+V(usize,1)+V(usize,2)+SV(2)+H(qP)`. Add the single outer processed identity `V(bool,2)` once, also in B. The two per-visit masks are staged/accepted; include both even on discard. |
@@ -2607,22 +2608,53 @@ than cancelling this completed run or claiming its matrix was GREEN.
   explicit native leaves. Unboxed delivery/run subfutures embedded in an
   already funded frame or Box are not additional allocations.
 
-  A separate, precise applicability question remains: pure configured-endpoint
-  validation is reached once during authoring validation and once by the
-  role's runtime resolver. `ConfiguredEndpoint::new` forwards to config
-  `validate_configured_bidder_endpoint`; it is outside the shared sink build.
-  Metadata layout, HEADER_MAP_CHARGE and the gzip-only finalizer allowance
-  alone do not prove that callback's complete allocation bound. Let
-  `EndpointOwner` be a cited existing complete construction/configuration
-  owner covering that exact callback, native tuple and fixed ASCII endpoints.
-  If no such accepted scope receipt exists, T05 needs one explicit manual
-  applicability premise: one invocation is bounded by CommonWire, charged
-  independently per invocation. This proposes reuse of a whole existing
-  charge, not a URI coefficient or a size fitted from observations. Until that
-  receipt/decision exists, keep EndpointOwner unresolved rather than zero.
-  Auction E adds both endpoint invocations; auction A adds its authoring one
-  and post-egress A adds its runtime resolver one. Setup-only validations, if
-  added by the fixture wrapper, belong to its separate constructor ledger.
+  **Endpoint cumulative terms, independently reviewed conditionally.**
+  Independent advisory source review accepted the cumulative expression for
+  only the two literal endpoints
+  above: each has n=52 bytes and the exact ASCII host has h=22 bytes. Bind
+  Cargo.lock's url 2.5.9, http 1.4.2, bytes 1.12.1, idna 1.1.0 and
+  percent-encoding 2.3.2, their reviewed constructors and the native tuple.
+  This is not a bound for another URI spelling, IDNA conversion or arbitrary
+  in-domain endpoint. Here U(n)=n and D(h)=h; the frozen canonical ASCII
+  spellings do not grow. The bytes Shared pointee has
+  `BShared=3*size_of::<usize>()`, with its actual target alignment, not a
+  three-byte literal or a guessed mirrored struct.
+
+  The source joins are
+  [ConfiguredEndpoint::new](../../../crates/auctioneer-provider/src/endpoint_validator.rs),
+  config's [validate_configured_bidder_endpoint](../../../crates/auctioneer-config/src/url_safety.rs),
+  the generated concrete owner validator/resolver and the shared enforcing
+  [module sink](../../../crates/auctioneer-provider/src/module_sink.rs).
+  Keep all reviewed terms, even when they conservatively duplicate CommonWire:
+
+  ```text
+  Configured(n,h) = 4*U(n)+4*D(h)+(n+BShared)
+                  = 5*n+4*h+BShared
+  Authoring(n,h)  = 2*Configured(n,h)+U(n)
+                  = 11*n+8*h+2*BShared
+  Runtime(n,h)    = 5*n+4*h+BShared
+  ModuleSink(n,h) = 4*n+h
+  PerRecipient   = 20*n+13*h+3*BShared
+  AuctionEndpoint = Authoring_E+Runtime_E+ModuleSink_E+Authoring_A
+                  = 31*52+21*22+5*BShared
+  PostEndpoint    = Runtime_A+ModuleSink_A = 9*52+5*22+BShared
+  SetupEndpoint   = Authoring_E+Authoring_A = 22*52+16*22+4*BShared
+  ```
+
+  Authoring includes validator, resolver and canonical parse; it is not just
+  one Configured callback. AuctionEndpoint includes preparation's authoring
+  validation, enrichment's runtime resolver and sink. Analytics authoring is
+  in the auction; its runtime resolver and sink belong to the separate post
+  owner. SetupEndpoint prices one additional fixture setup-validation pass
+  over both roles, outside the per-operation Context/post reservation. Any
+  further setup pass adds its full corresponding authoring term. Retained
+  source input/policy capacities, canonical-guard JSON/serialization scratch,
+  registry/config/profile/qualification owners and shared host Arcs remain
+  separately owned setup allocations even if created before tracker reset.
+  Projected endpoint strings and the later authorized analytics string copy
+  are additional selected-settings allocations, not absorbed by these URL
+  terms. Independent review closes this endpoint arithmetic only under these
+  source/corpus/native bindings; it does not install qualification.
 
   The auction candidate is
   `CompleteContext = construction_diagnostic_costs(...).context_per_auction_bytes
@@ -2633,17 +2665,17 @@ than cancelling this completed run or claiming its matrix was GREEN.
   execution frame and shared auction ledger. Do not add those inline/frame
   layouts again. A future embedded in that frame is not a new heap Box.
 
-  Q is now source-bound by Volta's held
-  `/private/tmp/pr287-terminal-analytics-semantics.patch`, specifically
-  `authorized_recipients`: it allocates Vec::with_capacity(input.selected.len())
+  Q is source-bound by the published
+  [run/analytics.rs::authorized_recipients](../../../crates/auctioneer-exchange/src/run/analytics.rs):
+  it allocates Vec::with_capacity(input.selected.len())
   and pushes at most once for each selected owner. This corpus selects one A,
   so `Q(c)=V((&AnalyticsRegistration,RecipientGrants),1)` in both A and B.
   A denied recipient still reaches that one-cell allocation before the empty
   result is dropped. validate_storage's qualified recipient-capacity check
   allocates nothing: that domain cap is not Q's requested capacity. record and
   terminal_summary update inline booleans/counters/Duration; they allocate no
-  collection or request clone. Read the held patch as source evidence only;
-  this packet neither applies it nor credits its pending behavioral execution.
+  collection or request clone. Source closure in this actual controller does
+  not by itself establish live-fixture behavioral qualification.
 
   At actual analytics handoff retain the moved source backing or a fresh
   F(AnalyticsRecipient,1) destination. Conservatively charge `2*Q+F` for source,
@@ -2651,7 +2683,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   fresh-collector alternative, even though those branches are exclusive.
   The distinct post candidate is `max_case [S_A + 2*Q(c) + F(AnalyticsRecipient,1)
   +layout(analytics_start_closure_boxed)+layout(analytics_run_future_boxed)
-  +layout(analytics_expired_future_boxed)+Wire_A+EndpointOwner]`. The layout operands here
+  +layout(analytics_expired_future_boxed)+Wire_A+9*52+5*22+BShared]`. The layout operands here
   are the getter's actual requested pointee sizes. Charging expiry and delivery
   is deliberate branch overcount. AnalyticsPayload/Admission/Pending headers
   are inline; the operation is captured by the start/future layouts, not an
@@ -2666,24 +2698,25 @@ than cancelling this completed run or claiming its matrix was GREEN.
   It does not evaluate this active-corpus formula or silently enable an owner.
   Unknown/nonempty selections still refuse before factories without admission.
 
-  Core `test_support::module_layouts::{core,analytics_futures}` and Volta's
+  Core `test_support::module_layouts::{core,analytics_futures}` and exchange
   `test_support::general_layouts` are compiler-only layout gateways, not bounds
   or constructors. Use their exact labels for PreparedModules, driver/backing/
   retained structs and concrete unboxed closure/future layouts. Public types
-  can use size_of/align_of directly. Sagan's actual delivery helper and paired
-  four-layout gateway are now present in core analytics.rs. They expose the
+  can use size_of/align_of directly. The actual delivery helper and paired
+  four-layout gateway are present in core auction/analytics.rs. They expose the
   concrete deliver, run_inner, start_factory and drop_expired output types
   before boxing, with completed_at included in the start closure's actual
   capture. The source is no longer a no-delivery scaffold. Raw numeric output
   is not a prerequisite to writing these symbolic expressions; do not measure
   an erased future pointer or charge the embedded deliver future a second time.
 
-  Approval-pending source branches are explicit, not zero-valued operands:
+  Source closure and remaining witness bindings are explicit:
 
-  1. `AP_TERMINAL` source operand is closed by the held patch: Q is exactly
-     one source cell, independently of the qualified capacity argument. The
-     patch's own behavioral RED/fix/apply sequence remains Volta's responsibility.
-  2. `AP_DELIVERY` source operand is closed by actual core analytics.rs. One
+  1. Terminal construction is closed by published run/analytics.rs: Q is
+     exactly one source cell, independently of the qualified capacity argument.
+     record and terminal_summary own only their inline counters/flags.
+  2. Delivery construction is closed by published
+     [core auction/analytics.rs](../../../crates/auctioneer-core/src/auction/analytics.rs). One
      recipient borrows its retained settings/summary, preflights the same serial
      CallBudget, constructs one canonical Send, finalizes without compression/
      GPC, then seals and reads one response. The sole CallBudget is inline;
@@ -2694,9 +2727,8 @@ than cancelling this completed run or claiming its matrix was GREEN.
      actual future layout. A move-only bounded host may consume a request and
      return the literal body without payload recording/cloning; if the chosen
      real fanout does more, include its accepted owner/allocations instead.
-     Reuse CommonWire only through those identical shared paths/caps. Close the
-     separate EndpointOwner applicability receipt/decision above; do not start
-     a pinned URL-internals model or invent a URI factor.
+     Reuse CommonWire only through those identical shared paths/caps and add
+     the independently reviewed endpoint terms above without substitution.
   4. Freeze the concrete qN/qE/qP/qB trees, warning-entry trees and privacy
      variants with their constructor paths/capacities; supply the compiler
      layouts (including actual private fake Boxes). These are finite source
@@ -2814,7 +2846,8 @@ than cancelling this completed run or claiming its matrix was GREEN.
           +V(usize,n)+V(BlockingBacking,2)+V(OwnBlockingState,2)
           +2*(V(&str,2)+V(ImpressionFacts,1))
   Final   = V(CandidateBacking,1)+V(CandidateFacts,1)+V(bool,1)
-  Ids     = N(BidderName,Vec<usize>)+Names+2*V(usize,1)
+  IdsChildren = N(BidderName,Vec<usize>)+Names+2*V(usize,1)
+  IdsA    = B(BTreeMap<BidderName,Vec<usize>>)+IdsChildren
   CallsA  = 4*F(ScopedBid,1)+V(ScopedBid,2)+F(ScopedBid,1)
   CallsB  = F(ScopedBid,1)
   GrowA   = N(String,Value)+2*L("badv")+P(Value,2)+Names
@@ -2832,7 +2865,9 @@ than cancelling this completed run or claiming its matrix was GREEN.
   retain their separately listed initialized-length allocation path. SV includes TID
   capacity one even when zero entries are populated. CallsA counts two raw
   and two per-receiver aggregate collections plus one final collection;
-  CallsB has no raw/aggregate stage. Ids is retained even as masks shrink.
+  CallsB has no raw/aggregate stage. IdsA and its child backing are retained
+  even as masks shrink. B never takes the response-stage map Box branch;
+  retaining IdsChildren in GB is conservative overcount, not a second Box.
 
   Close warning capacities without a guessed reserve. For n emitted elements,
   `T(Ty,n)=sum_{j=1..n} V(Ty,j)` bounds every exact-reserve history across all
@@ -2880,15 +2915,15 @@ than cancelling this completed run or claiming its matrix was GREEN.
   The two General increments, with recipient lists empty, are now closed:
 
   ```text
-  GA = ColdIP+B(PreparedModules)+5*V(&GeneralRegistration,1)+SGA
+  GA = ColdIP+B(PreparedModules)+B(GeneralPlan)+5*V(&GeneralRegistration,1)+SGA
      +HC+Scope+5*VH+Init(2)+V(bool,2)+2*Proc
      +V(RetainedBlocking,2)+V(RetainedBlocking,4)+GrowA
-     +B(BTreeMap<BidderName,Vec<usize>>)+Ids+CallsA
+     +IdsA+CallsA
      +2*Resp(1)+Resp(2)+Final+Warn(13)
-  GB = ColdIP+B(PreparedModules)+V(&GeneralRegistration,1)+SGB
+  GB = ColdIP+B(PreparedModules)+B(GeneralPlan)+V(&GeneralRegistration,1)+SGB
      +HC+Scope+VH+Init(1)+V(bool,2)+2*Recv
      +V(RetainedBlocking,1)+V(RetainedBlocking,2)+GrowB
-     +Ids+CallsB+Final+Warn(7)
+     +IdsChildren+CallsB+Final+Warn(7)
   GeneralReuse = max(GA,GB)
   FixtureContext = existing diagnostic Context once + GeneralReuse
                  + DeltaEnrichment + DeltaAnalyticsAuction
@@ -2900,14 +2935,23 @@ than cancelling this completed run or claiming its matrix was GREEN.
   E/A together add exactly two reference-cell capacities, not duplicate
   snapshots. Keeping B(PreparedModules) in both cases does not charge an empty
   policy: both General cases are active. The empty-selection path is unchanged.
+  Each case also charges one GeneralPlan pointee. Its five order-vector headers
+  are inline in that pointee, while the five/one reference-cell charges are
+  their separate initialized backing. This covers source-owned preparation
+  and its moved retained state without cloning or charging those buffers twice.
+  Runtime currently retains the inline Option until its tests-first one-pointer
+  control reaches intended hosted RED; the pending Box term is safe overcount.
 
-  Euler's independent General review identified one missing pointee allocation:
+  Independent advisory source review identified one missing pointee allocation:
   run_auction boxes CandidateIds when A has response-stage owners. GA now adds
   `B(BTreeMap<BidderName,Vec<usize>>)` using that native map-header size/alignment
-  leaf, beyond Ids' leaf/key/index backing. Its Box handle is already in the
+  leaf, beyond IdsChildren's leaf/key/index backing. Its Box handle is already in the
   caller frame. B has no response-stage owner and does not take this Box branch,
-  so GB has no corresponding term. Euler found no other missing General term;
-  the corrected formula still requires his recheck before acceptance or q use.
+  so GB has no corresponding term. Independent advisory source re-review found
+  no remaining General arithmetic finding after this correction, including
+  the GeneralPlan pointee and all five order buffers. The approved GeneralPlan Box
+  is additionally priced above; it does not remove the native/corpus bindings
+  or authorize q use before the composed witness is complete.
   Main's HostReadWindow is borrowed inline state with no new heap term; the
   actual caller-frame owner remains separately funded.
 
@@ -2925,23 +2969,26 @@ than cancelling this completed run or claiming its matrix was GREEN.
 
   GeneralReuse has explicit clone-count, small-map-population, warning and
   vector-capacity coefficients. For one E, the additive terms are its selected
-  endpoint/ref/host-answer/warning storage, Wire_E, two EndpointOwner calls,
+  endpoint/ref/host-answer/warning storage, Wire_E, `20*52+13*22+3*BShared`,
   one prospective H* clone and contextual insertion/suffix payload. The latter
-  is `C=2*N(String,Value)+L("content")+L("context")`: add C for insertion and
-  at most two further C clone payloads for B's receiver stages. Ordinary bidder
+  is `Jcontext=2*N(String,Value)+L("content")+L("context")`: add Jcontext for
+  insertion and at most two further Jcontext clone payloads for B's receiver stages. Ordinary bidder
   materialization/JSON suffix work keeps its existing Projection owner.
   For one A, add its selected endpoint/ref, original receiver ledger/facts,
   projection Box, 2*Q source/conversion buffer charge, destination recipient collect and second
-  selected endpoint copy to auction storage, plus one EndpointOwner call.
+  selected endpoint copy to auction storage, plus `11*52+8*22+2*BShared`.
   Post storage retains the selected copy/recipient backing, actual start/run/
-  expiry Box layouts, Wire_A and one EndpointOwner call. Shared Arc/ledger
+  expiry Box layouts, Wire_A and `9*52+5*22+BShared`. Shared Arc/ledger
   handles allocate no new pool. CommonWire is added separately to each owner;
   ordinary-call receipts are not borrowed as spare module/Aux capacity.
 
   Q and analytics delivery no longer leave a source-constructor operand open.
-  The full E/A addition remains conditional only on EndpointOwner's existing
-  scope receipt or explicit manual applicability decision. Native Box/future
-  sizes remain symbolic until hosted capture; the finite fixture's actual
+  The endpoint addition is now the explicit conditionally accepted expression,
+  not an unresolved EndpointOwner placeholder or a substitute CommonWire call.
+  Native Box/future sizes remain symbolic until hosted capture; IpNetwork has
+  no new public gateway or guessed mirror: its independent GNU DWARF layout
+  operand must bind the exact reviewed GNU native source/compiler/dependency
+  tuple. Other tuples refuse as unsupported. The finite fixture's actual
   source/build/mode binding and ordinary receipt joins still precede use.
   Intended hosted RTD RED at e9b4ffef now authorizes its semantic implementation;
   all nineteen component cases and field-visibility repairs remain unchanged.

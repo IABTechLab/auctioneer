@@ -123,10 +123,33 @@ const IMPRESSION_PRESERVATION_SOURCES: &[(&str, &[u8])] = measurement_sources!(
     "crates/auctioneer-exchange/src/scrub/limits.rs",
 );
 
+const MODULE_SEAM_SOURCES: &[(&str, &[u8])] = measurement_sources!(
+    "crates/auctioneer-exchange/src/run/modules.rs",
+    "crates/auctioneer-exchange/src/general/mod.rs",
+    "crates/auctioneer-exchange/src/general/execution.rs",
+    "crates/auctioneer-exchange/src/general/blocking.rs",
+    "crates/auctioneer-exchange/src/general/instances.rs",
+    "crates/auctioneer-exchange/src/general/view.rs",
+    "crates/auctioneer-exchange/src/general/root.rs",
+    "crates/auctioneer-exchange/src/general/impression.rs",
+    "crates/auctioneer-exchange/src/enrichment/mod.rs",
+    "crates/auctioneer-exchange/src/enrichment/execution.rs",
+    "crates/auctioneer-exchange/src/enrichment/contextual.rs",
+    "crates/auctioneer-exchange/src/module_timing.rs",
+    "crates/auctioneer-provider/src/general/mod.rs",
+    "crates/auctioneer-provider/src/general_contract.rs",
+    "crates/auctioneer-provider/src/general_membership.rs",
+    "crates/auctioneer-provider/src/enrichment/mod.rs",
+    "crates/auctioneer-provider/src/enrichment_contract.rs",
+    "crates/auctioneer-provider/src/module_resources.rs",
+    "crates/auctioneer-provider/src/module_applicability.rs",
+);
+
 fn measurement_model_sources() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
     MEASUREMENT_MODEL_SOURCES
         .iter()
         .chain(IMPRESSION_PRESERVATION_SOURCES)
+        .chain(MODULE_SEAM_SOURCES)
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -2631,6 +2654,11 @@ mod tests {
             assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
         }
         assert_eq!(files.len(), 24);
+        assert_eq!(MODULE_SEAM_SOURCES.len(), 19);
+        for &(path, bytes) in MODULE_SEAM_SOURCES {
+            assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
+        }
+        assert_eq!(files.len(), 43);
         let identity = json!({"measurement_sources":files});
         let origin = measurement_models(&manifest, &identity).unwrap();
         assert_eq!(origin["origin"], "same-build-current-measurement");

@@ -1,5 +1,6 @@
 //! Original attribution and bounded General handoffs inside the one auction driver.
 
+use super::{PreparedSlot, analytics::AnalyticsReceivers, receiver_scrub_decisions};
 use crate::alias::AliasMap;
 use crate::bookkeeping::BookkeepingBudget;
 use crate::context::AuctionContext;
@@ -17,11 +18,16 @@ use crate::scrub::decision::Disclosure;
 use crate::split::BidderParticipation;
 use crate::targeting::Winner;
 use crate::tmax::{TmaxResolution, resolve_tmax};
-use crate::{AuctionDeadline, AuctionError, AuctionPlan};
+use crate::{AuctionDeadline, AuctionError, AuctionPlan, BidderCallResult};
 use auctioneer_config_data::modules::{GeneralStage, ModuleRequestTiming};
+use auctioneer_config_data::types::IpKeepBits;
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_privacy::module_decision::DerivedReadSet;
-use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions, PrivacyContext};
+use auctioneer_privacy::{
+    BidderDecision, Component, HostRestrictionSource, HostRestrictions, PrivacyContext,
+};
+#[cfg(test)]
+use auctioneer_provider::general::GeneralPlan;
 use auctioneer_provider::general::{ReceiverFacts, RequestedEntryFacts};
 use auctioneer_provider::module_resources::ModuleExecutionSelection;
 use auctioneer_provider::{BidderName, CallBudget};
@@ -31,6 +37,11 @@ use auctioneer_runtime::{
 use std::collections::BTreeMap;
 use std::ptr;
 use std::time::Duration;
+
+#[cfg(test)]
+fn plans_match(_actual: Option<&GeneralPlan>, _selected: Option<&GeneralPlan>) -> bool {
+    false
+}
 
 pub(super) fn admit_execution(
     ctx: &AuctionContext<'_>,
@@ -112,6 +123,44 @@ pub(super) fn capture_host(
     }
 }
 
+pub(super) fn capture_analytics(
+    ctx: &AuctionContext<'_>,
+    live: &[BidderName],
+) -> Result<Option<AnalyticsReceivers>, AuctionError> {
+    if !ctx.analytics_admitted {
+        return Ok(None);
+    }
+    let limits = ctx.construction_limits.ok_or_else(unavailable)?;
+    AnalyticsReceivers::capture(
+        live,
+        usize::try_from(limits.max_nodes).map_err(|_error| ResourceError::CapacityOverflow)?,
+    )
+    .map(Some)
+    .map_err(|_error| AuctionError::Internal("module outcome attribution unavailable".into()))
+}
+
+pub(super) fn record_analytics(
+    receivers: Option<&mut AnalyticsReceivers>,
+    slots: &[PreparedSlot],
+    results: &[BidderCallResult],
+) -> Result<(), AuctionError> {
+    if let Some(attribution) = receivers {
+        for slot in slots {
+            if let Some(index) = slot.call_index {
+                let result = results.get(index).ok_or_else(|| {
+                    AuctionError::Internal("module outcome attribution unavailable".into())
+                })?;
+                attribution
+                    .record(&slot.bidder, result.result.is_ok())
+                    .map_err(|_error| {
+                        AuctionError::Internal("module outcome attribution unavailable".into())
+                    })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct RequestModuleInput<'view, 'run, 'budget> {
     pub ctx: &'run AuctionContext<'budget>,
     pub plan: &'run AuctionPlan,
@@ -137,7 +186,7 @@ pub(super) struct RequestModuleOutput<'run, 'budget> {
     pub general: Option<Box<GeneralExecution<'run, 'budget>>>,
     pub scope: Option<Box<OriginalModuleScope>>,
     pub reads: DerivedReadSet,
-    reject_general: bool,
+    pub reject_general: bool,
 }
 
 impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
@@ -593,6 +642,59 @@ fn receiver_facts<'a>(
     }
 }
 
+pub(super) fn receiver_stage<'call, 'run, 'budget>(
+    general: Option<&'call mut GeneralExecution<'run, 'budget>>,
+    original: Option<&'call OriginalModuleScope>,
+    plan: &'call AuctionPlan,
+    source: &'call BidRequest,
+    bidder: &BidderName,
+    decisions: &BTreeMap<BidderName, BidderDecision>,
+    keep_bits: IpKeepBits,
+) -> Result<Option<ReceiverStage<'call, 'run, 'budget>>, AuctionError> {
+    match (general, original) {
+        (Some(driver), Some(scope))
+            if plan.general_plan().is_some_and(|checked| {
+                !checked.for_stage(GeneralStage::BidderRequest).is_empty()
+            }) =>
+        {
+            let decision = decisions.get(bidder).ok_or_else(|| {
+                AuctionError::Internal("missing survivor privacy decision".into())
+            })?;
+            Ok(Some(ReceiverStage {
+                driver,
+                original: scope,
+                aliases: &plan.aliases.map,
+                source,
+                disclosure: Disclosure::resolve(receiver_scrub_decisions(decision), keep_bits),
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn receiver_warnings(
+    scope: Option<&OriginalModuleScope>,
+    warnings: &[GeneralWarning],
+    drops: Vec<BidderName>,
+    bookkeeping: &mut BookkeepingBudget,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    prebid: &mut Vec<ErrorEntry>,
+) -> Result<(), AuctionError> {
+    if let Some(original) = scope {
+        append_warnings(warnings, original, bookkeeping, bundles, prebid)?;
+    }
+    for bidder in drops {
+        engine_warning(
+            "General receiver stage unavailable",
+            Some(&bidder),
+            bookkeeping,
+            bundles,
+            prebid,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) struct ReceiverStage<'call, 'run, 'budget> {
     pub driver: &'call mut GeneralExecution<'run, 'budget>,
     pub original: &'call OriginalModuleScope,
@@ -857,6 +959,89 @@ pub(super) fn engine_warning(
     Ok(())
 }
 
+pub(super) struct ResponseStageInput<'a> {
+    pub original: Option<&'a OriginalModuleScope>,
+    pub plan: &'a AuctionPlan,
+    pub request: &'a BidRequest,
+}
+
+pub(super) struct ResponseDiagnostics<'a> {
+    pub bookkeeping: &'a mut BookkeepingBudget,
+    pub warnings: &'a mut Vec<ErrorEntry>,
+}
+
+pub(super) fn run_response_stages(
+    general: Option<&mut GeneralExecution<'_, '_>>,
+    input: &ResponseStageInput<'_>,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    diagnostics: ResponseDiagnostics<'_>,
+    bookkeeping_charge: &mut u64,
+) -> Result<Option<Box<CandidateIds>>, AuctionError> {
+    if let (Some(driver), Some(scope), Some(checked_plan)) =
+        (general, input.original, input.plan.general_plan())
+        && [
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+            GeneralStage::AuctionResponse,
+        ]
+        .iter()
+        .any(|stage| !checked_plan.for_stage(*stage).is_empty())
+    {
+        let response_scope = ResponseScope {
+            original: scope,
+            plan: input.plan,
+            aliases: &input.plan.aliases.map,
+            request: input.request,
+        };
+        let identities = Some(Box::new(response_stages(
+            driver,
+            &response_scope,
+            bundles,
+            diagnostics.bookkeeping,
+            diagnostics.warnings,
+        )?));
+        *bookkeeping_charge = diagnostics.bookkeeping.retained_peak()?;
+        return Ok(identities);
+    }
+    Ok(None)
+}
+
+pub(super) fn observe_response(
+    general: Option<&mut GeneralExecution<'_, '_>>,
+    input: &ResponseStageInput<'_>,
+    bundles: &BTreeMap<BidderName, BidderResultBundle>,
+    ids: Option<&CandidateIds>,
+    winners: &[Option<Winner>],
+    diagnostics: ResponseDiagnostics<'_>,
+    fund_diagnostics: impl FnOnce(u64) -> Result<(), AuctionError>,
+) {
+    if let (Some(driver), Some(scope), Some(identities), Some(checked_plan)) =
+        (general, input.original, ids, input.plan.general_plan())
+        && !checked_plan
+            .for_stage(GeneralStage::AuctionResponse)
+            .is_empty()
+    {
+        let response_scope = ResponseScope {
+            original: scope,
+            plan: input.plan,
+            aliases: &input.plan.aliases.map,
+            request: input.request,
+        };
+        observe_selected(
+            driver,
+            &response_scope,
+            bundles,
+            SelectedScope {
+                ids: identities,
+                winners,
+            },
+            diagnostics.bookkeeping,
+            diagnostics.warnings,
+            fund_diagnostics,
+        );
+    }
+}
+
 pub(super) struct ResponseScope<'a> {
     pub original: &'a OriginalModuleScope,
     pub plan: &'a AuctionPlan,
@@ -1089,20 +1274,57 @@ fn unavailable() -> AuctionError {
 
 #[cfg(test)]
 mod tests {
-    use super::{HostReadWindow, ModuleHostSnapshot, append_final_diagnostics};
+    use super::{HostReadWindow, ModuleHostSnapshot, append_final_diagnostics, plans_match};
     use crate::bookkeeping::BookkeepingBudget;
     use crate::fanout::TmaxSource;
     use crate::general::execution::{FinalOutcome, GeneralExecutionError};
     use crate::response::ErrorEntry;
     use crate::{AuctionDeadline, AuctionError};
-    use auctioneer_config_data::modules::ModuleRequestTiming;
+    use auctioneer_config_data::modules::{GeneralStages, ModuleRequestTiming};
     use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions};
+    use auctioneer_provider::general::GeneralPlan;
     use auctioneer_provider::module_resources::ModuleExecutionSelection;
     use auctioneer_provider::module_settings::SettingsView;
     use auctioneer_runtime::{Clock as _, FakeClock};
     use std::cell::Cell;
+    use std::ptr;
     use std::time::Duration;
     use time::OffsetDateTime;
+
+    fn empty_general_plan() -> GeneralPlan {
+        GeneralPlan::try_new(&GeneralStages::default(), &[]).unwrap()
+    }
+
+    #[test]
+    fn plan_identity_accepts_both_absent() {
+        assert!(plans_match(None, None));
+    }
+
+    #[test]
+    fn plan_identity_accepts_the_same_plan() {
+        let actual = empty_general_plan();
+        assert!(plans_match(Some(&actual), Some(&actual)));
+    }
+
+    #[test]
+    fn plan_identity_refuses_each_one_sided_absence() {
+        let actual = empty_general_plan();
+        assert!(!plans_match(Some(&actual), None));
+        assert!(!plans_match(None, Some(&actual)));
+    }
+
+    #[test]
+    fn plan_identity_refuses_distinct_plans_with_equal_stage_contents() {
+        let actual = empty_general_plan();
+        let equivalent = empty_general_plan();
+        assert!(!ptr::eq(&actual, &equivalent));
+        for (stage, _) in GeneralStages::default().entries() {
+            assert!(actual.for_stage(stage).is_empty());
+            assert!(equivalent.for_stage(stage).is_empty());
+        }
+        assert!(!plans_match(Some(&actual), Some(&equivalent)));
+        assert!(!plans_match(Some(&equivalent), Some(&actual)));
+    }
 
     fn host_window(clock: &FakeClock) -> HostReadWindow<'_> {
         HostReadWindow::new(
