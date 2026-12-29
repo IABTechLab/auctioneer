@@ -1047,8 +1047,8 @@ mod tests {
             "enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}
         });
         let empty = json!({"schema_version": 1_u64, "modules": {}});
-        let structural: AuctioneerAppConfig = serde_json::from_value(empty.clone()).unwrap();
-        structural
+        let empty_policy: AuctioneerAppConfig = serde_json::from_value(empty.clone()).unwrap();
+        empty_policy
             .validate()
             .expect("empty activation is valid authoring");
         let resolved =
@@ -1058,8 +1058,8 @@ mod tests {
         );
         assert!(retained.enrichment.is_empty());
         assert!(retained.analytics.is_empty());
-        for (_stage, names) in retained.general.entries() {
-            assert!(names.is_empty());
+        for (_stage, entries) in retained.general.entries() {
+            assert!(entries.is_empty());
         }
         {
             let modules = complete.clone();

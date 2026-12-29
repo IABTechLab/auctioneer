@@ -62,8 +62,8 @@ use auctioneer_privacy::{
 use auctioneer_provider::general::ReceiverDecision;
 use auctioneer_provider::schema::{SchemaWorkBudget, native_schema_work_budget};
 use auctioneer_provider::{
-    Bidder, BidderHttpRequest, BidderName, BidderRequestInfo, BidderResponse, CallBudget,
-    ConstructionDiagnostics, DebugBodySchema, FinalizeError, OutboundBuildError,
+    Bidder, BidderHttpRequest, BidderName, BidderRegistry, BidderRequestInfo, BidderResponse,
+    CallBudget, ConstructionDiagnostics, DebugBodySchema, FinalizeError, OutboundBuildError,
     OutboundRequestMeta, OutboundRequestSink, SinkLimits, SinkOutcome, TransportFinalize, TypedBid,
     finalize_for_transport,
 };
@@ -620,20 +620,7 @@ pub async fn run_auction(
             },
         );
     }
-    if debug.permission == DebugPermission::Allowed {
-        for slot in &slots {
-            if slot.call_index.is_some()
-                && !debug
-                    .permission
-                    .bidder_allowed(&slot.bidder, aliases, ctx.bidders)
-            {
-                let warnings = &mut bundles.entry(slot.bidder.clone()).or_default().warnings;
-                if !warnings.iter().any(|warning| warning.code == 10003) {
-                    warnings.push(bidder_denied_warning());
-                }
-            }
-        }
-    }
+    append_bidder_debug_warnings(debug.permission, &slots, aliases, ctx.bidders, &mut bundles);
     let expected_results = calls.len();
 
     if let Some(stamp) = enriched_construction {
@@ -718,7 +705,7 @@ pub async fn run_auction(
             request: effective_request,
         },
         &mut bundles,
-        modules::ResponseDiagnostics {
+        &mut modules::ResponseDiagnostics {
             bookkeeping: &mut bookkeeping,
             warnings: &mut prebid_warnings,
         },
@@ -750,7 +737,7 @@ pub async fn run_auction(
         &bundles,
         general_candidate_ids.as_deref(),
         &winners,
-        modules::ResponseDiagnostics {
+        &mut modules::ResponseDiagnostics {
             bookkeeping: &mut bookkeeping,
             warnings: &mut prebid_warnings,
         },
@@ -802,6 +789,27 @@ pub async fn run_auction(
             general_rejected: false,
         },
     )
+}
+
+fn append_bidder_debug_warnings(
+    permission: DebugPermission,
+    slots: &[PreparedSlot],
+    aliases: &AliasMap,
+    bidders: &BidderRegistry,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+) {
+    if permission == DebugPermission::Allowed {
+        for slot in slots {
+            if slot.call_index.is_some()
+                && !permission.bidder_allowed(&slot.bidder, aliases, bidders)
+            {
+                let warnings = &mut bundles.entry(slot.bidder.clone()).or_default().warnings;
+                if !warnings.iter().any(|warning| warning.code == 10003) {
+                    warnings.push(bidder_denied_warning());
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

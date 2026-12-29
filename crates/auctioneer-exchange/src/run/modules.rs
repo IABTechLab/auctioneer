@@ -26,7 +26,6 @@ use auctioneer_privacy::module_decision::DerivedReadSet;
 use auctioneer_privacy::{
     BidderDecision, Component, HostRestrictionSource, HostRestrictions, PrivacyContext,
 };
-#[cfg(test)]
 use auctioneer_provider::general::GeneralPlan;
 use auctioneer_provider::general::{ReceiverFacts, RequestedEntryFacts};
 use auctioneer_provider::module_resources::ModuleExecutionSelection;
@@ -38,16 +37,22 @@ use std::collections::BTreeMap;
 use std::ptr;
 use std::time::Duration;
 
-#[cfg(test)]
-fn plans_match(_actual: Option<&GeneralPlan>, _selected: Option<&GeneralPlan>) -> bool {
-    false
+fn plans_match(actual: Option<&GeneralPlan>, selected: Option<&GeneralPlan>) -> bool {
+    match (actual, selected) {
+        (None, None) => true,
+        (Some(actual_plan), Some(selected_plan)) => ptr::eq(actual_plan, selected_plan),
+        _ => false,
+    }
 }
 
 pub(super) fn admit_execution(
     ctx: &AuctionContext<'_>,
     plan: &AuctionPlan,
 ) -> Result<(), AuctionError> {
-    if plan.general_plan().is_some() && ctx.modules.is_none() {
+    if !plans_match(
+        plan.general_plan(),
+        ctx.modules.and_then(|input| input.selection().general),
+    ) {
         return Err(unavailable());
     }
     if let Some(input) = ctx.modules {
@@ -750,12 +755,12 @@ where
         .resources()
         .admit_execution(input.selection())
         .map_err(|_error| unavailable())?;
-    match (plan.general_plan(), input.selection().general) {
-        (Some(actual), Some(selected)) if ptr::eq(actual, selected) => {}
-        (None, None) => return Ok(None),
-        _ => return Err(unavailable()),
+    if !plans_match(plan.general_plan(), input.selection().general) {
+        return Err(unavailable());
     }
-    let general = plan.general_plan().ok_or_else(unavailable)?;
+    let Some(general) = plan.general_plan() else {
+        return Ok(None);
+    };
     let receipt = ctx.projection_reservation.ok_or_else(unavailable)?;
     receipt.ensure_capacity(
         ChargeKind::Projection,
@@ -974,7 +979,7 @@ pub(super) fn run_response_stages(
     general: Option<&mut GeneralExecution<'_, '_>>,
     input: &ResponseStageInput<'_>,
     bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
-    diagnostics: ResponseDiagnostics<'_>,
+    diagnostics: &mut ResponseDiagnostics<'_>,
     bookkeeping_charge: &mut u64,
 ) -> Result<Option<Box<CandidateIds>>, AuctionError> {
     if let (Some(driver), Some(scope), Some(checked_plan)) =
@@ -1012,7 +1017,7 @@ pub(super) fn observe_response(
     bundles: &BTreeMap<BidderName, BidderResultBundle>,
     ids: Option<&CandidateIds>,
     winners: &[Option<Winner>],
-    diagnostics: ResponseDiagnostics<'_>,
+    diagnostics: &mut ResponseDiagnostics<'_>,
     fund_diagnostics: impl FnOnce(u64) -> Result<(), AuctionError>,
 ) {
     if let (Some(driver), Some(scope), Some(identities), Some(checked_plan)) =
