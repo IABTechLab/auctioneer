@@ -13441,6 +13441,7 @@ pub(super) mod tests {
 
     #[test]
     fn module_request_commits_preserve_whole_request_capacity_before_visibility() {
+        assert_enrichment_execution_refusals();
         let files = MODULE_IMP_SOURCES.map(syntax);
         assert_eq!(module_imp_gate(&files), Ok(()));
         let controls = [
@@ -13505,6 +13506,90 @@ pub(super) mod tests {
                 Err(Refusal::Context(ContextRefusal::SourceShape(
                     SourceRole::ExchangeRun
                 )))
+            );
+        }
+    }
+
+    fn assert_enrichment_execution_refusals() {
+        let rows = sources();
+        let source = rows
+            .iter()
+            .find(|row| row.unit == CallerUnit::ExchangeEnrichmentExecution)
+            .unwrap();
+        let execution = syntax(&source.bytes);
+        assert_eq!(
+            super::imp_preservation::enrichment_execution_gate(&execution),
+            Ok(())
+        );
+        assert_enrichment_unchecked_root_writes(&execution);
+        assert_enrichment_unchecked_commits(&execution);
+    }
+
+    fn assert_enrichment_unchecked_root_writes(execution: &syn::File) {
+        for (name, mutation) in [
+            (
+                "execute",
+                syn::parse_quote!(request.imp.push(Default::default());),
+            ),
+            (
+                "execute_owner",
+                syn::parse_quote!(request.imp.push(Default::default());),
+            ),
+            (
+                "apply_responses",
+                syn::parse_quote!(prospective.imp.push(Default::default());),
+            ),
+        ] {
+            let mut changed = execution.clone();
+            let original = function(execution, name);
+            let mut unchecked = original.clone();
+            let terminal = unchecked
+                .stmts
+                .pop()
+                .expect("original return after request effects");
+            unchecked.stmts.push(mutation);
+            unchecked.stmts.push(terminal);
+            assert_ne!(tokens(&unchecked), tokens(&original), "{name}");
+            replace_module_body(&mut changed, name, &unchecked);
+            let before = execution.to_token_stream().to_string().into_bytes();
+            let after = changed.to_token_stream().to_string().into_bytes();
+            assert_ne!(after, before, "{name}");
+            assert_ne!(digest(&after), digest(&before), "{name}");
+            assert_eq!(
+                super::imp_preservation::enrichment_execution_gate(&syntax(&after)),
+                Err(Refusal::SourceShape(
+                    CallerUnit::ExchangeEnrichmentExecution
+                )),
+                "{name}"
+            );
+        }
+    }
+
+    fn assert_enrichment_unchecked_commits(execution: &syn::File) {
+        for (name, original, replacement) in [
+            (
+                "execute_owner",
+                syn::parse_quote!(*request = prospective),
+                syn::parse_quote!(*request = BidRequest::default()),
+            ),
+            (
+                "apply_responses",
+                syn::parse_quote!(input.limits.ensure(&prospective)),
+                syn::parse_quote!(Ok::<(), crate::AuctionError>(())),
+            ),
+            (
+                "apply_responses",
+                syn::parse_quote!(contextual::apply(&mut prospective, patch, input.limits)),
+                syn::parse_quote!(Ok::<(), contextual::ContextualError>(())),
+            ),
+        ] {
+            let changed = module_expression_control(execution, name, original, replacement);
+            assert_eq!(
+                super::imp_preservation::enrichment_execution_gate(&changed),
+                Err(Refusal::SourceShape(
+                    CallerUnit::ExchangeEnrichmentExecution
+                )),
+                "{name}"
             );
         }
     }

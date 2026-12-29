@@ -15,11 +15,13 @@ mod tests {
         BuildWorkspace, install_synthetic_fake, prepare_synthetic_catalog, require_success,
     };
     use std::{
+        env,
         fmt::Write as _,
         fs,
         io::{Write as _, stderr},
         panic::catch_unwind,
         path::{Path, PathBuf},
+        process::Command,
         str::from_utf8,
     };
 
@@ -46,6 +48,7 @@ mod tests {
         check_reference_module_bidder_collision(&workspace);
         install_general_fixture(&workspace);
         install_recipient_fixtures(&workspace);
+        install_native_identity(&workspace);
         let output = workspace.cargo_package(
             "auctioneer-core",
             "test",
@@ -229,9 +232,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 51 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 55 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -539,7 +542,140 @@ mod tests {
         }
     }
 
-    const EXPECTED_TESTS: [&str; 51] = [
+    fn identity_digest(label: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+        use sha2::{Digest as _, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(label);
+        for part in parts {
+            digest.update(u64::try_from(part.len()).unwrap().to_le_bytes());
+            digest.update(part);
+        }
+        digest.finalize().into()
+    }
+
+    fn native_compiler_identity(workspace: &BuildWorkspace, pins: &[u8]) -> Vec<u8> {
+        let rust_entries: Vec<_> = from_utf8(pins)
+            .unwrap()
+            .lines()
+            .filter(|line| line.split_whitespace().next() == Some("rust"))
+            .collect();
+        assert_eq!(rust_entries, ["rust 1.98.1"], "reviewed Rust pin required");
+        let mut command = Command::new("rustc");
+        command.env_clear().current_dir(workspace.root()).arg("-vV");
+        for name in [
+            "PATH",
+            "HOME",
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+            "RUSTUP_TOOLCHAIN",
+            "TMPDIR",
+        ] {
+            if let Some(value) = env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        let output = workspace.command(&mut command);
+        require_success(&output, "finite fixture compiler identity");
+        let identity = from_utf8(&output.stdout).unwrap();
+        for (field, expected) in [
+            ("release", "1.98.1"),
+            ("commit-hash", "48a229ceaefd4985c50990b14116b6d856af0985"),
+        ] {
+            let values: Vec<_> = identity
+                .lines()
+                .filter_map(|line| line.split_once(": "))
+                .filter_map(|(name, value)| (name == field).then_some(value))
+                .collect();
+            assert_eq!(values, [expected], "reviewed compiler {field} required");
+        }
+        output.stdout
+    }
+
+    fn install_native_identity(workspace: &BuildWorkspace) {
+        use sha2::Digest as _;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let core = workspace.root().join("crates/auctioneer-core");
+        let path = core.join("tests/generated_general_modules/mod.rs");
+        let fixture = fs::read(&path).unwrap();
+        let lock = fs::read(workspace.root().join("Cargo.lock")).unwrap();
+        let reviewed_lock = fs::read(root.join("Cargo.lock")).unwrap();
+        let tool_versions = fs::read(root.join(".tool-versions")).unwrap();
+        let actual_compiler = native_compiler_identity(workspace, &tool_versions);
+        let core_manifest = fs::read(core.join("Cargo.toml")).unwrap();
+        let provider_manifest = fs::read(workspace.bidder().join("Cargo.toml")).unwrap();
+        let evidence =
+            fs::read(root.join("docs/testing/evidence/provider-policy-layout-20261219.md"))
+                .unwrap();
+        let metadata = fs::read(workspace.bidder().join("src/meta.rs")).unwrap();
+        let validators = fs::read(
+            workspace
+                .root()
+                .join("crates/auctioneer-config/src/module_settings_codegen.rs"),
+        )
+        .unwrap();
+        let registry = fs::read(workspace.bidder().join("src/registry/mod.rs")).unwrap();
+        let features = identity_digest(
+            b"actual copied-core invocation",
+            &[
+                b"test --test generated_settings_contract --no-default-features; dev test-support",
+                &core_manifest,
+                &provider_manifest,
+            ],
+        );
+        let toolchain = identity_digest(
+            b"actual bounded compiler identity",
+            &[&actual_compiler, &tool_versions],
+        );
+        let lock_id = identity_digest(b"actual verified copied lock", &[&lock]);
+        let source = [
+            identity_digest(b"metadata source", &[&metadata, &fixture]),
+            identity_digest(b"validator source", &[&validators, &fixture]),
+            identity_digest(b"registry source", &[&registry, &fixture]),
+            identity_digest(
+                b"complete finite context source",
+                &[&fixture, &core_manifest, &provider_manifest],
+            ),
+        ];
+        let qualification = identity_digest(
+            b"conditional bounded native host review",
+            &[&evidence, &fixture],
+        );
+        let registry_storage = identity_digest(
+            b"canonical fixture registry storage",
+            &[&registry, &fixture],
+        );
+        let context_storage = identity_digest(b"finite context and setup storage", &[&fixture]);
+        let root_lock: [u8; 32] = sha2::Sha256::digest(&reviewed_lock).into();
+        let root_lock_matches = hex::encode(root_lock)
+            == "0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad";
+        let [
+            metadata_source,
+            validator_source,
+            registry_source,
+            context_source,
+        ] = source;
+        let receipt: syn::Item = syn::parse_quote! {
+            mod fixture_identity {
+                pub(super) const FEATURES: [u8; 32] = [#(#features),*];
+                pub(super) const TOOLCHAIN: [u8; 32] = [#(#toolchain),*];
+                pub(super) const LOCK: [u8; 32] = [#(#lock_id),*];
+                pub(super) const ROOT_LOCK: [u8; 32] = [#(#root_lock),*];
+                pub(super) const ROOT_LOCK_MATCHES_CAPTURE: bool = #root_lock_matches;
+                pub(super) const METADATA: [u8; 32] = [#(#metadata_source),*];
+                pub(super) const VALIDATORS: [u8; 32] = [#(#validator_source),*];
+                pub(super) const REGISTRY: [u8; 32] = [#(#registry_source),*];
+                pub(super) const CONTEXT: [u8; 32] = [#(#context_source),*];
+                pub(super) const QUALIFICATION: [u8; 32] = [#(#qualification),*];
+                pub(super) const REGISTRY_STORAGE: [u8; 32] = [#(#registry_storage),*];
+                pub(super) const CONTEXT_STORAGE: [u8; 32] = [#(#context_storage),*];
+            }
+        };
+        let mut parsed = syn::parse_file(from_utf8(&fixture).unwrap()).unwrap();
+        parsed.items.push(receipt);
+        fs::write(path, quote::quote!(#parsed).to_string()).unwrap();
+    }
+
+    const EXPECTED_TESTS: [&str; 55] = [
         "config_callbacks::effective_policy_accepts_linked_authoring_but_runtime_still_requires_qualification",
         "config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable",
         "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
@@ -555,6 +691,10 @@ mod tests {
         "generated_general_modules::tests::finite_general_formula_covers_both_closed_programs",
         "generated_general_modules::tests::finite_general_formula_refuses_layout_drift_and_overflow",
         "generated_general_modules::tests::finite_general_corpus_refuses_drift_and_unreviewed_installation",
+        "generated_general_modules::tests::finite_general_live_processed_orders_outlive_authoring_policy",
+        "generated_general_modules::tests::finite_general_live_receiver_writes_remain_scoped",
+        "generated_general_modules::tests::finite_recipients_live_enrichment_and_analytics_complete_once",
+        "generated_general_modules::tests::finite_recipients_live_cancellation_and_aux_refusal_do_not_dispatch_analytics",
         "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
         "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
         "generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback",
@@ -607,7 +747,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -629,7 +769,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -643,7 +783,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 51 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -666,7 +806,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -674,7 +814,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 51 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 55 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

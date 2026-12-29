@@ -2939,8 +2939,9 @@ than cancelling this completed run or claiming its matrix was GREEN.
   are inline in that pointee, while the five/one reference-cell charges are
   their separate initialized backing. This covers source-owned preparation
   and its moved retained state without cloning or charging those buffers twice.
-  Runtime currently retains the inline Option until its tests-first one-pointer
-  control reaches intended hosted RED; the pending Box term is safe overcount.
+  Runtime now retains `Option<Box<GeneralPlan>>`; the pointer-sized field's
+  intended hosted RED preceded this representation change. The pointee and
+  each initialized order backing remain separately charged above.
 
   Independent advisory source review identified one missing pointee allocation:
   run_auction boxes CandidateIds when A has response-stage owners. GA now adds
@@ -2985,10 +2986,11 @@ than cancelling this completed run or claiming its matrix was GREEN.
   Q and analytics delivery no longer leave a source-constructor operand open.
   The endpoint addition is now the explicit conditionally accepted expression,
   not an unresolved EndpointOwner placeholder or a substitute CommonWire call.
-  Native Box/future sizes remain symbolic until hosted capture; IpNetwork has
-  no new public gateway or guessed mirror: its independent GNU DWARF layout
-  operand must bind the exact reviewed GNU native source/compiler/dependency
-  tuple. Other tuples refuse as unsupported. The finite fixture's actual
+  Native Box/future leaves come from the actual owner layout getters, not
+  guessed mirrors. IpNetwork binds the independently captured GNU DWARF
+  size/alignment 18/1 and its recorded owning-library archive/source identity;
+  no new public gateway is introduced. Other native tuples refuse as
+  unsupported. The finite fixture's actual
   source/build/mode binding and ordinary receipt joins still precede use.
   Intended hosted RTD RED at e9b4ffef now authorizes its semantic implementation;
   all nineteen component cases and field-visibility repairs remain unchanged.
@@ -2997,8 +2999,10 @@ than cancelling this completed run or claiming its matrix was GREEN.
   the ordinary Projection/Response and original setup-owner joins explicit
   when composing the final complete record; no numeric bound is installed.
 
-  This is a source-keyed cumulative recipe ready for independent challenge,
-  not a numerically closed/installable witness while those branches remain.
+  Independent advisory source review conditionally accepted this source-keyed
+  cumulative recipe under the frozen corpus, native leaves and named host
+  simulation facts. The tests-first native constructor still refuses before
+  any token is installed; this is not composed execution acceptance.
   Keep literal/authority/source/build identities and all four catalog totals
   joined through `resource_inputs`, profile binding and existing prepayment.
   Setup retains original input/policy spare capacities, canonical guard
@@ -3007,11 +3011,50 @@ than cancelling this completed run or claiming its matrix was GREEN.
   reset. The tracker checks the reviewed source-derived sum, never determines
   its value. No module qualification or numerical bound is installed here.
 
-  Keep installation unchecked until this packet and those exact operands are
-  reviewed, then use the existing allocation tracker as an independent
+  Keep execution refused until the composed controls reach their intended
+  hosted RED, then use the existing allocation tracker as an independent
   verification of the source-derived row sum, never its numerical authority.
   No general production BidRequest clone certificate, new reserve, default,
   pool, target, job, test-count substitution or activation shortcut is added.
+
+  Finite native composed tests-first checkpoint, 2026-12-29: the existing
+  `tests/support/generated_general_modules.rs` now contains the literal corpus
+  guard, checked complete auction/post/setup formulas and actual native host
+  consumers. Setup includes both bidder response constructors and the
+  two-result backing, all guard/oracle JSON construction, the canonical
+  registry, shared host/Aux owners and one explicitly priced same-thread
+  futures-executor ThreadNotify Arc. Concrete module/bidder future layouts
+  and the maximum of the two closed transport owner layouts replace draft
+  Ready-only leaves. The original diagnostic Context is included once.
+
+  `generated_settings.rs` binds the materialized source/lock/manifests and
+  requires exactly one `.tool-versions` Rust entry, `rust 1.98.1`. Its existing
+  bounded child runner checks actual `rustc -vV` release 1.98.1 and commit
+  `48a229ceaefd4985c50990b14116b6d856af0985` with the same environment whitelist
+  and workspace cwd as the Cargo child, then hashes actual compiler stdout.
+  A changed pin/compiler refuses rather than silently obtaining a new identity.
+  The 1-second sync and 64-KiB stack facts are explicit SIMULATED native host
+  assumptions, not timing estimates, heap charges or physical certification.
+
+  Freeze these four literal additions in the same existing child:
+
+  - `generated_general_modules::tests::finite_general_live_processed_orders_outlive_authoring_policy`
+  - `generated_general_modules::tests::finite_general_live_receiver_writes_remain_scoped`
+  - `generated_general_modules::tests::finite_recipients_live_enrichment_and_analytics_complete_once`
+  - `generated_general_modules::tests::finite_recipients_live_cancellation_and_aux_refusal_do_not_dispatch_analytics`
+
+  All 51 prior children, including the original 48 plus three arithmetic/corpus
+  controls, remain: literal total 55; resource-only runs filter 55 and the
+  zero-dispatch negative filters 56. The composed cases use real core
+  prepay/prepare/run/finish, destroy authoring policy/request before run, and
+  retain fixed dispatch, scope, selection, Aux cleanup and exactly-once oracles.
+  Error/cancelled completion cannot resurrect analytics; Aux exhaustion keeps
+  ordinary E/bidder execution while refusing analytics capture. Qualification
+  intentionally supplies `None` to the real binder and maps MissingRecord to
+  `QualificationUnavailable`, so the new positives must reach behavioral RED
+  before the prepared record is supplied. The existing synthetic-row negative
+  now targets this real constructor; no permanent ReviewPending bypass remains.
+  No local compiler, test, lint or proof command was executed for this checkpoint.
 
   - [x] Complete the selected logical-data measurement and its real consumer.
     At `3a7d4bfb`, hosted settings job `161567687260`, run `52246505556`,
@@ -4793,3 +4836,50 @@ their own hosted RED and matcher/identity migration. The finite native
 fixture ledger is a separate reviewed prerequisite; its identity-only test
 rows remain ineligible for live invocation. No physical adapter certification
 or complete-feature acceptance is claimed by publishing these changes.
+
+Hosted source/identity checkpoint, 2026-12-29: at `979b8da1`, secure job
+`162801982430` executes both plan-identity positive controls and refuses them
+at their intended assertions: `test result: FAILED. 525 passed; 2 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 4.13s`. The two mismatch
+controls pass. The fixing batch uses the same exact-plan comparison before
+selected execution admission or request cloning, rather than relying only
+on the later driver check.
+
+Schema job `162801982230` executes all six new four-seam positive controls
+against the refusing matcher. Each fails on its required actual-source
+`Ok(())` assertion. Its complete source summary is `test result: FAILED.
+1139 passed; 47 failed; 0 ignored; 0 measured; 6 filtered out; finished in
+659.13s`, followed by `schema-source exit: 101`. The other failures remain
+blocking frozen-receipt consumers; they are not waived or removed. The same
+job executes all 350 compiler controls successfully. Development replay
+retains its full population and the same source refusals. Matcher migration
+must restore the complete report, including `CommonSourceComplete`, not only
+make the six new controls pass.
+
+Settings job `162801982523` executes the finite arithmetic/corpus checkpoint:
+`test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+finished in 0.09s`, then the parent `test result: ok. 25 passed; 0 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 587.32s`, and
+`conformance-clippy exit: 0`. All original 48 child cases remain. These
+three additions verify checked formulas and corpus refusal, not installed
+qualification or composed controller execution.
+
+The independent GNU and separately authorized compile-only macOS witnesses
+are recorded in the existing
+[layout evidence](../../testing/evidence/provider-policy-layout-20261219.md#live-owner-capture-2026-12-29).
+Refresh only their five existing native owner-leaf assertions and remove the
+temporary hosted capture. Keep every other term, target branch, equation,
+limit and headroom requirement. The GNU owning-library capture additionally
+provides `IpNetwork` size/alignment 18/1 for that native fixture; it is not
+copied into another target's qualification. No local suite was executed.
+The current fixing head still requires complete hosted GREEN and independent
+review before whole-feature readiness.
+
+The concrete receipt migration additionally binds the existing exchange
+`plan.rs` and provider `general_plan.rs`: their Box/getter and checked stage
+construction are required to establish that the admitted selection is the
+plan later consumed. Keep all original 45 source members and the first 19
+module seam members independently enumerated; add these two plan owners as
+a separate exact roster. The complete join is 66 unique sources, not a
+replacement for the old source/window checks. Mutated plan storage, order
+and borrowed identity must refuse through the same recognizer.

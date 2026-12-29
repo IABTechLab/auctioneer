@@ -63,9 +63,13 @@ mod tests {
     const ENRICHMENT_ENDPOINT: &str = "https://recipient.example.test/patch?role=enrichment";
     const ANALYTICS_ENDPOINT: &str = "https://recipient.example.test/report?role=analytics";
 
-    // Arithmetic data only. This closed fixture cannot mint or install qualification.
+    // Arithmetic rows alone grant nothing. The separate native constructor
+    // requires the closed corpus, reviewed identities and complete C/I/post rows.
     mod finite_fixture {
         use super::{ANALYTICS_ENDPOINT, ENRICHMENT_ENDPOINT, ModulePolicy, recipient_document};
+        use auctioneer_config::modules::GeneralStages;
+        use auctioneer_core::auction::AuctionResourceInputs;
+        use auctioneer_core::config::AuctioneerAppConfig;
         use auctioneer_core::test_support::module_layouts;
         use auctioneer_exchange::construction_diagnostics::construction_diagnostic_costs;
         use auctioneer_exchange::response::{BidderResultBundle, ErrorEntry};
@@ -78,7 +82,9 @@ mod tests {
             CandidateFacts, GeneralPlan, GeneralRegistration, ImpressionFacts, ImpressionTid,
             OwnBlockingState, RequestedEntryFacts,
         };
+        use auctioneer_provider::module_settings::{general::SettingsMap, resource_contracts};
         use auctioneer_provider::test_support::fake_general::FakeGeneral;
+        use auctioneer_runtime::test_support::fake_clock_layouts;
         use serde_json::{Value, json, to_value};
         use std::collections::BTreeMap;
         use std::mem::{MaybeUninit, align_of, size_of};
@@ -136,7 +142,7 @@ mod tests {
             InvalidLayout(&'static str),
             Arithmetic,
             UnsupportedCorpus,
-            ReviewPending,
+            QualificationUnavailable,
         }
 
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -631,6 +637,1017 @@ mod tests {
             Ok(rows)
         }
 
+        // Supersedes the older corpus-extension draft. Insert inside finite_fixture.
+        // All authoring models use public concrete constructors. No deserialize scratch
+        // is hidden in setup. The frozen three controls and Corpus::new are unchanged.
+
+        pub(super) struct GeneralCorpus {
+            base: Corpus,
+            policy: ModulePolicy,
+            recipients: bool,
+        }
+
+        fn canonical_policy_literal(case: Case, recipients: bool) -> Result<Value, Failure> {
+            let mut document = policy_literal(case)?;
+            let stages = document
+                .get_mut("general")
+                .and_then(Value::as_object_mut)
+                .ok_or(Failure::UnsupportedCorpus)?;
+            for key in [
+                "processed_auction_request",
+                "bidder_request",
+                "raw_bidder_response",
+                "all_processed_bid_responses",
+                "auction_response",
+            ] {
+                stages
+                    .entry(key.to_owned())
+                    .or_insert_with(|| Value::Array(Vec::new()));
+            }
+            if !recipients {
+                let fields = document.as_object_mut().ok_or(Failure::UnsupportedCorpus)?;
+                for key in [
+                    "enrichment",
+                    "analytics",
+                    "enrichment_settings",
+                    "analytics_settings",
+                    "analytics_timing",
+                ] {
+                    fields.remove(key).ok_or(Failure::UnsupportedCorpus)?;
+                }
+                fields.insert("enrichment".into(), Value::Array(Vec::new()));
+                fields.insert("analytics".into(), Value::Array(Vec::new()));
+            }
+            Ok(document)
+        }
+
+        fn direct_request() -> BidRequest {
+            use auctioneer_openrtb::ext::imp::{ExtImpPrebid, ImpExt};
+            use auctioneer_openrtb::types::bid_request::Banner;
+            use auctioneer_openrtb::types::device::Device;
+            use auctioneer_openrtb::types::field::JsonField;
+            use auctioneer_openrtb::types::inventory::{Publisher, Site};
+            use auctioneer_openrtb::types::regs::Regs;
+            use auctioneer_openrtb::types::user::User;
+            BidRequest {
+                id: "fake_module_auction".to_owned(),
+                imp: vec![Imp {
+                    id: "fake_imp".to_owned(),
+                    banner: Some(Banner {
+                        w: Some(300),
+                        h: Some(250),
+                        ..Banner::default()
+                    }),
+                    ext: Some(ImpExt {
+                        prebid: JsonField::Value(ExtImpPrebid {
+                            bidder: BTreeMap::from([
+                                ("fake_aaa".to_owned(), Value::Object(Default::default())),
+                                ("fake_alias".to_owned(), Value::Object(Default::default())),
+                            ]),
+                            ..ExtImpPrebid::default()
+                        }),
+                        ..ImpExt::default()
+                    }),
+                    ..Imp::default()
+                }],
+                site: Some(Site {
+                    domain: Some("publisher.example".to_owned()),
+                    publisher: Some(Publisher {
+                        id: Some("fake_account".to_owned()),
+                        ..Publisher::default()
+                    }),
+                    ..Site::default()
+                }),
+                user: Some(User {
+                    id: Some("fake_user".to_owned()),
+                    ..User::default()
+                }),
+                device: Some(Device {
+                    ip: Some("198.51.100.42".to_owned()),
+                    ..Device::default()
+                }),
+                regs: Some(Regs {
+                    gdpr: Some(0),
+                    ..Regs::default()
+                }),
+                ..BidRequest::default()
+            }
+        }
+
+        fn direct_stages(case: Case) -> GeneralStages {
+            match case {
+                Case::Receiver => GeneralStages {
+                    bidder_request: vec!["fake_general_receiver_writer".to_owned()],
+                    ..GeneralStages::default()
+                },
+                Case::Processed { writer_first, .. } => {
+                    let order = if writer_first {
+                        ["fake_general_writer", "fake_general_reader"]
+                    } else {
+                        ["fake_general_reader", "fake_general_writer"]
+                    };
+                    GeneralStages {
+                        processed_auction_request: order.map(str::to_owned).into(),
+                        raw_bidder_response: vec!["fake_general_writer".to_owned()],
+                        all_processed_bid_responses: vec!["fake_general_writer".to_owned()],
+                        auction_response: vec!["fake_general_writer".to_owned()],
+                        ..GeneralStages::default()
+                    }
+                }
+            }
+        }
+
+        fn direct_general_settings(case: Case) -> Result<SettingsMap, Failure> {
+            use auctioneer_provider::module_settings::general::{
+                fake_general_reader as reader, fake_general_receiver_writer as receiver,
+                fake_general_writer as writer,
+            };
+            Ok(match case {
+                Case::Receiver => SettingsMap {
+                    fake_general_receiver_writer: Some(receiver::Entry {
+                        settings: receiver::Settings {
+                            forbid_factory: Some(false),
+                            receiver_action: Some("block_receiver_name".to_owned()),
+                            ..receiver::Settings::default()
+                        },
+                    }),
+                    ..SettingsMap::default()
+                },
+                Case::Processed {
+                    raw,
+                    aggregate,
+                    final_selected,
+                    ..
+                } => {
+                    if !matches!(final_selected, 1 | 2) {
+                        return Err(Failure::UnsupportedCorpus);
+                    }
+                    SettingsMap {
+                        fake_general_reader: Some(reader::Entry {
+                            settings: reader::Settings {
+                                forbid_factory: Some(false),
+                                processed_action: Some("exclude".to_owned()),
+                                processed_when: Some("present_user_id".to_owned()),
+                                processed_index: Some(0),
+                                ..reader::Settings::default()
+                            },
+                        }),
+                        fake_general_writer: Some(writer::Entry {
+                            settings: writer::Settings {
+                                forbid_factory: Some(false),
+                                processed_action: Some("block_receiver_names".to_owned()),
+                                raw_action: Some(raw.literal().to_owned()),
+                                raw_index: (raw == Action::Exclude).then_some(0),
+                                aggregate_action: Some(aggregate.literal().to_owned()),
+                                aggregate_index: (aggregate == Action::Exclude).then_some(0),
+                                final_selected: Some(i64::from(final_selected)),
+                                ..writer::Settings::default()
+                            },
+                        }),
+                        ..SettingsMap::default()
+                    }
+                }
+            })
+        }
+
+        fn direct_policy(case: Case, recipients: bool) -> Result<ModulePolicy, Failure> {
+            use auctioneer_config::modules::{ModuleAnalyticsTiming, ModuleRequestTiming};
+            use auctioneer_provider::module_settings::{analytics as a, enrichment as e};
+            let mut policy = ModulePolicy {
+                general: direct_stages(case),
+                general_settings: Some(direct_general_settings(case)?),
+                request_timing: Some(ModuleRequestTiming {
+                    minimum_bidder_window_ms: 17,
+                    construction_allowance_ms: 29,
+                }),
+                ..ModulePolicy::default()
+            };
+            if recipients {
+                policy.enrichment = vec!["fake_enrichment_recipient".to_owned()];
+                policy.analytics = vec!["fake_analytics_recipient".to_owned()];
+                policy.analytics_timing = Some(ModuleAnalyticsTiming {
+                    total_lifetime_ms: 31,
+                });
+                policy.enrichment_settings = Some(e::SettingsMap {
+                    fake_enrichment_recipient: Some(e::fake_enrichment_recipient::Entry {
+                        settings: e::fake_enrichment_recipient::Settings {
+                            endpoint: Some(ENRICHMENT_ENDPOINT.to_owned()),
+                            forbid_construction: Some(false),
+                        },
+                    }),
+                });
+                policy.analytics_settings = Some(a::SettingsMap {
+                    fake_analytics_recipient: Some(a::fake_analytics_recipient::Entry {
+                        settings: a::fake_analytics_recipient::Settings {
+                            endpoint: Some(ANALYTICS_ENDPOINT.to_owned()),
+                            forbid_construction: Some(false),
+                        },
+                    }),
+                });
+            }
+            Ok(policy)
+        }
+
+        pub(super) fn direct_config(policy: ModulePolicy) -> AuctioneerAppConfig {
+            use auctioneer_config::policy::HostPolicy;
+            AuctioneerAppConfig {
+                host: HostPolicy {
+                    aliases: Some(BTreeMap::from([(
+                        "fake_alias".to_owned(),
+                        "fake_aaa".to_owned(),
+                    )])),
+                    ..HostPolicy::default()
+                },
+                modules: Some(Box::new(policy)),
+                ..AuctioneerAppConfig::default()
+            }
+        }
+
+        impl GeneralCorpus {
+            pub(super) fn new(case: Case) -> Result<Self, Failure> {
+                Self::selected(case, false)
+            }
+
+            pub(super) fn with_recipients(case: Case) -> Result<Self, Failure> {
+                Self::selected(case, true)
+            }
+
+            fn selected(case: Case, recipients: bool) -> Result<Self, Failure> {
+                Ok(Self {
+                    base: Corpus {
+                        case,
+                        request: direct_request(),
+                        policy: direct_policy(case, true)?,
+                        headers: RequestHeaders::default(),
+                        aliases: json!({"fake_alias": "fake_aaa"}),
+                        mode: HostMode::FixedReadyUnrestricted,
+                    },
+                    policy: direct_policy(case, recipients)?,
+                    recipients,
+                })
+            }
+
+            pub(super) fn admit(&self) -> Result<(), Failure> {
+                let headers = [
+                    &self.base.headers.referer,
+                    &self.base.headers.user_agent,
+                    &self.base.headers.dnt,
+                    &self.base.headers.sec_gpc,
+                    &self.base.headers.true_client_ip,
+                    &self.base.headers.x_forwarded_for,
+                    &self.base.headers.x_real_ip,
+                    &self.base.headers.remote_addr,
+                    &self.base.headers.content_encoding,
+                ];
+                if self.base.mode != HostMode::FixedReadyUnrestricted
+                    || headers.iter().any(|field| field.is_some())
+                    || !self.base.request.other.is_empty()
+                    || self.base.aliases != json!({"fake_alias": "fake_aaa"})
+                    || to_value(&self.base.request).map_err(|_error| Failure::UnsupportedCorpus)?
+                        != request_literal()
+                    || to_value(&self.base.policy).map_err(|_error| Failure::UnsupportedCorpus)?
+                        != canonical_policy_literal(self.base.case, true)?
+                    || to_value(&self.policy).map_err(|_error| Failure::UnsupportedCorpus)?
+                        != canonical_policy_literal(self.base.case, self.recipients)?
+                {
+                    return Err(Failure::UnsupportedCorpus);
+                }
+                Ok(())
+            }
+
+            pub(super) const fn policy(&self) -> &ModulePolicy {
+                &self.policy
+            }
+
+            pub(super) const fn case(&self) -> Case {
+                self.base.case
+            }
+
+            pub(super) fn with_mode(mut self, mode: HostMode) -> Self {
+                self.base.mode = mode;
+                self
+            }
+
+            pub(super) fn with_drift(mut self, drift: Drift) -> Result<Self, Failure> {
+                match drift {
+                    Drift::Request => self.base.request.id.push_str("_changed"),
+                    Drift::Header => self.base.headers.sec_gpc = Some("1"),
+                    Drift::Alias => self.base.aliases["fake_alias"] = json!("fake_bbb"),
+                    Drift::Flatten => {
+                        self.base
+                            .request
+                            .other
+                            .insert("id".into(), json!("fake_module_auction"));
+                    }
+                    Drift::Policy => {
+                        self.policy.general.auction_response =
+                            vec!["fake_general_reader".to_owned()];
+                    }
+                    Drift::Endpoint => {
+                        let settings = self
+                            .policy
+                            .analytics_settings
+                            .as_mut()
+                            .and_then(|map| map.fake_analytics_recipient.as_mut())
+                            .ok_or(Failure::UnsupportedCorpus)?;
+                        settings.settings.endpoint =
+                            Some("https://other.example.test/report".to_owned());
+                    }
+                }
+                Ok(self)
+            }
+
+            pub(super) fn into_parts(self) -> (BidRequest, ModulePolicy) {
+                (self.base.request, self.policy)
+            }
+        }
+
+        // Complete auction/post arithmetic for the same one-E/one-A closed corpus.
+        // No qualifier, guessed leaf, new budget, target, default or physical claim.
+
+        pub(super) struct CompleteFormula {
+            pub context: u64,
+            pub post_egress: u64,
+        }
+
+        fn recipient_leaves(rows: &[NativeLeaf]) -> Result<(), Failure> {
+            let model = Layouts { rows };
+            model.validate()?;
+            for name in [
+                "EnrichmentRegistrationRef",
+                "AnalyticsRegistrationRef",
+                "OptionHostRestrictions",
+                "EnrichmentWarning",
+                "FakeEnrichmentSettingsView",
+                "FakeEnrichmentProgram",
+                "FakeAnalyticsSettingsView",
+                "FakeAnalyticsProgram",
+                "OutboundBuildError",
+                "AcceptedRequest",
+                "BidderHttpRequest",
+                "BidderCall",
+                "BidderCallResult",
+                "ReadyCallResults",
+                "AnalyticsReceiverRecord",
+                "RefBidderName",
+                "AnalyticsRecipientGrant",
+                "AnalyticsProjection",
+                "analytics_recipient",
+                "analytics_start_closure_boxed",
+                "analytics_run_future_boxed",
+                "analytics_expired_future_boxed",
+            ] {
+                model.leaf(name)?;
+            }
+            Ok(())
+        }
+
+        pub(super) fn complete_native_leaves(
+            ip_network: Option<NativeLeaf>,
+            enrichment_warning: Option<NativeLeaf>,
+        ) -> Result<Vec<NativeLeaf>, Failure> {
+            use auctioneer_exchange::run::AnalyticsProjection;
+            use auctioneer_exchange::{BidderCall, BidderCallResult, FanoutInternalError};
+            use auctioneer_privacy::HostRestrictions;
+            use auctioneer_privacy::module_decision::RecipientGrants;
+            use auctioneer_provider::analytics::AnalyticsRegistration;
+            use auctioneer_provider::enrichment::EnrichmentRegistration;
+            use auctioneer_provider::test_support::fake_analytics::{
+                FakeAnalyticsProgram, FakeAnalyticsSettingsView,
+            };
+            use auctioneer_provider::test_support::fake_enrichment::{
+                FakeEnrichmentProgram, FakeEnrichmentSettingsView,
+            };
+            use auctioneer_provider::{AcceptedRequest, BidderHttpRequest, OutboundBuildError};
+            use std::future::Ready;
+            let warning = enrichment_warning
+                .filter(|row| row.name == "EnrichmentWarning")
+                .ok_or(Failure::MissingLayout("EnrichmentWarning"))?;
+            let mut rows = native_leaves(ip_network)?;
+            for (name, bytes, alignment) in super::native_script::layouts() {
+                rows.push(NativeLeaf {
+                    name,
+                    bytes: u64::try_from(bytes).map_err(|_error| Failure::Arithmetic)?,
+                    alignment: u64::try_from(alignment).map_err(|_error| Failure::Arithmetic)?,
+                });
+            }
+            for (name, bytes, alignment) in module_layouts::analytics_futures() {
+                rows.push(NativeLeaf {
+                    name,
+                    bytes: u64::try_from(bytes).map_err(|_error| Failure::Arithmetic)?,
+                    alignment: u64::try_from(alignment).map_err(|_error| Failure::Arithmetic)?,
+                });
+            }
+            rows.extend([
+                warning,
+                native::<&EnrichmentRegistration>("EnrichmentRegistrationRef")?,
+                native::<&AnalyticsRegistration>("AnalyticsRegistrationRef")?,
+                native::<Option<HostRestrictions>>("OptionHostRestrictions")?,
+                native::<FakeEnrichmentSettingsView<'static>>("FakeEnrichmentSettingsView")?,
+                native::<FakeEnrichmentProgram>("FakeEnrichmentProgram")?,
+                native::<FakeAnalyticsSettingsView<'static>>("FakeAnalyticsSettingsView")?,
+                native::<FakeAnalyticsProgram>("FakeAnalyticsProgram")?,
+                native::<OutboundBuildError>("OutboundBuildError")?,
+                native::<AcceptedRequest<'static>>("AcceptedRequest")?,
+                native::<BidderHttpRequest>("BidderHttpRequest")?,
+                native::<BidderCall>("BidderCall")?,
+                native::<BidderCallResult>("BidderCallResult")?,
+                native::<Ready<Result<Vec<BidderCallResult>, FanoutInternalError>>>(
+                    "ReadyCallResults",
+                )?,
+                native::<(BidderName, bool, bool, bool)>("AnalyticsReceiverRecord")?,
+                native::<&BidderName>("RefBidderName")?,
+                native::<(&AnalyticsRegistration, RecipientGrants)>("AnalyticsRecipientGrant")?,
+                native::<AnalyticsProjection>("AnalyticsProjection")?,
+            ]);
+            let model = Layouts { rows: &rows };
+            let ready = model.leaf("ReadyCallResults")?;
+            let script = model.leaf("native_script_bidder_send_boxed")?;
+            let alignment = ready.alignment.max(script.alignment);
+            let bytes = ready
+                .bytes
+                .max(script.bytes)
+                .checked_next_multiple_of(alignment)
+                .ok_or(Failure::Arithmetic)?;
+            rows.push(NativeLeaf {
+                name: "AuctionFanoutFutureBound",
+                bytes,
+                alignment,
+            });
+            recipient_leaves(&rows)?;
+            Ok(rows)
+        }
+
+        fn common_wire(inputs: &AuctionResourceInputs) -> Result<u64, Failure> {
+            use auctioneer_runtime::budget::{
+                ASSEMBLY_FACTOR, HEADER_MAP_CHARGE, OUTBOUND_FINALIZE_FIXED_BYTES,
+                OUTBOUND_HEADER_MAP_CHARGE, RESPONSE_ASSEMBLY_FACTOR,
+                derive_isolate_budget_with_baked_config,
+            };
+            let limits = &inputs.limits;
+            let derived = derive_isolate_budget_with_baked_config(
+                limits,
+                &inputs.target,
+                inputs.outbound_meta_bytes,
+                inputs.construction_costs,
+                inputs.product_default_bytes,
+                inputs.catalog_costs,
+            )
+            .map_err(|_error| Failure::UnsupportedCorpus)?;
+            add([
+                limits.max_outbound_raw_bytes,
+                limits.max_outbound_request_bytes,
+                u64::from(inputs.outbound_meta_bytes),
+                OUTBOUND_HEADER_MAP_CHARGE,
+                limits.max_decoded_bytes,
+                HEADER_MAP_CHARGE,
+                times(limits.max_decoded_bytes, limits.response_parse_factor)?,
+                times(
+                    u64::from(limits.max_parsed_nodes),
+                    limits.response_node_peak_bytes,
+                )?,
+                times(
+                    limits.max_decoded_bytes,
+                    add([RESPONSE_ASSEMBLY_FACTOR, ASSEMBLY_FACTOR])?,
+                )?,
+                OUTBOUND_FINALIZE_FIXED_BYTES,
+                derived.per_stream_peak,
+            ])
+        }
+
+        fn wire_owner(
+            model: &Layouts<'_>,
+            view: &'static str,
+            program: &'static str,
+        ) -> Result<u64, Failure> {
+            // Actual private fake has exactly these two fields. Maximum-aligned slots
+            // bound its pointee for any field order; neither Send program owns payload.
+            let fake_box = Layouts::slots(&[model.leaf(view)?, model.leaf(program)?])?;
+            let errors = u64::try_from(auctioneer_provider::MAX_RETAINED_SINK_ERRORS)
+                .map_err(|_error| Failure::Arithmetic)?;
+            add([
+                fake_box,
+                model.vector("OutboundBuildError", errors)?,
+                model.collect("AcceptedRequest", 1)?,
+                model.collect("BidderHttpRequest", 1)?,
+                model.vector("BidderCall", 1)?,
+                model.vector("BidderCallResult", 1)?,
+                model.vector("native_script_module_send_boxed", 1)?,
+            ])
+        }
+
+        fn prospective_clone(model: &Layouts<'_>) -> Result<u64, Failure> {
+            let strings = add([
+                length("fake_module_auction")?,
+                length("fake_imp")?,
+                length("publisher.example")?,
+                length("fake_account")?,
+                length("fake_user")?,
+            ])?;
+            add([
+                model.vector("Imp", 1)?,
+                strings,
+                length("198.51.100.42")?,
+                names()?,
+                times(2, model.node("String", "Value")?)?,
+                length("badv")?,
+                model.vector("Value", 2)?,
+                names()?,
+            ])
+        }
+
+        fn enrichment_auction(
+            model: &Layouts<'_>,
+            wire: u64,
+            endpoints: EndpointTerms,
+        ) -> Result<u64, Failure> {
+            let context_growth = add([
+                times(2, model.node("String", "Value")?)?,
+                length("content")?,
+                length("context")?,
+            ])?;
+            let message = length("enrichment module contribution discarded")?
+                .max(length("enrichment stage unavailable")?);
+            // One owner yields at most one controller warning plus one stage failure.
+            // The existing General warning destinations can each grow by these two
+            // entries; charge all four destinations and both fixed strings again.
+            let warning_growth = add([
+                times(4, model.amortized("ErrorEntry", 2)?)?,
+                times(2, message)?,
+            ])?;
+            add([
+                length(ENRICHMENT_ENDPOINT)?,
+                model.collect("EnrichmentRegistrationRef", 1)?,
+                model.vector("HostSnapshotEntry", 1)?,
+                model.vector("OptionHostRestrictions", 1)?,
+                model.vector("EnrichmentWarning", 1)?,
+                warning_growth,
+                wire,
+                endpoints.per_recipient,
+                prospective_clone(model)?,
+                times(3, context_growth)?,
+            ])
+        }
+
+        fn analytics_auction(
+            model: &Layouts<'_>,
+            endpoints: EndpointTerms,
+        ) -> Result<u64, Failure> {
+            // Actual private receiver fact: &BidderName plus attempted/success/failed.
+            let receiver_fact = Layouts::slots(&[
+                model.leaf("RefBidderName")?,
+                model.leaf("Bool")?,
+                model.leaf("Bool")?,
+                model.leaf("Bool")?,
+            ])?;
+            add([
+                length(ANALYTICS_ENDPOINT)?,
+                model.collect("AnalyticsRegistrationRef", 1)?,
+                model.vector("HostSnapshotEntry", 1)?,
+                model.vector("AnalyticsReceiverRecord", 2)?,
+                names()?,
+                times(2, receiver_fact)?,
+                model.vector("AnalyticsProjection", 1)?,
+                times(2, model.vector("AnalyticsRecipientGrant", 1)?)?,
+                model.collect("analytics_recipient", 1)?,
+                length(ANALYTICS_ENDPOINT)?,
+                endpoints.authoring,
+            ])
+        }
+
+        pub(super) fn measure_complete(
+            rows: &[NativeLeaf],
+            inputs: &AuctionResourceInputs,
+        ) -> Result<CompleteFormula, Failure> {
+            recipient_leaves(rows)?;
+            let model = Layouts { rows };
+            let general = measure(rows)?;
+            let shared_wire = common_wire(inputs)?;
+            let wire_enrichment = add([
+                shared_wire,
+                wire_owner(
+                    &model,
+                    "FakeEnrichmentSettingsView",
+                    "FakeEnrichmentProgram",
+                )?,
+            ])?;
+            let wire_analytics = add([
+                shared_wire,
+                wire_owner(&model, "FakeAnalyticsSettingsView", "FakeAnalyticsProgram")?,
+            ])?;
+            let enrichment_auction =
+                enrichment_auction(&model, wire_enrichment, general.endpoints)?;
+            let analytics_auction = analytics_auction(&model, general.endpoints)?;
+            // One bidder fanout future, conservatively covering either closed
+            // host. Module futures are separately charged at their concrete size.
+            let additions = add([
+                enrichment_auction,
+                analytics_auction,
+                model.vector("AuctionFanoutFutureBound", 1)?,
+            ])?;
+            let auction_a = add([general.diagnostic_context, general.general_a, additions])?;
+            let auction_b = add([general.diagnostic_context, general.general_b, additions])?;
+            let post_egress = add([
+                length(ANALYTICS_ENDPOINT)?,
+                times(2, model.vector("AnalyticsRecipientGrant", 1)?)?,
+                model.collect("analytics_recipient", 1)?,
+                model.vector("analytics_start_closure_boxed", 1)?,
+                model.vector("analytics_run_future_boxed", 1)?,
+                model.vector("analytics_expired_future_boxed", 1)?,
+                wire_analytics,
+                general.endpoints.post_egress,
+            ])?;
+            Ok(CompleteFormula {
+                context: auction_a.max(auction_b),
+                post_egress,
+            })
+        }
+
+        // Source-keyed setup sum, not another reserve or a measured-fit coefficient.
+        // Per-case initialization is sequential; resident cold owners remain separate.
+
+        pub(super) struct SetupFormula {
+            pub initialization: u64,
+            pub cold_registry: u64,
+            pub executor_notify: u64,
+        }
+
+        fn arc_bound(payload: NativeLeaf) -> Result<u64, Failure> {
+            use std::alloc::Layout;
+            use std::sync::atomic::AtomicUsize;
+            let layout = Layout::from_size_align(
+                usize::try_from(payload.bytes).map_err(|_error| Failure::Arithmetic)?,
+                usize::try_from(payload.alignment).map_err(|_error| Failure::Arithmetic)?,
+            )
+            .map_err(|_error| Failure::Arithmetic)?;
+            // Pinned alloc/sync.rs ArcInner: repr(C) strong/weak atomics, then T.
+            let (allocation, _) = Layout::new::<[AtomicUsize; 2]>()
+                .extend(layout)
+                .map_err(|_error| Failure::Arithmetic)?;
+            u64::try_from(allocation.pad_to_align().size()).map_err(|_error| Failure::Arithmetic)
+        }
+
+        fn slot_leaf(name: &'static str, fields: &[NativeLeaf]) -> Result<NativeLeaf, Failure> {
+            Ok(NativeLeaf {
+                name,
+                bytes: Layouts::slots(fields)?,
+                alignment: fields
+                    .iter()
+                    .map(|field| field.alignment)
+                    .max()
+                    .ok_or(Failure::Arithmetic)?,
+            })
+        }
+
+        fn dom(model: &Layouts<'_>, value: &Value) -> Result<u64, Failure> {
+            match value {
+                Value::String(text) => length(text),
+                Value::Array(items) => items.iter().try_fold(
+                    model.vector(
+                        "Value",
+                        u64::try_from(items.len()).map_err(|_error| Failure::Arithmetic)?,
+                    )?,
+                    |sum, item| add([sum, dom(model, item)?]),
+                ),
+                Value::Object(fields) => {
+                    // Every enumerated frozen DOM map fits pinned std's eleven-key
+                    // leaf. Refuse a changed shape instead of inventing a node factor.
+                    if fields.len() > 11 {
+                        return Err(Failure::UnsupportedCorpus);
+                    }
+                    let header = if fields.is_empty() {
+                        0
+                    } else {
+                        model.node("String", "Value")?
+                    };
+                    fields.iter().try_fold(header, |sum, (key, item)| {
+                        add([sum, length(key)?, dom(model, item)?])
+                    })
+                }
+                Value::Null | Value::Bool(_) | Value::Number(_) => Ok(0),
+            }
+        }
+
+        fn direct_request_heap(model: &Layouts<'_>) -> Result<u64, Failure> {
+            add([
+                model.vector("Imp", 1)?,
+                length("fake_module_auction")?,
+                length("fake_imp")?,
+                length("publisher.example")?,
+                length("fake_account")?,
+                length("fake_user")?,
+                length("198.51.100.42")?,
+                names()?,
+                model.node("String", "Value")?,
+                // BTreeMap::from(array) first collects/sorts its initialized pairs.
+                model.vector("StringValuePair", 2)?,
+            ])
+        }
+
+        fn direct_policy_heap(
+            model: &Layouts<'_>,
+            case: Case,
+            recipients: bool,
+        ) -> Result<u64, Failure> {
+            let general = match case {
+                Case::Receiver => add([
+                    model.vector("String", 1)?,
+                    length("fake_general_receiver_writer")?,
+                    length("block_receiver_name")?,
+                ])?,
+                Case::Processed { raw, aggregate, .. } => add([
+                    model.vector("String", 5)?,
+                    length("fake_general_reader")?,
+                    times(4, length("fake_general_writer")?)?,
+                    length("exclude")?,
+                    length("present_user_id")?,
+                    length("block_receiver_names")?,
+                    length(raw.literal())?,
+                    length(aggregate.literal())?,
+                ])?,
+            };
+            if !recipients {
+                return Ok(general);
+            }
+            add([
+                general,
+                model.vector("String", 2)?,
+                length("fake_enrichment_recipient")?,
+                length("fake_analytics_recipient")?,
+                length(ENRICHMENT_ENDPOINT)?,
+                length(ANALYTICS_ENDPOINT)?,
+            ])
+        }
+
+        fn config_wrapper(model: &Layouts<'_>) -> Result<u64, Failure> {
+            add([
+                model.vector("ModulePolicy", 1)?,
+                model.node("String", "String")?,
+                names()?,
+                model.vector("StringStringPair", 1)?,
+            ])
+        }
+
+        fn registry_setup(model: &Layouts<'_>) -> Result<u64, Failure> {
+            // RegistryEntry's three actual fields, not a mirror repr(Rust) definition.
+            let entry = slot_leaf(
+                "RegistryEntryBound",
+                &[
+                    model.leaf("RefBidderInfo")?,
+                    model.leaf("OptionStr")?,
+                    model.leaf("BoxDynBidder")?,
+                ],
+            )?;
+            let mut fields = [
+                model.leaf("BTreeParent")?,
+                model.leaf("MaybeU16")?,
+                model.leaf("U16")?,
+                model.leaf("BidderName")?,
+                entry,
+            ];
+            fields[3].bytes = times(11, fields[3].bytes)?;
+            fields[4].bytes = times(11, fields[4].bytes)?;
+            let keys = add([length("fake_aaa")?, length("fake_bbb")?, length("fake_pp")?])?;
+            add([
+                Layouts::slots(&fields)?,
+                model.vector("BidderInfo", 3)?,
+                model.vector("FakeBidder", 3)?,
+                model.vector("MediaType", 3)?,
+                times(2, keys)?,
+                times(3, length("https://bidder.example/auction")?)?,
+                length("fam_a")?,
+                length("fam_b")?,
+                length("fam_c")?,
+                times(
+                    3,
+                    add([
+                        length("https://sync.bidder.example/sync?back={{.RedirectURL}}")?,
+                        length("$UID")?,
+                    ])?,
+                )?,
+            ])
+        }
+
+        fn executor_notify(model: &Layouts<'_>) -> Result<u64, Failure> {
+            // futures-executor 0.3.34 ThreadNotify has Thread and AtomicBool fields.
+            // The calling libtest thread is the existing host-owned thread; cloning
+            // its Thread handle does not construct another Thread owner or OS thread.
+            let notify = slot_leaf(
+                "ThreadNotifyBound",
+                &[model.leaf("Thread")?, model.leaf("AtomicBool")?],
+            )?;
+            arc_bound(notify)
+        }
+
+        fn serde_bytes(value: &Value) -> Result<u64, Failure> {
+            let bytes = auctioneer_runtime::serialized_json_bytes(value)
+                .map_err(|_error| Failure::Arithmetic)?;
+            // serde_json::to_vec starts with capacity 128, then the pinned Vec growth
+            // recurrence. This is the constructor's source constant, not an allowance.
+            times(2, 128_u64.max(times(2, bytes)?))
+        }
+
+        fn reply_literals(case: Case) -> [Value; 4] {
+            let (attempted, bids) = match case {
+                Case::Receiver => (2_u32, true),
+                Case::Processed { raw, aggregate, .. } => (
+                    1_u32,
+                    raw != Action::Exclude && aggregate != Action::Exclude,
+                ),
+            };
+            [
+                json!({"id": "fake_module_auction", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [{
+                    "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
+                    "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8}]}]}),
+                json!({"id": "1"}),
+                json!({"id": "delivered"}),
+                json!({"outcome": if bids { "bids" } else { "no_bid" }, "admitted": 2_u32,
+                    "attempted": attempted, "successful": attempted, "failed": 0_u32,
+                    "elapsed": {"secs": 0_u64, "nanos": 0_u32}}),
+            ]
+        }
+
+        fn guard_cost(
+            model: &Layouts<'_>,
+            case: Case,
+            request: &Value,
+            full: &Value,
+        ) -> Result<u64, Failure> {
+            let empty = Value::Null;
+            let writer = if let Case::Processed { .. } = case {
+                full.get("general_settings")
+                    .and_then(|value| value.get("fake_general_writer"))
+                    .and_then(|value| value.get("settings"))
+                    .ok_or(Failure::UnsupportedCorpus)?
+            } else {
+                &empty
+            };
+            // policy_literal first owns the writer Value, then json! serializes it
+            // into its parent. Canonicalization eagerly converts all five entry keys.
+            let stage_keys = [
+                "processed_auction_request",
+                "bidder_request",
+                "raw_bidder_response",
+                "all_processed_bid_responses",
+                "auction_response",
+            ]
+            .into_iter()
+            .try_fold(0_u64, |sum, key| add([sum, length(key)?]))?;
+            let constructor = add([
+                dom(model, full)?,
+                dom(model, writer)?,
+                stage_keys,
+                length("enrichment")?,
+                length("analytics")?,
+            ])?;
+            add([
+                times(2, dom(model, request)?)?,
+                times(2, add([dom(model, full)?, constructor])?)?,
+                dom(model, &json!({"fake_alias": "fake_aaa"}))?,
+            ])
+        }
+
+        pub(super) fn measure_setup(
+            rows: &[NativeLeaf],
+            case: Case,
+        ) -> Result<SetupFormula, Failure> {
+            let model = Layouts { rows };
+            model.validate()?;
+            let request = request_literal();
+            let full = canonical_policy_literal(case, true)?;
+            let general = canonical_policy_literal(case, false)?;
+            let config = to_value(direct_config(direct_policy(case, true)?))
+                .map_err(|_error| Failure::UnsupportedCorpus)?;
+            let alias = json!({"fake_alias": "fake_aaa"});
+            let replies = reply_literals(case);
+            let source_models = add([
+                direct_request_heap(&model)?,
+                direct_policy_heap(&model, case, true)?,
+                // A second full policy safely covers either selected General-only or
+                // full-recipient authoring, including their simultaneous ownership.
+                direct_policy_heap(&model, case, true)?,
+                dom(&model, &alias)?,
+            ])?;
+            // Exactly two admissions: installer entry and consuming Host::run.
+            let guards = times(2, guard_cost(&model, case, &request, &full)?)?;
+            let oracles = times(2, add([dom(&model, &request)?, dom(&model, &config)?])?)?;
+            let response_bodies = replies.iter().try_fold(0_u64, |sum, value| {
+                add([sum, dom(&model, value)?, serde_bytes(value)?])
+            })?;
+            // The receiver script constructs a second identical bidder response.
+            // Charge it in both cases, together with the actual two-result backing.
+            let bodies = add([
+                response_bodies,
+                dom(&model, &replies[0])?,
+                serde_bytes(&replies[0])?,
+                model.vector("BidderCallResult", 2)?,
+            ])?;
+            // Price this evaluator's own closed model construction/serialization too.
+            let evaluation = add([
+                dom(&model, &request)?,
+                dom(&model, &full)?,
+                dom(&model, &general)?,
+                dom(&model, &config)?,
+                dom(&model, &alias)?,
+                replies
+                    .iter()
+                    .try_fold(0_u64, |sum, value| add([sum, dom(&model, value)?]))?,
+                guard_cost(&model, case, &request, &full)?,
+            ])?;
+            let contracts =
+                u64::try_from(resource_contracts().len()).map_err(|_error| Failure::Arithmetic)?;
+            let qualification = add([
+                model.vector("QualifiedModuleResources", 1)?,
+                length("x86_64-unknown-linux-gnu")?,
+                model.amortized("ModuleContract", contracts)?,
+                model.amortized(
+                    "NativeLeaf",
+                    u64::try_from(rows.len()).map_err(|_error| Failure::Arithmetic)?,
+                )?,
+            ])?;
+            let host = add([
+                // The Mutex<FakeClockInner> pointee needs its actual native leaf.
+                arc_bound(model.leaf("FakeClockMutex")?)?,
+                arc_bound(model.leaf("FakeClock")?)?,
+                arc_bound(model.leaf("FiniteTransport")?)?,
+                arc_bound(model.leaf("PostExecutor")?)?,
+                arc_bound(model.leaf("analytics_host")?)?,
+                arc_bound(model.leaf("AuxGate")?)?,
+                arc_bound(model.leaf("AuxWorkBudget")?)?,
+                arc_bound(model.leaf("AuctionBudget")?)?,
+                arc_bound(model.leaf("AdmissionGate")?)?,
+                model.amortized("BidderImplementationBinding", 3)?,
+            ])?;
+            let cold_registry = registry_setup(&model)?;
+            let executor_notify = executor_notify(&model)?;
+            let initialization = add([
+                times(2, source_models)?,
+                times(2, config_wrapper(&model)?)?,
+                guards,
+                oracles,
+                bodies,
+                evaluation,
+                qualification,
+                host,
+                endpoint_terms(&model)?.setup_validation,
+            ])?;
+            Ok(SetupFormula {
+                initialization,
+                cold_registry,
+                executor_notify,
+            })
+        }
+
+        // Actual owner-provided layouts; compiler casts only, without constructing
+        // owners, measuring allocations or substituting fallback layout facts.
+
+        pub(super) fn setup_native_leaves(
+            mut rows: Vec<NativeLeaf>,
+        ) -> Result<Vec<NativeLeaf>, Failure> {
+            use auctioneer_config_data::types::{
+                BidderImplementationBinding, BidderInfo, MediaType,
+            };
+            use auctioneer_provider::Bidder;
+            use auctioneer_provider::module_resources::{ModuleContract, QualifiedModuleResources};
+            use auctioneer_provider::test_support::fake_bidder::FakeBidder;
+            use auctioneer_runtime::aux_work::AuxWorkBudget;
+            use auctioneer_runtime::{AdmissionGate, AuctionBudget, AuxGate, FakeClock};
+            use std::sync::atomic::AtomicBool;
+            use std::thread::Thread;
+            for (name, bytes, alignment) in fake_clock_layouts() {
+                rows.push(NativeLeaf {
+                    name,
+                    bytes: u64::try_from(bytes).map_err(|_error| Failure::Arithmetic)?,
+                    alignment: u64::try_from(alignment).map_err(|_error| Failure::Arithmetic)?,
+                });
+            }
+            rows.extend(super::finite_live::native_setup_rows()?);
+            rows.extend([
+                native::<(String, Value)>("StringValuePair")?,
+                native::<(String, String)>("StringStringPair")?,
+                native::<ModulePolicy>("ModulePolicy")?,
+                native::<&BidderInfo>("RefBidderInfo")?,
+                native::<Option<&str>>("OptionStr")?,
+                native::<Box<dyn Bidder>>("BoxDynBidder")?,
+                native::<BidderInfo>("BidderInfo")?,
+                native::<FakeBidder<'static>>("FakeBidder")?,
+                native::<MediaType>("MediaType")?,
+                native::<Thread>("Thread")?,
+                native::<AtomicBool>("AtomicBool")?,
+                native::<FakeClock>("FakeClock")?,
+                native::<QualifiedModuleResources>("QualifiedModuleResources")?,
+                native::<ModuleContract<'static>>("ModuleContract")?,
+                native::<NativeLeaf>("NativeLeaf")?,
+                native::<AuxGate>("AuxGate")?,
+                native::<AuxWorkBudget>("AuxWorkBudget")?,
+                native::<AuctionBudget>("AuctionBudget")?,
+                native::<AdmissionGate>("AdmissionGate")?,
+                native::<BidderImplementationBinding>("BidderImplementationBinding")?,
+            ]);
+            Layouts { rows: &rows }.validate()?;
+            Ok(rows)
+        }
+
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub(super) enum Action {
             Continue,
@@ -783,13 +1800,6 @@ mod tests {
                 Ok(())
             }
 
-            pub(super) fn refuse_installation(&self, rows: &[NativeLeaf]) -> Result<(), Failure> {
-                self.admit()?;
-                let _formula = measure(rows)?;
-                // Native leaves, setup ownership and composed live admission remain separate.
-                Err(Failure::ReviewPending)
-            }
-
             pub(super) fn with_mode(mut self, mode: HostMode) -> Self {
                 self.mode = mode;
                 self
@@ -914,19 +1924,21 @@ mod tests {
 
     #[test]
     fn finite_general_corpus_refuses_drift_and_unreviewed_installation() {
-        use finite_fixture::{Action, Case, Corpus, Drift, Failure, HostMode, arithmetic_leaves};
+        use finite_fixture::{
+            Action, Case, Drift, Failure, GeneralCorpus, HostMode, arithmetic_leaves,
+        };
+        use finite_live::{NativeEvidence, install};
         let leaves = arithmetic_leaves();
-        let original = Corpus::new(Case::Receiver).unwrap();
+        let original = GeneralCorpus::with_recipients(Case::Receiver).unwrap();
         assert_eq!(original.admit(), Ok(()));
         assert_eq!(
-            original.refuse_installation(&leaves),
-            Err(Failure::ReviewPending)
+            install(&original, NativeEvidence::UnreviewedLayouts(&leaves)).err(),
+            Some(Failure::MissingLayout("reviewed native binding"))
         );
+        let unavailable = original.with_mode(HostMode::Unsupported);
         assert_eq!(
-            original
-                .with_mode(HostMode::Unsupported)
-                .refuse_installation(&leaves),
-            Err(Failure::UnsupportedCorpus)
+            install(&unavailable, NativeEvidence::UnreviewedLayouts(&leaves)).err(),
+            Some(Failure::UnsupportedCorpus)
         );
         let processed = Case::Processed {
             writer_first: true,
@@ -935,7 +1947,10 @@ mod tests {
             final_selected: 2,
         };
         for case in [Case::Receiver, processed] {
-            assert_eq!(Corpus::new(case).unwrap().admit(), Ok(()));
+            assert_eq!(
+                GeneralCorpus::with_recipients(case).unwrap().admit(),
+                Ok(())
+            );
             for drift in [
                 Drift::Request,
                 Drift::Policy,
@@ -944,16 +1959,19 @@ mod tests {
                 Drift::Alias,
                 Drift::Flatten,
             ] {
-                let modified = Corpus::new(case).unwrap().with_drift(drift).unwrap();
+                let modified = GeneralCorpus::with_recipients(case)
+                    .unwrap()
+                    .with_drift(drift)
+                    .unwrap();
                 assert_eq!(modified.admit(), Err(Failure::UnsupportedCorpus));
                 assert_eq!(
-                    modified.refuse_installation(&leaves),
-                    Err(Failure::UnsupportedCorpus)
+                    install(&modified, NativeEvidence::UnreviewedLayouts(&leaves)).err(),
+                    Some(Failure::UnsupportedCorpus)
                 );
             }
         }
         assert_eq!(
-            Corpus::new(Case::Processed {
+            GeneralCorpus::with_recipients(Case::Processed {
                 writer_first: false,
                 raw: Action::Continue,
                 aggregate: Action::Continue,
@@ -962,6 +1980,1329 @@ mod tests {
             .err(),
             Some(Failure::UnsupportedCorpus)
         );
+    }
+
+    // Native-only fixture integration. Source/build identities, simulated host
+    // facts and calculated storage remain distinct from physical qualification.
+    mod finite_live {
+        use super::finite_fixture::{
+            Action, Case, Failure, GeneralCorpus, NativeLeaf, complete_native_leaves,
+            direct_config, measure, measure_complete, measure_setup, setup_native_leaves,
+        };
+        use auctioneer_config_data::types::BidderImplementationBinding;
+        use auctioneer_core::auction::audit::CompletionStatus;
+        use auctioneer_core::auction::{
+            AuctionFunding, AuctionInput, AuctionResourceInputs, AuctionResourceProfile,
+            AuctionServices, CompletedAuction, SchemaAllowance, prepare_auction,
+        };
+        use auctioneer_core::test_support::bidder_fixture;
+        use auctioneer_exchange::test_support::enrichment_layouts;
+        use auctioneer_exchange::{
+            AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
+        };
+        use auctioneer_openrtb::RequestHeaders;
+        use auctioneer_privacy::{UnrestrictedHostRestrictions, gcl::Gcl, gvl::GvlStore};
+        use auctioneer_provider::catalog::{
+            CatalogBuildIdentity, CatalogOwner, CatalogRequirement, CatalogRequirements,
+            CatalogStorage, QualifiedCatalogContribution, aggregate_catalog_costs,
+        };
+        use auctioneer_provider::module_resources::{
+            ModuleDemand, ModuleResourceEnvelope, ModuleResourceRecord, ModuleResourceRequirements,
+            QualifiedModuleResources,
+        };
+        use auctioneer_provider::{BidderHttpResponse, EntryPoint, module_settings};
+        use auctioneer_runtime::test_support::alloc_track;
+        use auctioneer_runtime::{AdmissionGate, AuctionBudget, Clock as _, FakeClock, SeededRng};
+        use futures::executor::block_on;
+        use serde_json::{json, to_value};
+        use std::future::{Future, Ready, ready};
+        use std::mem::{align_of, size_of};
+        use std::num::NonZeroU64;
+        use std::pin::Pin;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        type Returned = Result<Vec<BidderCallResult>, FanoutInternalError>;
+
+        pub(super) fn native_setup_rows() -> Result<[NativeLeaf; 2], Failure> {
+            fn row<T>(name: &'static str) -> Result<NativeLeaf, Failure> {
+                Ok(NativeLeaf {
+                    name,
+                    bytes: u64::try_from(size_of::<T>()).map_err(|_error| Failure::Arithmetic)?,
+                    alignment: u64::try_from(align_of::<T>())
+                        .map_err(|_error| Failure::Arithmetic)?,
+                })
+            }
+            let [
+                (host_name, host_bytes, host_alignment),
+                (_, executor_bytes, executor_alignment),
+                ..,
+            ] = super::native_script::layouts();
+            let ready = row::<ReadyFanout>("ReadyFanout")?;
+            let script = NativeLeaf {
+                name: host_name,
+                bytes: u64::try_from(host_bytes).map_err(|_error| Failure::Arithmetic)?,
+                alignment: u64::try_from(host_alignment).map_err(|_error| Failure::Arithmetic)?,
+            };
+            let alignment = ready.alignment.max(script.alignment);
+            let bytes = ready
+                .bytes
+                .max(script.bytes)
+                .checked_next_multiple_of(alignment)
+                .ok_or(Failure::Arithmetic)?;
+            Ok([
+                NativeLeaf {
+                    name: "FiniteTransport",
+                    bytes,
+                    alignment,
+                },
+                NativeLeaf {
+                    name: "PostExecutor",
+                    bytes: u64::try_from(executor_bytes).map_err(|_error| Failure::Arithmetic)?,
+                    alignment: u64::try_from(executor_alignment)
+                        .map_err(|_error| Failure::Arithmetic)?,
+                },
+            ])
+        }
+
+        // Accepted test-host inputs, not an evidence authenticator. The installing
+        // wrapper must bind the actual artifact and all source/corpus/setup owners
+        // before constructing this value. No matcher fixture may supply these rows.
+        pub(super) struct NativeBinding<'facts> {
+            pub catalog: CatalogRequirements<'facts>,
+            pub unchanged: [QualifiedCatalogContribution<'facts>; 3],
+            pub registry_setup_storage_sha256: [u8; 32],
+            pub context_storage_sha256: [u8; 32],
+            pub ip_network: NativeLeaf,
+            pub ip_archive_sha256: &'static str,
+            pub ip_capture_tree: &'static str,
+            pub execution: SimulatedExecutionFacts,
+            pub reviewed_root_lock: [u8; 32],
+            pub root_lock_matches_capture: bool,
+        }
+
+        // Explicit bounded-test-host assumptions, not measurements, estimates from
+        // policy timing, or physical target-readiness facts.
+        pub(super) struct SimulatedExecutionFacts {
+            pub maximum_sync_duration: Duration,
+            pub maximum_stack_bytes: u64,
+        }
+
+        pub(super) enum NativeEvidence<'record, 'facts> {
+            Reviewed(&'record NativeBinding<'facts>),
+            UnreviewedLayouts(&'record [NativeLeaf]),
+        }
+
+        impl NativeBinding<'_> {
+            fn admit(&self) -> Result<(), Failure> {
+                if !cfg!(all(
+                    target_arch = "x86_64",
+                    target_os = "linux",
+                    target_env = "gnu"
+                )) || self.catalog.build.target_abi != "x86_64-unknown-linux-gnu"
+                    || self.execution.maximum_sync_duration.is_zero()
+                    || self.execution.maximum_stack_bytes == 0
+                    || self.context_storage_sha256 == [0; 32]
+                    || self.registry_setup_storage_sha256 == [0; 32]
+                    || self.context_storage_sha256 == self.registry_setup_storage_sha256
+                    || self.ip_network
+                        != (NativeLeaf {
+                            name: "IpNetwork",
+                            bytes: 18,
+                            alignment: 1,
+                        })
+                    || self.ip_archive_sha256
+                        != "289bb7ff13dd10460bfe67b27bd888ed3b4b36da3f8f4793d449c56a708d32c5"
+                    || self.ip_capture_tree != "64605fe852296f7443b8208e25e536d922aeb869"
+                    || self.reviewed_root_lock == [0; 32]
+                    || !self.root_lock_matches_capture
+                {
+                    return Err(Failure::UnsupportedCorpus);
+                }
+                let owners = [
+                    CatalogOwner::Metadata,
+                    CatalogOwner::Validators,
+                    CatalogOwner::Registry,
+                ];
+                for (record, expected) in self.unchanged.iter().zip(owners) {
+                    if record.owner != expected
+                        || record
+                            .storage
+                            .iter()
+                            .any(|storage| storage.costs.context_per_auction_bytes != 0)
+                    {
+                        return Err(Failure::UnsupportedCorpus);
+                    }
+                }
+                // This closed tuple explicitly starts from an unchanged/empty
+                // extra Registry owner; never drop an unpriced legacy row.
+                if !self.unchanged[2].storage.is_empty() {
+                    return Err(Failure::UnsupportedCorpus);
+                }
+                Ok(())
+            }
+        }
+
+        pub(super) fn reviewed_binding() -> NativeBinding<'static> {
+            use super::super::fixture_identity as id;
+            let build = CatalogBuildIdentity {
+                target_abi: "x86_64-unknown-linux-gnu",
+                features_sha256: id::FEATURES,
+                toolchain_sha256: id::TOOLCHAIN,
+                lock_sha256: id::LOCK,
+            };
+            let requirement = |source_sha256| CatalogRequirement {
+                source_sha256,
+                qualification_sha256: id::QUALIFICATION,
+            };
+            let catalog = CatalogRequirements {
+                build,
+                metadata: requirement(id::METADATA),
+                validators: requirement(id::VALIDATORS),
+                registry: requirement(id::REGISTRY),
+                context: requirement(id::CONTEXT),
+            };
+            let unchanged = [
+                (CatalogOwner::Metadata, catalog.metadata),
+                (CatalogOwner::Validators, catalog.validators),
+                (CatalogOwner::Registry, catalog.registry),
+            ]
+            .map(|(owner, required)| QualifiedCatalogContribution {
+                owner,
+                build,
+                source_sha256: required.source_sha256,
+                qualification_sha256: required.qualification_sha256,
+                storage: &[],
+            });
+            NativeBinding {
+                catalog,
+                unchanged,
+                registry_setup_storage_sha256: id::REGISTRY_STORAGE,
+                context_storage_sha256: id::CONTEXT_STORAGE,
+                ip_network: NativeLeaf {
+                    name: "IpNetwork",
+                    bytes: 18,
+                    alignment: 1,
+                },
+                ip_archive_sha256: "289bb7ff13dd10460bfe67b27bd888ed3b4b36da3f8f4793d449c56a708d32c5",
+                ip_capture_tree: "64605fe852296f7443b8208e25e536d922aeb869",
+                reviewed_root_lock: id::ROOT_LOCK,
+                root_lock_matches_capture: id::ROOT_LOCK_MATCHES_CAPTURE,
+                execution: SimulatedExecutionFacts {
+                    // Explicit test-host assumptions, not estimates, storage
+                    // charges, timing-derived values or physical certificates.
+                    maximum_sync_duration: Duration::from_secs(1),
+                    maximum_stack_bytes: 0x1_0000,
+                },
+            }
+        }
+
+        pub(super) fn native_case(run: fn(&NativeBinding<'_>)) {
+            let binding = reviewed_binding();
+            if !cfg!(all(
+                target_arch = "x86_64",
+                target_os = "linux",
+                target_env = "gnu"
+            )) {
+                let corpus = GeneralCorpus::with_recipients(Case::Receiver).unwrap();
+                assert_eq!(
+                    install(&corpus, NativeEvidence::Reviewed(&binding)).err(),
+                    Some(Failure::UnsupportedCorpus)
+                );
+                return;
+            }
+            run(&binding);
+        }
+
+        pub(super) fn install(
+            corpus: &GeneralCorpus,
+            evidence: NativeEvidence<'_, '_>,
+        ) -> Result<AuctionResourceProfile, Failure> {
+            // Exact row/host admission happens before measurement, q, profile or copy.
+            corpus.admit()?;
+            let binding = match evidence {
+                NativeEvidence::Reviewed(record) => record,
+                NativeEvidence::UnreviewedLayouts(rows) => {
+                    // Even successful arithmetic is not the required native record.
+                    // This is the same entry point used by the executable positive.
+                    measure(rows)?;
+                    return Err(Failure::MissingLayout("reviewed native binding"));
+                }
+            };
+            binding.admit()?;
+            let [(name, bytes, alignment)] = enrichment_layouts();
+            let warning = NativeLeaf {
+                name,
+                bytes: u64::try_from(bytes).map_err(|_error| Failure::Arithmetic)?,
+                alignment: u64::try_from(alignment).map_err(|_error| Failure::Arithmetic)?,
+            };
+            let leaves = setup_native_leaves(complete_native_leaves(
+                Some(binding.ip_network),
+                Some(warning),
+            )?)?;
+            // This tuple is for pure cap arithmetic, never a fallback executable profile.
+            let caps = crate::config_funding_support::resource_inputs(
+                auctioneer_runtime::CatalogResourceCosts::UNCHANGED,
+            );
+            let formula = measure_complete(&leaves, &caps)?;
+            let setup = measure_setup(&leaves, corpus.case())?;
+            let registry_storage = [CatalogStorage {
+                identity: binding.registry_setup_storage_sha256,
+                costs: auctioneer_runtime::CatalogResourceCosts {
+                    resident_bytes: setup.cold_registry,
+                    ..auctioneer_runtime::CatalogResourceCosts::UNCHANGED
+                },
+            }];
+            let storage = [CatalogStorage {
+                identity: binding.context_storage_sha256,
+                costs: auctioneer_runtime::CatalogResourceCosts {
+                    resident_bytes: setup.executor_notify,
+                    initialization_bytes: setup.initialization,
+                    context_per_auction_bytes: formula.context,
+                    ..auctioneer_runtime::CatalogResourceCosts::UNCHANGED
+                },
+            }];
+            let records = [
+                binding.unchanged[0],
+                binding.unchanged[1],
+                QualifiedCatalogContribution {
+                    storage: &registry_storage,
+                    ..binding.unchanged[2]
+                },
+                QualifiedCatalogContribution {
+                    owner: CatalogOwner::Context,
+                    build: binding.catalog.build,
+                    source_sha256: binding.catalog.context.source_sha256,
+                    qualification_sha256: binding.catalog.context.qualification_sha256,
+                    storage: &storage,
+                },
+            ];
+            let costs = aggregate_catalog_costs(&binding.catalog, &records)
+                .map_err(|_error| Failure::UnsupportedCorpus)?;
+            let inputs = crate::config_funding_support::resource_inputs(costs);
+            if inputs.limits != caps.limits
+                || inputs.target != caps.target
+                || inputs.outbound_meta_bytes != caps.outbound_meta_bytes
+                || inputs.construction_costs != caps.construction_costs
+                || inputs.product_default_bytes != caps.product_default_bytes
+            {
+                return Err(Failure::UnsupportedCorpus);
+            }
+            let post = NonZeroU64::new(formula.post_egress).ok_or(Failure::Arithmetic)?;
+            if post.get() > inputs.limits.aux_route_peak_bytes {
+                return Err(Failure::UnsupportedCorpus);
+            }
+            let qualified = qualify(corpus, binding, &inputs, &records, post)?;
+            AuctionResourceProfile::new(inputs, SchemaAllowance::Disabled)
+                .map_err(|_error| Failure::UnsupportedCorpus)?
+                .with_module_resources(qualified)
+                .map_err(|_error| Failure::UnsupportedCorpus)
+        }
+
+        fn qualify(
+            corpus: &GeneralCorpus,
+            binding: &NativeBinding<'_>,
+            inputs: &AuctionResourceInputs,
+            records: &[QualifiedCatalogContribution<'_>],
+            post: NonZeroU64,
+        ) -> Result<QualifiedModuleResources, Failure> {
+            if records.len() != 4 {
+                return Err(Failure::UnsupportedCorpus);
+            }
+            let envelope = ModuleResourceEnvelope {
+                limits: inputs.limits,
+                target: inputs.target,
+                outbound_meta_bytes: inputs.outbound_meta_bytes,
+                construction_costs: inputs.construction_costs,
+                product_default_bytes: inputs.product_default_bytes,
+                maximum_sync_duration: binding.execution.maximum_sync_duration,
+                maximum_stack_bytes: binding.execution.maximum_stack_bytes,
+            };
+            let demand = ModuleDemand::measure(corpus.policy())
+                .map_err(|_error| Failure::UnsupportedCorpus)?;
+            let contracts = module_settings::resource_contracts();
+            // Tests-first boundary: the composed positives must reach the real
+            // binder's MissingRecord refusal before a qualified token can exist.
+            let missing_record: Option<&ModuleResourceRecord<'_>> = None;
+            let qualified = QualifiedModuleResources::try_new(
+                &ModuleResourceRequirements {
+                    catalog: binding.catalog,
+                    contracts,
+                    envelope,
+                    domain: *demand.measured(),
+                    post_egress_peak_bytes: Some(post),
+                },
+                missing_record,
+            )
+            .map_err(|_error| Failure::QualificationUnavailable)?;
+            qualified
+                .admit_demand(&demand)
+                .map_err(|_error| Failure::UnsupportedCorpus)?;
+            Ok(qualified)
+        }
+
+        struct ReadyFanout {
+            body: Vec<u8>,
+            calls: AtomicUsize,
+            both_names: AtomicUsize,
+            base_only: AtomicUsize,
+            alias_only: AtomicUsize,
+        }
+
+        impl ReadyFanout {
+            fn new() -> Self {
+                Self {
+                    body: serde_json::to_vec(&json!({
+                        "id": "fake_module_auction", "cur": "USD", "seatbid": [{
+                            "seat": "fake_upstream", "bid": [{
+                                "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64,
+                                "adm": "fake_creative", "crid": "fake_creative_id",
+                                "w": 300_u32, "h": 250_u32, "mtype": 1_u8,
+                            }],
+                        }],
+                    }))
+                    .unwrap(),
+                    calls: AtomicUsize::new(0),
+                    both_names: AtomicUsize::new(0),
+                    base_only: AtomicUsize::new(0),
+                    alias_only: AtomicUsize::new(0),
+                }
+            }
+
+            fn observe(&self, body: &[u8]) {
+                // No parsing, copied request or retained payload in this finite host.
+                let contains =
+                    |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
+                self.both_names.fetch_add(
+                    usize::from(contains(br#""badv":["fake_aaa","fake_alias"]"#)),
+                    Ordering::SeqCst,
+                );
+                self.base_only.fetch_add(
+                    usize::from(contains(br#""badv":["fake_aaa"]"#)),
+                    Ordering::SeqCst,
+                );
+                self.alias_only.fetch_add(
+                    usize::from(contains(br#""badv":["fake_alias"]"#)),
+                    Ordering::SeqCst,
+                );
+            }
+        }
+
+        impl BidderFanout for ReadyFanout {
+            // Spell the existing async-trait port directly so the actual Box
+            // pointee is std::future::Ready<Returned>, available before erasure.
+            fn send_all<'life0, 'async_trait>(
+                &'life0 self,
+                calls: Vec<BidderCall>,
+                _deadline: AuctionDeadline,
+            ) -> Pin<Box<dyn Future<Output = Returned> + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                Self: 'async_trait,
+            {
+                let mut results = Vec::with_capacity(calls.len());
+                self.calls.fetch_add(calls.len(), Ordering::SeqCst);
+                for call in calls {
+                    self.observe(call.request.body());
+                    assert!(u64::try_from(self.body.len()).unwrap() <= call.max_transport_bytes);
+                    assert!(u64::try_from(self.body.len()).unwrap() <= call.max_decoded_bytes);
+                    results.push(BidderCallResult {
+                        result: Ok(BidderHttpResponse::new(200, Vec::new(), self.body.clone())),
+                        elapsed: Duration::ZERO,
+                    });
+                }
+                Box::pin(ready(Ok(results)))
+            }
+        }
+
+        struct Host {
+            profile: AuctionResourceProfile,
+            bindings: Vec<BidderImplementationBinding>,
+            clock: FakeClock,
+            rng: SeededRng,
+            fanout: ReadyFanout,
+        }
+
+        impl Host {
+            fn new(profile: AuctionResourceProfile) -> Self {
+                // Its Arc<ThreadNotify> belongs to the explicit setup sum, not an
+                // unpriced first auction/post block_on. Both run on this thread.
+                block_on(ready(()));
+                let registry = bidder_fixture::registry();
+                Self {
+                    profile,
+                    bindings: registry
+                        .infos()
+                        .map(|info| BidderImplementationBinding {
+                            bidder: info.name.as_str(),
+                            implementation: registry.implementation(info.name.as_str()).unwrap(),
+                        })
+                        .collect(),
+                    clock: FakeClock::new(time::OffsetDateTime::UNIX_EPOCH),
+                    rng: SeededRng::new(42),
+                    fanout: ReadyFanout::new(),
+                }
+            }
+
+            fn services(&self) -> AuctionServices<'_> {
+                AuctionServices {
+                    resources: &self.profile,
+                    product_host: auctioneer_config_data::product_host_default(),
+                    product_account: auctioneer_config_data::product_account_default(),
+                    bidders: bidder_fixture::registry(),
+                    bidder_bindings: &self.bindings,
+                    fanout: &self.fanout,
+                    clock: &self.clock,
+                    rng: &self.rng,
+                    gvl_store: GvlStore::baked(),
+                    gcl: Gcl::baked(),
+                    restrictions: &UnrestrictedHostRestrictions,
+                    credentials: None,
+                    analytics_host: None,
+                    request_start: self.clock.now_monotonic(),
+                    outer_deadline: None,
+                    now: self.clock.now(),
+                    debug_requested: false,
+                    entry_point: EntryPoint::Auction,
+                }
+            }
+
+            fn run(&self, corpus: GeneralCorpus) -> (CompletedAuction, u64) {
+                corpus.admit().unwrap();
+                let (request, policy) = corpus.into_parts();
+                let settings = direct_config(policy);
+                let before_input = to_value(&request).unwrap();
+                let before_settings = to_value(&settings).unwrap();
+                let total = self.profile.derived().auction_charges.total().unwrap();
+                let ledger = Arc::new(AuctionBudget::new(total));
+                let gate = AdmissionGate::new(self.profile.inputs().limits.max_concurrent_auctions);
+                let funding =
+                    AuctionFunding::prepay(&self.profile, &ledger, gate.try_acquire().unwrap())
+                        .unwrap();
+                assert_eq!(ledger.in_use(), total);
+                let preparation_baseline = alloc_track::reset_peak();
+                let prepared = prepare_auction(
+                    &settings,
+                    AuctionInput::Typed {
+                        request: &request,
+                        headers: RequestHeaders::default(),
+                    },
+                    self.services(),
+                    funding,
+                )
+                .unwrap();
+                let preparation_peak = alloc_track::peak_since(preparation_baseline);
+                assert_eq!(to_value(&request).unwrap(), before_input);
+                assert_eq!(to_value(&settings).unwrap(), before_settings);
+                drop(request);
+                drop(settings);
+                // Source/setup owners are separate. The sum covers preparation's
+                // retained heap plus subsequent growth; serialization oracles do
+                // not become hidden runtime allocation requests.
+                let execution_baseline = alloc_track::reset_peak();
+                let completed = block_on(prepared.run()).unwrap();
+                let execution_peak = alloc_track::peak_since(execution_baseline);
+                assert_eq!(ledger.in_use(), total);
+                assert_eq!(gate.in_use(), 1);
+                (
+                    completed,
+                    preparation_peak.checked_add(execution_peak).unwrap(),
+                )
+            }
+        }
+
+        fn processed_case(
+            binding: &NativeBinding<'_>,
+            writer_first: bool,
+            raw: Action,
+            aggregate: Action,
+            final_selected: u8,
+        ) {
+            let corpus = GeneralCorpus::new(Case::Processed {
+                writer_first,
+                raw,
+                aggregate,
+                final_selected,
+            })
+            .unwrap();
+            let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+            let host = Host::new(profile);
+            let (mut completed, growth) = host.run(corpus);
+            // The complete existing auction charge, not only its Context delta.
+            assert!(growth <= host.profile.derived().auction_charges.total().unwrap());
+            assert_eq!(host.fanout.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(host.fanout.both_names.load(Ordering::SeqCst), 1);
+            assert_eq!(host.fanout.base_only.load(Ordering::SeqCst), 0);
+            assert_eq!(host.fanout.alias_only.load(Ordering::SeqCst), 0);
+            let outcome = completed.outcome();
+            assert_eq!(outcome.request_id(), "fake_module_auction");
+            assert_eq!(outcome.impression_ids(), ["fake_imp"]);
+            assert!(outcome.bidders().get("fake_aaa").unwrap().bids.is_empty());
+            let alias = outcome.bidders().get("fake_alias").unwrap();
+            assert_eq!(alias.implementation, Some("fake_protocol"));
+            assert!(alias.dispatched);
+            let excluded = raw == Action::Exclude || aggregate == Action::Exclude;
+            assert_eq!(alias.bids.len(), usize::from(!excluded));
+            assert_eq!(outcome.selected_bid(0).is_none(), excluded);
+            if let Some(selected) = outcome.selected_bid(0) {
+                assert_eq!(selected.requested_bidder.as_str(), "fake_alias");
+                assert_eq!(selected.bid.bid.id, "fake_bid");
+            }
+            let warnings = || {
+                outcome.response_material().prebid_warnings.iter().chain(
+                    outcome
+                        .bidders()
+                        .values()
+                        .flat_map(|bundle| &bundle.warnings),
+                )
+            };
+            let discarded = warnings()
+                .filter(|warning| warning.message == "general action discarded")
+                .count();
+            let callback_warnings = warnings()
+                .filter(|warning| warning.message == "general callback failed")
+                .count();
+            let final_count = usize::from(!excluded);
+            let invalid_empty_exclusion = raw == Action::Exclude && aggregate == Action::Exclude;
+            let expected_discarded = usize::from(raw == Action::Error)
+                .checked_add(usize::from(aggregate == Action::Error))
+                .and_then(|count| count.checked_add(usize::from(invalid_empty_exclusion)))
+                .unwrap();
+            assert_eq!(discarded, expected_discarded);
+            assert_eq!(
+                callback_warnings,
+                usize::from(usize::from(final_selected) != final_count)
+            );
+            completed.finish(CompletionStatus::Success);
+        }
+
+        pub(super) fn processed_orders(binding: &NativeBinding<'_>) {
+            for writer_first in [false, true] {
+                for raw in [Action::Continue, Action::Error, Action::Exclude] {
+                    for aggregate in [Action::Continue, Action::Error, Action::Exclude] {
+                        for final_selected in [1, 2] {
+                            processed_case(binding, writer_first, raw, aggregate, final_selected);
+                        }
+                    }
+                }
+            }
+        }
+
+        pub(super) fn receiver_writes(binding: &NativeBinding<'_>) {
+            let corpus = GeneralCorpus::new(Case::Receiver).unwrap();
+            let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+            let host = Host::new(profile);
+            let (mut completed, growth) = host.run(corpus);
+            assert!(growth <= host.profile.derived().auction_charges.total().unwrap());
+            assert_eq!(host.fanout.calls.load(Ordering::SeqCst), 2);
+            assert_eq!(host.fanout.both_names.load(Ordering::SeqCst), 0);
+            assert_eq!(host.fanout.base_only.load(Ordering::SeqCst), 1);
+            assert_eq!(host.fanout.alias_only.load(Ordering::SeqCst), 1);
+            for name in ["fake_aaa", "fake_alias"] {
+                let bundle = completed.outcome().bidders().get(name).unwrap();
+                assert!(bundle.dispatched);
+                assert_eq!(bundle.implementation, Some("fake_protocol"));
+                assert_eq!(bundle.bids.len(), 1);
+            }
+            assert!(completed.outcome().selected_bid(0).is_some());
+            completed.finish(CompletionStatus::Success);
+        }
+    }
+
+    // Closed native script using the two exact endpoint literals and existing
+    // host ports. It grants neither serving discovery nor physical readiness.
+    mod native_script {
+        use super::{ANALYTICS_ENDPOINT, ENRICHMENT_ENDPOINT};
+        use auctioneer_config_data::modules::Role;
+        use auctioneer_core::auction::{
+            AnalyticsHost, AnalyticsStartError, CompletedResponse, CompletionStatus,
+            PostEgressExecutor, PostEgressStart,
+        };
+        use auctioneer_core::test_support::module_layouts::LayoutFact;
+        use auctioneer_exchange::module_transport::ModuleTransport;
+        use auctioneer_exchange::{
+            AuctionDeadline, BidderCall, BidderCallResult, BidderFanout, FanoutInternalError,
+        };
+        use auctioneer_provider::BidderHttpResponse;
+        use auctioneer_runtime::aux_work::AuxWorkBudget;
+        use auctioneer_runtime::{
+            AuxGate, Clock, FakeClock, MonotonicInstant, ResolvedIsolateLimits,
+        };
+        use futures::future::LocalBoxFuture;
+        use serde_json::json;
+        use std::mem::{align_of, size_of};
+        use std::ptr;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::task::{Context, Poll, Waker};
+        use std::time::Duration;
+
+        type Batch = Result<Vec<BidderCallResult>, FanoutInternalError>;
+
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub(super) struct Counts {
+            pub enrichment: u32,
+            pub analytics: u32,
+            pub bidder_calls: u32,
+        }
+
+        struct Responses {
+            enrichment: Option<BidderHttpResponse>,
+            analytics: Option<BidderHttpResponse>,
+            bidders: Option<Vec<BidderCallResult>>,
+            counts: Counts,
+        }
+
+        // Exactly one prepared response per module, and one moved bidder batch.
+        // No request/URL/body recording, cloning, response rebuilding or growing log.
+        pub(super) struct Host {
+            clock: Arc<FakeClock>,
+            limits: ResolvedIsolateLimits,
+            responses: Mutex<Responses>,
+        }
+
+        impl Host {
+            pub(super) fn new(
+                clock: Arc<FakeClock>,
+                limits: ResolvedIsolateLimits,
+                bidder_results: Vec<BidderCallResult>,
+            ) -> Self {
+                assert!(
+                    bidder_results.len() <= usize::try_from(limits.max_outbound_requests).unwrap()
+                );
+                Self {
+                    clock,
+                    limits,
+                    responses: Mutex::new(Responses {
+                        enrichment: Some(response("1", limits.max_parsed_nodes)),
+                        analytics: Some(response("delivered", limits.max_parsed_nodes)),
+                        bidders: Some(bidder_results),
+                        counts: Counts {
+                            enrichment: 0,
+                            analytics: 0,
+                            bidder_calls: 0,
+                        },
+                    }),
+                }
+            }
+
+            pub(super) fn counts(&self) -> Counts {
+                self.responses.lock().unwrap().counts
+            }
+
+            fn module_result(
+                &self,
+                role: Role,
+                key: &'static str,
+                calls: Vec<BidderCall>,
+                cutoff: MonotonicInstant,
+            ) -> Batch {
+                let endpoint = match (role, key) {
+                    (Role::Enrichment, "fake_enrichment_recipient") => ENRICHMENT_ENDPOINT,
+                    (Role::Analytics, "fake_analytics_recipient") => ANALYTICS_ENDPOINT,
+                    _ => return Err(FanoutInternalError::NoOutboundCapability),
+                };
+                Ok(self.take_module_result(role, endpoint, calls, cutoff))
+            }
+
+            fn take_module_result(
+                &self,
+                role: Role,
+                endpoint: &str,
+                calls: Vec<BidderCall>,
+                cutoff: MonotonicInstant,
+            ) -> Vec<BidderCallResult> {
+                assert!(self.clock.now_monotonic() < cutoff);
+                assert_eq!(calls.len(), 1);
+                assert!(self.limits.max_outbound_requests >= 1);
+                let call = calls.into_iter().next().expect("one script module call");
+                assert_eq!(call.request.url(), endpoint);
+                assert_eq!(call.request.method(), "POST");
+                assert!(!call.request.body().is_empty());
+                assert!(call.request.covered_imp_ids().next().is_none());
+                assert!(call.timeout > Duration::ZERO);
+                let mut headers = call.request.headers();
+                assert_eq!(headers.next(), Some(("Content-Type", "application/json")));
+                assert_eq!(headers.next(), None);
+                let mut responses = self.responses.lock().expect("script response mutex");
+                let reply = match role {
+                    Role::Enrichment => {
+                        let response = responses.enrichment.take().expect("one enrichment send");
+                        assert_eq!(responses.counts.enrichment, 0);
+                        responses.counts.enrichment = 1;
+                        response
+                    }
+                    Role::Analytics => {
+                        let response = responses.analytics.take().expect("one analytics send");
+                        assert_eq!(responses.counts.analytics, 0);
+                        responses.counts.analytics = 1;
+                        response
+                    }
+                    Role::General => panic!("module_result rejects General"),
+                };
+                assert_response_caps(&reply, &call);
+                vec![BidderCallResult {
+                    result: Ok(reply),
+                    elapsed: Duration::ZERO,
+                }]
+            }
+
+            async fn module_batch(
+                &self,
+                role: Role,
+                key: &'static str,
+                calls: Vec<BidderCall>,
+                cutoff: MonotonicInstant,
+            ) -> Batch {
+                self.module_result(role, key, calls, cutoff)
+            }
+
+            fn bidder_result(&self, calls: Vec<BidderCall>, deadline: AuctionDeadline) -> Batch {
+                if self.clock.now_monotonic() >= deadline.deadline_at {
+                    return Err(FanoutInternalError::NoOutboundCapability);
+                }
+                if calls.is_empty() {
+                    return Ok(Vec::new());
+                }
+                Ok(self.take_bidder_results(calls))
+            }
+
+            fn take_bidder_results(&self, calls: Vec<BidderCall>) -> Vec<BidderCallResult> {
+                let count = u32::try_from(calls.len()).expect("bounded script bidder calls");
+                let mut responses = self.responses.lock().expect("script response mutex");
+                let results = responses.bidders.take().expect("one moved bidder batch");
+                assert_eq!(results.len(), calls.len());
+                responses.counts.bidder_calls = responses
+                    .counts
+                    .bidder_calls
+                    .checked_add(count)
+                    .filter(|total| *total <= self.limits.max_outbound_requests)
+                    .expect("existing installed outbound call limit");
+                for (call, result) in calls.into_iter().zip(&results) {
+                    if let Ok(response) = &result.result {
+                        assert_response_caps(response, &call);
+                    }
+                }
+                results
+            }
+
+            async fn bidder_batch(
+                &self,
+                calls: Vec<BidderCall>,
+                deadline: AuctionDeadline,
+            ) -> Batch {
+                self.bidder_result(calls, deadline)
+            }
+        }
+
+        fn response(id: &str, max_parsed_nodes: u32) -> BidderHttpResponse {
+            BidderHttpResponse::new(
+                200,
+                Vec::new(),
+                serde_json::to_vec(&json!({"id": id})).unwrap(),
+            )
+            .within_node_budget(max_parsed_nodes)
+        }
+
+        fn assert_response_caps(response: &BidderHttpResponse, call: &BidderCall) {
+            let bytes = u64::try_from(response.body_len()).expect("script response length");
+            assert!(bytes <= call.max_transport_bytes);
+            assert!(bytes <= call.max_decoded_bytes);
+        }
+
+        // Explicit async-trait-lowered signatures avoid a second hidden async wrapper.
+        // Each method boxes exactly the named concrete future reported below.
+        impl ModuleTransport for Host {
+            fn send_all<'host, 'task>(
+                &'host self,
+                role: Role,
+                key: &'static str,
+                calls: Vec<BidderCall>,
+                cutoff: MonotonicInstant,
+            ) -> LocalBoxFuture<'task, Batch>
+            where
+                'host: 'task,
+                Self: 'task,
+            {
+                Box::pin(self.module_batch(role, key, calls, cutoff))
+            }
+        }
+
+        impl BidderFanout for Host {
+            fn module_transport(&self) -> Option<&dyn ModuleTransport> {
+                Some(self)
+            }
+
+            fn module_transport_owned(self: Arc<Self>) -> Option<Arc<dyn ModuleTransport>> {
+                Some(self)
+            }
+
+            fn send_all<'host, 'task>(
+                &'host self,
+                calls: Vec<BidderCall>,
+                deadline: AuctionDeadline,
+            ) -> LocalBoxFuture<'task, Batch>
+            where
+                'host: 'task,
+                Self: 'task,
+            {
+                Box::pin(self.bidder_batch(calls, deadline))
+            }
+        }
+
+        // A finite native lane, not a waiting slot or background queue. One accepted
+        // factory is invoked on this test lane. Unexpected Pending is cancelled;
+        // finished=false makes the caller's mandatory completion oracle fail.
+        pub(super) struct Executor {
+            started: AtomicBool,
+            finished: AtomicBool,
+        }
+
+        impl Executor {
+            pub(super) fn new() -> Self {
+                Self {
+                    started: AtomicBool::new(false),
+                    finished: AtomicBool::new(false),
+                }
+            }
+
+            pub(super) fn state(&self) -> (bool, bool) {
+                (
+                    self.started.load(Ordering::SeqCst),
+                    self.finished.load(Ordering::SeqCst),
+                )
+            }
+        }
+
+        impl PostEgressExecutor for Executor {
+            fn try_start(&self, start: PostEgressStart) -> Result<(), AnalyticsStartError> {
+                self.started
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .map_err(|_started| AnalyticsStartError::CapacityUnavailable)?;
+                let _: &dyn Send = &start;
+                // Only the owned factory is Send. Its LocalBoxFuture is not required
+                // to be Send, is never stored here, and never crosses this lane.
+                let mut local: LocalBoxFuture<'static, ()> = start();
+                let completed = matches!(
+                    local.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+                    Poll::Ready(())
+                );
+                self.finished.store(completed, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        // Type checks only: no owner, factory or local future is constructed here.
+        const _: () = {
+            fn require_send_sync<T: Send + Sync>() {}
+            fn require_send<T: Send>() {}
+
+            let _: fn() = require_send_sync::<Host>;
+            let _: fn() = require_send_sync::<Executor>;
+            let _: fn() = require_send::<PostEgressStart>;
+        };
+
+        pub(super) fn assert_same_owner(host: &Arc<Host>) -> Arc<dyn ModuleTransport> {
+            let fanout: &dyn BidderFanout = host.as_ref();
+            let borrowed = fanout.module_transport().expect("same host borrowed port");
+            let owned = Arc::clone(host)
+                .module_transport_owned()
+                .expect("same host owned port");
+            assert!(ptr::addr_eq(
+                ptr::from_ref(borrowed),
+                ptr::from_ref(owned.as_ref()),
+            ));
+            assert!(ptr::addr_eq(
+                ptr::from_ref(host.as_ref()),
+                ptr::from_ref(owned.as_ref()),
+            ));
+            owned
+        }
+
+        // The caller moves its accepted existing Aux owners and lifetime here.
+        // No capacity is invented and no static boot ledger is copied or rebuilt.
+        pub(super) fn bind_analytics(
+            host: &Arc<Host>,
+            executor: &Arc<Executor>,
+            aux_gate: Arc<AuxGate>,
+            aux_work: Arc<AuxWorkBudget>,
+            productive_until: MonotonicInstant,
+        ) -> Arc<AnalyticsHost> {
+            let transport = assert_same_owner(host);
+            let clock: Arc<dyn Clock> = Arc::<FakeClock>::clone(&host.clock);
+            let lane: Arc<dyn PostEgressExecutor> = Arc::<Executor>::clone(executor);
+            Arc::new(AnalyticsHost::new(
+                transport,
+                clock,
+                aux_gate,
+                aux_work,
+                productive_until,
+                lane,
+            ))
+        }
+
+        pub(super) fn assert_before_completion(
+            host: &Host,
+            executor: &Executor,
+            expected_bidder_calls: u32,
+        ) {
+            assert_eq!(
+                host.counts(),
+                Counts {
+                    enrichment: 1,
+                    analytics: 0,
+                    bidder_calls: expected_bidder_calls,
+                },
+            );
+            assert_eq!(executor.state(), (false, false));
+            let responses = host.responses.lock().expect("script response mutex");
+            assert!(responses.enrichment.is_none());
+            assert!(responses.analytics.is_some());
+        }
+
+        // Call only after the native host's successful egress signal. The repeated
+        // hook is an exactly-once control, not a second fabricated response event.
+        pub(super) fn finish_success(
+            response: &mut CompletedResponse,
+            host: &Host,
+            executor: &Executor,
+            expected_bidder_calls: u32,
+            clock_at_entry: MonotonicInstant,
+        ) {
+            assert_before_completion(host, executor, expected_bidder_calls);
+            response.finish(CompletionStatus::Success);
+            let expected = Counts {
+                enrichment: 1,
+                analytics: 1,
+                bidder_calls: expected_bidder_calls,
+            };
+            assert_eq!(host.counts(), expected);
+            assert_eq!(executor.state(), (true, true));
+            assert!(host.responses.lock().unwrap().analytics.is_none());
+            response.finish(CompletionStatus::Success);
+            assert_eq!(host.counts(), expected);
+            assert_eq!(executor.state(), (true, true));
+            assert_eq!(host.clock.now_monotonic(), clock_at_entry);
+        }
+
+        pub(super) fn finish_without_delivery(
+            response: &mut CompletedResponse,
+            status: CompletionStatus,
+            host: &Host,
+            executor: &Executor,
+            expected_bidder_calls: u32,
+            clock_at_entry: MonotonicInstant,
+        ) {
+            assert!(!matches!(status, CompletionStatus::Success));
+            assert_before_completion(host, executor, expected_bidder_calls);
+            response.finish(status);
+            assert_before_completion(host, executor, expected_bidder_calls);
+            response.finish(CompletionStatus::Success);
+            assert_before_completion(host, executor, expected_bidder_calls);
+            assert_eq!(host.clock.now_monotonic(), clock_at_entry);
+        }
+
+        // Requested layouts, not measured allocation fit. No constructor, Box,
+        // future creation or polling occurs in this metadata getter.
+        pub(super) const fn layouts() -> [LayoutFact; 6] {
+            type Module<F> =
+                fn(&'static Host, Role, &'static str, Vec<BidderCall>, MonotonicInstant) -> F;
+            type Bidder<F> = fn(&'static Host, Vec<BidderCall>, AuctionDeadline) -> F;
+
+            const fn fact<T>(label: &'static str) -> LayoutFact {
+                (label, size_of::<T>(), align_of::<T>())
+            }
+            const fn module<F>(_function: Module<F>) -> LayoutFact {
+                fact::<F>("native_script_module_send_boxed")
+            }
+            const fn bidder<F>(_function: Bidder<F>) -> LayoutFact {
+                fact::<F>("native_script_bidder_send_boxed")
+            }
+
+            [
+                fact::<Host>("native_script_host_arc_payload"),
+                fact::<Executor>("native_script_executor_arc_payload"),
+                fact::<BidderCallResult>("native_script_result_slot"),
+                fact::<BidderHttpResponse>("native_script_response_inline"),
+                module(Host::module_batch),
+                bidder(Host::bidder_batch),
+            ]
+        }
+    }
+
+    mod finite_recipients {
+        use super::finite_fixture::{Action, Case, GeneralCorpus, direct_config};
+        use super::finite_live::{NativeBinding, NativeEvidence, install};
+        use super::native_script;
+        use auctioneer_config_data::types::BidderImplementationBinding;
+        use auctioneer_core::auction::{
+            AnalyticsHost, AuctionFunding, AuctionInput, AuctionResourceProfile, AuctionServices,
+            CompletedResponse, CompletionStatus, prepare_auction,
+        };
+        use auctioneer_core::test_support::bidder_fixture;
+        use auctioneer_exchange::BidderCallResult;
+        use auctioneer_openrtb::RequestHeaders;
+        use auctioneer_privacy::{UnrestrictedHostRestrictions, gcl::Gcl, gvl::GvlStore};
+        use auctioneer_provider::{BidderHttpResponse, EntryPoint};
+        use auctioneer_runtime::aux_work::AuxWorkBudget;
+        use auctioneer_runtime::test_support::alloc_track;
+        use auctioneer_runtime::{
+            AdmissionGate, AuctionBudget, AuxGate, Clock as _, FakeClock, SeededRng,
+        };
+        use futures::executor::block_on;
+        use serde_json::{json, to_value};
+        use std::future::ready;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        struct Fixture {
+            profile: AuctionResourceProfile,
+            bindings: Vec<BidderImplementationBinding>,
+            clock: Arc<FakeClock>,
+            rng: SeededRng,
+            script: Arc<native_script::Host>,
+            executor: Arc<native_script::Executor>,
+            aux_gate: Arc<AuxGate>,
+            aux_work: Arc<AuxWorkBudget>,
+            analytics: Arc<AnalyticsHost>,
+        }
+
+        fn bidder_results(case: Case) -> Vec<BidderCallResult> {
+            let count = if matches!(case, Case::Receiver) { 2 } else { 1 };
+            let mut results = Vec::with_capacity(count);
+            for _index in 0..count {
+                results.push(BidderCallResult {
+                    result: Ok(BidderHttpResponse::new(200, Vec::new(), serde_json::to_vec(&json!({
+                        "id": "fake_module_auction", "cur": "USD", "seatbid": [{"seat": "fake_upstream", "bid": [{
+                            "id": "fake_bid", "impid": "fake_imp", "price": 1.5_f64, "adm": "fake_creative",
+                            "crid": "fake_creative_id", "w": 300_u32, "h": 250_u32, "mtype": 1_u8
+                        }]}]
+                    })).unwrap())), elapsed: Duration::ZERO,
+                });
+            }
+            results
+        }
+
+        impl Fixture {
+            fn new(profile: AuctionResourceProfile, case: Case) -> Self {
+                block_on(ready(()));
+                let limits = profile.inputs().limits;
+                let clock = Arc::new(FakeClock::new(time::OffsetDateTime::UNIX_EPOCH));
+                let script = Arc::new(native_script::Host::new(
+                    Arc::clone(&clock),
+                    limits,
+                    bidder_results(case),
+                ));
+                let executor = Arc::new(native_script::Executor::new());
+                let aux_gate = AuxGate::new(limits.aux_route_permits);
+                // One host ledger from the unchanged native tuple, not a fresh
+                // per-provider budget or a pool sized to the observed peak.
+                let aux_work = Arc::new(AuxWorkBudget::new(limits.aux_route_peak_bytes));
+                let productive_until = clock
+                    .now_monotonic()
+                    .checked_add(Duration::from_millis(31))
+                    .unwrap();
+                let analytics = native_script::bind_analytics(
+                    &script,
+                    &executor,
+                    Arc::clone(&aux_gate),
+                    Arc::clone(&aux_work),
+                    productive_until,
+                );
+                let registry = bidder_fixture::registry();
+                Self {
+                    profile,
+                    bindings: registry
+                        .infos()
+                        .map(|info| BidderImplementationBinding {
+                            bidder: info.name.as_str(),
+                            implementation: registry.implementation(info.name.as_str()).unwrap(),
+                        })
+                        .collect(),
+                    clock,
+                    rng: SeededRng::new(42),
+                    script,
+                    executor,
+                    aux_gate,
+                    aux_work,
+                    analytics,
+                }
+            }
+
+            fn services(&self) -> AuctionServices<'_> {
+                AuctionServices {
+                    resources: &self.profile,
+                    product_host: auctioneer_config_data::product_host_default(),
+                    product_account: auctioneer_config_data::product_account_default(),
+                    bidders: bidder_fixture::registry(),
+                    bidder_bindings: &self.bindings,
+                    fanout: self.script.as_ref(),
+                    clock: self.clock.as_ref(),
+                    rng: &self.rng,
+                    gvl_store: GvlStore::baked(),
+                    gcl: Gcl::baked(),
+                    restrictions: &UnrestrictedHostRestrictions,
+                    credentials: None,
+                    analytics_host: Some(&self.analytics),
+                    request_start: self.clock.now_monotonic(),
+                    outer_deadline: None,
+                    now: self.clock.now(),
+                    debug_requested: false,
+                    entry_point: EntryPoint::Auction,
+                }
+            }
+
+            fn run(&self, corpus: GeneralCorpus) -> CompletedResponse {
+                corpus.admit().unwrap();
+                let (request, policy) = corpus.into_parts();
+                let settings = direct_config(policy);
+                let original_request = to_value(&request).unwrap();
+                let original_settings = to_value(&settings).unwrap();
+                let total = self.profile.derived().auction_charges.total().unwrap();
+                let ledger = Arc::new(AuctionBudget::new(total));
+                let gate = AdmissionGate::new(self.profile.inputs().limits.max_concurrent_auctions);
+                let funding =
+                    AuctionFunding::prepay(&self.profile, &ledger, gate.try_acquire().unwrap())
+                        .unwrap();
+                assert_eq!(ledger.in_use(), total);
+                let baseline = alloc_track::reset_peak();
+                let prepared = prepare_auction(
+                    &settings,
+                    AuctionInput::Typed {
+                        request: &request,
+                        headers: RequestHeaders::default(),
+                    },
+                    self.services(),
+                    funding,
+                )
+                .unwrap();
+                let preparation_peak = alloc_track::peak_since(baseline);
+                assert_eq!(to_value(&request).unwrap(), original_request);
+                assert_eq!(to_value(&settings).unwrap(), original_settings);
+                drop(request);
+                drop(settings);
+                let execution_baseline = alloc_track::reset_peak();
+                let completed = block_on(prepared.run()).unwrap();
+                assert!(!completed.outcome().is_general_rejected());
+                assert!(completed.outcome().selected_bid(0).is_some());
+                let response = completed.into_wire_response().unwrap();
+                let peak = preparation_peak
+                    .checked_add(alloc_track::peak_since(execution_baseline))
+                    .unwrap();
+                assert!(peak <= total);
+                assert_eq!(ledger.in_use(), total);
+                assert_eq!(gate.in_use(), 1);
+                assert_eq!(response.response().id, "fake_module_auction");
+                assert!(
+                    response
+                        .response()
+                        .seatbid
+                        .iter()
+                        .any(|seat| !seat.bid.is_empty())
+                );
+                response
+            }
+
+            fn peak(&self) -> u64 {
+                self.profile
+                    .module_resources()
+                    .unwrap()
+                    .analytics_peak_bytes()
+                    .unwrap()
+            }
+        }
+
+        fn fixture(binding: &NativeBinding<'_>, case: Case) -> (Fixture, GeneralCorpus) {
+            let corpus = GeneralCorpus::with_recipients(case).unwrap();
+            let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+            (Fixture::new(profile, case), corpus)
+        }
+
+        pub(super) fn completion(binding: &NativeBinding<'_>) {
+            for case in [
+                Case::Processed {
+                    writer_first: false,
+                    raw: Action::Continue,
+                    aggregate: Action::Continue,
+                    final_selected: 1,
+                },
+                Case::Processed {
+                    writer_first: true,
+                    raw: Action::Continue,
+                    aggregate: Action::Continue,
+                    final_selected: 1,
+                },
+                Case::Receiver,
+            ] {
+                let (host, corpus) = fixture(binding, case);
+                let mut response = host.run(corpus);
+                let calls = if matches!(case, Case::Receiver) { 2 } else { 1 };
+                assert_eq!(host.aux_work.in_use(), host.peak());
+                assert_eq!(host.aux_gate.in_use(), 1);
+                let baseline = alloc_track::reset_peak();
+                native_script::finish_success(
+                    &mut response,
+                    &host.script,
+                    &host.executor,
+                    calls,
+                    host.clock.now_monotonic(),
+                );
+                assert!(alloc_track::peak_since(baseline) <= host.peak());
+                assert_eq!(host.aux_work.in_use(), 0);
+                assert_eq!(host.aux_gate.in_use(), 0);
+                assert_eq!(response.response().id, "fake_module_auction");
+            }
+        }
+
+        pub(super) fn refusals(binding: &NativeBinding<'_>) {
+            for status in [CompletionStatus::Error, CompletionStatus::Cancelled] {
+                let (host, corpus) = fixture(binding, Case::Receiver);
+                let mut response = host.run(corpus);
+                assert_eq!(host.aux_work.in_use(), host.peak());
+                native_script::finish_without_delivery(
+                    &mut response,
+                    status,
+                    &host.script,
+                    &host.executor,
+                    2,
+                    host.clock.now_monotonic(),
+                );
+                assert_eq!(host.aux_work.in_use(), 0);
+                assert_eq!(host.aux_gate.in_use(), 0);
+                assert_eq!(response.response().id, "fake_module_auction");
+            }
+            let (host, corpus) = fixture(binding, Case::Receiver);
+            let occupied = host.aux_work.reserve_owned(host.aux_work.limit()).unwrap();
+            let mut response = host.run(corpus);
+            native_script::assert_before_completion(&host.script, &host.executor, 2);
+            response.finish(CompletionStatus::Success);
+            native_script::assert_before_completion(&host.script, &host.executor, 2);
+            assert_eq!(host.aux_work.in_use(), host.aux_work.limit());
+            assert_eq!(host.aux_gate.in_use(), 0);
+            drop(occupied);
+            assert_eq!(host.aux_work.in_use(), 0);
+        }
+    }
+
+    #[test]
+    fn finite_general_live_processed_orders_outlive_authoring_policy() {
+        finite_live::native_case(finite_live::processed_orders);
+    }
+
+    #[test]
+    fn finite_general_live_receiver_writes_remain_scoped() {
+        finite_live::native_case(finite_live::receiver_writes);
+    }
+
+    #[test]
+    fn finite_recipients_live_enrichment_and_analytics_complete_once() {
+        finite_live::native_case(finite_recipients::completion);
+    }
+
+    #[test]
+    fn finite_recipients_live_cancellation_and_aux_refusal_do_not_dispatch_analytics() {
+        finite_live::native_case(finite_recipients::refusals);
     }
 
     fn recipient_registrations() -> (

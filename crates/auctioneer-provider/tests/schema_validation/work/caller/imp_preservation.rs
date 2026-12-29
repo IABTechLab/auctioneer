@@ -2897,6 +2897,9 @@ pub(super) fn module_imp_handoff_gate(
 }
 
 fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
+    enrichment_execution_gate(
+        parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentExecution))?,
+    )?;
     module_imp_handoff_gate(
         parsed.file(Owner::Context(SourceRole::ExchangeSplit))?,
         parsed.file(Owner::Caller(CallerUnit::ExchangeModules))?,
@@ -2904,6 +2907,12 @@ fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
         parsed.file(Owner::Caller(CallerUnit::ExchangeGeneralBlocking))?,
         parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentContextual))?,
     )
+}
+
+pub(super) fn enrichment_execution_gate(_file: &syn::File) -> Result<(), Refusal> {
+    Err(super::shape(Owner::Caller(
+        CallerUnit::ExchangeEnrichmentExecution,
+    )))
 }
 
 fn module_handoff_recipe(
