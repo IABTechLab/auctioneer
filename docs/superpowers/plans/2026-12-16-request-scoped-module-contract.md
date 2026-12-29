@@ -2401,6 +2401,31 @@ The combined batch has ten new cases and two refusal-only builders at RED.
 Keep the supplied index's ancestry proof and backing funding with the live
 caller; this projection neither resolves identities nor grants capacity.
 
+Hosted RED is confirmed at `967dc6d8`, secure job `162299353129`, run
+`52463931335`. The unchanged core/provider/exchange command reached every new
+case; the exchange result was `test result: FAILED. 439 passed; 10 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 3.89s`, exit 101. Valid
+view cases failed on `InvalidAction`; the two independent capacity cases
+reported `Some(InvalidAction)` versus `Some(CapacityUnavailable)`. Later
+unreached table rows are not credited as RED. All 439 previous exchange cases
+passed. This is actual runtime assertion evidence, not compilation or lint.
+
+That checkpoint's strict native/guest Clippy also rejected 19 new fixture
+sites: two reused object bindings, four unwraps in the Option-returning
+observation helper, two unreachable macros, one complex root case and ten
+block-semicolon sites. Rename the bindings, preserve media-presence failure
+with explicit matches, use fixed test panics, extract the same literal root
+assertions and follow the exact punctuation diagnostics. Do not replace
+mandatory media presence with an Option fallback or weaken any expected value.
+
+After this RED, implement both projections with all semantic/capacity checks
+before filling slots. Extract the transaction's existing code-list and
+optional-taxonomy checks so writes and views share the same rules and error
+order; retain all old transaction controls. Reuse preallocated reference/code
+buffers with no payload clone, reserve or growth. The complete fixing-head
+hosted matrix, every new row and the original completion/source gates still
+require GREEN. No live execution or physical bound is implied by this step.
+
 Move-owned plan batch, 2026-12-28, frozen before hosted execution: add the
 checked General slot through `AuctionPlan::with_general_plan` and
 `general_plan`. Publish a safe empty builder/accessor scaffold first. The

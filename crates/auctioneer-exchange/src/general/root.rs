@@ -1,5 +1,6 @@
 //! Canonical blocking facts borrow payloads into caller-funded reference slots.
 
+use super::blocking::{category_taxonomy, string_array};
 use auctioneer_openrtb::types::bid_request::BidRequest;
 use auctioneer_provider::general::{GeneralError, RootBlocks};
 
@@ -12,20 +13,62 @@ struct RootBacking<'request> {
 }
 
 fn root_blocks<'request, 'view>(
-    _request: &'request BidRequest,
-    _backing: &'view mut RootBacking<'request>,
+    request: &'request BidRequest,
+    backing: &'view mut RootBacking<'request>,
 ) -> Result<RootBlocks<'view>, GeneralError>
 where
     'request: 'view,
 {
-    Err(GeneralError::InvalidAction)
+    backing.advertiser_domains.clear();
+    backing.app_bundles.clear();
+    backing.categories.clear();
+    let domains = string_array(&request.other, "badv")?;
+    let bundles = string_array(&request.other, "bapp")?;
+    let categories = string_array(&request.other, "bcat")?;
+    let taxonomy = category_taxonomy(&request.other)?;
+    if [
+        (
+            domains.map_or(0, Vec::len),
+            backing.advertiser_domains.capacity(),
+        ),
+        (bundles.map_or(0, Vec::len), backing.app_bundles.capacity()),
+        (
+            categories.map_or(0, Vec::len),
+            backing.categories.capacity(),
+        ),
+    ]
+    .iter()
+    .any(|(needed, capacity)| needed > capacity)
+    {
+        return Err(GeneralError::CapacityUnavailable);
+    }
+    // Validation and all capacity checks precede filling any reference slots.
+    for (source_values, destination) in [
+        (domains, &mut backing.advertiser_domains),
+        (bundles, &mut backing.app_bundles),
+        (categories, &mut backing.categories),
+    ] {
+        if let Some(values) = source_values {
+            for value in values {
+                if let Some(text) = value.as_str() {
+                    destination.push(text);
+                }
+            }
+        }
+    }
+    Ok(RootBlocks {
+        advertiser_domains: domains.map(|_values| backing.advertiser_domains.as_slice()),
+        app_bundles: bundles.map(|_values| backing.app_bundles.as_slice()),
+        categories: categories.map(|_values| backing.categories.as_slice()),
+        taxonomy,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{RootBacking, root_blocks};
     use auctioneer_openrtb::types::bid_request::BidRequest;
-    use auctioneer_provider::general::GeneralError;
+    use auctioneer_provider::general::{GeneralError, RootBlocks};
     use serde_json::{Value, json};
     use std::ptr;
 
@@ -36,10 +79,10 @@ mod tests {
                 "bcat": ["fake_shadow_category"], "cattax": 9_i64},
             "user": {"id": "fake_protected_user", "keywords": "fake_protected_keywords"}
         });
-        let Value::Object(fields) = fields else {
+        let Value::Object(added_fields) = fields else {
             panic!("root fixture fields must be an object");
         };
-        document.as_object_mut().unwrap().extend(fields);
+        document.as_object_mut().unwrap().extend(added_fields);
         serde_json::from_value(document).expect("canonical typed root fixture")
     }
 
@@ -80,6 +123,36 @@ mod tests {
         }
     }
 
+    fn assert_absent_facts(facts: &RootBlocks<'_>) {
+        assert_eq!(facts.advertiser_domains, None);
+        assert_eq!(facts.app_bundles, None);
+        assert_eq!(facts.categories, None);
+        assert_eq!(facts.taxonomy, None);
+    }
+
+    fn assert_empty_facts(facts: &RootBlocks<'_>) {
+        assert_eq!(facts.advertiser_domains, Some([].as_slice()));
+        assert_eq!(facts.app_bundles, Some([].as_slice()));
+        assert_eq!(facts.categories, Some([].as_slice()));
+        assert_eq!(facts.taxonomy, None);
+    }
+
+    fn assert_populated_facts(facts: &RootBlocks<'_>, populated: &BidRequest) {
+        let domains = facts.advertiser_domains.unwrap();
+        assert_eq!(domains, ["fake_first.example", "fake_second.example"]);
+        assert_eq!(facts.app_bundles, Some(["fake_app"].as_slice()));
+        assert_eq!(facts.categories, Some(["fake_caf\u{e9}"].as_slice()));
+        assert_eq!(facts.taxonomy, Some(3));
+        assert_eq!(domains.len(), 2);
+        for (field, values) in [
+            ("badv", domains),
+            ("bapp", facts.app_bundles.unwrap()),
+            ("bcat", facts.categories.unwrap()),
+        ] {
+            assert_borrowed(values, &populated.other[field]);
+        }
+    }
+
     #[test]
     fn root_facts_preserve_absence_empty_order_and_canonical_payload_borrows() {
         let absent = request(json!({}));
@@ -92,57 +165,12 @@ mod tests {
         let mut storage = backing([2, 1, 1]);
         let original_allocation = allocation_shape(&storage);
         let before = serde_json::to_value(&populated).unwrap();
-        {
-            let facts = root_blocks(&absent, &mut storage).unwrap();
-            assert_eq!(facts.advertiser_domains, None);
-            assert_eq!(facts.app_bundles, None);
-            assert_eq!(facts.categories, None);
-            assert_eq!(facts.taxonomy, None);
-        }
-        {
-            let facts = root_blocks(&empty, &mut storage).unwrap();
-            assert_eq!(facts.advertiser_domains, Some([].as_slice()));
-            assert_eq!(facts.app_bundles, Some([].as_slice()));
-            assert_eq!(facts.categories, Some([].as_slice()));
-            assert_eq!(facts.taxonomy, None);
-        }
-        {
-            let facts = root_blocks(&populated, &mut storage).unwrap();
-            let domains = facts.advertiser_domains.unwrap();
-            assert_eq!(domains, ["fake_first.example", "fake_second.example"]);
-            assert_eq!(facts.app_bundles, Some(["fake_app"].as_slice()));
-            assert_eq!(facts.categories, Some(["fake_caf\u{e9}"].as_slice()));
-            assert_eq!(facts.taxonomy, Some(3));
-            assert_eq!(domains.len(), 2);
-            for (field, values) in [
-                ("badv", domains),
-                ("bapp", facts.app_bundles.unwrap()),
-                ("bcat", facts.categories.unwrap()),
-            ] {
-                assert_borrowed(values, &populated.other[field]);
-            }
-        }
-        {
-            let repeated = root_blocks(&populated, &mut storage).unwrap();
-            assert_eq!(
-                repeated.advertiser_domains,
-                Some(["fake_first.example", "fake_second.example"].as_slice())
-            );
-            assert_eq!(repeated.app_bundles, Some(["fake_app"].as_slice()));
-            assert_eq!(repeated.categories, Some(["fake_caf\u{e9}"].as_slice()));
-        }
-        {
-            let cleared = root_blocks(&empty, &mut storage).unwrap();
-            assert_eq!(cleared.advertiser_domains, Some([].as_slice()));
-            assert_eq!(cleared.app_bundles, Some([].as_slice()));
-            assert_eq!(cleared.categories, Some([].as_slice()));
-        }
-        {
-            let cleared = root_blocks(&absent, &mut storage).unwrap();
-            assert_eq!(cleared.advertiser_domains, None);
-            assert_eq!(cleared.app_bundles, None);
-            assert_eq!(cleared.categories, None);
-        }
+        assert_absent_facts(&root_blocks(&absent, &mut storage).unwrap());
+        assert_empty_facts(&root_blocks(&empty, &mut storage).unwrap());
+        assert_populated_facts(&root_blocks(&populated, &mut storage).unwrap(), &populated);
+        assert_populated_facts(&root_blocks(&populated, &mut storage).unwrap(), &populated);
+        assert_empty_facts(&root_blocks(&empty, &mut storage).unwrap());
+        assert_absent_facts(&root_blocks(&absent, &mut storage).unwrap());
         assert_empty(&storage);
         assert_eq!(allocation_shape(&storage), original_allocation);
         assert_eq!(serde_json::to_value(&populated).unwrap(), before);
@@ -178,7 +206,7 @@ mod tests {
                     "badv" => facts.advertiser_domains,
                     "bapp" => facts.app_bundles,
                     "bcat" => facts.categories,
-                    _ => unreachable!(),
+                    _ => panic!("unknown root fixture field"),
                 };
                 assert_eq!(actual, Some(["fake_valid"].as_slice()));
             }
@@ -276,8 +304,8 @@ mod tests {
                 Some(["fake_domain.example"].as_slice())
             );
             assert_eq!(facts.app_bundles, Some(["fake_app"].as_slice()));
-            assert_eq!(facts.categories, Some(["fake_category"].as_slice()));
-        }
+            assert_eq!(facts.categories, Some(["fake_category"].as_slice()))
+        };
         assert_eq!(allocation_shape(&storage), original_allocation);
         assert_eq!(serde_json::to_value(&input).unwrap(), before);
     }

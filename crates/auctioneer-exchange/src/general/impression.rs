@@ -1,7 +1,8 @@
 //! Existing media blocking facts use caller-funded numeric slots, not raw JSON views.
 
+use super::blocking::{CodeSet, code_array};
 use auctioneer_openrtb::types::bid_request::Imp;
-use auctioneer_provider::general::{GeneralError, ImpressionFacts};
+use auctioneer_provider::general::{AttributeBlocks, BannerBlocks, GeneralError, ImpressionFacts};
 
 struct ImpressionBacking {
     banner_types: Vec<i64>,
@@ -11,11 +12,89 @@ struct ImpressionBacking {
 }
 
 fn impression_facts<'view>(
-    _original_index: usize,
-    _impression: &Imp,
-    _backing: &'view mut ImpressionBacking,
+    original_index: usize,
+    impression: &Imp,
+    backing: &'view mut ImpressionBacking,
 ) -> Result<ImpressionFacts<'view>, GeneralError> {
-    Err(GeneralError::InvalidAction)
+    backing.banner_types.clear();
+    backing.banner_attributes.clear();
+    backing.video_attributes.clear();
+    backing.audio_attributes.clear();
+    let banner_types = impression
+        .banner
+        .as_ref()
+        .map(|media| code_array(&media.other, "btype", CodeSet::Banner))
+        .transpose()?
+        .flatten();
+    let banner_attributes = impression
+        .banner
+        .as_ref()
+        .map(|media| code_array(&media.other, "battr", CodeSet::Attribute))
+        .transpose()?
+        .flatten();
+    let video_attributes = impression
+        .video
+        .as_ref()
+        .map(|media| code_array(&media.other, "battr", CodeSet::Attribute))
+        .transpose()?
+        .flatten();
+    let audio_attributes = impression
+        .audio
+        .as_ref()
+        .map(|media| code_array(&media.other, "battr", CodeSet::Attribute))
+        .transpose()?
+        .flatten();
+    if [
+        (
+            banner_types.map_or(0, Vec::len),
+            backing.banner_types.capacity(),
+        ),
+        (
+            banner_attributes.map_or(0, Vec::len),
+            backing.banner_attributes.capacity(),
+        ),
+        (
+            video_attributes.map_or(0, Vec::len),
+            backing.video_attributes.capacity(),
+        ),
+        (
+            audio_attributes.map_or(0, Vec::len),
+            backing.audio_attributes.capacity(),
+        ),
+    ]
+    .iter()
+    .any(|(needed, capacity)| needed > capacity)
+    {
+        return Err(GeneralError::CapacityUnavailable);
+    }
+    for (source_values, destination) in [
+        (banner_types, &mut backing.banner_types),
+        (banner_attributes, &mut backing.banner_attributes),
+        (video_attributes, &mut backing.video_attributes),
+        (audio_attributes, &mut backing.audio_attributes),
+    ] {
+        if let Some(values) = source_values {
+            for value in values {
+                if let Some(code) = value.as_i64() {
+                    destination.push(code);
+                }
+            }
+        }
+    }
+    Ok(ImpressionFacts {
+        original_index,
+        banner: impression.banner.as_ref().map(|_media| BannerBlocks {
+            types: banner_types.map(|_values| backing.banner_types.as_slice()),
+            attributes: banner_attributes.map(|_values| backing.banner_attributes.as_slice()),
+        }),
+        video: impression.video.as_ref().map(|_media| AttributeBlocks {
+            attributes: video_attributes.map(|_values| backing.video_attributes.as_slice()),
+        }),
+        audio: impression.audio.as_ref().map(|_media| AttributeBlocks {
+            attributes: audio_attributes.map(|_values| backing.audio_attributes.as_slice()),
+        }),
+        has_native: impression.native.is_some(),
+    })
 }
 
 #[cfg(test)]
@@ -35,10 +114,10 @@ mod tests {
     fn impression(fields: Value) -> Imp {
         let mut document =
             json!({"id": "fake_impression", "ext": {"btype": [4_i64], "battr": [23_i64]}});
-        let Value::Object(fields) = fields else {
+        let Value::Object(added_fields) = fields else {
             panic!("impression fixture fields must be an object");
         };
-        document.as_object_mut().unwrap().extend(fields);
+        document.as_object_mut().unwrap().extend(added_fields);
         serde_json::from_value(document).expect("typed impression facts fixture")
     }
 
@@ -89,11 +168,29 @@ mod tests {
 
     fn codes<'view>(facts: &ImpressionFacts<'view>, slot: usize) -> Option<&'view [i64]> {
         match slot {
-            0 => facts.banner.as_ref().unwrap().types,
-            1 => facts.banner.as_ref().unwrap().attributes,
-            2 => facts.video.as_ref().unwrap().attributes,
-            3 => facts.audio.as_ref().unwrap().attributes,
-            _ => unreachable!(),
+            0 | 1 => {
+                let Some(banner) = facts.banner.as_ref() else {
+                    panic!("banner fixture must remain present");
+                };
+                if slot == 0 {
+                    banner.types
+                } else {
+                    banner.attributes
+                }
+            }
+            2 => {
+                let Some(video) = facts.video.as_ref() else {
+                    panic!("video fixture must remain present");
+                };
+                video.attributes
+            }
+            3 => {
+                let Some(audio) = facts.audio.as_ref() else {
+                    panic!("audio fixture must remain present");
+                };
+                audio.attributes
+            }
+            _ => panic!("unknown impression fixture slot"),
         }
     }
 
@@ -125,8 +222,8 @@ mod tests {
             for slot in 0..4 {
                 assert_eq!(codes(&facts, slot), None);
             }
-            assert!(!facts.has_native);
-        }
+            assert!(!facts.has_native)
+        };
         {
             let facts = impression_facts(2, &empty, &mut storage).unwrap();
             assert_eq!(facts.original_index, 2);
@@ -134,8 +231,8 @@ mod tests {
             assert_eq!(codes(&facts, 1), Some([].as_slice()));
             assert_eq!(codes(&facts, 2), Some([].as_slice()));
             assert_eq!(codes(&facts, 3), Some([].as_slice()));
-            assert!(facts.has_native);
-        }
+            assert!(facts.has_native)
+        };
         {
             let facts = impression_facts(11, &populated, &mut storage).unwrap();
             assert_eq!(facts.original_index, 11);
@@ -143,8 +240,8 @@ mod tests {
             assert_eq!(codes(&facts, 1), Some([23_i64, 500].as_slice()));
             assert_eq!(codes(&facts, 2), Some([1_i64, 501].as_slice()));
             assert_eq!(codes(&facts, 3), Some([2_i64, 600].as_slice()));
-            assert!(!facts.has_native);
-        }
+            assert!(!facts.has_native)
+        };
         impression_facts(7, &absent, &mut storage).unwrap();
         assert_empty(&storage);
         assert_eq!(allocation_shape(&storage), original_allocation);
@@ -284,8 +381,8 @@ mod tests {
             assert_eq!(codes(&facts, 1), Some([].as_slice()));
             assert!(facts.video.is_none());
             assert_eq!(codes(&facts, 3), Some([1_i64].as_slice()));
-            assert!(facts.has_native);
-        }
+            assert!(facts.has_native)
+        };
         assert_eq!(
             impression_facts(2, &invalid, &mut storage).err(),
             Some(GeneralError::InvalidAction)

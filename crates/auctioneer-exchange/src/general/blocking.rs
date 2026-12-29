@@ -267,7 +267,7 @@ impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
     }
 }
 
-fn string_array<'a>(
+pub(super) fn string_array<'a>(
     fields: &'a Map<String, Value>,
     key: &str,
 ) -> Result<Option<&'a Vec<Value>>, GeneralError> {
@@ -315,7 +315,7 @@ fn union_strings(
 }
 
 #[derive(Clone, Copy)]
-enum CodeSet {
+pub(super) enum CodeSet {
     Banner,
     Attribute,
     Taxonomy,
@@ -333,6 +333,38 @@ impl CodeSet {
     }
 }
 
+pub(super) fn code_array<'fields>(
+    fields: &'fields Map<String, Value>,
+    key: &str,
+    codes: CodeSet,
+) -> Result<Option<&'fields Vec<Value>>, GeneralError> {
+    fields
+        .get(key)
+        .map(|member| {
+            let values = member.as_array().ok_or(GeneralError::InvalidAction)?;
+            if values
+                .iter()
+                .any(|value| value.as_i64().is_none_or(|code| !codes.contains(code)))
+            {
+                return Err(GeneralError::InvalidAction);
+            }
+            Ok(values)
+        })
+        .transpose()
+}
+
+pub(super) fn category_taxonomy(fields: &Map<String, Value>) -> Result<Option<i64>, GeneralError> {
+    fields
+        .get("cattax")
+        .map(|value| {
+            value
+                .as_i64()
+                .filter(|code| CodeSet::Taxonomy.contains(*code))
+                .ok_or(GeneralError::InvalidAction)
+        })
+        .transpose()
+}
+
 fn union_codes(
     fields: &mut Map<String, Value>,
     key: &str,
@@ -342,15 +374,7 @@ fn union_codes(
     if values.iter().any(|value| !codes.contains(*value)) {
         return Err(GeneralError::InvalidAction);
     }
-    if let Some(member) = fields.get(key) {
-        let existing = member.as_array().ok_or(GeneralError::InvalidAction)?;
-        if existing
-            .iter()
-            .any(|value| value.as_i64().is_none_or(|code| !codes.contains(code)))
-        {
-            return Err(GeneralError::InvalidAction);
-        }
-    }
+    code_array(fields, key, codes)?;
     if values.is_empty() {
         return Ok(());
     }
@@ -379,13 +403,7 @@ fn union_categories(
         return Err(GeneralError::InvalidAction);
     }
     let nonempty = string_array(fields, "bcat")?.is_some_and(|existing| !existing.is_empty());
-    let effective = match fields.get("cattax") {
-        None => 1,
-        Some(value) => value
-            .as_i64()
-            .filter(|code| CodeSet::Taxonomy.contains(*code))
-            .ok_or(GeneralError::InvalidAction)?,
-    };
+    let effective = category_taxonomy(fields)?.unwrap_or(1);
     let allowed = string_array(fields, "acat")?.is_some_and(|existing| !existing.is_empty());
     if (taxonomy != effective && (nonempty || values.is_empty())) || (!values.is_empty() && allowed)
     {
