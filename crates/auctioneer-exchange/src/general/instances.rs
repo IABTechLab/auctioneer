@@ -240,6 +240,28 @@ mod tests {
         );
         drop(checked);
         assert_eq!(instances.storage.len(), 2);
+        for (index, stage) in STAGES.into_iter().enumerate() {
+            let indices = [0_usize];
+            let mut rows: [&[usize]; 5] = [&[]; 5];
+            rows[index] = &indices;
+            let stage_plan = plan(rows);
+            assert_eq!(stage_plan.for_stage(stage).len(), 1);
+            let selected =
+                construct_instances(&stage_plan, &[&OWNERS[0]], None, Vec::with_capacity(1))
+                    .unwrap();
+            assert_eq!(selected.storage.len(), 1);
+            assert_eq!(
+                selected
+                    .get(&OWNERS[0])
+                    .unwrap()
+                    .auction_response(&FinalFacts { selected: &[] }),
+                Ok(())
+            );
+            assert_eq!(
+                construct_instances(&stage_plan, &[&OWNERS[2]], None, Vec::with_capacity(1)).err(),
+                Some(GeneralError::InvalidAction)
+            );
+        }
     }
 
     #[test]

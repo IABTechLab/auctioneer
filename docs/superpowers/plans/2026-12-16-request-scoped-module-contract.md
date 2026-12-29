@@ -2432,6 +2432,13 @@ The first fixing head `2ba023e8` reached strict workspace lint, which requires
 without changing inputs, assertions or lint policy. This lint result is not
 instance-owner GREEN; every case and the full corrected-head matrix still run.
 
+Source self-review also found that multi-stage owners alone cannot reject a
+membership scan that drops one stage. Strengthen the same first case with
+five independent stage-only selections, each with a valid canonical instance
+and an unselected forbidden-owner refusal. Keep all five case names, every
+earlier assertion and all 449 prior cases. These added rows have no separate
+hosted RED claim and do not change the constructor or any resource value.
+
 Endpoint coherence review repair, 2026-12-29: retain the shared bidder URL
 constructor and module sink's strict raw/canonical check. Extend only the
 existing copied-core recipient-validation case, after all its earlier
