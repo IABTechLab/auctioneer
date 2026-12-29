@@ -2828,4 +2828,116 @@ mod tests {
         assert!(received.warnings.is_empty());
         assert_eq!(receiver_input.other["badv"], json!(["fake_first"]));
     }
+
+    #[test]
+    fn driver_response_only_initializes_without_request_timing() {
+        let checked = plan([&[], &[], &[2, 6], &[2], &[2]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let mut execution = driver(&checked, &clock);
+        execution.request_timing = None;
+        let mut input = request();
+        let before = serde_json::to_value(&input).unwrap();
+        assert_eq!(
+            execution.instances.get(&OWNERS[2]).err(),
+            Some(GeneralError::UnsupportedStage)
+        );
+        let initialized = execution
+            .processed(
+                &mut input,
+                &entries(),
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host::default(),
+            )
+            .unwrap();
+        assert_eq!(initialized.decision, ProcessedDecision::Continue);
+        assert_eq!(initialized.keep, [true, true]);
+        assert!(initialized.warnings.is_empty());
+        assert_eq!(serde_json::to_value(&input).unwrap(), before);
+        assert_eq!(
+            execution.instances.get(&OWNERS[2]).err(),
+            Some(GeneralError::UnsupportedStage)
+        );
+        assert!(execution.derived_reads().exact_geo());
+        assert!(!execution.derived_reads().ids());
+        clock.advance(
+            future(&clock)
+                .checked_duration_since(clock.now_monotonic())
+                .unwrap(),
+        );
+        let bids = [bid("fake_seven"), bid("fake_two"), bid("fake_eleven")];
+        assert_eq!(bids.len(), 3);
+        let raw = execution
+            .raw(
+                receiver(),
+                &[
+                    scoped(7, &bids[0]),
+                    scoped(2, &bids[1]),
+                    scoped(11, &bids[2]),
+                ],
+            )
+            .unwrap();
+        assert_eq!(raw.keep, [false, true, true]);
+        assert!(raw.warnings.is_empty());
+        let aggregate = execution
+            .aggregate(&[scoped(2, &bids[1]), scoped(11, &bids[2])])
+            .unwrap();
+        assert_eq!(aggregate.keep, [false, true]);
+        assert!(aggregate.warnings.is_empty());
+        let final_outcome = execution.final_response(&[scoped(11, &bids[2])]).unwrap();
+        assert!(final_outcome.warnings.is_empty());
+    }
+
+    #[test]
+    fn driver_response_only_initialization_needs_live_time_not_request_reserves() {
+        let checked = plan([&[], &[], &[6], &[], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let mut expired = driver(&checked, &clock);
+        expired.request_timing = None;
+        expired.deadline.deadline_at = clock.now_monotonic();
+        let mut input = request();
+        let before = serde_json::to_value(&input).unwrap();
+        assert_eq!(
+            expired.processed(
+                &mut input,
+                &entries(),
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host {
+                    forbid_query: true,
+                    ..Host::default()
+                }
+            ),
+            Err(GeneralExecutionError::Expired)
+        );
+        assert_eq!(serde_json::to_value(&input).unwrap(), before);
+        let requested = timing();
+        let reserves = Duration::from_millis(requested.minimum_bidder_window_ms)
+            .checked_add(Duration::from_millis(requested.construction_allowance_ms))
+            .unwrap();
+        for (request_timing, remaining) in [
+            (Some(timing()), Duration::from_nanos(1)),
+            (Some(timing()), reserves),
+            (None, Duration::from_nanos(1)),
+        ] {
+            let mut execution = driver(&checked, &clock);
+            execution.request_timing = request_timing;
+            execution.deadline.deadline_at = clock.now_monotonic().checked_add(remaining).unwrap();
+            let initialized = execution
+                .processed(
+                    &mut input,
+                    &entries(),
+                    &PrivacyContext::allow_all_no_scrub(),
+                    &Host::default(),
+                )
+                .unwrap();
+            assert_eq!(initialized.decision, ProcessedDecision::Continue);
+            assert_eq!(initialized.keep, [true, true]);
+            assert!(initialized.warnings.is_empty());
+            assert!(execution.derived_reads().exact_geo());
+            assert_eq!(
+                execution.instances.get(&OWNERS[6]).err(),
+                Some(GeneralError::UnsupportedStage)
+            );
+            assert_eq!(serde_json::to_value(&input).unwrap(), before);
+        }
+    }
 }

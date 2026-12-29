@@ -151,7 +151,7 @@ impl AuctionOutcome {
             .map_err(|error| AuctionError::Internal(format!("build_response: {error}")))?;
         response.id = self.request_id;
         if self.general_rejected {
-            response.nbr = Some(0);
+            response.nbr = Some(0_i32);
             response.cur.clear();
         }
         if let Some(debug) = self.debug

@@ -557,6 +557,63 @@ mod tests {
     }
 
     #[test]
+    fn empty_module_selection_keeps_normal_funded_execution_and_the_supplied_policy() {
+        for module_document in [
+            json!({}),
+            json!({"enrichment_settings": {}, "analytics_settings": {}, "general_settings": {}}),
+        ] {
+            let policy = AuctioneerAppConfig {
+                modules: Some(Box::new(serde_json::from_value(module_document).unwrap())),
+                ..AuctioneerAppConfig::default()
+            };
+            let policy_before = serde_json::to_value(&policy).unwrap();
+            let typed = request();
+            let request_before = serde_json::to_value(&typed).unwrap();
+            let bytes = serde_json::to_vec(&typed).unwrap();
+            for input in [
+                AuctionInput::Typed {
+                    request: &typed,
+                    headers: RequestHeaders::default(),
+                },
+                AuctionInput::Json {
+                    bytes: &bytes,
+                    headers: RequestHeaders::default(),
+                },
+            ] {
+                let fixture = Fixture::new();
+                assert!(policy.modules.is_some());
+                assert!(fixture.profile.module_resources().is_none());
+                assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+                let prepared =
+                    prepare_auction(&policy, input, fixture.services(), fixture.funding())
+                        .expect("an empty activation list needs no module executor");
+                assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 0);
+                let completed = block_on(prepared.run()).unwrap();
+                assert_eq!(fixture.fanout.calls.load(Ordering::SeqCst), 1);
+                assert_eq!(completed.outcome().request_id(), "fake_request");
+                assert_eq!(
+                    completed
+                        .outcome()
+                        .bidders()
+                        .get("fake_aaa")
+                        .unwrap()
+                        .bids
+                        .len(),
+                    1
+                );
+                assert_eq!(serde_json::to_value(&policy).unwrap(), policy_before);
+                assert_eq!(serde_json::to_value(&typed).unwrap(), request_before);
+                assert_eq!(fixture.gate.in_use(), 1);
+                assert!(fixture.budget.in_use() > 0);
+                assert!(fixture.gate.try_acquire().is_none());
+                drop(completed);
+                assert_eq!(fixture.gate.in_use(), 0);
+                assert_eq!(fixture.budget.in_use(), 0);
+            }
+        }
+    }
+
+    #[test]
     fn supplied_module_policy_never_silently_falls_back_in_either_input_representation() {
         for module_document in [
             json!({}),

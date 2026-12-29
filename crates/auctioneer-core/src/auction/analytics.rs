@@ -395,7 +395,7 @@ mod tests {
     use futures::task::noop_waker;
     use serde_json::json;
     use std::cell::Cell;
-    use std::future::{Future as _, pending};
+    use std::future::pending;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::ptr;
     use std::rc::Rc;
@@ -453,7 +453,11 @@ mod tests {
         AnalyticsRegistration {
             key,
             resource_contract: "fake_analytics_contract",
-            data_access: OWNER.data_access,
+            data_access: DataAccess {
+                ufpd: Access::Optional,
+                precise_geo: Access::Optional,
+                transaction_ids: Access::Omit,
+            },
             recipient: OWNER.recipient,
             endpoint: resolve,
             factory,

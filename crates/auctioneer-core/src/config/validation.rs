@@ -657,7 +657,8 @@ mod tests {
         let account = auctioneer_config_data::product_account_default();
         let capacity = limits();
         for modules in [json!({}), json!({"general_settings": {}})] {
-            let policy = policy(json!({"schema_version": 1_i32, "modules": modules}));
+            let policy = policy(json!({"schema_version": 1_i32, "modules": modules,
+                "bidders": {"fake_base": {"enabled": false}, "fake_other": {"enabled": false}}}));
             assert_eq!(
                 super::validate_effective_operator_policy(&policy, host, account, &catalog),
                 Ok(())
