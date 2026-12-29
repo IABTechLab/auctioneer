@@ -2364,6 +2364,43 @@ than cancelling this completed run or claiming its matrix was GREEN.
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
 
+Canonical blocking-fact batch, 2026-12-29, frozen before hosted execution: implement
+the existing `RootBlocks` view using only canonical root blocking fields and
+caller-supplied reference buffers. Do not serialize or clone the request,
+copy string payloads, reserve/grow backing, inspect protected fields or expose
+allowed categories. Preserve absent versus present-empty and optional taxonomy;
+reuse the request transaction's existing string/taxonomy validation rules.
+This is private staged controller support, not execution qualification or a
+new physical/storage bound. Live admission remains refused.
+
+In the existing exchange library target, add exactly these five inline cases:
+`root_facts_preserve_absence_empty_order_and_canonical_payload_borrows`,
+`root_facts_refuse_each_malformed_string_field_with_same_field_positives`,
+`root_facts_validate_taxonomy_without_inventing_an_absent_value`,
+`root_facts_require_each_independent_backing_capacity_without_growing_buffers`
+and `root_facts_clear_stale_slots_on_refusal_and_reuse_the_same_backing`.
+Publish a refusal-only builder first and require actual hosted assertion RED
+before implementing it. Keep every previous case/assertion, all existing
+feature lanes, jobs, targets and completion gates. The new reference slots
+still require the live owner's complete qualified Context fact before use.
+
+Include the adjacent existing `ImpressionFacts`, `BannerBlocks` and
+`AttributeBlocks` projections in this same batch. Preserve the supplied
+original index, actual banner/video/audio/native presence, absent versus empty
+blocking arrays and code order/duplicates. Validate only canonical media
+fields with the same existing banner/attribute code rules; no extension
+fallback, media creation or new protocol policy. Caller-provided numeric
+buffers must clear on all outcomes and never grow during view construction.
+Add five inline cases in the same exchange library owner:
+`impression_facts_preserve_original_indices_media_presence_and_empty_fields`,
+`impression_facts_refuse_malformed_codes_in_each_canonical_media_field`,
+`impression_facts_keep_banner_and_attribute_code_boundaries_independent`,
+`impression_facts_refuse_each_insufficient_backing_without_growing_siblings`
+and `impression_facts_clear_stale_slots_and_replace_successful_views_atomically`.
+The combined batch has ten new cases and two refusal-only builders at RED.
+Keep the supplied index's ancestry proof and backing funding with the live
+caller; this projection neither resolves identities nor grants capacity.
+
 Move-owned plan batch, 2026-12-28, frozen before hosted execution: add the
 checked General slot through `AuctionPlan::with_general_plan` and
 `general_plan`. Publish a safe empty builder/accessor scaffold first. The
