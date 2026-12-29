@@ -8,6 +8,7 @@
 use std::alloc::Layout;
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::bounded_json::NODE_RETAINED_BYTES;
@@ -126,6 +127,7 @@ pub enum AuxNodeSet {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuxWorkError {
+    InvalidPeak,
     InvalidLimit(AuxLimitField),
     ArithmeticOverflow,
     AllocationCapacity,
@@ -137,6 +139,7 @@ pub enum AuxWorkError {
 impl fmt::Display for AuxWorkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::InvalidPeak => "invalid auxiliary work peak",
             Self::InvalidLimit(_) => "invalid auxiliary work limit",
             Self::ArithmeticOverflow => "auxiliary work capacity overflow",
             Self::AllocationCapacity => "auxiliary allocation is not representable",
@@ -574,6 +577,53 @@ impl AuxWorkBudget {
     pub fn in_use(&self) -> u64 {
         self.in_use.load(Ordering::Acquire)
     }
+
+    /// Retain an independently qualified peak after the auction owner ends.
+    /// This uses this same ledger and grants neither a permit nor qualification.
+    /// The caller must acquire the existing auxiliary permit before copying
+    /// any retained data, and hold both owners until completion or cancellation.
+    ///
+    /// # Errors
+    /// Refuses zero, an unrepresentable peak or insufficient unreserved capacity.
+    pub fn reserve_owned(
+        self: &Arc<Self>,
+        peak_bytes: u64,
+    ) -> Result<OwnedAuxWorkReservation, AuxWorkError> {
+        if peak_bytes == 0 {
+            return Err(AuxWorkError::InvalidPeak);
+        }
+        checked_buffer_capacity(peak_bytes)?;
+        // Tests-first refusal: no debit or unbacked receipt escapes.
+        Err(AuxWorkError::Exhausted)
+    }
+}
+
+/// Non-cloneable ownership of a qualified peak on the existing auxiliary ledger.
+/// Unlike a route receipt, this carries no config/usersync parser allowances.
+#[derive(Debug)]
+#[must_use = "hold the auxiliary work reservation until its data is dropped"]
+pub struct OwnedAuxWorkReservation {
+    budget: Arc<AuxWorkBudget>,
+    peak_bytes: u64,
+}
+
+impl OwnedAuxWorkReservation {
+    #[must_use]
+    pub const fn peak_bytes(&self) -> u64 {
+        self.peak_bytes
+    }
+}
+
+#[expect(
+    clippy::missing_trait_methods,
+    reason = "Drop::pin_drop is unstable and mutually exclusive with Drop::drop"
+)]
+impl Drop for OwnedAuxWorkReservation {
+    fn drop(&mut self) {
+        self.budget
+            .in_use
+            .fetch_sub(self.peak_bytes, Ordering::AcqRel);
+    }
 }
 
 /// Non-cloneable receipt to hold through response completion or cancellation.
@@ -671,6 +721,65 @@ mod tests {
         budget::MAX_GVL_PARSED_BYTES,
     };
     use futures::{FutureExt as _, future::pending};
+    use std::sync::Arc;
+
+    #[test]
+    fn owned_aux_peak_uses_the_same_ledger_and_releases_only_its_debit() {
+        let derived = derive_aux_work(limits()).unwrap();
+        let ledger = Arc::new(AuxWorkBudget::new(derived.peak_bytes() + 17));
+        let borrowed = derived.reserve(&ledger).unwrap();
+        assert_eq!(ledger.in_use(), derived.peak_bytes());
+        assert!(matches!(
+            ledger.reserve_owned(18),
+            Err(AuxWorkError::Exhausted)
+        ));
+        assert_eq!(ledger.in_use(), derived.peak_bytes());
+        let owned = ledger.reserve_owned(17).expect("exact remaining capacity");
+        assert_eq!(owned.peak_bytes(), 17);
+        assert_eq!(ledger.in_use(), derived.peak_bytes() + 17);
+        assert!(matches!(
+            derived.reserve(&ledger),
+            Err(AuxWorkError::Exhausted)
+        ));
+        drop(borrowed);
+        assert_eq!(ledger.in_use(), 17);
+        drop(owned);
+        assert_eq!(ledger.in_use(), 0);
+    }
+
+    #[test]
+    fn owned_aux_peak_outlives_the_caller_and_is_released_on_cancellation() {
+        let ledger = Arc::new(AuxWorkBudget::new(31));
+        let observer = Arc::downgrade(&ledger);
+        let owned = ledger.reserve_owned(31).expect("funded independent peak");
+        drop(ledger);
+        assert_eq!(
+            observer.upgrade().expect("receipt retains ledger").in_use(),
+            31
+        );
+        let work = async move {
+            let _receipt = owned;
+            pending::<()>().await;
+        };
+        let mut work = Box::pin(work);
+        assert!(work.as_mut().now_or_never().is_none());
+        drop(work);
+        assert!(observer.upgrade().is_none());
+    }
+
+    #[test]
+    fn owned_aux_peak_rejects_zero_and_unrepresentable_inputs_without_debit() {
+        let ledger = Arc::new(AuxWorkBudget::new(u64::MAX));
+        assert!(matches!(
+            ledger.reserve_owned(0),
+            Err(AuxWorkError::InvalidPeak)
+        ));
+        assert!(matches!(
+            ledger.reserve_owned(u64::MAX),
+            Err(AuxWorkError::AllocationCapacity)
+        ));
+        assert_eq!(ledger.in_use(), 0);
+    }
 
     fn limits() -> AuxWorkLimits {
         AuxWorkLimits {

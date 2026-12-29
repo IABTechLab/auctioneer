@@ -22,6 +22,7 @@ pub mod fanout;
 mod general;
 pub mod limits;
 pub mod module_timing;
+pub mod module_transport;
 mod outcome;
 pub mod plan;
 mod privacy_projection;

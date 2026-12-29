@@ -135,6 +135,41 @@ mod tests {
     }
 
     #[test]
+    fn unknown_error_no_bid_preserves_an_explicit_empty_seatbid_array() {
+        let response = BidResponse {
+            id: "fake_rejected_auction".into(),
+            nbr: Some(0),
+            ext: Some(json!({"warnings": ["fake_prior_warning"]})),
+            ..BidResponse::default()
+        };
+        assert!(response.seatbid.is_empty());
+        assert!(response.cur.is_empty());
+        assert_eq!(
+            serde_json::to_value(&response).unwrap(),
+            json!({
+                "id": "fake_rejected_auction", "seatbid": [], "nbr": 0_i32,
+                "ext": {"warnings": ["fake_prior_warning"]}
+            })
+        );
+    }
+
+    #[test]
+    fn ordinary_no_live_and_post_dispatch_no_bids_keep_their_existing_omission_rules() {
+        for reason in [None, Some(7)] {
+            let response = BidResponse {
+                id: "fake_ordinary_no_bid".into(),
+                nbr: reason,
+                ..BidResponse::default()
+            };
+            let expected = reason.map_or_else(
+                || json!({"id": "fake_ordinary_no_bid"}),
+                |code| json!({"id": "fake_ordinary_no_bid", "nbr": code}),
+            );
+            assert_eq!(serde_json::to_value(response).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn missing_and_empty_response_currency_normalize_to_omission() {
         for populated in [false, true] {
             for currency in [None, Some("")] {

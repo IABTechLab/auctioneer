@@ -696,12 +696,14 @@ mod tests {
                 contracts: &ADMISSION_CONTRACTS,
                 envelope,
                 domain,
+                post_egress_peak_bytes: None,
             },
             Some(&ModuleResourceRecord {
                 catalog: &records,
                 contracts: &ADMISSION_CONTRACTS,
                 envelope,
                 domain,
+                post_egress_peak_bytes: None,
             }),
         )
         .expect("matching-only records must bind to the generated General contracts")

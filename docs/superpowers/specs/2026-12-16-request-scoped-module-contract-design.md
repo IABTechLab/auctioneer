@@ -1745,6 +1745,26 @@ The synchronous/stack premises remain attached for the later controller's
 host-capability, timing and funding joins; matching this profile is not by
 itself permission to copy settings or execute a module.
 
+Maintainer funding amendment, 2026-12-29: analytics that survives response
+completion requires an explicit independently accepted post-egress peak in
+the same module qualification record. Per-auction Context does not fund this
+later owner. Missing accepted post-egress facts refuse analytics activation;
+there is no inferred reserve, new pool, default number or increased limit.
+Retain a non-cloneable owned reservation against the existing auxiliary-work
+ledger and the existing auxiliary permit before retaining post-egress data.
+Borrowed route receipts and owned analytics receipts compete for the same
+atomic capacity and release only their own debit on completion/cancellation.
+An owned receipt does not supply route parser caps, qualification, authorization
+or permission to send before successful response completion.
+
+Maintainer fixture amendment, 2026-12-29: construct a fixture-specific storage
+ledger from native type size/alignment, fixed capacities and string lengths,
+and explicitly version-pinned standard-library map/vector assumptions. Submit
+that ledger for independent review before installing the finite simulation's
+Context contribution. Allocation observations check the prior bound rather
+than determine it. This is not a production-wide clone certificate and cannot
+qualify other inputs, post-egress storage or physical targets.
+
 Request-owned settings interface, 2026-12-28: `auctioneer-provider` exposes the
 data-only `module_settings::SettingsView<'a>` with exactly three optional
 borrowed generated maps, `enrichment`, `analytics` and `general`. It confers no

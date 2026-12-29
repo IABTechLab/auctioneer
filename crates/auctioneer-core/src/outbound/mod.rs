@@ -27,6 +27,7 @@
 //! [`ComposedDeadline::selected_cause`]. Equality selects
 //! [`TimeoutCause::Bidder`].
 
+pub mod module_transport;
 pub mod wave;
 
 use async_trait::async_trait;

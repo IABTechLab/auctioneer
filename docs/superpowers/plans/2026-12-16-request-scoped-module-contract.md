@@ -4004,3 +4004,38 @@ the established recipient compiler-fixture pattern, not another parser,
 unchecked constructor, legacy callback or double-validation path. Canonical
 factory programs and semantic validation remain delegated unchanged. Retain
 all original function-pointer controls and require the full fixing matrix.
+
+## Live-controller completion batch, 2026-12-29
+
+The maintainer approved an explicit post-egress peak on the existing module
+qualification record and an owned reservation against the existing auxiliary
+ledger. No new pool, capacity limit or default reserve is authorized. Expected
+and supplied peaks must match; absence refuses analytics activation. Borrowed
+route work and owned post-egress work compete for the same atomic ledger.
+Hold the existing auxiliary permit independently through the later operation.
+
+The maintainer also approved constructing a finite native fixture ledger from
+type sizes/alignment, fixed capacities/string lengths and version-pinned map/
+vector rules, for independent review before use. It must cover the source clone,
+selected settings/plan, prospective state, views and scratch overlap. Never fit
+the bound to observations or reuse an identity-only matcher envelope.
+
+- [ ] Publish one combined hosted tests-first batch for retained execution
+  demand, ordered General stages, role-aware shared transport, exact terminal
+  rejection wire shape and owned auxiliary-ledger contention/cancellation.
+  Refusing scaffolds may produce RED but must not report successful execution.
+- [ ] Confirm intended assertion failures in each affected owner before pushing
+  its semantic fix; compiler/setup/lint failures do not establish RED. Continue
+  implementation locally while those hosted controls run.
+- [ ] Join selected request-owned values, checked order, complete installed
+  profile and actual receipt consumers before live invocation. Move General
+  order rather than cloning authoring policy or retaining its owner.
+- [ ] Complete every General stage and enrichment dispatch using the existing
+  bounded transport, then wire analytics only from successful host response
+  completion under the accepted auxiliary owner and one finite host lifetime.
+- [ ] Review the finite fixture ledger, run live composed controls, then retain
+  every original assertion and complete the unchanged hosted acceptance matrix.
+
+Baseline for this batch is `15bf18d8409205c1d9d33c00e7757e05c4e3e7a5`,
+whose 25 hosted checks passed. That baseline validates preceding components,
+not the new unexecuted batch or whole-feature completion.

@@ -469,6 +469,7 @@ mod tests {
                 catalog,
                 contracts: &[],
                 envelope: *envelope,
+                post_egress_peak_bytes: None,
                 domain: ModuleApplicabilityDomain {
                     settings_data_bytes: 0,
                     settings_list_cells: 0,
@@ -486,6 +487,7 @@ mod tests {
                 catalog: &records,
                 contracts: &[],
                 envelope: *envelope,
+                post_egress_peak_bytes: None,
                 domain: ModuleApplicabilityDomain {
                     settings_data_bytes: 0,
                     settings_list_cells: 0,

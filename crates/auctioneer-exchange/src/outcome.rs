@@ -32,6 +32,18 @@ pub struct AuctionOutcome {
 }
 
 impl AuctionOutcome {
+    #[cfg(test)]
+    pub(crate) fn general_rejection(
+        _request: &BidRequest,
+        _response: ResponseInput,
+        _debug: Option<serde_json::Value>,
+    ) -> Result<Self, AuctionError> {
+        // Tests-first refusal cannot accidentally credit a rejected auction.
+        Err(AuctionError::Internal(
+            "module execution is unavailable".into(),
+        ))
+    }
+
     /// The caller has already admitted identifier and selection storage through
     /// the response bookkeeping budget before reaching this constructor.
     pub(crate) fn new(
@@ -185,6 +197,36 @@ mod tests {
             price: 2.0,
             has_deal: false,
         }
+    }
+
+    #[test]
+    fn general_rejection_keeps_admitted_identity_and_truthful_prior_diagnostics_without_dispatch() {
+        let mut prior = response(Vec::new());
+        prior
+            .bundles
+            .get_mut(&BidderName::new("fake_alias"))
+            .unwrap()
+            .dispatched = false;
+        let outcome = AuctionOutcome::general_rejection(&request(), prior, None)
+            .expect("a pre-dispatch rejection is a terminal no-bid, not an engine error");
+        assert_eq!(outcome.request_id(), "private-request");
+        assert_eq!(outcome.impression_ids(), ["imp1"]);
+        assert!(outcome.winners().iter().all(Option::is_none));
+        let wire = outcome.into_bid_response().unwrap();
+        assert_eq!(wire.id, "private-request");
+        assert_eq!(wire.nbr, Some(0));
+        assert!(wire.cur.is_empty());
+        assert!(wire.seatbid.is_empty());
+        let value = serde_json::to_value(wire).unwrap();
+        assert_eq!(value.get("seatbid"), Some(&json!([])));
+        assert!(value.get("cur").is_none());
+    }
+
+    #[test]
+    fn general_rejection_cannot_relabel_a_dispatched_auction_as_pre_dispatch() {
+        let prior = response(Vec::new());
+        assert!(prior.bundles.values().any(|bundle| bundle.dispatched));
+        assert!(AuctionOutcome::general_rejection(&request(), prior, None).is_err());
     }
 
     #[test]

@@ -5,22 +5,22 @@ use auctioneer_provider::general::{GeneralError, GeneralModule, GeneralPlan, Gen
 use auctioneer_provider::module_settings::general::SettingsMap;
 use std::ptr;
 
-struct GeneralInstance<'cfg> {
+pub(super) struct GeneralInstance<'cfg> {
     registration: &'static GeneralRegistration,
     module: Box<dyn GeneralModule + 'cfg>,
 }
 
-struct GeneralInstances<'cfg> {
+pub(super) struct GeneralInstances<'cfg> {
     storage: Vec<GeneralInstance<'cfg>>,
 }
 
 /// Eligibility follows the host gates; storage and all boxes need prior funding.
 /// This owner grants no permission and must not grow the supplied slot buffer.
-fn construct_instances<'cfg>(
+pub(super) fn construct_instances<'cfg>(
     plan: &GeneralPlan,
     eligible: &[&'static GeneralRegistration],
     settings: Option<&'cfg SettingsMap>,
-    mut storage: Vec<GeneralInstance<'cfg>>,
+    storage: Vec<GeneralInstance<'cfg>>,
 ) -> Result<GeneralInstances<'cfg>, GeneralError> {
     if !storage.is_empty() {
         return Err(GeneralError::InvalidAction);
@@ -38,13 +38,11 @@ fn construct_instances<'cfg>(
         return Err(GeneralError::CapacityUnavailable);
     }
     // Validate the whole selection before the first factory can run.
+    let mut instances = GeneralInstances { storage };
     for registration in eligible {
-        storage.push(GeneralInstance {
-            registration,
-            module: (registration.factory)(settings),
-        });
+        instances.insert(*registration, settings)?;
     }
-    Ok(GeneralInstances { storage })
+    Ok(instances)
 }
 
 fn plan_contains(plan: &GeneralPlan, owner: &'static GeneralRegistration) -> bool {
@@ -64,7 +62,56 @@ fn plan_contains(plan: &GeneralPlan, owner: &'static GeneralRegistration) -> boo
 }
 
 impl<'cfg> GeneralInstances<'cfg> {
-    fn get(
+    /// A canonical callback control for inline driver units, never live admission.
+    #[cfg(test)]
+    pub(super) fn component_control(
+        owner: &'static GeneralRegistration,
+        module: Box<dyn GeneralModule + 'cfg>,
+    ) -> Self {
+        Self {
+            storage: vec![GeneralInstance {
+                registration: owner,
+                module,
+            }],
+        }
+    }
+
+    /// The caller checks required facts before requesting this lazy insertion.
+    pub(super) fn ensure(
+        &mut self,
+        plan: &GeneralPlan,
+        owner: &'static GeneralRegistration,
+        settings: Option<&'cfg SettingsMap>,
+    ) -> Result<&(dyn GeneralModule + 'cfg), GeneralError> {
+        if !plan_contains(plan, owner) {
+            return Err(GeneralError::InvalidAction);
+        }
+        if !self
+            .storage
+            .iter()
+            .any(|entry| ptr::eq(entry.registration, owner))
+        {
+            self.insert(owner, settings)?;
+        }
+        self.get(owner)
+    }
+
+    fn insert(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        settings: Option<&'cfg SettingsMap>,
+    ) -> Result<(), GeneralError> {
+        if self.storage.len() == self.storage.capacity() {
+            return Err(GeneralError::CapacityUnavailable);
+        }
+        self.storage.push(GeneralInstance {
+            registration: owner,
+            module: (owner.factory)(settings),
+        });
+        Ok(())
+    }
+
+    pub(super) fn get(
         &self,
         owner: &'static GeneralRegistration,
     ) -> Result<&(dyn GeneralModule + 'cfg), GeneralError> {

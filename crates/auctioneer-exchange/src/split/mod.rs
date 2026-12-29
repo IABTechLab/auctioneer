@@ -47,12 +47,80 @@ pub(crate) struct BidderParticipation {
 }
 
 impl BidderParticipation {
+    #[cfg(test)]
+    pub(crate) fn retain_entries(&mut self, _keep: &[bool]) -> Result<(), AuctionError> {
+        // Tests-first refusal leaves the original membership untouched.
+        Err(AuctionError::Internal(
+            "invalid module membership mask".into(),
+        ))
+    }
+
     pub(crate) fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {
         &self.per_bidder_imps
     }
 
     pub(crate) fn take_disabled_bidder_warnings(&mut self) -> Vec<(BidderName, ErrorEntry)> {
         mem::take(&mut self.disabled_bidder_warnings)
+    }
+}
+
+#[cfg(test)]
+mod module_membership_tests {
+    use super::BidderParticipation;
+    use auctioneer_provider::BidderName;
+    use std::collections::BTreeMap;
+
+    fn original() -> BidderParticipation {
+        BidderParticipation {
+            per_bidder_imps: BTreeMap::from([
+                (BidderName::new("fake_first"), vec![3, 0]),
+                (BidderName::new("fake_second"), vec![2]),
+                (BidderName::new("fake_third"), vec![1, 4]),
+            ]),
+            disabled_bidder_warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn processed_membership_mask_only_removes_original_pairs_without_renumbering() {
+        let mut participation = original();
+        assert_eq!(
+            participation.bidder_imps()[&BidderName::new("fake_first")],
+            [3, 0]
+        );
+        assert_eq!(
+            participation.bidder_imps()[&BidderName::new("fake_second")],
+            [2]
+        );
+        participation
+            .retain_entries(&[true, false, false, false, true])
+            .unwrap();
+        assert_eq!(
+            participation.bidder_imps(),
+            &BTreeMap::from([
+                (BidderName::new("fake_first"), vec![3]),
+                (BidderName::new("fake_third"), vec![4]),
+            ])
+        );
+    }
+
+    #[test]
+    fn malformed_processed_membership_mask_refuses_before_any_mutation() {
+        for keep in [vec![], vec![true; 4], vec![true; 6]] {
+            let mut participation = original();
+            let baseline = participation.bidder_imps().clone();
+            assert!(participation.retain_entries(&keep).is_err());
+            assert_eq!(participation.bidder_imps(), &baseline);
+        }
+    }
+
+    #[test]
+    fn processed_membership_accepts_empty_and_all_drop_masks_without_synthesizing_work() {
+        let mut participation = original();
+        participation.retain_entries(&[false; 5]).unwrap();
+        assert!(participation.bidder_imps().is_empty());
+        participation.retain_entries(&[]).unwrap();
+        assert!(participation.bidder_imps().is_empty());
     }
 }
 

@@ -4,7 +4,7 @@ use auctioneer_config::modules::Role;
 use auctioneer_runtime::{
     CatalogResourceCosts, RequestConstructionCosts, ResolvedIsolateLimits, TargetPlatformConstants,
 };
-use std::time::Duration;
+use std::{num::NonZeroU64, time::Duration};
 
 use crate::catalog::{
     CatalogBuildIdentity, CatalogCostError, CatalogRequirements, QualifiedCatalogContribution,
@@ -13,7 +13,8 @@ use crate::catalog::{
 use crate::{ModuleConfigError, general, module_applicability, module_settings};
 
 pub use crate::module_applicability::{
-    GeneralStageCounts, ModuleApplicabilityDomain, ModuleDemand, ModuleSelection,
+    ExecutionDemand, GeneralStageCounts, ModuleApplicabilityDomain, ModuleDemand,
+    ModuleExecutionSelection, ModuleSelection,
 };
 
 /// One linked implementation's immutable resource owner. Source/build evidence
@@ -47,6 +48,9 @@ pub struct ModuleResourceRequirements<'a> {
     pub contracts: &'a [ModuleContract<'a>],
     pub envelope: ModuleResourceEnvelope,
     pub domain: ModuleApplicabilityDomain,
+    /// Separately qualified analytics lifetime peak, never per-auction Context.
+    /// None supplies no post-egress activation capacity.
+    pub post_egress_peak_bytes: Option<NonZeroU64>,
 }
 
 /// The complete existing catalog contribution set. Its single Context owner
@@ -57,6 +61,8 @@ pub struct ModuleResourceRecord<'a> {
     pub contracts: &'a [ModuleContract<'a>],
     pub envelope: ModuleResourceEnvelope,
     pub domain: ModuleApplicabilityDomain,
+    /// Must match the independent expected post-egress fact exactly.
+    pub post_egress_peak_bytes: Option<NonZeroU64>,
 }
 
 /// Fixed matching failures without evidence contents or operator values.
@@ -71,6 +77,9 @@ pub enum ModuleResourceError {
     InvalidDomain,
     DemandOverflow,
     DemandExceeded,
+    PostEgressMismatch,
+    InvalidPostEgressBound,
+    MissingPostEgressBound,
     Config(ModuleConfigError),
     Catalog(CatalogCostError),
 }
@@ -87,6 +96,7 @@ pub struct QualifiedModuleResources {
     lock_sha256: [u8; 32],
     envelope: ModuleResourceEnvelope,
     domain: ModuleApplicabilityDomain,
+    post_egress_peak_bytes: Option<NonZeroU64>,
     catalog_costs: CatalogResourceCosts,
     contracts: Vec<ModuleContract<'static>>,
 }
@@ -133,6 +143,17 @@ impl QualifiedModuleResources {
         &self.domain
     }
 
+    /// Explicit analytics lifetime peak for a separately owned Aux reservation.
+    /// None must refuse analytics activation, never borrow auction capacity.
+    /// This getter neither reserves capacity nor authorizes delivery.
+    #[must_use]
+    pub const fn analytics_peak_bytes(&self) -> Option<u64> {
+        match self.post_egress_peak_bytes {
+            Some(bytes) => Some(bytes.get()),
+            None => None,
+        }
+    }
+
     /// Admit a borrowed measured policy without copying settings or constructing providers.
     /// The complete Context qualification remains the storage upper-bound premise.
     ///
@@ -145,6 +166,24 @@ impl QualifiedModuleResources {
             demand,
             self.catalog_costs.context_per_auction_bytes,
             general::registrations(),
+        )
+    }
+
+    /// Recheck actual retained execution owners against the installed domain.
+    /// This borrows settings and declarations without constructing providers.
+    /// A successful applicability check supplies no qualification or funding.
+    ///
+    /// # Errors
+    /// Refuses foreign/duplicate selections, uncovered owners or exceeded demand.
+    pub fn admit_execution(
+        &self,
+        selection: &ModuleExecutionSelection<'_>,
+    ) -> Result<(), ModuleResourceError> {
+        module_applicability::admit_execution(
+            &self.domain,
+            &self.contracts,
+            selection,
+            self.catalog_costs.context_per_auction_bytes,
         )
     }
 
@@ -188,6 +227,10 @@ fn bind(
         expected.contracts,
         general::registrations(),
     )?;
+    let post_egress_peak_bytes = bind_post_egress(
+        expected.post_egress_peak_bytes,
+        supplied.post_egress_peak_bytes,
+    )?;
     let catalog_costs = aggregate_catalog_costs(&expected.catalog, supplied.catalog)
         .map_err(ModuleResourceError::Catalog)?;
     Ok(QualifiedModuleResources {
@@ -197,6 +240,7 @@ fn bind(
         lock_sha256: expected.catalog.build.lock_sha256,
         envelope: expected.envelope,
         domain: expected.domain,
+        post_egress_peak_bytes,
         catalog_costs,
         contracts: linked
             .iter()
@@ -206,24 +250,39 @@ fn bind(
     })
 }
 
+fn bind_post_egress(
+    expected: Option<NonZeroU64>,
+    supplied: Option<NonZeroU64>,
+) -> Result<Option<NonZeroU64>, ModuleResourceError> {
+    if expected != supplied {
+        return Err(ModuleResourceError::PostEgressMismatch);
+    }
+    // Tests-first: accepting a supplied peak requires hosted behavioral RED.
+    if expected.is_some() {
+        return Err(ModuleResourceError::InvalidPostEgressBound);
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         GeneralStageCounts, ModuleApplicabilityDomain, ModuleContract, ModuleDemand,
-        ModuleResourceEnvelope, ModuleResourceError, ModuleResourceRecord,
-        ModuleResourceRequirements, QualifiedModuleResources, bind,
+        ModuleExecutionSelection, ModuleResourceEnvelope, ModuleResourceError,
+        ModuleResourceRecord, ModuleResourceRequirements, QualifiedModuleResources, bind,
     };
     use crate::catalog::{
         CatalogBuildIdentity, CatalogCostError, CatalogOwner, CatalogRequirement,
         CatalogRequirements, CatalogStorage, QualifiedCatalogContribution,
     };
-    use crate::module_settings;
-    use auctioneer_config::modules::Role;
+    use crate::general::{self, GeneralPlan};
+    use crate::module_settings::{self, SettingsView};
+    use auctioneer_config::modules::{GeneralStages, Role};
     use auctioneer_runtime::{
         CatalogResourceCosts, RequestConstructionCosts, ResolvedIsolateLimits,
         TargetPlatformConstants,
     };
-    use std::{array, time::Duration};
+    use std::{array, num::NonZeroU64, time::Duration};
 
     const LINKED: [ModuleContract<'static>; 3] = [
         ModuleContract {
@@ -382,6 +441,7 @@ mod tests {
             contracts: &CONTRACTS,
             envelope: envelope(),
             domain: inactive_domain(),
+            post_egress_peak_bytes: None,
         }
     }
 
@@ -408,6 +468,7 @@ mod tests {
             contracts: &CONTRACTS,
             envelope: envelope(),
             domain: inactive_domain(),
+            post_egress_peak_bytes: None,
         }
     }
 
@@ -629,6 +690,7 @@ mod tests {
                 contracts: &contracts,
                 envelope: envelope(),
                 domain: inactive_domain(),
+                post_egress_peak_bytes: None,
             };
             bind(&requirements, Some(&supplied), &LINKED).unwrap()
         };
@@ -679,6 +741,115 @@ mod tests {
         assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
     }
 
+    // These are matching-only records, not numerical execution qualification.
+    fn post_egress_binding(
+        expected_peak: Option<NonZeroU64>,
+        supplied_peak: Option<NonZeroU64>,
+    ) -> Result<QualifiedModuleResources, ModuleResourceError> {
+        let rows = records();
+        let mut requirements = expected();
+        requirements.contracts = &[];
+        requirements.post_egress_peak_bytes = expected_peak;
+        let mut supplied = record(&rows);
+        supplied.contracts = &[];
+        supplied.post_egress_peak_bytes = supplied_peak;
+        QualifiedModuleResources::try_new(&requirements, Some(&supplied))
+    }
+
+    #[test]
+    fn an_absent_post_egress_fact_supplies_no_analytics_activation_bound() {
+        let checked = post_egress_binding(None, None).unwrap();
+        assert_eq!(checked.analytics_peak_bytes(), None);
+        assert_eq!(
+            checked
+                .analytics_peak_bytes()
+                .ok_or(ModuleResourceError::MissingPostEgressBound),
+            Err(ModuleResourceError::MissingPostEgressBound)
+        );
+        assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
+    }
+
+    #[test]
+    fn matching_explicit_post_egress_peak_is_retained_without_changing_auction_context() {
+        let peak = NonZeroU64::MIN;
+        let checked = post_egress_binding(Some(peak), Some(peak))
+            .expect("a matching representable explicit post-egress fact must bind");
+        assert_eq!(checked.analytics_peak_bytes(), Some(peak.get()));
+        assert_eq!(
+            checked
+                .analytics_peak_bytes()
+                .ok_or(ModuleResourceError::MissingPostEgressBound),
+            Ok(peak.get())
+        );
+        assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
+        assert_eq!(checked.domain(), &inactive_domain());
+        assert_eq!(checked.envelope(), &envelope());
+    }
+
+    #[test]
+    fn post_egress_option_and_value_identity_are_independently_required() {
+        let first = NonZeroU64::MIN;
+        let other = NonZeroU64::new(2).unwrap();
+        for (expected_peak, supplied_peak) in [
+            (None, Some(first)),
+            (Some(first), None),
+            (Some(first), Some(other)),
+        ] {
+            assert_eq!(
+                post_egress_binding(expected_peak, supplied_peak).err(),
+                Some(ModuleResourceError::PostEgressMismatch)
+            );
+        }
+    }
+
+    #[test]
+    fn the_largest_representable_explicit_post_egress_peak_remains_admissible() {
+        let maximum_bytes = u64::try_from(isize::MAX).unwrap();
+        let peak = NonZeroU64::new(maximum_bytes).unwrap();
+        let checked = post_egress_binding(Some(peak), Some(peak))
+            .expect("post-egress representation equality must be admitted");
+        assert_eq!(checked.analytics_peak_bytes(), Some(maximum_bytes));
+    }
+
+    #[test]
+    fn an_agreeing_post_egress_fact_must_fit_the_existing_allocation_representation() {
+        let maximum_bytes = u64::try_from(isize::MAX).unwrap();
+        let excessive = NonZeroU64::new(maximum_bytes.checked_add(1).unwrap()).unwrap();
+        for peak in [excessive, NonZeroU64::MAX] {
+            assert_eq!(
+                post_egress_binding(Some(peak), Some(peak)).err(),
+                Some(ModuleResourceError::InvalidPostEgressBound)
+            );
+        }
+    }
+
+    #[test]
+    fn post_egress_identity_preserves_domain_precedence_and_precedes_catalog_aggregation() {
+        let rows = records();
+        let mut requirements = expected();
+        requirements.contracts = &[];
+        let mut supplied = record(&rows[..3]);
+        supplied.contracts = &[];
+        supplied.post_egress_peak_bytes = Some(NonZeroU64::MIN);
+        supplied.domain.settings_data_bytes = 1;
+        assert_eq!(
+            QualifiedModuleResources::try_new(&requirements, Some(&supplied)).err(),
+            Some(ModuleResourceError::DomainMismatch)
+        );
+        supplied.domain = inactive_domain();
+        assert_eq!(
+            QualifiedModuleResources::try_new(&requirements, Some(&supplied)).err(),
+            Some(ModuleResourceError::PostEgressMismatch)
+        );
+        supplied.post_egress_peak_bytes = None;
+        assert_eq!(
+            QualifiedModuleResources::try_new(&requirements, Some(&supplied)).err(),
+            Some(ModuleResourceError::Catalog(
+                CatalogCostError::MissingOwner(CatalogOwner::Context)
+            ))
+        );
+    }
+
     #[test]
     fn qualified_token_admits_an_empty_measured_policy_without_a_new_resource_source() {
         let rows = records();
@@ -690,6 +861,40 @@ mod tests {
         let policy = serde_json::from_value(serde_json::json!({})).unwrap();
         let demand = ModuleDemand::measure(&policy).expect("an empty policy has finite demand");
         assert_eq!(checked.admit_demand(&demand), Ok(()));
+        assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
+    }
+
+    #[test]
+    fn qualified_token_rechecks_empty_retained_execution_without_a_second_resource_source() {
+        let rows = records();
+        let mut requirements = expected();
+        let mut supplied = record(&rows);
+        requirements.contracts = &[];
+        supplied.contracts = &[];
+        let checked = QualifiedModuleResources::try_new(&requirements, Some(&supplied)).unwrap();
+        let policy = serde_json::from_value(serde_json::json!({})).unwrap();
+        let demand = ModuleDemand::measure(&policy).unwrap();
+        assert_eq!(checked.admit_demand(&demand), Ok(()));
+        assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
+        let selection = ModuleExecutionSelection::new(SettingsView::default(), None, &[], &[]);
+        assert_eq!(checked.admit_execution(&selection), Ok(()));
+        assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
+    }
+
+    #[test]
+    fn qualified_token_treats_a_retained_checked_empty_general_plan_as_zero_execution_demand() {
+        let rows = records();
+        let mut requirements = expected();
+        let mut supplied = record(&rows);
+        requirements.contracts = &[];
+        supplied.contracts = &[];
+        let checked = QualifiedModuleResources::try_new(&requirements, Some(&supplied)).unwrap();
+        let plan =
+            GeneralPlan::try_new(&GeneralStages::default(), general::registrations()).unwrap();
+        let selection =
+            ModuleExecutionSelection::new(SettingsView::default(), Some(&plan), &[], &[]);
+        assert_eq!(checked.admit_execution(&selection), Ok(()));
+        assert_eq!(checked.domain(), &inactive_domain());
         assert_eq!(checked.catalog_costs().context_per_auction_bytes, 36);
     }
 

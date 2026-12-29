@@ -1,9 +1,11 @@
 //! Explicit qualification domains and borrowed demand; no storage grant by measurement.
 
 use crate::ModuleConfigError;
+use crate::analytics::AnalyticsRegistration;
+use crate::enrichment::EnrichmentRegistration;
 use crate::general::{self, GeneralPlan, GeneralRegistration};
 use crate::module_resources::{ModuleContract, ModuleResourceError};
-use crate::module_settings::{self, ModulePolicy};
+use crate::module_settings::{self, ModulePolicy, SettingsView};
 use auctioneer_config::modules::{GeneralStage, MAX_ORDERED_MODULES, Role, valid_order};
 use auctioneer_runtime::checked_allocation_capacity;
 
@@ -154,6 +156,58 @@ impl<'policy> ModuleDemand<'policy> {
     }
 
     /// Borrow logical demand dimensions; these are not physical storage bounds.
+    #[must_use]
+    pub const fn measured(&self) -> &ModuleApplicabilityDomain {
+        &self.measured
+    }
+}
+
+/// Candidate retained execution owners, not caller-authored demand counts.
+/// Borrowing these inputs grants no qualification, funding or invocation permission.
+#[derive(Clone, Copy)]
+pub struct ModuleExecutionSelection<'a> {
+    pub settings: SettingsView<'a>,
+    pub general: Option<&'a GeneralPlan>,
+    pub enrichment: &'a [&'static EnrichmentRegistration],
+    pub analytics: &'a [&'static AnalyticsRegistration],
+}
+
+impl<'a> ModuleExecutionSelection<'a> {
+    /// Borrow the actual retained maps, checked General order and recipient references.
+    /// Identity and applicability are checked by execution-demand measurement/admission.
+    #[must_use]
+    pub const fn new(
+        settings: SettingsView<'a>,
+        general: Option<&'a GeneralPlan>,
+        enrichment: &'a [&'static EnrichmentRegistration],
+        analytics: &'a [&'static AnalyticsRegistration],
+    ) -> Self {
+        Self {
+            settings,
+            general,
+            enrichment,
+            analytics,
+        }
+    }
+}
+
+/// Opaque logical measurements of retained execution inputs, never a resource grant.
+/// No public constructor accepts scalar populations or initialized-data totals.
+pub struct ExecutionDemand {
+    measured: ModuleApplicabilityDomain,
+}
+
+impl ExecutionDemand {
+    /// Measure retained selections without allocating, cloning or invoking owners.
+    ///
+    /// # Errors
+    /// Refuses foreign/duplicate declarations or checked measurement overflow.
+    /// The tests-first scaffold refuses every selection until behavioral RED.
+    pub fn measure(_selection: &ModuleExecutionSelection<'_>) -> Result<Self, ModuleResourceError> {
+        Err(ModuleResourceError::ContractBinding)
+    }
+
+    /// Borrow measured dimensions, not physical storage or execution permission.
     #[must_use]
     pub const fn measured(&self) -> &ModuleApplicabilityDomain {
         &self.measured
@@ -314,11 +368,29 @@ pub(crate) fn admit_demand(
     GeneralPlan::validate_activation(&demand.selection.policy.general, registrations)
         .map_err(ModuleResourceError::Config)?;
     selected_coverage(demand.selection, contracts)?;
-    if demand.measured.settings_data_bytes > domain.settings_data_bytes
-        || demand.measured.settings_list_cells > domain.settings_list_cells
-        || demand.measured.active_owners > domain.active_owners
-        || demand
-            .measured
+    admit_dimensions(domain, demand.measured(), catalog_context_bytes)
+}
+
+pub(crate) fn admit_execution(
+    domain: &ModuleApplicabilityDomain,
+    contracts: &[ModuleContract<'_>],
+    selection: &ModuleExecutionSelection<'_>,
+    catalog_context_bytes: u64,
+) -> Result<(), ModuleResourceError> {
+    bind_domain(domain, domain, contracts, general::registrations())?;
+    let demand = ExecutionDemand::measure(selection)?;
+    admit_dimensions(domain, demand.measured(), catalog_context_bytes)
+}
+
+fn admit_dimensions(
+    domain: &ModuleApplicabilityDomain,
+    measured: &ModuleApplicabilityDomain,
+    catalog_context_bytes: u64,
+) -> Result<(), ModuleResourceError> {
+    if measured.settings_data_bytes > domain.settings_data_bytes
+        || measured.settings_list_cells > domain.settings_list_cells
+        || measured.active_owners > domain.active_owners
+        || measured
             .general_stage_entries
             .entries()
             .into_iter()
@@ -328,7 +400,7 @@ pub(crate) fn admit_demand(
         return Err(ModuleResourceError::DemandExceeded);
     }
     // A necessary initialized-data floor, not the complete physical Context bound.
-    if demand.measured.settings_data_bytes > catalog_context_bytes {
+    if measured.settings_data_bytes > catalog_context_bytes {
         return Err(ModuleResourceError::DemandExceeded);
     }
     Ok(())
@@ -337,14 +409,24 @@ pub(crate) fn admit_demand(
 #[cfg(test)]
 mod tests {
     use super::{
-        GeneralStageCounts, ModuleApplicabilityDomain, ModuleDemand, ModuleSelection, admit_demand,
+        ExecutionDemand, GeneralStageCounts, ModuleApplicabilityDomain, ModuleDemand,
+        ModuleExecutionSelection, ModuleSelection, admit_demand, admit_dimensions,
         backing_capacity, bind_domain, sum_dimensions,
     };
-    use crate::ModuleConfigError;
-    use crate::general::{GeneralModule, GeneralRegistration, GeneralStageRegistration};
+    use crate::analytics::{self, AnalyticsProvider, AnalyticsRegistration};
+    use crate::enrichment::{self, EnrichmentProvider, EnrichmentRegistration};
+    use crate::general::{
+        self, GeneralModule, GeneralPlan, GeneralRegistration, GeneralStageRegistration,
+    };
     use crate::module_resources::{ModuleContract, ModuleResourceError};
-    use crate::module_settings::{ModulePolicy, general::SettingsMap};
-    use auctioneer_config::modules::{GeneralStage, Role};
+    use crate::module_settings::{
+        ModulePolicy, SettingsView, analytics::SettingsMap as AnalyticsSettingsMap,
+        enrichment::SettingsMap as EnrichmentSettingsMap, general::SettingsMap,
+    };
+    use crate::{ConfiguredEndpoint, ModuleConfigError, ModuleError};
+    use auctioneer_config::modules::{
+        Access, DataAccess, GeneralStage, GeneralStages, RecipientRequirements, Role,
+    };
     use serde_json::json;
     use std::ptr;
 
@@ -506,6 +588,194 @@ mod tests {
                 all_processed_bid_responses: 0,
                 auction_response: 0,
             },
+        }
+    }
+
+    fn empty_execution(general: Option<&GeneralPlan>) -> ModuleExecutionSelection<'_> {
+        ModuleExecutionSelection::new(SettingsView::default(), general, &[], &[])
+    }
+
+    fn forbid_endpoint<S>(_settings: Option<&S>) -> Result<ConfiguredEndpoint<'_>, ModuleError> {
+        panic!("execution measurement must not resolve endpoints");
+    }
+
+    fn forbid_enrichment(
+        _settings: Option<&EnrichmentSettingsMap>,
+    ) -> Box<dyn EnrichmentProvider + '_> {
+        panic!("execution measurement must not construct enrichment");
+    }
+
+    fn forbid_analytics(
+        _settings: Option<&AnalyticsSettingsMap>,
+    ) -> Box<dyn AnalyticsProvider + '_> {
+        panic!("execution measurement must not construct analytics");
+    }
+
+    const fn foreign_access() -> DataAccess {
+        DataAccess {
+            ufpd: Access::Omit,
+            precise_geo: Access::Omit,
+            transaction_ids: Access::Omit,
+        }
+    }
+
+    const FOREIGN_RECIPIENT: RecipientRequirements<'static> = RecipientRequirements {
+        vendor_id: 8,
+        purposes: &[1],
+        legitimate_interests: &[],
+        special_features: &[1],
+    };
+
+    static FOREIGN_ENRICHMENT: EnrichmentRegistration = EnrichmentRegistration {
+        key: "fake_foreign_enrichment",
+        resource_contract: "fake_foreign_contract",
+        data_access: foreign_access(),
+        recipient: FOREIGN_RECIPIENT,
+        endpoint: forbid_endpoint,
+        factory: forbid_enrichment,
+    };
+
+    static FOREIGN_ANALYTICS: AnalyticsRegistration = AnalyticsRegistration {
+        key: "fake_foreign_analytics",
+        resource_contract: "fake_foreign_contract",
+        data_access: foreign_access(),
+        recipient: FOREIGN_RECIPIENT,
+        endpoint: forbid_endpoint,
+        factory: forbid_analytics,
+    };
+
+    #[test]
+    fn empty_execution_measurement_has_zero_dimensions_without_a_general_plan() {
+        let demand = ExecutionDemand::measure(&empty_execution(None))
+            .expect("an empty retained selection must be measurable");
+        assert_eq!(demand.measured(), &empty_domain());
+    }
+
+    #[test]
+    fn a_checked_empty_general_plan_does_not_invent_an_execution_owner() {
+        let plan = GeneralPlan::try_new(&GeneralStages::default(), general::registrations())
+            .expect("an empty General order is checked without a registry substitute");
+        for (stage, _) in empty_domain().general_stage_entries.entries() {
+            assert!(plan.for_stage(stage).is_empty());
+        }
+        let demand = ExecutionDemand::measure(&empty_execution(Some(&plan)))
+            .expect("a retained empty General plan must remain zero demand");
+        assert_eq!(demand.measured(), &empty_domain());
+    }
+
+    #[test]
+    fn execution_selection_borrows_the_actual_maps_and_checked_order() {
+        let enrichment_settings = EnrichmentSettingsMap::default();
+        let analytics_settings = AnalyticsSettingsMap::default();
+        let general_settings = SettingsMap::default();
+        let plan =
+            GeneralPlan::try_new(&GeneralStages::default(), general::registrations()).unwrap();
+        let selection = ModuleExecutionSelection::new(
+            SettingsView {
+                enrichment: Some(&enrichment_settings),
+                analytics: Some(&analytics_settings),
+                general: Some(&general_settings),
+            },
+            Some(&plan),
+            &[],
+            &[],
+        );
+        assert!(ptr::eq(
+            selection.settings.enrichment.unwrap(),
+            &enrichment_settings
+        ));
+        assert!(ptr::eq(
+            selection.settings.analytics.unwrap(),
+            &analytics_settings
+        ));
+        assert!(ptr::eq(
+            selection.settings.general.unwrap(),
+            &general_settings
+        ));
+        assert!(ptr::eq(selection.general.unwrap(), &plan));
+        let demand = ExecutionDemand::measure(&selection)
+            .expect("supplied empty retained maps must not create selected owners");
+        assert_eq!(demand.measured(), &empty_domain());
+    }
+
+    #[test]
+    fn execution_measurement_refuses_a_general_plan_checked_against_foreign_declarations() {
+        assert!(general::registrations().is_empty());
+        let authoring = policy();
+        let plan = GeneralPlan::try_new(&authoring.general, &REGISTRATIONS).unwrap();
+        assert!(ptr::eq(
+            plan.for_stage(GeneralStage::BidderRequest)[0],
+            &REGISTRATIONS[0]
+        ));
+        assert_eq!(
+            ExecutionDemand::measure(&empty_execution(Some(&plan))).err(),
+            Some(ModuleResourceError::ContractBinding)
+        );
+    }
+
+    #[test]
+    fn execution_measurement_refuses_foreign_recipient_references_in_each_role() {
+        assert!(enrichment::registrations().is_empty());
+        assert!(analytics::registrations().is_empty());
+        let enrichment_owners = [&FOREIGN_ENRICHMENT];
+        let analytics_owners = [&FOREIGN_ANALYTICS];
+        for (enrichment_refs, analytics_refs) in [
+            (enrichment_owners.as_slice(), &[][..]),
+            (&[][..], analytics_owners.as_slice()),
+            (enrichment_owners.as_slice(), analytics_owners.as_slice()),
+        ] {
+            let selection = ModuleExecutionSelection::new(
+                SettingsView::default(),
+                None,
+                enrichment_refs,
+                analytics_refs,
+            );
+            assert_eq!(
+                ExecutionDemand::measure(&selection).err(),
+                Some(ModuleResourceError::ContractBinding)
+            );
+        }
+    }
+
+    #[test]
+    fn execution_measurement_refuses_duplicate_recipient_references_without_callbacks() {
+        let enrichment_owners = [&FOREIGN_ENRICHMENT, &FOREIGN_ENRICHMENT];
+        let analytics_owners = [&FOREIGN_ANALYTICS, &FOREIGN_ANALYTICS];
+        assert!(ptr::eq(enrichment_owners[0], enrichment_owners[1]));
+        assert!(ptr::eq(analytics_owners[0], analytics_owners[1]));
+        for (enrichment_refs, analytics_refs) in [
+            (enrichment_owners.as_slice(), &[][..]),
+            (&[][..], analytics_owners.as_slice()),
+        ] {
+            let selection = ModuleExecutionSelection::new(
+                SettingsView::default(),
+                None,
+                enrichment_refs,
+                analytics_refs,
+            );
+            assert_eq!(
+                ExecutionDemand::measure(&selection).err(),
+                Some(ModuleResourceError::ContractBinding)
+            );
+        }
+    }
+
+    #[test]
+    fn shared_demand_dimensions_preserve_each_limit_and_the_complete_context_floor() {
+        assert_eq!(admit_dimensions(&DOMAIN, &DOMAIN, 95), Ok(()));
+        assert_eq!(
+            admit_dimensions(&DOMAIN, &DOMAIN, 94),
+            Err(ModuleResourceError::DemandExceeded)
+        );
+        for field in 0_u8..8 {
+            let mut measured = DOMAIN;
+            let value = dimension(&mut measured, field);
+            *value = value.checked_add(1).unwrap();
+            assert_eq!(
+                admit_dimensions(&DOMAIN, &measured, 96),
+                Err(ModuleResourceError::DemandExceeded),
+                "independently excessive measured dimension {field}",
+            );
         }
     }
 
