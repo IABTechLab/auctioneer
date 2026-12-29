@@ -43,6 +43,7 @@ pub fn fund_sdk_defaults(limits: &mut ResolvedIsolateLimits, target: &TargetPlat
 ///
 /// # Panics
 /// Panics if a compiled/default fixture input cannot be represented.
+#[must_use]
 pub fn resource_inputs(catalog_costs: CatalogResourceCosts) -> AuctionResourceInputs {
     let mut limits = envelope::limits();
     // Standalone handlers previously resolved the baked workload ceilings.

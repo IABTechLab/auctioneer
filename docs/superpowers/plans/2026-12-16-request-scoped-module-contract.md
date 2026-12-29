@@ -2427,6 +2427,11 @@ It checks the whole eligible set by canonical descriptor identity before any
 factory, reuses the supplied empty storage, and constructs exactly one retained
 box per eligible owner without growth. Full fixing-head GREEN remains required.
 
+The first fixing head `2ba023e8` reached strict workspace lint, which requires
+`#[must_use]` on the extracted public fixture-input helper. Add that attribute
+without changing inputs, assertions or lint policy. This lint result is not
+instance-owner GREEN; every case and the full corrected-head matrix still run.
+
 Endpoint coherence review repair, 2026-12-29: retain the shared bidder URL
 constructor and module sink's strict raw/canonical check. Extend only the
 existing copied-core recipient-validation case, after all its earlier
