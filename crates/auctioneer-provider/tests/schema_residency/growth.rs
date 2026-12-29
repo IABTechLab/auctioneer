@@ -145,11 +145,17 @@ const MODULE_SEAM_SOURCES: &[(&str, &[u8])] = measurement_sources!(
     "crates/auctioneer-provider/src/module_applicability.rs",
 );
 
+const MODULE_PLAN_SOURCES: &[(&str, &[u8])] = measurement_sources!(
+    "crates/auctioneer-exchange/src/plan.rs",
+    "crates/auctioneer-provider/src/general_plan.rs",
+);
+
 fn measurement_model_sources() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
     MEASUREMENT_MODEL_SOURCES
         .iter()
         .chain(IMPRESSION_PRESERVATION_SOURCES)
         .chain(MODULE_SEAM_SOURCES)
+        .chain(MODULE_PLAN_SOURCES)
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -2659,6 +2665,11 @@ mod tests {
             assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
         }
         assert_eq!(files.len(), 43);
+        assert_eq!(MODULE_PLAN_SOURCES.len(), 2);
+        for &(path, bytes) in MODULE_PLAN_SOURCES {
+            assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
+        }
+        assert_eq!(files.len(), 45);
         let identity = json!({"measurement_sources":files});
         let origin = measurement_models(&manifest, &identity).unwrap();
         assert_eq!(origin["origin"], "same-build-current-measurement");

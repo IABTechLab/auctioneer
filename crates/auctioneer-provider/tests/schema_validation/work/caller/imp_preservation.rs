@@ -8,8 +8,9 @@ use super::{
     Ast, CallerAdmissionSource, CallerAst, CallerContract, CallerStackExpressions, CallerStackSite,
     CallerStorageRefusal, CallerUnit, CapExpression, OriginalCall, Owner, ParsedSources, Refusal,
     SourceAnchor, SourceRole, caller_anchor, context_anchor, free_rule, import_leaves, imports,
-    literal_doc, match_free, module, only, same, same_impl_kind, schema_storage_body, scope_gate,
-    tokens, without_docs,
+    literal_doc, match_free, module, module_free_recipe, module_function_group, module_impl_recipe,
+    module_method_recipe, module_production_recipe, only, same, same_impl_kind,
+    schema_storage_body, scope_gate, tokens, without_docs,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -496,6 +497,7 @@ pub(super) fn project(
     contract: &CallerContract,
     admission: &CallerAdmissionSource,
 ) -> Result<CallerImpPreservation, Refusal> {
+    module_handoff_sources(&ast.sources)?;
     let namespace = scrub_namespace(&ast.sources)?;
     support_bindings(&ast.sources)?;
     let sources = mutation_sources(&ast.sources)?;
@@ -874,7 +876,6 @@ fn tid_imp_sources(parsed: &ParsedSources) -> Result<Vec<MutationSource>, Refusa
     let owner = Owner::Caller(CallerUnit::ScrubFields);
     let expected: syn::ItemTrait = syn::parse_quote! {
         pub(crate) trait CanonicalTid {
-            #[cfg(test)]
             fn canonical_tid(&self) -> Option<&str>;
             fn clear_canonical_tid(&mut self, audit: &mut DisclosureAudit);
         }
@@ -923,7 +924,6 @@ fn tid_imp_sources(parsed: &ParsedSources) -> Result<Vec<MutationSource>, Refusa
 fn source_tid_impl() -> syn::ItemImpl {
     syn::parse_quote! {
         impl CanonicalTid for Source {
-            #[cfg(test)]
             fn canonical_tid(&self) -> Option<&str> {
                 self.tid.as_deref()
             }
@@ -950,7 +950,6 @@ fn source_tid_impl() -> syn::ItemImpl {
 fn imp_tid_impl() -> syn::ItemImpl {
     syn::parse_quote! {
         impl CanonicalTid for Imp {
-            #[cfg(test)]
             fn canonical_tid(&self) -> Option<&str> {
                 let extension = self.ext.as_ref()?;
                 extension.tid.as_deref()
@@ -1042,13 +1041,2044 @@ fn checked_tid_impl(
 }
 
 // New hook support must be source-bound before extending the old scrub receipt.
-#[cfg(test)]
+#[rustfmt::skip]
+fn participation_receivers_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(crate) fn retain_receivers(&mut self, permitted: &[BidderName]) {
+        self.per_bidder_imps
+            .retain(|name, _indices| permitted.contains(name));
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn participation_entries_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(crate) fn retain_entries(&mut self, keep: &[bool]) -> Result<(), AuctionError> {
+        let count = self
+            .per_bidder_imps
+            .values()
+            .try_fold(0_usize, |total, indices| {
+                total
+                    .checked_add(indices.len())
+                    .ok_or(auctioneer_runtime::ResourceError::CapacityOverflow)
+            })?;
+        if count != keep.len() {
+            return Err(AuctionError::Internal(
+                "invalid module membership mask".into(),
+            ));
+        }
+        let mut entries = keep.iter();
+        self.per_bidder_imps.retain(|_name, indices| {
+            indices.retain(|_original_index| entries.next().copied().unwrap_or(false));
+            !indices.is_empty()
+        });
+        Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn original_scope_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+impl OriginalModuleScope {
+    pub(super) fn capture(participation: &BidderParticipation) -> Result<Self, AuctionError> {
+        let count = participation
+            .bidder_imps()
+            .values()
+            .try_fold(0_usize, |sum, indices| {
+                sum.checked_add(indices.len())
+                    .ok_or(ResourceError::CapacityOverflow)
+            })?;
+        ensure_slots::<BidderName>(participation.bidder_imps().len())?;
+        ensure_slots::<(usize, usize)>(count)?;
+        let mut receivers = Vec::with_capacity(participation.bidder_imps().len());
+        let mut entries = Vec::with_capacity(count);
+        for (receiver_index, (name, impressions)) in participation.bidder_imps().iter().enumerate()
+        {
+            receivers.push(name.clone());
+            entries.extend(impressions.iter().map(|index| (receiver_index, *index)));
+        }
+        Ok(Self { receivers, entries })
+    }
+
+    pub(super) fn requested<'a>(
+        &'a self,
+        aliases: &'a AliasMap,
+    ) -> Result<Vec<RequestedEntryFacts<'a>>, AuctionError> {
+        ensure_slots::<RequestedEntryFacts<'_>>(self.entries.len())?;
+        self.entries
+            .iter()
+            .enumerate()
+            .map(|(original_index, (receiver_index, impression_index))| {
+                let name = self
+                    .receivers
+                    .get(*receiver_index)
+                    .ok_or_else(invalid_scope)?;
+                Ok(RequestedEntryFacts {
+                    original_index,
+                    receiver: receiver_facts(*receiver_index, name, aliases),
+                    impression_index: *impression_index,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn receiver<'a>(
+        &'a self,
+        name: &BidderName,
+        aliases: &'a AliasMap,
+    ) -> Result<ReceiverFacts<'a>, AuctionError> {
+        let (index, original) = self
+            .receivers
+            .iter()
+            .enumerate()
+            .find(|(_, candidate)| *candidate == name)
+            .ok_or_else(invalid_scope)?;
+        Ok(receiver_facts(index, original, aliases))
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
+fn receiver_facts_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+fn receiver_facts<'a>(
+    index: usize,
+    name: &'a BidderName,
+    aliases: &'a AliasMap,
+) -> ReceiverFacts<'a> {
+    ReceiverFacts {
+        original_index: index,
+        requested: name.as_str(),
+        canonical: aliases.bases.get(name).unwrap_or(name).as_str(),
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
+fn receiver_selector_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+pub(super) fn receiver_stage<'call, 'run, 'budget>(
+    general: Option<&'call mut GeneralExecution<'run, 'budget>>,
+    original: Option<&'call OriginalModuleScope>,
+    plan: &'call AuctionPlan,
+    source: &'call BidRequest,
+    bidder: &BidderName,
+    decisions: &BTreeMap<BidderName, BidderDecision>,
+    keep_bits: IpKeepBits,
+) -> Result<Option<ReceiverStage<'call, 'run, 'budget>>, AuctionError> {
+    match (general, original) {
+        (Some(driver), Some(scope))
+            if plan.general_plan().is_some_and(|checked| {
+                !checked.for_stage(GeneralStage::BidderRequest).is_empty()
+            }) =>
+        {
+            let decision = decisions.get(bidder).ok_or_else(|| {
+                AuctionError::Internal("missing survivor privacy decision".into())
+            })?;
+            Ok(Some(ReceiverStage {
+                driver,
+                original: scope,
+                aliases: &plan.aliases.map,
+                source,
+                disclosure: Disclosure::resolve(receiver_scrub_decisions(decision), keep_bits),
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
+fn receiver_apply_recipe() -> syn::ItemImpl {
+    syn::parse_quote! {
+impl ReceiverStage<'_, '_, '_> {
+    pub(super) fn apply(
+        &mut self,
+        name: &BidderName,
+        request: &mut BidRequest,
+    ) -> Result<ReceiverOutcome, GeneralExecutionError> {
+        let receiver = self
+            .original
+            .receiver(name, self.aliases)
+            .map_err(|_error| GeneralExecutionError::InvalidInput)?;
+        ensure_slots::<usize>(request.imp.len())
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        let indices = request
+            .imp
+            .iter()
+            .map(|imp| {
+                self.source
+                    .imp
+                    .iter()
+                    .position(|original| original.id == imp.id)
+                    .ok_or(GeneralExecutionError::InvalidInput)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.driver
+            .receiver(request, &receiver, &indices, self.disclosure)
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
+fn driver_construction_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+pub(super) fn general_driver<'run, 'budget>(
+    ctx: &'run AuctionContext<'budget>,
+    plan: &'run AuctionPlan,
+    deadline: AuctionDeadline,
+) -> Result<Option<GeneralExecution<'run, 'budget>>, AuctionError>
+where
+    'budget: 'run,
+{
+    let Some(input) = ctx.modules else {
+        return if plan.general_plan().is_some() {
+            Err(unavailable())
+        } else {
+            Ok(None)
+        };
+    };
+    input
+        .resources()
+        .admit_execution(input.selection())
+        .map_err(|_error| unavailable())?;
+    if !plans_match(plan.general_plan(), input.selection().general) {
+        return Err(unavailable());
+    }
+    let Some(general) = plan.general_plan() else {
+        return Ok(None);
+    };
+    let receipt = ctx.projection_reservation.ok_or_else(unavailable)?;
+    receipt.ensure_capacity(
+        ChargeKind::Projection,
+        input.resources().catalog_costs().context_per_auction_bytes,
+    )?;
+    let limits = ctx.construction_limits.ok_or_else(unavailable)?;
+    let driver = GeneralExecution::new(GeneralExecutionInput {
+        plan: general,
+        resources: input.resources(),
+        settings: input.selection().settings.general,
+        clock: ctx.clock,
+        deadline,
+        request_timing: input.request_timing(),
+        keep_bits: ctx.account.config.ip_keep_bits(),
+        limits,
+        receiver_limits: limits.with_supplement(
+            ctx.host.resource_limits.max_parsed_nodes,
+            ctx.host.resource_limits.max_outbound_raw_bytes,
+        )?,
+        projection_receipt: receipt,
+    })
+    .map_err(general_error)?;
+    Ok(Some(driver))
+}
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_declarations_recipe() -> syn::File {
+    syn::parse_quote! {
+use crate::context::RequestConstructionLimits;
+use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_provider::general::{
+    AttributeMedia, AuctionDecision, BidderActions, BidderFacts, BlockingAddition, GeneralError,
+    GeneralMembership, GeneralModule, GeneralSelection, ProcessedActions, ProcessedFacts,
+    ReceiverDecision,
+};
+use auctioneer_runtime::serialized_json_bytes;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+pub(super) struct ImpressionSlot {
+    pub original_index: usize,
+    pub request_index: usize,
+}
+
+struct RequestTransaction<'scope, 'mask> {
+    prospective: BidRequest,
+    scope: &'scope [ImpressionSlot],
+    membership: Option<GeneralMembership<'mask>>,
+    limits: RequestConstructionLimits,
+    may_add_blocking: bool,
+    refusal: Option<GeneralError>,
+}
+
+pub(super) struct Commit<'mask, D> {
+    pub request: BidRequest,
+    pub membership: Option<GeneralSelection<'mask>>,
+    pub decision: D,
+}
+
+/// A discarded invocation exposes neither a request nor a usable selection.
+pub(super) struct RequestOutcome<'mask, D>(pub Result<Commit<'mask, D>, GeneralError>);
+
+impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'mask, D> {
+    fn from(result: Result<Commit<'mask, D>, GeneralError>) -> Self {
+        Self(result)
+    }
+}
+
+pub(super) fn processed_request<'mask>(
+    module: &dyn GeneralModule,
+    facts: &ProcessedFacts<'_>,
+    prospective: BidRequest,
+    scope: &[ImpressionSlot],
+    membership: &'mask mut [bool],
+    limits: RequestConstructionLimits,
+    may_add_blocking: bool,
+) -> Result<RequestOutcome<'mask, AuctionDecision>, GeneralError> {
+    let mut transaction = RequestTransaction::begin(
+        prospective,
+        scope,
+        Some(membership),
+        limits,
+        may_add_blocking,
+    )?;
+    let callback = module.processed_auction_request(facts, &mut transaction);
+    Ok(transaction.finish(callback).into())
+}
+
+pub(super) fn receiver_request(
+    module: &dyn GeneralModule,
+    facts: &BidderFacts<'_>,
+    prospective: BidRequest,
+    scope: &[ImpressionSlot],
+    limits: RequestConstructionLimits,
+    may_add_blocking: bool,
+) -> Result<RequestOutcome<'static, ReceiverDecision>, GeneralError> {
+    let mut transaction =
+        RequestTransaction::begin(prospective, scope, None, limits, may_add_blocking)?;
+    let callback = module.bidder_request(facts, &mut transaction);
+    Ok(transaction.finish(callback).into())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_begin_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn begin(
+        prospective: BidRequest,
+        scope: &'scope [ImpressionSlot],
+        membership: Option<&'mask mut [bool]>,
+        limits: RequestConstructionLimits,
+        may_add_blocking: bool,
+    ) -> Result<Self, GeneralError> {
+        limits
+            .ensure(&prospective)
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        if scope.iter().enumerate().any(|(index, slot)| {
+            slot.request_index >= prospective.imp.len()
+                || scope.iter().take(index).any(|earlier| {
+                    earlier.original_index == slot.original_index
+                        || earlier.request_index == slot.request_index
+                })
+        }) {
+            return Err(GeneralError::InvalidAction);
+        }
+        Ok(Self {
+            prospective,
+            scope,
+            membership: membership.map(GeneralMembership::new),
+            limits,
+            may_add_blocking,
+            refusal: None,
+        })
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_stage_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn stage(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
+        if let Some(error) = self.refusal {
+            return Err(error);
+        }
+        let result = if self.may_add_blocking {
+            self.apply(change).and_then(|()| {
+                self.limits
+                    .ensure(&self.prospective)
+                    .map_err(|_error| GeneralError::InvalidAction)
+            })
+        } else {
+            Err(GeneralError::InvalidAction)
+        };
+        if let Err(error) = result {
+            self.refusal = Some(error);
+        }
+        result
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_apply_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn apply(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
+        match change {
+            BlockingAddition::AdvertiserDomains(values) => {
+                self.check_strings(values)?;
+                union_strings(&mut self.prospective.other, "badv", values)
+            }
+            BlockingAddition::AppBundles(values) => {
+                self.check_strings(values)?;
+                union_strings(&mut self.prospective.other, "bapp", values)
+            }
+            BlockingAddition::Categories { taxonomy, values } => {
+                self.check_strings(values)?;
+                union_categories(&mut self.prospective.other, taxonomy, values)
+            }
+            BlockingAddition::BannerTypes {
+                impression_index,
+                values,
+            } => {
+                self.check_input(values)?;
+                union_codes(
+                    self.media(impression_index, AttributeMedia::Banner)?,
+                    "btype",
+                    values,
+                    CodeSet::Banner,
+                )
+            }
+            BlockingAddition::MediaAttributes {
+                impression_index,
+                media,
+                values,
+            } => {
+                self.check_input(values)?;
+                union_codes(
+                    self.media(impression_index, media)?,
+                    "battr",
+                    values,
+                    CodeSet::Attribute,
+                )
+            }
+        }
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_input_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn check_input<T: Serialize>(&self, values: &[T]) -> Result<(), GeneralError> {
+        let count = u64::try_from(values.len()).map_err(|_error| GeneralError::InvalidAction)?;
+        if count > self.limits.max_nodes {
+            return Err(GeneralError::InvalidAction);
+        }
+        // Bound copied proposals before allocating. These logical limits do not
+        // replace the caller's independently funded staging/growth envelope.
+        let bytes = serialized_json_bytes(values).map_err(|_error| GeneralError::InvalidAction)?;
+        if bytes > self.limits.max_serialized_bytes {
+            return Err(GeneralError::InvalidAction);
+        }
+        Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_strings_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn check_strings(&self, values: &[&str]) -> Result<(), GeneralError> {
+        if u64::try_from(values.len()).map_err(|_error| GeneralError::InvalidAction)?
+            > self.limits.max_nodes
+        {
+            return Err(GeneralError::InvalidAction);
+        }
+        let mut bytes = 0_u64;
+        for value in values {
+            bytes = bytes
+                .checked_add(
+                    u64::try_from(value.len()).map_err(|_error| GeneralError::InvalidAction)?,
+                )
+                .filter(|candidate| *candidate <= self.limits.max_serialized_bytes)
+                .ok_or(GeneralError::InvalidAction)?;
+        }
+        self.check_input(values)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_media_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn media(
+        &mut self,
+        original_index: usize,
+        media: AttributeMedia,
+    ) -> Result<&mut Map<String, Value>, GeneralError> {
+        let index = self
+            .scope
+            .iter()
+            .find(|slot| slot.original_index == original_index)
+            .ok_or(GeneralError::InvalidAction)?
+            .request_index;
+        let impression = self
+            .prospective
+            .imp
+            .get_mut(index)
+            .ok_or(GeneralError::InvalidAction)?;
+        match media {
+            AttributeMedia::Banner => impression.banner.as_mut().map(|value| &mut value.other),
+            AttributeMedia::Video => impression.video.as_mut().map(|value| &mut value.other),
+            AttributeMedia::Audio => impression.audio.as_mut().map(|value| &mut value.other),
+        }
+        .ok_or(GeneralError::InvalidAction)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_select_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn select(&mut self, indices: &[usize], exclude: bool) -> Result<(), GeneralError> {
+        if let Some(error) = self.refusal {
+            return Err(error);
+        }
+        let result = self
+            .membership
+            .as_mut()
+            .ok_or(GeneralError::InvalidAction)
+            .and_then(|membership| {
+                let result = if exclude {
+                    membership.exclude(indices)
+                } else {
+                    membership.restrict_to(indices)
+                };
+                result.map_err(|_error| GeneralError::InvalidAction)
+            });
+        if let Err(error) = result {
+            self.refusal = Some(error);
+        }
+        result
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn transaction_finish_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn finish<D>(
+        self,
+        callback: Result<D, GeneralError>,
+    ) -> Result<Commit<'mask, D>, GeneralError> {
+        if let Some(error) = self.refusal {
+            return Err(error);
+        }
+        let decision = callback?;
+        self.limits
+            .ensure(&self.prospective)
+            .map_err(|_error| GeneralError::InvalidAction)?;
+        let membership = self
+            .membership
+            .map(GeneralMembership::finish)
+            .transpose()
+            .map_err(|_error| GeneralError::InvalidAction)?;
+        Ok(Commit {
+            request: self.prospective,
+            membership,
+            decision,
+        })
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn blocking_string_union_recipe() -> syn::File {
+    syn::parse_quote! {
+pub(super) fn string_array<'a>(
+    fields: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a Vec<Value>>, GeneralError> {
+    fields
+        .get(key)
+        .map(|member| {
+            let values = member.as_array().ok_or(GeneralError::InvalidAction)?;
+            if values
+                .iter()
+                .any(|value| value.as_str().is_none_or(str::is_empty))
+            {
+                return Err(GeneralError::InvalidAction);
+            }
+            Ok(values)
+        })
+        .transpose()
+}
+
+fn union_strings(
+    fields: &mut Map<String, Value>,
+    key: &str,
+    values: &[&str],
+) -> Result<(), GeneralError> {
+    string_array(fields, key)?;
+    if values.iter().any(|value| value.is_empty()) {
+        return Err(GeneralError::InvalidAction);
+    }
+    if values.is_empty() {
+        return Ok(());
+    }
+    let output = fields
+        .entry(key)
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or(GeneralError::InvalidAction)?;
+    for value in values {
+        if !output
+            .iter()
+            .any(|existing| existing.as_str() == Some(*value))
+        {
+            output.push(Value::String((*value).to_owned()));
+        }
+    }
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn blocking_code_view_recipe() -> syn::File {
+    syn::parse_quote! {
+#[derive(Clone, Copy)]
+pub(super) enum CodeSet {
+    Banner,
+    Attribute,
+    Taxonomy,
+}
+
+impl CodeSet {
+    fn contains(self, code: i64) -> bool {
+        // OpenRTB 2.6 banner types; AdCOM 1.0 at 26c59ba1 for attributes
+        // and taxonomy. The latter lists reserve 500+ for vendor-specific codes.
+        match self {
+            Self::Banner => matches!(code, 1..=4),
+            Self::Attribute => matches!(code, 1..=23 | 500..),
+            Self::Taxonomy => matches!(code, 1..=9 | 500..),
+        }
+    }
+}
+
+pub(super) fn code_array<'fields>(
+    fields: &'fields Map<String, Value>,
+    key: &str,
+    codes: CodeSet,
+) -> Result<Option<&'fields Vec<Value>>, GeneralError> {
+    fields
+        .get(key)
+        .map(|member| {
+            let values = member.as_array().ok_or(GeneralError::InvalidAction)?;
+            if values
+                .iter()
+                .any(|value| value.as_i64().is_none_or(|code| !codes.contains(code)))
+            {
+                return Err(GeneralError::InvalidAction);
+            }
+            Ok(values)
+        })
+        .transpose()
+}
+
+pub(super) fn category_taxonomy(fields: &Map<String, Value>) -> Result<Option<i64>, GeneralError> {
+    fields
+        .get("cattax")
+        .map(|value| {
+            value
+                .as_i64()
+                .filter(|code| CodeSet::Taxonomy.contains(*code))
+                .ok_or(GeneralError::InvalidAction)
+        })
+        .transpose()
+}
+    }
+}
+
+#[rustfmt::skip]
+fn blocking_code_union_recipe() -> syn::File {
+    syn::parse_quote! {
+fn union_codes(
+    fields: &mut Map<String, Value>,
+    key: &str,
+    values: &[i64],
+    codes: CodeSet,
+) -> Result<(), GeneralError> {
+    if values.iter().any(|value| !codes.contains(*value)) {
+        return Err(GeneralError::InvalidAction);
+    }
+    code_array(fields, key, codes)?;
+    if values.is_empty() {
+        return Ok(());
+    }
+    let output = fields
+        .entry(key)
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or(GeneralError::InvalidAction)?;
+    for value in values {
+        if !output
+            .iter()
+            .any(|existing| existing.as_i64() == Some(*value))
+        {
+            output.push(Value::from(*value));
+        }
+    }
+    Ok(())
+}
+
+fn union_categories(
+    fields: &mut Map<String, Value>,
+    taxonomy: i64,
+    values: &[&str],
+) -> Result<(), GeneralError> {
+    if !CodeSet::Taxonomy.contains(taxonomy) || values.iter().any(|value| value.is_empty()) {
+        return Err(GeneralError::InvalidAction);
+    }
+    let nonempty = string_array(fields, "bcat")?.is_some_and(|existing| !existing.is_empty());
+    let effective = category_taxonomy(fields)?.unwrap_or(1);
+    let allowed = string_array(fields, "acat")?.is_some_and(|existing| !existing.is_empty());
+    if (taxonomy != effective && (nonempty || values.is_empty())) || (!values.is_empty() && allowed)
+    {
+        return Err(GeneralError::TaxonomyConflict);
+    }
+    union_strings(fields, "bcat", values)?;
+    if taxonomy != effective {
+        fields.insert("cattax".into(), Value::from(taxonomy));
+    }
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn blocking_actions_recipe() -> syn::File {
+    syn::parse_quote! {
+
+impl ProcessedActions for RequestTransaction<'_, '_> {
+    fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
+        self.stage(change)
+    }
+
+    fn restrict_to(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+        self.select(indices, false)
+    }
+
+    fn exclude(&mut self, indices: &[usize]) -> Result<(), GeneralError> {
+        self.select(indices, true)
+    }
+}
+
+impl BidderActions for RequestTransaction<'_, '_> {
+    fn add_blocking(&mut self, change: BlockingAddition<'_>) -> Result<(), GeneralError> {
+        self.stage(change)
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
+fn contextual_header_recipe() -> syn::File {
+    syn::parse_quote! {
+use crate::context::RequestConstructionLimits;
+use auctioneer_openrtb::types::bid_request::BidRequest;
+use auctioneer_openrtb::types::inventory::Site;
+use auctioneer_provider::enrichment::{ContentContext, ContextualFacts, ContextualPatch};
+use auctioneer_runtime::json_preflight::{MAX_CONSTRUCTION_DEPTH, preflight};
+use auctioneer_runtime::serialized_json_bytes;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ContextualError {
+    Malformed,
+    NoSite,
+    Construction,
+}
+
+pub(super) fn facts(request: &BidRequest) -> Result<ContextualFacts<'_>, ContextualError> {
+    let Some(site) = request.site.as_ref() else {
+        return Ok(ContextualFacts {
+            site_domain: None,
+            content_context: None,
+        });
+    };
+    Ok(ContextualFacts {
+        site_domain: site.domain.as_deref(),
+        content_context: existing_context(publisher_content(site)?)?,
+    })
+}
+
+fn publisher_content(site: &Site) -> Result<Option<&Map<String, Value>>, ContextualError> {
+    site.other
+        .get("content")
+        .map(|value| value.as_object().ok_or(ContextualError::Malformed))
+        .transpose()
+}
+
+fn existing_context(
+    content: Option<&Map<String, Value>>,
+) -> Result<Option<ContentContext>, ContextualError> {
+    content
+        .and_then(|object| object.get("context"))
+        .map(|value| {
+            let code = value.as_i64().ok_or(ContextualError::Malformed)?;
+            ContentContext::try_from(code).map_err(|_error| ContextualError::Malformed)
+        })
+        .transpose()
+}
+
+#[derive(Serialize)]
+struct ContentMember {
+    context: ContentContext,
+}
+
+fn member_bytes<T: Serialize>(
+    key: &str,
+    value: &T,
+    has_members: bool,
+) -> Result<u64, ContextualError> {
+    let key_bytes = serialized_json_bytes(key).map_err(|_error| ContextualError::Construction)?;
+    let value_bytes =
+        serialized_json_bytes(value).map_err(|_error| ContextualError::Construction)?;
+    // Quoted key and value are measured; only colon and an optional comma remain.
+    key_bytes
+        .checked_add(1)
+        .and_then(|bytes| bytes.checked_add(value_bytes))
+        .and_then(|bytes| bytes.checked_add(u64::from(has_members)))
+        .ok_or(ContextualError::Construction)
+}
+    }
+}
+
+#[rustfmt::skip]
+fn contextual_apply_recipe() -> syn::File {
+    syn::parse_quote! {
+fn ensure_growth(
+    request: &BidRequest,
+    limits: RequestConstructionLimits,
+    added_nodes: u64,
+    added_bytes: u64,
+) -> Result<(), ContextualError> {
+    // The flat integer fill creates no container deeper than root/site/content.
+    // Inspect the entire original tree, including opaque siblings, at the existing cap.
+    let stats = preflight(request, limits.max_nodes, MAX_CONSTRUCTION_DEPTH)
+        .map_err(|_error| ContextualError::Construction)?;
+    let nodes = stats
+        .nodes
+        .checked_add(added_nodes)
+        .ok_or(ContextualError::Construction)?;
+    let bytes = serialized_json_bytes(request)
+        .map_err(|_error| ContextualError::Construction)?
+        .checked_add(added_bytes)
+        .ok_or(ContextualError::Construction)?;
+    if nodes > limits.max_nodes || bytes > limits.max_serialized_bytes {
+        return Err(ContextualError::Construction);
+    }
+    Ok(())
+}
+
+pub(super) fn apply(
+    request: &mut BidRequest,
+    patch: ContextualPatch,
+    limits: RequestConstructionLimits,
+) -> Result<(), ContextualError> {
+    let Some(context) = patch.site_content_context else {
+        return Ok(());
+    };
+    let site = request.site.as_ref().ok_or(ContextualError::NoSite)?;
+    let fields = publisher_content(site)?;
+    if let Some(existing) = existing_context(fields)? {
+        if existing != context {
+            return Err(ContextualError::Malformed);
+        }
+        return ensure_growth(request, limits, 0, 0);
+    }
+    let (added_nodes, added_bytes) = if let Some(object) = fields {
+        // Existing content adds only the context key and integer value.
+        (2, member_bytes("context", &context, !object.is_empty())?)
+    } else {
+        let site_bytes =
+            serialized_json_bytes(site).map_err(|_error| ContextualError::Construction)?;
+        // New content adds its key/object plus the context key/integer.
+        (
+            4,
+            member_bytes("content", &ContentMember { context }, site_bytes != 2)?,
+        )
+    };
+    ensure_growth(request, limits, added_nodes, added_bytes)?;
+
+    // No mutation or allocation precedes whole-proposal admission. There is
+    // no callback/await between that check and this single field insertion.
+    let destination = request.site.as_mut().ok_or(ContextualError::NoSite)?;
+    match destination.other.get_mut("content") {
+        Some(Value::Object(object)) => {
+            object.insert("context".into(), Value::from(i64::from(context)));
+        }
+        Some(_) => return Err(ContextualError::Malformed),
+        None => {
+            let mut object = Map::new();
+            object.insert("context".into(), Value::from(i64::from(context)));
+            destination
+                .other
+                .insert("content".into(), Value::Object(object));
+        }
+    }
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_new_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(crate) fn new(
+        input: GeneralExecutionInput<'run, 'budget>,
+    ) -> Result<Self, GeneralExecutionError> {
+        let context_bytes = input.resources.catalog_costs().context_per_auction_bytes;
+        input
+            .projection_receipt
+            .ensure_capacity(ChargeKind::Projection, context_bytes)
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        let population = general_population(input.plan)?;
+        let count = u64::try_from(population)
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        if count > input.resources.domain().active_owners {
+            return Err(GeneralExecutionError::CapacityUnavailable);
+        }
+        let bytes = count
+            .checked_mul(
+                u64::try_from(size_of::<GeneralInstance<'run>>())
+                    .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?,
+            )
+            .ok_or(GeneralExecutionError::CapacityUnavailable)?;
+        checked_allocation_capacity(bytes)
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        let capacity =
+            usize::try_from(count).map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        let instances = construct_instances(
+            input.plan,
+            &[],
+            input.settings,
+            Vec::with_capacity(capacity),
+        )
+        .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        Ok(Self {
+            plan: input.plan,
+            settings: input.settings,
+            clock: input.clock,
+            deadline: input.deadline,
+            request_timing: input.request_timing,
+            keep_bits: input.keep_bits,
+            limits: input.limits,
+            receiver_limits: input.receiver_limits,
+            projection: ProjectionBinding::Qualified {
+                receipt: input.projection_receipt,
+                context_bytes,
+            },
+            maximum_sync_duration: input.resources.envelope().maximum_sync_duration,
+            instances,
+            disclosures: Vec::with_capacity(capacity),
+            initialized: false,
+            blocking: Vec::new(),
+            pending_processed: None,
+            pending_receiver: None,
+        })
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_processed_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(crate) fn processed(
+        &mut self,
+        request: &mut BidRequest,
+        entries: &[RequestedEntryFacts<'_>],
+        privacy: &PrivacyContext,
+        host: &dyn HostRestrictionSource,
+    ) -> Result<ProcessedOutcome, GeneralExecutionError> {
+        self.pending_processed = None;
+        self.request_fence()?;
+        self.check_request(request)?;
+        validate_entries(request, entries)?;
+        let mut outcome = ProcessedOutcome {
+            decision: ProcessedDecision::Continue,
+            keep: identity(entries.len())?,
+            warnings: Vec::new(),
+        };
+        if let Err(error) = self.processed_stages(request, entries, privacy, host, &mut outcome) {
+            self.pending_processed = Some(outcome);
+            return Err(error);
+        }
+        Ok(outcome)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_processed_stages_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn processed_stages(
+        &mut self,
+        request: &mut BidRequest,
+        entries: &[RequestedEntryFacts<'_>],
+        privacy: &PrivacyContext,
+        host: &dyn HostRestrictionSource,
+        outcome: &mut ProcessedOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        if let Some(owner) = self.initialize(privacy, host, &mut outcome.warnings)? {
+            outcome.decision = ProcessedDecision::HostUnavailable;
+            add_warning(
+                &mut outcome.warnings,
+                owner,
+                GeneralStage::ProcessedAuctionRequest,
+                None,
+                GeneralWarningKind::HostUnavailable,
+            )?;
+            return Ok(());
+        }
+        let plan = self.plan;
+        for &owner in plan.for_stage(GeneralStage::ProcessedAuctionRequest) {
+            let Some(grant) = self.grant(owner) else {
+                continue;
+            };
+            self.request_fence()?;
+            let capability = stage_inputs(owner, GeneralStage::ProcessedAuctionRequest)?;
+            let visible = visible_entries(entries, &outcome.keep, capability.may_add_blocking)?;
+            let mut staged = copy_mask(&outcome.keep)?;
+            let started = self.clock.now_monotonic();
+            let invocation = self.invoke_processed(owner, request, &visible, &mut staged, grant);
+            let within_work = self.request_finished(started)?;
+            if let Some(commit) = request_commit(
+                invocation,
+                within_work,
+                owner,
+                GeneralStage::ProcessedAuctionRequest,
+                None,
+                &mut outcome.warnings,
+            )? {
+                self.accept_processed(owner, commit, request, entries, outcome)?;
+                if outcome.decision == ProcessedDecision::RejectAuction {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_receiver_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    pub(crate) fn receiver(
+        &mut self,
+        request: &mut BidRequest,
+        receiver: &ReceiverFacts<'_>,
+        original_impressions: &[usize],
+        disclosure: Disclosure,
+    ) -> Result<ReceiverOutcome, GeneralExecutionError> {
+        self.pending_receiver = None;
+        self.request_fence()?;
+        self.check_context()?;
+        self.receiver_limits
+            .ensure(request)
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        self.require_initialized()?;
+        validate_impressions(request, original_impressions)?;
+        let mut outcome = ReceiverOutcome {
+            decision: ReceiverDecision::Continue,
+            warnings: Vec::new(),
+        };
+        if let Err(error) = self.receiver_stages(
+            request,
+            receiver,
+            original_impressions,
+            disclosure,
+            &mut outcome,
+        ) {
+            self.pending_receiver = Some(outcome);
+            return Err(error);
+        }
+        Ok(outcome)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_receiver_stages_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn receiver_stages(
+        &mut self,
+        request: &mut BidRequest,
+        receiver: &ReceiverFacts<'_>,
+        original_impressions: &[usize],
+        disclosure: Disclosure,
+        outcome: &mut ReceiverOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        let plan = self.plan;
+        for &owner in plan.for_stage(GeneralStage::BidderRequest) {
+            let Some(grant) = self.grant(owner) else {
+                continue;
+            };
+            self.request_fence()?;
+            let started = self.clock.now_monotonic();
+            let invocation = self.invoke_receiver(
+                owner,
+                request,
+                receiver,
+                original_impressions,
+                grant,
+                disclosure,
+            );
+            let within_work = self.request_finished(started)?;
+            if let Some(commit) = request_commit(
+                invocation,
+                within_work,
+                owner,
+                GeneralStage::BidderRequest,
+                Some(receiver.original_index),
+                &mut outcome.warnings,
+            )? {
+                self.accept_receiver(
+                    owner,
+                    receiver.original_index,
+                    original_impressions,
+                    commit,
+                    request,
+                    outcome,
+                )?;
+                if outcome.decision == ReceiverDecision::RejectReceiver {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_initialize_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn initialize(
+        &mut self,
+        privacy: &PrivacyContext,
+        host: &dyn HostRestrictionSource,
+        warnings: &mut Vec<GeneralWarning>,
+    ) -> Result<Option<&'static GeneralRegistration>, GeneralExecutionError> {
+        if self.initialized {
+            return Ok(None);
+        }
+        let mut answers: Vec<(&'static GeneralRegistration, Option<HostRestrictions>)> =
+            slots(general_population(self.plan)?)?;
+        for owner in plan_entries(self.plan) {
+            if answers.iter().any(|(prior, _)| ptr::eq(*prior, owner)) {
+                continue;
+            }
+            answers.push((
+                owner,
+                host.module_restrictions(Component::General(owner.key)),
+            ));
+        }
+        if let Some((owner, _)) = answers.iter().find(|(_, answer)| answer.is_none()) {
+            return Ok(Some(*owner));
+        }
+        let mut disclosures = slots(answers.len())?;
+        for (owner, answer) in answers {
+            match privacy
+                .general_decision(owner.key, answer)
+                .map_err(|_error| GeneralExecutionError::InvalidInput)?
+            {
+                GeneralDecision::Run(grant) => disclosures.push((owner, grant)),
+                GeneralDecision::HostSkipped => {
+                    add_warning(
+                        warnings,
+                        owner,
+                        first_stage(self.plan, owner)?,
+                        None,
+                        GeneralWarningKind::HostExecutionDenied,
+                    )?;
+                }
+            }
+        }
+        self.disclosures = disclosures;
+        self.initialized = true;
+        Ok(None)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_accept_processed_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn accept_processed(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        commit: Commit<'_, AuctionDecision>,
+        request: &mut BidRequest,
+        entries: &[RequestedEntryFacts<'_>],
+        outcome: &mut ProcessedOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        let accepted = committed_mask(commit.membership, outcome.keep.len())?;
+        let retained = retained_processed(owner, &commit.request, entries)?;
+        let mut warnings = Vec::new();
+        record_drops(entries, &outcome.keep, &accepted, owner, &mut warnings)?;
+        self.prepare_retention(&retained)?;
+        let warning_count = outcome
+            .warnings
+            .len()
+            .checked_add(warnings.len())
+            .ok_or(GeneralError::CapacityUnavailable)?;
+        reserve_slots(&mut outcome.warnings, warning_count)?;
+        self.request_fence()?;
+        // No fallible step remains after making the staged transaction visible.
+        self.commit_retention(retained);
+        *request = commit.request;
+        outcome.keep = accepted;
+        outcome.warnings.extend(warnings);
+        if commit.decision == AuctionDecision::RejectAuction {
+            outcome.decision = ProcessedDecision::RejectAuction;
+        }
+        Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_accept_receiver_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn accept_receiver(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        receiver_index: usize,
+        originals: &[usize],
+        commit: Commit<'_, ReceiverDecision>,
+        request: &mut BidRequest,
+        outcome: &mut ReceiverOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        let mut retained = slots(1)?;
+        retained.push(RetainedBlocking::capture(
+            owner,
+            receiver_index,
+            &commit.request,
+            originals,
+            originals,
+        )?);
+        let mut warnings = Vec::new();
+        if commit.decision == ReceiverDecision::RejectReceiver {
+            add_warning(
+                &mut warnings,
+                owner,
+                GeneralStage::BidderRequest,
+                Some(receiver_index),
+                GeneralWarningKind::PreDispatchDrop,
+            )?;
+        }
+        self.prepare_retention(&retained)?;
+        let warning_count = outcome
+            .warnings
+            .len()
+            .checked_add(warnings.len())
+            .ok_or(GeneralError::CapacityUnavailable)?;
+        reserve_slots(&mut outcome.warnings, warning_count)?;
+        self.request_fence()?;
+        self.commit_retention(retained);
+        *request = commit.request;
+        outcome.decision = commit.decision;
+        outcome.warnings.extend(warnings);
+        Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_grant_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn grant(&self, owner: &'static GeneralRegistration) -> Option<GeneralDisclosure> {
+        self.disclosures
+            .iter()
+            .find_map(|(registered, grant)| ptr::eq(*registered, owner).then_some(*grant))
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_initialized_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn require_initialized(&self) -> Result<(), GeneralExecutionError> {
+        if !self.initialized {
+            return Err(GeneralExecutionError::Unavailable);
+        }
+        Ok(())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_request_fence_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn request_fence(&self) -> Result<(), GeneralExecutionError> {
+        self.request_fence_at(self.clock.now_monotonic())
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_request_at_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn request_fence_at(&self, now: MonotonicInstant) -> Result<(), GeneralExecutionError> {
+        request_window(
+            self.plan,
+            self.deadline.deadline_at,
+            self.request_timing,
+            now,
+        )
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_request_finished_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn request_finished(&self, started: MonotonicInstant) -> Result<bool, GeneralExecutionError> {
+        let now = self.clock.now_monotonic();
+        // Original expiry/window guards have precedence over callback results.
+        self.request_fence_at(now)?;
+        self.within_work(started, now)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_work_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn within_work(
+        &self,
+        started: MonotonicInstant,
+        now: MonotonicInstant,
+    ) -> Result<bool, GeneralExecutionError> {
+        let elapsed = now
+            .checked_duration_since(started)
+            .ok_or(GeneralExecutionError::ClockRegressed)?;
+        Ok(elapsed <= self.maximum_sync_duration)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_invoke_processed_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn invoke_processed<'mask>(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        request: &BidRequest,
+        entries: &[RequestedEntryFacts<'_>],
+        membership: &'mask mut [bool],
+        grant: GeneralDisclosure,
+    ) -> Result<RequestOutcome<'mask, AuctionDecision>, GeneralError> {
+        let originals = original_indices(request.imp.len())?;
+        let mut selected = slots(entries.len())?;
+        selected.extend(entries.iter().map(|entry| entry.impression_index));
+        let mut backing = RequestBacking::new(request, &originals, &selected)?;
+        let root = root_blocks(request, &mut backing.root)?;
+        let impressions = impression_views(&backing.scoped, &mut backing.media)?;
+        let capability = stage_inputs(owner, GeneralStage::ProcessedAuctionRequest)?;
+        let data = if capability.facts.is_empty() {
+            None
+        } else {
+            Some(build_data(
+                ViewInput {
+                    request,
+                    impressions: &backing.scoped,
+                },
+                capability.facts,
+                grant,
+                None,
+                self.keep_bits,
+                &mut backing.tids,
+            )?)
+        };
+        let prospective = request.clone();
+        self.request_fence()
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        let module = self.instances.ensure(self.plan, owner, self.settings)?;
+        request_window(
+            self.plan,
+            self.deadline.deadline_at,
+            self.request_timing,
+            self.clock.now_monotonic(),
+        )
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        processed_request(
+            module,
+            &ProcessedFacts {
+                root,
+                impressions: &impressions,
+                requested_entries: entries,
+                data: data.as_ref(),
+            },
+            prospective,
+            &backing.slots,
+            membership,
+            self.limits,
+            may_write(owner, capability),
+        )
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_invoke_receiver_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn invoke_receiver(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        request: &BidRequest,
+        receiver: &ReceiverFacts<'_>,
+        originals: &[usize],
+        grant: GeneralDisclosure,
+        disclosure: Disclosure,
+    ) -> Result<RequestOutcome<'static, ReceiverDecision>, GeneralError> {
+        let mut backing = RequestBacking::new(request, originals, originals)?;
+        let root = root_blocks(request, &mut backing.root)?;
+        let impressions = impression_views(&backing.scoped, &mut backing.media)?;
+        let capability = stage_inputs(owner, GeneralStage::BidderRequest)?;
+        let data = if capability.facts.is_empty() {
+            None
+        } else {
+            Some(build_data(
+                ViewInput {
+                    request,
+                    impressions: &backing.scoped,
+                },
+                capability.facts,
+                grant,
+                Some(disclosure),
+                self.keep_bits,
+                &mut backing.tids,
+            )?)
+        };
+        let prospective = request.clone();
+        self.request_fence()
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        let module = self.instances.ensure(self.plan, owner, self.settings)?;
+        request_window(
+            self.plan,
+            self.deadline.deadline_at,
+            self.request_timing,
+            self.clock.now_monotonic(),
+        )
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        receiver_request(
+            module,
+            &BidderFacts {
+                receiver: copy_receiver(receiver),
+                root,
+                impressions: &impressions,
+                data: data.as_ref(),
+            },
+            prospective,
+            &backing.slots,
+            self.receiver_limits,
+            may_write(owner, capability),
+        )
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_check_request_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn check_request(&self, request: &BidRequest) -> Result<(), GeneralExecutionError> {
+        self.check_context()?;
+        self.limits
+            .ensure(request)
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_check_context_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn check_context(&self) -> Result<(), GeneralExecutionError> {
+        match &self.projection {
+            ProjectionBinding::Qualified {
+                receipt,
+                context_bytes,
+            } => receipt
+                .ensure_capacity(ChargeKind::Projection, *context_bytes)
+                .map_err(|_error| GeneralExecutionError::CapacityUnavailable),
+            #[cfg(test)]
+            ProjectionBinding::ComponentControl => Ok(()),
+        }
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_backing_recipe() -> syn::ImplItemFn {
+    syn::parse_quote! {
+    fn new(
+        request: &'request BidRequest,
+        originals: &[usize],
+        included: &[usize],
+    ) -> Result<Self, GeneralError> {
+        validate_impressions(request, originals)?;
+        if included.iter().any(|index| !originals.contains(index)) {
+            return Err(GeneralError::InvalidAction);
+        }
+        let mut scoped = slots(originals.len())?;
+        let mut media = slots(originals.len())?;
+        let mut bindings = slots(originals.len())?;
+        for (request_index, (original_index, impression)) in
+            originals.iter().zip(&request.imp).enumerate()
+        {
+            if !included.contains(original_index) {
+                continue;
+            }
+            scoped.push(ScopedImpression {
+                original_index: *original_index,
+                impression,
+            });
+            let banner = impression.banner.as_ref().map(|value| &value.other);
+            media.push(ImpressionBacking {
+                banner_types: slots(banner.map_or(0, |fields| array_len(fields, "btype")))?,
+                banner_attributes: slots(banner.map_or(0, |fields| array_len(fields, "battr")))?,
+                video_attributes: slots(
+                    impression
+                        .video
+                        .as_ref()
+                        .map_or(0, |value| array_len(&value.other, "battr")),
+                )?,
+                audio_attributes: slots(
+                    impression
+                        .audio
+                        .as_ref()
+                        .map_or(0, |value| array_len(&value.other, "battr")),
+                )?,
+            });
+            bindings.push(ImpressionSlot {
+                original_index: *original_index,
+                request_index,
+            });
+        }
+        Ok(Self {
+            root: RootBacking {
+                advertiser_domains: slots(array_len(&request.other, "badv"))?,
+                app_bundles: slots(array_len(&request.other, "bapp"))?,
+                categories: slots(array_len(&request.other, "bcat"))?,
+            },
+            tids: slots(scoped.len())?,
+            scoped,
+            media,
+            slots: bindings,
+        })
+    }
+    }
+}
+
+#[rustfmt::skip]
+fn execution_window_recipe() -> syn::File {
+    syn::parse_quote! {
+fn request_window(
+    plan: &GeneralPlan,
+    deadline: MonotonicInstant,
+    timing: Option<ModuleRequestTiming>,
+    now: MonotonicInstant,
+) -> Result<(), GeneralExecutionError> {
+    if deadline
+        .checked_duration_since(now)
+        .is_none_or(|remaining| remaining.is_zero())
+    {
+        return Err(GeneralExecutionError::Expired);
+    }
+    if plan
+        .for_stage(GeneralStage::ProcessedAuctionRequest)
+        .is_empty()
+        && plan.for_stage(GeneralStage::BidderRequest).is_empty()
+    {
+        return Ok(());
+    }
+    let configured_timing = timing.ok_or(GeneralExecutionError::InvalidInput)?;
+    request_stage_cutoff(
+        deadline,
+        now,
+        Duration::from_millis(configured_timing.minimum_bidder_window_ms),
+        Duration::from_millis(configured_timing.construction_allowance_ms),
+    )?;
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_slots_recipe() -> syn::File {
+    syn::parse_quote! {
+fn slots<T>(count: usize) -> Result<Vec<T>, GeneralError> {
+    let bytes = u64::try_from(count)
+        .ok()
+        .and_then(|population| {
+            let width = u64::try_from(size_of::<T>()).ok()?;
+            population.checked_mul(width)
+        })
+        .ok_or(GeneralError::CapacityUnavailable)?;
+    checked_allocation_capacity(bytes).map_err(|_error| GeneralError::CapacityUnavailable)?;
+    Ok(Vec::with_capacity(count))
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_reserve_recipe() -> syn::File {
+    syn::parse_quote! {
+fn reserve_slots<T>(storage: &mut Vec<T>, required: usize) -> Result<(), GeneralError> {
+    let bytes = u64::try_from(required)
+        .ok()
+        .and_then(|count| {
+            let width = u64::try_from(size_of::<T>()).ok()?;
+            count.checked_mul(width)
+        })
+        .ok_or(GeneralError::CapacityUnavailable)?;
+    checked_allocation_capacity(bytes).map_err(|_error| GeneralError::CapacityUnavailable)?;
+    if required > storage.capacity() {
+        storage
+            .try_reserve_exact(required.saturating_sub(storage.len()))
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+    }
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_masks_recipe() -> syn::File {
+    syn::parse_quote! {
+fn identity(count: usize) -> Result<Vec<bool>, GeneralError> {
+    let mut mask = slots(count)?;
+    mask.resize(count, true);
+    Ok(mask)
+}
+
+fn copy_mask(mask: &[bool]) -> Result<Vec<bool>, GeneralError> {
+    let mut copy = slots(mask.len())?;
+    copy.extend_from_slice(mask);
+    Ok(copy)
+}
+
+fn original_indices(count: usize) -> Result<Vec<usize>, GeneralError> {
+    let mut indices = slots(count)?;
+    indices.extend(0..count);
+    Ok(indices)
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_inputs_recipe() -> syn::File {
+    syn::parse_quote! {
+fn stage_inputs(
+    owner: &GeneralRegistration,
+    stage: GeneralStage,
+) -> Result<&GeneralStageRegistration, GeneralError> {
+    owner
+        .stages
+        .iter()
+        .find(|inputs| inputs.stage == stage)
+        .ok_or(GeneralError::UnsupportedStage)
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_commit_recipe() -> syn::File {
+    syn::parse_quote! {
+fn request_commit<'mask, D>(
+    invocation: Result<RequestOutcome<'mask, D>, GeneralError>,
+    within_work: bool,
+    owner: &GeneralRegistration,
+    stage: GeneralStage,
+    receiver_index: Option<usize>,
+    warnings: &mut Vec<GeneralWarning>,
+) -> Result<Option<Commit<'mask, D>>, GeneralExecutionError> {
+    let result = match invocation {
+        Err(GeneralError::CapacityUnavailable) => {
+            return Err(GeneralExecutionError::CapacityUnavailable);
+        }
+        Err(GeneralError::UnsupportedStage) => return Err(GeneralExecutionError::InvalidInput),
+        Err(error) => {
+            let kind = if error == GeneralError::MissingRequiredFact {
+                GeneralWarningKind::RequiredFactsUnavailable
+            } else {
+                callback_warning(error)
+            };
+            add_warning(warnings, owner, stage, receiver_index, kind)?;
+            return Ok(None);
+        }
+        Ok(RequestOutcome(result)) => result,
+    };
+    if !within_work {
+        add_warning(
+            warnings,
+            owner,
+            stage,
+            receiver_index,
+            GeneralWarningKind::WorkLimitExceeded,
+        )?;
+        return Ok(None);
+    }
+    match result {
+        Ok(commit) => Ok(Some(commit)),
+        Err(error) => {
+            add_warning(
+                warnings,
+                owner,
+                stage,
+                receiver_index,
+                callback_warning(error),
+            )?;
+            Ok(None)
+        }
+    }
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_committed_mask_recipe() -> syn::File {
+    syn::parse_quote! {
+fn committed_mask(
+    selection: Option<GeneralSelection<'_>>,
+    count: usize,
+) -> Result<Vec<bool>, GeneralError> {
+    let committed = selection.ok_or(GeneralError::InvalidAction)?;
+    let mut mask = identity(count)?;
+    mask.fill(false);
+    for index in committed.indices() {
+        *mask.get_mut(index).ok_or(GeneralError::InvalidAction)? = true;
+    }
+    Ok(mask)
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_entries_recipe() -> syn::File {
+    syn::parse_quote! {
+fn validate_entries(
+    request: &BidRequest,
+    entries: &[RequestedEntryFacts<'_>],
+) -> Result<(), GeneralError> {
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.original_index != index
+            || entry.impression_index >= request.imp.len()
+            || entries.iter().take(index).any(|earlier| {
+                earlier.receiver.original_index == entry.receiver.original_index
+                    && !same_receiver(&earlier.receiver, &entry.receiver)
+            })
+        {
+            return Err(GeneralError::InvalidAction);
+        }
+    }
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_impressions_recipe() -> syn::File {
+    syn::parse_quote! {
+fn validate_impressions(request: &BidRequest, originals: &[usize]) -> Result<(), GeneralError> {
+    if originals.len() != request.imp.len()
+        || originals
+            .iter()
+            .enumerate()
+            .any(|(index, value)| originals.iter().take(index).any(|prior| prior == value))
+    {
+        return Err(GeneralError::InvalidAction);
+    }
+    Ok(())
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_visible_recipe() -> syn::File {
+    syn::parse_quote! {
+fn visible_entries<'a>(
+    entries: &[RequestedEntryFacts<'a>],
+    keep: &[bool],
+    writer: bool,
+) -> Result<Vec<RequestedEntryFacts<'a>>, GeneralError> {
+    if entries.len() != keep.len() {
+        return Err(GeneralError::InvalidAction);
+    }
+    let mut visible = slots(entries.len())?;
+    for (entry, retained) in entries.iter().zip(keep) {
+        if writer || *retained {
+            visible.push(RequestedEntryFacts {
+                original_index: entry.original_index,
+                receiver: copy_receiver(&entry.receiver),
+                impression_index: entry.impression_index,
+            });
+        }
+    }
+    Ok(visible)
+}
+    }
+}
+
+#[rustfmt::skip]
+fn execution_plan_population_recipe() -> syn::File {
+    syn::parse_quote! {
+fn plan_entries(plan: &GeneralPlan) -> impl Iterator<Item = &'static GeneralRegistration> + '_ {
+    [
+        GeneralStage::ProcessedAuctionRequest,
+        GeneralStage::BidderRequest,
+        GeneralStage::RawBidderResponse,
+        GeneralStage::AllProcessedBidResponses,
+        GeneralStage::AuctionResponse,
+    ]
+    .into_iter()
+    .flat_map(move |stage| plan.for_stage(stage).iter().copied())
+}
+
+fn general_population(plan: &GeneralPlan) -> Result<usize, GeneralExecutionError> {
+    plan_entries(plan)
+        .enumerate()
+        .try_fold(0_usize, |count, (index, owner)| {
+            if plan_entries(plan)
+                .take(index)
+                .any(|earlier| ptr::eq(earlier, owner))
+            {
+                Ok(count)
+            } else {
+                count
+                    .checked_add(1)
+                    .ok_or(GeneralExecutionError::CapacityUnavailable)
+            }
+        })
+}
+    }
+}
+
+#[rustfmt::skip]
+fn blocking_layout_recipe() -> syn::ItemFn {
+    syn::parse_quote! {
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [super::LayoutRow; 6] {
+    [
+        super::layout::<ImpressionSlot>("ImpressionSlot"),
+        super::layout::<RequestTransaction<'static, 'static>>("RequestTransaction"),
+        super::layout::<Commit<'static, AuctionDecision>>("ProcessedCommit"),
+        super::layout::<Commit<'static, ReceiverDecision>>("ReceiverCommit"),
+        super::layout::<RequestOutcome<'static, AuctionDecision>>("ProcessedRequestOutcome"),
+        super::layout::<RequestOutcome<'static, ReceiverDecision>>("ReceiverRequestOutcome"),
+    ]
+}
+    }
+}
+
 pub(super) fn module_imp_handoff_gate(
-    _split: &syn::File,
-    _modules: &syn::File,
-    _execution: &syn::File,
-    _blocking: &syn::File,
-    _contextual: &syn::File,
+    split: &syn::File,
+    modules: &syn::File,
+    execution: &syn::File,
+    blocking: &syn::File,
+    contextual: &syn::File,
 ) -> Result<(), Refusal> {
-    Err(super::shape(Owner::Context(SourceRole::ExchangeRun)))
+    module_handoff_recipe(split, modules, execution, blocking, contextual)
+        .map_err(|_error| super::shape(Owner::Context(SourceRole::ExchangeRun)))
+}
+
+fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
+    module_imp_handoff_gate(
+        parsed.file(Owner::Context(SourceRole::ExchangeSplit))?,
+        parsed.file(Owner::Caller(CallerUnit::ExchangeModules))?,
+        parsed.file(Owner::Caller(CallerUnit::ExchangeGeneralExecution))?,
+        parsed.file(Owner::Caller(CallerUnit::ExchangeGeneralBlocking))?,
+        parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentContextual))?,
+    )
+}
+
+fn module_handoff_recipe(
+    split: &syn::File,
+    modules: &syn::File,
+    execution: &syn::File,
+    blocking: &syn::File,
+    contextual: &syn::File,
+) -> Result<(), Refusal> {
+    for (name, method) in [
+        (
+            "BidderParticipation::retain_receivers",
+            participation_receivers_recipe(),
+        ),
+        (
+            "BidderParticipation::retain_entries",
+            participation_entries_recipe(),
+        ),
+    ] {
+        let expected = syn::parse_quote! { impl BidderParticipation { #method } };
+        // Split remains a context owner in the original receipt. Map only this
+        // closed additional handoff's refusal at the component boundary.
+        let mut header: syn::ItemImpl = expected;
+        let supported = header.clone();
+        for member in &mut header.items {
+            if let syn::ImplItem::Fn(function) = member {
+                function.block.stmts.clear();
+            }
+        }
+        let anchor = context_anchor(SourceRole::ExchangeSplit, name);
+        let rule = super::method_rule(anchor, header.clone());
+        let (_, actual) = super::match_method(split, &rule, &header)?;
+        let [syn::ImplItem::Fn(function)] = supported.items.as_slice() else {
+            return Err(super::shape(anchor.owner));
+        };
+        same(anchor.owner, &actual, &function.block)?;
+    }
+    let unit = CallerUnit::ExchangeModules;
+    module_impl_recipe(modules, unit, &original_scope_recipe())?;
+    module_impl_recipe(modules, unit, &receiver_apply_recipe())?;
+    for (name, expected) in [
+        ("receiver_facts", receiver_facts_recipe()),
+        ("receiver_stage", receiver_selector_recipe()),
+        ("general_driver", driver_construction_recipe()),
+    ] {
+        module_free_recipe(modules, unit, name, &expected)?;
+    }
+    execution_handoff_recipes(execution)?;
+    blocking_handoff_recipes(blocking)?;
+    let mut expected = contextual_header_recipe();
+    expected.items.extend(contextual_apply_recipe().items);
+    module_production_recipe(
+        contextual,
+        CallerUnit::ExchangeEnrichmentContextual,
+        &expected,
+    )
+}
+
+fn execution_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
+    let unit = CallerUnit::ExchangeGeneralExecution;
+    for (name, method) in [
+        ("GeneralExecution::new", execution_new_recipe()),
+        ("GeneralExecution::processed", execution_processed_recipe()),
+        (
+            "GeneralExecution::processed_stages",
+            execution_processed_stages_recipe(),
+        ),
+        ("GeneralExecution::receiver", execution_receiver_recipe()),
+        (
+            "GeneralExecution::receiver_stages",
+            execution_receiver_stages_recipe(),
+        ),
+        (
+            "GeneralExecution::initialize",
+            execution_initialize_recipe(),
+        ),
+        (
+            "GeneralExecution::accept_processed",
+            execution_accept_processed_recipe(),
+        ),
+        (
+            "GeneralExecution::accept_receiver",
+            execution_accept_receiver_recipe(),
+        ),
+        ("GeneralExecution::grant", execution_grant_recipe()),
+        (
+            "GeneralExecution::require_initialized",
+            execution_initialized_recipe(),
+        ),
+        (
+            "GeneralExecution::request_fence",
+            execution_request_fence_recipe(),
+        ),
+        (
+            "GeneralExecution::request_fence_at",
+            execution_request_at_recipe(),
+        ),
+        (
+            "GeneralExecution::request_finished",
+            execution_request_finished_recipe(),
+        ),
+        ("GeneralExecution::within_work", execution_work_recipe()),
+        (
+            "GeneralExecution::invoke_processed",
+            execution_invoke_processed_recipe(),
+        ),
+        (
+            "GeneralExecution::invoke_receiver",
+            execution_invoke_receiver_recipe(),
+        ),
+        (
+            "GeneralExecution::check_request",
+            execution_check_request_recipe(),
+        ),
+        (
+            "GeneralExecution::check_context",
+            execution_check_context_recipe(),
+        ),
+    ] {
+        let expected = syn::parse_quote! {
+            impl<'run, 'budget> GeneralExecution<'run, 'budget> { #method }
+        };
+        module_method_recipe(file, unit, name, &expected)?;
+    }
+    let backing = execution_backing_recipe();
+    module_method_recipe(
+        file,
+        unit,
+        "RequestBacking::new",
+        &syn::parse_quote! {
+            impl<'request> RequestBacking<'request> { #backing }
+        },
+    )?;
+    for expected in [
+        execution_window_recipe(),
+        execution_slots_recipe(),
+        execution_reserve_recipe(),
+        execution_masks_recipe(),
+        execution_inputs_recipe(),
+        execution_commit_recipe(),
+        execution_committed_mask_recipe(),
+        execution_entries_recipe(),
+        execution_impressions_recipe(),
+        execution_visible_recipe(),
+        execution_plan_population_recipe(),
+    ] {
+        module_function_group(file, unit, &expected)?;
+    }
+    Ok(())
+}
+
+fn blocking_handoff_recipes(file: &syn::File) -> Result<(), Refusal> {
+    let begin = transaction_begin_recipe();
+    let stage = transaction_stage_recipe();
+    let apply = transaction_apply_recipe();
+    let input = transaction_input_recipe();
+    let strings = transaction_strings_recipe();
+    let media = transaction_media_recipe();
+    let select = transaction_select_recipe();
+    let finish = transaction_finish_recipe();
+    let implementation = syn::parse_quote! {
+        impl<'scope, 'mask> RequestTransaction<'scope, 'mask> {
+            #begin #stage #apply #input #strings #media #select #finish
+        }
+    };
+    let mut expected = transaction_declarations_recipe();
+    expected.items.push(syn::Item::Impl(implementation));
+    for fragment in [
+        blocking_string_union_recipe(),
+        blocking_code_view_recipe(),
+        blocking_code_union_recipe(),
+        blocking_actions_recipe(),
+    ] {
+        expected.items.extend(fragment.items);
+    }
+    expected.items.push(syn::Item::Fn(blocking_layout_recipe()));
+    module_production_recipe(file, CallerUnit::ExchangeGeneralBlocking, &expected)
 }

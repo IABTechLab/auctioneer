@@ -382,8 +382,8 @@ fn with_source_data<T, E>(
 #[cfg(test)]
 mod tests {
     use super::{
-        CompilerData, Phase, SourceData, SourceError, SourceInputs, SourceReads, SourceUnit,
-        TypeSourceUnit, source_roster, with_current_sources, with_source_data,
+        CompilerData, Phase, SourceData, SourceError, SourceInputs, SourceReads, SourceSpec,
+        SourceUnit, TypeSourceUnit, source_roster, with_current_sources, with_source_data,
     };
     use crate::schema_build::{
         RegistryProjection, application::CapturedSeed, selected::probe_compiler,
@@ -557,7 +557,7 @@ mod tests {
             )
         );
         assert_eq!(inputs.sources, data.sources.as_slice());
-        assert_eq!(inputs.source_count(), 64);
+        assert_eq!(inputs.source_count(), 66);
         for (source, spec) in inputs.sources.iter().zip(source_roster()) {
             assert_eq!(source.unit, format!("{:?}", spec.unit));
             assert!(source.path.is_absolute());
@@ -824,9 +824,21 @@ mod tests {
         ),
     ];
 
+    const INDEPENDENT_MODULE_PLAN_ROSTER: [(SourceUnit, &str); 2] = [
+        (
+            SourceUnit::Caller(CallerSourceUnit::ExchangePlan),
+            "crates/auctioneer-exchange/src/plan.rs",
+        ),
+        (
+            SourceUnit::Caller(CallerSourceUnit::ProviderGeneralPlan),
+            "crates/auctioneer-provider/src/general_plan.rs",
+        ),
+    ];
+
     fn module_support_unit(unit: SourceUnit) -> bool {
         INDEPENDENT_MODULE_SEAM_ROSTER
             .iter()
+            .chain(&INDEPENDENT_MODULE_PLAN_ROSTER)
             .any(|row| row.0 == unit)
     }
 
@@ -909,13 +921,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(caller_support, INDEPENDENT_CALLER_SUPPORT_ROSTER);
         assert_eq!(caller_support.len(), 5);
-        let module_support = complete
-            .iter()
-            .filter(|spec| module_support_unit(spec.unit))
-            .map(|spec| (spec.unit, spec.relative))
-            .collect::<Vec<_>>();
-        assert_eq!(module_support, INDEPENDENT_MODULE_SEAM_ROSTER);
-        assert_eq!(module_support.len(), 19);
+        assert_module_roster(&complete);
         let support = complete
             .iter()
             .filter(|spec| matches!(spec.unit, SourceUnit::TypeSupport(_)))
@@ -935,6 +941,7 @@ mod tests {
                 .iter()
                 .chain(&INDEPENDENT_CALLER_SUPPORT_ROSTER)
                 .chain(&INDEPENDENT_MODULE_SEAM_ROSTER)
+                .chain(&INDEPENDENT_MODULE_PLAN_ROSTER)
                 .chain(&INDEPENDENT_TYPE_SUPPORT_ROSTER)
                 .copied()
                 .collect::<Vec<_>>()
@@ -946,7 +953,7 @@ mod tests {
                 .count(),
             45
         );
-        assert_eq!(complete.len(), 64);
+        assert_eq!(complete.len(), 66);
         assert_eq!(
             complete
                 .iter()
@@ -968,8 +975,38 @@ mod tests {
             .map(|spec| format!("{:?}", spec.unit))
             .collect();
         let paths: BTreeSet<_> = complete.iter().map(|spec| spec.relative).collect();
-        assert_eq!(units.len(), 64);
-        assert_eq!(paths.len(), 64);
+        assert_eq!(units.len(), 66);
+        assert_eq!(paths.len(), 66);
+    }
+
+    fn assert_module_roster(complete: &[SourceSpec]) {
+        let module_support = complete
+            .iter()
+            .filter(|spec| module_support_unit(spec.unit))
+            .map(|spec| (spec.unit, spec.relative))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            module_support,
+            INDEPENDENT_MODULE_SEAM_ROSTER
+                .iter()
+                .chain(&INDEPENDENT_MODULE_PLAN_ROSTER)
+                .copied()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(INDEPENDENT_MODULE_SEAM_ROSTER.len(), 19);
+        assert_eq!(INDEPENDENT_MODULE_PLAN_ROSTER.len(), 2);
+        assert_eq!(module_support.len(), 21);
+        assert_eq!(
+            complete
+                .iter()
+                .filter(|spec| {
+                    !INDEPENDENT_MODULE_PLAN_ROSTER
+                        .iter()
+                        .any(|row| row.0 == spec.unit)
+                })
+                .count(),
+            64
+        );
     }
 
     fn assert_opening_coverage_control(
@@ -978,7 +1015,7 @@ mod tests {
         data: &Fixture,
     ) {
         let mut reads = replay(data);
-        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(64));
+        assert_eq!(run_data(seed, view, data, &mut reads, false), Ok(66));
         assert_eq!(*reads.events.borrow(), expected_events());
         // Missing own-source coverage gates consumer entry and retains
         // every closing check.
@@ -1270,7 +1307,7 @@ mod tests {
                 registry_projection = Some((projection, lock_witness));
                 Ok::<_, ConsumerError>(count)
             });
-            assert_eq!(actual, Ok(64));
+            assert_eq!(actual, Ok(66));
             assert_source_closing_controls(seed, view, &data, &changed);
             Ok((
                 caller_setup,
@@ -1718,7 +1755,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(64));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(66));
             for phase in [Phase::Before, Phase::After] {
                 for change_path in [true, false] {
                     let mut reads = replay(&data);
@@ -1814,6 +1851,7 @@ mod tests {
                 .iter()
                 .chain(&INDEPENDENT_CALLER_SUPPORT_ROSTER)
                 .chain(&INDEPENDENT_MODULE_SEAM_ROSTER)
+                .chain(&INDEPENDENT_MODULE_PLAN_ROSTER)
                 .map(|(unit, _)| source_unit_label(*unit))
                 .collect::<Vec<_>>()
         );
@@ -1958,7 +1996,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut valid = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(64));
+            assert_eq!(run_data(seed, view, &data, &mut valid, false), Ok(66));
             assert_coverage_controls(seed, view, &data);
             assert_hash_controls(seed, view, &data);
             for (index, spec) in source_roster().enumerate() {
@@ -2022,7 +2060,7 @@ mod tests {
             let view = descriptor.validation_view().unwrap();
             let data = fixture(seed, view);
             let mut positive = replay(&data);
-            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(64));
+            assert_eq!(run_data(seed, view, &data, &mut positive, false), Ok(66));
             assert_eq!(*positive.events.borrow(), expected_events());
             let mut refused = replay(&data);
             assert_eq!(

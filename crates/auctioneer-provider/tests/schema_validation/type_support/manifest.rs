@@ -58,11 +58,17 @@ const MODULE_SEAM_PATHS: [&str; 19] = [
     "crates/auctioneer-provider/src/module_applicability.rs",
 ];
 
+const MODULE_PLAN_PATHS: [&str; 2] = [
+    "crates/auctioneer-exchange/src/plan.rs",
+    "crates/auctioneer-provider/src/general_plan.rs",
+];
+
 fn model_paths() -> impl Iterator<Item = &'static str> {
     MODEL_PATHS
         .into_iter()
         .chain(CALLER_SUPPORT_PATHS)
         .chain(MODULE_SEAM_PATHS)
+        .chain(MODULE_PLAN_PATHS)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -291,8 +297,8 @@ pub(in crate::schema_validation) fn assert_controls_retained(result: &Inspection
 #[cfg(test)]
 mod tests {
     use super::{
-        CALLER_SUPPORT_PATHS, Drift, Inspection, MODEL_PATHS, MODULE_SEAM_PATHS, Refusal,
-        assert_controls_retained, check, controls, digest, fixture_manifest,
+        CALLER_SUPPORT_PATHS, Drift, Inspection, MODEL_PATHS, MODULE_PLAN_PATHS, MODULE_SEAM_PATHS,
+        Refusal, assert_controls_retained, check, controls, digest, fixture_manifest,
     };
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -311,6 +317,7 @@ mod tests {
             .chain(&paths)
             .chain(&CALLER_SUPPORT_PATHS)
             .chain(&MODULE_SEAM_PATHS)
+            .chain(&MODULE_PLAN_PATHS)
             .map(|path| (*path, digest(path.as_bytes())))
             .collect::<BTreeMap<_, _>>();
         let source = |path: &str| {
@@ -380,7 +387,8 @@ mod tests {
         let source = |path: &str| {
             (MODEL_PATHS.contains(&path)
                 || CALLER_SUPPORT_PATHS.contains(&path)
-                || MODULE_SEAM_PATHS.contains(&path))
+                || MODULE_SEAM_PATHS.contains(&path)
+                || MODULE_PLAN_PATHS.contains(&path))
             .then_some((bytes, sha256.as_str()))
         };
         let manifest = fixture_manifest(&source).unwrap();
