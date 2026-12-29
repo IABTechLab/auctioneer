@@ -3715,3 +3715,42 @@ callback, refuses noncanonical spellings only for modules before destination
 validation/body construction, and leaves bidder transport bytes unchanged.
 The full hosted fixing matrix, not the lint repair or source inspection,
 remains the acceptance evidence for these controls.
+
+Next approved fixture seam, frozen 2026-12-29 before hosted execution: complete
+the already-declared copied-core `fake_enrichment_recipient` and
+`fake_analytics_recipient` routes without waiting for the separately missing
+execution Context bound. Add two cases to the existing child roster:
+`generated_recipient_factories_preserve_typed_settings_and_nonempty_wire_outputs`
+and `generated_recipient_validation_and_forbidden_factories_remain_role_local`.
+Retain all 46 prior names and update the exact census to 48, with its matching
+filtered and zero-run controls; keep all 1/256/512 resource variants unchanged.
+The tests use current public registration/settings/factory contracts so absent
+recipient declarations reach assertion or typed-input RED, not missing-type
+compiler failure. Pin immutable recipient/data-access declarations, selected
+owned settings after authoring destruction, distinct exact endpoints, nonempty
+wire payloads, sealed decode/status behavior, inactive validation and exact
+role-local forbidden-construction sentinels with authorized positives.
+
+Only after that actual hosted RED, install the two existing-spec declarations
+in the same disposable source root and generate quote/syn-checked forwarders
+to each canonical borrowed settings view and closed program factory. Preserve
+the ordinary discovery exclusion, reference-only namespace probes, original
+General membership and every existing assertion. This completes a generated
+input route, not live admission, storage qualification or analytics egress.
+No matcher-only record or the pre-existing parity fixture's Context value
+becomes executable funding. Finish the preceding fixing-head matrix before
+publishing this next tests-first checkpoint, so the source-proof positives
+are not repeatedly cancelled by superseding pushes.
+
+That complete `01678abd` matrix finished with 24 successful checks and one
+failed source/compiler owner, not full GREEN. Its new unmutated semantic case
+passed in both source executions, and the source/compiler test assertions
+passed. The actual failure is the same strict `shadow_unrelated` diagnostic
+at `work/caller/mod.rs:9764`, repeated by the development conformance lint:
+the inner `outcomes` binding shadows the outer result array. Rename only that
+inner binding to `case_outcomes`, preserving both attempts, semantic positives,
+all mutant refusals and every completion assertion. Batch this lint-only
+repair with the next recipient tests-first checkpoint; do not claim a prior
+full GREEN or waive the final complete fixing-head matrix. The unrelated new
+recipient-sentinel helper likewise uses a distinct local name before its first
+hosted execution, without changing its exact payload oracle.
