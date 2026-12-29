@@ -525,7 +525,7 @@ in the existing copied contract root. This adds no Cargo test target or
 handwritten source import. Core's existing dev-dependencies enable both
 provider and exchange test support. The tests must call the real core
 configuration/admission APIs and production exchange executor after their
-module cutover; today's `ModulesUnavailable` is not an admitted plan.
+module cutover; the retired blanket module refusal is not an admitted plan.
 Extend `EXPECTED_TESTS`/`reconcile_tests` with every new literal case name
 while preserving all old cases and zero/missing/duplicate-case refusals.
 Update the filtered resource-run census only for those added names; retain
@@ -771,8 +771,9 @@ owner once if that owner's entry is supplied or the owner is active at any
 declared stage. Inactive supplied entries receive `enabled = false`; active
 owners with no settings entry receive `settings = None`. It returns only
 fixed field/reason identifiers. It requires the preceding shared structural
-`Validate` traversal and does not replace qualification or the intermediate
-`ModulesUnavailable` serving refusal. General's operational trait and the
+`Validate` traversal and does not replace serving qualification or funding.
+The intermediate blanket refusal is retired by the live-controller cutover
+below. General's operational trait and the
 two transmitting role contracts remain distinct and are not implied by this
 shared configuration-only callback shape.
 
@@ -792,13 +793,16 @@ borrowed validators supply semantic rules; manifest settings declarations
 describe field types only. The effective core validator must reject configured
 module work until its actual role, stage, qualification, capabilities and
 funding can be resolved. An intermediate typed parser or empty catalog must
-never accept a configured module and silently ignore it. Until the complete
-resolver is wired, all explicitly
-supplied module sections (including empty and settings-only sections) refuse in
-the common effective validator used by CLI, SDK and explicit-context callers.
-The structural model may parse them for authoring/tests; that is not acceptance.
-This checkpoint adds no numeric reservation, timing allowance, resource limit
-or activation grant.
+never accept a configured module and silently ignore it. Live-controller
+cutover, 2026-12-29: the shared authoring validator accepts valid declarations
+without claiming execution readiness. Empty activation and inactive supplied
+settings use the ordinary bidder path after their existing validation; they
+construct no module owner. Active selection requires the complete installed
+qualification, applicability and funding checks before copying or construction.
+Missing facts return the fixed serving-unavailable error, not a configuration
+alias, silently ignored selection or default reserve. The temporary blanket
+refusal has no retained alternate path. This adds no numeric reservation,
+timing allowance, resource limit or activation grant.
 The concrete execution/view/action interfaces are frozen separately in this
 same document before invocation code changes; they remain required delivery,
 not implied by this configuration checkpoint.
@@ -1484,27 +1488,26 @@ not General's exact fact requirements. There is no General class-access alias
 or build-only compatibility path. Recipient declaration defaults are not timing
 defaults or permissions.
 
-Implementation checkpoint, 2026-12-28: the portable settings-first
-`prepare_auction` entrypoint must not silently ignore a supplied module policy
-while the controller/funding installation is incomplete. Preserve existing
-funding, expired-outer-deadline and bidder-binding precedence; then return the
-fixed `AuctionFailureReason::Unavailable("module execution is unavailable")`
-before input capture/normalization, account copying or provider work. Apply
-this to both JSON and typed input, including a supplied empty module object.
-An absent module policy retains real bidder dispatch. The failure keeps the
-same acquired funding/permit until its owner is dropped. Pin this refusal in
-the existing CorePrepare source prefix and independent rehashed controls.
-This closes an unqualified portable-entrypoint fallback, not the live
-activation requirement. Replace the refusal with complete qualified/funded
-controller admission only when that same-PR installation is implemented;
-no compatibility path, default reserve or physical-readiness claim is added.
+Live-controller cutover, 2026-12-29: replace the 2026-12-28 portable-entrypoint
+refusal checkpoint with complete qualified/funded controller admission.
+Preserve existing funding, expired-outer-deadline and bidder-binding precedence.
+An active policy lacking accepted execution facts returns the fixed
+`AuctionFailureReason::Unavailable("module execution is unavailable")`
+before input capture/normalization, account copying or provider work, for both
+JSON and typed input. A valid empty activation or absent module policy retains
+real bidder dispatch without a module owner. Supplied inactive settings remain
+validated. Failure retains the same acquired funding/permit until its owner
+is dropped. Pin admission and all missing-fact refusals in the existing
+CorePrepare source prefix and independent rehashed controls. There is no
+legacy blanket-refusal path, compatibility reader, default reserve or
+physical-readiness claim. Current-head hosted acceptance remains required.
 
 Descriptors are linked declarations, not qualification or resource receipts.
 The resource-contract string must resolve to its independently reviewed owner;
 fact and recipient-class declarations remain requirements rather than grants. Before calling a
 factory, the engine must still check stage support, authorization, required
-facts, qualified host capacity and funding. `ModulesUnavailable` remains until
-that integration exists. Compiler controls must prove exact owner/lifetime
+facts, qualified host capacity and funding. Missing execution facts refuse
+activation even after authoring validation succeeds. Compiler controls must prove exact owner/lifetime
 binding and that semantic validation never constructs an instance.
 
 #### Schema receipt, bounds and funding
@@ -1780,7 +1783,7 @@ data count remains distinct from capacity, allocator and complete ownership
 bounds. `as_view(&self) -> SettingsView<'_>` borrows only that owned storage.
 The live caller must admit policy, validate qualified coverage/input caps and
 fund the entire source/destination overlap before projection. These methods
-do not bypass `ModulesUnavailable` or install a second policy/configuration.
+do not bypass serving admission or install a second policy/configuration.
 
 #### Local data permission
 
@@ -2721,8 +2724,9 @@ that operation. Never silently reduce its protected window, fit an allowance
 to an observation, reset the batch construction allowance per receiver, or
 treat a configured number as proof of bounded synchronous work. Analytics'
 one completion-anchored lifetime still needs independently qualified host
-capacity and overlapping storage. Until those existing gates close, the
-common `ModulesUnavailable` refusal remains unchanged.
+capacity and overlapping storage. Missing accepted facts refuse that active
+selection; valid authoring and empty activation do not grant those facts or
+retain the retired blanket refusal.
 
 Enrichment and bidder work retain the original auction cutoff and existing
 host capacity domain. Each enrichment allowance is bounded by the remaining

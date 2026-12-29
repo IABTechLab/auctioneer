@@ -11,15 +11,11 @@ mod schema;
 
 pub use analytics::AnalyticsProjection;
 
-use crate::enrichment::execution::{
-    EnrichmentExecutionError, EnrichmentExecutionInput, EnrichmentOutcome,
-    execute as execute_enrichment,
-};
-use crate::general::execution::{GeneralExecutionError, GeneralWarning, ProcessedDecision};
-use crate::module_timing::EnrichedConstruction;
+use crate::general::execution::{GeneralExecutionError, GeneralWarning};
 
 use crate::construction_costs;
 use crate::construction_diagnostics::construction_diagnostic_costs;
+use crate::scrub::decision::Disclosure;
 use crate::{
     account::UNRESOLVED_ACCOUNT_ID,
     alias::AliasMap,
@@ -111,43 +107,7 @@ pub async fn run_auction(
     if let Some(limits) = ctx.construction_limits {
         limits.ensure(underlying)?;
     }
-    if plan.general_plan().is_some() && ctx.modules.is_none() {
-        return Err(AuctionError::Internal(
-            "module execution is unavailable".into(),
-        ));
-    }
-    if let Some(module_input) = ctx.modules {
-        module_input
-            .resources()
-            .admit_execution(module_input.selection())
-            .map_err(|_error| AuctionError::Internal("module execution is unavailable".into()))?;
-        let receipt = ctx
-            .projection_reservation
-            .ok_or_else(|| AuctionError::Internal("module execution is unavailable".into()))?;
-        if ctx.construction_limits.is_none() || ctx.response_reservation.is_none() {
-            return Err(AuctionError::Internal(
-                "module execution is unavailable".into(),
-            ));
-        }
-        if ((!module_input.selection().enrichment.is_empty()
-            || !module_input.selection().analytics.is_empty())
-            && ctx.host_restrictions.is_none())
-            || (!module_input.selection().enrichment.is_empty()
-                && (ctx.fanout.module_transport().is_none()
-                    || module_input.request_timing().is_none()))
-        {
-            return Err(AuctionError::Internal(
-                "module execution is unavailable".into(),
-            ));
-        }
-        receipt.ensure_capacity(
-            ChargeKind::Projection,
-            module_input
-                .resources()
-                .catalog_costs()
-                .context_per_auction_bytes,
-        )?;
-    }
+    modules::admit_execution(ctx, plan)?;
 
     // Privacy resolves FIRST: its decisions gate which bidders reach
     // fan-out at all, and its warnings must survive every later exit.
@@ -254,49 +214,7 @@ pub async fn run_auction(
     }
 
     let mut module_root = None;
-    let module_host_result = ctx
-        .modules
-        .map(|input| {
-            let deadline = resolve_tmax(
-                underlying.tmax.and_then(|value| u64::try_from(value).ok()),
-                ctx.host,
-                ctx.request_start,
-            )?
-            .with_outer_deadline(ctx.outer_deadline)
-            .deadline;
-            let selection = input.selection();
-            let request_stage = !selection.enrichment.is_empty()
-                || selection.general.is_some_and(|checked| {
-                    [
-                        GeneralStage::ProcessedAuctionRequest,
-                        GeneralStage::BidderRequest,
-                    ]
-                    .iter()
-                    .any(|stage| !checked.for_stage(*stage).is_empty())
-                });
-            let timing = if request_stage {
-                Some(input.request_timing().ok_or_else(|| {
-                    AuctionError::Internal("module request window unavailable".into())
-                })?)
-            } else {
-                None
-            };
-            let window = modules::HostReadWindow::new(
-                ctx.clock,
-                deadline,
-                timing,
-                input.resources().envelope().maximum_sync_duration,
-            )?;
-            modules::ModuleHostSnapshot::capture(selection, ctx.host_restrictions, window)
-        })
-        .transpose();
-    let (module_host, module_host_failed) = match module_host_result {
-        Ok(snapshot) => (snapshot, false),
-        Err(_error) => {
-            log::warn!(target: "auctioneer::modules", "module host authorization unavailable");
-            (None, true)
-        }
-    };
+    let (module_host, module_host_failed) = modules::capture_host(ctx, underlying);
     let frozen_module_host = module_host
         .as_ref()
         .map(|snapshot| -> &dyn HostRestrictionSource { snapshot });
@@ -317,204 +235,93 @@ pub async fn run_auction(
     } else {
         None
     };
-    let mut general_reads = DerivedReadSet::from_requirements([]);
-    let mut module_scope = None;
-    let mut general = None;
-    let mut module_tmax = None;
-    let mut module_warnings = Vec::new();
+    let mut request_modules = modules::RequestModuleOutput::new();
     let call_budget = CallBudget::new(max_calls);
-    let mut enriched_construction = None;
-    let request_modules = plan.general_plan().is_some()
-        || ctx
-            .modules
-            .is_some_and(|input| !input.selection().enrichment.is_empty());
-    if request_modules {
-        let mut resolved = resolve_tmax(
-            underlying.tmax.and_then(|value| u64::try_from(value).ok()),
-            ctx.host,
-            ctx.request_start,
+    request_modules.run_general(
+        &modules::RequestModuleInput {
+            ctx,
+            plan,
+            request: underlying,
+            privacy: &privacy,
+            host: frozen_module_host,
+            host_failed: module_host_failed,
+        },
+        &mut modules::RequestModuleState {
+            root: &mut module_root,
+            participation: &mut participation,
+            live: &mut live,
+            bookkeeping: &mut bookkeeping,
+            bundles: &mut bundles,
+        },
+    )?;
+    // The original timeout keeps precedence over module rejection.
+    if let Some(resolved) = request_modules.rejection(ctx.clock) {
+        let mut warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
+        warnings.append(&mut request_modules.warnings);
+        fold_prefanout_bookkeeping(
+            BTreeMap::new(),
+            disabled_bidder_warnings,
+            Vec::new(),
+            Vec::new(),
+            &mut bundles,
+        );
+        let response = ResponseInput {
+            bidder_visible_tmax_ms: resolved.bidder_visible_tmax_ms,
+            auction_timestamp_ms: auction_timestamp(ctx),
+            return_all_bid_status,
+            seatnonbid,
+            bundles,
+            construction_diagnostics: BTreeMap::new(),
+            prebid_errors: Vec::new(),
+            prebid_warnings: warnings,
+        };
+        let debug = AuctionDebug {
+            permission: debug_permission,
+            capture: (debug_permission == DebugPermission::Allowed)
+                .then(|| Capture::new(max_calls)),
+            deadline_at: resolved.deadline.deadline_at,
+        };
+        return finish_outcome(
+            underlying,
+            ctx,
+            aliases,
+            response,
+            None,
+            debug,
+            ModuleTerminal {
+                privacy: &privacy,
+                reads: request_modules.reads,
+                host: frozen_module_host,
+                receivers: analytics_receivers.as_ref(),
+                general_rejected: true,
+            },
         )?
-        .with_outer_deadline(ctx.outer_deadline);
-        let mut reject_general = module_host_failed && plan.general_plan().is_some();
-        match modules::general_driver(ctx, plan, resolved.deadline) {
-            Ok(driver) => general = driver.map(Box::new),
-            Err(_error) => reject_general = true,
-        }
-        module_root = Some(Box::new(underlying.clone()));
-        if let Some(driver) = general.as_mut() {
-            participation.retain_receivers(&live);
-            let original_scope = modules::OriginalModuleScope::capture(&participation)?;
-            let entries = original_scope.requested(aliases)?;
-            let processed = if let Some(restrictions) = frozen_module_host {
-                driver.processed(
-                    module_root.as_deref_mut().ok_or_else(|| {
-                        AuctionError::Internal("module execution is unavailable".into())
-                    })?,
-                    &entries,
-                    &privacy,
-                    restrictions,
-                )
-            } else {
-                Err(GeneralExecutionError::Unavailable)
-            };
-            drop(entries);
-            let (processed_outcome, failure) = match processed {
-                Ok(outcome) => (Some(outcome), None),
-                Err(error) => (driver.take_processed_outcome(), Some(error)),
-            };
-            if let Some(outcome) = processed_outcome {
-                reject_general |= !matches!(outcome.decision, ProcessedDecision::Continue);
-                if matches!(outcome.decision, ProcessedDecision::Continue) {
-                    participation.retain_entries(&outcome.keep)?;
-                    live.retain(|name| participation.bidder_imps().contains_key(name));
-                }
-                if !matches!(outcome.decision, ProcessedDecision::HostUnavailable) {
-                    modules::append_warnings(
-                        &outcome.warnings,
-                        &original_scope,
-                        &mut bookkeeping,
-                        &mut bundles,
-                        &mut module_warnings,
-                    )?;
-                }
-            }
-            reject_general |= failure.is_some_and(|error| error != GeneralExecutionError::Expired);
-            general_reads = driver.derived_reads();
-            module_scope = Some(Box::new(original_scope));
-        }
-        // The original timeout keeps precedence over module rejection. No
-        // callback or transport gains a fresh deadline through this branch.
-        if reject_general && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
-            let mut warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
-            warnings.append(&mut module_warnings);
-            fold_prefanout_bookkeeping(
-                BTreeMap::new(),
-                disabled_bidder_warnings,
-                Vec::new(),
-                Vec::new(),
-                &mut bundles,
-            );
-            let response = ResponseInput {
-                bidder_visible_tmax_ms: resolved.bidder_visible_tmax_ms,
-                auction_timestamp_ms: auction_timestamp(ctx),
-                return_all_bid_status,
-                seatnonbid,
-                bundles,
-                construction_diagnostics: BTreeMap::new(),
-                prebid_errors: Vec::new(),
-                prebid_warnings: warnings,
-            };
-            let debug = AuctionDebug {
-                permission: debug_permission,
-                capture: (debug_permission == DebugPermission::Allowed)
-                    .then(|| Capture::new(max_calls)),
-                deadline_at: resolved.deadline.deadline_at,
-            };
-            return finish_outcome(
-                underlying,
-                ctx,
-                aliases,
-                response,
-                None,
-                debug,
-                ModuleTerminal {
-                    privacy: &privacy,
-                    reads: general_reads,
-                    host: frozen_module_host,
-                    receivers: analytics_receivers.as_ref(),
-                    general_rejected: true,
-                },
-            )?
-            .into_general_rejection();
-        }
-        if let Some(input) = ctx
-            .modules
-            .filter(|input| !input.selection().enrichment.is_empty())
-            && ctx.clock.now_monotonic() < resolved.deadline.deadline_at
-        {
-            let unavailable = || AuctionError::Internal("module execution is unavailable".into());
-            let timing = input.request_timing().ok_or_else(unavailable)?;
-            let limits = ctx.construction_limits.ok_or_else(unavailable)?;
-            let root = module_root.as_deref_mut().ok_or_else(unavailable)?;
-            let outcome = match execute_enrichment(
-                root,
-                EnrichmentExecutionInput {
-                    owners: input.selection().enrichment,
-                    settings: input.selection().settings.enrichment,
-                    privacy: &privacy,
-                    restrictions: frozen_module_host.ok_or_else(unavailable)?,
-                    transport: ctx.fanout.module_transport().ok_or_else(unavailable)?,
-                    clock: ctx.clock,
-                    deadline: resolved.deadline,
-                    timing,
-                    limits,
-                    call_budget: &call_budget,
-                    maximum_sync_duration: input.resources().envelope().maximum_sync_duration,
-                    max_transport_bytes: ctx.host.resource_limits.max_transport_bytes,
-                    max_decoded_bytes: ctx.host.resource_limits.max_decoded_bytes,
-                    max_outbound_raw_bytes: usize::try_from(
-                        ctx.host.resource_limits.max_outbound_raw_bytes,
-                    )
-                    .map_err(|_error| ResourceError::CapacityOverflow)?,
-                    max_impressions: u16::try_from(underlying.imp.len())
-                        .map_err(|_error| ResourceError::CapacityOverflow)?,
-                    max_outbound_request_bytes: ctx.host.resource_limits.max_outbound_request_bytes,
-                    max_parsed_nodes: ctx.host.resource_limits.max_parsed_nodes,
-                },
-            )
-            .await
-            {
-                Ok(outcome) => outcome,
-                Err(
-                    error @ (EnrichmentExecutionError::CapacityUnavailable
-                    | EnrichmentExecutionError::WindowUnavailable
-                    | EnrichmentExecutionError::Expired),
-                ) => EnrichmentOutcome {
-                    failure: Some(error),
-                    ..EnrichmentOutcome::default()
-                },
-                Err(
-                    EnrichmentExecutionError::Unavailable
-                    | EnrichmentExecutionError::InvalidInput
-                    | EnrichmentExecutionError::ClockRegressed,
-                ) => return Err(unavailable()),
-            };
-            for _warning in outcome.warnings {
-                let message = "enrichment module contribution discarded";
-                bookkeeping.warning(message)?;
-                module_warnings.push(ErrorEntry {
-                    code: 10999,
-                    message: message.into(),
-                });
-            }
-            if outcome.failure == Some(EnrichmentExecutionError::ClockRegressed) {
-                return Err(unavailable());
-            }
-            if outcome.failure.is_some()
-                && ctx.clock.now_monotonic() < resolved.deadline.deadline_at
-            {
-                let message = "enrichment stage unavailable";
-                bookkeeping.warning(message)?;
-                module_warnings.push(ErrorEntry {
-                    code: 10999,
-                    message: message.into(),
-                });
-            }
-            if outcome.invoked && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
-                let stamp = EnrichedConstruction::at_entry(
-                    resolved.deadline.deadline_at,
-                    ctx.clock.now_monotonic(),
-                    Duration::from_millis(timing.minimum_bidder_window_ms),
-                    Duration::from_millis(timing.construction_allowance_ms),
-                    resolved.bidder_visible_tmax_ms,
-                )
-                .map_err(|_error| unavailable())?;
-                resolved.bidder_visible_tmax_ms = stamp.bidder_visible_tmax_ms();
-                enriched_construction = Some(stamp);
-            }
-        }
-        module_tmax = Some(resolved);
+        .into_general_rejection();
     }
+    request_modules
+        .enrich(
+            &modules::RequestModuleInput {
+                ctx,
+                plan,
+                request: underlying,
+                privacy: &privacy,
+                host: frozen_module_host,
+                host_failed: module_host_failed,
+            },
+            &call_budget,
+            &mut module_root,
+            &mut bookkeeping,
+        )
+        .await?;
+    let modules::RequestModuleOutput {
+        reads: general_reads,
+        scope: module_scope,
+        mut general,
+        tmax: module_tmax,
+        warnings: mut module_warnings,
+        construction: enriched_construction,
+        ..
+    } = request_modules;
     let effective_request = module_root.as_deref().unwrap_or(underlying);
 
     // The load-control sampler runs BEFORE the max-bidders cap so a
@@ -718,7 +525,7 @@ pub async fn run_auction(
                     original,
                     aliases,
                     source: underlying,
-                    disclosure: crate::scrub::decision::Disclosure::resolve(
+                    disclosure: Disclosure::resolve(
                         receiver_scrub_decisions(decision),
                         ctx.account.config.ip_keep_bits(),
                     ),
@@ -744,7 +551,7 @@ pub async fn run_auction(
         construction_diagnostics,
         mut timing,
         outbound_drops,
-        module_warnings,
+        module_warnings: receiver_warnings,
         module_drops,
         ..
     } = make_requests_output;
@@ -752,7 +559,7 @@ pub async fn run_auction(
 
     if let Some(scope) = module_scope.as_deref() {
         modules::append_warnings(
-            &module_warnings,
+            &receiver_warnings,
             scope,
             &mut bookkeeping,
             &mut bundles,
@@ -1077,6 +884,7 @@ pub async fn run_auction(
     )
 }
 
+#[derive(Clone, Copy)]
 struct ModuleTerminal<'a> {
     privacy: &'a PrivacyContext,
     reads: DerivedReadSet,
@@ -1783,9 +1591,9 @@ fn run_receiver_stage(
             Err(error) => (stage.driver.take_receiver_outcome(), Some(error)),
         };
         let mut rejected = failure.is_some();
-        if let Some(outcome) = outcome {
-            rejected |= outcome.decision == ReceiverDecision::RejectReceiver;
-            out.module_warnings.extend(outcome.warnings);
+        if let Some(completed) = outcome {
+            rejected |= completed.decision == ReceiverDecision::RejectReceiver;
+            out.module_warnings.extend(completed.warnings);
         }
         if rejected {
             if failure.is_some_and(|error| error != GeneralExecutionError::Expired)

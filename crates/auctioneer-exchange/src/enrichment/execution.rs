@@ -64,7 +64,7 @@ pub(crate) struct EnrichmentWarning {
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct EnrichmentOutcome {
-    /// True only after entering make_requests, including a failed callback.
+    /// True only after entering `make_requests`, including a failed callback.
     pub invoked: bool,
     pub warnings: Vec<EnrichmentWarning>,
     /// Post-invocation fences preserve the invocation flag and earlier commits.
@@ -94,6 +94,7 @@ impl From<ModuleTimingError> for EnrichmentExecutionError {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Stop {
     Fatal(EnrichmentExecutionError),
     Warning(EnrichmentWarningKind),

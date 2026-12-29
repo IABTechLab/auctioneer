@@ -68,6 +68,7 @@ mod tests {
     use crate::{AliasMap, BidderBudgets, BootEnvelope, ResolvedAliases};
     use auctioneer_provider::BidderName;
     use std::collections::{BTreeMap, BTreeSet};
+    use std::mem::{size_of, size_of_val};
 
     #[test]
     fn construction_preserves_resolved_decisions_and_funded_caps() {
@@ -115,6 +116,11 @@ mod tests {
             BTreeMap::new(),
         );
         assert!(plan.general_plan().is_none());
+        assert_eq!(
+            size_of_val(&plan.general),
+            size_of::<usize>(),
+            "the optional checked plan must retain only its owned pointer inline",
+        );
     }
 
     #[test]

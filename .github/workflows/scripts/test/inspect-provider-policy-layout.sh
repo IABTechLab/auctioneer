@@ -34,6 +34,6 @@ if [[ -s "$capture/reader-errors.txt" ]]; then
   exit 1
 fi
 grep -n -B 5 -A 12 -E \
-  'DW_AT_name.*(auction_inner|PreparedState|PreparedModules|FundedFailure|AuctionBudget|OperatorPolicy|ModulePolicy|ModuleRequestTiming|ModuleAnalyticsTiming|SettingsMap)' \
+  'DW_AT_name.*: (auction_inner|PreparedState|PreparedModules|FundedFailure|IpNetwork|ArcInner<auctioneer_runtime::auction_budget::AuctionBudget>)$' \
   "$capture/default-dwarf.txt"
 printf 'Layout capture complete; all existing exact layout assertions still apply.\n'
