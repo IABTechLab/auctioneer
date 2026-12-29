@@ -181,11 +181,19 @@ impl EdgeZeroFanout {
 #[async_trait(?Send)]
 impl BidderFanout for EdgeZeroFanout {
     fn module_transport(&self) -> Option<&dyn ModuleTransport> {
-        None
+        if self.wave.is_some() {
+            Some(self)
+        } else {
+            None
+        }
     }
 
     fn module_transport_owned(self: Arc<Self>) -> Option<Arc<dyn ModuleTransport>> {
-        None
+        if self.wave.is_some() {
+            Some(self)
+        } else {
+            None
+        }
     }
 
     async fn send_all(

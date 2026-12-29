@@ -1,13 +1,22 @@
 //! Explicit qualification domains and borrowed demand; no storage grant by measurement.
 
 use crate::ModuleConfigError;
-use crate::analytics::AnalyticsRegistration;
-use crate::enrichment::EnrichmentRegistration;
+use crate::analytics::{self, AnalyticsRegistration};
+use crate::enrichment::{self, EnrichmentRegistration};
 use crate::general::{self, GeneralPlan, GeneralRegistration};
 use crate::module_resources::{ModuleContract, ModuleResourceError};
 use crate::module_settings::{self, ModulePolicy, SettingsView};
 use auctioneer_config::modules::{GeneralStage, MAX_ORDERED_MODULES, Role, valid_order};
 use auctioneer_runtime::checked_allocation_capacity;
+use std::ptr;
+
+const GENERAL_STAGES: [GeneralStage; 5] = [
+    GeneralStage::ProcessedAuctionRequest,
+    GeneralStage::BidderRequest,
+    GeneralStage::RawBidderResponse,
+    GeneralStage::AllProcessedBidResponses,
+    GeneralStage::AuctionResponse,
+];
 
 /// Ordered-entry populations for the five existing General stages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,6 +85,14 @@ impl<'policy> ModuleSelection<'policy> {
                 .entries()
                 .into_iter()
                 .any(|(_, names)| names.iter().any(|key| key == name)),
+        }
+    }
+
+    fn settings(&self) -> SettingsView<'policy> {
+        SettingsView {
+            enrichment: self.policy.enrichment_settings.as_ref(),
+            analytics: self.policy.analytics_settings.as_ref(),
+            general: self.policy.general_settings.as_ref(),
         }
     }
 }
@@ -189,6 +206,18 @@ impl<'a> ModuleExecutionSelection<'a> {
             analytics,
         }
     }
+
+    fn selected(&self, role: Role, name: &str) -> bool {
+        match role {
+            Role::Enrichment => self.enrichment.iter().any(|owner| owner.key == name),
+            Role::Analytics => self.analytics.iter().any(|owner| owner.key == name),
+            Role::General => self.general.is_some_and(|plan| {
+                GENERAL_STAGES
+                    .into_iter()
+                    .any(|stage| plan.for_stage(stage).iter().any(|owner| owner.key == name))
+            }),
+        }
+    }
 }
 
 /// Opaque logical measurements of retained execution inputs, never a resource grant.
@@ -202,9 +231,45 @@ impl ExecutionDemand {
     ///
     /// # Errors
     /// Refuses foreign/duplicate declarations or checked measurement overflow.
-    /// The tests-first scaffold refuses every selection until behavioral RED.
-    pub fn measure(_selection: &ModuleExecutionSelection<'_>) -> Result<Self, ModuleResourceError> {
-        Err(ModuleResourceError::ContractBinding)
+    pub fn measure(selection: &ModuleExecutionSelection<'_>) -> Result<Self, ModuleResourceError> {
+        linked_references(selection.enrichment, enrichment::registrations())?;
+        linked_references(selection.analytics, analytics::registrations())?;
+        if let Some(plan) = selection.general {
+            for stage in GENERAL_STAGES {
+                linked_references(plan.for_stage(stage), general::registrations())?;
+            }
+        }
+        let general_stage_entries = execution_stage_counts(selection.general)?;
+        let general_owners = general::registrations()
+            .iter()
+            .filter(|owner| selection.selected(Role::General, owner.key))
+            .count();
+        let active_owners = sum_dimensions([
+            Some(
+                u64::try_from(selection.enrichment.len())
+                    .map_err(|_error| ModuleResourceError::DemandOverflow)?,
+            ),
+            Some(
+                u64::try_from(selection.analytics.len())
+                    .map_err(|_error| ModuleResourceError::DemandOverflow)?,
+            ),
+            Some(
+                u64::try_from(general_owners)
+                    .map_err(|_error| ModuleResourceError::DemandOverflow)?,
+            ),
+        ])?;
+        Ok(Self {
+            measured: ModuleApplicabilityDomain {
+                settings_data_bytes: measure_map_data(selection.settings, |role, name| {
+                    selection.selected(role, name)
+                })?,
+                settings_list_cells: measure_map_list_cells(selection.settings, |role, name| {
+                    selection.selected(role, name)
+                })?,
+                active_owners,
+                general_stage_entries,
+            },
+        })
     }
 
     /// Borrow measured dimensions, not physical storage or execution permission.
@@ -212,6 +277,36 @@ impl ExecutionDemand {
     pub const fn measured(&self) -> &ModuleApplicabilityDomain {
         &self.measured
     }
+}
+
+fn linked_references<T>(selected: &[&T], linked: &[T]) -> Result<(), ModuleResourceError> {
+    for (index, owner) in selected.iter().copied().enumerate() {
+        if !linked.iter().any(|candidate| ptr::eq(owner, candidate))
+            || selected
+                .iter()
+                .take(index)
+                .any(|earlier| ptr::eq(*earlier, owner))
+        {
+            return Err(ModuleResourceError::ContractBinding);
+        }
+    }
+    Ok(())
+}
+
+fn execution_stage_counts(
+    plan: Option<&GeneralPlan>,
+) -> Result<GeneralStageCounts, ModuleResourceError> {
+    let count = |stage| {
+        u64::try_from(plan.map_or(0, |checked| checked.for_stage(stage).len()))
+            .map_err(|_error| ModuleResourceError::DemandOverflow)
+    };
+    Ok(GeneralStageCounts {
+        processed_auction_request: count(GeneralStage::ProcessedAuctionRequest)?,
+        bidder_request: count(GeneralStage::BidderRequest)?,
+        raw_bidder_response: count(GeneralStage::RawBidderResponse)?,
+        all_processed_bid_responses: count(GeneralStage::AllProcessedBidResponses)?,
+        auction_response: count(GeneralStage::AuctionResponse)?,
+    })
 }
 
 pub(crate) fn bind_domain(
@@ -271,50 +366,51 @@ fn sum_dimensions(values: [Option<u64>; 3]) -> Result<u64, ModuleResourceError> 
 }
 
 fn measure_settings_data(selection: ModuleSelection<'_>) -> Result<u64, ModuleResourceError> {
-    let policy = selection.policy;
+    measure_map_data(selection.settings(), |role, name| {
+        selection.selected(role, name)
+    })
+}
+
+fn measure_map_data<F>(view: SettingsView<'_>, selected: F) -> Result<u64, ModuleResourceError>
+where
+    F: Fn(Role, &str) -> bool,
+{
     sum_dimensions([
-        policy
-            .enrichment_settings
-            .as_ref()
-            .map_or(Some(0), |settings| {
-                settings.projected_data_bytes(|name| selection.selected(Role::Enrichment, name))
-            }),
-        policy
-            .analytics_settings
-            .as_ref()
-            .map_or(Some(0), |settings| {
-                settings.projected_data_bytes(|name| selection.selected(Role::Analytics, name))
-            }),
-        policy
-            .general_settings
-            .as_ref()
-            .map_or(Some(0), |settings| {
-                settings.projected_data_bytes(|name| selection.selected(Role::General, name))
-            }),
+        view.enrichment.map_or(Some(0), |settings| {
+            settings.projected_data_bytes(|name| selected(Role::Enrichment, name))
+        }),
+        view.analytics.map_or(Some(0), |settings| {
+            settings.projected_data_bytes(|name| selected(Role::Analytics, name))
+        }),
+        view.general.map_or(Some(0), |settings| {
+            settings.projected_data_bytes(|name| selected(Role::General, name))
+        }),
     ])
 }
 
 fn measure_list_cells(selection: ModuleSelection<'_>) -> Result<u64, ModuleResourceError> {
-    let policy = selection.policy;
+    measure_map_list_cells(selection.settings(), |role, name| {
+        selection.selected(role, name)
+    })
+}
+
+fn measure_map_list_cells<F>(
+    view: SettingsView<'_>,
+    selected: F,
+) -> Result<u64, ModuleResourceError>
+where
+    F: Fn(Role, &str) -> bool,
+{
     sum_dimensions([
-        policy
-            .enrichment_settings
-            .as_ref()
-            .map_or(Some(0), |settings| {
-                settings.projected_list_cells(|name| selection.selected(Role::Enrichment, name))
-            }),
-        policy
-            .analytics_settings
-            .as_ref()
-            .map_or(Some(0), |settings| {
-                settings.projected_list_cells(|name| selection.selected(Role::Analytics, name))
-            }),
-        policy
-            .general_settings
-            .as_ref()
-            .map_or(Some(0), |settings| {
-                settings.projected_list_cells(|name| selection.selected(Role::General, name))
-            }),
+        view.enrichment.map_or(Some(0), |settings| {
+            settings.projected_list_cells(|name| selected(Role::Enrichment, name))
+        }),
+        view.analytics.map_or(Some(0), |settings| {
+            settings.projected_list_cells(|name| selected(Role::Analytics, name))
+        }),
+        view.general.map_or(Some(0), |settings| {
+            settings.projected_list_cells(|name| selected(Role::General, name))
+        }),
     ])
 }
 
@@ -379,7 +475,35 @@ pub(crate) fn admit_execution(
 ) -> Result<(), ModuleResourceError> {
     bind_domain(domain, domain, contracts, general::registrations())?;
     let demand = ExecutionDemand::measure(selection)?;
+    execution_coverage(selection, contracts)?;
     admit_dimensions(domain, demand.measured(), catalog_context_bytes)
+}
+
+fn execution_coverage(
+    selection: &ModuleExecutionSelection<'_>,
+    contracts: &[ModuleContract<'_>],
+) -> Result<(), ModuleResourceError> {
+    let covered = |role, key, resource_contract| {
+        contracts.iter().any(|owner| {
+            owner.role == role && owner.key == key && owner.resource_contract == resource_contract
+        })
+    };
+    if selection
+        .enrichment
+        .iter()
+        .any(|owner| !covered(Role::Enrichment, owner.key, owner.resource_contract))
+        || selection
+            .analytics
+            .iter()
+            .any(|owner| !covered(Role::Analytics, owner.key, owner.resource_contract))
+        || general::registrations().iter().any(|owner| {
+            selection.selected(Role::General, owner.key)
+                && !covered(Role::General, owner.key, owner.resource_contract)
+        })
+    {
+        return Err(ModuleResourceError::ContractCoverage);
+    }
+    Ok(())
 }
 
 fn admit_dimensions(

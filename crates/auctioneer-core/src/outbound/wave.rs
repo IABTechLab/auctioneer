@@ -198,24 +198,40 @@ pub fn compose_all(
     auction: &AuctionDeadline,
     fanout_entry_at: MonotonicInstant,
     policy: ResponseBodyPolicy,
+    max_encoded_bytes: usize,
+) -> Result<Vec<Composed>, FanoutInternalError> {
+    compose_until(
+        calls,
+        auction.deadline_at,
+        fanout_entry_at,
+        policy,
+        max_encoded_bytes,
+    )
+}
+
+fn compose_until(
+    calls: Vec<BidderCall>,
+    cutoff: MonotonicInstant,
+    fanout_entry_at: MonotonicInstant,
+    policy: ResponseBodyPolicy,
     _max_encoded_bytes: usize,
 ) -> Result<Vec<Composed>, FanoutInternalError> {
     calls
         .into_iter()
         .map(|call| {
-            let deadline = if auction.deadline_at <= fanout_entry_at {
+            let deadline = if cutoff <= fanout_entry_at {
                 ComposedDeadline {
-                    deadline_at: auction.deadline_at,
+                    deadline_at: cutoff,
                     selected_cause: TimeoutCause::AuctionDeadline,
                 }
             } else {
                 let bidder_at = fanout_entry_at.checked_add(call.timeout).ok_or_else(|| {
                     FanoutInternalError::Internal("deadline composition overflow".to_owned())
                 })?;
-                let (deadline_at, selected_cause) = if bidder_at <= auction.deadline_at {
+                let (deadline_at, selected_cause) = if bidder_at <= cutoff {
                     (bidder_at, TimeoutCause::Bidder)
                 } else {
-                    (auction.deadline_at, TimeoutCause::AuctionDeadline)
+                    (cutoff, TimeoutCause::AuctionDeadline)
                 };
                 ComposedDeadline {
                     deadline_at,
@@ -992,6 +1008,19 @@ pub async fn drive_fanout(
     limits: &ResolvedIsolateLimits,
     gate: &Arc<StreamGate>,
 ) -> Result<Vec<BidderCallResult>, FanoutInternalError> {
+    drive_until(calls, auction.deadline_at, host, http, limits, gate).await
+}
+
+/// Share the existing bounded wave scheduler under one absolute owner cutoff.
+/// Bidder provenance remains in its caller; transmitting modules supply no tmax.
+pub(super) async fn drive_until(
+    calls: Vec<BidderCall>,
+    cutoff: MonotonicInstant,
+    host: WaveHost<'_>,
+    http: &dyn BoundedProxyClientApi,
+    limits: &ResolvedIsolateLimits,
+    gate: &Arc<StreamGate>,
+) -> Result<Vec<BidderCallResult>, FanoutInternalError> {
     let clock = host.clock;
     let fanout_entry_at = clock.now_monotonic();
     // The encoded ceiling is a `u64` in the envelope and a buffer
@@ -1000,9 +1029,9 @@ pub async fn drive_fanout(
     // tightest honest bound available.
     let max_encoded_bytes =
         usize::try_from(limits.max_outbound_request_bytes).unwrap_or(usize::MAX);
-    let composed = compose_all(
+    let composed = compose_until(
         calls,
-        auction,
+        cutoff,
         fanout_entry_at,
         policy_from_limits(limits),
         max_encoded_bytes,

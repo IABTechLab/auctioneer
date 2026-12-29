@@ -47,12 +47,30 @@ pub(crate) struct BidderParticipation {
 }
 
 impl BidderParticipation {
-    #[cfg(test)]
-    pub(crate) fn retain_entries(&mut self, _keep: &[bool]) -> Result<(), AuctionError> {
-        // Tests-first refusal leaves the original membership untouched.
-        Err(AuctionError::Internal(
-            "invalid module membership mask".into(),
-        ))
+    pub(crate) fn retain_entries(&mut self, keep: &[bool]) -> Result<(), AuctionError> {
+        let count = self
+            .per_bidder_imps
+            .values()
+            .try_fold(0_usize, |total, indices| {
+                total
+                    .checked_add(indices.len())
+                    .ok_or(auctioneer_runtime::ResourceError::CapacityOverflow)
+            })?;
+        if count != keep.len() {
+            return Err(AuctionError::Internal(
+                "invalid module membership mask".into(),
+            ));
+        }
+        let mut entry = 0_usize;
+        self.per_bidder_imps.retain(|_name, indices| {
+            indices.retain(|_original_index| {
+                let retained = keep[entry];
+                entry += 1;
+                retained
+            });
+            !indices.is_empty()
+        });
+        Ok(())
     }
 
     pub(crate) fn bidder_imps(&self) -> &BTreeMap<BidderName, Vec<usize>> {

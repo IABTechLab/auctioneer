@@ -76,6 +76,22 @@ impl<'cfg> GeneralInstances<'cfg> {
         }
     }
 
+    /// Borrowed canonical controls for a composed inline driver unit only.
+    #[cfg(test)]
+    pub(super) fn component_controls(
+        modules: Vec<(&'static GeneralRegistration, Box<dyn GeneralModule + 'cfg>)>,
+    ) -> Self {
+        Self {
+            storage: modules
+                .into_iter()
+                .map(|(registration, module)| GeneralInstance {
+                    registration,
+                    module,
+                })
+                .collect(),
+        }
+    }
+
     /// The caller checks required facts before requesting this lazy insertion.
     pub(super) fn ensure(
         &mut self,

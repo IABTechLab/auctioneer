@@ -6,13 +6,13 @@ use auctioneer_provider::general::{GeneralError, RootBlocks};
 
 /// Backing storage is supplied and funded before constructing a stage view.
 /// Filling it must never reserve, grow, or copy any string payload.
-struct RootBacking<'request> {
-    advertiser_domains: Vec<&'request str>,
-    app_bundles: Vec<&'request str>,
-    categories: Vec<&'request str>,
+pub(super) struct RootBacking<'request> {
+    pub(super) advertiser_domains: Vec<&'request str>,
+    pub(super) app_bundles: Vec<&'request str>,
+    pub(super) categories: Vec<&'request str>,
 }
 
-fn root_blocks<'request, 'view>(
+pub(super) fn root_blocks<'request, 'view>(
     request: &'request BidRequest,
     backing: &'view mut RootBacking<'request>,
 ) -> Result<RootBlocks<'view>, GeneralError>

@@ -11,9 +11,9 @@ use auctioneer_runtime::serialized_json_bytes;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-struct ImpressionSlot {
-    original_index: usize,
-    request_index: usize,
+pub(super) struct ImpressionSlot {
+    pub(super) original_index: usize,
+    pub(super) request_index: usize,
 }
 
 struct RequestTransaction<'scope, 'mask> {
@@ -25,14 +25,14 @@ struct RequestTransaction<'scope, 'mask> {
     refusal: Option<GeneralError>,
 }
 
-struct Commit<'mask, D> {
-    request: BidRequest,
-    membership: Option<GeneralSelection<'mask>>,
-    decision: D,
+pub(super) struct Commit<'mask, D> {
+    pub(super) request: BidRequest,
+    pub(super) membership: Option<GeneralSelection<'mask>>,
+    pub(super) decision: D,
 }
 
 /// A discarded invocation exposes neither a request nor a usable selection.
-struct RequestOutcome<'mask, D>(Result<Commit<'mask, D>, GeneralError>);
+pub(super) struct RequestOutcome<'mask, D>(pub(super) Result<Commit<'mask, D>, GeneralError>);
 
 impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'mask, D> {
     fn from(result: Result<Commit<'mask, D>, GeneralError>) -> Self {
@@ -40,7 +40,7 @@ impl<'mask, D> From<Result<Commit<'mask, D>, GeneralError>> for RequestOutcome<'
     }
 }
 
-fn processed_request<'mask>(
+pub(super) fn processed_request<'mask>(
     module: &dyn GeneralModule,
     facts: &ProcessedFacts<'_>,
     prospective: BidRequest,
@@ -60,7 +60,7 @@ fn processed_request<'mask>(
     Ok(transaction.finish(callback).into())
 }
 
-fn receiver_request(
+pub(super) fn receiver_request(
     module: &dyn GeneralModule,
     facts: &BidderFacts<'_>,
     prospective: BidRequest,

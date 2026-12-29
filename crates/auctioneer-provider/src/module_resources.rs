@@ -3,6 +3,7 @@
 use auctioneer_config::modules::Role;
 use auctioneer_runtime::{
     CatalogResourceCosts, RequestConstructionCosts, ResolvedIsolateLimits, TargetPlatformConstants,
+    checked_allocation_capacity,
 };
 use std::{num::NonZeroU64, time::Duration};
 
@@ -174,7 +175,8 @@ impl QualifiedModuleResources {
     /// A successful applicability check supplies no qualification or funding.
     ///
     /// # Errors
-    /// Refuses foreign/duplicate selections, uncovered owners or exceeded demand.
+    /// Refuses foreign/duplicate selections, uncovered owners, exceeded demand
+    /// or selected analytics without an explicit post-egress bound.
     pub fn admit_execution(
         &self,
         selection: &ModuleExecutionSelection<'_>,
@@ -184,7 +186,11 @@ impl QualifiedModuleResources {
             &self.contracts,
             selection,
             self.catalog_costs.context_per_auction_bytes,
-        )
+        )?;
+        if !selection.analytics.is_empty() && self.analytics_peak_bytes().is_none() {
+            return Err(ModuleResourceError::MissingPostEgressBound);
+        }
+        Ok(())
     }
 
     /// Check only coverage, not execution permission or request admission.
@@ -257,11 +263,11 @@ fn bind_post_egress(
     if expected != supplied {
         return Err(ModuleResourceError::PostEgressMismatch);
     }
-    // Tests-first: accepting a supplied peak requires hosted behavioral RED.
-    if expected.is_some() {
-        return Err(ModuleResourceError::InvalidPostEgressBound);
+    if let Some(bytes) = expected {
+        checked_allocation_capacity(bytes.get())
+            .map_err(|_error| ModuleResourceError::InvalidPostEgressBound)?;
     }
-    Ok(None)
+    Ok(expected)
 }
 
 #[cfg(test)]

@@ -255,6 +255,17 @@ impl RecipientGrants {
     pub const fn geo(&self) -> GeoMode {
         self.geo
     }
+
+    /// Shared required-domain gate for both transmitting module roles. Optional
+    /// denied data is omitted/coarsened by the role's projected view, not copied.
+    #[must_use]
+    pub const fn satisfies(&self, access: &DataAccess) -> bool {
+        self.allow_work
+            && (!matches!(access.ufpd, Access::Required) || (self.allow_ids && self.allow_user_fpd))
+            && (!matches!(access.transaction_ids, Access::Required) || self.allow_tid)
+            && (!matches!(access.precise_geo, Access::Required)
+                || matches!(self.geo, GeoMode::Pass))
+    }
 }
 
 /// Authorize derived routing only after ordinary recipient work and every
@@ -271,10 +282,7 @@ pub fn derived_analytics_allowed(
     let tids = !matches!(access.transaction_ids, Access::Omit) && grants.allow_tid;
     let exact_geo =
         !matches!(access.precise_geo, Access::Omit) && matches!(grants.geo, GeoMode::Pass);
-    grants.allow_work
-        && (!matches!(access.ufpd, Access::Required) || (ids && user_fpd))
-        && (!matches!(access.transaction_ids, Access::Required) || tids)
-        && (!matches!(access.precise_geo, Access::Required) || exact_geo)
+    grants.satisfies(access)
         && (!reads.ids || ids)
         && (!reads.user_fpd || user_fpd)
         && (!reads.tids || tids)

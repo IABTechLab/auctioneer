@@ -7,18 +7,18 @@ use auctioneer_provider::general::{
 
 /// Only an explicit commit exposes a mask; discarded scratch is never a selection.
 #[derive(Debug, Eq, PartialEq)]
-enum ResponseOutcome<'scratch> {
+pub(super) enum ResponseOutcome<'scratch> {
     Committed(&'scratch [bool]),
     Discarded(GeneralError),
 }
 
 #[derive(Debug, Eq, PartialEq)]
-enum ObservationOutcome {
+pub(super) enum ObservationOutcome {
     Observed,
     Discarded(GeneralError),
 }
 
-fn raw_response<'scratch>(
+pub(super) fn raw_response<'scratch>(
     module: &dyn GeneralModule,
     facts: &RawResponseFacts<'_>,
     scope: &[usize],
@@ -46,7 +46,7 @@ fn raw_response<'scratch>(
     }
 }
 
-fn aggregate_response<'scratch>(
+pub(super) fn aggregate_response<'scratch>(
     module: &dyn GeneralModule,
     facts: &AggregateFacts<'_>,
     scope: &[usize],
@@ -69,7 +69,10 @@ fn aggregate_response<'scratch>(
     }
 }
 
-fn observe_final(module: &dyn GeneralModule, facts: &FinalFacts<'_>) -> ObservationOutcome {
+pub(super) fn observe_final(
+    module: &dyn GeneralModule,
+    facts: &FinalFacts<'_>,
+) -> ObservationOutcome {
     match module.auction_response(facts) {
         Ok(()) => ObservationOutcome::Observed,
         Err(error) => ObservationOutcome::Discarded(error),

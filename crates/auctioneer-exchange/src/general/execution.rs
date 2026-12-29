@@ -1,22 +1,38 @@
 //! One request's ordered General driver; resource admission belongs to its caller.
 
+use super::blocking::{
+    CodeSet, Commit, ImpressionSlot, RequestOutcome, category_taxonomy, code_array,
+    processed_request, receiver_request, string_array,
+};
+use super::impression::{ImpressionBacking, impression_facts};
 use super::instances::{GeneralInstance, GeneralInstances, construct_instances};
+use super::root::{RootBacking, root_blocks};
+use super::selection::{
+    ObservationOutcome, ResponseOutcome, aggregate_response, observe_final, raw_response,
+};
+use super::view::{ScopedImpression, ViewInput, build_data};
 use crate::context::RequestConstructionLimits;
 use crate::fanout::AuctionDeadline;
-use crate::module_timing::ModuleTimingError;
+use crate::module_timing::{ModuleTimingError, request_stage_cutoff};
 use crate::scrub::decision::Disclosure;
 use auctioneer_config_data::modules::{GeneralStage, ModuleRequestTiming};
 use auctioneer_config_data::types::IpKeepBits;
 use auctioneer_openrtb::types::bid_request::BidRequest;
-use auctioneer_privacy::module_decision::GeneralDisclosure;
-use auctioneer_privacy::{HostRestrictionSource, PrivacyContext};
+use auctioneer_privacy::module_decision::{DerivedReadSet, GeneralDecision, GeneralDisclosure};
+use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions, PrivacyContext};
 use auctioneer_provider::TypedBid;
 use auctioneer_provider::general::{
-    GeneralPlan, GeneralRegistration, ReceiverDecision, ReceiverFacts, RequestedEntryFacts,
+    AggregateFacts, AttributeBlocks, AuctionDecision, BannerBlocks, BidderFacts, CandidateFacts,
+    FinalFacts, GeneralError, GeneralPlan, GeneralRegistration, GeneralSelection,
+    GeneralStageRegistration, ImpressionFacts, ImpressionTid, OwnBlockingState, ProcessedFacts,
+    RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
 };
 use auctioneer_provider::module_resources::QualifiedModuleResources;
 use auctioneer_provider::module_settings::general::SettingsMap;
-use auctioneer_runtime::{ChargeKind, Clock, Reservation, checked_allocation_capacity};
+use auctioneer_runtime::{
+    ChargeKind, Clock, MonotonicInstant, Reservation, checked_allocation_capacity,
+};
+use serde_json::{Map, Value};
 use std::ptr;
 use std::time::Duration;
 
@@ -31,6 +47,7 @@ pub(crate) struct GeneralExecutionInput<'run, 'budget> {
     pub(crate) request_timing: Option<ModuleRequestTiming>,
     pub(crate) keep_bits: IpKeepBits,
     pub(crate) limits: RequestConstructionLimits,
+    pub(crate) receiver_limits: RequestConstructionLimits,
     pub(crate) projection_receipt: &'run Reservation<'budget>,
 }
 
@@ -61,6 +78,18 @@ impl From<ModuleTimingError> for GeneralExecutionError {
             ModuleTimingError::ClockRegressed => Self::ClockRegressed,
             ModuleTimingError::ConstructionAllowanceExceeded
             | ModuleTimingError::AdvertisedWindowExceeded => Self::CapacityUnavailable,
+        }
+    }
+}
+
+impl From<GeneralError> for GeneralExecutionError {
+    fn from(error: GeneralError) -> Self {
+        match error {
+            GeneralError::CapacityUnavailable => Self::CapacityUnavailable,
+            GeneralError::UnsupportedStage
+            | GeneralError::MissingRequiredFact
+            | GeneralError::InvalidAction
+            | GeneralError::TaxonomyConflict => Self::InvalidInput,
         }
     }
 }
@@ -119,18 +148,22 @@ pub(crate) struct FinalOutcome {
 /// Only external settings may be borrowed by retained instances. Stage facts,
 /// reference slots and prospective requests remain call-local engine owners.
 pub(crate) struct GeneralExecution<'run, 'budget> {
-    _plan: &'run GeneralPlan,
-    _settings: Option<&'run SettingsMap>,
-    _clock: &'run dyn Clock,
-    _deadline: AuctionDeadline,
-    _request_timing: Option<ModuleRequestTiming>,
-    _keep_bits: IpKeepBits,
+    plan: &'run GeneralPlan,
+    settings: Option<&'run SettingsMap>,
+    clock: &'run dyn Clock,
+    deadline: AuctionDeadline,
+    request_timing: Option<ModuleRequestTiming>,
+    keep_bits: IpKeepBits,
     limits: RequestConstructionLimits,
+    receiver_limits: RequestConstructionLimits,
     projection: ProjectionBinding<'run, 'budget>,
-    _maximum_sync_duration: Duration,
-    _instances: GeneralInstances<'run>,
-    _disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure)>,
-    _initialized: bool,
+    maximum_sync_duration: Duration,
+    instances: GeneralInstances<'run>,
+    disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure)>,
+    initialized: bool,
+    blocking: Vec<RetainedBlocking>,
+    pending_processed: Option<ProcessedOutcome>,
+    pending_receiver: Option<ReceiverOutcome>,
 }
 
 enum ProjectionBinding<'run, 'budget> {
@@ -176,70 +209,633 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
         )
         .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
         Ok(Self {
-            _plan: input.plan,
-            _settings: input.settings,
-            _clock: input.clock,
-            _deadline: input.deadline,
-            _request_timing: input.request_timing,
-            _keep_bits: input.keep_bits,
+            plan: input.plan,
+            settings: input.settings,
+            clock: input.clock,
+            deadline: input.deadline,
+            request_timing: input.request_timing,
+            keep_bits: input.keep_bits,
             limits: input.limits,
+            receiver_limits: input.receiver_limits,
             projection: ProjectionBinding::Qualified {
                 receipt: input.projection_receipt,
                 context_bytes,
             },
-            _maximum_sync_duration: input.resources.envelope().maximum_sync_duration,
-            _instances: instances,
-            _disclosures: Vec::new(),
-            _initialized: false,
+            maximum_sync_duration: input.resources.envelope().maximum_sync_duration,
+            instances,
+            disclosures: Vec::with_capacity(capacity),
+            initialized: false,
+            blocking: Vec::new(),
+            pending_processed: None,
+            pending_receiver: None,
         })
     }
 
     pub(crate) fn processed(
         &mut self,
         request: &mut BidRequest,
-        _entries: &[RequestedEntryFacts<'_>],
-        _privacy: &PrivacyContext,
-        _host: &dyn HostRestrictionSource,
+        entries: &[RequestedEntryFacts<'_>],
+        privacy: &PrivacyContext,
+        host: &dyn HostRestrictionSource,
     ) -> Result<ProcessedOutcome, GeneralExecutionError> {
+        self.pending_processed = None;
+        self.request_fence()?;
         self.check_request(request)?;
-        // Tests-first refusal: no host query, factory, callback or committed change.
-        Err(GeneralExecutionError::Unavailable)
+        validate_entries(request, entries)?;
+        let mut outcome = ProcessedOutcome {
+            decision: ProcessedDecision::Continue,
+            keep: identity(entries.len())?,
+            warnings: Vec::new(),
+        };
+        if let Err(error) = self.processed_stages(request, entries, privacy, host, &mut outcome) {
+            self.pending_processed = Some(outcome);
+            return Err(error);
+        }
+        Ok(outcome)
+    }
+
+    /// Drain only on an error exit; successful calls return their outcome directly.
+    pub(crate) fn take_processed_outcome(&mut self) -> Option<ProcessedOutcome> {
+        self.pending_processed.take()
+    }
+
+    fn processed_stages(
+        &mut self,
+        request: &mut BidRequest,
+        entries: &[RequestedEntryFacts<'_>],
+        privacy: &PrivacyContext,
+        host: &dyn HostRestrictionSource,
+        outcome: &mut ProcessedOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        if let Some(owner) = self.initialize(privacy, host, &mut outcome.warnings)? {
+            outcome.decision = ProcessedDecision::HostUnavailable;
+            add_warning(
+                &mut outcome.warnings,
+                owner,
+                GeneralStage::ProcessedAuctionRequest,
+                None,
+                GeneralWarningKind::HostUnavailable,
+            )?;
+            return Ok(());
+        }
+        let plan = self.plan;
+        for &owner in plan.for_stage(GeneralStage::ProcessedAuctionRequest) {
+            let Some(grant) = self.grant(owner) else {
+                continue;
+            };
+            self.request_fence()?;
+            let capability = stage_inputs(owner, GeneralStage::ProcessedAuctionRequest)?;
+            let visible = visible_entries(entries, &outcome.keep, capability.may_add_blocking)?;
+            let mut staged = copy_mask(&outcome.keep)?;
+            let started = self.clock.now_monotonic();
+            let invocation = self.invoke_processed(owner, request, &visible, &mut staged, grant);
+            let within_work = self.request_finished(started)?;
+            if let Some(commit) = request_commit(
+                invocation,
+                within_work,
+                owner,
+                GeneralStage::ProcessedAuctionRequest,
+                None,
+                &mut outcome.warnings,
+            )? {
+                self.accept_processed(owner, commit, request, entries, outcome)?;
+                if outcome.decision == ProcessedDecision::RejectAuction {
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn receiver(
         &mut self,
         request: &mut BidRequest,
-        _receiver: ReceiverFacts<'_>,
-        _original_impressions: &[usize],
-        _disclosure: Disclosure,
+        receiver: ReceiverFacts<'_>,
+        original_impressions: &[usize],
+        disclosure: Disclosure,
     ) -> Result<ReceiverOutcome, GeneralExecutionError> {
-        self.check_request(request)?;
-        Err(GeneralExecutionError::Unavailable)
+        self.pending_receiver = None;
+        self.request_fence()?;
+        self.check_context()?;
+        self.receiver_limits
+            .ensure(request)
+            .map_err(|_error| GeneralExecutionError::CapacityUnavailable)?;
+        self.require_initialized()?;
+        validate_impressions(request, original_impressions)?;
+        let mut outcome = ReceiverOutcome {
+            decision: ReceiverDecision::Continue,
+            warnings: Vec::new(),
+        };
+        if let Err(error) = self.receiver_stages(
+            request,
+            &receiver,
+            original_impressions,
+            disclosure,
+            &mut outcome,
+        ) {
+            self.pending_receiver = Some(outcome);
+            return Err(error);
+        }
+        Ok(outcome)
+    }
+
+    /// Earlier receiver commits and warnings survive a later engine refusal.
+    pub(crate) fn take_receiver_outcome(&mut self) -> Option<ReceiverOutcome> {
+        self.pending_receiver.take()
+    }
+
+    /// Declarations of eligible owners, including inactive stages and case-(c) skips.
+    pub(crate) fn derived_reads(&self) -> DerivedReadSet {
+        DerivedReadSet::from_requirements(
+            self.disclosures
+                .iter()
+                .flat_map(|(owner, _)| owner.stages.iter())
+                .flat_map(|stage| stage.facts.iter()),
+        )
+    }
+
+    fn receiver_stages(
+        &mut self,
+        request: &mut BidRequest,
+        receiver: &ReceiverFacts<'_>,
+        original_impressions: &[usize],
+        disclosure: Disclosure,
+        outcome: &mut ReceiverOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        let plan = self.plan;
+        for &owner in plan.for_stage(GeneralStage::BidderRequest) {
+            let Some(grant) = self.grant(owner) else {
+                continue;
+            };
+            self.request_fence()?;
+            let started = self.clock.now_monotonic();
+            let invocation = self.invoke_receiver(
+                owner,
+                request,
+                receiver,
+                original_impressions,
+                grant,
+                disclosure,
+            );
+            let within_work = self.request_finished(started)?;
+            if let Some(commit) = request_commit(
+                invocation,
+                within_work,
+                owner,
+                GeneralStage::BidderRequest,
+                Some(receiver.original_index),
+                &mut outcome.warnings,
+            )? {
+                self.accept_receiver(
+                    owner,
+                    receiver.original_index,
+                    original_impressions,
+                    commit,
+                    request,
+                    outcome,
+                )?;
+                if outcome.decision == ReceiverDecision::RejectReceiver {
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn raw(
         &mut self,
-        _receiver: ReceiverFacts<'_>,
-        _bids: &[ScopedBid<'_>],
+        receiver: ReceiverFacts<'_>,
+        bids: &[ScopedBid<'_>],
     ) -> Result<SelectionOutcome, GeneralExecutionError> {
-        self.check_context()?;
-        Err(GeneralExecutionError::Unavailable)
+        self.select_responses(GeneralStage::RawBidderResponse, Some(receiver), bids)
     }
 
     pub(crate) fn aggregate(
         &mut self,
-        _bids: &[ScopedBid<'_>],
+        bids: &[ScopedBid<'_>],
     ) -> Result<SelectionOutcome, GeneralExecutionError> {
-        self.check_context()?;
-        Err(GeneralExecutionError::Unavailable)
+        self.select_responses(GeneralStage::AllProcessedBidResponses, None, bids)
     }
 
     pub(crate) fn final_response(
         &mut self,
-        _selected: &[ScopedBid<'_>],
+        selected: &[ScopedBid<'_>],
     ) -> Result<FinalOutcome, GeneralExecutionError> {
         self.check_context()?;
-        Err(GeneralExecutionError::Unavailable)
+        self.require_initialized()?;
+        let backing = candidate_backing(selected, None)?;
+        let selected_facts = candidates(selected, &backing, &identity(selected.len())?)?;
+        let mut warnings = Vec::new();
+        let plan = self.plan;
+        for &owner in plan.for_stage(GeneralStage::AuctionResponse) {
+            if self.grant(owner).is_none() {
+                continue;
+            }
+            let started = self.clock.now_monotonic();
+            let module = self.instances.ensure(plan, owner, self.settings)?;
+            let observed = observe_final(
+                module,
+                &FinalFacts {
+                    selected: &selected_facts,
+                },
+            );
+            let failure = if !self.work_finished(started)? {
+                Some(GeneralWarningKind::WorkLimitExceeded)
+            } else if let ObservationOutcome::Discarded(error) = observed {
+                Some(callback_warning(error))
+            } else {
+                None
+            };
+            if let Some(kind) = failure {
+                add_warning(
+                    &mut warnings,
+                    owner,
+                    GeneralStage::AuctionResponse,
+                    None,
+                    kind,
+                )?;
+            }
+        }
+        Ok(FinalOutcome { warnings })
+    }
+
+    fn initialize(
+        &mut self,
+        privacy: &PrivacyContext,
+        host: &dyn HostRestrictionSource,
+        warnings: &mut Vec<GeneralWarning>,
+    ) -> Result<Option<&'static GeneralRegistration>, GeneralExecutionError> {
+        if self.initialized {
+            return Ok(None);
+        }
+        let mut answers: Vec<(&'static GeneralRegistration, Option<HostRestrictions>)> =
+            slots(general_population(self.plan)?)?;
+        for owner in plan_entries(self.plan) {
+            if answers.iter().any(|(prior, _)| ptr::eq(*prior, owner)) {
+                continue;
+            }
+            answers.push((
+                owner,
+                host.module_restrictions(Component::General(owner.key)),
+            ));
+        }
+        if let Some((owner, _)) = answers.iter().find(|(_, answer)| answer.is_none()) {
+            return Ok(Some(*owner));
+        }
+        let mut disclosures = slots(answers.len())?;
+        for (owner, answer) in answers {
+            match privacy
+                .general_decision(owner.key, answer)
+                .map_err(|_error| GeneralExecutionError::InvalidInput)?
+            {
+                GeneralDecision::Run(grant) => disclosures.push((owner, grant)),
+                GeneralDecision::HostSkipped => {
+                    add_warning(
+                        warnings,
+                        owner,
+                        first_stage(self.plan, owner)?,
+                        None,
+                        GeneralWarningKind::HostExecutionDenied,
+                    )?;
+                }
+            }
+        }
+        self.disclosures = disclosures;
+        self.initialized = true;
+        Ok(None)
+    }
+
+    fn accept_processed(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        commit: Commit<'_, AuctionDecision>,
+        request: &mut BidRequest,
+        entries: &[RequestedEntryFacts<'_>],
+        outcome: &mut ProcessedOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        let accepted = committed_mask(commit.membership, outcome.keep.len())?;
+        let retained = retained_processed(owner, &commit.request, entries)?;
+        let mut warnings = Vec::new();
+        record_drops(entries, &outcome.keep, &accepted, owner, &mut warnings)?;
+        self.prepare_retention(&retained)?;
+        let warning_count = outcome
+            .warnings
+            .len()
+            .checked_add(warnings.len())
+            .ok_or(GeneralError::CapacityUnavailable)?;
+        reserve_slots(&mut outcome.warnings, warning_count)?;
+        self.request_fence()?;
+        // No fallible step remains after making the staged transaction visible.
+        self.commit_retention(retained);
+        *request = commit.request;
+        outcome.keep = accepted;
+        outcome.warnings.extend(warnings);
+        if commit.decision == AuctionDecision::RejectAuction {
+            outcome.decision = ProcessedDecision::RejectAuction;
+        }
+        Ok(())
+    }
+
+    fn accept_receiver(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        receiver_index: usize,
+        originals: &[usize],
+        commit: Commit<'_, ReceiverDecision>,
+        request: &mut BidRequest,
+        outcome: &mut ReceiverOutcome,
+    ) -> Result<(), GeneralExecutionError> {
+        let mut retained = slots(1)?;
+        retained.push(RetainedBlocking::capture(
+            owner,
+            receiver_index,
+            &commit.request,
+            originals,
+            originals,
+        )?);
+        let mut warnings = Vec::new();
+        if commit.decision == ReceiverDecision::RejectReceiver {
+            add_warning(
+                &mut warnings,
+                owner,
+                GeneralStage::BidderRequest,
+                Some(receiver_index),
+                GeneralWarningKind::PreDispatchDrop,
+            )?;
+        }
+        self.prepare_retention(&retained)?;
+        let warning_count = outcome
+            .warnings
+            .len()
+            .checked_add(warnings.len())
+            .ok_or(GeneralError::CapacityUnavailable)?;
+        reserve_slots(&mut outcome.warnings, warning_count)?;
+        self.request_fence()?;
+        self.commit_retention(retained);
+        *request = commit.request;
+        outcome.decision = commit.decision;
+        outcome.warnings.extend(warnings);
+        Ok(())
+    }
+
+    fn prepare_retention(&mut self, retained: &[RetainedBlocking]) -> Result<(), GeneralError> {
+        let additional = retained
+            .iter()
+            .filter(|state| !self.blocking.iter().any(|prior| prior.same_key(state)))
+            .count();
+        let required = self
+            .blocking
+            .len()
+            .checked_add(additional)
+            .ok_or(GeneralError::CapacityUnavailable)?;
+        reserve_slots(&mut self.blocking, required)
+    }
+
+    fn commit_retention(&mut self, retained: Vec<RetainedBlocking>) {
+        for state in retained {
+            if let Some(prior) = self
+                .blocking
+                .iter_mut()
+                .find(|prior| prior.same_key(&state))
+            {
+                *prior = state;
+            } else {
+                self.blocking.push(state);
+            }
+        }
+    }
+
+    fn grant(&self, owner: &'static GeneralRegistration) -> Option<GeneralDisclosure> {
+        self.disclosures
+            .iter()
+            .find_map(|(registered, grant)| ptr::eq(*registered, owner).then_some(*grant))
+    }
+
+    fn require_initialized(&self) -> Result<(), GeneralExecutionError> {
+        if !self.initialized {
+            return Err(GeneralExecutionError::Unavailable);
+        }
+        Ok(())
+    }
+
+    fn request_fence(&self) -> Result<(), GeneralExecutionError> {
+        self.request_fence_at(self.clock.now_monotonic())
+    }
+
+    fn request_fence_at(&self, now: MonotonicInstant) -> Result<(), GeneralExecutionError> {
+        request_window(
+            self.plan,
+            self.deadline.deadline_at,
+            self.request_timing,
+            now,
+        )
+    }
+
+    fn request_finished(&self, started: MonotonicInstant) -> Result<bool, GeneralExecutionError> {
+        let now = self.clock.now_monotonic();
+        // Original expiry/window guards have precedence over callback results.
+        self.request_fence_at(now)?;
+        self.within_work(started, now)
+    }
+
+    fn work_finished(&self, started: MonotonicInstant) -> Result<bool, GeneralExecutionError> {
+        self.within_work(started, self.clock.now_monotonic())
+    }
+
+    fn within_work(
+        &self,
+        started: MonotonicInstant,
+        now: MonotonicInstant,
+    ) -> Result<bool, GeneralExecutionError> {
+        let elapsed = now
+            .checked_duration_since(started)
+            .ok_or(GeneralExecutionError::ClockRegressed)?;
+        Ok(elapsed <= self.maximum_sync_duration)
+    }
+
+    fn invoke_processed<'mask>(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        request: &BidRequest,
+        entries: &[RequestedEntryFacts<'_>],
+        membership: &'mask mut [bool],
+        grant: GeneralDisclosure,
+    ) -> Result<RequestOutcome<'mask, AuctionDecision>, GeneralError> {
+        let originals = original_indices(request.imp.len())?;
+        let mut selected = slots(entries.len())?;
+        selected.extend(entries.iter().map(|entry| entry.impression_index));
+        let mut backing = RequestBacking::new(request, &originals, &selected)?;
+        let root = root_blocks(request, &mut backing.root)?;
+        let impressions = impression_views(&backing.scoped, &mut backing.media)?;
+        let capability = stage_inputs(owner, GeneralStage::ProcessedAuctionRequest)?;
+        let data = if capability.facts.is_empty() {
+            None
+        } else {
+            Some(build_data(
+                ViewInput {
+                    request,
+                    impressions: &backing.scoped,
+                },
+                capability.facts,
+                grant,
+                None,
+                self.keep_bits,
+                &mut backing.tids,
+            )?)
+        };
+        let prospective = request.clone();
+        self.request_fence()
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        let module = self.instances.ensure(self.plan, owner, self.settings)?;
+        request_window(
+            self.plan,
+            self.deadline.deadline_at,
+            self.request_timing,
+            self.clock.now_monotonic(),
+        )
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        processed_request(
+            module,
+            &ProcessedFacts {
+                root,
+                impressions: &impressions,
+                requested_entries: entries,
+                data: data.as_ref(),
+            },
+            prospective,
+            &backing.slots,
+            membership,
+            self.limits,
+            may_write(owner, capability),
+        )
+    }
+
+    fn invoke_receiver(
+        &mut self,
+        owner: &'static GeneralRegistration,
+        request: &BidRequest,
+        receiver: &ReceiverFacts<'_>,
+        originals: &[usize],
+        grant: GeneralDisclosure,
+        disclosure: Disclosure,
+    ) -> Result<RequestOutcome<'static, ReceiverDecision>, GeneralError> {
+        let mut backing = RequestBacking::new(request, originals, originals)?;
+        let root = root_blocks(request, &mut backing.root)?;
+        let impressions = impression_views(&backing.scoped, &mut backing.media)?;
+        let capability = stage_inputs(owner, GeneralStage::BidderRequest)?;
+        let data = if capability.facts.is_empty() {
+            None
+        } else {
+            Some(build_data(
+                ViewInput {
+                    request,
+                    impressions: &backing.scoped,
+                },
+                capability.facts,
+                grant,
+                Some(disclosure),
+                self.keep_bits,
+                &mut backing.tids,
+            )?)
+        };
+        let prospective = request.clone();
+        self.request_fence()
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        let module = self.instances.ensure(self.plan, owner, self.settings)?;
+        request_window(
+            self.plan,
+            self.deadline.deadline_at,
+            self.request_timing,
+            self.clock.now_monotonic(),
+        )
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        receiver_request(
+            module,
+            &BidderFacts {
+                receiver: copy_receiver(receiver),
+                root,
+                impressions: &impressions,
+                data: data.as_ref(),
+            },
+            prospective,
+            &backing.slots,
+            self.receiver_limits,
+            may_write(owner, capability),
+        )
+    }
+
+    fn select_responses(
+        &mut self,
+        stage: GeneralStage,
+        receiver: Option<ReceiverFacts<'_>>,
+        bids: &[ScopedBid<'_>],
+    ) -> Result<SelectionOutcome, GeneralExecutionError> {
+        self.check_context()?;
+        self.require_initialized()?;
+        let backing = candidate_backing(bids, receiver.as_ref())?;
+        let mut outcome = SelectionOutcome {
+            keep: identity(bids.len())?,
+            warnings: Vec::new(),
+        };
+        let plan = self.plan;
+        for &owner in plan.for_stage(stage) {
+            if self.grant(owner).is_none() {
+                continue;
+            }
+            let facts = candidates(bids, &backing, &outcome.keep)?;
+            let mut scope = slots(facts.len())?;
+            scope.extend(facts.iter().map(|candidate| candidate.original_index));
+            let mut scratch = identity(facts.len())?;
+            let state_backing = blocking_backing(&self.blocking, owner)?;
+            let states = blocking_views(&state_backing)?;
+            let started = self.clock.now_monotonic();
+            let module = self.instances.ensure(plan, owner, self.settings)?;
+            let result = if let Some(header) = receiver.as_ref() {
+                raw_response(
+                    module,
+                    &RawResponseFacts {
+                        receiver: copy_receiver(header),
+                        candidates: &facts,
+                        blocking_state: states
+                            .iter()
+                            .find(|state| state.receiver_index == header.original_index),
+                    },
+                    &scope,
+                    &mut scratch,
+                )?
+            } else {
+                aggregate_response(
+                    module,
+                    &AggregateFacts {
+                        candidates: &facts,
+                        blocking_states: &states,
+                    },
+                    &scope,
+                    &mut scratch,
+                )?
+            };
+            if !self.work_finished(started)? {
+                add_warning(
+                    &mut outcome.warnings,
+                    owner,
+                    stage,
+                    receiver.as_ref().map(|header| header.original_index),
+                    GeneralWarningKind::WorkLimitExceeded,
+                )?;
+                continue;
+            }
+            match result {
+                ResponseOutcome::Committed(mask) => intersect_response(&mut outcome.keep, mask)?,
+                ResponseOutcome::Discarded(error) => add_warning(
+                    &mut outcome.warnings,
+                    owner,
+                    stage,
+                    receiver.as_ref().map(|header| header.original_index),
+                    callback_warning(error),
+                )?,
+            }
+        }
+        Ok(outcome)
     }
 
     fn check_request(&self, request: &BidRequest) -> Result<(), GeneralExecutionError> {
@@ -261,6 +857,740 @@ impl<'run, 'budget> GeneralExecution<'run, 'budget> {
             ProjectionBinding::ComponentControl => Ok(()),
         }
     }
+}
+
+fn request_window(
+    plan: &GeneralPlan,
+    deadline: MonotonicInstant,
+    timing: Option<ModuleRequestTiming>,
+    now: MonotonicInstant,
+) -> Result<(), GeneralExecutionError> {
+    if deadline
+        .checked_duration_since(now)
+        .is_none_or(|remaining| remaining.is_zero())
+    {
+        return Err(GeneralExecutionError::Expired);
+    }
+    if plan_entries(plan).next().is_none() {
+        return Ok(());
+    }
+    let timing = timing.ok_or(GeneralExecutionError::InvalidInput)?;
+    request_stage_cutoff(
+        deadline,
+        now,
+        Duration::from_millis(timing.minimum_bidder_window_ms),
+        Duration::from_millis(timing.construction_allowance_ms),
+    )?;
+    Ok(())
+}
+
+fn slots<T>(count: usize) -> Result<Vec<T>, GeneralError> {
+    let bytes = u64::try_from(count)
+        .ok()
+        .and_then(|count| {
+            u64::try_from(size_of::<T>())
+                .ok()
+                .and_then(|width| count.checked_mul(width))
+        })
+        .ok_or(GeneralError::CapacityUnavailable)?;
+    checked_allocation_capacity(bytes).map_err(|_error| GeneralError::CapacityUnavailable)?;
+    Ok(Vec::with_capacity(count))
+}
+
+fn reserve_slots<T>(storage: &mut Vec<T>, required: usize) -> Result<(), GeneralError> {
+    let bytes = u64::try_from(required)
+        .ok()
+        .and_then(|count| {
+            u64::try_from(size_of::<T>())
+                .ok()
+                .and_then(|width| count.checked_mul(width))
+        })
+        .ok_or(GeneralError::CapacityUnavailable)?;
+    checked_allocation_capacity(bytes).map_err(|_error| GeneralError::CapacityUnavailable)?;
+    if required > storage.capacity() {
+        storage
+            .try_reserve_exact(required.saturating_sub(storage.len()))
+            .map_err(|_error| GeneralError::CapacityUnavailable)?;
+    }
+    Ok(())
+}
+
+fn identity(count: usize) -> Result<Vec<bool>, GeneralError> {
+    let mut mask = slots(count)?;
+    mask.resize(count, true);
+    Ok(mask)
+}
+
+fn copy_mask(mask: &[bool]) -> Result<Vec<bool>, GeneralError> {
+    let mut copy = slots(mask.len())?;
+    copy.extend_from_slice(mask);
+    Ok(copy)
+}
+
+fn original_indices(count: usize) -> Result<Vec<usize>, GeneralError> {
+    let mut indices = slots(count)?;
+    indices.extend(0..count);
+    Ok(indices)
+}
+
+fn stage_inputs(
+    owner: &GeneralRegistration,
+    stage: GeneralStage,
+) -> Result<&GeneralStageRegistration, GeneralError> {
+    owner
+        .stages
+        .iter()
+        .find(|inputs| inputs.stage == stage)
+        .ok_or(GeneralError::UnsupportedStage)
+}
+
+fn first_stage(
+    plan: &GeneralPlan,
+    owner: &GeneralRegistration,
+) -> Result<GeneralStage, GeneralError> {
+    [
+        GeneralStage::ProcessedAuctionRequest,
+        GeneralStage::BidderRequest,
+        GeneralStage::RawBidderResponse,
+        GeneralStage::AllProcessedBidResponses,
+        GeneralStage::AuctionResponse,
+    ]
+    .into_iter()
+    .find(|stage| {
+        plan.for_stage(*stage)
+            .iter()
+            .any(|entry| ptr::eq(*entry, owner))
+    })
+    .ok_or(GeneralError::UnsupportedStage)
+}
+
+fn may_write(owner: &GeneralRegistration, inputs: &GeneralStageRegistration) -> bool {
+    inputs.may_add_blocking && owner.stages.iter().all(|stage| stage.facts.is_empty())
+}
+
+fn callback_warning(error: GeneralError) -> GeneralWarningKind {
+    match error {
+        GeneralError::InvalidAction | GeneralError::TaxonomyConflict => {
+            GeneralWarningKind::InvalidAction
+        }
+        GeneralError::UnsupportedStage
+        | GeneralError::MissingRequiredFact
+        | GeneralError::CapacityUnavailable => GeneralWarningKind::CallbackFailed,
+    }
+}
+
+fn add_warning(
+    warnings: &mut Vec<GeneralWarning>,
+    owner: &GeneralRegistration,
+    stage: GeneralStage,
+    receiver_index: Option<usize>,
+    kind: GeneralWarningKind,
+) -> Result<(), GeneralError> {
+    let required = warnings
+        .len()
+        .checked_add(1)
+        .ok_or(GeneralError::CapacityUnavailable)?;
+    reserve_slots(warnings, required)?;
+    warnings.push(GeneralWarning {
+        owner: owner.key,
+        stage,
+        receiver_index,
+        kind,
+    });
+    Ok(())
+}
+
+fn request_commit<'mask, D>(
+    invocation: Result<RequestOutcome<'mask, D>, GeneralError>,
+    within_work: bool,
+    owner: &GeneralRegistration,
+    stage: GeneralStage,
+    receiver_index: Option<usize>,
+    warnings: &mut Vec<GeneralWarning>,
+) -> Result<Option<Commit<'mask, D>>, GeneralExecutionError> {
+    let result = match invocation {
+        Err(GeneralError::CapacityUnavailable) => {
+            return Err(GeneralExecutionError::CapacityUnavailable);
+        }
+        Err(GeneralError::UnsupportedStage) => return Err(GeneralExecutionError::InvalidInput),
+        Err(error) => {
+            let kind = if error == GeneralError::MissingRequiredFact {
+                GeneralWarningKind::RequiredFactsUnavailable
+            } else {
+                callback_warning(error)
+            };
+            add_warning(warnings, owner, stage, receiver_index, kind)?;
+            return Ok(None);
+        }
+        Ok(RequestOutcome(result)) => result,
+    };
+    if !within_work {
+        add_warning(
+            warnings,
+            owner,
+            stage,
+            receiver_index,
+            GeneralWarningKind::WorkLimitExceeded,
+        )?;
+        return Ok(None);
+    }
+    match result {
+        Ok(commit) => Ok(Some(commit)),
+        Err(error) => {
+            add_warning(
+                warnings,
+                owner,
+                stage,
+                receiver_index,
+                callback_warning(error),
+            )?;
+            Ok(None)
+        }
+    }
+}
+
+fn committed_mask(
+    selection: Option<GeneralSelection<'_>>,
+    count: usize,
+) -> Result<Vec<bool>, GeneralError> {
+    let committed = selection.ok_or(GeneralError::InvalidAction)?;
+    let mut mask = identity(count)?;
+    mask.fill(false);
+    for index in committed.indices() {
+        *mask.get_mut(index).ok_or(GeneralError::InvalidAction)? = true;
+    }
+    Ok(mask)
+}
+
+fn copy_receiver<'a>(receiver: &ReceiverFacts<'a>) -> ReceiverFacts<'a> {
+    ReceiverFacts {
+        original_index: receiver.original_index,
+        requested: receiver.requested,
+        canonical: receiver.canonical,
+    }
+}
+
+fn same_receiver(left: &ReceiverFacts<'_>, right: &ReceiverFacts<'_>) -> bool {
+    left.original_index == right.original_index
+        && left.requested == right.requested
+        && left.canonical == right.canonical
+}
+
+fn validate_entries(
+    request: &BidRequest,
+    entries: &[RequestedEntryFacts<'_>],
+) -> Result<(), GeneralError> {
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.original_index != index
+            || entry.impression_index >= request.imp.len()
+            || entries.iter().take(index).any(|earlier| {
+                earlier.receiver.original_index == entry.receiver.original_index
+                    && !same_receiver(&earlier.receiver, &entry.receiver)
+            })
+        {
+            return Err(GeneralError::InvalidAction);
+        }
+    }
+    Ok(())
+}
+
+fn validate_impressions(request: &BidRequest, originals: &[usize]) -> Result<(), GeneralError> {
+    if originals.len() != request.imp.len()
+        || originals
+            .iter()
+            .enumerate()
+            .any(|(index, value)| originals.iter().take(index).any(|prior| prior == value))
+    {
+        return Err(GeneralError::InvalidAction);
+    }
+    Ok(())
+}
+
+fn visible_entries<'a>(
+    entries: &[RequestedEntryFacts<'a>],
+    keep: &[bool],
+    writer: bool,
+) -> Result<Vec<RequestedEntryFacts<'a>>, GeneralError> {
+    if entries.len() != keep.len() {
+        return Err(GeneralError::InvalidAction);
+    }
+    let mut visible = slots(entries.len())?;
+    for (entry, retained) in entries.iter().zip(keep) {
+        if writer || *retained {
+            visible.push(RequestedEntryFacts {
+                original_index: entry.original_index,
+                receiver: copy_receiver(&entry.receiver),
+                impression_index: entry.impression_index,
+            });
+        }
+    }
+    Ok(visible)
+}
+
+fn record_drops(
+    entries: &[RequestedEntryFacts<'_>],
+    before: &[bool],
+    after: &[bool],
+    owner: &GeneralRegistration,
+    warnings: &mut Vec<GeneralWarning>,
+) -> Result<(), GeneralError> {
+    if entries.len() != before.len() || before.len() != after.len() {
+        return Err(GeneralError::InvalidAction);
+    }
+    for (index, entry) in entries.iter().enumerate() {
+        let receiver = entry.receiver.original_index;
+        if entries
+            .iter()
+            .take(index)
+            .any(|prior| prior.receiver.original_index == receiver)
+        {
+            continue;
+        }
+        let was_live = entries
+            .iter()
+            .zip(before)
+            .any(|(row, retained)| row.receiver.original_index == receiver && *retained);
+        let remains = entries
+            .iter()
+            .zip(after)
+            .any(|(row, retained)| row.receiver.original_index == receiver && *retained);
+        if was_live && !remains {
+            add_warning(
+                warnings,
+                owner,
+                GeneralStage::ProcessedAuctionRequest,
+                Some(receiver),
+                GeneralWarningKind::PreDispatchDrop,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn array_len(fields: &Map<String, Value>, key: &str) -> usize {
+    fields
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+struct RequestBacking<'request> {
+    root: RootBacking<'request>,
+    scoped: Vec<ScopedImpression<'request>>,
+    media: Vec<ImpressionBacking>,
+    slots: Vec<ImpressionSlot>,
+    tids: Vec<ImpressionTid<'request>>,
+}
+
+impl<'request> RequestBacking<'request> {
+    fn new(
+        request: &'request BidRequest,
+        originals: &[usize],
+        included: &[usize],
+    ) -> Result<Self, GeneralError> {
+        validate_impressions(request, originals)?;
+        if included.iter().any(|index| !originals.contains(index)) {
+            return Err(GeneralError::InvalidAction);
+        }
+        let mut scoped = slots(originals.len())?;
+        let mut media = slots(originals.len())?;
+        let mut bindings = slots(originals.len())?;
+        for (request_index, (original_index, impression)) in
+            originals.iter().zip(&request.imp).enumerate()
+        {
+            if !included.contains(original_index) {
+                continue;
+            }
+            scoped.push(ScopedImpression {
+                original_index: *original_index,
+                impression,
+            });
+            let banner = impression.banner.as_ref().map(|value| &value.other);
+            media.push(ImpressionBacking {
+                banner_types: slots(banner.map_or(0, |fields| array_len(fields, "btype")))?,
+                banner_attributes: slots(banner.map_or(0, |fields| array_len(fields, "battr")))?,
+                video_attributes: slots(
+                    impression
+                        .video
+                        .as_ref()
+                        .map_or(0, |value| array_len(&value.other, "battr")),
+                )?,
+                audio_attributes: slots(
+                    impression
+                        .audio
+                        .as_ref()
+                        .map_or(0, |value| array_len(&value.other, "battr")),
+                )?,
+            });
+            bindings.push(ImpressionSlot {
+                original_index: *original_index,
+                request_index,
+            });
+        }
+        Ok(Self {
+            root: RootBacking {
+                advertiser_domains: slots(array_len(&request.other, "badv"))?,
+                app_bundles: slots(array_len(&request.other, "bapp"))?,
+                categories: slots(array_len(&request.other, "bcat"))?,
+            },
+            tids: slots(scoped.len())?,
+            scoped,
+            media,
+            slots: bindings,
+        })
+    }
+}
+
+fn impression_views<'a>(
+    scoped: &[ScopedImpression<'_>],
+    media: &'a mut [ImpressionBacking],
+) -> Result<Vec<ImpressionFacts<'a>>, GeneralError> {
+    if scoped.len() != media.len() {
+        return Err(GeneralError::InvalidAction);
+    }
+    let mut facts = slots(scoped.len())?;
+    for (slot, backing) in scoped.iter().zip(media) {
+        facts.push(impression_facts(
+            slot.original_index,
+            slot.impression,
+            backing,
+        )?);
+    }
+    Ok(facts)
+}
+
+struct CandidateBacking<'bid> {
+    domains: Option<Vec<&'bid str>>,
+    categories: Option<Vec<&'bid str>>,
+    taxonomy: Option<i64>,
+    attributes: Option<Vec<i64>>,
+}
+
+fn borrowed_strings<'a>(
+    fields: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<Vec<&'a str>>, GeneralError> {
+    let Some(values) = string_array(fields, key)? else {
+        return Ok(None);
+    };
+    let mut strings = slots(values.len())?;
+    for value in values {
+        strings.push(value.as_str().ok_or(GeneralError::InvalidAction)?);
+    }
+    Ok(Some(strings))
+}
+
+fn candidate_backing<'bid>(
+    bids: &[ScopedBid<'bid>],
+    receiver: Option<&ReceiverFacts<'_>>,
+) -> Result<Vec<CandidateBacking<'bid>>, GeneralError> {
+    let mut backing = slots(bids.len())?;
+    for (index, scoped) in bids.iter().enumerate() {
+        if receiver.is_some_and(|header| !same_receiver(header, &scoped.receiver))
+            || bids.iter().take(index).any(|earlier| {
+                earlier.original_index == scoped.original_index
+                    || (earlier.receiver.original_index == scoped.receiver.original_index
+                        && !same_receiver(&earlier.receiver, &scoped.receiver))
+            })
+        {
+            return Err(GeneralError::InvalidAction);
+        }
+        let fields = &scoped.bid.bid.other;
+        let attributes = code_array(fields, "attr", CodeSet::Attribute)?
+            .map(|values| -> Result<Vec<i64>, GeneralError> {
+                let mut codes = slots(values.len())?;
+                for value in values {
+                    codes.push(value.as_i64().ok_or(GeneralError::InvalidAction)?);
+                }
+                Ok(codes)
+            })
+            .transpose()?;
+        backing.push(CandidateBacking {
+            domains: borrowed_strings(fields, "adomain")?,
+            categories: borrowed_strings(fields, "cat")?,
+            taxonomy: category_taxonomy(fields)?,
+            attributes,
+        });
+    }
+    Ok(backing)
+}
+
+fn candidates<'a>(
+    bids: &'a [ScopedBid<'_>],
+    backing: &'a [CandidateBacking<'_>],
+    keep: &[bool],
+) -> Result<Vec<CandidateFacts<'a>>, GeneralError> {
+    if bids.len() != backing.len() || bids.len() != keep.len() {
+        return Err(GeneralError::InvalidAction);
+    }
+    let mut facts = slots(bids.len())?;
+    for ((scoped, storage), retained) in bids.iter().zip(backing).zip(keep) {
+        if !*retained {
+            continue;
+        }
+        facts.push(CandidateFacts {
+            original_index: scoped.original_index,
+            receiver: copy_receiver(&scoped.receiver),
+            impression_index: scoped.impression_index,
+            media: scoped.bid.media_type,
+            advertiser_domains: storage.domains.as_deref(),
+            categories: storage.categories.as_deref(),
+            taxonomy: storage.taxonomy,
+            attributes: storage.attributes.as_deref(),
+            deal_id: scoped.bid.bid.deal_id.as_deref(),
+        });
+    }
+    Ok(facts)
+}
+
+fn intersect_response(keep: &mut [bool], mask: &[bool]) -> Result<(), GeneralError> {
+    if keep.iter().filter(|retained| **retained).count() != mask.len() {
+        return Err(GeneralError::InvalidAction);
+    }
+    let mut selected = mask.iter();
+    for retained in keep.iter_mut().filter(|retained| **retained) {
+        *retained = *selected.next().ok_or(GeneralError::InvalidAction)?;
+    }
+    Ok(())
+}
+
+struct OwnedRoot {
+    domains: Option<Vec<String>>,
+    bundles: Option<Vec<String>>,
+    categories: Option<Vec<String>>,
+    taxonomy: Option<i64>,
+}
+
+struct OwnedBanner {
+    types: Option<Vec<i64>>,
+    attributes: Option<Vec<i64>>,
+}
+
+struct OwnedAttributes {
+    attributes: Option<Vec<i64>>,
+}
+
+struct OwnedImpression {
+    original_index: usize,
+    banner: Option<OwnedBanner>,
+    video: Option<OwnedAttributes>,
+    audio: Option<OwnedAttributes>,
+    has_native: bool,
+}
+
+// Only closed blocking fields survive a request stage. No request, protected
+// fact, arbitrary extension map or reference to call-local storage is retained.
+struct RetainedBlocking {
+    owner: &'static GeneralRegistration,
+    receiver_index: usize,
+    root: OwnedRoot,
+    impressions: Vec<OwnedImpression>,
+}
+
+fn owned_strings(values: Option<&[&str]>) -> Result<Option<Vec<String>>, GeneralError> {
+    let Some(source) = values else {
+        return Ok(None);
+    };
+    let mut owned = slots(source.len())?;
+    for value in source {
+        checked_allocation_capacity(
+            u64::try_from(value.len()).map_err(|_error| GeneralError::CapacityUnavailable)?,
+        )
+        .map_err(|_error| GeneralError::CapacityUnavailable)?;
+        owned.push((*value).to_owned());
+    }
+    Ok(Some(owned))
+}
+
+fn owned_codes(values: Option<&[i64]>) -> Result<Option<Vec<i64>>, GeneralError> {
+    let Some(source) = values else {
+        return Ok(None);
+    };
+    let mut owned = slots(source.len())?;
+    owned.extend_from_slice(source);
+    Ok(Some(owned))
+}
+
+impl OwnedImpression {
+    fn capture(facts: ImpressionFacts<'_>) -> Result<Self, GeneralError> {
+        let banner = facts
+            .banner
+            .map(|banner| -> Result<OwnedBanner, GeneralError> {
+                Ok(OwnedBanner {
+                    types: owned_codes(banner.types)?,
+                    attributes: owned_codes(banner.attributes)?,
+                })
+            })
+            .transpose()?;
+        let video = facts
+            .video
+            .map(|video| -> Result<OwnedAttributes, GeneralError> {
+                Ok(OwnedAttributes {
+                    attributes: owned_codes(video.attributes)?,
+                })
+            })
+            .transpose()?;
+        let audio = facts
+            .audio
+            .map(|audio| -> Result<OwnedAttributes, GeneralError> {
+                Ok(OwnedAttributes {
+                    attributes: owned_codes(audio.attributes)?,
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            original_index: facts.original_index,
+            banner,
+            video,
+            audio,
+            has_native: facts.has_native,
+        })
+    }
+
+    fn facts(&self) -> ImpressionFacts<'_> {
+        ImpressionFacts {
+            original_index: self.original_index,
+            banner: self.banner.as_ref().map(|media| BannerBlocks {
+                types: media.types.as_deref(),
+                attributes: media.attributes.as_deref(),
+            }),
+            video: self.video.as_ref().map(|media| AttributeBlocks {
+                attributes: media.attributes.as_deref(),
+            }),
+            audio: self.audio.as_ref().map(|media| AttributeBlocks {
+                attributes: media.attributes.as_deref(),
+            }),
+            has_native: self.has_native,
+        }
+    }
+}
+
+impl RetainedBlocking {
+    fn same_key(&self, other: &Self) -> bool {
+        ptr::eq(self.owner, other.owner) && self.receiver_index == other.receiver_index
+    }
+
+    fn capture(
+        owner: &'static GeneralRegistration,
+        receiver_index: usize,
+        request: &BidRequest,
+        originals: &[usize],
+        included: &[usize],
+    ) -> Result<Self, GeneralError> {
+        let mut backing = RequestBacking::new(request, originals, included)?;
+        let root_facts = root_blocks(request, &mut backing.root)?;
+        let root = OwnedRoot {
+            domains: owned_strings(root_facts.advertiser_domains)?,
+            bundles: owned_strings(root_facts.app_bundles)?,
+            categories: owned_strings(root_facts.categories)?,
+            taxonomy: root_facts.taxonomy,
+        };
+        let facts = impression_views(&backing.scoped, &mut backing.media)?;
+        let mut impressions = slots(facts.len())?;
+        for fact in facts {
+            impressions.push(OwnedImpression::capture(fact)?);
+        }
+        Ok(Self {
+            owner,
+            receiver_index,
+            root,
+            impressions,
+        })
+    }
+}
+
+fn retained_processed(
+    owner: &'static GeneralRegistration,
+    request: &BidRequest,
+    entries: &[RequestedEntryFacts<'_>],
+) -> Result<Vec<RetainedBlocking>, GeneralError> {
+    let originals = original_indices(request.imp.len())?;
+    let mut retained = slots(entries.len())?;
+    for (index, entry) in entries.iter().enumerate() {
+        let receiver_index = entry.receiver.original_index;
+        if entries
+            .iter()
+            .take(index)
+            .any(|prior| prior.receiver.original_index == receiver_index)
+        {
+            continue;
+        }
+        let mut included = slots(entries.len())?;
+        included.extend(
+            entries
+                .iter()
+                .filter(|row| row.receiver.original_index == receiver_index)
+                .map(|row| row.impression_index),
+        );
+        retained.push(RetainedBlocking::capture(
+            owner,
+            receiver_index,
+            request,
+            &originals,
+            &included,
+        )?);
+    }
+    Ok(retained)
+}
+
+struct BlockingBacking<'state> {
+    state: &'state RetainedBlocking,
+    domains: Option<Vec<&'state str>>,
+    bundles: Option<Vec<&'state str>>,
+    categories: Option<Vec<&'state str>>,
+    impressions: Vec<ImpressionFacts<'state>>,
+}
+
+fn string_refs(values: Option<&[String]>) -> Result<Option<Vec<&str>>, GeneralError> {
+    let Some(source) = values else {
+        return Ok(None);
+    };
+    let mut references = slots(source.len())?;
+    references.extend(source.iter().map(String::as_str));
+    Ok(Some(references))
+}
+
+fn blocking_backing<'state>(
+    states: &'state [RetainedBlocking],
+    owner: &GeneralRegistration,
+) -> Result<Vec<BlockingBacking<'state>>, GeneralError> {
+    let mut backing = slots(
+        states
+            .iter()
+            .filter(|state| ptr::eq(state.owner, owner))
+            .count(),
+    )?;
+    for state in states.iter().filter(|state| ptr::eq(state.owner, owner)) {
+        let mut impressions = slots(state.impressions.len())?;
+        impressions.extend(state.impressions.iter().map(OwnedImpression::facts));
+        backing.push(BlockingBacking {
+            state,
+            impressions,
+            domains: string_refs(state.root.domains.as_deref())?,
+            bundles: string_refs(state.root.bundles.as_deref())?,
+            categories: string_refs(state.root.categories.as_deref())?,
+        });
+    }
+    Ok(backing)
+}
+
+fn blocking_views<'a>(
+    backing: &'a [BlockingBacking<'_>],
+) -> Result<Vec<OwnBlockingState<'a>>, GeneralError> {
+    let mut states = slots(backing.len())?;
+    for row in backing {
+        states.push(OwnBlockingState {
+            receiver_index: row.state.receiver_index,
+            root: RootBlocks {
+                advertiser_domains: row.domains.as_deref(),
+                app_bundles: row.bundles.as_deref(),
+                categories: row.categories.as_deref(),
+                taxonomy: row.state.root.taxonomy,
+            },
+            impressions: &row.impressions,
+        });
+    }
+    Ok(states)
 }
 
 fn plan_entries(plan: &GeneralPlan) -> impl Iterator<Item = &'static GeneralRegistration> + '_ {
@@ -316,9 +1646,10 @@ mod tests {
         CatalogStorage, QualifiedCatalogContribution,
     };
     use auctioneer_provider::general::{
-        AuctionDecision, GeneralError, GeneralModule, GeneralPlan, GeneralRegistration,
-        GeneralStageRegistration, Precision, ProcessedActions, ProcessedFacts, RawResponseActions,
-        RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts,
+        AuctionDecision, BidderActions, BidderFacts, BlockingAddition, GeneralError, GeneralModule,
+        GeneralPlan, GeneralRegistration, GeneralStageRegistration, Precision, ProcessedActions,
+        ProcessedFacts, RawResponseActions, RawResponseFacts, ReceiverDecision, ReceiverFacts,
+        RequestedEntryFacts,
     };
     use auctioneer_provider::module_resources::{
         GeneralStageCounts, ModuleApplicabilityDomain, ModuleResourceEnvelope,
@@ -474,17 +1805,12 @@ mod tests {
         _facts: &ProcessedFacts<'_>,
         actions: &mut dyn ProcessedActions,
     ) -> Result<AuctionDecision, GeneralError> {
-        actions.add_blocking(
-            auctioneer_provider::general::BlockingAddition::AdvertiserDomains(&[
-                "fake_valid.example",
-            ]),
-        )?;
-        let _ignored: Result<(), GeneralError> = actions.add_blocking(
-            auctioneer_provider::general::BlockingAddition::BannerTypes {
+        actions.add_blocking(BlockingAddition::AdvertiserDomains(&["fake_valid.example"]))?;
+        let _ignored: Result<(), GeneralError> =
+            actions.add_blocking(BlockingAddition::BannerTypes {
                 impression_index: usize::MAX,
                 values: &[1],
-            },
-        );
+            });
         Ok(AuctionDecision::Continue)
     }
 
@@ -665,27 +1991,32 @@ mod tests {
             }
         }
         let costs = crate::scrub::construction_costs();
+        let limits = RequestConstructionLimits {
+            max_nodes: u64::MAX,
+            max_serialized_bytes: u64::MAX,
+            reusable_scratch_bytes: costs.reusable_scratch_bytes,
+            retained_per_scope_bytes: costs.retained_per_scope_bytes,
+        };
         GeneralExecution {
-            _plan: checked,
-            _settings: None,
-            _clock: clock,
-            _deadline: AuctionDeadline {
+            plan: checked,
+            settings: None,
+            clock,
+            deadline: AuctionDeadline {
                 deadline_at: deadline,
                 source: TmaxSource::HostDefault,
             },
-            _request_timing: Some(timing()),
-            _keep_bits: IpKeepBits { v4: 24, v6: 56 },
-            limits: RequestConstructionLimits {
-                max_nodes: u64::MAX,
-                max_serialized_bytes: u64::MAX,
-                reusable_scratch_bytes: costs.reusable_scratch_bytes,
-                retained_per_scope_bytes: costs.retained_per_scope_bytes,
-            },
+            request_timing: Some(timing()),
+            keep_bits: IpKeepBits { v4: 24, v6: 56 },
+            limits,
+            receiver_limits: limits,
             projection: ProjectionBinding::ComponentControl,
-            _maximum_sync_duration: Duration::from_millis(17),
-            _instances: instances,
-            _disclosures: disclosures,
-            _initialized: ready,
+            maximum_sync_duration: Duration::from_millis(17),
+            instances,
+            disclosures,
+            initialized: ready,
+            blocking: Vec::new(),
+            pending_processed: None,
+            pending_receiver: None,
         }
     }
 
@@ -960,6 +2291,7 @@ mod tests {
             request_timing: Some(timing()),
             keep_bits: IpKeepBits { v4: 24, v6: 56 },
             limits: control.limits,
+            receiver_limits: control.receiver_limits,
             projection_receipt: &receipt,
         });
         assert_eq!(
@@ -1296,5 +2628,204 @@ mod tests {
             ReceiverDecision::RejectReceiver
         );
         assert_eq!(serde_json::to_value(&input).unwrap(), before);
+    }
+
+    #[test]
+    fn driver_expiry_preserves_earlier_processed_commits_and_warnings() {
+        let checked = plan([&[1, 0, 2], &[], &[], &[], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let deadline = future(&clock);
+        let remaining = deadline
+            .checked_duration_since(clock.now_monotonic())
+            .unwrap();
+        let expiring = |_facts: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
+            actions.exclude(&[1])?;
+            clock.advance(remaining);
+            Ok(AuctionDecision::Continue)
+        };
+        let instances = GeneralInstances::component_controls(vec![
+            (&OWNERS[1], writer(None)),
+            (&OWNERS[0], mask(None)),
+            (
+                &OWNERS[2],
+                Box::new(FakeGeneral {
+                    processed: Some(&expiring),
+                    ..FakeGeneral::default()
+                }),
+            ),
+        ]);
+        let mut execution = component_driver(&checked, &clock, deadline, false, instances);
+        let mut input = request();
+        assert!(input.other.get("badv").is_none());
+        assert_eq!(entries().len(), 2);
+        assert_eq!(
+            execution.processed(
+                &mut input,
+                &entries(),
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host::default()
+            ),
+            Err(GeneralExecutionError::Expired)
+        );
+        assert_eq!(input.other["badv"], json!(["fake_first", "fake_second"]));
+        let committed = execution.take_processed_outcome().unwrap();
+        assert_eq!(committed.decision, ProcessedDecision::Continue);
+        assert_eq!(committed.keep, [false, true]);
+        warning(
+            &committed.warnings,
+            "fake_driver_mask",
+            GeneralStage::ProcessedAuctionRequest,
+            GeneralWarningKind::PreDispatchDrop,
+        );
+        let [prior_warning] = committed.warnings.as_slice() else {
+            panic!("one prior warning expected");
+        };
+        assert_eq!(prior_warning.receiver_index, Some(3));
+        assert_eq!(execution.take_processed_outcome(), None);
+    }
+
+    #[test]
+    fn driver_expiry_preserves_earlier_receiver_commits_and_warnings() {
+        let checked = plan([&[], &[7, 5, 2], &[], &[], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let deadline = future(&clock);
+        let remaining = deadline
+            .checked_duration_since(clock.now_monotonic())
+            .unwrap();
+        let failing = |_facts: &BidderFacts<'_>, _actions: &mut dyn BidderActions| {
+            Err(GeneralError::UnsupportedStage)
+        };
+        let expiring = |_facts: &BidderFacts<'_>, _actions: &mut dyn BidderActions| {
+            clock.advance(remaining);
+            Ok(ReceiverDecision::RejectReceiver)
+        };
+        let instances = GeneralInstances::component_controls(vec![
+            (&OWNERS[7], receiver_writer(None)),
+            (
+                &OWNERS[5],
+                Box::new(FakeGeneral {
+                    bidder: Some(&failing),
+                    ..FakeGeneral::default()
+                }),
+            ),
+            (
+                &OWNERS[2],
+                Box::new(FakeGeneral {
+                    bidder: Some(&expiring),
+                    ..FakeGeneral::default()
+                }),
+            ),
+        ]);
+        let mut execution = component_driver(&checked, &clock, deadline, true, instances);
+        let mut input = request();
+        assert!(input.other.get("badv").is_none());
+        assert_eq!(
+            execution.receiver(&mut input, receiver(), &[0], disclosure(GeoMode::Pass)),
+            Err(GeneralExecutionError::Expired)
+        );
+        assert_eq!(input.other["badv"], json!(["fake_first"]));
+        let committed = execution.take_receiver_outcome().unwrap();
+        assert_eq!(committed.decision, ReceiverDecision::Continue);
+        warning(
+            &committed.warnings,
+            "fake_driver_final",
+            GeneralStage::BidderRequest,
+            GeneralWarningKind::CallbackFailed,
+        );
+        let [prior_warning] = committed.warnings.as_slice() else {
+            panic!("one prior warning expected");
+        };
+        assert_eq!(prior_warning.receiver_index, Some(3));
+        assert_eq!(execution.take_receiver_outcome(), None);
+    }
+
+    #[test]
+    fn driver_derived_reads_keep_inactive_stages_and_required_fact_skips() {
+        let checked = plan([&[6, 4], &[], &[], &[], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        for (denied, expected_geo) in [(None, true), (Some("fake_driver_precise"), false)] {
+            let mut execution = driver(&checked, &clock);
+            let mut input = request();
+            input.user = None;
+            assert!(input.user.is_none());
+            let outcome = execution
+                .processed(
+                    &mut input,
+                    &entries(),
+                    &PrivacyContext::allow_all_no_scrub(),
+                    &Host {
+                        denied,
+                        ..Host::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(outcome.decision, ProcessedDecision::Continue);
+            assert_eq!(outcome.keep, [true, true]);
+            let reads = execution.derived_reads();
+            assert!(reads.ids());
+            assert!(!reads.user_fpd());
+            assert!(!reads.tids());
+            assert_eq!(reads.exact_geo(), expected_geo);
+        }
+    }
+
+    #[test]
+    fn driver_root_and_receiver_limits_remain_independent() {
+        let checked = plan([&[1], &[7], &[], &[], &[]]);
+        let clock = FakeClock::new(time::OffsetDateTime::UNIX_EPOCH);
+        let mut execution = driver(&checked, &clock);
+        execution.receiver_limits.max_serialized_bytes = 0;
+        let mut input = request();
+        assert!(input.other.get("badv").is_none());
+        let processed = execution
+            .processed(
+                &mut input,
+                &entries(),
+                &PrivacyContext::allow_all_no_scrub(),
+                &Host::default(),
+            )
+            .unwrap();
+        assert_eq!(processed.decision, ProcessedDecision::Continue);
+        assert_eq!(processed.keep, [true, true]);
+        assert!(processed.warnings.is_empty());
+        assert_eq!(input.other["badv"], json!(["fake_first", "fake_second"]));
+        assert_eq!(execution.blocking.len(), 2);
+        let first_state = execution
+            .blocking
+            .iter()
+            .find(|state| state.receiver_index == 3)
+            .unwrap();
+        assert!(std::ptr::eq(first_state.owner, &OWNERS[1]));
+        assert_eq!(
+            first_state
+                .root
+                .domains
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["fake_first", "fake_second"]
+        );
+        assert_eq!(
+            execution.receiver(&mut input, receiver(), &[0], disclosure(GeoMode::Pass)),
+            Err(GeneralExecutionError::CapacityUnavailable)
+        );
+        assert_eq!(input.other["badv"], json!(["fake_first", "fake_second"]));
+        let mut receiver_only = ready_driver(&checked, &clock, future(&clock));
+        receiver_only.limits.max_serialized_bytes = 0;
+        let mut receiver_input = request();
+        assert!(receiver_input.other.get("badv").is_none());
+        let received = receiver_only
+            .receiver(
+                &mut receiver_input,
+                receiver(),
+                &[0],
+                disclosure(GeoMode::Pass),
+            )
+            .unwrap();
+        assert_eq!(received.decision, ReceiverDecision::Continue);
+        assert!(received.warnings.is_empty());
+        assert_eq!(receiver_input.other["badv"], json!(["fake_first"]));
     }
 }

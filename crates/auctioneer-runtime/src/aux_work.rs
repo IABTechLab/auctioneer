@@ -272,13 +272,7 @@ impl AuxWorkDerived {
         &'a self,
         budget: &'a AuxWorkBudget,
     ) -> Result<AuxWorkReservation<'a>, AuxWorkError> {
-        budget
-            .in_use
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-                held.checked_add(self.peak_bytes)
-                    .filter(|total| *total <= budget.limit)
-            })
-            .map_err(|_held| AuxWorkError::Exhausted)?;
+        budget.reserve_bytes(self.peak_bytes)?;
         Ok(AuxWorkReservation {
             budget,
             derived: self,
@@ -593,8 +587,24 @@ impl AuxWorkBudget {
             return Err(AuxWorkError::InvalidPeak);
         }
         checked_buffer_capacity(peak_bytes)?;
-        // Tests-first refusal: no debit or unbacked receipt escapes.
-        Err(AuxWorkError::Exhausted)
+        self.reserve_bytes(peak_bytes)?;
+        Ok(OwnedAuxWorkReservation {
+            budget: Arc::clone(self),
+            peak_bytes,
+        })
+    }
+
+    fn reserve_bytes(&self, bytes: u64) -> Result<(), AuxWorkError> {
+        self.in_use
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                held.checked_add(bytes).filter(|total| *total <= self.limit)
+            })
+            .map(|_prior| ())
+            .map_err(|_held| AuxWorkError::Exhausted)
+    }
+
+    fn release_bytes(&self, bytes: u64) {
+        self.in_use.fetch_sub(bytes, Ordering::AcqRel);
     }
 }
 
@@ -620,9 +630,7 @@ impl OwnedAuxWorkReservation {
 )]
 impl Drop for OwnedAuxWorkReservation {
     fn drop(&mut self) {
-        self.budget
-            .in_use
-            .fetch_sub(self.peak_bytes, Ordering::AcqRel);
+        self.budget.release_bytes(self.peak_bytes);
     }
 }
 
@@ -698,9 +706,7 @@ impl AuxWorkReservation<'_> {
 )]
 impl Drop for AuxWorkReservation<'_> {
     fn drop(&mut self) {
-        self.budget
-            .in_use
-            .fetch_sub(self.derived.peak_bytes, Ordering::AcqRel);
+        self.budget.release_bytes(self.derived.peak_bytes);
     }
 }
 
@@ -761,9 +767,9 @@ mod tests {
             let _receipt = owned;
             pending::<()>().await;
         };
-        let mut work = Box::pin(work);
-        assert!(work.as_mut().now_or_never().is_none());
-        drop(work);
+        let mut pending_work = Box::pin(work);
+        assert!(pending_work.as_mut().now_or_never().is_none());
+        drop(pending_work);
         assert!(observer.upgrade().is_none());
     }
 

@@ -1,18 +1,17 @@
 //! Borrowed module transport adapter over the host's existing outbound owners.
 
 use super::BoundedFetch;
-use super::wave::WaveHost;
+use super::wave::{WaveHost, drive_until};
 use async_trait::async_trait;
 use auctioneer_config_data::modules::Role;
 use auctioneer_exchange::module_transport::ModuleTransport;
 use auctioneer_exchange::{BidderCall, BidderCallResult, FanoutInternalError};
 use auctioneer_runtime::{MonotonicInstant, StreamGate};
-use std::future::{Future, ready};
 use std::sync::Arc;
 
 /// Borrows one existing bounded fetch and its shared stream/decode owners.
 /// Construction neither opens a client nor supplies qualification or funding.
-/// The tests-first adapter refuses transport until its hosted RED checkpoint.
+/// Every call retains the same response caps and absolute wave cutoff.
 pub struct ModuleTransportAdapter<'host> {
     fetch: &'host BoundedFetch,
     gate: &'host Arc<StreamGate>,
@@ -58,17 +57,22 @@ impl ModuleTransport for ModuleTransportAdapter<'_> {
 }
 
 /// One neutral drive for borrowed adapters and the existing owned wave host.
-/// The tests-first boundary refuses before touching any shared host owner.
-pub(crate) fn drive_modules<'host>(
-    _role: Role,
+/// General refuses before reading clocks or touching shared capacity.
+pub(crate) async fn drive_modules(
+    role: Role,
     _key: &'static str,
-    _calls: Vec<BidderCall>,
-    _cutoff: MonotonicInstant,
-    _fetch: &'host BoundedFetch,
-    _gate: &'host Arc<StreamGate>,
-    _host: WaveHost<'host>,
-) -> impl Future<Output = Result<Vec<BidderCallResult>, FanoutInternalError>> + 'host {
-    ready(Err(FanoutInternalError::NoOutboundCapability))
+    calls: Vec<BidderCall>,
+    cutoff: MonotonicInstant,
+    fetch: &BoundedFetch,
+    gate: &Arc<StreamGate>,
+    host: WaveHost<'_>,
+) -> Result<Vec<BidderCallResult>, FanoutInternalError> {
+    match role {
+        Role::General => Err(FanoutInternalError::NoOutboundCapability),
+        Role::Enrichment | Role::Analytics => {
+            drive_until(calls, cutoff, host, fetch, fetch.limits(), gate).await
+        }
+    }
 }
 
 #[cfg(test)]

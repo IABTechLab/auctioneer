@@ -29,19 +29,31 @@ pub struct AuctionOutcome {
     winners: Vec<Option<Winner>>,
     response: ResponseInput,
     debug: Option<serde_json::Value>,
+    general_rejected: bool,
 }
 
 impl AuctionOutcome {
     #[cfg(test)]
     pub(crate) fn general_rejection(
-        _request: &BidRequest,
-        _response: ResponseInput,
-        _debug: Option<serde_json::Value>,
+        request: &BidRequest,
+        response: ResponseInput,
+        debug: Option<serde_json::Value>,
     ) -> Result<Self, AuctionError> {
-        // Tests-first refusal cannot accidentally credit a rejected auction.
-        Err(AuctionError::Internal(
-            "module execution is unavailable".into(),
-        ))
+        Self::new(request, response, None, debug)?.into_general_rejection()
+    }
+
+    pub(crate) fn into_general_rejection(mut self) -> Result<Self, AuctionError> {
+        if self.winners.iter().any(Option::is_some)
+            || self.response.bundles.values().any(|bundle| {
+                bundle.dispatched || !bundle.bids.is_empty() || bundle.browser_auctions.is_some()
+            })
+        {
+            return Err(AuctionError::Internal(
+                "invalid general rejection boundary".into(),
+            ));
+        }
+        self.general_rejected = true;
+        Ok(self)
     }
 
     /// The caller has already admitted identifier and selection storage through
@@ -73,12 +85,19 @@ impl AuctionOutcome {
             winners: winners.unwrap_or_else(|| vec![None; request.imp.len()]),
             response,
             debug,
+            general_rejected: false,
         })
     }
 
     #[must_use]
     pub fn request_id(&self) -> &str {
         &self.request_id
+    }
+
+    /// Explicit pre-dispatch policy rejection, not an inferred empty result.
+    #[must_use]
+    pub const fn is_general_rejected(&self) -> bool {
+        self.general_rejected
     }
 
     #[must_use]
@@ -130,6 +149,10 @@ impl AuctionOutcome {
         let mut response = build_response(self.response)
             .map_err(|error| AuctionError::Internal(format!("build_response: {error}")))?;
         response.id = self.request_id;
+        if self.general_rejected {
+            response.nbr = Some(0);
+            response.cur.clear();
+        }
         if let Some(debug) = self.debug
             && let Some(ext) = response
                 .ext

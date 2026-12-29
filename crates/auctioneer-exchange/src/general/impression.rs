@@ -4,14 +4,14 @@ use super::blocking::{CodeSet, code_array};
 use auctioneer_openrtb::types::bid_request::Imp;
 use auctioneer_provider::general::{AttributeBlocks, BannerBlocks, GeneralError, ImpressionFacts};
 
-struct ImpressionBacking {
-    banner_types: Vec<i64>,
-    banner_attributes: Vec<i64>,
-    video_attributes: Vec<i64>,
-    audio_attributes: Vec<i64>,
+pub(super) struct ImpressionBacking {
+    pub(super) banner_types: Vec<i64>,
+    pub(super) banner_attributes: Vec<i64>,
+    pub(super) video_attributes: Vec<i64>,
+    pub(super) audio_attributes: Vec<i64>,
 }
 
-fn impression_facts<'view>(
+pub(super) fn impression_facts<'view>(
     original_index: usize,
     impression: &Imp,
     backing: &'view mut ImpressionBacking,
