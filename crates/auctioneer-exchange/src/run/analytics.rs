@@ -124,6 +124,15 @@ pub(super) enum AnalyticsProjectionError {
 pub(super) fn project_terminal(
     input: &AnalyticsTerminalInput<'_>,
 ) -> Result<Option<AnalyticsProjection>, AnalyticsProjectionError> {
+    let _activation_inputs = (
+        input.privacy,
+        input.reads,
+        input.host_restrictions,
+        input.winners,
+        input.general_rejected,
+        input.request_started,
+        input.now,
+    );
     validate_storage(input)?;
     // Tests-first refusal: no grant, summary, factory, request or handoff is built.
     Err(AnalyticsProjectionError::Unavailable)
@@ -152,6 +161,7 @@ fn bounded_slots<T>(count: usize) -> Result<(), AnalyticsProjectionError> {
         })
         .ok_or(AnalyticsProjectionError::CapacityUnavailable)?;
     checked_allocation_capacity(bytes)
+        .map(|_layout| ())
         .map_err(|_error| AnalyticsProjectionError::CapacityUnavailable)
 }
 
