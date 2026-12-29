@@ -239,6 +239,13 @@ duplicate recipient identity in operator settings or a
 parallel metadata/provenance catalog. A manifest cannot grant privacy, fund
 itself or qualify serving on a target.
 
+For module manifests, `[endpoint.fields]` is reserved declaration metadata:
+discovery validates its syntax, but this version neither expands it nor uses
+it to select a transport destination. Authors must not rely on those fields.
+The owner's typed `configured_endpoint` remains the sole destination resolver;
+any future placeholder support needs a reviewed implementation of that same
+resolver boundary, not an alternate endpoint path.
+
 ### Discovery, typed settings and shared tests
 
 Build-time discovery reads the committed bidder, enrichment, analytics and
@@ -511,7 +518,9 @@ while preserving all old cases and zero/missing/duplicate-case refusals.
 Update the filtered resource-run census only for those added names; retain
 the original allocation oracles and child source/output/scratch/time bounds.
 The existing `bidder_settings_compile` module still owns narrower compiler
-consumers; its no-feature, provider-only build is not the runtime route.
+consumers; its provider-only build linking populated module owners explicitly
+enables `test-support`. Its other narrower builds remain no-feature builds.
+Neither compiler build is the runtime route.
 General composition/stage controls use the copied-core route rather than
 assuming ordinary exchange `tests/run_auction` has a discovered General owner.
 Compiler-only construction or standalone callback forwarding cannot substitute
@@ -847,6 +856,11 @@ return a static literal. The engine-bound module validator rechecks the existing
 URL safety policy and requires equality of the full canonical URL, including
 path/query, to that captured literal. This checkpoint grants no arbitrary
 redirect, alternate endpoint, module-selected validator or bidder identity.
+The module sink also refuses raw metadata whose spelling differs from the
+parsed canonical URL before destination-policy or body callbacks. Thus the
+dispatchable request retains exactly the URL that was compared, rather than
+a dot-segment or percent-encoded-dot spelling normalized only for validation.
+Bidder construction retains its existing URL bytes and policy.
 Any later reviewed endpoint expansion must stay inside this same owned
 resolver/validator boundary, not bypass it through module request metadata.
 
@@ -1580,7 +1594,11 @@ checks are not a universal funding backstop. RTD likewise needs its declared
 installed funding and limits; absent mandatory owners never imply spare space.
 
 Maintainer clarification, 2026-12-28: physical target certification remains
-with the existing downstream target owners. This PR must finish the live
+with #72 for native, #73 for Fastly, #74 for Cloudflare and #75 for hosted
+Spin. Production modules stay refused on each target until its owner issue
+accepts the module contribution; that target supplies no accepted module
+qualification before then. Bounded test-host simulations are not production
+certification or permission to promote an adapter. This PR must finish the live
 controllers against explicit host-supplied qualified resource facts, not wait
 for those target certifications or imply that linking/testing certifies a
 target. Bind those facts to the applicable target/build, the discovered
@@ -1619,7 +1637,8 @@ expectations, aliases or default numbers are admitted.
 
 Refusal precedence is absent record, zero synchronous/stack applicability,
 envelope mismatch, record/expected coverage mismatch, invalid or unlinked
-expected coverage, then the existing catalog aggregation refusals. Reuse
+expected coverage, applicability-domain identity/validity refusals, then the
+existing catalog aggregation refusals. Reuse
 `aggregate_catalog_costs` for build/source/qualification identity, mandatory
 owners, storage sharing and checked totals. The one complete Context owner
 must include pre-existing context plus module plan/settings/instance/view/

@@ -3639,3 +3639,59 @@ population and full matrix; no measured duration improvement is claimed.
   current-head CI. Keep #69 open until all its acceptance is delivered; #85,
   real integrations and host-owned prerequisites are not closed by implication.
   Merge only under the Creator skill's separate current-head user/approval gates.
+
+### Batched Review Controls, 2026-12-29
+
+Preserve the existing same-PR contract and full hosted matrix. New review
+controls stay in their current inline/source/compiler owners; no extra target,
+job, dependency, runtime setting, limit, reservation or workload is introduced.
+Publish the real module-sink URL controls before enforcing the canonical
+spelling rule, and require their hosted assertion RED before that fix.
+Correct logic receiving additional coverage is not deliberately broken merely
+to manufacture RED, and no unexecuted mutation is claimed as killed.
+
+- Exercise literal and percent-encoded dot segments through the actual module
+  sink. An accepted canonical sibling retains the exact compared URL and body;
+  the differing raw spelling must refund its slot and invoke no destination or
+  body callback. Independently prove bidder requests retain both original
+  spellings. Keep the one shared reserve/build/validate/body/commit algorithm.
+- Check Analytics and General contract coverage independently with both linked
+  owners and all numeric dimensions fitting. Selecting covered A is accepted;
+  selecting unqualified B refuses. Measure five distinct nonzero General stage
+  populations, with literal counts 1/2/3/4/5. A private catalogue-injection
+  helper shares the unchanged production measurement algorithm; actual compiled
+  consumers still exercise the public discovery-bound entrypoint.
+- Exercise `QualifiedModuleResources::admit_demand` in the linked copied-core
+  consumer: equality, exceeded domain with unchanged Context, and exceeded
+  Context floor with an otherwise fitting domain. The synthetic records remain
+  matching-only; they are never installed as executable qualification.
+- Give one generated settings owner two optional string-list fields of
+  different lengths. Assert selected/none/all/sibling counts and initialized
+  bytes before and after projection and authoring-owner destruction, retaining
+  every existing consumer, assertion and allocation variant.
+- Check missing dimension values and arithmetic overflow separately from the
+  `isize` allocation ceiling, including a product that fits in `u64` but not
+  allocation capacity. Exercise diagnostics through both the module owner and
+  borrowed sink, including commit/discard without spending a call slot.
+- Put a foreign receiver only in a later raw candidate, independently for its
+  index, requested key and canonical key. Keep the matching first candidate,
+  unchanged scratch/non-invocation assertions and adjacent valid invocation.
+- Run unmutated re-rendered `run` and `split` syntax through the exact same
+  rehashed semantic chain used by the participation-refusal controls, at zero
+  and one attempts. Compare mutated bytes/digests to an equally re-rendered
+  baseline, not formatted original text. Preserve every semantic refusal,
+  source owner and `CommonSourceComplete` gate. A failed positive must be
+  repaired, never recast as evidence that mutations were rejected.
+- Review the extension-only participation-serialization cleanup against the
+  existing grouping and caller controls; do not copy media payload just to
+  inspect impression extensions or relax any source/work bound.
+- Keep the checked optional General plan's boxing improvement with the later
+  live-owner change, before final macOS capture. Do not redo a compiler capture
+  solely for that nit or infer its heap funding from the smaller inline slot.
+
+The same spec now names physical target owners #72 (native), #73 (Fastly),
+#74 (Cloudflare) and #75 (hosted Spin), and preserves their production-activation
+gates. It also distinguishes the populated `test-support` compiler consumer,
+records domain checks in refusal precedence, documents reserved module endpoint
+fields, and corrects the bidder/module shared-sink descriptions. These doc
+repairs do not close live controller, funding or post-egress acceptance.

@@ -152,9 +152,10 @@ impl ModuleRequestSink<'_, '_> {
 mod tests {
     use super::ModuleRequestConstruction;
     use crate::{
-        BidderName, BidderRequestInfo, CallBudget, CappedWriter, EndpointRejectReason,
-        EndpointValidator, EntryPoint, MAX_RETAINED_SINK_ERRORS, ModuleEndpointValidator,
-        OutboundBuildError, OutboundRequestMetaBuilder, OutboundRequestSink, SinkAbort, SinkLimits,
+        BidderName, BidderRequestInfo, CallBudget, CappedWriter, ConstructionDiagnostic,
+        EndpointRejectReason, EndpointValidator, EntryPoint, MAX_RETAINED_SINK_ERRORS,
+        ModuleEndpointValidator, OutboundBuildError, OutboundRequestMetaBuilder,
+        OutboundRequestSink, SinkAbort, SinkLimits,
     };
     use std::{cell::Cell, mem};
 
@@ -163,12 +164,13 @@ mod tests {
     struct Destination {
         calls: Cell<u32>,
         reject: bool,
+        expected: &'static str,
     }
 
     impl Destination {
         fn observe(&self, url: &url::Url) {
             self.calls.set(self.calls.get().checked_add(1).unwrap());
-            assert_eq!(url.as_str(), URL);
+            assert_eq!(url.as_str(), self.expected);
         }
     }
 
@@ -197,6 +199,7 @@ mod tests {
         Destination {
             calls: Cell::new(0),
             reject,
+            expected: URL,
         }
     }
 
@@ -302,6 +305,151 @@ mod tests {
         assert!(result.accepted.is_empty());
         assert_eq!(result.errors.len(), 1);
         assert_eq!(result.rejected_call_count, 0);
+    }
+
+    fn assert_noncanonical_module_url_refused(raw: &str) {
+        const CANONICAL: &str = "https://module.example.test/context?q=1";
+        assert_ne!(raw, CANONICAL);
+        assert_eq!(url::Url::parse(raw).unwrap().as_str(), CANONICAL);
+        let budget = CallBudget::new(2);
+        let policy = Destination {
+            expected: CANONICAL,
+            ..destination(false)
+        };
+        let mut owner = ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
+        owner
+            .as_sink()
+            .push_request(
+                |builder| {
+                    builder.set_method("POST")?;
+                    builder.set_url(CANONICAL)
+                },
+                body,
+            )
+            .unwrap();
+        assert_eq!(owner.accepted_count(), 1);
+        assert_eq!(budget.remaining(), 1);
+        assert_eq!(policy.calls.get(), 1);
+
+        let body_called = Cell::new(false);
+        assert_eq!(
+            owner.as_sink().push_request(
+                |builder| {
+                    builder.set_method("POST")?;
+                    builder.set_url(raw)
+                },
+                |writer| {
+                    body_called.set(true);
+                    body(writer)
+                },
+            ),
+            Err(OutboundBuildError::EndpointRejected {
+                reason: EndpointRejectReason::AuthorityMismatch,
+            }),
+        );
+        assert!(!body_called.get());
+        assert_eq!(policy.calls.get(), 1);
+        assert_eq!(budget.remaining(), 1);
+        let outcome = owner.into_outcome();
+        assert_eq!(outcome.accepted.len(), 1);
+        assert_eq!(outcome.accepted[0].url(), CANONICAL);
+        assert_eq!(outcome.accepted[0].body(), b"ok");
+        assert_eq!(
+            outcome.errors,
+            [OutboundBuildError::EndpointRejected {
+                reason: EndpointRejectReason::AuthorityMismatch,
+            }],
+        );
+    }
+
+    #[test]
+    fn module_dot_segments_refuse_without_changing_the_accepted_canonical_url() {
+        assert_noncanonical_module_url_refused(
+            "https://module.example.test/anything/../context?q=1",
+        );
+    }
+
+    #[test]
+    fn module_encoded_dot_segments_refuse_without_changing_the_accepted_canonical_url() {
+        assert_noncanonical_module_url_refused(
+            "https://module.example.test/anything/%2e%2e/context?q=1",
+        );
+    }
+
+    #[test]
+    fn module_url_canonicality_does_not_rewrite_bidder_request_bytes() {
+        const CANONICAL: &str = "https://module.example.test/context?q=1";
+        for raw in [
+            "https://module.example.test/anything/../context?q=1",
+            "https://module.example.test/anything/%2e%2e/context?q=1",
+        ] {
+            let budget = CallBudget::new(1);
+            let policy = Destination {
+                expected: CANONICAL,
+                ..destination(false)
+            };
+            let info = BidderRequestInfo::new(
+                BidderName::new("fake_bidder"),
+                BidderName::new("fake_bidder"),
+                "fake_account",
+                None,
+                CANONICAL,
+                &[],
+                None,
+                None,
+                EntryPoint::Auction,
+                &[],
+            );
+            let mut bidder = OutboundRequestSink::new(SinkLimits::new(2, 1), &budget, &policy);
+            bidder
+                .push_request(
+                    &info,
+                    |builder| {
+                        builder.set_method("POST")?;
+                        builder.set_url(raw)
+                    },
+                    body,
+                )
+                .unwrap();
+            let outcome = bidder.into_outcome();
+            assert_eq!(policy.calls.get(), 1);
+            assert_eq!(budget.remaining(), 0);
+            assert_eq!(outcome.accepted.len(), 1);
+            assert_eq!(outcome.accepted[0].url(), raw);
+            assert_eq!(outcome.accepted[0].body(), b"ok");
+            assert!(outcome.errors.is_empty());
+        }
+    }
+
+    #[test]
+    fn module_diagnostic_owner_and_borrowed_view_preserve_independent_entries() {
+        for discard in [false, true] {
+            let budget = CallBudget::new(0);
+            let policy = destination(false);
+            let mut owner = ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
+            owner.diagnostic(ConstructionDiagnostic::InvalidImpressionParameters);
+            owner
+                .as_sink()
+                .diagnostic(ConstructionDiagnostic::UnsupportedMediaType);
+            let outcome = if discard {
+                owner.into_outcome_discarding_accepted()
+            } else {
+                owner.into_outcome()
+            };
+            assert_eq!(
+                outcome.diagnostics.iter().copied().collect::<Vec<_>>(),
+                [
+                    ConstructionDiagnostic::InvalidImpressionParameters,
+                    ConstructionDiagnostic::UnsupportedMediaType
+                ],
+            );
+            assert!(outcome.accepted.is_empty());
+            assert!(outcome.errors.is_empty());
+            assert_eq!(outcome.rejected_call_count, 0);
+            assert_eq!(outcome.suppressed_error_count, 0);
+            assert_eq!(policy.calls.get(), 0);
+            assert_eq!(budget.remaining(), 0);
+        }
     }
 
     #[test]

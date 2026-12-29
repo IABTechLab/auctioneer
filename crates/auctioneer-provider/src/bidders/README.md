@@ -70,6 +70,11 @@ Owner discovery generates recipient endpoint resolvers and settings-borrowing
 factories alongside the existing role/key/resource-contract declarations. A
 non-bidder uses the shared enforcing `ModuleRequestSink`, never fabricated
 bidder names, bidder metadata or a separate HTTP client.
+Its metadata must retain the full canonical URL that destination validation
+compares; noncanonical spellings refuse before body construction. This does
+not rewrite bidder URLs. Module `[endpoint.fields]` is reserved, syntax-checked
+metadata rather than an expansion API: the typed `configured_endpoint` hook
+is the sole actual destination resolver.
 
 General, enrichment and analytics consume only their engine-minimized inputs.
 Their module-only US opt-out decision is independent of host/account/channel

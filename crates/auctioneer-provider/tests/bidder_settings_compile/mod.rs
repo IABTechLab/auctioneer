@@ -429,7 +429,7 @@ mod tests {
     }
 
     fn module_settings_declaration(role: &str, key: &str) -> serde_json::Value {
-        serde_json::json!({
+        let mut manifest = serde_json::json!({
             "key": key, "role": role, "factory": true,
             "adapters": ["axum"],
             "resource_contract": "fake_settings_contract", "provenance": {"origin": "local"},
@@ -438,7 +438,12 @@ mod tests {
                 "threshold": "optional_i64", "credential_reference": "optional_secret_reference",
                 "validation_control": "optional_string"
             }}
-        })
+        });
+        if key == "fake_general_settings" {
+            manifest["settings"]["fields"]["additional_domains"] =
+                serde_json::json!("optional_string_list");
+        }
+        manifest
     }
 
     fn write_module_settings_schema(provider: &Path) {
@@ -1094,6 +1099,7 @@ mod tests {
     }
 
     fn module_list_cell_controls() -> TokenStream {
+        let two_lists = module_two_list_cell_controls();
         let mut roles = Vec::new();
         for (role, owner, sibling, expected_calls) in [
             ("enrichment", "fake_enrichment_settings", None, "fake_zero"),
@@ -1178,8 +1184,56 @@ mod tests {
             }});
         }
         quote::quote! {
+            #two_lists
             fn check_projected_list_cells() {
                 #(#roles)*
+                check_two_list_fields();
+            }
+        }
+    }
+
+    fn module_two_list_cell_controls() -> TokenStream {
+        quote::quote! {
+            fn check_two_list_fields() {
+                use auctioneer_provider::module_settings::general::SettingsMap;
+
+                assert_eq!(std::mem::size_of::<String>(), 24);
+                let document = json!({
+                    "fake_general_settings": {"settings": {
+                        "blocked_domains": ["one", "two"],
+                        "additional_domains": ["", "three", "four"]
+                    }},
+                    "fake_sibling_settings": {"settings": {
+                        "blocked_domains": ["sibling"]
+                    }}
+                });
+                let map: SettingsMap = serde_json::from_value(document.clone()).unwrap();
+                let primary = &map.fake_general_settings.as_ref().unwrap().settings;
+                assert_eq!(primary.blocked_domains.as_ref().unwrap().len(), 2);
+                assert_eq!(primary.additional_domains.as_ref().unwrap().len(), 3);
+                assert_eq!(map.projected_list_cells(|key| key == "fake_general_settings"), Some(5));
+                assert_eq!(map.projected_list_cells(|key| key == "fake_sibling_settings"), Some(1));
+                assert_eq!(map.projected_list_cells(|_| true), Some(6));
+                assert_eq!(map.projected_list_cells(|_| false), Some(0));
+                assert_eq!(map.projected_list_cells(|key| key == "fake_unknown"), Some(0));
+                assert_eq!(map.projected_data_bytes(|key| key == "fake_general_settings"), Some(135));
+                assert_eq!(map.projected_data_bytes(|key| key == "fake_sibling_settings"), Some(31));
+                assert_eq!(map.projected_data_bytes(|_| true), Some(166));
+                assert_eq!(map.projected_data_bytes(|_| false), Some(0));
+                assert_eq!(map.projected_data_bytes(|key| key == "fake_unknown"), Some(0));
+                let projected = map.project(|key| key == "fake_general_settings");
+                assert_eq!(serde_json::to_value(&map).unwrap(), document);
+                drop(map);
+                assert_eq!(serde_json::to_value(&projected).unwrap(), json!({
+                    "fake_general_settings": {"settings": {
+                        "blocked_domains": ["one", "two"],
+                        "additional_domains": ["", "three", "four"]
+                    }}
+                }));
+                assert_eq!(projected.projected_list_cells(|_| true), Some(5));
+                assert_eq!(projected.projected_data_bytes(|_| true), Some(135));
+                assert_eq!(projected.projected_list_cells(|key| key == "fake_sibling_settings"), Some(0));
+                assert_eq!(projected.projected_data_bytes(|key| key == "fake_sibling_settings"), Some(0));
             }
         }
     }

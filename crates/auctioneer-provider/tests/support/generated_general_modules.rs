@@ -19,24 +19,35 @@ pub(crate) fn assert_catalog_membership() {
 #[cfg(test)]
 mod tests {
     use super::assert_catalog_membership;
-    use auctioneer_config::modules::GeneralStage;
+    use auctioneer_config::modules::{GeneralStage, Role};
     use auctioneer_config_data::types::MediaType;
     use auctioneer_core::config::module_settings::RuntimeModuleSettings;
     use auctioneer_exchange::{AuctionPlan, ResolvedAliases};
     use auctioneer_provider::ModuleConfigError;
+    use auctioneer_provider::catalog::{
+        CatalogBuildIdentity, CatalogOwner, CatalogRequirement, CatalogRequirements,
+        CatalogStorage, QualifiedCatalogContribution,
+    };
     use auctioneer_provider::general::{
         self, AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts,
         BlockingAddition, CandidateFacts, FinalFacts, GeneralData, GeneralError, GeneralModule,
         GeneralPlan, Ipv4Fact, Precision, ProcessedActions, ProcessedFacts, RawResponseActions,
         RawResponseFacts, ReceiverDecision, ReceiverFacts, RequestedEntryFacts, RootBlocks,
     };
+    use auctioneer_provider::module_resources::{
+        GeneralStageCounts, ModuleApplicabilityDomain, ModuleContract, ModuleDemand,
+        ModuleResourceEnvelope, ModuleResourceError, ModuleResourceRecord,
+        ModuleResourceRequirements, QualifiedModuleResources,
+    };
     use auctioneer_provider::module_settings::{ModulePolicy, validate_config};
+    use auctioneer_runtime::CatalogResourceCosts;
     use serde_json::{Value, json, to_value};
     use std::collections::{BTreeMap, BTreeSet};
     use std::mem::size_of;
     use std::net::Ipv4Addr;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::ptr;
+    use std::time::Duration;
     use validator::Validate as _;
 
     fn policy_document() -> Value {
@@ -92,6 +103,153 @@ mod tests {
         ]
     }
 
+    const ADMISSION_CONTRACTS: [ModuleContract<'static>; 2] = [
+        ModuleContract {
+            role: Role::General,
+            key: "fake_general_reader",
+            resource_contract: "fake_general_contract",
+        },
+        ModuleContract {
+            role: Role::General,
+            key: "fake_general_writer",
+            resource_contract: "fake_general_contract",
+        },
+    ];
+
+    fn admission_domain() -> ModuleApplicabilityDomain {
+        ModuleApplicabilityDomain {
+            settings_data_bytes: 115,
+            settings_list_cells: 3,
+            active_owners: 2,
+            general_stage_entries: GeneralStageCounts {
+                processed_auction_request: 1,
+                bidder_request: 1,
+                raw_bidder_response: 0,
+                all_processed_bid_responses: 0,
+                auction_response: 0,
+            },
+        }
+    }
+
+    // Fictional matcher identities, never installed into an executable profile.
+    fn matching_general_qualification(
+        domain: ModuleApplicabilityDomain,
+        context_bytes: u64,
+    ) -> QualifiedModuleResources {
+        let catalog = CatalogRequirements {
+            build: CatalogBuildIdentity {
+                target_abi: "fake-generated-general-matcher",
+                features_sha256: [1; 32],
+                toolchain_sha256: [2; 32],
+                lock_sha256: [3; 32],
+            },
+            metadata: CatalogRequirement {
+                source_sha256: [11; 32],
+                qualification_sha256: [12; 32],
+            },
+            validators: CatalogRequirement {
+                source_sha256: [21; 32],
+                qualification_sha256: [22; 32],
+            },
+            registry: CatalogRequirement {
+                source_sha256: [31; 32],
+                qualification_sha256: [32; 32],
+            },
+            context: CatalogRequirement {
+                source_sha256: [41; 32],
+                qualification_sha256: [42; 32],
+            },
+        };
+        let profile = auctioneer_core::test_support::boot_parity_fixture::profile_for_adapter(
+            "unequal_explicit_caps",
+            "axum",
+        );
+        let envelope = ModuleResourceEnvelope {
+            limits: profile.limits,
+            target: profile.target,
+            outbound_meta_bytes: profile.outbound_meta_bytes,
+            construction_costs: profile.construction_costs,
+            product_default_bytes: 271,
+            maximum_sync_duration: Duration::from_micros(37),
+            maximum_stack_bytes: 41,
+        };
+        let storage = [CatalogStorage {
+            identity: [51; 32],
+            costs: CatalogResourceCosts {
+                context_per_auction_bytes: context_bytes,
+                ..CatalogResourceCosts::UNCHANGED
+            },
+        }];
+        let records = [
+            (CatalogOwner::Metadata, catalog.metadata, &[][..]),
+            (CatalogOwner::Validators, catalog.validators, &[][..]),
+            (CatalogOwner::Registry, catalog.registry, &[][..]),
+            (CatalogOwner::Context, catalog.context, &storage[..]),
+        ]
+        .map(|(owner, required, storage)| QualifiedCatalogContribution {
+            owner,
+            build: catalog.build,
+            source_sha256: required.source_sha256,
+            qualification_sha256: required.qualification_sha256,
+            storage,
+        });
+        QualifiedModuleResources::try_new(
+            &ModuleResourceRequirements {
+                catalog,
+                contracts: &ADMISSION_CONTRACTS,
+                envelope,
+                domain,
+            },
+            Some(&ModuleResourceRecord {
+                catalog: &records,
+                contracts: &ADMISSION_CONTRACTS,
+                envelope,
+                domain,
+            }),
+        )
+        .expect("matching-only records must bind to the generated General contracts")
+    }
+
+    fn assert_public_linked_demand_admission() {
+        let mut document = policy_document();
+        document["general"] = json!({
+            "processed_auction_request": ["fake_general_writer"],
+            "bidder_request": ["fake_general_reader"]
+        });
+        let policy: ModulePolicy = serde_json::from_value(document).unwrap();
+        policy.validate().unwrap();
+        validate_config(&policy).unwrap();
+        let before = to_value(&policy).unwrap();
+        let demand = ModuleDemand::measure(&policy).unwrap();
+        let domain = admission_domain();
+        assert_eq!(*demand.measured(), domain);
+        let smaller_domain = ModuleApplicabilityDomain {
+            settings_data_bytes: 114,
+            ..domain
+        };
+        for (qualified_domain, context_bytes, expected) in [
+            (domain, 115, Ok(())),
+            (
+                smaller_domain,
+                115,
+                Err(ModuleResourceError::DemandExceeded),
+            ),
+            (domain, 114, Err(ModuleResourceError::DemandExceeded)),
+        ] {
+            let qualified = matching_general_qualification(qualified_domain, context_bytes);
+            assert_eq!(qualified.domain(), &qualified_domain);
+            assert_eq!(
+                qualified.catalog_costs().context_per_auction_bytes,
+                context_bytes
+            );
+            for contract in &ADMISSION_CONTRACTS {
+                assert!(qualified.covers(contract.role, contract.key, contract.resource_contract));
+            }
+            assert_eq!(qualified.admit_demand(&demand), expected);
+            assert_eq!(to_value(&policy).unwrap(), before);
+        }
+    }
+
     #[test]
     fn projected_general_settings_outlive_authoring_policy_and_prune_unselected_owners() {
         assert_catalog_membership();
@@ -134,6 +292,7 @@ mod tests {
                 expected,
             );
         }
+        assert_public_linked_demand_admission();
     }
 
     fn assert_checked_plan_order(plan: &GeneralPlan) {

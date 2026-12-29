@@ -184,7 +184,7 @@ const _: () = {
     );
 };
 
-/// Everything one bidder's construction pass produced.
+/// Everything one bidder or module construction pass produced.
 #[derive(Debug)]
 pub struct SinkOutcome {
     /// Requests cleared for finalization and dispatch, in push order.
@@ -199,7 +199,8 @@ pub struct SinkOutcome {
     pub rejected_call_count: u32,
 }
 
-/// The only constructor of a dispatchable [`BidderHttpRequest`].
+/// Bidder facade over the enforcing request transaction.
+/// Module construction uses the same state through [`ModuleRequestConstruction`].
 pub struct OutboundRequestSink<'budget> {
     state: RequestSinkState<'budget>,
     validator: &'budget dyn EndpointValidator,

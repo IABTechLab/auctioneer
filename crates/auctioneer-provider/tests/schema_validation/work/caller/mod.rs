@@ -9731,10 +9731,56 @@ pub(super) mod tests {
         file: &syn::File,
     ) {
         let bytes = file.to_token_stream().to_string().into_bytes();
-        let original = source_bytes(context, rows, Owner::Context(role));
+        let original = syntax(source_bytes(context, rows, Owner::Context(role)))
+            .to_token_stream()
+            .to_string()
+            .into_bytes();
         assert_ne!(bytes, original, "changed source: {label}");
+        assert_ne!(
+            digest(&bytes),
+            digest(&original),
+            "fresh source digest: {label}"
+        );
+        for derived in rehashed_participation_semantics(context, rows, label, role, file) {
+            assert_eq!(
+                derived,
+                Err(Refusal::Context(ContextRefusal::SourceShape(role))),
+                "semantic refusal: {label}",
+            );
+        }
+    }
+
+    fn assert_unmutated_rehashed_participation_sources(
+        context: &ContextSources<'_>,
+        rows: &[CallerSource],
+    ) {
+        let outcomes = [SourceRole::ExchangeRun, SourceRole::ExchangeSplit].map(|role| {
+            let file = syntax(source_bytes(context, rows, Owner::Context(role)));
+            (
+                role,
+                rehashed_participation_semantics(context, rows, "unmutated source", role, &file),
+            )
+        });
+        for (role, outcomes) in outcomes {
+            for derived in outcomes {
+                assert_eq!(
+                    derived,
+                    Ok(expected()),
+                    "unmutated semantic source: {role:?}"
+                );
+            }
+        }
+    }
+
+    fn rehashed_participation_semantics(
+        context: &ContextSources<'_>,
+        rows: &[CallerSource],
+        label: &str,
+        role: SourceRole,
+        file: &syn::File,
+    ) -> [Result<CallerContract, Refusal>; 2] {
+        let bytes = file.to_token_stream().to_string().into_bytes();
         let sha256 = digest(&bytes);
-        assert_ne!(sha256, digest(original), "fresh source digest: {label}");
         let path = context_source_paths()
             .iter()
             .find(|row| row.0 == role)
@@ -9771,7 +9817,7 @@ pub(super) mod tests {
             }
         };
         let borrowed = borrowed_sources(rows);
-        for attempts in [0, 1] {
+        [0, 1].map(|attempts| {
             assert_eq!(
                 derive_caller_sources(context, rows, attempts),
                 Ok(expected()),
@@ -9788,13 +9834,13 @@ pub(super) mod tests {
             let derived = super::bidder_identity_bindings(&parsed)
                 .and_then(|()| super::match_rules(&parsed))
                 .and_then(|matched| super::derive_matched_caller(&parsed, &matched));
-            assert_eq!(derived, Err(refused()), "semantic refusal: {label}");
             assert_eq!(
                 derive_caller_sources(context, rows, attempts),
                 Ok(expected()),
                 "restored: {label}"
             );
-        }
+            derived
+        })
     }
 
     // Selector DATA only: these ASTs cannot establish a caller/source binding.
@@ -9938,6 +9984,7 @@ pub(super) mod tests {
         let rows = sources();
         before(&context, &rows);
         assert_eq!(derive_caller_sources(&context, &rows, 1), Ok(expected()));
+        assert_unmutated_rehashed_participation_sources(&context, &rows);
         assert_missing_caller_sources(&context, &rows);
         assert_rehashed_caller_constants(&context, &rows);
         assert_rehashed_bidder_clamp(&context, &rows);

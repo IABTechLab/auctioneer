@@ -719,6 +719,83 @@ mod tests {
     }
 
     #[test]
+    fn raw_controller_checks_later_candidates_for_each_receiver_binding() {
+        let called = AtomicBool::new(false);
+        let hook = |_facts: &RawResponseFacts<'_>, _actions: &mut dyn RawResponseActions| {
+            called.store(true, Ordering::Relaxed);
+            Ok(())
+        };
+        let module = FakeGeneral {
+            raw_response: Some(&hook),
+            ..FakeGeneral::default()
+        };
+        for foreign in [
+            ReceiverFacts {
+                original_index: 8,
+                ..receiver()
+            },
+            ReceiverFacts {
+                requested: "fake_other_alias",
+                ..receiver()
+            },
+            ReceiverFacts {
+                canonical: "fake_other_bidder",
+                ..receiver()
+            },
+        ] {
+            let expected = receiver_identity(&foreign);
+            let mut input = candidates();
+            assert_eq!(input.len(), 4);
+            input[3].receiver = foreign;
+            assert_eq!(
+                receiver_identity(&input[0].receiver),
+                (3, "fake_alias", "fake_bidder"),
+            );
+            assert_eq!(receiver_identity(&input[3].receiver), expected,);
+            let mut scratch = [true, false, true, false];
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(
+                raw_response(
+                    &module,
+                    &RawResponseFacts {
+                        receiver: receiver(),
+                        candidates: &input,
+                        blocking_state: None
+                    },
+                    &SCOPE,
+                    &mut scratch,
+                ),
+                Err(GeneralError::InvalidAction),
+            );
+            assert!(!called.load(Ordering::Relaxed));
+            assert_eq!(scratch, [true, false, true, false]);
+            assert_eq!(receiver_identity(&input[3].receiver), expected,);
+            input[3].receiver = receiver();
+            assert_eq!(
+                raw_response(
+                    &module,
+                    &RawResponseFacts {
+                        receiver: receiver(),
+                        candidates: &input,
+                        blocking_state: None
+                    },
+                    &SCOPE,
+                    &mut scratch,
+                ),
+                Ok(ResponseOutcome::Committed(&[true, true, true, true])),
+            );
+            assert!(called.load(Ordering::Relaxed));
+            called.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn receiver_identity<'facts>(
+        facts: &ReceiverFacts<'facts>,
+    ) -> (usize, &'facts str, &'facts str) {
+        (facts.original_index, facts.requested, facts.canonical)
+    }
+
+    #[test]
     fn response_controllers_refuse_workspace_length_before_callback() {
         let input = candidates();
         for stage in [ResponseStage::Raw, ResponseStage::Aggregate] {

@@ -93,14 +93,26 @@ impl<'policy> ModuleDemand<'policy> {
     /// Refuses invalid lists, unsupported General activation, uncovered names or
     /// checked measurement overflow. Owner-semantic settings validation is separate.
     pub fn measure(policy: &'policy ModulePolicy) -> Result<Self, ModuleResourceError> {
+        Self::measure_with_catalog(
+            policy,
+            general::registrations(),
+            module_settings::resource_contracts(),
+        )
+    }
+
+    fn measure_with_catalog(
+        policy: &'policy ModulePolicy,
+        registrations: &'static [GeneralRegistration],
+        contracts: &[ModuleContract<'_>],
+    ) -> Result<Self, ModuleResourceError> {
         let selection = ModuleSelection::from_policy(policy);
-        GeneralPlan::validate_activation(&policy.general, general::registrations())
+        GeneralPlan::validate_activation(&policy.general, registrations)
             .map_err(ModuleResourceError::Config)?;
-        selected_coverage(selection, module_settings::resource_contracts())?;
+        selected_coverage(selection, contracts)?;
         let settings_data_bytes = measure_settings_data(selection)?;
         let settings_list_cells = measure_list_cells(selection)?;
         let active_owners = u64::try_from(
-            module_settings::resource_contracts()
+            contracts
                 .iter()
                 .filter(|owner| selection.selected(owner.role, owner.key))
                 .count(),
@@ -326,7 +338,7 @@ pub(crate) fn admit_demand(
 mod tests {
     use super::{
         GeneralStageCounts, ModuleApplicabilityDomain, ModuleDemand, ModuleSelection, admit_demand,
-        bind_domain,
+        backing_capacity, bind_domain, sum_dimensions,
     };
     use crate::ModuleConfigError;
     use crate::general::{GeneralModule, GeneralRegistration, GeneralStageRegistration};
@@ -402,6 +414,67 @@ mod tests {
         stages: &STAGES,
         factory: forbid_construction,
     }];
+
+    static MEASUREMENT_CONTRACTS: [ModuleContract<'static>; 5] = [
+        ModuleContract {
+            role: Role::General,
+            key: "fake_general_a",
+            resource_contract: "fake_policy",
+        },
+        ModuleContract {
+            role: Role::General,
+            key: "fake_general_b",
+            resource_contract: "fake_policy",
+        },
+        ModuleContract {
+            role: Role::General,
+            key: "fake_general_c",
+            resource_contract: "fake_policy",
+        },
+        ModuleContract {
+            role: Role::General,
+            key: "fake_general_d",
+            resource_contract: "fake_policy",
+        },
+        ModuleContract {
+            role: Role::General,
+            key: "fake_general_e",
+            resource_contract: "fake_policy",
+        },
+    ];
+
+    static MEASUREMENT_REGISTRATIONS: [GeneralRegistration; 5] = [
+        GeneralRegistration {
+            key: "fake_general_a",
+            resource_contract: "fake_policy",
+            stages: &STAGES,
+            factory: forbid_construction,
+        },
+        GeneralRegistration {
+            key: "fake_general_b",
+            resource_contract: "fake_policy",
+            stages: &STAGES,
+            factory: forbid_construction,
+        },
+        GeneralRegistration {
+            key: "fake_general_c",
+            resource_contract: "fake_policy",
+            stages: &STAGES,
+            factory: forbid_construction,
+        },
+        GeneralRegistration {
+            key: "fake_general_d",
+            resource_contract: "fake_policy",
+            stages: &STAGES,
+            factory: forbid_construction,
+        },
+        GeneralRegistration {
+            key: "fake_general_e",
+            resource_contract: "fake_policy",
+            stages: &STAGES,
+            factory: forbid_construction,
+        },
+    ];
 
     fn policy() -> ModulePolicy {
         serde_json::from_value(json!({
@@ -542,6 +615,41 @@ mod tests {
     }
 
     #[test]
+    fn dimension_sums_refuse_missing_values_and_overflow_with_adjacent_accepted_totals() {
+        assert_eq!(sum_dimensions([Some(1), Some(2), Some(3)]), Ok(6));
+        assert_eq!(
+            sum_dimensions([Some(u64::MAX - 1), Some(1), Some(0)]),
+            Ok(u64::MAX),
+        );
+        for values in [
+            [None, Some(2), Some(3)],
+            [Some(1), None, Some(3)],
+            [Some(1), Some(2), None],
+            [Some(u64::MAX), Some(1), Some(0)],
+            [Some(u64::MAX - 1), Some(1), Some(1)],
+        ] {
+            assert_eq!(
+                sum_dimensions(values),
+                Err(ModuleResourceError::DemandOverflow)
+            );
+        }
+    }
+
+    #[test]
+    fn backing_capacity_refuses_isize_overflow_even_when_the_u64_product_fits() {
+        let maximum_bytes = u64::try_from(isize::MAX).unwrap();
+        let accepted_count = maximum_bytes / 2;
+        assert_eq!(accepted_count.checked_mul(2), Some(maximum_bytes - 1));
+        assert_eq!(backing_capacity(accepted_count, 2), Ok(()));
+        let excessive_count = accepted_count + 1;
+        assert_eq!(excessive_count.checked_mul(2), Some(maximum_bytes + 1));
+        assert_eq!(
+            backing_capacity(excessive_count, 2),
+            Err(ModuleResourceError::InvalidDomain),
+        );
+    }
+
+    #[test]
     fn equal_qualified_domain_and_measured_demand_are_admitted_without_construction() {
         let authoring = policy();
         let demand = ModuleDemand {
@@ -604,6 +712,45 @@ mod tests {
     }
 
     #[test]
+    fn measurement_preserves_five_independent_nonzero_stage_counts() {
+        let authoring: ModulePolicy = serde_json::from_value(json!({
+            "general": {
+                "processed_auction_request": ["fake_general_a"],
+                "bidder_request": ["fake_general_a", "fake_general_b"],
+                "raw_bidder_response": ["fake_general_a", "fake_general_b", "fake_general_c"],
+                "all_processed_bid_responses": [
+                    "fake_general_a", "fake_general_b", "fake_general_c", "fake_general_d"
+                ],
+                "auction_response": [
+                    "fake_general_a", "fake_general_b", "fake_general_c", "fake_general_d", "fake_general_e"
+                ]
+            }
+        }))
+        .unwrap();
+        let demand = ModuleDemand::measure_with_catalog(
+            &authoring,
+            &MEASUREMENT_REGISTRATIONS,
+            &MEASUREMENT_CONTRACTS,
+        )
+        .expect("linked stage populations must be measurable without construction");
+        assert_eq!(
+            demand.measured(),
+            &ModuleApplicabilityDomain {
+                settings_data_bytes: 0,
+                settings_list_cells: 0,
+                active_owners: 5,
+                general_stage_entries: GeneralStageCounts {
+                    processed_auction_request: 1,
+                    bidder_request: 2,
+                    raw_bidder_response: 3,
+                    all_processed_bid_responses: 4,
+                    auction_response: 5,
+                },
+            },
+        );
+    }
+
+    #[test]
     fn selected_names_must_be_covered_before_numeric_demand_is_admitted() {
         let authoring = policy();
         let demand = ModuleDemand {
@@ -621,6 +768,74 @@ mod tests {
             admit_demand(&DOMAIN, &uncovered, &demand, 96, &REGISTRATIONS),
             Err(ModuleResourceError::ContractCoverage),
         );
+    }
+
+    #[test]
+    fn selected_analytics_owner_requires_coverage_even_when_all_counts_fit() {
+        static LINKED: [ModuleContract<'static>; 2] = [
+            ModuleContract {
+                role: Role::Analytics,
+                key: "fake_analytics_a",
+                resource_contract: "fake_report",
+            },
+            ModuleContract {
+                role: Role::Analytics,
+                key: "fake_analytics_b",
+                resource_contract: "fake_report",
+            },
+        ];
+        let mut bounded = empty_domain();
+        bounded.active_owners = 1;
+        for (name, expected) in [
+            ("fake_analytics_a", Ok(())),
+            (
+                "fake_analytics_b",
+                Err(ModuleResourceError::ContractCoverage),
+            ),
+        ] {
+            let authoring: ModulePolicy =
+                serde_json::from_value(json!({"analytics": [name]})).unwrap();
+            let demand = ModuleDemand::measure_with_catalog(&authoring, &[], &LINKED)
+                .expect("both analytics owners are linked before qualified coverage is checked");
+            assert_eq!(demand.measured(), &bounded);
+            assert_eq!(
+                admit_demand(&bounded, &LINKED[..1], &demand, 96, &[]),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn selected_general_owner_requires_coverage_even_when_all_counts_fit() {
+        let mut bounded = empty_domain();
+        bounded.active_owners = 1;
+        bounded.general_stage_entries.bidder_request = 1;
+        for (name, expected) in [
+            ("fake_general_a", Ok(())),
+            ("fake_general_b", Err(ModuleResourceError::ContractCoverage)),
+        ] {
+            let authoring: ModulePolicy = serde_json::from_value(json!({
+                "general": {"bidder_request": [name]}
+            }))
+            .unwrap();
+            let demand = ModuleDemand::measure_with_catalog(
+                &authoring,
+                &MEASUREMENT_REGISTRATIONS[..2],
+                &MEASUREMENT_CONTRACTS[..2],
+            )
+            .expect("both General owners support the selected stage before coverage is checked");
+            assert_eq!(demand.measured(), &bounded);
+            assert_eq!(
+                admit_demand(
+                    &bounded,
+                    &MEASUREMENT_CONTRACTS[..1],
+                    &demand,
+                    96,
+                    &MEASUREMENT_REGISTRATIONS[..2],
+                ),
+                expected,
+            );
+        }
     }
 
     #[test]
