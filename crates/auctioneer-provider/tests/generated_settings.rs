@@ -431,8 +431,8 @@ mod tests {
             pub fn configured_endpoint<'cfg>(
                 settings: Option<&'cfg Settings>,
             ) -> Result<ConfiguredEndpoint<'cfg>, ModuleError> {
-                let borrowed = view(settings);
-                fake::configured_endpoint(Some(&borrowed))
+                let endpoint = view(settings).endpoint.ok_or(ModuleError::InvalidInput)?;
+                ConfiguredEndpoint::new(endpoint).map_err(|_error| ModuleError::InvalidInput)
             }
 
             pub fn validate_config(input: ModuleConfigInput<'_, Settings>) -> Result<(), ModuleConfigError> {

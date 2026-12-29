@@ -3782,3 +3782,19 @@ and require acceptance. These extra rows retain the same two case names and
 48-case census and have no separate RED claim. Every original assertion,
 resource variant and full hosted gate remains mandatory. No fixture is
 installed as executable qualification and no production module is activated.
+
+The first fixing head `2529e45f` exposed an actual compatibility error, not
+functional GREEN. Native strict owner `162273925535` and the guest checks
+rejected both existing resolver function-pointer tests with E0597: the changed
+inner-lifetime signature forced their non-static literal borrows to static.
+Restore the canonical resolver signatures exactly; do not alter those alias
+types, local literals or assertions. The earlier signature-generalization
+claim above is superseded by this executed evidence.
+
+The generated owner adapter instead extracts the endpoint reference from its
+temporary borrowed view and calls the one existing `ConfiguredEndpoint::new`
+policy constructor, mapping the same fixed missing/invalid failure. This is
+the established recipient compiler-fixture pattern, not another parser,
+unchecked constructor, legacy callback or double-validation path. Canonical
+factory programs and semantic validation remain delegated unchanged. Retain
+all original function-pointer controls and require the full fixing matrix.

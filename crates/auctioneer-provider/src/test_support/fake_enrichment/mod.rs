@@ -85,7 +85,7 @@ fn checked_endpoint(value: &str) -> Result<ConfiguredEndpoint<'_>, ModuleError> 
 /// # Errors
 /// Refuses absent or invalid endpoints with the fixed `InvalidInput` failure.
 pub fn configured_endpoint<'cfg>(
-    settings: Option<&FakeEnrichmentSettingsView<'cfg>>,
+    settings: Option<&'cfg FakeEnrichmentSettingsView<'_>>,
 ) -> Result<ConfiguredEndpoint<'cfg>, ModuleError> {
     checked_endpoint(
         settings
