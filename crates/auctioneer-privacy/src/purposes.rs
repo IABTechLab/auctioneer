@@ -243,7 +243,7 @@ fn is_vendor_exception(ctx: &PrivacyContext, purpose_id: u8, core_name: &str) ->
 /// The consent leg: the vendor's declaration under the resolved
 /// restriction, then the purpose and vendor bits each gated by its own
 /// enforcement flag.
-fn consent_established(
+pub(crate) fn consent_established(
     tcf: &TcfString,
     vendor: &Vendor,
     purpose_id: u8,
@@ -258,7 +258,7 @@ fn consent_established(
 
 /// The legitimate-interest leg, structurally identical to the consent
 /// leg over the LI declaration set and the LI bits.
-fn li_established(
+pub(crate) fn li_established(
     tcf: &TcfString,
     vendor: &Vendor,
     purpose_id: u8,

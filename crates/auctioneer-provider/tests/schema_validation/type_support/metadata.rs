@@ -493,26 +493,26 @@ mod tests {
 
     const LABEL: &str = "identical diagnostic label";
     const REQUEST_FIELDS: [Field; 4] = [
-        Field::of::<Vec<Imp>>("imp", false),
-        Field::of::<Option<Box<Imp>>>("again", false),
-        Field::of::<Option<Box<RawValue>>>("wire_ext", false),
-        Field::of::<Map<String, Value>>("other", true),
+        Field::of::<Vec<Imp>>("imp", "imp", false),
+        Field::of::<Option<Box<Imp>>>("again", "again", false),
+        Field::of::<Option<Box<RawValue>>>("wire_ext", "wire_ext", false),
+        Field::of::<Map<String, Value>>("other", "other", true),
     ];
     const REQUEST: &Model = &Model::new::<BidRequest>("BidRequest", LABEL, &REQUEST_FIELDS);
     const IMP: &Model = &Model::new::<Imp>(
         "Imp",
         LABEL,
         &[
-            Field::of::<String>("id", false),
-            Field::of::<JsonField<BrandVersion>>("brand", false),
+            Field::of::<String>("id", "id", false),
+            Field::of::<JsonField<BrandVersion>>("brand", "brand", false),
         ],
     );
     const FIELDS: &Model = &Model::new::<BrandVersionFields>(
         "BrandVersion",
         LABEL,
         &[
-            Field::of::<Vec<String>>("version", false),
-            Field::of::<Map<String, Value>>("other", true),
+            Field::of::<Vec<String>>("version", "version", false),
+            Field::of::<Map<String, Value>>("other", "other", true),
         ],
     );
     const IMPOSTOR: &Model = &Model::new::<ImpostorImp>("Imp", LABEL, IMP.fields);
@@ -674,9 +674,9 @@ mod tests {
             "FakeScalarModel",
             LABEL,
             &[
-                Field::of::<bool>("enabled", false),
-                Field::of::<Option<i32>>("sequence", false),
-                Field::of::<f64>("ratio", false),
+                Field::of::<bool>("enabled", "enabled", false),
+                Field::of::<Option<i32>>("sequence", "sequence", false),
+                Field::of::<f64>("ratio", "ratio", false),
             ],
         );
         let file: syn::File = syn::parse_quote! {
@@ -763,7 +763,7 @@ mod tests {
     fn compiled_metadata_refuses_field_signature_drift() {
         // Named const slices provide the static backing required by Model.
         const WRONG_NAME_FIELDS: &[Field] = &[
-            Field::of::<Vec<Imp>>("wrong", false),
+            Field::of::<Vec<Imp>>("wrong", "wrong", false),
             REQUEST_FIELDS[1],
             REQUEST_FIELDS[2],
             REQUEST_FIELDS[3],
@@ -774,19 +774,19 @@ mod tests {
             REQUEST_FIELDS[1],
             REQUEST_FIELDS[2],
             REQUEST_FIELDS[3],
-            Field::of::<String>("extra", false),
+            Field::of::<String>("extra", "extra", false),
         ];
         const WRONG_STORAGE_FIELDS: &[Field] = &[
             REQUEST_FIELDS[0],
             REQUEST_FIELDS[1],
-            Field::of::<String>("wire_ext", false),
+            Field::of::<String>("wire_ext", "wire_ext", false),
             REQUEST_FIELDS[3],
         ];
         const WRONG_FLATTEN_FIELDS: &[Field] = &[
             REQUEST_FIELDS[0],
             REQUEST_FIELDS[1],
             REQUEST_FIELDS[2],
-            Field::of::<Map<String, Value>>("other", false),
+            Field::of::<Map<String, Value>>("other", "other", false),
         ];
         const REORDERED_FIELDS: &[Field] = &[
             REQUEST_FIELDS[1],
@@ -832,13 +832,13 @@ mod tests {
     #[test]
     fn compiled_metadata_refuses_child_and_declaration_drift() {
         const MISSING_CHILD_FIELDS: &[Field] = &[
-            Field::of::<String>("imp", false),
+            Field::of::<String>("imp", "imp", false),
             REQUEST_FIELDS[1],
             REQUEST_FIELDS[2],
             REQUEST_FIELDS[3],
         ];
         const WRONG_CHILD_FIELDS: &[Field] = &[
-            Field::of::<Vec<BrandVersion>>("imp", false),
+            Field::of::<Vec<BrandVersion>>("imp", "imp", false),
             REQUEST_FIELDS[1],
             REQUEST_FIELDS[2],
             REQUEST_FIELDS[3],

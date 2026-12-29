@@ -1,6 +1,14 @@
 //! Shared local-policy fixture. Never discovered or admitted by a serving catalog.
 //! Callbacks receive only the real typed views/actions; they grant no funding.
 
+mod program;
+mod settings;
+
+pub use program::{
+    FakeGeneralProgram, Predicate, ProcessedProgram, ReceiverProgram, SelectionProgram,
+};
+pub use settings::{FakeGeneralSettingsView, program_from_settings};
+
 use crate::general::{
     AggregateActions, AggregateFacts, AuctionDecision, BidderActions, BidderFacts, FinalFacts,
     GeneralError, GeneralModule, ProcessedActions, ProcessedFacts, RawResponseActions,
@@ -35,6 +43,7 @@ pub type FinalHook<'a> = dyn Fn(&FinalFacts<'_>) -> Result<(), GeneralError> + S
 /// No process-global state, raw JSON hook, private source import or host service.
 #[derive(Default)]
 pub struct FakeGeneral<'a> {
+    pub program: Option<FakeGeneralProgram>,
     pub processed: Option<&'a ProcessedHook<'a>>,
     pub bidder: Option<&'a BidderHook<'a>>,
     pub raw_response: Option<&'a RawResponseHook<'a>>,
@@ -42,12 +51,42 @@ pub struct FakeGeneral<'a> {
     pub final_response: Option<&'a FinalHook<'a>>,
 }
 
-/// The planned isolated compiler catalog will bind this to its empty owner settings.
-/// Its adjacent manifest is not yet read by discovery.
-/// Normal test-support builds do not need a serving settings entry for this fake.
+/// Default fixture for the existing inline borrowed-callback contract controls.
+/// Generated fixture owners use the typed program factory instead; normal
+/// test-support builds never acquire a serving settings entry for this fake.
 #[must_use]
 pub fn create_general<S>(_settings: Option<&S>) -> Box<dyn GeneralModule + '_> {
     Box::<FakeGeneral>::default()
+}
+
+/// Own the closed per-request test program through the normal generated factory.
+/// This fixture grants neither admission nor funding and retains no settings.
+///
+/// # Panics
+/// Panics with a fixed sentinel if the test forbids construction.
+#[must_use]
+pub fn create_general_with_program(program: FakeGeneralProgram) -> Box<dyn GeneralModule> {
+    assert!(
+        !program.forbid_construction,
+        "fake_general_forbidden_construction"
+    );
+    Box::new(FakeGeneral {
+        program: Some(program),
+        ..FakeGeneral::default()
+    })
+}
+
+/// Convert the same typed view used by pure validation, then own its program.
+///
+/// # Panics
+/// Panics with a fixed test diagnostic on invalid settings or the canonical
+/// forbidden-construction sentinel. Neither diagnostic echoes supplied data.
+#[must_use]
+pub fn create_general_from_settings(
+    settings: FakeGeneralSettingsView<'_>,
+) -> Box<dyn GeneralModule> {
+    let program = program_from_settings(settings).expect("fake_general_invalid_settings");
+    create_general_with_program(program)
 }
 
 /// The settings-free fake has no additional semantic configuration requirements.
@@ -64,6 +103,9 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &ProcessedFacts<'_>,
         actions: &mut dyn ProcessedActions,
     ) -> Result<AuctionDecision, GeneralError> {
+        if let Some(program) = &self.program {
+            return program.processed(facts, actions);
+        }
         self.processed
             .map_or(Ok(AuctionDecision::Continue), |hook| hook(facts, actions))
     }
@@ -73,6 +115,9 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &BidderFacts<'_>,
         actions: &mut dyn BidderActions,
     ) -> Result<ReceiverDecision, GeneralError> {
+        if let Some(program) = &self.program {
+            return program.receiver(facts, actions);
+        }
         self.bidder
             .map_or(Ok(ReceiverDecision::Continue), |hook| hook(facts, actions))
     }
@@ -82,6 +127,9 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &RawResponseFacts<'_>,
         actions: &mut dyn RawResponseActions,
     ) -> Result<(), GeneralError> {
+        if let Some(program) = &self.program {
+            return program.raw_response.apply_raw(actions);
+        }
         self.raw_response
             .map_or(Ok(()), |hook| hook(facts, actions))
     }
@@ -91,10 +139,16 @@ impl GeneralModule for FakeGeneral<'_> {
         facts: &AggregateFacts<'_>,
         actions: &mut dyn AggregateActions,
     ) -> Result<(), GeneralError> {
+        if let Some(program) = &self.program {
+            return program.aggregate.apply_aggregate(actions);
+        }
         self.aggregate.map_or(Ok(()), |hook| hook(facts, actions))
     }
 
     fn auction_response(&self, facts: &FinalFacts<'_>) -> Result<(), GeneralError> {
+        if let Some(program) = &self.program {
+            return program.final_observation(facts);
+        }
         self.final_response.map_or(Ok(()), |hook| hook(facts))
     }
 }
@@ -238,6 +292,7 @@ mod tests {
             root: root(),
             impressions: &impressions,
             requested_entries: &entries,
+            data: None,
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
@@ -274,6 +329,7 @@ mod tests {
             receiver: receiver(),
             root: root(),
             impressions: &impressions,
+            data: None,
         };
         let calls = AtomicUsize::new(0);
         let hook = |received: &BidderFacts<'_>, actions: &mut dyn BidderActions| {
@@ -422,6 +478,7 @@ mod tests {
         };
         let final_response = |_facts: &FinalFacts<'_>| Err(GeneralError::UnsupportedStage);
         let fake = FakeGeneral {
+            program: None,
             processed: Some(&processed),
             bidder: Some(&bidder),
             raw_response: Some(&raw),
@@ -435,6 +492,7 @@ mod tests {
                     root: root(),
                     impressions: &[],
                     requested_entries: &[],
+                    data: None,
                 },
                 &mut actions
             ),
@@ -446,6 +504,7 @@ mod tests {
                     receiver: receiver(),
                     root: root(),
                     impressions: &[],
+                    data: None,
                 },
                 &mut actions
             ),
@@ -496,6 +555,7 @@ mod tests {
                     root: root(),
                     impressions: &[],
                     requested_entries: &[],
+                    data: None,
                 },
                 &mut actions
             ),
@@ -507,6 +567,7 @@ mod tests {
                     receiver: receiver(),
                     root: root(),
                     impressions: &[],
+                    data: None,
                 },
                 &mut actions
             ),

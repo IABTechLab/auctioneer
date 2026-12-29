@@ -30,6 +30,8 @@ use crate::types::{BidderHttpRequest, OutboundBuildError};
 use std::cell::Cell;
 use std::mem;
 
+pub use crate::module_sink::{ModuleRequestConstruction, ModuleRequestSink};
+
 /// How many typed build errors one sink retains verbatim. Past this the
 /// count moves into `suppressed_error_count`, so a bidder looping
 /// `push_request` cannot grow memory through the error list.
@@ -178,7 +180,7 @@ const _: () = {
     );
 };
 
-/// Everything one bidder's construction pass produced.
+/// Everything one bidder or module construction pass produced.
 #[derive(Debug)]
 pub struct SinkOutcome {
     /// Requests cleared for finalization and dispatch, in push order.
@@ -193,27 +195,18 @@ pub struct SinkOutcome {
     pub rejected_call_count: u32,
 }
 
-/// The only constructor of a dispatchable [`BidderHttpRequest`].
+/// Bidder facade over the enforcing request transaction.
+/// Module construction uses the same state through [`ModuleRequestConstruction`].
 pub struct OutboundRequestSink<'budget> {
-    limits: SinkLimits,
-    budget: &'budget CallBudget,
+    state: RequestSinkState<'budget>,
     validator: &'budget dyn EndpointValidator,
-    accepted: Vec<AcceptedRequest<'budget>>,
-    errors: Vec<OutboundBuildError>,
-    diagnostics: ConstructionDiagnostics,
-    suppressed_error_count: u32,
-    rejected_call_count: u32,
-    /// Whether the error list already carries a budget-exhaustion entry.
-    /// The exchange needs the reason once; the COUNT lives in
-    /// `rejected_call_count`.
-    budget_error_recorded: bool,
 }
 
 impl<'budget> OutboundRequestSink<'budget> {
     /// Read the installed raw-body ceiling; every write remains sink-enforced.
     #[must_use]
     pub const fn max_outbound_raw_bytes(&self) -> usize {
-        self.limits.max_outbound_raw_bytes
+        self.state.max_outbound_raw_bytes()
     }
 
     /// Open a sink over the shared budget and the exchange's validator.
@@ -224,15 +217,8 @@ impl<'budget> OutboundRequestSink<'budget> {
         validator: &'budget dyn EndpointValidator,
     ) -> Self {
         Self {
-            limits,
-            budget,
+            state: RequestSinkState::new(limits, budget),
             validator,
-            accepted: Vec::new(),
-            errors: Vec::with_capacity(MAX_RETAINED_SINK_ERRORS),
-            diagnostics: ConstructionDiagnostics::default(),
-            suppressed_error_count: 0,
-            rejected_call_count: 0,
-            budget_error_recorded: false,
         }
     }
 
@@ -274,6 +260,104 @@ impl<'budget> OutboundRequestSink<'budget> {
         M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
         B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
     {
+        let validator = self.validator;
+        self.state.push_request(build_metadata, build_body, |url| {
+            validator.validate(url, info)
+        })
+    }
+
+    /// Serialize JSON only after call reservation and endpoint validation.
+    ///
+    /// # Errors
+    /// Returns and records the same construction failures as `push_request`.
+    pub fn write_json<M, T>(
+        &mut self,
+        info: &BidderRequestInfo<'_>,
+        build_metadata: M,
+        value: &T,
+    ) -> Result<(), OutboundBuildError>
+    where
+        M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
+        T: serde::Serialize + ?Sized,
+    {
+        self.push_request(info, build_metadata, |writer| writer.write_json(value))
+    }
+
+    /// Record a nonfatal diagnostic without spending a call or build-error slot.
+    /// Accepted sibling requests remain eligible for dispatch.
+    pub fn diagnostic(&mut self, diagnostic: ConstructionDiagnostic) {
+        self.state.diagnostic(diagnostic);
+    }
+
+    /// Requests accepted so far, for a bidder that adapts its next
+    /// push to how many landed.
+    #[must_use]
+    pub fn accepted_count(&self) -> usize {
+        self.state.accepted_count()
+    }
+
+    /// Finish on the bidder's success path: every held reservation
+    /// commits and the requests go to dispatch.
+    #[must_use]
+    pub fn into_outcome(self) -> SinkOutcome {
+        self.state.into_outcome()
+    }
+
+    /// Finish on the bidder's semantic-failure path: the requests are
+    /// dropped and their reservations refund themselves, while diagnostics,
+    /// errors and both counts still report for the bidder.
+    #[must_use]
+    pub fn into_outcome_discarding_accepted(self) -> SinkOutcome {
+        self.state.into_outcome_discarding_accepted()
+    }
+}
+
+/// The one request-construction algorithm and its held reservations.
+pub(super) struct RequestSinkState<'budget> {
+    limits: SinkLimits,
+    budget: &'budget CallBudget,
+    accepted: Vec<AcceptedRequest<'budget>>,
+    errors: Vec<OutboundBuildError>,
+    diagnostics: ConstructionDiagnostics,
+    suppressed_error_count: u32,
+    rejected_call_count: u32,
+    /// Whether the error list already carries a budget-exhaustion entry.
+    /// The exchange needs the reason once; the COUNT lives in
+    /// `rejected_call_count`.
+    budget_error_recorded: bool,
+}
+
+impl<'budget> RequestSinkState<'budget> {
+    #[must_use]
+    pub(super) fn new(limits: SinkLimits, budget: &'budget CallBudget) -> Self {
+        Self {
+            limits,
+            budget,
+            accepted: Vec::new(),
+            errors: Vec::with_capacity(MAX_RETAINED_SINK_ERRORS),
+            diagnostics: ConstructionDiagnostics::default(),
+            suppressed_error_count: 0,
+            rejected_call_count: 0,
+            budget_error_recorded: false,
+        }
+    }
+
+    #[must_use]
+    pub(super) const fn max_outbound_raw_bytes(&self) -> usize {
+        self.limits.max_outbound_raw_bytes
+    }
+
+    pub(super) fn push_request<M, B, V>(
+        &mut self,
+        build_metadata: M,
+        build_body: B,
+        validate: V,
+    ) -> Result<(), OutboundBuildError>
+    where
+        M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
+        B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
+        V: FnOnce(&url::Url) -> Result<(), EndpointRejectReason>,
+    {
         // RESERVE. Before this point nothing is allocated, and an
         // exhausted budget returns without allocating anything.
         let Some(reservation) = self.budget.try_reserve() else {
@@ -292,7 +376,7 @@ impl<'budget> OutboundRequestSink<'budget> {
             return Err(error);
         };
 
-        match self.build_accepted(info, build_metadata, build_body) {
+        match self.build_accepted(build_metadata, build_body, validate) {
             Ok(request) => {
                 self.accepted.push(AcceptedRequest {
                     request,
@@ -312,15 +396,16 @@ impl<'budget> OutboundRequestSink<'budget> {
 
     /// The METADATA → VALIDATE → BODY stages. Split out so every exit
     /// path in `push_request` rolls the reservation back exactly once.
-    fn build_accepted<M, B>(
+    fn build_accepted<M, B, V>(
         &self,
-        info: &BidderRequestInfo<'_>,
         build_metadata: M,
         build_body: B,
+        validate: V,
     ) -> Result<BidderHttpRequest, OutboundBuildError>
     where
         M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
         B: FnOnce(&mut CappedWriter<'_>) -> Result<(), BodyWriteError>,
+        V: FnOnce(&url::Url) -> Result<(), EndpointRejectReason>,
     {
         // METADATA.
         let mut pool = Vec::with_capacity(META_BYTES_CAPACITY);
@@ -348,9 +433,7 @@ impl<'budget> OutboundRequestSink<'budget> {
         // VALIDATE. Endpoint policy remains exchange-owned.
         let url =
             url::Url::parse(meta.url()).map_err(|_unparsed| OutboundBuildError::MalformedUrl)?;
-        self.validator
-            .validate(&url, info)
-            .map_err(|reason| OutboundBuildError::EndpointRejected { reason })?;
+        validate(&url).map_err(|reason| OutboundBuildError::EndpointRejected { reason })?;
 
         // BODY. Only now is the body buffer allocated.
         let cap = self.limits.max_outbound_raw_bytes;
@@ -361,40 +444,23 @@ impl<'budget> OutboundRequestSink<'budget> {
         Ok(BidderHttpRequest::from_sink(meta, body))
     }
 
-    /// Serialize JSON only after call reservation and endpoint validation.
-    ///
-    /// # Errors
-    /// Returns and records the same construction failures as `push_request`.
-    pub fn write_json<M, T>(
-        &mut self,
-        info: &BidderRequestInfo<'_>,
-        build_metadata: M,
-        value: &T,
-    ) -> Result<(), OutboundBuildError>
-    where
-        M: FnOnce(&mut OutboundRequestMetaBuilder<'_>) -> Result<(), SinkAbort>,
-        T: serde::Serialize + ?Sized,
-    {
-        self.push_request(info, build_metadata, |writer| writer.write_json(value))
-    }
-
     /// Record a nonfatal diagnostic without spending a call or build-error slot.
     /// Accepted sibling requests remain eligible for dispatch.
-    pub fn diagnostic(&mut self, diagnostic: ConstructionDiagnostic) {
+    pub(super) fn diagnostic(&mut self, diagnostic: ConstructionDiagnostic) {
         self.diagnostics.push(diagnostic);
     }
 
     /// Requests accepted so far, for a bidder that adapts its next
     /// push to how many landed.
     #[must_use]
-    pub fn accepted_count(&self) -> usize {
+    pub(super) const fn accepted_count(&self) -> usize {
         self.accepted.len()
     }
 
     /// Finish on the bidder's success path: every held reservation
     /// commits and the requests go to dispatch.
     #[must_use]
-    pub fn into_outcome(mut self) -> SinkOutcome {
+    pub(super) fn into_outcome(mut self) -> SinkOutcome {
         let accepted = mem::take(&mut self.accepted);
         let requests = accepted
             .into_iter()
@@ -416,7 +482,7 @@ impl<'budget> OutboundRequestSink<'budget> {
     /// dropped and their reservations refund themselves, while diagnostics,
     /// errors and both counts still report for the bidder.
     #[must_use]
-    pub fn into_outcome_discarding_accepted(mut self) -> SinkOutcome {
+    pub(super) fn into_outcome_discarding_accepted(mut self) -> SinkOutcome {
         // Dropping the entries drops uncommitted reservations, which
         // re-credit the budget.
         self.accepted.clear();

@@ -1,16 +1,16 @@
 {
   "manifest_version": 1,
-  "generated_at": "2026-12-17T16:37:07.735369139Z",
+  "generated_at": "2026-12-25T16:36:18.553434517Z",
   "retention": {
     "max_age_days": 180
   },
   "oversize_bundle_ack": false,
   "gcl": {
     "path": "gcl.json",
-    "sha256": "82b89cb321a7edfb33f1746ab0d94db6e50a9fd60046437d0673bbfbd86c6e38",
-    "last_updated": "2026-12-17T16:00:22Z",
-    "fetched_at": "2026-12-17T16:37:04.573230112Z",
-    "cache_max_age_secs": 602661
+    "sha256": "f1802c12f76c6bdc69e18cbd8dda599c01afd48b4d7d14483f8d7f465fcba396",
+    "last_updated": "2026-12-24T16:00:26Z",
+    "fetched_at": "2026-12-25T16:36:14.437544719Z",
+    "cache_max_age_secs": 516298
   },
   "entries": [
     {
@@ -23,13 +23,21 @@
     },
     {
       "spec": 3,
+      "vendor_list_version": 191,
+      "tcf_policy_version": 5,
+      "last_updated": "2026-12-24T16:00:21Z",
+      "path": "spec3/vendor-list-v191.json",
+      "sha256": "e3eb82cc8f1df1676b780f0968eb3c22ee02a4b8b4ef6abf82612b901c1f6d12",
+      "fetched_at": "2026-12-25T16:36:14.123511532Z",
+      "cache_max_age_secs": 516288
+    },
+    {
+      "spec": 3,
       "vendor_list_version": 190,
       "tcf_policy_version": 5,
       "last_updated": "2026-12-17T16:00:19Z",
       "path": "spec3/vendor-list-v190.json",
-      "sha256": "de85bcc825ea93f373cd86bec21ec91692dc0304053f7b72937ca4928e4bd141",
-      "fetched_at": "2026-12-17T16:37:04.206985753Z",
-      "cache_max_age_secs": 602633
+      "sha256": "de85bcc825ea93f373cd86bec21ec91692dc0304053f7b72937ca4928e4bd141"
     },
     {
       "spec": 3,
@@ -182,14 +190,6 @@
       "last_updated": "2026-08-06T16:00:19Z",
       "path": "spec3/vendor-list-v171.json",
       "sha256": "90d7c64650c4f57abd8c2400a5b4f9de87e167aceb4122d8fbb9b2a1c5437527"
-    },
-    {
-      "spec": 3,
-      "vendor_list_version": 170,
-      "tcf_policy_version": 5,
-      "last_updated": "2026-07-30T16:00:18Z",
-      "path": "spec3/vendor-list-v170.json",
-      "sha256": "6ca572efc94aa98721f1b376dbc50524528f8d44a1b2111a35fc85deb47ed853"
     }
   ]
 }

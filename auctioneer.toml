@@ -96,6 +96,7 @@ enforce = "enabled"
 vendor_exceptions = []
 
 # CCPA and LMT enforcement are independent of the GDPR master switch.
+# The bidder CCPA switch does not relax module US-opt-out data restrictions.
 [host.ccpa]
 enforce = true
 
@@ -183,7 +184,8 @@ vendor_exceptions = []
 enforce = "unset"
 vendor_exceptions = []
 
-# CCPA resolves the trusted inventory channel, then account, then host.
+# Bidder CCPA resolves the trusted inventory channel, then account, then host.
+# These overrides likewise cannot disable module US-opt-out data restrictions.
 [account_defaults.ccpa]
 enabled = "unset"
 

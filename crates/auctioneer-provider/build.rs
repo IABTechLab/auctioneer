@@ -7,7 +7,7 @@ use auctioneer_config::schema_staging_build::{
     BuildRequest, cargo_build_profile, generate, write_snapshots,
 };
 use auctioneer_config::{bidder_endpoint_codegen, bidder_settings_codegen};
-use auctioneer_config::{module_discovery, module_manifest::Role, module_settings_codegen};
+use auctioneer_config::{module_discovery, module_settings_codegen, modules::Role};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -146,6 +146,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let layout = record_layout_build(Path::new(&out_dir))?;
     let discovery = build_discovery::scan(Path::new(&manifest_dir))?;
     let modules = module_discovery::scan(Path::new(&manifest_dir))?;
+    modules.validate_bidder_identities(
+        auctioneer_config_data::bidder_metadata_declarations()
+            .iter()
+            .map(|row| row.bidder),
+    )?;
     let adapter = module_discovery::build_adapter(&env::var("TARGET")?)?;
     let module_features = modules
         .manifests()

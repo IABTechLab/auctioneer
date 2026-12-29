@@ -42,6 +42,48 @@ to core's single effective runtime-policy validator, used by the existing
 configuration CLI and serving policy acceptance.
 Request-local aliases retain their request-time binding and effective checks.
 
+Public definitions and aliases share a namespace with the discovered enrichment,
+analytics and General declarations. The provider build checks every public
+bidder declaration, not just linked factories. Module names stay reserved even
+when reference-only, feature-gated, off-adapter or inactive. Do not release a
+name by disabling its owner or by adding a second name list. Host policy
+validation and request alias resolution use the same generated identity table
+and activity-rule Unicode folding. A colliding alias refuses admission rather
+than falling back to a base, being dropped or becoming a warning; noncolliding
+aliases keep their existing settings and precedence rules. Namespace reservation
+alone does not qualify, fund or activate a module.
+
+Linked enrichment, analytics and General owners additionally appear in the
+generated `module_settings::resource_contracts()` role/key/contract join; do not
+add a central name list. A host-supplied `QualifiedModuleResources` binding
+matches actual discovery, independently accepted evidence and the complete
+resource envelope. Core retains that binding in the existing resource profile
+without adding its Context charge again. Matching is not evidence authentication,
+target certification, a reservation or serving activation; controllers still
+require the selected plan, input/ownership bounds and real receipt consumers.
+The same qualification record also states the settings/population domain it
+covers: selected initialized bytes/list elements, distinct active owners and
+each General stage's entry count. These are evidence facts, not operator
+configuration or new reserves. Admission measures the actual borrowed policy;
+do not supply caller-authored counts or infer physical fit from logical bytes.
+Owner discovery generates recipient endpoint resolvers and settings-borrowing
+factories alongside the existing role/key/resource-contract declarations. A
+non-bidder uses the shared enforcing `ModuleRequestSink`, never fabricated
+bidder names, bidder metadata or a separate HTTP client.
+Its metadata must retain the full canonical URL that destination validation
+compares; noncanonical spellings refuse before body construction. This does
+not rewrite bidder URLs. Module `[endpoint.fields]` is reserved, syntax-checked
+metadata rather than an expansion API: the typed `configured_endpoint` hook
+is the sole actual destination resolver.
+
+General, enrichment and analytics consume only their engine-minimized inputs.
+Their module-only US opt-out decision is independent of host/account/channel
+CCPA enablement: withheld IDs/user FPD cannot be restored by settings or
+bidder no-sale exceptions, precise geo/IP is coarsened, and TID permission
+is unchanged. Optional work may continue on the narrowed input; required
+facts still gate invocation. Do not decode raw GPP/GPC/USP inside a module or
+borrow a bidder's privacy decision. This does not change the bidder contract.
+
 Resource accounting must cover the declaration's derived settings flag, the optional
 function pointer added to each registration and validated definition, and the
 optional pointer stored alongside each constructor in the existing factory
@@ -133,6 +175,35 @@ Do not treat metadata relocation as completed catalog delivery or qualification.
   discovery, with inline helper units and public-boundary conformance under
   this crate's `tests/`. Do not add a bidder manifest or register it as a
   production implementation merely to enforce its source layout.
+- General-module composition uses the same capable
+  `test_support::fake_general` owner, not a trait implementation per fixture
+  key. Its closed `FakeGeneralProgram` owns request-local conditions and effects;
+  a generated fixture forwarder must convert its concrete typed settings before
+  calling `create_general_with_program`. Use real rejection/exclusion, blocking,
+  response-mask and final-count effects to observe invocation. A noop instance
+  or warning alone is not a positive control. Keep borrowed callback controls
+  for inline forwarding tests only; do not hide closures in settings, retain
+  raw maps or use global/thread-local programs. Executable synthetic declarations
+  belong only to the isolated copied-core fixture, never serving discovery,
+  and `test-support` is not a serving capability. Fixture linkage does not grant
+  privacy permission, qualification or funding; live-controller acceptance is
+  separate from these test-only APIs.
+- The isolated General forwarder borrows concrete fields through
+  `FakeGeneralSettingsView` for both semantic validation and program construction.
+  Its actions and predicates are a finite fixture vocabulary, not raw JSON or
+  a scripting interface. Reject unknown words, unused operands and invalid
+  indices even for inactive supplied settings. Constructor-refusal controls
+  compare the exact canonical sentinel and retain an authorized positive;
+  arbitrary panics or a missing factory do not prove permission enforcement.
+- Recipient composition likewise reuses `test_support::fake_enrichment` and
+  `fake_analytics`, each with one adjacent role manifest and ordinary
+  request/response modules. Generated fixture callbacks borrow their concrete
+  endpoint settings into the canonical typed view. Assert real sink output,
+  shared-budget refusal/refund, sealed decoding and the exact role-specific
+  forbidden-construction sentinel. Do not introduce another role implementation,
+  global program, raw settings parser, accept-all serving validator or bidder
+  identity to make a recipient test work. These fixtures remain outside normal
+  discovery even when test support is enabled.
 - Apply that rule across the workspace, including inline unit tests. Upper
   layers reuse this same fake through the bidder crate's `test-support` feature and explicit
   local registries. Lower layers use synthetic names and metadata without

@@ -2,7 +2,7 @@
 
 use crate::alias::ResolvedAliases;
 use crate::budgets::{BootEnvelope, ResolvedBudgets};
-use auctioneer_provider::BidderName;
+use auctioneer_provider::{BidderName, general::GeneralPlan};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Immutable auction scratch, borrowed alongside `AuctionContext`.
@@ -19,6 +19,8 @@ pub struct AuctionPlan {
     /// entry and the sampler reads it. Empty for tests and handlers
     /// that don't sample.
     pub bidder_sample_rates: BTreeMap<BidderName, f64>,
+    /// Checked order only; this grants no execution or funding authority.
+    pub general: Option<GeneralPlan>,
 }
 
 impl AuctionPlan {
@@ -35,6 +37,7 @@ impl AuctionPlan {
             budgets,
             boot_envelope: None,
             bidder_sample_rates,
+            general: None,
         }
     }
 
@@ -42,6 +45,19 @@ impl AuctionPlan {
     pub fn with_boot_envelope(mut self, envelope: BootEnvelope) -> Self {
         self.boot_envelope = Some(envelope);
         self
+    }
+
+    /// Move checked General order into the plan, without granting execution or funding.
+    #[must_use]
+    pub fn with_general_plan(mut self, general: GeneralPlan) -> Self {
+        self.general = Some(general);
+        self
+    }
+
+    /// Borrow checked General order; this grants no execution or funding authority.
+    #[must_use]
+    pub const fn general_plan(&self) -> Option<&GeneralPlan> {
+        self.general.as_ref()
     }
 }
 
@@ -88,6 +104,17 @@ mod tests {
         assert_eq!(plan.disabled_bidders, disabled);
         assert_eq!(plan.bidder_sample_rates, rates);
         assert_eq!(plan.boot_envelope, Some(envelope));
+    }
+
+    #[test]
+    fn bidder_only_construction_has_no_general_plan() {
+        let plan = AuctionPlan::new(
+            ResolvedAliases::empty(),
+            BTreeSet::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        );
+        assert!(plan.general_plan().is_none());
     }
 
     #[test]

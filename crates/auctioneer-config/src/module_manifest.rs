@@ -6,30 +6,12 @@
 )]
 
 use crate::bidder_manifest::{EndpointSchema, Provenance};
-use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs};
-use crate::object::{ObjectFields, deserialize_fields, deserialize_optional_object};
+use crate::modules::{DataAccess, GeneralStage, GeneralStageInputs, RecipientRequirements, Role};
+use crate::object::{
+    ObjectFields, deserialize_fields, deserialize_object, deserialize_optional_object,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
-
-/// The declared family fixes discovery and privacy identity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    Enrichment,
-    Analytics,
-    General,
-}
-
-impl Role {
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Enrichment => "enrichment",
-            Self::Analytics => "analytics",
-            Self::General => "general",
-        }
-    }
-}
 
 /// Adapter names match the existing CLI; target triples stay build-internal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -51,6 +33,19 @@ pub struct Recipient {
     pub legitimate_interests: Vec<u8>,
     #[serde(default)]
     pub special_features: Vec<u8>,
+}
+
+impl Recipient {
+    /// Borrow the declaration for the shared shape and privacy boundaries.
+    #[must_use]
+    pub fn requirements(&self) -> RecipientRequirements<'_> {
+        RecipientRequirements {
+            vendor_id: self.vendor_id,
+            purposes: &self.purposes,
+            legitimate_interests: &self.legitimate_interests,
+            special_features: &self.special_features,
+        }
+    }
 }
 
 /// Module field kinds do not widen the established bidder schema.
@@ -132,5 +127,6 @@ pub struct Manifest {
     )]
     pub endpoint: Option<EndpointSchema>,
     pub settings: Option<SettingsSchema>,
+    #[serde(deserialize_with = "deserialize_object")]
     pub provenance: Provenance,
 }

@@ -2213,6 +2213,7 @@ UserExt.eids ObjectArray Id 3 - Eid
             "Slot",
             "parent",
             &[Field {
+                rust_name: "nested",
                 name: "nested",
                 storage: Storage::Typed,
                 flattened: false,
@@ -2239,12 +2240,14 @@ UserExt.eids ObjectArray Id 3 - Eid
             "root",
             &[
                 Field {
+                    rust_name: "first",
                     name: "first",
                     storage: Storage::Typed,
                     flattened: false,
                     child: Some(FIRST),
                 },
                 Field {
+                    rust_name: "second",
                     name: "second",
                     storage: Storage::Typed,
                     flattened: false,
@@ -2256,6 +2259,7 @@ UserExt.eids ObjectArray Id 3 - Eid
             "Cycle",
             "cycle",
             &[Field {
+                rust_name: "again",
                 name: "again",
                 storage: Storage::Typed,
                 flattened: false,
@@ -2267,12 +2271,14 @@ UserExt.eids ObjectArray Id 3 - Eid
             "root",
             &[
                 Field {
+                    rust_name: "first",
                     name: "first",
                     storage: Storage::Typed,
                     flattened: false,
                     child: Some(FIRST),
                 },
                 Field {
+                    rust_name: "second",
                     name: "second",
                     storage: Storage::Typed,
                     flattened: false,

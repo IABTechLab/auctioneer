@@ -19,7 +19,8 @@ mod tests {
         fs,
         io::{Write as _, stderr},
         panic::catch_unwind,
-        path::Path,
+        path::{Path, PathBuf},
+        str::from_utf8,
     };
 
     fn copy(source: &Path, destination: &Path) {
@@ -42,6 +43,8 @@ mod tests {
             ],
             prepare_settings_contract,
         );
+        check_reference_module_bidder_collision(&workspace);
+        install_general_fixture(&workspace);
         let output = workspace.cargo_package(
             "auctioneer-core",
             "test",
@@ -53,11 +56,68 @@ mod tests {
             ],
             true,
         );
-        require_success(&output, "fake generated-settings contract");
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        reconcile_tests(&stdout);
+        let stdout = from_utf8(&output.stdout).unwrap();
         writeln!(stderr(), "{stdout}").unwrap();
+        let reference = workspace.bidder().join("src/general/fake_sibling");
+        fs::remove_file(reference.join("general.toml")).unwrap();
+        fs::remove_dir(reference).unwrap();
+        require_success(&output, "fake generated-settings contract");
+        reconcile_tests(stdout);
         run_catalog_resource_variants(&workspace);
+    }
+
+    fn reference_module(workspace: &BuildWorkspace, key: &str) -> PathBuf {
+        let directory = workspace.bidder().join("src/general").join(key);
+        fs::create_dir_all(&directory).unwrap();
+        let declaration = serde_json::json!({
+            "key": key, "role": "general", "factory": false,
+            "adapters": ["fastly"], "resource_contract": "fake_namespace_contract",
+            "stages": {"bidder_request": {"facts": [], "may_add_blocking": false}},
+            "provenance": {"origin": "local"}
+        });
+        fs::write(
+            directory.join("general.toml"),
+            toml::to_string(&declaration).unwrap(),
+        )
+        .unwrap();
+        directory
+    }
+
+    fn check_reference_module_bidder_collision(workspace: &BuildWorkspace) {
+        let bidder_manifest: toml::Value = toml::from_str(
+            &fs::read_to_string(
+                workspace
+                    .bidder()
+                    .join("src/bidders/fake_integer_probe/bidder.toml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            bidder_manifest["definitions"]
+                .as_table()
+                .unwrap()
+                .contains_key("fake_wire_base")
+        );
+        let unrelated = reference_module(workspace, "fake_unrelated_reference");
+        let positive = workspace.cargo_package("auctioneer-provider", "build", &["--lib"], true);
+        require_success(&positive, "unlinked noncolliding module declaration");
+        fs::remove_file(unrelated.join("general.toml")).unwrap();
+        fs::remove_dir(unrelated).unwrap();
+
+        let collision = reference_module(workspace, "fake_wire_base");
+        let negative = workspace.cargo_package("auctioneer-provider", "build", &["--lib"], true);
+        let diagnostic = String::from_utf8(negative.stderr).unwrap();
+        assert!(
+            !negative.status.success(),
+            "the real build must reject the reference-only module/public bidder collision: {diagnostic}"
+        );
+        assert!(
+            diagnostic.contains("module identity collides with public bidder identity"),
+            "the refusal must come from the namespace guard: {diagnostic}"
+        );
+        fs::remove_file(collision.join("general.toml")).unwrap();
+        fs::remove_dir(collision).unwrap();
     }
 
     const RESOURCE_TEST: &str = "sdk_validation_catalog_scratch_fits_config_charge";
@@ -168,9 +228,9 @@ mod tests {
             "the actual SDK allocation case must execute once: {stdout}\n{diagnostic}"
         );
         let summary = if success {
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out"
         } else {
-            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 32 filtered out"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 46 filtered out"
         };
         assert!(stdout.contains(summary), "{stdout}\n{diagnostic}");
         let measurements: Vec<_> = diagnostic
@@ -221,6 +281,10 @@ mod tests {
         copy(
             &source.join("tests/support/generated_exchange_settings.rs"),
             &core.join("tests/generated_exchange_settings.rs"),
+        );
+        copy(
+            &source.join("tests/support/generated_general_modules.rs"),
+            &core.join("tests/generated_general_modules/mod.rs"),
         );
         for module in ["bounded_store", "config_funding_support", "fanout_limits"] {
             copy(
@@ -295,9 +359,119 @@ mod tests {
             .into(),
         );
         fs::write(string_manifest, toml::to_string(&declaration).unwrap()).unwrap();
+        let reference = reference_module(workspace, "fake_sibling");
+        assert!(reference.join("general.toml").is_file());
+        assert!(!reference.join("mod.rs").exists());
     }
 
-    const EXPECTED_TESTS: [&str; 32] = [
+    fn install_general_fixture(workspace: &BuildWorkspace) {
+        let stage = |facts: serde_json::Value, writes: bool| {
+            serde_json::json!({
+                "facts": facts, "may_add_blocking": writes
+            })
+        };
+        let rows = [
+            (
+                "fake_general_reader",
+                serde_json::json!({
+                    "processed_auction_request": stage(serde_json::json!([
+                        {"fact": "user_id", "access": "required"},
+                        {"fact": "device_ipv4", "access": "optional", "precision": "exact"}
+                    ]), false),
+                    "bidder_request": stage(serde_json::json!([
+                        {"fact": "device_ipv4", "access": "required", "precision": "exact"}
+                    ]), false)
+                }),
+            ),
+            (
+                "fake_general_writer",
+                serde_json::json!({
+                    "processed_auction_request": stage(serde_json::json!([]), true),
+                    "bidder_request": stage(serde_json::json!([]), false),
+                    "raw_bidder_response": stage(serde_json::json!([]), false),
+                    "all_processed_bid_responses": stage(serde_json::json!([]), false),
+                    "auction_response": stage(serde_json::json!([]), false)
+                }),
+            ),
+            (
+                "fake_general_receiver_writer",
+                serde_json::json!({
+                    "bidder_request": stage(serde_json::json!([]), true)
+                }),
+            ),
+        ];
+        for (key, stages) in rows {
+            let directory = workspace.bidder().join("src/general").join(key);
+            fs::create_dir_all(&directory).unwrap();
+            let declaration = serde_json::json!({
+                "key": key, "role": "general", "factory": true,
+                "adapters": ["axum", "cloudflare", "fastly", "spin"],
+                "resource_contract": "fake_general_contract", "stages": stages,
+                "settings": {"fields": {
+                    "threshold": "optional_i64", "label": "optional_string",
+                    "tokens": "optional_string_list", "credential": "optional_secret_reference",
+                    "forbid_factory": "optional_bool",
+                    "processed_action": "optional_string", "processed_when": "optional_string",
+                    "processed_index": "optional_i64",
+                    "receiver_action": "optional_string", "receiver_when": "optional_string",
+                    "raw_action": "optional_string", "raw_index": "optional_i64",
+                    "aggregate_action": "optional_string", "aggregate_index": "optional_i64",
+                    "final_selected": "optional_i64"
+                }},
+                "provenance": {"origin": "local"}
+            });
+            fs::write(
+                directory.join("general.toml"),
+                toml::to_string(&declaration).unwrap(),
+            )
+            .unwrap();
+            let owner = syn::parse_str::<syn::Ident>(key).unwrap();
+            let source: syn::File = syn::parse2(quote::quote! {
+                use crate::general::GeneralModule;
+                use crate::module_settings::general::#owner::Settings;
+                use crate::test_support::fake_general;
+                use crate::{ModuleConfigError, ModuleConfigInput};
+                fn view(settings: Option<&Settings>) -> fake_general::FakeGeneralSettingsView<'_> {
+                    fake_general::FakeGeneralSettingsView {
+                        forbid_construction: settings.and_then(|value| value.forbid_factory) == Some(true),
+                        processed_action: settings.and_then(|value| value.processed_action.as_deref()),
+                        processed_when: settings.and_then(|value| value.processed_when.as_deref()),
+                        processed_index: settings.and_then(|value| value.processed_index),
+                        receiver_action: settings.and_then(|value| value.receiver_action.as_deref()),
+                        receiver_when: settings.and_then(|value| value.receiver_when.as_deref()),
+                        raw_action: settings.and_then(|value| value.raw_action.as_deref()),
+                        raw_index: settings.and_then(|value| value.raw_index),
+                        aggregate_action: settings.and_then(|value| value.aggregate_action.as_deref()),
+                        aggregate_index: settings.and_then(|value| value.aggregate_index),
+                        final_selected: settings.and_then(|value| value.final_selected),
+                    }
+                }
+                pub fn create_general(settings: Option<&Settings>) -> Box<dyn GeneralModule + '_> {
+                    fake_general::create_general_from_settings(view(settings))
+                }
+                pub fn validate_config(input: ModuleConfigInput<'_, Settings>) -> Result<(), ModuleConfigError> {
+                    fake_general::program_from_settings(view(input.settings)).map(|_program| ())
+                }
+            }).unwrap();
+            fs::write(directory.join("mod.rs"), quote::quote!(#source).to_string()).unwrap();
+        }
+    }
+
+    const EXPECTED_TESTS: [&str; 46] = [
+        "config_callbacks::effective_policy_refuses_linked_module_activation_until_executor_is_installed",
+        "config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable",
+        "generated_general_modules::tests::generated_general_program_reaches_every_real_trait_stage",
+        "generated_general_modules::tests::generated_general_predicates_observe_presence_and_supplied_precision",
+        "generated_general_modules::tests::generated_general_factory_uses_selected_request_owned_settings",
+        "generated_general_modules::tests::generated_general_invalid_settings_refuse_without_constructing_a_module",
+        "generated_general_modules::tests::generated_general_forbidden_constructor_requires_the_exact_sentinel",
+        "generated_general_modules::tests::generated_general_instances_do_not_share_programs_or_call_history",
+        "generated_general_modules::tests::projected_general_settings_outlive_authoring_policy_and_prune_unselected_owners",
+        "generated_general_modules::tests::auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop",
+        "config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners",
+        "config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults",
+        "generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback",
+        "generated_exchange_settings::tests::module_namespace_refuses_host_aliases_without_warning_or_silent_drop",
         "compiled_sdk::sdk_and_typed_paths_dispatch_discovered_callbacks_once_with_real_compiled_aliases",
         "compiled_sdk::sdk_and_typed_paths_reject_bindings_before_any_discovered_callback",
         "compiled_sdk::sdk_and_typed_paths_check_disabled_and_shadowed_supplied_settings",
@@ -346,7 +520,7 @@ mod tests {
         );
         assert!(
             stdout.contains(
-                "test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+                "test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
             ),
             "{stdout}"
         );
@@ -368,7 +542,7 @@ mod tests {
                 writeln!(output, "test {name} ... ok").unwrap();
             }
             output.push_str(
-                "test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             );
             output
         }
@@ -382,7 +556,7 @@ mod tests {
         assert!(catch_unwind(|| reconcile_tests(&report(&renamed))).is_err());
 
         let resource_stdout = format!(
-            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out\n"
+            "test {RESOURCE_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out\n"
         );
         // Synthetic report-parser input, not captured SDK allocation evidence.
         // Actual allocation measurements come from run_catalog_resource_variants.
@@ -405,7 +579,7 @@ mod tests {
         }
         assert!(
             catch_unwind(|| reconcile_resource_test(
-                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out",
+                "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out",
                 resource_diagnostic,
                 256,
                 true
@@ -413,7 +587,7 @@ mod tests {
             .is_err()
         );
         let resource_failure = format!(
-            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 32 filtered out\n"
+            "test {RESOURCE_TEST} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 46 filtered out\n"
         );
         reconcile_resource_test(&resource_failure, resource_diagnostic, 256, false);
     }

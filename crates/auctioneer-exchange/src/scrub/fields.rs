@@ -1,8 +1,8 @@
 //! Exhaustive model accessors; privacy dispositions come only from compiled IDs.
 
-use super::ChangeKind;
 use super::decision::{Action, GeoMode, Input, action, clear_object};
 use super::value::{self, Mutation, Transformed};
+use super::{ChangeKind, DisclosureAudit};
 use crate::AuctionError;
 use auctioneer_config_data::disclosure::{FieldId, SchemaId, Shape, Transform};
 use auctioneer_openrtb::ext::imp::ImpExt;
@@ -611,47 +611,75 @@ fn uid(uid: &mut EidUid, mutation: &mut Mutation<'_>) -> Result<(), AuctionError
     value::map(other, schema, mutation)
 }
 
-fn tid_option(slot: &mut Option<String>, audit: &mut super::DisclosureAudit) {
+/// Canonical typed TID ownership shared by protected reads and scrub clearing.
+pub(crate) trait CanonicalTid {
+    /// Borrows only the typed slot, without shadow, alias or fallback lookup.
+    #[cfg(test)]
+    fn canonical_tid(&self) -> Option<&str>;
+
+    /// Clears that slot and its existing scrub-owned shadows, auditing actual changes.
+    fn clear_canonical_tid(&mut self, audit: &mut DisclosureAudit);
+}
+
+fn tid_option(slot: &mut Option<String>, audit: &mut DisclosureAudit) {
     if slot.take().is_some() {
         audit.record(ChangeKind::Tid);
     }
 }
 
-fn tid_map(other: &mut Map<String, Value>, audit: &mut super::DisclosureAudit) {
+fn tid_map(other: &mut Map<String, Value>, audit: &mut DisclosureAudit) {
     if other.remove("tid").is_some() {
         audit.record(ChangeKind::Tid);
     }
 }
 
-#[expect(
-    clippy::unneeded_field_pattern,
-    reason = "exhaustive Source, Imp and ImpExt patterns enforce exact TID ownership when models grow"
-)]
-pub(crate) fn tid(req: &mut BidRequest, audit: &mut super::DisclosureAudit) {
-    if let Some(Source {
-        fd: _,
-        tid,
-        pchain: _,
-        ext: _,
-        other,
-    }) = req.source.as_mut()
-    {
+impl CanonicalTid for Source {
+    #[cfg(test)]
+    fn canonical_tid(&self) -> Option<&str> {
+        self.tid.as_deref()
+    }
+
+    #[expect(
+        clippy::unneeded_field_pattern,
+        reason = "exhaustive Source pattern enforces exact TID ownership when the model grows"
+    )]
+    fn clear_canonical_tid(&mut self, audit: &mut DisclosureAudit) {
+        let Source {
+            fd: _,
+            tid,
+            pchain: _,
+            ext: _,
+            other,
+        } = self;
         tid_option(tid, audit);
         tid_map(other, audit);
     }
-    for Imp {
-        id: _,
-        banner: _,
-        video: _,
-        native: _,
-        audio: _,
-        bidfloor: _,
-        bidfloorcur: _,
-        secure: _,
-        ext,
-        other,
-    } in &mut req.imp
-    {
+}
+
+impl CanonicalTid for Imp {
+    #[cfg(test)]
+    fn canonical_tid(&self) -> Option<&str> {
+        let extension = self.ext.as_ref()?;
+        extension.tid.as_deref()
+    }
+
+    #[expect(
+        clippy::unneeded_field_pattern,
+        reason = "exhaustive Imp and ImpExt patterns enforce exact TID ownership when models grow"
+    )]
+    fn clear_canonical_tid(&mut self, audit: &mut DisclosureAudit) {
+        let Imp {
+            id: _,
+            banner: _,
+            video: _,
+            native: _,
+            audio: _,
+            bidfloor: _,
+            bidfloorcur: _,
+            secure: _,
+            ext,
+            other,
+        } = self;
         if let Some(ImpExt {
             tid,
             prebid: _,
@@ -669,6 +697,132 @@ pub(crate) fn tid(req: &mut BidRequest, audit: &mut super::DisclosureAudit) {
                 audit.record(ChangeKind::Malformed);
             }
             None => {}
+        }
+    }
+}
+
+pub(crate) fn tid(req: &mut BidRequest, audit: &mut DisclosureAudit) {
+    if let Some(source) = req.source.as_mut() {
+        source.clear_canonical_tid(audit);
+    }
+    for imp in &mut req.imp {
+        imp.clear_canonical_tid(audit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CanonicalTid as _, Imp, Source};
+    use crate::scrub::DisclosureAudit;
+    use serde_json::{Value, json};
+    use std::ptr;
+
+    #[test]
+    fn source_tid_read_and_clear_share_the_canonical_slot_without_fallback() {
+        for (canonical, changes) in [(None, 1_u64), (Some(""), 2_u64), (Some("source"), 2_u64)] {
+            let mut source: Source = serde_json::from_value(json!({
+                "fd": 1_i32, "tid": canonical, "pchain": "chain",
+                "ext": {"tid": "extension-tid"}, "Tid": "case-variant"
+            }))
+            .expect("source fixture");
+            source
+                .other
+                .insert("tid".to_owned(), json!({"shadow": true}));
+            assert!(source.other.contains_key("tid"));
+            assert_eq!(source.canonical_tid(), canonical);
+            if let Some(stored) = source.tid.as_deref() {
+                assert!(ptr::eq(source.canonical_tid().expect("typed tid"), stored));
+            }
+
+            let mut audit = DisclosureAudit::default();
+            source.clear_canonical_tid(&mut audit);
+            assert_eq!(source.canonical_tid(), None);
+            assert!(source.tid.is_none());
+            assert!(!source.other.contains_key("tid"));
+            assert_eq!(audit.counts(), [0, 0, 0, 0, changes, 0, 0, 0]);
+            assert_eq!(
+                serde_json::to_value(&source).expect("cleared source"),
+                json!({"fd": 1_i32, "pchain": "chain",
+                    "ext": {"tid": "extension-tid"}, "Tid": "case-variant"})
+            );
+            source.clear_canonical_tid(&mut audit);
+            assert_eq!(audit.counts(), [0, 0, 0, 0, changes, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn impression_tid_read_and_clear_share_the_canonical_slot_without_fallback() {
+        for (canonical, changes) in [(None, 2_u64), (Some(""), 3_u64), (Some("imp"), 3_u64)] {
+            let mut imp: Imp = serde_json::from_value(json!({
+                "id": "imp", "tid": "outside", "ext": {"tid": canonical,
+                    "bidder": {"tid": "parameter"}, "Tid": "case-variant"}
+            }))
+            .expect("impression fixture");
+            let ext = imp.ext.as_mut().expect("typed extension");
+            ext.other.insert("tid".to_owned(), json!("typed-shadow"));
+            assert!(ext.other.contains_key("tid"));
+            imp.other.insert(
+                "ext".to_owned(),
+                json!({"tid": "direct-shadow", "metadata": {"tid": "outside"}}),
+            );
+            assert!(imp.other["ext"].get("tid").is_some());
+            assert_eq!(imp.canonical_tid(), canonical);
+            if let Some(stored) = imp.ext.as_ref().expect("typed extension").tid.as_deref() {
+                assert!(ptr::eq(imp.canonical_tid().expect("typed tid"), stored));
+            }
+
+            let mut audit = DisclosureAudit::default();
+            imp.clear_canonical_tid(&mut audit);
+            assert_eq!(imp.canonical_tid(), None);
+            let cleared_ext = imp.ext.as_ref().expect("preserved typed extension");
+            assert!(cleared_ext.tid.is_none());
+            assert!(!cleared_ext.other.contains_key("tid"));
+            assert_eq!(
+                serde_json::to_value(cleared_ext).expect("cleared typed extension"),
+                json!({"bidder": {"tid": "parameter"}, "Tid": "case-variant"})
+            );
+            assert_eq!(imp.other["tid"], json!("outside"));
+            assert_eq!(imp.other["ext"], json!({"metadata": {"tid": "outside"}}));
+            assert_eq!(audit.counts(), [0, 0, 0, 0, changes, 0, 0, 0]);
+            imp.clear_canonical_tid(&mut audit);
+            assert_eq!(audit.counts(), [0, 0, 0, 0, changes, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn missing_typed_imp_extension_never_reads_shadows_or_materializes_a_slot() {
+        for shadow in [
+            json!({"tid": "shadow"}),
+            Value::Null,
+            json!("malformed"),
+            json!([]),
+        ] {
+            let object = shadow.is_object();
+            let mut imp: Imp = serde_json::from_value(json!({
+                "id": "imp", "tid": "outside", "Ext": {"tid": "case-variant"}
+            }))
+            .expect("impression fixture");
+            imp.other.insert("ext".to_owned(), shadow.clone());
+            assert_eq!(imp.other.get("ext"), Some(&shadow));
+            assert!(imp.ext.is_none());
+            assert_eq!(imp.canonical_tid(), None);
+
+            let mut audit = DisclosureAudit::default();
+            imp.clear_canonical_tid(&mut audit);
+            assert!(imp.ext.is_none());
+            assert_eq!(imp.canonical_tid(), None);
+            if object {
+                assert_eq!(imp.other.get("ext"), Some(&json!({})));
+                assert_eq!(audit.counts(), [0, 0, 0, 0, 1, 0, 0, 0]);
+            } else {
+                assert!(!imp.other.contains_key("ext"));
+                assert_eq!(audit.counts(), [0, 0, 0, 0, 0, 0, 1, 0]);
+            }
+            assert_eq!(imp.other["tid"], json!("outside"));
+            assert_eq!(imp.other["Ext"], json!({"tid": "case-variant"}));
+            let repeated = audit.clone();
+            imp.clear_canonical_tid(&mut audit);
+            assert_eq!(audit, repeated);
         }
     }
 }

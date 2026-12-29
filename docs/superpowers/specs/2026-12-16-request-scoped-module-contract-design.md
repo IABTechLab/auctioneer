@@ -239,6 +239,13 @@ duplicate recipient identity in operator settings or a
 parallel metadata/provenance catalog. A manifest cannot grant privacy, fund
 itself or qualify serving on a target.
 
+For module manifests, `[endpoint.fields]` is reserved declaration metadata:
+discovery validates its syntax, but this version neither expands it nor uses
+it to select a transport destination. Authors must not rely on those fields.
+The owner's typed `configured_endpoint` remains the sole destination resolver;
+any future placeholder support needs a reviewed implementation of that same
+resolver boundary, not an alternate endpoint path.
+
 ### Discovery, typed settings and shared tests
 
 Build-time discovery reads the committed bidder, enrichment, analytics and
@@ -447,6 +454,35 @@ generated runtime path uses the program seam and must demonstrate non-noop
 effects. There is still one capable fake implementation, not a second trait
 implementation per synthetic key.
 
+Concrete closed-program shape, 2026-12-28: the existing capable `FakeGeneral`
+also owns an optional `FakeGeneralProgram`. Its public test-only constructor
+`create_general_with_program(FakeGeneralProgram) -> Box<dyn GeneralModule>`
+moves the program and retains no authoring settings. The program carries a
+forbid-construction flag, one `ProcessedProgram`, one `ReceiverProgram`, two
+`SelectionProgram` values and an optional expected final-selected count.
+Processed modes are Continue, conditional original-index Exclude, conditional
+Reject and BlockReceiverNames. Receiver modes are Continue, conditional Reject
+and BlockReceiverName. Both predicates use the closed vocabulary above;
+precision on a non-geo/IP fact returns the fixed InvalidAction error.
+Selection modes are Continue, Keep one original index, Exclude one original
+index, fixed Error, and IgnoreInvalid (attempt exclusion but ignore its Result
+so the engine's independent sticky-taint check is observable). The final mode
+compares the actual typed selected count, returning only unit or InvalidAction.
+The constructor's fixed panic payload is `fake_general_forbidden_construction`.
+This is the same trait implementation as the existing borrowed callback fake;
+no second fake, public source import, global state, raw map or production
+factory signature is added. The original eight forwarding tests remain.
+
+Synthetic fixture sequencing, 2026-12-28: keep the original provider-only
+positive/negative namespace builds before installing the three executable
+General fixture folders. Then install those same immutable declarations once
+before the existing copied-core build, whose dev-dependencies enable the
+canonical test support. Do not declare `test-support` as a serving capability
+or relax discovery's rejection of that feature. Subsequent core/resource
+variants retain the same declarations. This changes ordering only, not the
+build count, feature modes, assertions, source/output/time guards or normal
+source's exclusion of all five fixture names.
+
 Each canonical recipient program also provides `ForbidConstruction`, with a
 distinct fixed test-only panic payload in its constructor and no global
 counter. Each no-factory negative (ID denial, derived SF1 denial or false
@@ -482,7 +518,9 @@ while preserving all old cases and zero/missing/duplicate-case refusals.
 Update the filtered resource-run census only for those added names; retain
 the original allocation oracles and child source/output/scratch/time bounds.
 The existing `bidder_settings_compile` module still owns narrower compiler
-consumers; its no-feature, provider-only build is not the runtime route.
+consumers; its provider-only build linking populated module owners explicitly
+enables `test-support`. Its other narrower builds remain no-feature builds.
+Neither compiler build is the runtime route.
 General composition/stage controls use the copied-core route rather than
 assuming ordinary exchange `tests/run_auction` has a discovered General owner.
 Compiler-only construction or standalone callback forwarding cannot substitute
@@ -493,9 +531,9 @@ their representative composed controls; it does not defer any required case.
 
 | Control group | Complete matrix owner | Composed owner / fixture |
 | --- | --- | --- |
-| Local General activities, user TCF/SF1, pre-exemption CCPA, LMT/COPPA and host data ceilings | Inline `auctioneer-privacy/src/module_decision.rs` units beside the General evaluator, using its real resolved-privacy inputs | Copied-core reader cases `local_general_gdpr_without_bidder_consent_reads_exact`, `local_general_optional_exact_observed_coarse`, `local_general_required_exact_denial_skips_always`, `local_general_required_exact_permitted_runs_always` and `local_general_required_exact_precision_predicate_rejects`; hold other inputs permitted |
+| Local General activities, user TCF/SF1, ungated module US opt-out, LMT/COPPA and host data ceilings | Inline `auctioneer-privacy/src/module_decision/mod.rs` units beside the General evaluator, using its real resolved-privacy inputs | Copied-core reader cases `local_general_gdpr_without_bidder_consent_reads_exact`, `local_general_optional_exact_observed_coarse`, `local_general_required_exact_denial_skips_always`, `local_general_required_exact_permitted_runs_always` and `local_general_required_exact_precision_predicate_rejects`; hold other inputs permitted |
 | Fact presence, exact/coarse/required/optional and unchanged/full-width transforms | Inline exchange `src/general/view.rs` units over closed requirements and resolved disclosures | Copied-core reader's optional-exact observed as coarse, plus required-exact skip |
-| Per-fact derived-analytics reader/recipient declarations and independent grants | Inline privacy `module_decision.rs` gate units over neutral closed declarations/effective grants, plus recipient-evaluator SF1 units varying manifest declaration, GVL vendor declaration and user opt-in independently | Copied-core `fake_analytics_recipient`: recipient-only ID ceiling flip, `analytics_derived_sf1_optin_controls_summary` and `analytics_host_skipped_reader_leaves_read_union`; use actual derived grants |
+| Per-fact derived-analytics reader/recipient declarations and independent grants | Inline privacy `module_decision/mod.rs` gate units over neutral closed declarations/effective grants, plus recipient-evaluator SF1 units varying manifest declaration, GVL vendor declaration and user opt-in independently | Copied-core `fake_analytics_recipient`: recipient-only ID ceiling flip, `analytics_derived_sf1_optin_controls_summary` and `analytics_host_skipped_reader_leaves_read_union`; use actual derived grants |
 | All five General stage calls, scoped discard/failure/masks and final observation | Owning executor units plus the existing copied-core test module | Reader and writer together cover request stages; writer's three response declarations/programs cover raw, aggregate and final after real collection |
 | General/RTD/analytics host execution/fetch denial and co-activation ordering | Inline privacy/admission units plus the same copied-core module | The reader, receiver writer and two distinct child recipient definitions forwarding to canonical owners; paired forbidden-construction positives and no-secret/no-I/O negatives |
 | Absent General source versus present source with no General answer | Direct-exchange case and core-service case in copied `generated_general_modules`, respectively | Direct case builds public `AuctionPlan` from the child catalog with the same checked module plan/funding and calls `run_auction`; it does not extract a private `PreparedAuction` plan |
@@ -768,6 +806,94 @@ mutable auction object or unrestricted service collection. Concrete input and
 patch types enumerate their fields; arbitrary JSON merges or field paths are
 not valid implementations.
 
+Concrete recipient-construction checkpoint, 2026-12-28: reuse the existing
+request sink's reservation, metadata admission, URL check, capped body,
+commit/refund and bounded-error implementation behind two role-specific
+facades. `OutboundRequestSink` retains its bidder-facing API and
+`BidderRequestInfo`; the engine's `ModuleRequestConstruction` takes no bidder
+identity, metadata or vendor. It owns the same `SinkLimits` and `CallBudget`
+binding, plus an engine-bound `ModuleEndpointValidator` whose
+`validate(&Url) -> Result<(), EndpointRejectReason>` already captures that
+recipient's admitted destination. A module receives only a borrowed
+`ModuleRequestSink<'sink, 'budget>` view, with no public constructor, owner
+access, Deref or commit/discard operation. Rebinding that local view cannot
+replace the engine's original construction owner or captured validator; the
+engine always finalizes that original owner. This closes whole-value
+replacement, not merely field access. Both construction owners use one
+private request-sink state/algorithm; do not copy the
+builder, use an accept-all adapter, fabricate bidder metadata or introduce a
+second transport. The module view exposes `push_request`, `write_json`, bounded
+diagnostics and observations without the bidder-info argument; outcome and
+discard controls stay on the engine owner. Ordinary bidder
+construction, errors, diagnostics and body/metadata limits remain unchanged.
+This is a pure construction boundary, not funding or permission to dispatch.
+
+Freeze the pure transmitting-role traits in the existing provider owner:
+`EnrichmentProvider::{make_requests, make_patch}` and
+`AnalyticsProvider::{make_requests, read_status}`. Construction methods borrow
+only their role's `ContextualFacts` or `AnalyticsSummary`, the remaining
+`Duration`, and `&mut ModuleRequestSink<'_, '_>`; response methods borrow only the
+existing sealed `BidderHttpResponse` plus the remaining duration. That existing
+response type carries no bidder identity and retains the one attached
+byte/node/decode seal; its historical name grants no bidder authority or raw
+body access. Enrichment returns `ContextualPatch`, analytics returns unit.
+All methods return the same closed `ModuleError` vocabulary:
+`InvalidInput`, `InvalidResponse`, `ConstructionFailed`, `Unsupported`.
+Errors carry no text or rejected value. `EnrichmentFactory<S>` and
+`AnalyticsFactory<S>` borrow `Option<&S>` with the same higher-ranked
+settings lifetime as `GeneralFactory<S>`; instances cannot borrow the
+authoring publication or a host service collection.
+
+Each generated recipient registration also binds the owner's pure
+`configured_endpoint` through `ModuleEndpointResolver<S>`, the higher-ranked
+`fn(Option<&S>) -> Result<ConfiguredEndpoint<'_>, ModuleError>`. Its generated
+wrapper selects only that owner's settings, just like the factory; the engine
+does not recognize a central list of settings-field names. Semantic validation
+and endpoint resolution reuse the same owner-local predicate. After recipient
+permission and funding, the engine resolves and captures this admitted literal
+before constructing the provider or its request. A settings-free owner may
+return a static literal. The engine-bound module validator rechecks the existing
+URL safety policy and requires equality of the full canonical URL, including
+path/query, to that captured literal. This checkpoint grants no arbitrary
+redirect, alternate endpoint, module-selected validator or bidder identity.
+The module sink also refuses raw metadata whose spelling differs from the
+parsed canonical URL before destination-policy or body callbacks. Thus the
+dispatchable request retains exactly the URL that was compared, rather than
+a dot-segment or percent-encoded-dot spelling normalized only for validation.
+Bidder construction retains its existing URL bytes and policy.
+Any later reviewed endpoint expansion must stay inside this same owned
+resolver/validator boundary, not bypass it through module request metadata.
+
+`AnalyticsSummary` is an immutable data-only record containing
+`AnalyticsOutcome::{Bids, NoBid, GeneralRejected}`, four `u32` counts
+(`admitted`, `attempted`, `successful`, `failed`) and `elapsed: Duration`.
+Counts refer to distinct requested receivers, not transport chunks. Admission
+is the original privacy-permitted receiver population; attempted means at
+least one actual transport call, successful means at least one successful
+transport response, and failed means at least one failed transport call.
+A split receiver may therefore occur in both terminal sets; they are not
+asserted to partition attempts. Each terminal count is at most attempted,
+which is at most admitted. A pre-dispatch General rejection has zero attempts
+and terminal counts. Elapsed time is captured at the accepted terminal auction
+outcome, not recomputed after host egress. The engine alone derives and funds
+this summary after the existing authorization-union gate and retains no raw
+request or result in it. This record supplies no post-response owner, host
+completion signal or activation by itself.
+
+Keep one capable `test_support::fake_enrichment` and `fake_analytics`, each
+with its one adjacent role manifest, ordinary request/response modules where
+needed and inline units. Their closed request-local programs can force fixed
+construction/response errors, assert typed inputs and select the approved
+contextual patch or fixed status. Borrow endpoints through the owner's typed
+settings view; use the same sink and sealed response APIs. An explicit
+forbidden-construction sentinel must remain distinguishable from unrelated
+panics. Normal discovery never scans these fixtures. Generated disposable
+child forwarders convert their own concrete settings into those borrowed
+views; no raw settings map, global program, handwritten factory registry or
+foreign generated type is allowed. Publish construction/refund, sealed-decode
+and observable nonempty forwarding controls before their semantic fix. Their
+success still does not establish live activation or physical target adequacy.
+
 The exchange owns and invokes the enrichment hook after `resolve_privacy`
 and before `materialize_per_bidder`. Core supplies the accepted module plan
 and explicit host services through that port. This is a required extension
@@ -813,6 +939,23 @@ postconditions, including limits and impression nonexpansion, not the
 internals of every future provider. Put the dispatch fence and transport
 handoff in one synchronous wrapper so no await can intervene; the returned
 batch future remains the single existing fanout path.
+
+Splitter extraction checkpoint, 2026-12-28: use the crate-local
+`discover_participation(req, aliases, registry, disabled, dropped_alias_names)`
+and `capture_grouped_request(req, participation)` boundaries. The first returns
+`BidderParticipation`, retaining only the existing requested-name/index map
+and disabled-warning owner, with borrowed `bidder_imps` access and a draining
+warning accessor. It preflights the whole request and all explicit identities
+before per-impression serialization; reuse `group_one_imp`, never a second
+selector. The second consumes that owner, preflights the supplied current
+request and captures its root, moving the original map/warnings without cloning
+or regrouping. `group_by_bidder` remains the public composition of those same
+two operations, not a legacy implementation. The live controller's existing
+prospective-request validation still owns identity and nonexpansion; snapshot
+capture cannot authorize an arbitrary request mutation. Preserve the existing
+grouped projection/supplement accounting and every original population/cleanup
+refusal. No module staging, factory, qualification or additional capacity is
+installed by this extraction.
 
 Record privacy denials before General drop warnings, keeping original
 receiver/impression attribution. General cannot see or drop a denied entry,
@@ -915,11 +1058,21 @@ it through one owning contextual projection, not a general merge-patch:
 The wire decoder still consumes a sealed bounded response and returns this
 typed proposal; the engine never authorizes a vendor JSON path. Canonical
 fake enrichment proves real positive fill, idempotence, publisher conflicts,
-null/wrong shapes, site absence, independent node/depth/byte overflow,
+null/wrong shapes, site absence, independent patch-induced node/byte overflow,
+depth-128 preservation and unchanged refusal of already-overdeep depth-129 input,
 ordered-provider conflict, explicit-domain versus Referer precedence,
 normalized page/Referer fills, alias attribution and zero view/construction/I/O
 before privacy/funding. These are acceptance requirements, not supplied
 evidence or new numeric resource allowances.
+
+Maintainer clarification, 2026-12-27: use those reachable depth boundaries
+instead of claiming patch-induced depth overflow. The root, site and content
+containers have depths one, two and three; the closed integer adds no further
+container. Thus the prospective depth is at most the larger of the existing
+depth and three, and this mapping cannot cause overflow of the existing 128
+limit. Retain whole-tree depth admission before any insertion, independently
+pin 128/129 with an opaque sibling, and preserve all patch-induced node/byte
+overflow controls. No mapping, runtime limit or previous assertion changes.
 
 ### General hook contract
 
@@ -1038,6 +1191,20 @@ cannot relabel or union into it. A present invalid taxonomy is not defaulted.
 Respect the same definition's `acat`/`bcat` exclusion and existing category
 meaning: do not introduce `bcat` alongside a nonempty `acat` or reinterpret
 existing allowed-category codes by changing `cattax`.
+
+Implementation binding, 2026-12-28: request-action string unions preserve
+the original exact strings and order; they do not invent case folding,
+domain/app syntax rules or a category dictionary. The fixed shape check
+requires nonempty string elements. Numeric blocking codes use the
+[OpenRTB 2.6 Banner definition](https://github.com/InteractiveAdvertisingBureau/openrtb2.x/blob/main/2.6.md#objectbanner)
+and the creative-attribute/category-taxonomy lists in
+[AdCOM 1.0 at 26c59ba1](https://github.com/InteractiveAdvertisingBureau/AdCOM/blob/26c59ba1b235cd8d938c9877409e506f1b8d3f0c/AdCOM%20v1.0%20FINAL.md):
+banner types 1 through 4; attributes 1 through 23 or vendor-specific 500+;
+taxonomies 1 through 9 or vendor-specific 500+. Unknown reserved-gap,
+noninteger and nonpositive codes refuse the affected action, not unrelated
+untouched fields. These are protocol-code sets, not resource ceilings or
+additional workload limits. This helper is a detached engine transaction;
+its prospective whole request is not permitted module cross-stage state.
 
 Processed-request bidder actions are typed masks over existing requested
 bidder/impression entries. `include` means intersection with that admitted
@@ -1304,6 +1471,21 @@ not General's exact fact requirements. There is no General class-access alias
 or build-only compatibility path. Recipient declaration defaults are not timing
 defaults or permissions.
 
+Implementation checkpoint, 2026-12-28: the portable settings-first
+`prepare_auction` entrypoint must not silently ignore a supplied module policy
+while the controller/funding installation is incomplete. Preserve existing
+funding, expired-outer-deadline and bidder-binding precedence; then return the
+fixed `AuctionFailureReason::Unavailable("module execution is unavailable")`
+before input capture/normalization, account copying or provider work. Apply
+this to both JSON and typed input, including a supplied empty module object.
+An absent module policy retains real bidder dispatch. The failure keeps the
+same acquired funding/permit until its owner is dropped. Pin this refusal in
+the existing CorePrepare source prefix and independent rehashed controls.
+This closes an unqualified portable-entrypoint fallback, not the live
+activation requirement. Replace the refusal with complete qualified/funded
+controller admission only when that same-PR installation is implemented;
+no compatibility path, default reserve or physical-readiness claim is added.
+
 Descriptors are linked declarations, not qualification or resource receipts.
 The resource-contract string must resolve to its independently reviewed owner;
 fact and recipient-class declarations remain requirements rather than grants. Before calling a
@@ -1411,6 +1593,155 @@ bidder needs a schema or credential. Existing optional schema/credential
 checks are not a universal funding backstop. RTD likewise needs its declared
 installed funding and limits; absent mandatory owners never imply spare space.
 
+Maintainer clarification, 2026-12-28: physical target certification remains
+with #72 for native, #73 for Fastly, #74 for Cloudflare and #75 for hosted
+Spin. Production modules stay refused on each target until its owner issue
+accepts the module contribution; that target supplies no accepted module
+qualification before then. Bounded test-host simulations are not production
+certification or permission to promote an adapter. This PR must finish the live
+controllers against explicit host-supplied qualified resource facts, not wait
+for those target certifications or imply that linking/testing certifies a
+target. Bind those facts to the applicable target/build, the discovered
+resource-contract identities and the admitted storage/work envelope. Missing
+or mismatched facts refuse activation before a factory, view or invocation;
+an installed reserve alone is not qualification. Reuse the existing accepted
+resource profile and additive funding owners, with no default reserve, new
+pool or silent limit change. The live ownership/overlap checks and composed
+controller acceptance remain required here. The information-flow gates below
+must still be implemented and verified in this PR; this clarification does
+not defer them or mark any uncertified adapter ready.
+
+Concrete ownership binding, 2026-12-28: share the existing discovery `Role`
+enum from `auctioneer-config::modules`, removing its build-only definition
+without a compatibility alias. Generate `module_settings::resource_contracts()`
+from the same eligible role/key rows as the concrete settings and factories,
+in Enrichment/Analytics/General order and key order within each role. Each
+`ModuleContract` carries that role, key and declared resource-contract string;
+it is a linked declaration, never qualification. Normal source still excludes
+the test-support tree. Extend the existing compiled settings consumer with an
+independent literal four-row join, not a second build or hand-listed runtime
+registry.
+
+The provider's `module_resources` boundary accepts independently supplied
+`ModuleResourceRequirements` and an optional `ModuleResourceRecord`. Both
+contain the exact complete `ResolvedIsolateLimits`, `TargetPlatformConstants`,
+outbound metadata bytes, `RequestConstructionCosts`, product-default bytes,
+qualified maximum synchronous duration and structural stack bytes. The
+requirements also contain existing `CatalogRequirements` and the covered
+contract subset; the record contains the complete existing four-owner
+`QualifiedCatalogContribution` set and exactly that subset. Coverage must be
+unique, in generated role/key order, and each role/key/resource identity must
+match actual linked discovery even when record and expectations agree with
+one another. Uncovered linked owners remain ineligible. No record-authored
+expectations, aliases or default numbers are admitted.
+
+Refusal precedence is absent record, zero synchronous/stack applicability,
+envelope mismatch, record/expected coverage mismatch, invalid or unlinked
+expected coverage, applicability-domain identity/validity refusals, then the
+existing catalog aggregation refusals. Reuse
+`aggregate_catalog_costs` for build/source/qualification identity, mandatory
+owners, storage sharing and checked totals. The one complete Context owner
+must include pre-existing context plus module plan/settings/instance/view/
+scratch/growth/state and their overlap. Do not supply another Context owner,
+add a module delta after aggregation or count a profile readback again.
+
+`QualifiedModuleResources::try_new` returns an owned accepted-fact binding:
+the ABI string, scalar build identities, complete catalog totals, exact
+envelope and covered static discovery declarations outlive borrowed input
+records. There is no unchecked/default/clone constructor. Setup allocation
+needs its existing host owner; this matcher does not authenticate evidence,
+prove the running artifact, certify physical adequacy, grant a receipt or
+activate a module. The accepted host must independently obtain and verify
+actual source/build/evidence before supplying expectations. Request admission
+must still match the token to the actual resource profile, selected plan,
+measured demand, host capabilities and each existing receipt consumer before
+copying, creating views or invoking factories. A positive matcher test is not
+live activation. Synthetic test envelopes are identity data only and must
+never be installed as executable resource profiles.
+
+Maintainer applicability amendment, 2026-12-28: include a mandatory
+`ModuleApplicabilityDomain` in the same expected and supplied qualification
+records, and retain the checked domain in the existing accepted token. Its
+host-evidence maxima are selected initialized settings-data bytes, selected
+string-list element count, distinct active `(Role, key)` owners, and the five
+independently named General stage-entry counts. They are not operator settings,
+default values, reservations or a second source of resources. The existing
+Context total and budget equation remain unchanged. Do not supply an optional
+domain, legacy constructor or unqualified fallback.
+
+The existing settings-byte measurement already includes String list-cell
+storage; counting elements separately must not add those bytes again. Empty
+strings still count as elements. Count an active General owner once across its
+configured stages, while counting its entries in every configured stage. Count
+before request-time host skips. Ignore unselected settings and source spare
+capacity when measuring selected destination data; their source owner remains
+separate. Use the same borrowed role/name selection for measurement and owned
+projection. A demand record cannot be constructed by supplying arbitrary scalar
+counts: its checked constructor measures the actual borrowed policy without
+cloning, serialization, owner validation callbacks, secrets or factories.
+
+Match every supplied domain field exactly against the independent expectation,
+then validate its covered-identity/stage applicability. Demand admission checks
+actual linked role/key/resource-contract coverage and each measured dimension
+against that domain before copying. Equality is admissible; an independently
+exceeded dimension refuses. Missing, inconsistent or overflowing facts never
+become zero or a larger inferred cap. Structural list limits remain the existing
+shared model limits, not copied numerical literals.
+
+The complete source-bound Context qualification must cover every admitted
+selection, order, settings distribution/value and request within that domain
+and the installed envelope, including the implemented instance/view/action/
+scratch/state populations and their simultaneous ownership. Aggregate maxima
+are not permission to substitute evidence for one particular combination. The
+domain check establishes applicability, not a physical bound derived from
+logical bytes. Root and supplemented receiver limits still apply independently
+to both committed and prospective requests. Source publication/setup ownership
+and finite post-egress analytics ownership retain their separate required owners.
+
+Maintainer clarification, 2026-12-28: the live-controller test host may
+simulate independently accepted module-qualification facts using the real
+derived native resource inputs and independently bounded fixture storage.
+Keep source/build/contract, full Context ownership and receipt/limit checks
+intact; no tiny matcher-only envelope may become an executable profile.
+This authorizes bounded test-host simulations, not a production qualification,
+an unproved default reserve or an adapter-readiness claim. Physical target
+certification remains with its existing downstream gates.
+
+The existing `AuctionResourceProfile` owns this token, not a separate runtime
+configuration or a second resource source in `AuctionServices`. Its consuming
+`with_module_resources` method refuses an existing binding first, then any
+difference in limits, target, metadata, construction or product-default inputs,
+then any difference in the four complete catalog totals. Return the fixed
+`ModuleProfileError::{AlreadyBound, EnvelopeMismatch, CatalogMismatch}`;
+never clamp, overwrite a previous binding, rebuild the derivation from selected
+subfields or append the module Context cost. The ordinary constructor leaves
+the optional owner absent, so bidder-only callers do not gain module
+qualification. `module_resources()` borrows the retained accepted facts.
+Keep the optional token boxed so the absent case does not embed its full
+envelope in every profile. The host's independently funded setup contribution
+must include that pointee, allocation and construction overlap, as well as the
+already owned ABI/contracts; boxing is not a zero-cost or spare-capacity claim.
+The synchronous/stack premises remain attached for the later controller's
+host-capability, timing and funding joins; matching this profile is not by
+itself permission to copy settings or execute a module.
+
+Request-owned settings interface, 2026-12-28: `auctioneer-provider` exposes the
+data-only `module_settings::SettingsView<'a>` with exactly three optional
+borrowed generated maps, `enrichment`, `analytics` and `general`. It confers no
+authorization or funding and retains no authoring publication. Core's
+`config::module_settings::RuntimeModuleSettings` owns the corresponding three
+optional maps. Its `project(&ModulePolicy)` copies only listed enrichment and
+analytics owners and General owners listed at any supported stage; preserve
+absent role maps and prune unselected entries before copying. Its
+`projected_data_bytes(&ModulePolicy) -> Option<u64>` uses the same selection
+predicate and checked sum of the existing generated logical-data measurements,
+without invoking validators/factories or resolving secrets. That initialized
+data count remains distinct from capacity, allocator and complete ownership
+bounds. `as_view(&self) -> SettingsView<'_>` borrows only that owned storage.
+The live caller must admit policy, validate qualified coverage/input caps and
+fund the entire source/destination overlap before projection. These methods
+do not bypass `ModulesUnavailable` or install a second policy/configuration.
+
 #### Local data permission
 
 Round-3 written amendment, directly approved 2026-12-21: after the
@@ -1430,8 +1761,9 @@ consent merely to execute trusted compiled code. Evaluate the existing
 `transmitUfpd`, `transmitPreciseGeo` and `transmitTid` activities for
 `Component::General` and the compiled module name, intersecting the originating
 request's restrictions with the General-role/name host ceiling. Reuse the
-bidder path's compiled field classification and independent CCPA, LMT and COPPA
-restrictions, not a second list of protected fields or another bidder's TCF
+bidder path's compiled field classification and independent LMT and COPPA
+restrictions, plus the module-only US opt-out amendment below, not a second
+list of protected fields or another bidder's TCF
 vendor. General's disclosure does **not** contain the bidder's vendor-derived
 `pass_id` or `pass_geo` result. The approved composition separately honors
 the originating request's user-level consent usability and SF1 opt-in, without
@@ -1443,8 +1775,25 @@ later config. Define `gdpr_user_ids_denied = enforcement_active &&
 sf1_enforced && (!consent_usable || !user_sf1_opt_in)`. Out-of-scope
 traffic does not gain a new TCF denial.
 
-For General, `ccpa` is the pre-exemption
-`PrivacyContext::ccpa_should_enforce()` value, not a call to
+Maintainer amendment, 2026-12-28: General, enrichment and analytics use one
+module-only US opt-out decision from the resolved privacy context. It includes
+US Privacy sale opt-out or malformed US Privacy input, active GPP sections
+that cannot be evaluated (including a listed section missing from the string),
+and canonical `regs.ext.gpc == "1"`. Ignore section IDs `-1`,
+`3` and `4`; sections `2` and `6` retain their existing handling. Apply this
+rule to unknown active IDs without restricting it to the older 7-12 range;
+current US sections extend through 27. A present section with no matching
+`gpp_sid` entry does not activate that section. Read the existing typed GPC
+field, already populated by implicit header fill, not a second header reader.
+The maintainer explicitly requires these module restrictions regardless of
+CCPA enforcement settings: neither `host.ccpa.enforce = false` nor disabled
+account/channel CCPA enforcement suppresses them. Do not derive the module
+decision from `ccpa_should_enforce()`, which already includes those settings.
+Add no setting; LMT and TCF settings retain their behavior and #180 owns their
+defaults.
+Keep this module input separate from `independent.ccpa`, so bidder decisions
+are unchanged; no state-section decoder is introduced. In the formulas below,
+`us_opt_out` names that module-only decision, not a call to
 `bidder_decision` using a module name. Bidder `nosale` exceptions,
 including `["*"]`, cannot exempt General. The host-ceiling source must be
 present in `AuctionContext::host_restrictions` and supply the General
@@ -1522,6 +1871,22 @@ direct-exchange path can bypass the check or resurrect a retired format.
 Qualification/funding remain separate prerequisites, not conferred by
 `GeneralPlan`. This replaces the earlier
 unapproved request-time co-activation proposal, not an additional path.
+
+Ownership implementation detail, 2026-12-28: name the consuming plan builder
+`AuctionPlan::with_general_plan(GeneralPlan) -> Self` and its borrowed accessor
+`general_plan(&self) -> Option<&GeneralPlan>`. The slot follows the existing
+public-field `AuctionPlan` convention, but accepts only the privately checked
+`GeneralPlan` type; the ordinary bidder-only constructor leaves it absent. A
+field assignment grants no more execution authority than the consuming builder.
+Moving a checked plan
+must preserve its five original order buffers without cloning them. Neither
+method grants execution, qualified storage or host capabilities. During staged
+delivery, a direct exchange call with a supplied General plan but no executable
+qualified binding must refuse with the existing unavailable internal category
+before dispatch, rather than silently using the bidder-only path. This bridge
+does not implement the distinct admitted-General missing-host-ceiling no-bid
+contract. Full activation remains closed until the live joins and controllers
+below are complete.
 
 Core moves the owned checked plan into `PreparedState.plan`. It separately
 projects only the active owners' typed settings into request-owned
@@ -1603,11 +1968,11 @@ Required copied-core cases, added to the existing `EXPECTED_TESTS` census:
 A legacy bidder caller's absent-ceiling behavior is not an alternative
 module path. Compose the local disclosure as follows:
 
-- `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || ccpa || lmt || coppa || gdpr_user_ids_denied`.
-- `deny_user_fpd = !transmitUfpd || !host.allow_user_fpd || coppa`.
+- `deny_ids = !transmitUfpd || !host.allow_user_fpd || !host.allow_ids || us_opt_out || lmt || coppa || gdpr_user_ids_denied`.
+- `deny_user_fpd = !transmitUfpd || !host.allow_user_fpd || us_opt_out || coppa`.
 - `deny_tid = !transmitTid || !host.allow_tid`.
 - Geo is `RemoveAll` for COPPA, otherwise `Coarsen` if precise-geo activity
-  or the host geo ceiling denies, or CCPA/LMT or `sf1_exact_denied`
+  or the host geo ceiling denies, or `us_opt_out`/LMT or `sf1_exact_denied`
   applies; otherwise `Pass`.
 
 Supply that resolved local disclosure through a distinct typed constructor
@@ -1619,9 +1984,9 @@ decision itself vendor-dependent. The concrete domain mapping is:
 
 | Protected disclosure domain | Required permission / projection |
 | --- | --- |
-| User FPD | `transmitUfpd` plus the existing user-FPD classification, COPPA restriction and host user-FPD ceiling. |
-| Identifiers | The local `deny_ids` formula above, including both host ceilings, pre-exemption CCPA/LMT/COPPA restrictions and approved unusable-consent denial; no bidder `pass_id` result or implicit vendor-derived grant. |
-| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, pre-exemption CCPA/LMT/COPPA restrictions, host geo ceiling and approved user-SF1 restriction. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
+| User FPD | `transmitUfpd` plus the existing user-FPD classification, module US opt-out, COPPA restriction and host user-FPD ceiling. |
+| Identifiers | The local `deny_ids` formula above, including both host ceilings, module US opt-out/LMT/COPPA restrictions and approved unusable-consent denial; no bidder `pass_id` result or implicit vendor-derived grant. |
+| Precise geo and IP | `transmitPreciseGeo` plus the existing geo/IP classification, module US opt-out/LMT/COPPA restrictions, host geo ceiling and approved user-SF1 restriction. Use the same approved coarsening/removal and IP keep-bit rules, never raw values in place of denied precision. |
 | Transaction IDs | `transmitTid` plus the existing request/source/impression TID classification and host TID ceiling. |
 
 These are four disclosure domains, not four `DataAccess` fields. For
@@ -1635,7 +2000,8 @@ either one. This does not invent mandatory presence of every possible field;
 the provider's separately declared required input facts still govern presence.
 `optional` keeps each permitted domain independently minimized; `omit`
 supplies neither. Recipient controls include all four independent permission
-combinations, CCPA/LMT denying only IDs, each host ceiling separately, and
+combinations, LMT alone denying only IDs, US opt-outs denying both IDs and user
+FPD, each host ceiling separately, and
 no-construction/no-secret/no-I/O assertions on the required split case.
 When SF1 enforcement applies to the recipient without an exception/basic
 downgrade, exact-geo permission requires all three: its manifest SF1
@@ -1958,6 +2324,19 @@ access each need the specified effective permission; neither permits a denied
 summary. Recipient authorization uses its existing vendor/purpose/SF1 and
 host/activity/regulatory composition, never General's vendorless local formula.
 
+Review clarification, 2026-12-28: under active GDPR enforcement, an identifier
+grant also requires at least one established purpose in 2 through 10, using the
+shared consent/LI legs, their publisher restrictions and forced purpose/vendor
+enforcement. A manifest's Purpose-1 work basis alone cannot grant identifiers.
+Do not apply bidder exceptions or basic-enforcement downgrades to this recipient
+rule. Preserve the separate work, user-FPD, TID and geo grants. Declared non-geo
+special features (2 through 12 in the existing accepted vocabulary) require
+both the user's opt-in and the recipient's GVL declaration for work under that
+enforcement. SF1 retains its existing exact-geo/coarsening rule, including its
+independent enforced opt-in and vendor-declaration checks; this does not turn
+loss of precise geo into a new whole-work refusal. No recipient requirement
+may be silently ignored and no discovery vocabulary is widened or narrowed.
+
 Any declared General coordinate or IP read,
 whether exact or coarse, requires the analytics recipient's
 `precise_geo != omit` and an effective authorization permitting exact
@@ -2194,7 +2573,7 @@ Enrichment uses `Component::Rtd` and `enrichUfpd`; analytics uses
 evaluator, but an absent activity rule is not sufficient authorization.
 Each definition declares an evaluable recipient TCF vendor identity and
 required purposes. `auctioneer-privacy` evaluates that recipient's applicable
-vendor/purpose consent, CCPA/USNat opt-outs, COPPA and LMT restrictions, together
+vendor/purpose consent, the module-only US opt-out decision above, COPPA and LMT restrictions, together
 with category-specific transmission rules and a recipient-specific host ceiling.
 The host ceiling addresses the non-bidder role/name/recipient; a bidder-name
 lookup or another bidder's permission is not an implementation of that ceiling.
@@ -2202,8 +2581,33 @@ Applicable denials intersect; modules cannot override any of them. This extends
 the current bidder-keyed evaluator rather than claiming it already supplies
 these checks for non-bidder recipients. #69/#98 own its implementation controls.
 
-Missing or unevaluable recipient identity, purposes, required regulatory facts
-or the required host ceiling refuses the work. Embedded hosts that cannot
+Maintainer amendment, 2026-12-28: a module US opt-out restricts data rather than
+refusing work. Withhold identifiers and user FPD, coarsen precise geo and IP,
+and do not change transaction-ID permission. An unreadable active US section
+alone does not refuse enrichment or analytics. A recipient declaring
+`ufpd = "required"` still refuses under the existing required-fact rule; a
+General stage requiring a withheld fact retains its existing non-invocation
+outcome. The same restrictions apply to an existing US Privacy opt-out.
+LMT and COPPA handling stay unchanged. No codec or bidder-policy change is
+part of this amendment; bidder handling remains with #38 and decoding with
+#62-#67.
+
+For both General and the real recipient evaluator, add independent controls
+for section 7 present/active versus the same string with an empty SID list;
+listed-but-missing section 7; an active section above 12; ignored `-1`, `3`
+and `4`; GPC `"1"` versus `"0"` and absent without GPP; and LMT alone retaining
+user FPD. Assert IDs/FPD withholding, geo coarsening, unchanged TID permission,
+permitted non-required work and required-UFPD refusal. For every new signal,
+hold the GDPR inputs fixed and assert identical bidder decisions. Retain
+sections 2/6 controls. Independently test each opt-out source, including
+malformed USP, with host enforcement false, account enforcement disabled and
+channel enforcement disabled. Modules remain restricted and bidders match
+their no-new-signal/gated behavior; each pair includes a no-opt-out positive.
+Change only the existing recipient CCPA row's user-FPD
+expectation from true to false; its work, ID, TID and geo expectations remain.
+
+Other missing or unevaluable recipient identity, purposes, required regulatory
+facts or the required host ceiling refuses the work. Embedded hosts that cannot
 provide a recipient ceiling refuse the affected activation; they do not fall
 back to activity-only permission. On GDPR-enforced traffic, no activity rules
 and no vendor consent must deny before construction, credentials or dispatch.

@@ -31,7 +31,9 @@ use crate::{
     response::{BidderResultBundle, BrowserAuctionResult, ErrorEntry, NonBidRow, ResponseInput},
     responsetime::ResponseTimeStat,
     scrub::{DisclosureAudit, ScrubDecisions, apply_classified, apply_classified_with_limits},
-    split::{PerBidderRequest, group_by_bidder, materialize_per_bidder},
+    split::{
+        PerBidderRequest, capture_grouped_request, discover_participation, materialize_per_bidder,
+    },
     targeting::{
         BidRounding, PriceGranularity, PriceGranularityScope, TargetingInput, Winner, build_keys,
         parse_price_granularity, pick_winner, price_bucket,
@@ -94,6 +96,11 @@ pub async fn run_auction(
     if let Some(limits) = ctx.construction_limits {
         limits.ensure(underlying)?;
     }
+    if plan.general_plan().is_some() {
+        return Err(AuctionError::Internal(
+            "module execution is unavailable".into(),
+        ));
+    }
 
     // Privacy resolves FIRST: its decisions gate which bidders reach
     // fan-out at all, and its warnings must survive every later exit.
@@ -116,14 +123,14 @@ pub async fn run_auction(
     // splitter and the call-list builder take `&AliasMap`, so this reads
     // through to the map rather than the bundle.
     let aliases = &plan.aliases.map;
-    let mut grouped = group_by_bidder(
+    let mut participation = discover_participation(
         underlying,
         aliases,
         ctx.bidders,
         &plan.disabled_bidders,
         &plan.aliases.dropped_alias_names,
     )?;
-    let mut disabled_bidder_warnings = grouped.take_disabled_bidder_warnings();
+    let mut disabled_bidder_warnings = participation.take_disabled_bidder_warnings();
     let return_all_bid_status = returnallbidstatus(underlying, ctx.features);
     let mut bookkeeping = BookkeepingBudget::new(
         ctx.host.resource_limits.max_outbound_raw_bytes,
@@ -134,7 +141,7 @@ pub async fn run_auction(
         .imp
         .iter()
         .try_for_each(|imp| bookkeeping.impression(&imp.id))?;
-    for (bidder, indices) in grouped.bidder_imps() {
+    for (bidder, indices) in participation.bidder_imps() {
         bookkeeping.bidder(bidder.as_str())?;
         bookkeeping.selection_names(bidder.as_str(), indices.len())?;
         if return_all_bid_status {
@@ -164,7 +171,7 @@ pub async fn run_auction(
     // DECIDE on identities only. Even an expired auction retains each denial
     // and its original impression IDs, without inspecting bidder-local FPD.
     let mut live = Vec::new();
-    for (bidder, indices) in grouped.bidder_imps() {
+    for (bidder, indices) in participation.bidder_imps() {
         let base = aliases.bases.get(bidder).unwrap_or(bidder);
         let decision = cached_privacy_decision(&mut decisions, bidder, || {
             let mut decision = privacy.bidder_decision(base.as_str(), bidder.as_str());
@@ -217,6 +224,7 @@ pub async fn run_auction(
     let cap = ctx.host.resource_limits.max_bidders_per_auction.max(1);
     let (survivors, bidder_cap_drops) = apply_max_bidder_names(sampled, cap);
 
+    let grouped = capture_grouped_request(underlying, participation)?;
     grouped.ensure_supplement_capacity(
         &survivors,
         ctx.host.resource_limits.max_parsed_nodes,

@@ -67,6 +67,7 @@ Later decisions amend that initial approval rather than pretending commit
 | Later 2026-12-21 Pacific; maintainer decisions reported by REVIEWER in [review 6454984462](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6454984462) | Reported approval of the exact `df703c7` protected-view design: per-stage typed facts/hard cut, explicit write flags and owner-wide ban, per-fact analytics binding including exact-capable geo, fixed pre-General writer view, and shared construction/precision rules. Also report whole-auction fixed no-bid plus fixed operator log for missing General host capability, conditioned on the standalone all-true module answer; and review-enforced cross-stage state rather than per-stage fresh instances. This is attributed to REVIEWER, not fabricated as a direct answer here. CREATOR has requested direct confirmation before semantic implementation; test/harness corrections and numeric funding are not waived. |
 | 2026-12-22 Pacific; maintainer decision reported by REVIEWER in [review 6466194990](https://github.com/IABTechLab/auctioneer/pull/287#pullrequestreview-6466194990) | A present General answer with `allow_fetch = false` skips that owner before factory/view/hook, warns and continues. RTD/analytics false refuses their work before construction/credentials/I/O. This supersedes the ignored-flag proposal; record it as reported pending direct confirmation. The written correction below enforces co-activation at policy construction, not the earlier unapproved request-time proposal; only the analytics read union excludes host-skipped owners. |
 | 2026-12-22 Pacific; direct maintainer `ok` to CREATOR's explicit four-choice question, [record](https://github.com/IABTechLab/auctioneer/pull/287#issuecomment-7978648625) | Confirm the exact df703c7 protected-view packet, missing-General-host fixed no-bid/operator log, false host-fetch General skip/recipient refusal, and shared request-scoped instances under the reviewed cross-stage restrictions. This closes the direct-confirmation prerequisite below, not numeric funding, activation, full acceptance or merge. |
+| 2026-12-27; direct maintainer answer to the contextual depth-criterion question | Use depth-128 preservation and unchanged refusal of already-overdeep depth-129 input, retaining independent patch-induced node/byte overflow. A flat site.content.context integer cannot create depth above three; the mapping, existing limit and previous assertions remain unchanged. |
 
 The linked reviews record decisions relayed from the maintainer, not formal
 approval of this revised head. The later runtime-scope amendment authorizes
@@ -94,8 +95,9 @@ refusal. Cross-stage state remains subject to the existing review-enforced
 typed-state ban, not a newly allowed routing flow. At that checkpoint these
 were written packet repairs for REVIEWER challenge and the maintainer's
 concrete packet decision, not approval of the declaration/view cutover or
-numeric funding. The later direct confirmation below supersedes that pending
-decision; the approved outcome/channel rules remain unchanged.
+numeric funding. The later direct confirmation in the decision table above
+supersedes that pending decision; the approved outcome/channel rules remain
+unchanged.
 
 Round-5 corrections, 2026-12-21 Pacific: use the actual `generated_settings`
 copied-core-test route, not a provider-only `execute_consumer` extension.
@@ -689,6 +691,70 @@ allowlists, formatter exclusions and current documentation.
 
 ## Task 6: Add role-specific pure contracts and discovery
 
+Recipient-construction implementation batch, frozen 2026-12-28: use the
+same spec's exact `ModuleEndpointValidator`, `ModuleRequestSink`, transmitting
+role traits/factories and minimal summary. First add pure sink controls for
+no-budget/no-callback, URL refusal before body allocation, exact body cap,
+commit/discard refund, sibling retention and bounded error accounting. Reuse
+the original bidder tests unchanged and exercise both facades against the
+same private state, rather than a second construction algorithm. Add the
+canonical enrichment/analytics fakes and inline nonempty typed-input and
+sealed-response controls, then generate recipient registrations/factories
+from the existing discovery rows with the normal settings lifetime.
+Keep the existing test targets, child build count and original resource
+variants. A scaffold may expose the frozen signatures for tests-first RED,
+but no module policy may activate or silently fall back while these owners,
+qualified facts and live controllers remain unwired. No new number, reserve,
+dependency, matcher, raw-body accessor or host I/O framework is authorized.
+
+Construction-owner hard cut, 2026-12-28: the engine owns
+`ModuleRequestConstruction`; providers receive only its borrowed
+`ModuleRequestSink<'sink, 'budget>` view. Do not expose an owned, publicly
+constructible sink by mutable reference to the module: whole-value replacement
+could otherwise replace the captured validator or call-budget binding despite
+private fields. Keep commit/discard on the original engine owner, with explicit
+view delegation and no Deref/owner accessor. Add a two-owner substitution control
+with different validators/budgets and verify that rebinds affect only the local
+view, never the original accepted requests or budget. Reuse the confirmed
+construction RED and preserve every seeded outcome; this adjacent control adds
+no allocation, new capacity pool or changed numeric bound.
+
+Generator RED, 2026-12-28: tests-first head
+`a4631864736b0c54327e7e5532ece393d71808ee`, hosted secure job `162006199758`
+in run `52376574931`, executed all six new `recipient_source_*` controls.
+Each reached the absent registration assertion, `one COMPILED_ENRICHMENT
+slice is required`, left 0 versus right 1. Actual result:
+`test result: FAILED. 478 passed; 6 failed; 0 ignored; 0 measured;
+0 filtered out; finished in 7.95s`, exit 101. This authorizes the real
+discovery-derived registration emission, not weakening any expected entry,
+field, eligibility, factory lifetime, data-access or recipient assertion.
+The still-running workspace's sink/fake outcomes are not yet available;
+their positive/refusal implementations remain unapplied until actual RED.
+The separately observed guest/strict-lint failures are not functional RED.
+Repair source layout with an ordinary sibling module, use imports and
+exhaustive result branches, and retain exact sentinel payloads without a
+warning allowance. Real generated-recipient forwarding and applicability
+measurements still require their own actual consumer and full fixing CI.
+
+Construction/response RED followed at that same head in workspace-default
+job `162006199550`. The destination case observed `Err(AuthorityMismatch)`
+instead of `Ok(())`; the exchange library reported `test result: FAILED.
+418 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.71s`.
+All six module-sink cases failed at their intended budget/refusal/refund
+boundaries. The canonical recipient positives and independent fixed-error
+cases observed `Err(Unsupported)` instead of nonempty requests, approved
+patches or status. Provider reported `test result: FAILED. 1318 passed;
+29 failed; 9 ignored; 0 measured; 0 filtered out; finished in 3.09s`.
+The nine environmental ignores are unchanged. The whole workspace command
+exited 101; no failing or unexecuted job is credited as GREEN.
+Apply the original sink algorithm once in `RequestSinkState`, delegate both
+facades to it, replace the two canonical fakes' Unsupported stubs with their
+typed closed programs, and make the engine validator accept only the captured
+canonical URL. Preserve every seeded assertion, slot/error cap, body/node/
+decode seal and bidder API. No raw-response accessor or fake bidder identity
+is introduced. The later real-consumer and applicability RED/GREEN gates stay
+open independently of this component's confirmed failures.
+
 **Owners:** provider `src/{enrichment,analytics,general}/`, existing config
 manifest/code-generation modules, and the single runtime configuration model.
 
@@ -732,9 +798,10 @@ finish one minimal contextual enrichment mapping and typed protected-data
 General request views in this same PR. Amend/review the existing spec rather
 than introducing a second contract. The contextual mapping now has direct
 approval dated 2026-12-21. The
-protected GeneralData design now has the separately reported approval above;
-do not infer it from the older local-privacy/residual decisions. Direct
-confirmation and all implementation/funding gates remain explicit.
+protected GeneralData design had only the separately reported approval at
+that checkpoint. The maintainer's later direct confirmation in the decision
+table above closed that prerequisite; all implementation/funding gates remain
+explicit and unchanged.
 
 Advisory document review, 2026-12-20 UTC: mapping, privacy/binding and
 internal-consistency re-reviews found no remaining concrete blocker after
@@ -845,6 +912,30 @@ read/write refusal, unknown requirement keys, exact refusal reasons and
 duplicate TOML tables. Existing legacy-list refusal controls remain; they do
 not provide a compatibility reader. No new target, job, dependency, limit,
 reservation, runtime activation or fixture-capture rewrite is authorized.
+
+Residual declaration review, 2026-12-23: guard the module provenance field's
+outer object using the existing decoder seam, with valid-first exact/trailing
+positional-TOML controls across all three roles. The bidder-owned `Provenance`,
+`Source`, `SourceTree` and `Artifact` types retain their current shared decoder;
+this does not claim recursive object-only provenance or change bidder parsing.
+Add a single-declaration codegen oracle for each of the five stages, comparing
+the sole emitted stage expression directly against a literal expectation.
+Unlike set membership with identical response payloads, that oracle detects a
+swapped response-stage mapping. Preserve all earlier writer/reader assertions
+and the compiled consumer's two owners. Publish the outer-provenance RED before
+the field guard, then require full current-head hosted GREEN. These controls
+and wording fixes do not deliver the still-open live executor/protected gates.
+
+Hosted residual RED at `11fc5b8c`, secure job `158925954558`, is confirmed:
+`cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`
+exited 101 with `test result: FAILED. 471 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 12.62s`. The sole failure reached
+`unwrap_err()` on accepted outer `provenance = ["local"]`; it was not a
+compiler/setup failure. The trailing row and later roles were not reached in
+RED and remain required in GREEN. The new single-stage correspondence case
+passed in that same run. The subsequent module-field-only repair uses
+`deserialize_object`, with no default, shared-type change or assertion change.
+Full repair-head hosted GREEN and independent acceptance remain required.
 
 Configuration/discovery checkpoint, 2026-12-18: the required two-parameter
 root, neutral ordered module model, strict production-root declarations and
@@ -1173,10 +1264,469 @@ source-proof manifest, recognizers and completion/refusal controls.
 The private minimized view builder belongs in exchange `src/general/view.rs`
 under its ordinary `general` module; its full fact/requiredness/precision
 matrix is inline unit coverage, not another conformance target.
-Privacy's `src/module_decision.rs` owns the General local evaluator and
+Privacy's `src/module_decision/mod.rs` owns the General local evaluator and
 derived-analytics gate; inline units there vary real resolved TCF/regulatory/
 activity/host inputs and neutral closed reader/recipient declarations/grants.
 The view builder consumes resolved disclosure and does not re-evaluate TCF.
+
+Maintainer amendment, 2026-12-28: implement the module-only US opt-out decision
+in this existing privacy owner, not the bidder's `independent.ccpa` input.
+Unknown active GPP section IDs, including a listed section missing from the
+string, and canonical typed `regs.ext.gpc == "1"` restrict module data. Ignore
+`-1`, `3` and `4`; preserve current section 2/6 handling. Do not restrict the
+unknown-section rule to 7-12. Existing US Privacy opt-outs have the same module
+effect: withhold IDs and user FPD, coarsen geo/IP, preserve TIDs. Do not refuse
+otherwise-authorized enrichment/analytics work; required-UFPD recipients and
+mandatory General facts retain their existing refusal/non-invocation rules.
+LMT alone still permits user FPD. No codec, bidder change or new input reader.
+The maintainer explicitly requires the module restrictions regardless of host,
+account or channel CCPA settings, including ordinary/malformed USP. Do not
+derive this input from `ccpa_should_enforce()`, whose result is already gated.
+No new setting; LMT/TCF settings and #180's defaults ownership stay unchanged.
+
+- [x] Publish tests-first controls in both General and the actual recipient
+  evaluator for present/active 7 versus the same string with empty SIDs,
+  missing 7, a section above 12, ignored -1/3/4, and GPC 1/0/absent. Assert
+  all four disclosure domains and unchanged bidder decisions with fixed GDPR
+  inputs; preserve existing section 2/6 controls. For each signal, including
+  malformed USP, add independent host-off, account-disabled and
+  channel-disabled pairs with a no-opt-out positive; module data stays
+  restricted and bidder gated behavior stays unchanged.
+- [x] After hosted behavioral RED, implement the one module-only resolved
+  decision and wire both evaluators to it. Keep allowed work independent from
+  opt-out data restrictions and prove required-UFPD refusal against an
+  optional positive. The existing CCPA tuple's user-FPD expectation alone
+  changes true to false by explicit maintainer approval.
+- [x] Obtain full hosted GREEN and reply to the original privacy thread with
+  exact executed case names/result lines. Do not call a dependent build test
+  execution or claim bidder-section decoding shipped.
+
+Verified at `afe3167cb73ec3edc07c86c85d1071c44cc033a6`: all 25 hosted checks
+passed. Workspace-default job `162086780165`, run `52400264228`, executed the
+host/account/channel-disabled controls and all fourteen new privacy cases:
+`test result: ok. 353 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.55s`.
+The schema owner `162086779882` separately completed 1,180 source cases,
+350 compiler controls and both strict conformance Clippy passes with exit 0.
+The original privacy thread has the scoped verified reply; it remains open
+for REVIEWER. Live controllers and whole-feature acceptance are not closed
+by this component verification.
+
+The privacy tests-first checkpoint has fourteen new inline controls, each
+checking the General disclosure and both real recipient roles. The GPP
+fixture encoder moves unchanged into the existing ordinary `test_support`
+tree; all original GPP cases remain. Exactly two old CCPA expectations change
+under this direct policy amendment: General's denied-user-FPD bit becomes
+true, and the recipient's allowed-user-FPD bit becomes false. No old TCF,
+LMT, COPPA or bidder expectation changes. At tests-first head `305be39c`,
+the normalized module-only scalar initially remained false. Hosted execution
+is recorded below.
+
+Hosted generated-consumer RED at `ea61b0fb`, settings job `162035073301`,
+executed all three new caught consumer checks before asserting their outcomes:
+list cells returned `Some(0)` against `Some(1)`; recipient registration counts
+were `(0, 0)` against `(1, 1)`; actual selected-policy demand returned
+`DemandUnavailable`. The preceding child suite reported
+`test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s`.
+The parent reported
+`test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 600.06s`.
+The same head's secure config owner independently executed the list-measurement
+AST control and reported
+`test result: FAILED. 485 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.64s`.
+Implement the checked generated walk and direct recipient slices without
+changing those assertions. Domain-constructor refusals and privacy execution
+are separate evidence, not inferred from this consumer failure.
+
+The same head's workspace-insecure job `162035073675` then executed the
+domain/public-constructor controls. Provider units reported
+`test result: FAILED. 1350 passed; 21 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.17s`.
+The public constructor accepted a changed domain (`None` versus
+`Some(DomainMismatch)`) and an agreeing unsupported population (`None` versus
+`Some(InvalidDomain)`). Its precedence control reached the stale catalog owner
+instead of `DomainMismatch`; the measurement/admission scaffolds returned
+`DemandUnavailable`. This is behavioral RED for the real binder, not merely
+its private helper. Implement the exact domain join and checked demand; remove
+the unavailable variant/scaffolds, retaining all original refusals, catalog
+totals, dimensions and assertions. No module activation follows from that join.
+
+Hosted module-privacy RED at `305be39c`, workspace-default job `162045520008`,
+ran all fourteen new controls: eleven failed, and the known-section, ignored-ID
+and LMT/COPPA preservation controls passed. The two deliberately changed CCPA
+expectations also failed. Actual privacy result:
+`test result: FAILED. 340 passed; 13 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s`.
+All three host/account/channel-disabled cases reached the missing module flag;
+the required-UFPD control reached an incorrectly retained user-FPD grant.
+Later loop rows after an early assertion are not credited as executed RED.
+The semantic repair computes the signal from selected USP, unreadable active
+SIDs and typed GPC without consulting CCPA enablement, then applies it only
+to the General and recipient data grants. Work/TID grants and bidder CCPA
+resolution stay unchanged. Preserve the entire seeded test population.
+
+The same head's secure job `162045520010` passed the shared construction and
+all domain/public-constructor controls, with exact library results:
+`test result: ok. 704 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s`,
+`test result: ok. 419 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.98s`,
+and `test result: ok. 1371 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.84s`.
+The real settings consumer also passed all three added checks and every old
+case: child 45/45, parent 25/25 in job `162045520122`; the parent result was
+`test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 586.15s`.
+That job then failed strict lint on the 101-line fixture writer and one JSON
+integer. Guest/format owners independently found eight test integer suffixes.
+Repair those without allowances or assertion changes; this is not yet a
+whole-matrix GREEN or verification of the privacy semantic repair.
+
+Runtime delivery checkpoint, 2026-12-24: begin the still-open T01/T05 work,
+not another declaration-only repair. The first hosted tests-first batch adds
+14 inline checked-plan controls, 18 local-disclosure/derived-read controls,
+and one explicit standalone module-host support control. Counts are from the
+written case roster before execution, not observed successes. The checked
+plan has private owned order buffers, a shared non-installing admission API,
+and no provider construction or caller-settings lifetime. Its initial bodies
+remain explicitly fail-closed until hosted RED; this is not an active plan.
+The privacy boundary reuses resolved PrivacyContext/TCF/independent policies;
+its initial disclosure and analytics bodies also refuse pending RED. The
+declaration union contains no protected values and uses the single existing
+configuration types re-exported through config-data, not a new dependency or
+another configuration model. The host method is required, with no inherited
+bidder fallback; its initial standalone module answer is explicitly absent
+until the all-role positive is observed RED and implemented. Existing bidder
+ceiling behavior and all old assertions remain unchanged.
+
+Resource audit for that checkpoint confirms these separate live owners must
+be derived and reviewed before activation: plan buffers and active settings;
+one qualified instance per owner; pre-cap participation and fixed writer
+views; prospective request/action/scratch overlap; alias-scoped retained
+blocking state; response candidate/mask overlap; and post-response analytics
+handoff/lifetime. Use existing additive construction/catalog/context inputs,
+not a new pool or a guessed reserve. Inline layout funding does not cover
+buffer contents or factory pointees. String/list settings need their own
+source/destination bound; existing config factors cannot silently stand in
+for that derivation. Charge capacity, not merely length, where the owner can
+retain spare elements. The analytics owner must survive actual successful
+host egress and reserve destination while source storage is live; the
+handler's successful response construction is not that completion signal.
+This audit does not close the funding gate or authorize a numeric premise.
+
+Hosted checked-plan RED at `c77b368f7c94b040ec299080fab2456acf323218`,
+secure job `159075077205`, ran the unchanged command
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`.
+All 14 new checked-plan cases reached the intended fail-closed scaffold:
+`test result: FAILED. 1258 passed; 14 failed; 9 ignored; 0 measured; 0 filtered out; finished in 1.32s`.
+Each failed its valid adjacent construction/admission positive with the fixed
+`modules.general` / `invalid` error; there was no factory panic or compiler
+failure in this owner. Implement the checked plan without changing those tests.
+Privacy/host execution is a separate observation, recorded below. The hosted
+Clippy/guest owners also exposed three scaffold lint errors (two untyped
+discard bindings and an `impl Trait` parameter); correct them under unchanged
+warning policy, never count them as behavioral RED or waive them.
+The completed settings/exports/discovery compiler owners later exposed one
+additional provider lint: GeneralPlan's Debug formatter parameter differed
+from its trait declaration. Restore the trait's `f` name without a waiver;
+the settings owner executed its unchanged 32/25 tests successfully before
+that strict-lint failure, not a whole-owner pass.
+The subsequent implementation at `a87b3446` exposed `shadow_reuse` in the
+local evaluator: name the resolved answer `ceilings`, distinct from the
+optional `host` argument. This is a binding-only correction, not a changed
+privacy formula or a lint waiver. The next core controls still require their
+own hosted observations before semantic cutover.
+
+Hosted privacy/host RED at that same head, workspace-insecure job
+`159075076949`, ran the unchanged full workspace command from test.yml,
+including `--no-fail-fast`. All 18 new privacy and one host cases executed:
+15 disclosure/gate cases failed at their intended authorized-positive
+assertions and the explicit host case failed on `None` versus the required
+module answer. Missing-host refusal, the complete read-domain mapping and
+closed-grant getters passed. Actual privacy result:
+`test result: FAILED. 299 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s`.
+These are executed assertions, not the separate Clippy failures. Preserve all
+19 tests while implementing the exact approved local formulas and the derived
+gate. This does not implement the ordinary recipient evaluator or live views.
+
+The next core tests-first roster has two inline cases:
+`module_membership_refusal_preserves_exact_owner_error_before_unavailable`
+and `module_structure_refusal_precedes_membership_and_unavailable`. They cover
+all four existing public/compiled validation paths, exact module field/reason
+errors and structural precedence without activating modules. Introduce only
+the required error variant for typed expectations; the dispatcher remains
+unchanged until actual hosted RED. The original unavailable-path assertions
+remain intact at this checkpoint.
+
+The next single inline generator control is
+`generated_general_admission_delegates_once_before_timing_and_owner_callbacks`.
+It inspects the parsed checked-call path/arguments with empty and populated
+discovery and requires one shared GeneralPlan admission before timing and
+semantic callbacks. Freeze this one-case roster before its first hosted run.
+The generator still contains its old membership/stage algorithm until that
+control observes RED; its retirement is a hard cut, not a second validator.
+Its recursive census uses the existing proc_macro2 token-tree API and syn
+call parsing; no new visitor feature, dependency or manifest change is needed.
+Controls count nested duplicate shared calls and early callbacks in either
+membership block, while excluding method calls, other namespaces and literals.
+The checked top-level call's position, arguments and immediately following
+timing checks remain independently asserted. Publish that control against the
+old generator first; publish its prepared shared-admission cutover only after
+the actual hosted failure is confirmed.
+
+Hosted observations at `3a195d21`, run `51480215075`, now close the first
+33-control primitive RED/GREEN sequence, not live execution or full acceptance.
+All 14 checked-plan, 18 disclosure/gate and one explicit-host controls executed
+and passed. The relevant workspace-insecure binary summaries are:
+`test result: ok. 315 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s`
+and
+`test result: ok. 1272 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.74s`.
+The same job `159090834738` confirmed the next exact core membership RED:
+`test result: FAILED. 694 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s`.
+Its first unknown-enrichment row returned `ModulesUnavailable` instead of the
+literal `modules.enrichment/unknown_module` expectation. Structural precedence
+already passed. The prepared fix calls the existing generated semantic
+validator after structure and preserves `ModulesUnavailable` for admitted
+modules; it does not activate them. Preserve all six original refusal rows,
+all four validation APIs, fixed diagnostic literals and no-callback assertions.
+The full matrix is not GREEN: native/guest strict lint also found three
+test-only integer suffix omissions. Correct only their suffixes, retaining
+the same values, tests, policy and warning settings. No local Cargo execution.
+
+The single generator control's hosted RED is confirmed at `46bda71f`, run
+`51490057234`, workspace-default job `159123386999`:
+`test result: FAILED. 472 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.23s`.
+Its synthetic recursive-census controls passed before the actual generated
+empty-catalog call sequence failed: `["timing", "timing"]` versus the literal
+`["general", "timing", "timing"]`. This is the required missing-shared-call
+failure, not setup or compilation failure. Retire the duplicate generator
+algorithm now and share checked GeneralPlan admission; preserve the control.
+The same run repeats the already-recorded core exact-error RED. Strict native
+and guest lint now reach nine provider-test diagnostics: seven implicit raw
+pointer borrows and two fallback literals in one range. Use the existing
+`ptr::from_ref` idiom and an explicit range type; preserve pointer identity,
+the 128/129 boundary, every test and the unchanged lint policy. Passing hosted
+execution remains required for the cutover, and modules stay unavailable.
+
+The cutover at `12ee6abe` exposed the strict `absolute_paths` lint in the
+generated call. Import the shared `GeneralPlan` and registration function,
+then pin that exact import plus the short checked call in the existing source
+control. Keep its original fully-qualified nested-call census in addition to
+the imported spelling; no alternate validator or weaker identity check is
+introduced. Core likewise imports its existing module-settings owner. All
+timing/callback order, checked arguments and behavioral expectations remain.
+
+Protected-view tests-first checkpoint, frozen before its first hosted run:
+the exact approved six public fact types and ten-slot `GeneralData` add
+`data` only to processed/request-receiver facts. Existing fake/compiler
+constructors explicitly supply `None`; response facts are unchanged. One
+new provider unit is `request_facts_borrow_protected_slots_without_reindexing`.
+The private exchange `general/view.rs` implementation is initially staged
+through the existing library's `cfg(test)` module, with a fail-closed
+`MissingRequiredFact` scaffold. This is not live hook execution, a second
+view implementation, authorization, funded activation or a new test target.
+Remove that staging gate only when the same implementation has its real
+funded production caller. The caller supplies prepaid TID workspace; keep
+request-data and temporary view borrows distinct, with no self-reference.
+Freeze these seventeen inline cases:
+
+- `declared_canonical_strings_are_borrowed_without_rewriting_input`
+- `declarations_select_exactly_one_of_ten_present_canonical_facts`
+- `required_strings_refuse_missing_empty_and_denied_slots_not_shadow_values`
+- `denied_optional_strings_are_omitted_without_suppressing_permitted_siblings`
+- `coordinate_presence_finiteness_and_ranges_gate_only_the_affected_fact`
+- `receiver_disclosure_intersects_local_grants_without_value_based_upgrades`
+- `unchanged_coarsened_coordinates_and_ip_never_satisfy_required_exact`
+- `receiver_coarsening_is_retained_even_when_local_permission_is_exact`
+- `coarse_declarations_force_the_shared_transform_under_exact_permission`
+- `malformed_missing_and_empty_ip_values_reject_required_and_omit_optional`
+- `coordinate_range_endpoints_remain_valid_exact_pairs`
+- `receiver_geo_intersection_preserves_parent_removal_and_ip_masking`
+- `full_width_ip_prefixes_are_never_mislabeled_as_coarse`
+- `coppa_removes_coordinate_parents_but_uses_the_existing_ip_mask`
+- `impression_tids_keep_original_scoped_indices_and_require_every_member`
+- `impression_tid_workspace_refuses_growth_beyond_its_prepaid_capacity`
+- `exact_ip_facts_retain_full_width_not_the_configured_coarsening_width`
+
+The source-review corrections retain all controls: independently deny the
+local disclosure against a permissive receiver as well as the reverse;
+test all nine geo intersections with literal expectations; inspect the
+workspace's unchanged pointer/capacity after both refusal and success.
+This roster does not substitute for compiled-field binding drift, allocation,
+real recipient evaluation, copied-core stage effects, or their later funded
+handler acceptance. All original Task-7 requirements remain open where the
+checkpoint does not deliver them. Actual hosted RED precedes semantic view
+implementation; preserve these cases for GREEN. No new premise or reserve.
+
+The initial `9ef02087` view checkpoint did not reach its behavioral RED:
+secure job `159237861831` failed compilation on the nonexistent
+`auctioneer_openrtb::types::imp` import. Use the existing `bid_request::Imp`
+owner, as the shared scrub accessor does. Strict lint also rejected long `std::net` field paths in the approved
+public record; import those same types. These are import-only repairs,
+not altered types, tests or valid RED evidence. All seventeen controls must
+execute against the unchanged scaffold before its semantic implementation.
+
+Hosted protected-view RED is now confirmed at `1c9ad30c`, run
+`51527418062`, secure job `159245537754`. All seventeen frozen view cases
+executed and failed against the unchanged `MissingRequiredFact` scaffold:
+`test result: FAILED. 331 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s`.
+The prepaid-capacity control expected `CapacityUnavailable` and received the
+scaffold's `MissingRequiredFact`; the other cases reached their authorized
+positive-view assertions. This is behavioral RED, not a compiler failure.
+The same job confirms shared generator admission and exact core error GREEN:
+`test result: ok. 473 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.25s`
+and
+`test result: ok. 695 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s`.
+These are named binary results, not a full-matrix pass. The matrix also
+reported four exhaustive-match and one block-semicolon test lints. Preserve
+their behavior and assertions while correcting only the syntax.
+
+The semantic view checkpoint follows that executed RED. It selects canonical
+borrowed strings, intersects independent local/receiver dispositions, checks
+compiled descriptor shape/class bindings, and uses the existing action kernel
+and coordinate/IP transforms. TID reading and clearing share the typed Source
+and Imp owner binding; the source-preservation recognizer must follow those
+exact methods without retaining the old body as an alternate accepted path.
+The caller supplies the TID vector; selection never reserves or grows it and
+clears temporary entries on refusal. Keep this one private view test-staged
+until its funded live caller is implemented. Real recipient evaluation,
+allocation/overlap funding, action execution and post-egress analytics remain
+open. No Task-7 completion or whole-finding fix follows from this checkpoint.
+
+Accessor-binding repair, 2026-12-26: a descriptor's wire name alone cannot
+prove which Rust slot was borrowed when two same-shaped fields have swapped
+Serde renames. Extend the existing compiler-produced `Field` record with its
+actual `rust_name`, supplied by the same derive that resolves the wire name.
+The `Field::of` constructor takes both names; update all direct callers with
+no legacy overload or alternate metadata path. Preserve every existing wire,
+shape and graph assertion; the duplicate-wire control uses distinct Rust
+names so the new independent Rust-name guard cannot mask it. This changes
+static metadata layout, not the wire format, and supplies no free-storage or
+target-fit claim. All funded integration/overlap requirements remain open.
+
+Freeze `compiled_accessor_rejects_swapped_rust_to_wire_associations` before
+its first hosted run. Its two synthetic compiler records are present with
+literal associations `(id, buyeruid)` and `(buyeruid, id)`; each lookup must
+refuse as `InvalidAction`, not optional absence. Publish this control against
+the existing wire-only lookup, then apply the Rust/wire association check
+only after its intended hosted RED. Retain all seventeen original view cases
+for GREEN. Additional inline controls independently vary compiled owner,
+field, child declaration and disposition components, and verify a later
+fact refusal clears selected TIDs without reallocation.
+
+The same-owner TID extraction adds two exact mutation owners to the source
+receipt: `Source::clear_canonical_tid` and `Imp::clear_canonical_tid`. Its
+source census grows from eight to ten, retaining all original eight and all
+three removal rules. Pin the exact trait and both complete typed impls,
+including the read getters, before using either clear body. Refuse missing
+delegation or impression growth inside the new clear owner. No old-body
+fallback, missing-source exemption, weakened completion assertion or new
+source file is authorized by this mechanical expansion. Hosted source-proof
+GREEN is still required. Delegated final review was unavailable at the agent
+quota; direct source inspection is not independent approval or execution.
+
+The first binding-checkpoint run at `659ab1a3` did not reach the intended
+swapped-association RED. Secure job `160783381292` stopped at two stale
+macro-output assertions (`22 passed; 2 failed`); selected-schema job
+`160783380990` also reported seventeen old two-argument `Field::of` calls in
+the existing metadata proof fixtures. Guest/native lint reported Copy-input
+conventions, shadow bindings, trait-import/Option-return style, the scoped
+workspace assertion's semicolon form, and one missing before-index length
+assertion. Correct these in one batch without changing the wire-only lookup
+or regression expectations. Preserve the two macro controls by pinning both
+Rust and wire names, add the independent length assertion, and keep the exact
+TID getter source pin synchronized with its equivalent `?` spelling. Setup,
+compilation and lint failures are not behavioral RED or full acceptance.
+
+At `28935ef0`, strict default Clippy job `160786003988`, all three WASM
+check jobs, and all four application-artifact jobs passed. Secure job
+`160786125403` then executed the macro units successfully but stopped in
+compiler conformance: four stderr snapshots retained the old single-line
+`Field::of` signature excerpt. All four still produced the required refusal
+diagnostics; update only those nine observed source-excerpt lines, preserving
+the exact error messages, help, spans and remaining expected output. Batch
+that repair with the frozen atomic-selection seed below, leaving the
+wire-only accessor lookup unchanged for its required RED. Do not interpret
+the interrupted previous matrix or these component passes as whole-feature
+acceptance.
+
+At `e8a2b9d1`, secure job `160790702404` reached the intended behavioral
+RED. All seventeen original view cases and the three owner/disposition/
+cleanup controls passed. The swapped-association control failed with
+`left: Ok(())` versus `right: Err(InvalidAction)`. All eight atomic-mask
+cases failed against the constructor scaffold. The existing command
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`
+reported:
+`test result: FAILED. 354 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s`.
+The field-metadata compiler conformance and immutable inventory steps passed.
+Native lint independently rejected one new `assert!(Result::is_ok())`;
+retain its positive check with `expect`, without weakening the lint policy.
+
+Following that executed RED, require the metadata record's actual Rust name
+and wire name to match the borrowed slot. Check coordinate bindings before
+omission but copy coordinate values only after disclosure permits them.
+Implement the one caller-prepaid selection transaction for both response
+sinks: validate scope/workspace, validate every operation before mutation,
+intersect restrictions without resurrection, taint after any invalid
+operation, and clear/discard on callback failure. Retain all frozen tests.
+These remain private test-staged components, not funded live integration;
+the next pushed head needs hosted GREEN and the unchanged complete matrix.
+
+Freeze the next typed-settings projection controls inside the existing
+`bidder_settings_compile` consumer, not a new child build or test target.
+The same generated role maps expose `project` with a selected-owner
+predicate. Before semantic implementation, publish its empty-map scaffold
+against literal primary-only, sibling-only, none and all selections, with
+both General entries present. Retain and compare the authoring policy, then
+drop its scope before reading projected General/enrichment/analytics values.
+Verify false/zero-capable typed fields, list contents, secret-reference
+ownership, redacted Debug, and selected-but-absent settings. Keep all existing
+consumer controls. Actual assertion failure, not missing-method compilation,
+is required RED. The eventual implementation copies only selected entries;
+it does not grant funding, construct a module or relax `ModulesUnavailable`.
+Batch the observed `c03d4392` native/guest field-pattern lint repair with
+this seed. Return the prepaid mask directly through the consumed transaction
+instead of destructuring an unused field; no allowance or assertion changes.
+
+At `554f2048`, settings job `160799358836` executed the new consumer and
+confirmed its intended RED: `left: Object {}` versus the literal selected
+`fake_general_settings` object with threshold 7, two domains and its fake
+credential reference. The existing target reported
+`test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 568.17s`.
+The previous 32-case copied-core settings contract and all remaining
+compiler-consumer cases passed. This is assertion RED, not the separate
+generated scaffold's no-effect-binding Clippy failure. Following that RED,
+replace the scaffold with generated selected-entry copies, deriving Clone
+only on each concrete Settings/Entry. Empty compiled maps remain empty;
+nonempty maps test the selector before cloning. Remove the temporary
+binding rather than adding a lint allowance. Retain every consumer assertion
+and require hosted GREEN at the fixing head; no core/runtime activation,
+funding, footprint or whole-feature acceptance follows from this projection.
+
+At `bd104db6`, secure job `160804334398` completed successfully. Every
+named view/mask control passed; the exchange binary reported
+`test result: ok. 363 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s`.
+Native strict lint, all three guest checks and all four application-artifact
+jobs also passed. These are component results, not complete feature delivery.
+Settings job `160804334342` executed all projection assertions and reached
+the original consumer success marker, but its strict stdout oracle correctly
+refused the additional progress line introduced by the new control. It
+reported `24 passed; 1 failed` at the exact-output comparison. Delete only
+that new progress print; retain the original exact-output assertion, success
+marker, exit-status check and every old/new behavioral assertion unchanged.
+Require current-head hosted GREEN, not an inferred pass from reaching the
+marker. Batch this repair with a normal merge of main's two archive refreshes
+through `898320ad`; preserve their artifact bytes and the additive history.
+
+At fixing head `f7261720`, settings job `160809369887` completed successfully:
+`test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`
+and `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 370.76s`.
+Secure job `160809369995` passed, including the unchanged 363-case exchange
+binary (4.76s), all 21 view controls and all eight mask controls. Twenty-four
+of the 25 checks passed, including both independent schema source-proof jobs,
+every native feature lane, evidence producers, all guest checks and every
+application-artifact/packaging owner. The remaining schema compiler job
+`160809370068` failed strict Clippy, not a waived full-matrix pass: the
+canonical-TID negative-control match used a wildcard Stmt fallback.
+Its diagnostic names `work/caller/mod.rs:9703` and
+`clippy::wildcard_enum_match_arm`. Commit `ae20bbfe` replaces that fallback
+with all four explicit existing statement variants, preserving the guarded
+branches, panic, original assertions and lint policy. Hosted re-verification
+is required; no local Cargo or lint execution occurred.
+Batch the namespace tests-first seed below in the same normal push rather
+than cancelling this completed run or claiming its matrix was GREEN.
 
 - [ ] Add provider-owned `src/general_plan.rs`, re-exporting
   `general::GeneralPlan::try_new` with the existing `ModuleConfigError`.
@@ -1210,6 +1760,17 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
   config scope, drop it, then run and verify the original effects and cleanup
   with host services retained separately. Pin its literal census name; keep
   the settings-first preparation API and avoid self-referential/unsafe lifetimes.
+  Component progress, 2026-12-26; the complete caller/funding item stays open:
+  - [x] Implement the owned checked plan and shared non-installing activation
+    validator, including core's exact module error and generated callback order.
+  - [x] Verify all 21 private canonical view controls and eight prepaid mask
+    controls at `f7261720` (secure exchange: 363 passed, zero failed).
+  - [x] Verify selected typed settings survive the authoring scope for all
+    three roles through the actual compiler consumer at `f7261720` (25 passed,
+    zero failed), preserving strict decoding and the original stdout oracle.
+  - [ ] Install the checked plan/settings in funded PreparedState and consume
+    them through actual factories/live stages. Complete the independent
+    storage/overlap review before activation; no free reserve is implied.
 - [ ] Extend the existing recipient evaluator and host restrictions for all
   roles, using General's local activity mapping without a fictional vendor.
   Resolve authorization once; construct only permitted fields, never a raw
@@ -1272,6 +1833,128 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
   user-keywords facts. Retain the separate Exact-predicate positive and
   every full inline matrix control; pin all actual added literal names in
   `EXPECTED_TESTS` before the first run, not from observed passes.
+  Ordinary-recipient batch, frozen 2026-12-26 before hosted execution:
+  add borrowed `modules::RecipientRequirements` in config and the closed
+  privacy-owned `PrivacyContext::recipient_decision` result for Rtd/Analytics.
+  These are compiled declarations and resolved grants, not another operator
+  configuration, consent decoder or activation path. Seed only deny/refusal
+  behavior so the real authorization positives fail at assertions first.
+  After confirmed hosted RED, reuse the existing full consent/LI legs and
+  publisher-restriction lookup without bidder-only exceptions or basic
+  downgrades. Intersect the original context's independent policies and actual
+  role/name activity/host ceilings; missing authority stays a fixed refusal.
+  Shape validation must have one allocation-free owner shared with discovery:
+  preserve its current nonzero vendor, nonempty consent-purpose list, distinct
+  IDs and existing purpose 1-10/special-feature 1-12 vocabulary. Delete the
+  discovery copy rather than retaining parallel predicates. No bound is added.
+  Move only the identical encoded-fixture resolution and enforcing-host setup
+  into privacy's existing testkit; retain every General input, assertion and
+  independent expected grant. Freeze these two config inline controls:
+  `recipient_requirements_preserve_existing_manifest_shape_boundaries` and
+  `recipient_requirements_borrow_the_complete_existing_vocabulary`.
+  Freeze these 17 inline privacy controls in the ordinary recipient owner:
+  `recipient_work_requires_real_vendor_consent_even_without_activity_rules`,
+  `recipient_host_fetch_is_an_independent_work_gate_for_both_roles`,
+  `recipient_data_ceilings_do_not_cross_authorize_domains`,
+  `recipient_exact_geo_requires_declared_sf1`,
+  `recipient_exact_geo_requires_user_sf1_optin`,
+  `recipient_exact_geo_requires_gvl_sf1`,
+  `recipient_work_requires_every_declared_purpose_and_gvl_basis`,
+  `recipient_legitimate_interest_requires_its_own_user_and_vendor_bits`,
+  `recipient_publisher_restrictions_cannot_be_bypassed_by_declared_basis`,
+  `recipient_activity_rules_match_the_actual_non_bidder_role`,
+  `recipient_work_cannot_use_bidder_only_consent_bypasses`,
+  `recipient_unavailable_identity_and_unsupported_role_never_mint_grants`,
+  `recipient_deleted_vendor_is_unevaluable_even_with_real_user_consent`,
+  `recipient_transmission_activities_withhold_only_their_own_domains`,
+  `recipient_independent_policies_survive_bidder_no_sale_exemptions`,
+  `recipient_sf1_permission_uses_the_resolved_enforcement_scope` and
+  `recipient_unusable_consent_cannot_inherit_out_of_scope_permissions`.
+  Use encoded consent and actual GVL/GCL resolution with a real authorized
+  positive, flipping each independent input rather than manufacturing grants.
+  Full default/insecure hosted workspace lanes execute privacy's inline units;
+  secure's dependent privacy build alone is not execution of these controls.
+  Preserve all existing targets, jobs, assertions, workload limits and funding.
+  This component cannot close the live recipient/caller/funding requirement.
+  Hosted seed `83903ae3` passed formatting, then strict Clippy required the
+  existing General owner to move from `module_decision.rs` to
+  `module_decision/mod.rs` when the ordinary-recipient child was added.
+  Apply that conventional move without a path attribute, lint allowance or
+  assertion change. No semantic RED is credited from the lint failure.
+  Actual declaration RED at `83903ae3`: secure job `160852729522`,
+  `cargo test --locked -p auctioneer-config --lib --test root_shape --features build-support`,
+  exited 101 after
+  `test result: FAILED. 477 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.59s`.
+  The new shape control reached its empty-purpose assertion; the complete-
+  vocabulary positive and all existing discovery controls passed. Later
+  invalid rows in that first failing loop were not yet executed. Replace
+  the scaffold with a bounded, allocation-free distinct-ID check using the
+  existing vocabulary and make manifest discovery borrow that same owner.
+  Preserve the fixed discovery error and every existing assertion. Privacy
+  authorization RED/GREEN and final full-matrix verification remain required.
+  Actual recipient RED at the same seed: default workspace job
+  `160852729528` ran the unchanged no-fail-fast workspace command (exit 101).
+  The privacy binary reported
+  `test result: FAILED. 316 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s`.
+  Insecure workspace job `160852729705` independently reported the same
+  316/16 split (2.62s). All 17 new cases executed: the deleted-authority
+  refusal passed; the other 16 reached the intended deny/refusal scaffold,
+  after their real resolver/setup preconditions, rather than a build error.
+  All original 315 privacy cases passed. Later rows after an early assertion
+  still need GREEN execution and are not claimed covered by the RED result.
+  Implement consent/LI requirements through the unchanged shared basis legs
+  and publisher restriction lookup, with both enforcement flags true and no
+  bidder-only bypass. Keep work, independent transmission domains and SF1
+  separate; retain the original resolved context and explicit host answer.
+  Do not introduce another consent parse, permissive constructor or fallback.
+  This API does not activate modules or fund their callers. Full hosted GREEN
+  and independently reviewed live ownership remain undelivered requirements.
+  The fixing head `32955732` passed fanout strict Clippy. Guest strict Clippy
+  reached five existing new-unit integer literals in typed COPPA/LMT/GDPR
+  fields and required their inferred `i32` suffixes. Add only those suffixes;
+  preserve all values and assertions, without an allowance. Keep native
+  behavioral execution distinct from whole-matrix GREEN and rerun the full
+  unchanged matrix on the lexical fixing head.
+  Source review of the existing resolver found that its out-of-scope
+  `permissive` shape deliberately retains no GVL. Honor the already-frozen
+  out-of-scope positive: require the original GVL/vendor only under active
+  GDPR enforcement, while declaration shape, host and independent activity/
+  CCPA/LMT/COPPA gates still apply on both paths. Do not fetch another list,
+  reparse consent, alter the resolver or weaken that assertion. The enforced
+  path retains missing/deleted/unevaluable-authority refusal and the same
+  shared full-basis checks. Remove the now-unreachable permissive branch from
+  the enforcement-only basis helper rather than keeping another fallback.
+
+  Recipient component GREEN, 2026-12-27, at `ad75c558`: all 25 unchanged
+  hosted checks completed successfully. Default workspace job `161289490420`
+  and insecure workspace job `161289490409` both executed all 17 frozen
+  recipient controls with the original resolver and assertions. Their config
+  and privacy binaries respectively reported:
+
+  ```text
+  test result: ok. 478 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.58s
+  test result: ok. 332 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+  test result: ok. 478 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s
+  test result: ok. 332 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+  ```
+
+  Full run `52159658723` also completed schema job `161289490537` with
+  1,180 ordinary source cases, 350 compiler controls and 327 development
+  source cases, all with zero failures. Native and guest lint/build/packaging
+  owners passed. This is component verification, not live module execution,
+  target qualification or whole-feature acceptance. The next contextual
+  wire-type seed still requires its own actual assertion RED and full GREEN;
+  the remaining live ownership and funding requirements below stay open.
+
+  - [x] Execute the frozen declaration and 17 real-resolver recipient controls
+    RED at `83903ae3`, with all original privacy cases retained.
+  - [x] Implement the one shared shape validator and ordinary recipient basis,
+    activity, host, independent-policy and SF1 evaluator after that RED.
+  - [x] Execute all 17 recipient cases and the unchanged full matrix GREEN
+    at `ad75c558`, including both native workspace lanes.
+  - [ ] Bind those decisions to discovered runtime recipients, independently
+    funded views/settings/instances, live invocation and analytics completion.
+
   Extend privacy-owned `HostRestrictionSource` with the required, no-default
   `module_restrictions(Component<'_>) -> Option<HostRestrictions>` method.
   Every source, including the standalone unrestricted source, explicitly
@@ -1360,6 +2043,131 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
   a handwritten list or a bidder vendor identity. Test exact and Unicode-
   folding collisions, independent disabled states, both alias paths and
   noncolliding positive controls before removing `ModulesUnavailable`.
+  Next tests-first namespace batch, frozen before hosted execution:
+  `bidder_collisions_reserve_every_module_even_when_it_cannot_link`,
+  `bidder_module_collisions_use_the_shared_unicode_folding_rule`, and
+  `emitted_module_identity_table_includes_every_unlinked_definition`.
+  Use the existing discovery fixtures and config unit owner, with exact/
+  Unicode-folded names, a middle-of-list public bidder collision, unrelated
+  adjacent positives and every role. Independently vary feature exclusion,
+  adapter exclusion and reference-only disposition. The generated identity
+  table must use all discovered definitions, not linked factories; this table
+  is data only and grants no serving eligibility. First publish the pure
+  discovery guard scaffold and the source-output control; keep the build,
+  host-alias and request-alias callers unwired until intended hosted RED.
+  Reuse the existing copied-core settings workspace for a real build control:
+  after executing the copied-core contract, add a reference-only, off-adapter
+  noncolliding General declaration and require a successful library build.
+  Replace only that owned fixture with a reference-only `fake_wire_base`
+  declaration, first asserting the public bidder definition is present, and
+  require the fixed namespace refusal from the real provider build. Remove
+  only the two owned fixture files/directories before the unchanged resource
+  variants. Preserve all original 32 cases, allocation assertions,
+  source/scratch/time/output caps and the same workspace; add no test target
+  or new child workspace. This prevents a unit-only guard from passing while
+  its build integration remains absent.
+  The existing typed module consumer additionally calls the actual public
+  `is_reserved_name` entrypoint for all four discovered role owners without
+  activation, uppercase/Unicode fold equivalents, and independent unrelated
+  suffix/prefix names. Its initial empty-table binding must execute RED, not
+  a missing-symbol compiler error. Inline provider predicate cases retain
+  separate literal present/absent table inputs. After RED, bind the public
+  predicate to the one generated unfiltered table; keep no empty-table
+  fallback. Add no output marker or weaken the consumer's exact stdout check.
+  Batch the actual alias callers into that same hosted RED checkpoint. Install
+  one local, reference-only, off-adapter fake_sibling declaration in the
+  existing copied-core workspace, without an executable file or active policy.
+  Freeze these four additional cases before execution:
+  config_callbacks::module_namespace_host_alias_refusal_precedes_callbacks_even_for_inactive_owners,
+  config_callbacks::effective_policy_rejects_module_aliases_from_operator_and_product_defaults,
+  generated_exchange_settings::tests::module_namespace_refuses_request_aliases_before_disabled_unknown_and_host_fallback,
+  and generated_exchange_settings::tests::module_namespace_refuses_host_aliases_without_warning_or_silent_drop.
+  Increase only the exact complete dispatch census from 32 to 36, keeping every
+  original case and the zero/renamed/duplicate/failed-child refusal controls.
+  Resource-only filtered counts become 36 (37 for its zero-test refusal input);
+  neither allocation expectations nor resource populations/limits change.
+  Remove the owned reference fixture after the full caller run, before the
+  existing build-collision and resource variants. Cover exact, uppercase and
+  Unicode-folded collisions, disabled name/base, unknown base, request-over-host
+  precedence, both product/operator policy origins, no callbacks/construction,
+  and independent noncolliding positives. Keep runtime callers unchanged in
+  the seed; require intended executed RED before wiring the shared predicate.
+  Run the copied-core contract to completion and retain its complete output,
+  then execute the build-collision control before asserting the retained child
+  exit/census. This batches independent failing branches into one hosted run;
+  every original status/census assertion still executes on GREEN. On RED,
+  label later resource variants not run rather than calling them passing.
+  Hosted RED at `8c5bb6ed`, 2026-12-26: secure job `160829440513`
+  executed the three source controls above with
+  `test result: FAILED. 473 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.64s`.
+  The two guards refused adjacent noncolliding inputs and the generated
+  unfiltered table was absent (0 versus 1 expected function), as intended.
+  Settings job `160829440519` compiled and ran the complete copied-core child:
+  `test result: FAILED. 32 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`.
+  All original 32 cases passed. Both policy cases accepted the collision and
+  both alias paths returned an admitted alias instead of BadInput. The real
+  subsequent noncolliding library build succeeded; the colliding reference
+  build also succeeded and failed the independent refusal assertion. The
+  ordinary generated consumer separately failed on its first reserved-role
+  identity. Outer target: `23 passed; 2 failed` (381.03s). These are executed
+  assertion failures, not missing symbols or failed setup. Later allocation
+  variants did not run at RED and are not credited as passing.
+  Implement one unfiltered identity table and bind its predicate directly,
+  without the empty-table scaffold. The provider build checks the full
+  unfiltered config-data public declarations before adapter/feature selection.
+  Core checks effective host aliases at its shared namespace boundary;
+  exchange checks both alias paths before unknown/disabled/fallback handling.
+  Reserved bounded names also refuse before an oversized base can trigger
+  host-row dropping; add that adjacent 65-byte synthetic base row to both
+  existing caller tests, retaining all previous rows/assertions and census.
+  Preserve existing name byte checks and noncolliding precedence/drop rules.
+  Update the bidder-authoring rules to explain reservation versus eligibility.
+  The same batch corrects the four exact strict-lint errors at the seed head:
+  a shadowed feature binding and three missing unit-closure semicolons. No
+  warning allowance, source-proof waiver, resource or runtime activation change.
+  - [x] Freeze and execute discovery/table/public-predicate/build/caller RED.
+  - [x] Implement their single-table hard cut after the recorded failures.
+  - [x] Verify all 36 actual copied-core cases, both consumer/build controls,
+    and the unchanged allocation variants at `ae703eb2`, as recorded below.
+  - [x] Verify the complete hosted matrix on the final lint-fixing head.
+    Keep the enclosing namespace/Task-7 acceptance unchecked until then.
+  At `ae703eb2`, strict hosted Clippy identified two needless raw-string
+  literals in the generated identity function's documentation. Quoted `///`
+  tokens were serialized as raw doc attributes. Emit the same two strings
+  through explicit plain `#[doc = "..."]` attributes, consistent with the
+  neighboring generator. Preserve the emitted function, table, predicates,
+  every assertion and the warning policy; no lint allowance is introduced.
+  Actual semantic GREEN at that head: secure job `160834521597` passed,
+  including all three named discovery/table controls and
+  `test result: ok. 476 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.65s`.
+  Its exchange binary retained all 363 cases with zero failures (2.78s), and
+  provider ran 1,274 cases with zero failures and the unchanged nine
+  environmental ignores (2.09s). Settings job `160834521572` executed
+  `test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s`
+  and `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 542.95s`.
+  That completed the actual reference-only alias controls, public predicate,
+  positive/negative real builds and unchanged 1/256/512-definition allocation
+  variants, with their original charge/peak/retained oracles. The same job's
+  later strict Clippy failed only on the two generated doc literals above;
+  do not describe that whole job or matrix as passing. Retain these executed
+  component results while rerunning unchanged full CI for the lexical repair.
+  The next strict pass at `b710be9c` confirmed the generated-doc correction,
+  then identified two alias-owner diagnostics in native and guest lanes:
+  missing backticks around BadInput in a doc line, and a 102-line resolver
+  against the existing 100-line lint. Correct the doc and extract the host
+  identifier admission into one small private helper: bound the alias name,
+  refuse its reserved-module collision, then bound the base. Preserve the
+  existing caller warning/drop and every namespace assertion; introduce no
+  allowance, new threshold or altered namespace/deadline semantics. Require
+  the same full hosted matrix on the fixing head.
+  At `1c28dc7f`, all 25 hosted checks completed successfully. Settings job
+  `160841149818` passed the existing settings script (exit 0), including
+  `test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s`
+  and `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 399.12s`.
+  Native feature lanes, both schema source owners, all compiler/artifact
+  owners and guest/packaging checks passed. This closes the namespace
+  component, not the enclosing live Task-7/recipient/funding requirement or
+  the later recipient tests-first checkpoint's own RED/GREEN obligations.
 - [x] Draft the exact four-seam #268 caller-receipt amendment in this same
   contract and obtain maintainer approval before changing those source windows.
   Cover processed-General, RTD, its tmax calculation and receiver General,
@@ -1372,6 +2180,143 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
   credential allowance before observations; do not invent a number to unblock
   hooks or treat existing reservations as free funding. Unfunded activation
   refuses without provider construction or invocation.
+  Read-only owner audit, 2026-12-27; evidence inventory, not approved numbers:
+
+  | Existing owner / entry point | Remaining derivation before installation |
+  | --- | --- |
+  | Core `AuctionResourceProfile::new` and `AuctionFunding::prepay/ensure` | Reuse the existing six receipts and additive input path. Checking a receipt's capacity does not reserve extra bytes or prove unused capacity exists. |
+  | Core `auction::audit::construction_costs` and `PreparedState` | The compiled inline state/failure/frame/ledger layouts are already charged. New inline handles are not evidence for the heap behind them; account for pointees and overlap separately. |
+  | Provider `GeneralPlan` | Price all five order-vector capacities, partial construction and retained original/clone overlap before copying. Static descriptor references are not copied descriptor payloads. |
+  | Generated role `SettingsMap::project` and the planned core `RuntimeModuleSettings` | The selected copies are implemented, but the core aggregate/install is not. Bound string/list allocations, every list's elements and source/destination overlap; scalar/optional fields stay inline. |
+  | General factories, private view and selection owners | Bound boxed implementation state, TID/scope/fact backing storage, prospective request/actions, scratch, growth and last-consumer receiver state. Existing borrowed/prepaid helper APIs do not acquire their backing storage's funding. |
+  | Completed response and analytics handoff | Retain the originating decision and separately funded minimal summary/instance/payload/transport through admitted post-egress completion/abandonment. Do not borrow the caller config or presume auction receipts cover a later owner. |
+
+  Preserve `prepare_auction`'s settings-first, authoring-lifetime-independent
+  signature. Its existing `prepare_state` projection point and consuming
+  `run` future are the installation/borrow boundaries. The next owner-local
+  evidence belongs in existing General-plan units and the existing isolated
+  generated-settings allocation/compiler owner; no new pool, config, target,
+  job or whole-auction proof. This audit grants no bound, reserve, numerical
+  adequacy, runtime installation or activation; those remain unchecked.
+
+  Follow-up read-only review narrows the first funding package without
+  authorizing it. Keep inline plan/settings headers in the actual
+  `PreparedState` construction charge. Identify their additional heap peak
+  separately inside the existing catalog Context input; do not add an
+  equation term or infer spare space from a total receipt. For move-owned
+  plan construction followed by selected settings projection, the candidate
+  requested-storage expression is `max(P_peak, P_ret + S)`: `P_ret` covers
+  all five order-vector capacities, `P_peak` includes earlier vectors and
+  old/new backing overlap during growth, and `S` covers selected present
+  string/secret-reference lengths plus string-list backing and element
+  copies. An owner appearing in multiple stages is selected once for settings.
+  A retained original plus a plan clone is a different, additional population;
+  moving the accepted plan avoids that unbounded-clone shortcut.
+
+  This is an unapproved lifecycle expression, not a numerical reserve or a
+  physical allocator bound. Before using it, independent review must bind
+  the exact Result-collect, Vec growth and String/list clone paths, partial
+  failure/cleanup, toolchain and target allocation applicability. Retain source
+  config capacity and source/destination overlap under its own existing owner;
+  selected destination lengths cannot replace source capacities or fund
+  unrelated retained settings. Module string/list fields have no universal
+  per-field size ceiling, so the installed accepted envelope and borrowed
+  demand check remain explicit missing prerequisites. Allocator rounding,
+  metadata, fragmentation, internal scratch and allocation success are not
+  discharged by this requested-byte expression. Keep view/action/instance
+  and post-egress ownership as their separate still-required derivations.
+
+  Pre-copy data-demand batch, frozen 2026-12-27 before hosted execution:
+  generate `SettingsMap::projected_data_bytes(selected) -> Option<u64>` in
+  the existing role renderer. It measures selected initialized string bytes
+  and string-list cells using the compiled String layout, without cloning
+  settings, looking up secrets or constructing providers. Empty/scalar-only
+  data contributes zero; checked overflow must refuse. It explicitly does
+  not measure source spare capacity, inline map/record headers, allocation
+  rounding/metadata, physical heap or a complete funding bound. No cost scalar
+  is installed and no new numeric premise is approved by adding this helper.
+  The existing S lifecycle expression still requires its separate review.
+
+  Maintainer applicability amendment, 2026-12-28: qualify the admitted domain
+  explicitly in the same existing resource record/token. Add selected settings
+  data bytes, string-list elements, distinct active owners and five named stage
+  counts as mandatory host-evidence maxima, not operator knobs or new reserves.
+  The existing Context fact supplies the complete physical/storage/overlap
+  premise for every policy in that domain. Logical bytes remain applicability
+  data, not a derivation of allocator overhead or physical sufficiency.
+  The earlier unapproved S/P candidate is not used as that upper-bound authority
+  and is not a prerequisite for controllers admitted by the complete qualified
+  fact under the maintainer's clarification. The source-bound domain/lifetime,
+  actual profile and receipt joins remain mandatory. Also reject actual selected
+  initialized settings larger than the complete Context total: this is only a
+  necessary consistency floor, never a substitute for its qualification.
+  - [x] Add a pure checked selected list-cell measurement through the same
+    generated SettingsMap owner, preserving the existing byte query and its
+    list-cell storage contribution. Empty strings contribute cells; unselected
+    fields and source spare capacity contribute nothing to selected demand.
+  - [x] Publish domain-identity and demand-boundary controls in the existing
+    provider/core units and actual settings compiler consumer. Vary every
+    independent dimension, cover equality/one-over/overflow, count one owner
+    across multiple stages once, and retain every original matcher/profile
+    assertion and resource variant.
+  - [x] Implement exact expected/record domain matching and borrowed-policy
+    demand construction after hosted RED. Reuse one role/name selector for
+    measurement and projection; no caller-authored count record may authorize
+    itself, and no constructor, secret lookup or clone runs during measurement.
+  - [ ] Join that accepted domain to the installed complete profile and existing
+    receipt consumers before any selected copying or live invocation. Root and
+    supplemented receiver limits remain independently checked; no missing fact
+    becomes zero, a fallback or an assumed spare reservation.
+
+  - [x] Complete the selected logical-data measurement and its real consumer.
+    At `3a7d4bfb`, hosted settings job `161567687260`, run `52246505556`,
+    executed the actual consumer and strict compiler checks:
+    `test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 420.64s`;
+    `conformance-clippy exit: 0`. This includes all three role-demand
+    functions, source-capacity/unselected-owner independence, authoring-policy
+    destruction and the callback counter's explicit positive control.
+    This closes only this logical-data helper, not physical bounds, the
+    remaining Task-7 owner review or live controller admission.
+
+  Extend only the existing real generated-settings consumer, retaining its
+  stdout marker, original controls, child-build population and allocation
+  variants. Freeze the executed child functions
+  `check_selected_general_data_before_copy` and
+  `check_projection_data_for_every_role`. Use independent literal payload
+  oracles for ordinary/secret strings, UTF-8, list cell storage, scalar-only
+  and empty/absent inputs, each/none/all selection and all three roles.
+  Pin the native consumer's String layout independently to 24 bytes; this is
+  an ABI witness for that existing native child, not a guest/allocator proof
+  or new runtime reserve. Increase source capacities without changing lengths
+  and independently enlarge an unselected owner, then verify unchanged
+  selected demand and survival after the authoring policy is destroyed.
+  Publish a zero-only generator scaffold for actual hosted assertion RED
+  before implementing the checked walk. Keep code generation in quote!/Syn;
+  no new target, job, dependency or local Cargo/proof execution.
+  Before the fixing batch, add the same consumer's
+  `check_data_measurement_does_not_run_owner_callbacks`: query the existing
+  per-process fake validation counter before/after measurement of a recording
+  setting, then explicitly validate that same setting as the positive control
+  proving the counter moves. Retain its original earlier one-call oracle and
+  every old control; run this new check only after those original assertions.
+  This supplies no new child process, reset control or logging side effect.
+
+  Actual demand RED at `89510f72`, hosted settings job `161474061682`
+  (run `52217067043`): the unchanged compiler/settings script exited 101.
+  The real linked consumer reached
+  `check_selected_general_data_before_copy`, after the native ABI and empty-
+  selection checks, and reported `Some(0)` versus literal `Some(95)`.
+  Target result:
+  `test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 581.21s`.
+  This is an executed assertion failure, not a build/setup error. Later
+  demand rows, callbacks, old post-consumer checks and allocation variants
+  are not credited as executed at RED; all remain required on the fix.
+  Replace the scaffold with one role/field-kind-driven checked walk using
+  the existing discovery metadata, with no settings clone/serialization,
+  module validation, provider factory or secret lookup. Scalar-only owners
+  add no data and need no selector evaluation. The counter is not an
+  activation gate or physical heap bound; the remaining funding review stays.
+
   The maintainer selected required, no-default runtime timing inputs on
   2026-12-19. Implement the specified strict request/analytics timing objects
   and role-dependent semantic requiredness before owner callbacks; preserve
@@ -1419,6 +2364,712 @@ The view builder consumes resolved disclosure and does not re-evaluate TCF.
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
 
+Move-owned plan batch, 2026-12-28, frozen before hosted execution: add the
+checked General slot through `AuctionPlan::with_general_plan` and
+`general_plan`. Publish a safe empty builder/accessor scaffold first. The
+existing copied-core consumer gains exactly
+`auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop`:
+check all five stage orders, repeated-stage owner reuse, exact selected values,
+unselected-owner pruning and canonical factory behavior after destroying the
+authoring policy. Compare every moved order-buffer pointer independently to
+the original, proving a move rather than allocating a plan clone. Retain all
+45 previous child cases and all 25 parent controls; the child census becomes
+46, the resource-only filtered count 46 and its zero-test negative 47.
+Bidder-only plan construction remains an independent absent-slot positive.
+
+The existing direct exchange target also gains
+`direct_general_plan_refuses_missing_execution_qualification_before_dispatch`.
+With identical request/registry/host input, ordinary construction must still
+dispatch to the real fake endpoint; supplying the checked plan without an
+executable qualified binding must refuse before dispatch, preserving the
+caller request. This avoids exposing a silently ignored public slot while
+controllers remain staged. After actual assertion RED, install the private
+move-owned field and fail-closed bridge, retaining the exact source prefix
+and its refusal/completion controls. No activation, new resource number or
+physical qualification follows from this ownership component; full prepared
+execution after authoring destruction remains a separate required case.
+
+Hosted ownership RED is confirmed at `34b4cd29`, settings job `162180655656`
+in run `52428134817`. Every prior child case passed and the new case reached
+`AuctionPlan must retain the moved checked plan` after validating the source
+orders and owned settings: `test result: FAILED. 45 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s`.
+The parent reported `test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 476.82s`.
+Later pointer/factory rows are not credited at RED. The full default workspace
+job `162180655659` also reached the direct unqualified-plan assertion, after
+its ordinary dispatch positive: `test result: FAILED. 16 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s`.
+Implement the move-owned slot and explicit refusal, retaining every assertion.
+Hosted strict lint at `b1a4056e` rejected mixed public/private plan fields
+(`clippy::partial_pub_fields`). Keep the slot public consistently with the
+existing plan while retaining the private checked `GeneralPlan` representation,
+builder/accessor and direct-exchange refusal. Neither field assignment nor the
+builder grants execution or funding; do not suppress the lint or weaken the
+checked-type boundary.
+Extend the exact caller prefix with independently rehashed deletion, inversion,
+wrong-field and cfg-disabled controls at attempts zero and one; keep the 37
+source owners and `CommonSourceComplete` unchanged.
+
+The added inline plan owner changes compiled layouts. Temporarily restore the
+same independent DWARF capture in the existing CLI job before refreshing GNU
+leaf expectations. Add no job or test target and replace no acceptance command.
+Record compiler/tree/lock/archive identity and complete reader output, then
+remove the temporary script/step. Failed totals and inferred deltas are not
+layout witnesses. The separate macOS leaves require their own authorized
+capture after the final owners stabilize; do not copy GNU values or weaken
+either target's exact assertions. Physical qualification remains downstream.
+
+The hosted GNU capture at `b1a4056e` completed independently in existing CLI
+job `162193206428`. The complete retrieved log and compiler-owned DIEs give
+HTTP frame/PreparedState/failure/budget-owner leaves 14,480/4,128/1,040/32,
+all aligned to 8. Record them in the existing append-only layout evidence,
+refresh only the two GNU `PreparedState` literal leaves, and remove the
+temporary diagnostic. No failed total, inferred delta, production cost
+getter, new reserve or other-target witness supplies these expectations.
+
+Request-action transaction batch, 2026-12-28: add the private
+`general/blocking.rs` owner with inline unit controls through the existing
+exchange unit binary. It consumes an already funded detached request and
+borrows a separately staged membership mask; it must not clone the full
+request, infer spare receipt capacity or install serving activation.
+`ImpressionSlot` binds original impression indices to the destination's
+possibly compacted positions; duplicate/out-of-range bindings refuse.
+Use both existing action traits over the same sticky-refusal transaction and
+the existing `GeneralMembership`, preserving its duplicate-idempotent mask
+semantics. The complete prospective request and selection become available
+only at successful finish; an invalid action overrides a later explicit
+rejection and every other proposed change is discarded with it.
+
+Freeze the inline controls before the hosted RED: absent/empty fills and
+stable monotonic unions; exact-string preservation rather than implicit
+normalization; all existing media scopes; foreign/original-index confusion;
+malformed/null/out-of-range targeted fields; unrelated malformed-field
+preservation; absent-taxonomy default 1; atomic category/taxonomy fill and
+`acat` exclusion; sticky cross-interface taint; callback failure; mask
+intersection/no-resurrection; undeclared writers; independently varied
+whole-request node/byte limits; and original-scope binding refusal. Preserve
+the source and live committed request: no partially successful transaction
+is a substitute for case (a)'s whole-invocation discard. A tests-first
+refusal scaffold must reach real assertion RED before implementing additions.
+These private controls do not certify physical allocation or wire controllers.
+
+Request invocation composition, 2026-12-28: wire the actual canonical
+General callbacks to the existing detached transaction in the same owner.
+The engine supplies an already funded, move-owned prospective request; the
+adapter must not clone a whole typed request. Setup/capacity errors are outer
+refusals before invocation, not callback skips. After invocation, only an
+explicit validated commit exposes the owned request, membership and decision.
+Callback failure or sticky action taint exposes none of those outputs; a later
+rejection cannot rescue an invalid action. Temporary membership scratch may
+have changed, but it is not the committed live selection. The original caller
+request and live membership remain unchanged. Reuse the same finite fake
+programs or request-local callbacks, not a second fake or bidder identity.
+Freeze seven new inline cases before hosted execution, retaining every prior
+transaction assertion:
+
+- `processed_invocation_commits_real_program_blocks_and_entry_masks`
+- `request_invocations_preserve_valid_explicit_rejections`
+- `request_invocations_discard_callback_errors_after_valid_actions`
+- `processed_invocation_sticky_taint_overrides_later_rejection`
+- `receiver_invocation_commits_only_its_scope_and_discards_foreign_actions`
+- `request_invocation_capacity_refuses_before_callback`
+- `request_invocation_scope_refuses_before_callback`
+
+The initial no-callback adapters may reuse the already proved setup kernel,
+but return no commit. Require actual hosted callback/effect assertion RED
+before implementing invocation. Same-program valid setups accompany refusal
+controls. These are private composition checks, not live driver integration,
+physical heap bounds, permission to construct before authorization or a waiver
+of the source/receipt/host requirements below.
+
+Hosted invocation RED is confirmed at `34b4cd29`, secure job `162180655970`
+in run `52428134817`, using the unchanged core/exchange/provider command.
+Core reported `test result: ok. 704 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s`.
+Exchange dispatched every new request/response case: all seven request and
+eleven response invocation cases failed on the missing callback, commit or
+setup-disposition boundary. Its result was
+`test result: FAILED. 420 passed; 18 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.92s`.
+The 419 pre-existing exchange units and new bidder-only absent-slot positive
+passed. Some setup guards already reuse the tested kernel; those cases reach
+RED at their valid same-callback positive, not at the pre-existing rejection.
+Unreached later table rows are not credited. Implement the five real callback
+adapters now, keeping explicit commit/discard separation and every assertion.
+
+The same checkpoint's native and guest strict lint owners reported nine
+diagnostics: one large private outcome enum, three implicit pointer borrows,
+two missing length assertions, two unnecessary semicolons and one complex
+new test. Preserve requested storage by replacing the private outcome enum
+with a single-field wrapper of the same `Result`, not a new allocation. Use
+safe explicit reference-to-pointer conversion only for identity comparisons,
+add the literal length assertions, remove the empty semicolons and extract
+unchanged candidate assertions. No allowance, expected-value change, callback
+skip or control removal is authorized. These are lint failures, not the
+functional RED evidence. Full fixing-head GREEN remains mandatory.
+
+Actual transaction RED at `6afc5223`, hosted secure job `161583590194`,
+run `52251453243`: the existing command
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`
+reached all 17 new exchange cases. Seven new boundary/no-action controls and
+all 377 original exchange units passed; the ten addition-dependent cases
+failed on the deliberate `InvalidAction` scaffold:
+`test result: FAILED. 384 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.70s`,
+exit 101. Later package/target cases are not credited as executed.
+The separate strict-Clippy/native/guest failures exposed fixture integer
+annotations, one shadowed binding, a needless source-root clone and the
+scaffold discard annotation. Correct those without allowances or changed
+assertion values; they are not the functional RED evidence.
+
+Replace only that scaffold with the checked targeted-field unions, original
+scope lookup, existing media validation, taxonomy/acat checks and prospective
+whole-request admission. Keep detached ownership and shared sticky refusal.
+Following advisory source review, add nine further inline boundary controls
+for independent committed-mask isolation, positive explicit decisions,
+overlength/empty membership, reordered destinations, malformed attributes
+on all three media, independently varied acat/taxonomy, protocol-code edges/
+reserved gaps and initial node/byte/depth refusal. Retain all 17 original
+controls. The added cases have no separate RED claim; every one requires
+actual fixing-head GREEN, along with all existing full-matrix owners.
+
+The caller must separately fund request staging and destination growth:
+borrowed count/byte prechecks and the complete prospective node/depth/byte
+check are not physical allocator proofs. No full-request clone, unchecked
+commit, module-state retention, new job/target or runtime activation is added
+by this component. Live controller construction and receipt binding remain
+the owning unchecked Tasks 7-10, not an implied completion from unit GREEN.
+
+The `1edff86d` strict format/Clippy owner `161588682106` found seven lint
+errors in the new code: one by-value proposal, five shadowed bindings and
+one Option mapping style. Keep borrowed `BlockingAddition` proposals Copy
+(they carry no commit/funding authority), use distinct local names and the
+equivalent `map_or`. No assertion value, branch, limit or lint setting changes.
+The fixing head still requires actual functional and full-matrix GREEN.
+
+That fixing head `e8a04bd9` now has all 25 hosted checks passing. The unchanged
+secure command above ran all 26 request-transaction controls, including the
+nine advisory additions: `test result: ok. 403 passed; 0 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 4.88s`. The provider result in the
+same job `161591567663`, run `52253919345`, was `test result: ok. 1277 passed;
+0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 5.15s`.
+The nine environmental ignores remain unchanged. This closes the private
+transaction component's GREEN obligation, not the live controllers below.
+
+The maintainer's 2026-12-28 clarification keeps physical target certification
+with its existing downstream owners. Finish live controllers against explicit
+host-supplied qualified resource facts; missing facts refuse activation. Do
+not manufacture a default reserve, equate logical payload measurements with
+physical qualification, or claim uncertified adapters ready. This clarifies
+ownership, not a numeric allowance or waiver of the controller acceptance
+and source/receipt gates below.
+
+Resource-binding batch, 2026-12-28, before its first hosted execution:
+
+- [x] Move the existing `Role` enum unchanged to the shared config models;
+  remove the build-only definition and update all readers without an alias.
+- [x] Extend the existing settings compiler consumer with the literal four
+  linked role/key/resource rows. Introduce an empty generated getter as the
+  fail-closed tests-first scaffold, then replace it with actual same-discovery
+  rows only after hosted assertion RED. Do not construct a provider or add a
+  child build, test target or serving fake.
+- [x] Add the spec's exact `ModuleResourceRequirements`, `ModuleResourceRecord`
+  and `QualifiedModuleResources` boundary. The first implementation refuses
+  every supplied record. Its nine inline controls exercise the complete
+  four-owner sum (independent 24/29/11/36 oracle), absent/duplicate owners,
+  independently varied build/source/qualification identities, each envelope
+  dimension, zero time/stack applicability, missing/reordered/substituted
+  record coverage, agreeing but unlinked/duplicate/unordered expectations and
+  the public constructor's actual normal-source discovery. Fixture numbers
+  are fictional matching data, not executable budgets or new reservations.
+- [x] After actual hosted functional RED, reuse `aggregate_catalog_costs`,
+  check exact canonical linked coverage and own the accepted build/envelope/
+  costs plus static declaration references. Preserve every assertion and
+  request capacity/target gate. Bind the full existing Context contribution
+  once, never a second owner or appended module delta. Host authentication,
+  physical qualification and setup-allocation ownership remain explicit
+  prerequisites; the matcher itself grants no execution or receipt.
+- [ ] Join this accepted token to the actual profile and selected owned plan,
+  exact demand, host capabilities and existing consumers before settings
+  copies, factories or views. Retain the blanket refusal until that live
+  admission and its composed controls are complete.
+
+The profile part is the next tests-first ownership seam, not a new config:
+retain the accepted token in `AuctionResourceProfile`, add its consuming
+`with_module_resources` method and borrowed `module_resources` getter. The
+method first refuses every token; keep the original constructor and all
+existing derivation/prepayment cases unchanged. The three new inline cases
+must cover successful owned retention without adding Context again, independent
+mismatches in all nine profile dimensions (limits, target, metadata,
+construction, product defaults and four catalog fields), and refusal of
+rebinding an already accepted token. Their fixtures use the public provider
+matcher and empty actual linked coverage; they cannot activate a module.
+Publish this scaffold only alongside the preceding provider fix, after its
+functional RED, then require its own actual profile-boundary RED before
+pushing the consuming implementation. No new target/job or local suite is
+authorized. After GREEN, the later selected-plan/demand/receipt and live
+controller controls are still required; do not mark the parent item complete.
+
+Source review also adds three adjacent controls in the preceding provider
+fix: the complete metadata/construction/default envelope match, canonical
+generated contract coverage under existing adapter/feature exclusions, and
+owned ABI/contracts surviving destruction of all authoring records. The
+last two are additional GREEN obligations, not separately claimed hosted RED.
+The full Context sum and every original refusal assertion remain unchanged.
+
+Hosted resource-binding RED is confirmed at `4132a0e9`, run `52265828216`.
+The unchanged secure command in job `161630491588` executed all nine new
+provider cases: the missing-record refusal passed and the other eight failed
+on the intended blanket `MissingRecord` scaffold. Its result was
+`test result: FAILED. 1278 passed; 8 failed; 9 ignored; 0 measured; 0 filtered
+out; finished in 2.72s`, exit 101. The settings consumer in job `161630491504`
+observed `left: []` against the independent four-row role/key/contract oracle:
+`test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 516.62s`, exit 101. These are functional assertion failures,
+not the separate unchanged strict-lint failures. Later unexecuted package
+cases are not credited. The prepared fix generates real linked rows and
+reuses checked catalog aggregation, with no changed original assertion.
+
+The same hosted checkpoint exposed three library lint errors: the absolute
+path to the getter, its generated return type, and the untyped unused scaffold
+binding. Use ordinary imports and retire that binding with the real algorithm;
+add no allowance. Before pushing this fix, extend applicability to all existing
+derivation inputs (including metadata, construction and product-default bytes),
+retaining all original envelope rows and adding independent mismatches. The
+same push includes the profile's three new tests against its deliberately
+refusing method. Require actual profile-boundary RED before implementing that
+method, and actual full current-head GREEN before crediting either owner.
+
+Hosted profile-boundary RED is confirmed at `89367ea4`, secure job
+`161636865594`, run `52267709394`, using the same unchanged secure command.
+All three new profile cases executed and failed against the deliberate
+`EnvelopeMismatch` body: the two adjacent valid retention/rebinding setups
+failed on that refusal, and the independent mismatch loop reached its first
+catalog field and observed EnvelopeMismatch rather than CatalogMismatch.
+Actual result: `test result: FAILED. 695 passed; 3 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 0.65s`, exit 101. The configuration
+owner in that job passed 478 units and 9 root-shape cases. Later unexecuted
+provider/target cases are not credited as GREEN. Implement the ordered
+rebinding/envelope/catalog checks now, move the accepted token into the one
+profile and return it without re-deriving or adding costs. Preserve all
+three controls and every existing assertion. The separate hosted strict
+lint found two large-by-value fixture arguments and a manual range expression;
+borrow the fixture inputs and use the equivalent range predicate without
+changing any value, scope, limit or lint setting. Full fixing-head hosted
+GREEN and the remaining live caller/receipt work remain mandatory.
+
+Final source review keeps the optional accepted token boxed inside the profile,
+so inactive callers do not embed the entire applicability envelope. The
+independent setup owner must fund its pointee/allocation and construction
+overlap before binding; no cost is silently added to or borrowed from another
+phase. The public borrowed getter and all exact profile/refusal/derivation
+assertions remain unchanged. At `2749ae25` the hosted strict-lint owner found
+only the negated mismatch-test predicate; reverse its two equivalent branches
+to satisfy `if_not_else`, preserving the same field/error mapping. Neither
+that style repair nor boxing changes runtime limits or qualification numbers.
+
+Resource binding and profile retention reached full hosted GREEN at
+`76fc2fa3`: all 25 checks passed, including both strict lint lanes, every
+guest/packaging owner and the existing source/qualification gates. Secure job
+`161645763232`, run `52270371072`, ran the unchanged secure command and all ten
+provider resource controls plus all three profile controls passed. Actual
+binary summaries were `test result: ok. 698 passed; 0 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 0.45s`, `test result: ok. 403 passed;
+0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.64s`, and
+`test result: ok. 1287 passed; 0 failed; 9 ignored; 0 measured; 0 filtered
+out; finished in 2.01s`. Settings job `161645762958` executed the original
+36-case copied-core contract and the actual 25-case compiler consumer:
+`test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+finished in 563.10s`; `conformance-clippy exit: 0`. The nine environmental
+ignores are unchanged. These results close only the checked matching/owned
+profile component; the selected plan/demand/receipt/live-controller parent
+item stays open, and no physical target qualification is inferred.
+
+The next ownership/fixture batch uses the exact shared `SettingsView` and
+core `RuntimeModuleSettings` interface frozen in the same specification.
+Use one role/name selection helper for measurement and projection, preserve
+absent sections and own only active entries. The initial projection body is
+an empty fail-closed test scaffold; a nonempty copied-core consumer must
+observe its missing retained values before implementation is pushed. Empty
+normal-source units establish shape only, not that nonempty copying works.
+The two inline cases pin absent sections and supplied empty sections
+separately; the empty-section positive must fail on the initial all-None
+projection. Neither can substitute for the nonempty real-consumer RED.
+The maintainer directly approved replacing the copied-core fixture's two
+empty-General-registry assertions with exact synthetic membership plus
+explicit reference-only exclusion. Keep every alias-refusal and no-construction
+assertion. The isolated macOS type-layout capture is also directly authorized
+only for changed owning layouts: no local tests/Clippy/proofs/workspace sweep
+or new macOS GitHub job, and no expected literal inferred from a failed test.
+
+Freeze the first ownership-consumer roster at 37 cases: every original 36
+name remains, plus
+`generated_general_modules::tests::projected_general_settings_outlive_authoring_policy_and_prune_unselected_owners`.
+Move neither old tests nor independent oracles. Update the exact success
+summary and resource variant filtered counts to 37, and the existing zero-test
+negative-control filtered count to 38, before execution; this is a real added
+case, not a reduced population. The new support source is copied through the
+same existing preparation route into a normal child module. Like the older
+support-source copies, it is not counted by the unrelated source-closure
+`SOURCE_LIMIT`; retain all scratch/output/time checks and claim no wider cap.
+
+Initially install the three immutable General descriptors only, through
+quote/syn-checked wrappers of the canonical fake's existing factory and
+validator. The reader/writer/receiver-writer stage/fact declarations match
+the frozen contract; factories are not invoked by these ownership tests.
+Run the unchanged provider-only collision-control builds before installing
+these executable synthetic rows. The core integration child's existing dev
+dependencies activate test support; do not declare it as a serving capability
+or relax the production discovery guard. These child-only rows never enter normal
+source, even when normal source enables test support. A new ordinary inline
+provider case checks absence and exact unknown-module refusal for all five
+planned fixture keys. Enrichment/analytics fakes and non-noop General programs
+remain explicit later parts of the same batch/feature, not credited here.
+
+The new actual-core consumer requires the native String stride 24 and the
+independent initialized-data totals 115, 39 and 0. It selects the first two
+owners across different stages, then selects only the previously omitted
+third owner, then none. Each row asserts before-state presence for all three
+source entries, drops the authoring scope and compares exact retained values
+and absent unselected entries. Preserve source JSON and all old alias/callback/
+no-construction assertions.
+The empty projection scaffold must reach that retained-value assertion for
+hosted RED; compiler/setup/census failures are not that evidence. This proves
+selected ownership only, not PreparedAuction execution or complete funding.
+All three supplied synthetic entries set the explicit `forbid_factory` control;
+the normal typed forwarder rejects construction with that control. This adds
+an observable constructor fence to the ownership/validation consumer without
+any global callback/program state or change to the old constructor counters.
+
+The first hosted checkpoint at `ebf69da5` confirms the shape-only RED:
+secure job `161666469671`, run `52276655662`, reached the new supplied-empty
+role assertion (`supplied enrichment section`) and reported `test result:
+FAILED. 699 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished
+in 0.49s`. Settings job `161666469448` stopped at the provider-only positive
+build because the fixture incorrectly declared test-support as a serving
+capability. Its `24 passed; 1 failed` summary is infrastructure failure,
+not the required nonempty projection RED. Correct only fixture ordering and
+the invalid declaration, retaining every old build/assertion. Keep the empty
+projection scaffold in the next pushed checkpoint until the real consumer
+reaches its retained-value assertion. The local selected projection is
+prepared but must not be pushed on the strength of that setup failure.
+
+In that same next tests-first batch, add the specified closed General program
+to the existing capable fake. Freeze nine inline controls: all four presence/
+precision predicates, receiver absence/precision and unconditional rejection,
+invalid precision/fact refusal, processed rejection and original action error,
+roster-derived blocking, both response selection interfaces and ignored error,
+independently varied final counts, request-local lifetime/history isolation,
+and the fixed forbidden-construction sentinel. Initially retain the existing
+noop dispatch so the new effects must fail in hosted assertions; implement
+only after actual RED. Preserve all eight borrowed callback tests and normal
+source exclusion. These fake controls do not replace live-controller tests.
+
+Actual nonempty ownership RED is confirmed at `e4b8bcf3`, settings job
+`161672350026`, run `52278366858`. Both unchanged provider-only namespace
+build controls completed before the same copied-core build. All 37 child
+cases executed: the original 36 passed and the new retained-settings case
+failed at `supplied role must be owned`, after its original-presence and
+literal-demand assertions. Child summary: `test result: FAILED. 36 passed;
+1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s`.
+The parent reported `test result: FAILED. 24 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 500.78s`, exit 101. This is the
+required executed projection assertion, not the earlier invalid-feature
+setup failure. Later rows and resource variants remain required on the fix.
+Replace the core projection scaffold with the same role/name predicate used
+for measurement and the existing generated selective projectors. Preserve
+None versus Some(empty), every original case and all literal value oracles.
+
+The same head's full workspace-insecure owner `161672350304` executed all
+nine new closed-program controls and each failed on the intended noop
+dispatcher or absent constructor sentinel: `test result: FAILED. 1288
+passed; 9 failed; 9 ignored; 0 measured; 0 filtered out; finished in 1.95s`.
+The unchanged command was `cargo test --workspace --all-targets --features
+insecure-bidders --exclude auctioneer-config-data --no-fail-fast -- --skip
+tests::selected_schema_source_producer_records_exact_real_dispatch_without_qualification
+--skip tests::controlled_native_acceptance_requires_all_producers_but_never_completes_the_full_catalog`.
+The two existing skipped heavy producer cases retain their mandatory separate
+owner; no dispatch policy changes here. The same lane separately reproduced
+the empty-section core failure. These are assertion REDs, not the strict-lint
+failures in native and guest jobs.
+
+Implement program dispatch in the same FakeGeneral trait implementation;
+retain borrowed callback forwarding when no program is supplied. The owned
+constructor must enforce the fixed sentinel before allocation. Invalid
+precision/fact pairs refuse even when data is absent; no-data Always rejection
+still rejects, while presence and precision predicates inspect only typed
+permitted facts. Propagate real action errors except the explicit ignored-error
+control, which must still invoke the action so engine taint remains observable.
+Final compares actual selected count without a veto. Strengthen only the new
+positive input populations to nonempty, valid original-index scopes/candidates;
+every seeded outcome and all original eight callback assertions remain.
+Fix the twelve actual fixture-lint diagnostics with checked recorder arithmetic,
+trait-matching parameter names, a distinct recorder method and an explicit
+integer type; add no allowance or changed assertion value. Full hosted GREEN,
+actual generated program forwarders, live controllers and their funding joins
+remain required before marking the enclosing tasks complete.
+
+The fixing head `e6b5e671` exposed one remaining implementation style error
+in strict hosted Clippy (`161679397617`): the unit-valued receiver blocking
+arm lacked its terminating semicolon. Add only that semicolon, with no change
+to the proposed action, propagated error, result or any assertion. This lint
+failure supplies no functional GREEN; all current-head hosted owners remain
+mandatory after the repair.
+
+Verified component status at `b826d02e`, all 25 hosted checks successful:
+
+- [x] Selected core settings ownership, None/present-empty distinction and
+  authoring-lifetime/115/39/0 nonempty consumer; secure library results
+  700/403/1297 passed with zero failures and the nine unchanged provider ignores.
+- [x] Exact three-owner synthetic membership/reference exclusion, every old
+  alias/no-construction case and the new ownership case: the actual settings
+  child passed 37, its parent passed 25 and conformance Clippy exited 0
+  (`161681060021`, run `52280960967`). All 1/256/512 variants reconciled.
+- [x] All nine canonical closed-program controls, preserving the eight original
+  borrowed-callback controls; no generated/live execution claimed by this row.
+- [x] The one authorized compile-only macOS capture independently retained
+  the existing 14,432/4,008/1,040/32 layout leaves. No literal, local-test policy
+  or physical-qualification claim changed.
+- [x] Actual typed generated-program forwarding reached full hosted GREEN at
+  `3c71ad25`, all 25 checks successful. The actual child passed 43 cases,
+  parent 25 and conformance Clippy exited 0 (`161718053890`). The secure
+  owner passed 700 core/403 exchange/1303 provider cases with zero failures
+  and the nine unchanged provider ignores (`161718053612`). Both source/
+  compiler and fresh producer owners completed, not merely early steps.
+- [ ] Live plan/settings/receipt ownership, ordered controllers, required
+  source-receipt amendment and successful-egress analytics. These enclosing
+  feature requirements and both original review threads remain open.
+
+Generated General forwarder batch, frozen 2026-12-28 before hosted execution:
+use the existing canonical fake's borrowed `FakeGeneralSettingsView` for pure
+validation and construction. The isolated generated Settings record declares
+optional action/predicate strings and signed indices; its quote/syn forwarder
+borrows those fields, never raw JSON or a foreign generated record. A finite
+conversion produces the existing owned program; it does not retain authoring
+strings, credentials or protected facts. Unknown values, negative/missing
+indices and unused operands refuse with fixed field/reason identifiers, even
+when that supplied owner is inactive. The constructor uses the existing exact
+`fake_general_forbidden_construction` sentinel. No second fake implementation,
+new target/job, runtime configuration, resource allowance or admission is added.
+
+Freeze six inline conversion cases and six actual generated-factory consumers
+before their first run. The latter cover all five trait stages, independent
+presence/precision changes, selected settings after authoring destruction,
+invalid supplied settings without a factory, exact sentinel payload with an
+authorized positive, and distinct instances without shared history. Preserve
+all 37 prior child names and add these six literal names to the existing roster
+(43 total); update only its matching filtered/zero-report census to 43/44.
+Preserve every resource threshold, alias refusal, source-exclusion control,
+feature/build population and original borrowed-callback assertion. Positive
+factory effects are not live-controller admission, privacy authorization,
+action commitment, receipt funding or physical qualification.
+
+The initial converter is a default-only scaffold. Obtain hosted assertion RED
+from the actual generated consumers and inline cases before pushing its finite
+conversion implementation. The full hosted matrix remains required afterward;
+no local tests, Clippy, proofs, mutations or second layout capture are allowed.
+
+Advisory source review of the forwarder batch found one correlated-input gap:
+user ID and IP presence changed together. Retain every seeded case and add
+user-present/IP-absent and user-absent/IP-exact rows, so selecting the wrong
+fact cannot satisfy the processed predicate oracle. Restrict the internal
+unused-operand helper to Copy operands and give the three-iteration fixture
+loop an explicit integer type. These are source-review/lint precautions, not
+executed GREEN or independent PR approval. The local converter implementation
+remains unpushed until actual hosted assertion RED is observed.
+The retained-settings factory case also visits all three immutable owner keys
+independently, leaving unselected entries' constructor sentinels enabled. It
+asserts one retained entry and the configured real action after destroying
+the authoring scope, so a wrong-owner settings lookup cannot silently use a
+default program. This is still a factory-forwarding control, not permission
+to commit a descriptor-forbidden action or to expose undeclared facts.
+
+Actual forwarding RED at `dc4a7670`, run `52289627177`: secure owner
+`161709683951` ran the unchanged all-target provider/exchange/core command and
+all six new inline conversion cases failed on the default-only scaffold:
+`test result: FAILED. 1297 passed; 6 failed; 9 ignored; 0 measured; 0 filtered
+out; finished in 2.14s`. The existing ignored cases/owners remain unchanged.
+Settings owner `161709684062` ran
+`bash .github/workflows/scripts/test/verify-schema-compiler-conformance.sh 'settings'`
+and its real copied-core child executed all 43 cases: every original 37
+passed, while the six new factory controls failed on absent effects, accepted
+invalid settings or the absent exact constructor sentinel. Child result:
+`test result: FAILED. 37 passed; 6 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 0.06s`. Parent result: `test result: FAILED. 24 passed;
+1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 505.94s`, exit
+101. These are actual assertions, not compile/setup failures; later loop rows
+and resource variants still require full GREEN on the fixing head.
+
+Replace only the scaffold with the finite conversion and fixed refusal
+paths; preserve every seeded expected outcome and add the independently
+varied fact/per-owner controls above. No default-on-error fallback is allowed.
+Keep the complete feature and both review threads open until the remaining
+live controllers, source/funding joins and post-egress acceptance are delivered.
+
+The fixing head `67567d5f` reached strict hosted Clippy's `shadow_reuse`
+diagnostic at the optional-index conversion (`161716429822` and
+`161716430435`, run `52291655839`). Rename only the closure's inner binding
+from value to number; preserve the same checked conversion/refusal and every
+assertion. No lint allowance is introduced. That failed matrix supplies no
+complete GREEN; require all unchanged current-head owners after this repair.
+
+Portable-admission safety batch, frozen 2026-12-28 before hosted execution:
+while live module installation remains incomplete, the real settings-first
+portable entrypoint must match the effective-policy refusal rather than ignore
+a supplied policy. Add exactly three inline CorePrepare cases, preserving
+every previous case and the existing owning target:
+`supplied_module_policy_never_silently_falls_back_in_either_input_representation`,
+`absent_module_policy_still_dispatches_real_work_in_either_input_representation`,
+and `module_unavailability_preserves_funding_deadline_and_binding_precedence`.
+Use the existing real derived native fixture, never the tiny identity-only
+module envelopes, with its existing fake bidder and actual fanout trace. Check
+before-state policy/input presence and unchanged values; retain failure-owned
+funding until drop and release it afterward. Run valid typed and JSON inputs
+with supplied-empty, active-unknown and supplied-empty-role-map policies.
+Independently prove absent modules dispatch one actual valid bid in both
+representations. Preserve funding failure, spent outer deadline and invalid
+binding precedence over the module refusal, and module refusal over input work.
+
+Publish these tests before implementing the guard. Actual hosted assertion
+RED on successful preparation of a supplied module object is required; a
+compiler/setup/census failure is not RED. Then add the fixed unavailable
+guard after the original funding/deadline/binding gates and before input
+capture. Extend the existing exact CorePrepare prefix and rehashed in-memory
+source refusal family for deletion, inversion, a wrong policy field and cfg
+disabling; preserve all existing source owners/counts/controls and the final
+CommonSourceComplete assertion. No numeric limit, reserve, equation, additional
+file binding, local verification command, new job or target is authorized.
+This fixes a real unqualified-entrypoint fallback but does not satisfy the
+parent live-controller/funding installation or permit activation from a
+matcher token alone. Continue that same-PR implementation afterward.
+
+Actual portable-admission RED at `8f6cdab1`, run `52352575033`, secure job
+`161923738252`: the unchanged
+`cargo test --locked -p auctioneer-provider -p auctioneer-exchange -p auctioneer-core --all-targets`
+reached the intended assertion, not a compiler/setup failure:
+`unavailable modules must not be ignored by the portable API: PreparedAuction { .. }`.
+Core reported `test result: FAILED. 702 passed; 1 failed; 0 ignored;
+0 measured; 0 filtered out; finished in 0.49s`. The absent-policy dispatch and
+funding/deadline/binding precedence controls passed. Implement the fixed
+guard and exact-prefix controls without changing any of those expectations.
+The complete unchanged hosted matrix on the fixing head remains required;
+this RED run supplies no full-suite GREEN or live-module acceptance.
+
+The guard's fixing head `3a7dbb4e` reached four strict hosted lint diagnostics
+in the new inline tests (`52356015438`): two field-reassign-with-default
+initializations and two semicolon-outside-block forms. Use complete struct
+initializers and the existing block-expression semicolon convention, retaining
+every assertion and scoped fixture lifetime. These are test-only lint repairs,
+not behavioral RED, completed GREEN or a warning-policy exception.
+
+Actual late-snapshot RED at `6983c090`, run `52356881847`, secure job
+`161938743309`, reached both intended assertions under the unchanged all-target
+provider/exchange/core command. Fresh projection returned context `1` rather
+than `2`; the changed overdeep root was accepted. Exchange reported
+`test result: FAILED. 405 passed; 2 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 3.67s`. Original index-owner and warning-order cases passed.
+Core's three portable-admission controls passed with `test result: ok. 703
+passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s`.
+Settings owner `161938743202` passed the existing 43-child/25-parent cases
+(0.07s/577.47s), followed by `conformance-clippy exit: 0`.
+Strict Clippy still rejected the two standalone scope blocks in the admission
+test under its opposing semicolon rules, and the test-only snapshot scaffold's
+unnecessary Result. Preserve the fixture scopes/assertions using three small
+inline test helpers; retire the scaffold after this observed RED. Do not add
+lint allowances or claim that these component results complete the matrix.
+
+REVIEWER repair batch, frozen 2026-12-28 before hosted execution: preserve all
+prior tests and existing targets. Publish the following behavioral controls
+before their corresponding semantic fixes; actual assertion RED is required
+for identifier/SF2 grants, repeated response indices, malformed precision and
+the plan-capacity boundary. Correctly implemented adjacent controls may pass.
+
+| Existing owner | New literal case names |
+| --- | --- |
+| Privacy recipient units | `recipient_purpose_one_only_preserves_other_grants_but_withholds_ids`; `recipient_ids_require_matching_user_and_gvl_purpose_two_through_ten`; `recipient_ids_require_matching_legitimate_interest_user_and_vendor_basis`; `recipient_ids_cannot_use_bidder_only_purpose_bypasses`; `recipient_work_requires_user_optin_for_declared_sf2`; `recipient_work_requires_gvl_declaration_for_declared_sf2`; `recipient_sf1_vendor_exceptions_cannot_restore_exact_geo_under_enforcement` |
+| General view units | `coppa_required_facts_refuse_withheld_slots_but_keep_transaction_ids`; `coarse_declarations_distinguish_local_coarsening_from_coppa_parent_removal`; `optional_exact_local_coarsening_omits_full_width_ips_independently`; `required_receiver_denials_refuse_ids_user_fpd_and_tids_independently`; `receiver_keep_bits_select_narrower_ipv4_and_ipv6_in_both_directions`; `impression_tid_precision_declarations_are_invalid_even_without_values`; `geo_ip_declarations_without_precision_are_invalid_even_without_values` |
+| General blocking units | `proposal_node_count_refuses_before_copying_duplicate_codes`; `proposal_string_bytes_refuse_before_copying_duplicate_strings` |
+| General selection units | `repeated_in_range_indices_are_idempotent_in_both_response_sinks`; `overlength_repeated_indices_taint_without_changing_the_original_scope` |
+| Provider plan units | `general_plan_order_vectors_retain_only_the_requested_capacity`; `membership_and_stage_refusals_precede_an_already_detectable_conflict` |
+| Core profile units | `an_existing_binding_refuses_before_a_second_envelope_or_catalog_mismatch` |
+| Existing copied-core child | `config_callbacks::effective_policy_refuses_linked_module_activation_until_executor_is_installed`; `config_callbacks::effective_policy_refuses_linked_reader_writer_conflict_before_unavailable` |
+
+Retain all 43 prior child names and add those two, with literal census 45,
+resource-only filtered count 45 and zero-run filtered count 46. Do not alter
+its 1/256/512 allocation variants, thresholds, refusal oracles or zero/duplicate
+report controls. Expand the existing alias-origin case with all three reserved
+spellings and separate operator/product noncolliding positives. Add the missing
+`reject`-with-unused-index row in the existing canonical fake case and the
+nonempty-site/no-content row in the existing exact-byte contextual case.
+Make unusable-consent's empty-GVL invariant explicit. None constructs a module,
+installs a reserve or certifies physical fit. The same initial linked-activation
+refusal gate remains until the full qualified executor replaces it.
+
+The pre-copy controls use duplicate proposals whose deduplicated result fits
+the same limit; unchanged-input and admitted-neighbour assertions therefore
+distinguish early refusal from post-apply capacity enforcement without a new
+allocator or allocation-measurement claim. Response duplicate indices within
+population length must become idempotent as the existing specification states.
+Retain the old foreign-index taint controls; replace only their contradictory
+duplicate-refusal inputs with independently overlength repeated lists, preserving
+all refusal/cleanup assertions and adding the valid-duplicate positives above.
+No length bound or original-scope uniqueness requirement is relaxed.
+
+For the splitter fix, retain the original 33 caller members and add the four
+actual extraction declarations, asserting the complete literal 37-member set
+and the 15-member retained population lineage. Preserve type rosters, storage
+and work equations, all prior requested-key controls and `CommonSourceComplete`.
+Add nine independently rehashed stale-root, regroup, replacement-map and
+cfg-disabled controls below the byte gate; identity equality alone is not a
+semantic proof. There are still no active hooks in this extraction, no new
+numeric premise or physical funding claim. The enclosing module feature,
+both original live-feature threads and downstream target gates remain open.
+
+Actual review RED at `a30a8a0f`, run `52362650388`: secure owner
+`161958411449` passed core (`704 passed`, 0.48s) and all four late-snapshot
+controls, then exchange reported `test result: FAILED. 415 passed; 3 failed;
+0 ignored; 0 measured; 0 filtered out; finished in 2.80s`. These are exactly
+the repeated-index and two invalid-precision controls, each at its intended
+assertion. The five new valid view/intersection cases and both pre-copy
+controls show `... ok`; this does not credit the later rows inside a failing
+case before GREEN. Settings owner `161958411801` passed every literal child
+case (45, 0.05s) and all parent cases (25, 467.42s), then conformance Clippy
+exited 0, including both linked-module admission/conflict controls and the
+expanded alias-origin case.
+
+The complete default-workspace command in `161958411716` independently
+reached all six intended recipient assertions: unauthorized identifier grants
+were still true and absent SF2 prerequisites still allowed work. Privacy
+reported `test result: FAILED. 333 passed; 6 failed; 0 ignored; 0 measured;
+0 filtered out; finished in 1.77s`. The plan-capacity control observed capacity
+4 versus the requested 1; provider reported `test result: FAILED. 1304 passed;
+1 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.02s`.
+The existing fake unused-index case passed with its added reject row. Preserve
+all those expected outcomes when publishing the prepared fixes. A separate
+test-only `get_unwrap` diagnostic is not behavioral RED: use the existing
+test indexing policy for that map lookup without a lint allowance.
+
+That default run also exposed independent unexpected layout-oracle failures:
+the native report's fixed construction owner grew 48 bytes and Axum's
+two-auction totals grew 96 bytes. Do not derive replacement literals from
+those failed assertions. Temporarily reuse the prior same-PR
+`inspect-provider-policy-layout.sh` in the existing Linux CLI job before its
+ordinary suite. It compiles only the existing core library with debug info,
+selects exactly one Cargo-reported archive and reads compiler-emitted DWARF,
+refusing reader diagnostics. Record the source/tree/compiler/lock/archive
+identities and complete marker, then remove the temporary diagnostic after
+capturing the independent leaves. Preserve all existing test commands,
+timeouts, jobs, targets and numeric assertions until that witness exists.
+GNU facts cannot refresh a macOS oracle; a repeat of the isolated macOS
+compile-only capture needs its own narrow authorization. No local build,
+physical-qualification claim, extra reserve or numeric limit is implied.
+
+The first fixing head `350a6300` completed the independent GNU capture step,
+but its complete output still needs inspection before any oracle refresh.
+Strict native and guest Clippy reported `shadow_reuse` in the identifier
+helper (`vendor` destructuring, job `161969560349` and guest
+`161969723287`). Rename only that resolved binding to `authority`, keeping
+both shared legal-basis calls and every condition/assertion unchanged. This
+failed matrix is not GREEN. The maintainer separately approved bounded native
+host simulations for live-controller tests: use real derived inputs and
+independently bounded fixture owners, not the existing tiny identity-only
+envelopes. Production physical certification remains deferred and explicit.
+
 - [ ] Factor the existing grouping implementation into one participation/index
   discovery and a later root snapshot, retaining the same selection logic for
   ordinary splitter callers. Keep per-bidder privacy denials before processed-
@@ -1426,6 +3077,22 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   charging and materialization. Never reconstruct the alias plan or a second
   receiver/impression product. Pin root freshness, unchanged grouping/error
   semantics and privacy-before-General warning order in existing tests.
+  Tests-first extraction roster, frozen 2026-12-28 before hosted execution:
+  `late_snapshot_projects_current_root_without_rediscovering_membership`,
+  `late_snapshot_moves_the_existing_index_owner_without_cloning_it`,
+  `participation_retains_alias_and_disabled_warning_order`, and
+  `late_snapshot_refuses_an_overdeep_root_before_serialization` are inline in
+  the existing split owner. Use only existing capable fake bidders. Preserve
+  every old case. The initial test-only adapter deliberately delegates to the
+  current combined implementation; require actual stale-root and overdeep-root
+  assertion failures, not compiler/setup failures. The fixing implementation
+  retires that adapter and the combined body, keeping one selection algorithm.
+  Pin current-root blocking/context projection, immutable before-state,
+  no membership rediscovery, original vector allocation/capacity after a move,
+  independent literal alias/dropped-collision/disabled-warning order, and an
+  unchanged valid-root positive beside the overdeep refusal. Update the same
+  source-proof lineage and refusal controls without dropping original owners,
+  relaxing completion or replacing physical funding with a test identity.
 - [ ] Give owners whose processed stage declares `may_add_blocking = true`
   the fixed post-privacy/pre-General
   participation view and original scope/capacity checks. Earlier protected
@@ -1460,6 +3127,131 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
 
 - [ ] Implement the approved mapping with the closed `ContentContext`,
   `ContextualFacts` and `ContextualPatch` to the provider's enrichment contract.
+  Typed-code batch, frozen 2026-12-27 before hosted execution: use private
+  provider `src/contextual.rs`, re-exporting the approved three records and
+  fixed conversion error only through `enrichment`. Keep ordinary module
+  wiring, existing dependencies and inline units. The borrowed facts expose
+  exactly normalized domain/context; the proposal contains only the optional
+  closed context. Neither can construct a request or authorize a commit.
+  Delegate integer decoding/serialization to the locked Serde derive's
+  checked `i64` conversion, with no new parser, dependency or generic map.
+  Context7's container-attribute documentation was checked against the actual
+  locked `serde_derive` 1.0.229 conversion paths before writing this batch.
+  Freeze the three inline controls
+  `contextual_codes_decode_every_literal_without_relabeling`,
+  `contextual_codes_serialize_as_the_exact_protocol_integers` and
+  `contextual_codes_refuse_non_table_values_and_wrong_json_types`.
+  Their expected table is the seven protocol literals, not generated from
+  the implementation; wrong numeric/type boundaries use `json!`.
+  Seed the conversion bodies as refusal/zero-only scaffolds for actual
+  hosted assertion RED before implementing the mapping. Do not credit the
+  record declarations as a projector/applier, real enrichment I/O or funding.
+  Native and all three guest strict-lint owners at `d8ebcd7a` identified
+  `assertions_on_result_states` on the two new negative-code loops. Use
+  `unwrap_err` there, retaining the same refusal assertion for every value,
+  without a lint allowance or changing the conversion scaffolds. This lint
+  failure is not behavioral RED.
+
+  Actual conversion RED at `d8ebcd7a`, run `52165126783`, secure job
+  `161306903585`: the unchanged provider/exchange/core all-target command
+  exited 101 with
+  `test result: FAILED. 1275 passed; 2 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.71s`.
+  The decode assertion saw `Err(ContentContextError)` instead of `Ok(Video)`;
+  the serialization assertion saw zero instead of one. The negative numeric/
+  type control and all original cases passed. Later rows in the two early-
+  failing loops were not yet executed. Replace only the two scaffold bodies
+  with the seven exhaustive literal mappings, retaining all seeded assertions
+  and refusal cases; require their actual full GREEN on the fixing head.
+
+  Atomic contextual batch, frozen 2026-12-27 before hosted execution: use
+  private exchange `enrichment/contextual.rs`, under the same test-staged
+  boundary as General until the live caller has independently funded owners.
+  Freeze these twelve inline controls:
+  `contextual_projection_borrows_only_normalized_domain_and_closed_context`,
+  `contextual_projection_does_not_invent_domain_from_page_or_publisher`,
+  `contextual_projection_uses_existing_normalization_precedence`,
+  `contextual_projection_refuses_null_or_malformed_publisher_content`,
+  `contextual_fill_creates_only_missing_context_and_preserves_identity`,
+  `contextual_fill_preserves_content_siblings_and_is_idempotent`,
+  `contextual_fill_refuses_publisher_conflicts_without_any_mutation`,
+  `contextual_none_is_an_exact_noop_even_for_opaque_inventory`,
+  `contextual_fill_never_creates_site_on_app_or_dooh`,
+  `contextual_fill_checks_node_boundary_before_commit`,
+  `contextual_fill_checks_exact_serialized_byte_boundary_before_commit`, and
+  `contextual_provider_order_never_overwrites_an_earlier_fill`.
+  Refusal/zero-only scaffolds obtain intended assertion RED before the real
+  projector/transaction. The node oracle uses independent literal eight/nine
+  boundaries for the minimal request; the byte oracle serializes the literal
+  expected whole request, independently of the allocation-free sizing helper.
+  Every refusal compares complete before/after bytes. The normalized-domain
+  controls use the existing `prepare`, not a new URL parser or source fallback.
+  Synthetic unbounded test caps do not install runtime allowances or prove
+  funding. At that seed the depth-criterion clarification was still pending;
+  the maintainer subsequently selected the reachable controls below. This
+  batch does not claim an unreachable patch-induced overflow or
+  replace the required live fake/alias/receiver, authorization and funding cases.
+  Strict hosted Clippy at `1ff1746a` found three fixture-only diagnostics:
+  the site constructor's `json!` borrowed its by-value argument, and the
+  no-fallback case reused two unrelated binding names. Move the site value
+  directly into the synthetic wire object and name the app/DOOH result
+  distinctly. Keep every assertion, input, case and lint setting unchanged;
+  these diagnostics do not substitute for the intended assertion RED.
+
+  Actual contextual transaction RED at `1ff1746a`, run `52166352052`,
+  secure job `161310976907`: the unchanged provider/exchange/core all-target
+  command exited 101. All twelve frozen cases executed, with the two
+  malformed/conflict refusals passing and the other ten failing on the
+  deliberate refusal scaffold. All original 363 exchange cases passed:
+  `test result: FAILED. 365 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s`.
+  Node/byte cases reached `Err(Malformed)` versus `Err(Construction)`, not a
+  baseline-admission failure. Site-absence reached `Err(Malformed)` versus
+  `Err(NoSite)`; positive/no-op/normalized cases reached the intended refusal.
+  Later rows after each early assertion still require actual GREEN. That
+  secure command stopped at exchange and did not execute provider units, so
+  this run is not credited as conversion GREEN or a whole-suite pass.
+  Replace the two contextual scaffolds with the same private borrowed
+  projector and prospective whole-request transaction. Inspect content shape
+  without collapsing null into absence, count the original tree and exact
+  serialized growth without an output tree, then perform only the one admitted
+  insertion. The flat integer creates no container deeper than root/site/content;
+  retain the existing whole-tree depth preflight and node/byte caps. The
+  subsequent depth clarification is recorded below. Preserve every seeded assertion. Independent
+  live funding/authorization, real fake/receiver/alias acceptance and the full
+  fixing-head matrix remain required; this is not serving activation.
+  At `4a40ff57`, native and guest strict Clippy identified only the local
+  content/context name similarity and the two-arm optional-object match.
+  Use a distinct fields binding and `if let`, preserving both branches,
+  structural deltas, sizing and all assertions. No lint allowance is added.
+
+  At lint-fixing head `1cab6969`, secure job `161320762531` completed
+  successfully (exit 0). All twelve contextual transaction controls and all
+  three code-conversion controls executed `... ok`. The unchanged all-target
+  command reported:
+
+  ```text
+  test result: ok. 375 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.64s
+  test result: ok. 1277 passed; 0 failed; 9 ignored; 0 measured; 0 filtered out; finished in 2.72s
+  ```
+
+  Native and all three guest strict-lint owners passed too. At the depth
+  clarification checkpoint, that full matrix was 21/25 with zero failures;
+  four owners were still running. Do not call it a full-matrix pass or use
+  these results as execution of the following two newly approved controls.
+
+  Maintainer-confirmed depth coverage, 2026-12-27: add
+  `contextual_fill_preserves_an_independent_depth_128_sibling` and
+  `contextual_fill_refuses_an_already_overdeep_129_input_unchanged` to the
+  same inline owner. These two cases pin the existing preflight, not a new
+  runtime behavior. Construct the opaque sibling by moving nested array
+  values, classify its depth independently with literal 128/129, preserve
+  all twelve original transaction controls and the node/byte overflow cases,
+  and compare unchanged sibling/request bytes on success/refusal respectively.
+  The first must create the missing context while preserving depth 128; the
+  second must refuse before mutation despite unlimited synthetic node/byte
+  caps. No artificial implementation fault, new limit, target or job is added
+  merely to manufacture RED for already-implemented depth admission. Their
+  actual hosted execution and the unchanged full matrix remain mandatory.
+
   Implement its one engine-owned applier in the exchange's enrichment owner;
   retain `Site::other` as the current representation rather than expanding
   every OpenRTB inventory model merely for this field. Select only admitted
@@ -1471,7 +3263,8 @@ handoff; provider role contracts/fakes; core's accepted policy/services.
   content/context, publisher conflict, no site on app/DOOH, and unchanged
   siblings/identity. Add explicit-domain/Referer precedence and normalized
   page/Referer-fill controls. Add ordered-provider and alias/receiver controls using
-  the canonical enrichment fake. Test node/depth/byte limits independently
+  the canonical enrichment fake. Test node/byte growth limits independently,
+  plus depth-128 preservation and already-overdeep depth-129 refusal,
   before atomic commit, exact no-op behavior, and zero work before funding/
   recipient authorization. This uses existing targets and original limits.
 
@@ -1507,6 +3300,63 @@ changing those fourteen tests, then require full current-head hosted GREEN.
 **Owners:** exchange post-collection validation/selection/response passes,
 core completion handoff, existing host resource/lifetime owners and provider
 General/Analytics contracts and isolated harness.
+
+Atomic selection tests-first checkpoint, 2026-12-26: stage the one private
+`general/selection.rs` implementation through the same existing test-only
+module boundary as the protected view. It will back both response-mask sink
+traits, not add another registry, test target or copied auction framework.
+The caller supplies an exact-length prepaid boolean workspace and the
+immutable original-index scope. The component may only intersect/remove
+membership and may return a validated mask only after all actions and the
+callback succeed; ignored action errors taint the whole transaction. A
+failure clears its temporary mask, never commits a partial result. This
+component supplies no host timing, memory permit, work qualification,
+provider construction or actual response-stage activation. Those remain
+the unchanged live-caller obligations below. Freeze these inline controls
+before their first hosted run:
+
+- `unmodified_selection_preserves_original_scope_and_prepaid_storage`
+- `selection_requires_exact_workspace_and_unique_original_indices`
+- `repeated_restrictions_intersect_without_reordering_or_resurrection`
+- `ignored_invalid_restriction_taints_the_whole_transaction`
+- `ignored_invalid_exclusion_taints_even_after_a_valid_restriction`
+- `callback_failure_discards_a_valid_staged_mask`
+- `empty_restriction_is_a_valid_empty_mask_not_an_auction_rejection`
+- `raw_and_aggregate_sinks_share_the_same_original_index_mask`
+
+Publish against a fail-closed scaffold and require actual intended hosted
+RED before its semantic implementation. Preserve these controls for GREEN;
+they do not replace the copied-core three-stage execution, callback/fence,
+funding or no-I/O acceptance. No Task-9 completion follows from this seed.
+
+Response invocation batch, 2026-12-28, frozen before hosted execution: compose
+the same selection transaction with the canonical fake's real raw/aggregate
+callbacks and final observer, without cloning a typed request or allocating
+another candidate tree. Keep setup/capacity refusal outside the callback's
+discard-and-continue outcome. Only a successful explicit commit exposes a
+mask; cleared scratch after an error is never a committed all-drop selection.
+Require exact original candidate scope and raw receiver binding before any
+callback. Final observation has no result-replacement or veto channel.
+All ten current selection units remain, with eleven new inline controls:
+
+- `raw_controller_commits_original_candidate_mask`
+- `aggregate_controller_commits_original_candidate_mask`
+- `response_controllers_discard_callback_error_after_valid_action`
+- `response_controllers_discard_ignored_invalid_action`
+- `response_controllers_do_not_resurrect_or_renumber_candidates`
+- `response_controllers_commit_a_valid_empty_selection`
+- `raw_controller_refuses_foreign_receiver_before_callback`
+- `response_controllers_refuse_workspace_length_before_callback`
+- `response_controllers_refuse_duplicate_or_mismatched_scope_before_callback`
+- `final_controller_observes_selected_facts_without_mutation`
+- `final_controller_discards_callback_error_without_veto`
+
+Publish the no-callback/no-commit scaffolds alongside these cases and require
+actual hosted assertion RED before their semantic replacement. Private
+composition does not grant serving activation or replace the ordered live
+driver, qualified work/funding fences, canonical fact construction, completed
+decoded-response ownership or copied-core acceptance below. Do not add a
+per-candidate deadline gate or change any prior selection assertion.
 
 - [ ] Run bounded synchronous General hooks after collection at all three
   response stages, retaining the single decoded charge and normal selection.
@@ -1578,6 +3428,46 @@ General/Analytics contracts and isolated harness.
   Actual host/embedded acceptance is required before claiming support there.
 
 ## Task 10: Review and verify the complete runtime delivery
+
+Common-proof join repair, 2026-12-28: application artifact owner
+`161976544103` at `b0c78692` reached the unchanged final assertion with
+shape complete and storage/work/stack/attempts incomplete. Existing diagnostics
+identify `plans/caller`, `plans/attempts`, then `formula/project`. Source review
+found that the exact-token CorePrepare recipe omitted the production guard's
+trailing argument comma. Match that one statement exactly in the recipe, its
+original-statement control and all three predicate/cfg substitutions; keep
+deletion and every refusal expectation. The handoff census must also retain
+the same original 33 declarations plus four extraction members: require 37
+and independently assert each new key, leaving both original membership
+assertions intact. No source matcher is widened, no owner or equation is
+removed, and `CommonSourceComplete` remains the final required result. This
+source diagnosis is not executed fixing-head proof evidence; full hosted
+source/compiler and artifact verification remain mandatory.
+
+Test-lint batch, 2026-12-28: hosted native job `161976362401` at
+`b0c78692` and the guest lint owners report 17 new exchange-test diagnostics:
+two shadowed expected bindings, the existing integer-division restrictions,
+one overly complex matrix and untyped numeric JSON/range fixtures. Preserve
+every test name, row, value and assertion. Give JSON integers/ranges explicit
+types, use checked division for the same duplicate count, distinguish wire
+from typed expected values, and extract only the matrix's unchanged literal
+value assertions to an inline helper. Add no lint allowance, production change
+or test target. Hosted verification remains required; these are lint failures,
+not behavioral RED or full-matrix GREEN.
+
+Hosted verification repair, 2026-12-28: fixing head `cb85397f` exposed
+`E0382` in the new independently rehashed participation-refusal helper: one
+non-Copy error value was used in multiple expected results. Construct an
+identical fresh error for each expectation without changing any selector,
+mutation, refusal or assertion. This is a compile repair, not functional RED.
+The completed GNU capture in CLI job `161969723131` independently reports
+the HTTP future at 14,480 bytes, with the other three native owner leaves
+unchanged. Record its full identities, DIEs and completion marker in the
+existing layout evidence, refresh only the two GNU/Linux leaf oracles, and
+remove the temporary capture script/step. No production getter supplies an
+expected value; no equation, reservation or limit changes. The separate
+macOS oracle remains pending its own witness. Full fixing-head hosted
+verification and the live controller tasks remain open.
 
 Round-3 repair GREEN, `2e35b4a`: all 25 existing hosted checks completed
 successfully. REVIEWER independently read their raw logs and found identical
@@ -1749,3 +3639,59 @@ population and full matrix; no measured duration improvement is claimed.
   current-head CI. Keep #69 open until all its acceptance is delivered; #85,
   real integrations and host-owned prerequisites are not closed by implication.
   Merge only under the Creator skill's separate current-head user/approval gates.
+
+### Batched Review Controls, 2026-12-29
+
+Preserve the existing same-PR contract and full hosted matrix. New review
+controls stay in their current inline/source/compiler owners; no extra target,
+job, dependency, runtime setting, limit, reservation or workload is introduced.
+Publish the real module-sink URL controls before enforcing the canonical
+spelling rule, and require their hosted assertion RED before that fix.
+Correct logic receiving additional coverage is not deliberately broken merely
+to manufacture RED, and no unexecuted mutation is claimed as killed.
+
+- Exercise literal and percent-encoded dot segments through the actual module
+  sink. An accepted canonical sibling retains the exact compared URL and body;
+  the differing raw spelling must refund its slot and invoke no destination or
+  body callback. Independently prove bidder requests retain both original
+  spellings. Keep the one shared reserve/build/validate/body/commit algorithm.
+- Check Analytics and General contract coverage independently with both linked
+  owners and all numeric dimensions fitting. Selecting covered A is accepted;
+  selecting unqualified B refuses. Measure five distinct nonzero General stage
+  populations, with literal counts 1/2/3/4/5. A private catalogue-injection
+  helper shares the unchanged production measurement algorithm; actual compiled
+  consumers still exercise the public discovery-bound entrypoint.
+- Exercise `QualifiedModuleResources::admit_demand` in the linked copied-core
+  consumer: equality, exceeded domain with unchanged Context, and exceeded
+  Context floor with an otherwise fitting domain. The synthetic records remain
+  matching-only; they are never installed as executable qualification.
+- Give one generated settings owner two optional string-list fields of
+  different lengths. Assert selected/none/all/sibling counts and initialized
+  bytes before and after projection and authoring-owner destruction, retaining
+  every existing consumer, assertion and allocation variant.
+- Check missing dimension values and arithmetic overflow separately from the
+  `isize` allocation ceiling, including a product that fits in `u64` but not
+  allocation capacity. Exercise diagnostics through both the module owner and
+  borrowed sink, including commit/discard without spending a call slot.
+- Put a foreign receiver only in a later raw candidate, independently for its
+  index, requested key and canonical key. Keep the matching first candidate,
+  unchanged scratch/non-invocation assertions and adjacent valid invocation.
+- Run unmutated re-rendered `run` and `split` syntax through the exact same
+  rehashed semantic chain used by the participation-refusal controls, at zero
+  and one attempts. Compare mutated bytes/digests to an equally re-rendered
+  baseline, not formatted original text. Preserve every semantic refusal,
+  source owner and `CommonSourceComplete` gate. A failed positive must be
+  repaired, never recast as evidence that mutations were rejected.
+- Review the extension-only participation-serialization cleanup against the
+  existing grouping and caller controls; do not copy media payload just to
+  inspect impression extensions or relax any source/work bound.
+- Keep the checked optional General plan's boxing improvement with the later
+  live-owner change, before final macOS capture. Do not redo a compiler capture
+  solely for that nit or infer its heap funding from the smaller inline slot.
+
+The same spec now names physical target owners #72 (native), #73 (Fastly),
+#74 (Cloudflare) and #75 (hosted Spin), and preserves their production-activation
+gates. It also distinguishes the populated `test-support` compiler consumer,
+records domain checks in refusal precedence, documents reserved module endpoint
+fields, and corrects the bidder/module shared-sink descriptions. These doc
+repairs do not close live controller, funding or post-egress acceptance.

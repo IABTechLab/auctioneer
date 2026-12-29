@@ -11890,6 +11890,16 @@ mod tests {
             identity_support,
             [
                 ("Context(ExchangeSplit)::GroupedBidders::bidder_imps", true),
+                ("Context(ExchangeSplit)::discover_participation", true),
+                ("Context(ExchangeSplit)::capture_grouped_request", true),
+                (
+                    "Context(ExchangeSplit)::BidderParticipation::bidder_imps",
+                    true
+                ),
+                (
+                    "Context(ExchangeSplit)::BidderParticipation::take_disabled_bidder_warnings",
+                    true,
+                ),
                 ("Context(ExchangeRun)::apply_sampling", true),
                 ("Context(ExchangeRun)::record_construction_outcome", true),
                 ("Caller(BidderTypes)::BidderName::new", true),
@@ -12312,7 +12322,56 @@ mod tests {
     }
 
     fn assert_reporting_call_inventory(caller: &CallerInspection) {
-        assert_eq!(caller.functions.len(), 33);
+        assert_eq!(caller.functions.len(), 37);
+        assert_eq!(
+            caller
+                .functions
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            [
+                "Caller(CorePrepare)::prepare_auction",
+                "Caller(CorePrepare)::prepare_state",
+                "Caller(CorePrepare)::admit_input",
+                "Caller(CorePrepare)::normalization_limits",
+                "Caller(NormalizedPrepare)::prepare",
+                "Caller(ImplicitFill)::run",
+                "Caller(CoreServices)::AuctionFunding::ensure",
+                "Caller(CoreServices)::AuctionResourceProfile::construction_limits",
+                "Caller(CoreServices)::normalized_construction_limits",
+                "Caller(PolicyHost)::resolve_policy_host",
+                "Caller(PolicyHost)::requested_policy_host",
+                "Caller(PolicyResolve)::apply_resource_overrides",
+                "Caller(PolicyResolve)::clamp_host_to_boot",
+                "Caller(CoreOperation)::PreparedAuction::run",
+                "Caller(ExchangeContext)::RequestConstructionLimits::ensure",
+                "Caller(ExchangeContext)::RequestConstructionLimits::with_supplement",
+                "Context(ExchangeRun)::scrub_bidder_requests",
+                "Context(ExchangeRun)::run_auction",
+                "Context(ExchangeLimits)::apply_max_bidder_names",
+                "Context(ExchangeLimits)::cap_entries",
+                "Context(ExchangeSplit)::group_by_bidder",
+                "Context(ExchangeSplit)::discover_participation",
+                "Context(ExchangeSplit)::capture_grouped_request",
+                "Context(ExchangeSplit)::group_one_imp",
+                "Context(ExchangeSplit)::materialize_per_bidder",
+                "Context(ExchangeRun)::run_make_requests",
+                "Context(ExchangeSchema)::admit",
+                "Context(ExchangeSchema)::retain_valid",
+                "Context(ExchangeSchema)::error",
+                "Context(ExchangeRun)::fold_prefanout_bookkeeping",
+                "Context(ExchangeSplit)::GroupedBidders::bidder_imps",
+                "Context(ExchangeSplit)::BidderParticipation::bidder_imps",
+                "Context(ExchangeSplit)::BidderParticipation::take_disabled_bidder_warnings",
+                "Context(ExchangeRun)::apply_sampling",
+                "Context(ExchangeRun)::record_construction_outcome",
+                "Caller(BidderTypes)::BidderName::new",
+                "Caller(BidderTypes)::BidderName::as_str",
+            ]
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+            "all 33 original members and the four extraction members remain selected"
+        );
         assert!(
             caller
                 .functions
@@ -15918,6 +15977,10 @@ mod tests {
                 let caller = inspection.caller.as_ref().unwrap();
                 let identity_support = [
                     "Context(ExchangeSplit)::GroupedBidders::bidder_imps",
+                    "Context(ExchangeSplit)::discover_participation",
+                    "Context(ExchangeSplit)::capture_grouped_request",
+                    "Context(ExchangeSplit)::BidderParticipation::bidder_imps",
+                    "Context(ExchangeSplit)::BidderParticipation::take_disabled_bidder_warnings",
                     "Context(ExchangeRun)::apply_sampling",
                     "Context(ExchangeRun)::record_construction_outcome",
                     "Caller(BidderTypes)::BidderName::new",

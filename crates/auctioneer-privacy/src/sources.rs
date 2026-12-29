@@ -92,6 +92,7 @@ pub struct NormalizedSources<'a> {
     tcf_conflict: bool,
     usp_conflict: bool,
     selected_usp_invalid: bool,
+    module_us_opt_out: bool,
 }
 
 impl fmt::Debug for NormalizedSources<'_> {
@@ -137,6 +138,13 @@ impl<'a> NormalizedSources<'a> {
     #[must_use]
     pub fn usp_is_malformed(&self) -> bool {
         self.usp.is_err()
+    }
+
+    /// Normalized module-only US opt-out, including malformed/opted-out selected USP,
+    /// unreadable active US sections and canonical GPC; independent of bidder policy.
+    #[must_use]
+    pub const fn module_us_opt_out(&self) -> bool {
+        self.module_us_opt_out
     }
 
     /// Active section 2, including empty/opaque values, for legacy projection.
@@ -270,6 +278,20 @@ pub fn normalize(
     } else {
         parsed_legacy_usp
     };
+    // Preserve selected-USP precedence; module opt-outs do not use bidder enablement.
+    let module_us_opt_out = usp.is_err()
+        || usp
+            .ok()
+            .flatten()
+            .is_some_and(|selected| selected.sale_opt_out())
+        || sid.is_some_and(|ids| {
+            ids.iter()
+                .any(|id| !matches!(*id, -1_i32 | 2_i32 | 3_i32 | 4_i32 | 6_i32))
+        })
+        || regs
+            .and_then(|value| value.ext.as_ref())
+            .and_then(|ext| ext.gpc.as_deref())
+            == Some("1");
     Ok(NormalizedSources {
         envelope: envelope_state,
         wire_signal,
@@ -283,6 +305,7 @@ pub fn normalize(
         tcf_conflict: conflicts(active_tcf, legacy_tcf),
         usp_conflict: conflicts(active_usp_raw, legacy_usp),
         selected_usp_invalid: parsed_active_usp.is_err(),
+        module_us_opt_out,
     })
 }
 

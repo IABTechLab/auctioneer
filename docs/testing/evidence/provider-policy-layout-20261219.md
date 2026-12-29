@@ -4,6 +4,114 @@ Recorded 2026-12-19 UTC for [PR #287](https://github.com/IABTechLab/auctioneer/p
 This is a compiler-layout witness, not runtime module activation, complete
 resource qualification, or evidence of guest or macOS fit.
 
+## Checked General Plan Capture, 2026-12-29
+
+The temporary capture in the existing CLI job
+[162193206428](https://github.com/IABTechLab/auctioneer/actions/runs/52431853192/job/162193206428)
+completed at PR head `b1a4056ef5ee04d3427e01491bd2ddd290ef5688`.
+Its synthetic checkout `968143aec7f70a0f5f8134de7fc155a00ea3b25b`
+has parents main `898320adf12acb6efd6da4e41196749dbedaf295` and that
+head. Both checkout and head have tree
+`54a160c3737d5fd014ef188f77e0983667c051bf`.
+
+Compiler Rust 1.98.1, commit
+`48a229ceaefd4985c50990b14116b6d856af0985`, host
+`x86_64-unknown-linux-gnu`, LLVM 22.1.8, GNU readelf 2.46 and lock
+SHA-256 `0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`
+match the preceding capture. Cargo reports empty core features, opt-level 0,
+profile debuginfo 0, enabled debug assertions/overflow checks, `test: false`
+and `fresh: false`. The selected library again has the explicit
+`-C debuginfo=2` override; dependency and serving profiles are unchanged.
+The unique Cargo-reported core archive SHA-256 is
+`0a147e7d4a0f10714864cde20b65925bc11ea8424191037455596d032f8583c6`.
+
+| Compiler owner | Byte size | Alignment |
+| --- | ---: | ---: |
+| HTTP `handlers::auction::auction_inner::{async_fn_env#0}` | 14,480 | 8 |
+| `auction::operation::PreparedState` | 4,128 | 8 |
+| `auction::result::FundedFailure` | 1,040 | 8 |
+| `ArcInner<auctioneer_runtime::auction_budget::AuctionBudget>` | 32 | 8 |
+
+The HTTP namespace at `0x5de0e` contains coroutine DIE `0x5de13`, size
+`0x5de18` and alignment `0x5de1a`. `PreparedState` is at `0x2aea`, size
+`0x2aef` and alignment `0x2af2`; its repeated declaration at `0x6352f`
+agrees. `FundedFailure` is at `0x63200`, size `0x63205` and alignment
+`0x63208`. The budget `ArcInner` is at `0x74e20`, size `0x74e25` and
+alignment `0x74e27`.
+
+GitHub's default running-job log response was partial. An explicit full-range
+read retrieved all 2,876,013 bytes, including exactly one capture completion
+marker and no reader-diagnostic refusal. The capture step separately reports
+success. The later CLI resource test failed on its old owner expectation:
+`test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.02s`.
+That failure is not a passing job or the source of any layout leaf above.
+
+Keep the independent 256-byte refusal-body source bound: the owner sum is
+`14_480 + 4_128 + 1_040 + 32 + 256 = 19_936`, and the unchanged audit/scope
+and wire-shape terms give `800 + 32 + 19_936 = 20_768`. Refresh only the
+GNU/Linux literal leaves in the existing CLI and Axum assertions. Preserve
+their equations, every other term, all workload limits and the separate
+macOS/other-target oracles. Those targets require their own authorized
+witnesses; GNU values do not establish their layouts.
+
+The temporary capture script/step is removed after this record. The fixing
+head still requires all existing exact assertions and the full hosted matrix;
+this default-library capture certifies neither module execution, physical
+storage adequacy nor all adapter/feature graphs.
+
+## Late Snapshot Capture, 2026-12-28
+
+The existing CLI job
+[161969723131](https://github.com/IABTechLab/auctioneer/actions/runs/52365958731/job/161969723131)
+completed the temporary independent capture at head
+`350a630038d54cde01ef8860a54b3586ace75899`. Its synthetic checkout
+`efc524dcf22b0b0fcf44517ccd5e47844bb34f00` has parents main
+`898320adf12acb6efd6da4e41196749dbedaf295` and that PR head; checkout and
+head share tree `5a24c863b53646c7d1fac0d5c54f1a9c5c8c0152`.
+
+The compiler is Rust 1.98.1, commit
+`48a229ceaefd4985c50990b14116b6d856af0985`, host
+`x86_64-unknown-linux-gnu`, LLVM 22.1.8; the reader is GNU readelf 2.46.
+The lock SHA-256 remains
+`0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`.
+Cargo reports empty core features, opt-level 0, profile debuginfo 0,
+debug assertions and overflow checks enabled, `test: false`, and
+`fresh: false`. The command explicitly overrides the selected library with
+`-C debuginfo=2`; it does not change the dependency profile or serving build.
+The unique Cargo-reported core archive SHA-256 is
+`cef85bbbb6d3152ece9e52f95bf7ec715d8dbc6cc2f022b06469bca2fa0d4074`.
+
+| Compiler owner | Byte size | Alignment |
+| --- | ---: | ---: |
+| HTTP `handlers::auction::auction_inner::{async_fn_env#0}` | 14,480 | 8 |
+| `auction::operation::PreparedState` | 4,008 | 8 |
+| `auction::result::FundedFailure` | 1,040 | 8 |
+| `ArcInner<auctioneer_runtime::auction_budget::AuctionBudget>` | 32 | 8 |
+
+The HTTP `auction_inner` namespace at `0x5664f` contains coroutine DIE
+`0x56654`, with size at `0x56659` and alignment at `0x5665b`. This is not
+the separate `__auction_inner` wrapper, whose coroutine is 4,176 bytes.
+`PreparedState` is at `0x2aea` (size `0x2aef`, alignment `0x2af2`),
+`FundedFailure` at `0x5a61b` (size `0x5a620`, alignment `0x5a623`), and
+the budget `ArcInner` at `0x74a52` (size `0x74a57`, alignment `0x74a59`).
+The complete retrieved output includes the capture completion marker, and
+the script rejects reader diagnostics before emitting any record. The later
+CLI test step was cancelled by the fixing push; this is a completed compiler
+witness, not a passing whole job or suite.
+
+Keep the independent 256-byte refusal-body source bound, so the owner sum is
+`14_480 + 4_008 + 1_040 + 32 + 256 = 19_816`; the unchanged audit/scope and
+wire-shape terms yield `800 + 32 + 19_816 = 20_648`. Only the GNU/Linux
+leaf oracles use this capture. The separate macOS expectations are unchanged
+pending their own authorized witness. No production cost getter, failed
+assertion's total or inferred delta supplies these expectations. The existing
+two-auction Axum equations and every other term remain unchanged.
+
+The temporary capture script and step are removed after this record. All
+existing exact assertions, feature lanes and source/adapter checks must still
+run at the fixing head. This default-library layout witness does not qualify
+module funding, physical adequacy, guest readiness or all feature graphs.
+
 ## Identity
 
 The temporary capture ran in the existing CLI job
@@ -311,3 +419,47 @@ capture does not prove other feature graphs, physical fit, allocation upper
 bounds or execution of the cfg(test) assertions. Those assertions were not
 run locally. All applicable hosted checks and the remaining independent
 review/qualification gates remain required.
+
+## Accepted Resource Owner Capture
+
+Recorded 2026-12-28 under the maintainer's second narrowly scoped permission
+for the existing isolated compile-only macOS capture. Exactly one default
+core-library compilation and its DWARF read ran; no local tests, Clippy,
+source proofs or mutations ran. This checks the layouts after adding the
+boxed optional accepted resource owner to `AuctionResourceProfile`, not
+physical qualification or runtime activation.
+
+The clean captured head is
+`ebf69da56a1fce330de8afffd5975d1bb2803333`, tree
+`091dbd80b4db69f2d28852c7b35897eea0c57da6`.
+Compiler, host/target, reader, lock digest and flags are unchanged from the
+approved macOS procedure above. It reused the existing worktree's target
+directory. Cargo reported empty core features, opt-level 0, profile debuginfo
+0, debug assertions and overflow checks enabled, a non-test library and
+`fresh: false`. Only the selected core library received `-C debuginfo=2`.
+The unique Cargo-reported archive has SHA-256
+`e23ca57882614756c81268c6becfeafa3ef41a1c91246f54a0e005d68ce34956`.
+
+Compilation and reader both exited 0; reader stderr was empty:
+
+```text
+Compile-only Cargo exit: 0
+DWARF records retained for independent type/owner inspection.
+MacOS layout capture complete; no tests, Clippy or proofs executed.
+```
+
+The HTTP coroutine structure at DIE `0x0001369c` reports `0x3860`
+bytes with alignment 8. The fully qualified HTTP boxed-coroutine pointer
+at `0x0001f77e` points to that exact DIE, rather than the separate wrapper.
+`PreparedState` at `0x0001443b` reports `0x0fa8`, `FundedFailure` at
+`0x000145ed` reports `0x0410`, and `ArcInner<AuctionBudget>` at
+`0x0001d479` reports `0x20`, all with alignment 8. Thus the independent
+owner leaves remain 14,432/4,008/1,040/32 bytes. With the unchanged 256-byte
+refusal-body bound, the exact owner sum remains 19,768 bytes. No expected
+literal is changed or inferred from an assertion failure.
+
+The new optional resource token's heap remains the separately funded setup
+owner documented at its binding API; these unchanged inline owner leaves do
+not make that heap free. This default-feature native witness does not prove
+other feature graphs, guest layouts, allocation upper bounds or physical fit.
+Current hosted assertions and all downstream qualification gates still apply.

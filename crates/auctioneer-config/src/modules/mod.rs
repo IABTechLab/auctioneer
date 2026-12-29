@@ -17,13 +17,35 @@ mod access;
 mod general;
 mod timing;
 
-pub use access::{Access, DataAccess};
+pub use access::{Access, DataAccess, RecipientRequirements};
 pub use general::{
     GeneralFact, GeneralFactAccess, GeneralFactRequirement, GeneralPrecision, GeneralStageInputs,
 };
 pub use timing::{ModuleAnalyticsTiming, ModuleRequestTiming};
 
-const MAX_ORDERED_MODULES: usize = 128;
+/// Existing structural ceiling for each module-order list, shared with admission.
+pub const MAX_ORDERED_MODULES: usize = 128;
+
+/// One implementation family, shared by discovery and runtime admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Enrichment,
+    Analytics,
+    General,
+}
+
+impl Role {
+    /// Stable directory and policy namespace, not a privacy or resource grant.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Enrichment => "enrichment",
+            Self::Analytics => "analytics",
+            Self::General => "general",
+        }
+    }
+}
 
 /// Supported local policy operations; raw HTTP entry and exit are not stages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -243,7 +265,10 @@ impl Validate for GeneralStages {
     }
 }
 
-fn valid_order(names: &[String]) -> bool {
+/// Check the same bounded, nonempty, fold-unique names used by model validation.
+/// This predicate neither allocates validation errors nor invokes owner callbacks.
+#[must_use]
+pub fn valid_order(names: &[String]) -> bool {
     if names.len() > MAX_ORDERED_MODULES {
         return false;
     }

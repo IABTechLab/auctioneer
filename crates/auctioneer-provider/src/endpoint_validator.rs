@@ -78,6 +78,16 @@ pub trait EndpointValidator {
     ) -> Result<(), EndpointRejectReason>;
 }
 
+/// Engine-bound destination policy for one admitted non-bidder recipient.
+/// The module receives only its enforcing sink, never this replaceable policy.
+pub trait ModuleEndpointValidator {
+    /// Check the expanded URL against the captured recipient destination.
+    ///
+    /// # Errors
+    /// Returns the same fixed endpoint rejection vocabulary as bidder construction.
+    fn validate(&self, url: &url::Url) -> Result<(), EndpointRejectReason>;
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
