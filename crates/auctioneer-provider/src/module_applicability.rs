@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn backing_capacity_refuses_isize_overflow_even_when_the_u64_product_fits() {
         let maximum_bytes = u64::try_from(isize::MAX).unwrap();
-        let accepted_count = maximum_bytes / 2;
+        let accepted_count = maximum_bytes.checked_div(2).unwrap();
         assert_eq!(accepted_count.checked_mul(2), Some(maximum_bytes - 1));
         assert_eq!(backing_capacity(accepted_count, 2), Ok(()));
         let excessive_count = accepted_count + 1;

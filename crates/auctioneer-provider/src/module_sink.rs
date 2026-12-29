@@ -2,8 +2,8 @@
 
 use crate::sink::{CallBudget, RequestSinkState, SinkLimits, SinkOutcome};
 use crate::{
-    BodyWriteError, CappedWriter, ConstructionDiagnostic, ModuleEndpointValidator,
-    OutboundBuildError, OutboundRequestMetaBuilder, SinkAbort,
+    BodyWriteError, CappedWriter, ConstructionDiagnostic, EndpointRejectReason,
+    ModuleEndpointValidator, OutboundBuildError, OutboundRequestMetaBuilder, SinkAbort,
 };
 
 /// Engine-owned construction over an admitted destination and shared call budget.
@@ -58,7 +58,13 @@ impl<'budget> ModuleRequestConstruction<'budget> {
     {
         let validator = self.validator;
         self.state
-            .push_request(build_metadata, build_body, |url| validator.validate(url))
+            .push_request(build_metadata, build_body, |url, raw| {
+                // Transport retains the raw spelling, so policy must approve those exact bytes.
+                if raw != url.as_str() {
+                    return Err(EndpointRejectReason::AuthorityMismatch);
+                }
+                validator.validate(url)
+            })
     }
 
     /// Serialize only after the sink admits metadata and its destination.

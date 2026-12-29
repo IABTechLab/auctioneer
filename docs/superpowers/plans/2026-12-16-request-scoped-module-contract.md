@@ -3684,7 +3684,12 @@ to manufacture RED, and no unexecuted mutation is claimed as killed.
   repaired, never recast as evidence that mutations were rejected.
 - Review the extension-only participation-serialization cleanup against the
   existing grouping and caller controls; do not copy media payload just to
-  inspect impression extensions or relax any source/work bound.
+  inspect impression extensions or relax any source/work bound. The current
+  typed/public boundary does not yet establish equivalence: flattened
+  `Imp.other` can shadow serialized `id`/`ext`, and a non-extension RawValue
+  can fail conversion before grouping. Do not replace those inputs or move
+  that error boundary silently. Retain the current conversion in this repair
+  batch pending reviewed canonical-input semantics; no speedup is claimed.
 - Keep the checked optional General plan's boxing improvement with the later
   live-owner change, before final macOS capture. Do not redo a compiler capture
   solely for that nit or infer its heap funding from the smaller inline slot.
@@ -3695,3 +3700,18 @@ gates. It also distinguishes the populated `test-support` compiler consumer,
 records domain checks in refusal precedence, documents reserved module endpoint
 fields, and corrects the bidder/module shared-sink descriptions. These doc
 repairs do not close live controller, funding or post-egress acceptance.
+
+At tests-first `c229f35e`, strict native and guest lint reported two diagnostics
+for the same test-only integer-division expression. Use checked division with
+the identical operands and retain all adjacent/excessive product assertions;
+add no allowance and do not count this lint failure as URL assertion RED.
+
+The secure hosted job `162219017579` on that checkpoint executed both URL
+controls and failed at their intended endpoint-refusal assertions:
+`1378 passed; 2 failed; 9 ignored`. Plain and percent-encoded dot segments each
+returned `Ok(())` instead of `EndpointRejected(AuthorityMismatch)`. The fixing
+batch passes raw and parsed URL views through the same private transaction
+callback, refuses noncanonical spellings only for modules before destination
+validation/body construction, and leaves bidder transport bytes unchanged.
+The full hosted fixing matrix, not the lint repair or source inspection,
+remains the acceptance evidence for these controls.
