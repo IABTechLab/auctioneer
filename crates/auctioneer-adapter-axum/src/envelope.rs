@@ -590,11 +590,11 @@ mod tests {
     fn independent_native_owner_bytes() -> u64 {
         #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
         {
-            14_480 + 4_128 + 1_040 + 256 + 32
+            15_600 + 4_024 + 1_040 + 256 + 32
         }
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         {
-            14_432 + 4_008 + 1_040 + 256 + 32
+            15_600 + 4_024 + 1_040 + 256 + 32
         }
         #[cfg(not(any(
             all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"),

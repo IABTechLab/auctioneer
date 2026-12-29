@@ -442,6 +442,15 @@ fn apply_responses(
     Ok(prospective)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const fn layouts() -> [(&'static str, usize, usize); 1] {
+    [(
+        "EnrichmentWarning",
+        size_of::<EnrichmentWarning>(),
+        align_of::<EnrichmentWarning>(),
+    )]
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
