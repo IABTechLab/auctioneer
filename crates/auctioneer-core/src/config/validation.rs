@@ -651,6 +651,31 @@ mod tests {
     }
 
     #[test]
+    fn valid_empty_module_policy_is_authoring_only_without_executor_side_effects() {
+        let catalog = catalog(infos());
+        let host = auctioneer_config_data::product_host_default();
+        let account = auctioneer_config_data::product_account_default();
+        let capacity = limits();
+        for modules in [json!({}), json!({"general_settings": {}})] {
+            let policy = policy(json!({"schema_version": 1_i32, "modules": modules}));
+            assert_eq!(
+                super::validate_effective_operator_policy(&policy, host, account, &catalog),
+                Ok(())
+            );
+            assert_eq!(
+                super::validate_operator_policy(
+                    &policy,
+                    &context(host, account, &catalog, &capacity)
+                ),
+                Ok(())
+            );
+            assert!(super::validate_compiled_policy(&policy, host, account).is_ok());
+            assert!(super::validate_compiled_operator_policy(&policy, host, account).is_ok());
+            no_callbacks();
+        }
+    }
+
+    #[test]
     fn configured_modules_refuse_in_every_effective_policy_entrypoint_until_wired() {
         use super::PolicyValidationError;
         use auctioneer_provider::ModuleConfigError;

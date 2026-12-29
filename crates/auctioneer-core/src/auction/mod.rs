@@ -1,5 +1,7 @@
 //! Settings-first, resource-owning in-process auction boundary.
 
+#[cfg(test)]
+mod analytics;
 pub mod audit;
 mod operation;
 mod prepare;

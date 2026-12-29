@@ -4,6 +4,8 @@
 //! account resolution, `prepare`) and step 12 (serialize) are the
 //! caller's responsibility.
 
+#[cfg(test)]
+mod analytics;
 mod resource;
 mod schema;
 

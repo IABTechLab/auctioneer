@@ -88,7 +88,7 @@ impl<'policy> ModuleSelection<'policy> {
         }
     }
 
-    fn settings(&self) -> SettingsView<'policy> {
+    fn settings(self) -> SettingsView<'policy> {
         SettingsView {
             enrichment: self.policy.enrichment_settings.as_ref(),
             analytics: self.policy.analytics_settings.as_ref(),

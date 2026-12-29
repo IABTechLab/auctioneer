@@ -62,6 +62,8 @@ pub(crate) struct EnrichmentOutcome {
     /// True only after entering make_requests, including a failed callback.
     pub(crate) invoked: bool,
     pub(crate) warnings: Vec<EnrichmentWarning>,
+    /// Post-invocation fences preserve the invocation flag and earlier commits.
+    pub(crate) failure: Option<EnrichmentExecutionError>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,6 +91,7 @@ impl From<ModuleTimingError> for EnrichmentExecutionError {
 
 /// Run sequential providers under one absolute protected stage cutoff.
 /// No input to this component supplies qualification or a new reservation.
+/// An Err is pre-invocation only; later fences return an outcome with failure.
 pub(crate) async fn execute(
     request: &mut BidRequest,
     input: EnrichmentExecutionInput<'_>,
@@ -128,7 +131,8 @@ mod tests {
     };
     use crate::context::RequestConstructionLimits;
     use crate::fanout::{
-        AuctionDeadline, BidderCall, BidderCallResult, FanoutError, FanoutInternalError, TmaxSource,
+        AuctionDeadline, BidderCall, BidderCallResult, FanoutError, FanoutInternalError,
+        TimeoutCause, TmaxSource,
     };
     use crate::module_transport::ModuleTransport;
     use async_trait::async_trait;
@@ -156,7 +160,9 @@ mod tests {
     use futures::executor::block_on;
     use serde_json::{Value, json, to_value};
     use std::collections::VecDeque;
+    use std::future::poll_fn;
     use std::sync::{Arc, Mutex};
+    use std::task::Poll;
     use std::time::Duration;
     use time::OffsetDateTime;
 
@@ -199,6 +205,7 @@ mod tests {
         TransportFailure,
         AtCutoff,
         Regress,
+        SuspendedTimeout { expire_auction: bool },
     }
 
     struct WireCall {
@@ -223,6 +230,38 @@ mod tests {
         clock: Arc<TestClock>,
         replies: Mutex<VecDeque<Reply>>,
         sent: Mutex<Vec<Sent>>,
+        suspended: Mutex<bool>,
+    }
+
+    impl Host {
+        async fn suspended_timeout(
+            &self,
+            cutoff: MonotonicInstant,
+            expire_auction: bool,
+        ) -> Vec<BidderCallResult> {
+            let mut yielded = false;
+            poll_fn(|context| {
+                if !yielded {
+                    yielded = true;
+                    *self.suspended.lock().unwrap() = true;
+                    context.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                *self.clock.current.lock().unwrap() = if expire_auction {
+                    self.clock
+                        .origin
+                        .checked_add(Duration::from_secs(1))
+                        .unwrap()
+                } else {
+                    cutoff
+                };
+                Poll::Ready(vec![BidderCallResult {
+                    result: Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline)),
+                    elapsed: Duration::ZERO,
+                }])
+            })
+            .await
+        }
     }
 
     fn wire_call(call: BidderCall) -> WireCall {
@@ -300,6 +339,9 @@ mod tests {
                         .unwrap();
                     Ok(vec![response(&json!({"id": "1"}))])
                 }
+                Reply::SuspendedTimeout { expire_auction } => {
+                    Ok(self.suspended_timeout(cutoff, expire_auction).await)
+                }
             }
         }
     }
@@ -319,6 +361,7 @@ mod tests {
                     clock: Arc::clone(&clock),
                     replies: Mutex::new(replies.into()),
                     sent: Mutex::new(Vec::new()),
+                    suspended: Mutex::new(false),
                 },
                 clock,
                 privacy: PrivacyContext::allow_all_no_scrub(),
@@ -611,10 +654,11 @@ mod tests {
     #[test]
     fn empty_selection_does_not_invent_an_enrichment_invocation() {
         let fixture = Fixture::new(Vec::new(), 1);
+        let no_owners = [];
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
         assert_eq!(
-            block_on(execute(&mut input_request, fixture.input(&[]))),
+            block_on(execute(&mut input_request, fixture.input(&no_owners))),
             Ok(EnrichmentOutcome::default())
         );
         assert_eq!(to_value(&input_request).unwrap(), before);
@@ -626,12 +670,14 @@ mod tests {
     fn canonical_factory_uses_selected_settings_context_and_finalized_role_transport() {
         let fixture = Fixture::new(vec![documents(&["1"])], 1);
         let settings = SettingsMap::default();
-        let mut input = fixture.input(&[&NORMAL]);
+        let selected_owners = [&NORMAL];
+        let mut input = fixture.input(&selected_owners);
         input.settings = Some(&settings);
         let mut input_request = request();
         let outcome = block_on(execute(&mut input_request, input)).unwrap();
         assert!(outcome.invoked);
         assert!(outcome.warnings.is_empty());
+        assert_eq!(outcome.failure, None);
         assert_eq!(context(&input_request), Some(1));
         assert_eq!(fixture.budget.remaining(), 0);
         let sent = fixture.host.sent.lock().unwrap();
@@ -673,7 +719,8 @@ mod tests {
             ceilings: allowed(),
             lag: None,
         };
-        let mut input = fixture.input(&[&HOST_GATED, &SECOND]);
+        let selected_owners = [&HOST_GATED, &SECOND];
+        let mut input = fixture.input(&selected_owners);
         input.restrictions = &restrictions;
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
@@ -729,9 +776,10 @@ mod tests {
         }
         let allowed_fixture = Fixture::new(vec![documents(&["1"])], 1);
         let mut allowed_request = request();
+        let allowed_owners = [&REQUIRED_ALLOWED];
         let allowed_outcome = block_on(execute(
             &mut allowed_request,
-            allowed_fixture.input(&[&REQUIRED_ALLOWED]),
+            allowed_fixture.input(&allowed_owners),
         ))
         .unwrap();
         assert!(allowed_outcome.invoked);
@@ -743,10 +791,13 @@ mod tests {
     #[test]
     fn failed_make_requests_still_counts_as_invoked_and_refunds_staged_calls() {
         let fixture = Fixture::new(Vec::new(), 1);
+        let selected_owners = [&FAILING];
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
-        let outcome = block_on(execute(&mut input_request, fixture.input(&[&FAILING]))).unwrap();
+        let outcome =
+            block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
         assert!(outcome.invoked);
+        assert_eq!(outcome.failure, None);
         assert_eq!(
             outcome.warnings,
             [warning(
@@ -779,7 +830,8 @@ mod tests {
         let encoded = Fixture::new(Vec::new(), 1);
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
-        let mut input = encoded.input(&[&NORMAL]);
+        let encoded_owners = [&NORMAL];
+        let mut input = encoded.input(&encoded_owners);
         input.max_outbound_request_bytes = 1;
         assert_eq!(input.max_outbound_raw_bytes, 1024);
         assert_eq!(
@@ -802,9 +854,11 @@ mod tests {
     #[test]
     fn an_ignored_sink_failure_cannot_be_reported_as_successful_construction() {
         let fixture = Fixture::new(Vec::new(), 1);
+        let selected_owners = [&IGNORED];
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
-        let outcome = block_on(execute(&mut input_request, fixture.input(&[&IGNORED]))).unwrap();
+        let outcome =
+            block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
         assert!(outcome.invoked);
         assert_eq!(
             outcome.warnings,
@@ -837,9 +891,11 @@ mod tests {
             (["1", "1"], Some(1), Vec::new()),
         ] {
             let fixture = Fixture::new(vec![documents(&codes)], 2);
+            let selected_owners = [&DOUBLE];
             let mut input_request = request();
             assert_eq!(context(&input_request), None);
-            let outcome = block_on(execute(&mut input_request, fixture.input(&[&DOUBLE]))).unwrap();
+            let outcome =
+                block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
             assert!(outcome.invoked);
             assert_eq!(outcome.warnings, warnings);
             assert_eq!(context(&input_request), expected);
@@ -853,13 +909,11 @@ mod tests {
     #[test]
     fn an_earlier_provider_commit_survives_a_later_invalid_response() {
         let fixture = Fixture::new(vec![documents(&["1"]), documents(&["0"])], 2);
+        let selected_owners = [&NORMAL, &SECOND];
         let mut input_request = request();
         assert_eq!(context(&input_request), None);
-        let outcome = block_on(execute(
-            &mut input_request,
-            fixture.input(&[&NORMAL, &SECOND]),
-        ))
-        .unwrap();
+        let outcome =
+            block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
         assert!(outcome.invoked);
         assert_eq!(context(&input_request), Some(1));
         assert_eq!(
@@ -885,9 +939,11 @@ mod tests {
             documents(&["1", "1"]),
         ] {
             let fixture = Fixture::new(vec![reply], 1);
+            let selected_owners = [&NORMAL];
             let mut input_request = request();
             let before = to_value(&input_request).unwrap();
-            let outcome = block_on(execute(&mut input_request, fixture.input(&[&NORMAL]))).unwrap();
+            let outcome =
+                block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
             assert!(outcome.invoked);
             assert_eq!(
                 outcome.warnings,
@@ -904,14 +960,12 @@ mod tests {
     #[test]
     fn enrichment_uses_the_original_shared_call_budget_without_a_provider_reset() {
         let fixture = Fixture::new(vec![documents(&["1"])], 2);
+        let selected_owners = [&NORMAL, &SECOND];
         let earlier_owner = fixture.budget.try_reserve().unwrap();
         assert_eq!(fixture.budget.remaining(), 1);
         let mut input_request = request();
-        let outcome = block_on(execute(
-            &mut input_request,
-            fixture.input(&[&NORMAL, &SECOND]),
-        ))
-        .unwrap();
+        let outcome =
+            block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
         assert!(outcome.invoked);
         assert_eq!(context(&input_request), Some(1));
         assert_eq!(
@@ -930,14 +984,16 @@ mod tests {
     #[test]
     fn reaching_the_original_stage_cutoff_stops_decode_and_every_later_factory() {
         let fixture = Fixture::new(vec![Reply::AtCutoff], 2);
+        let selected_owners = [&NORMAL, &HOST_GATED];
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
-        let outcome = block_on(execute(
-            &mut input_request,
-            fixture.input(&[&NORMAL, &HOST_GATED]),
-        ))
-        .unwrap();
+        let outcome =
+            block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
         assert!(outcome.invoked);
+        assert_eq!(
+            outcome.failure,
+            Some(EnrichmentExecutionError::WindowUnavailable)
+        );
         assert_eq!(
             outcome.warnings,
             [warning(
@@ -953,7 +1009,8 @@ mod tests {
     #[test]
     fn original_expiry_precedes_invalid_timing_and_prevents_all_construction() {
         let fixture = Fixture::new(Vec::new(), 1);
-        let mut input = fixture.input(&[&FORBIDDEN]);
+        let expired_owners = [&FORBIDDEN];
+        let mut input = fixture.input(&expired_owners);
         *fixture.clock.current.lock().unwrap() = input.deadline.deadline_at;
         input.timing.minimum_bidder_window_ms = 0;
         let mut input_request = request();
@@ -964,7 +1021,8 @@ mod tests {
         assert!(fixture.host.sent.lock().unwrap().is_empty());
         assert_eq!(fixture.budget.remaining(), 1);
         let fresh = Fixture::new(Vec::new(), 1);
-        let mut fresh_input = fresh.input(&[&FORBIDDEN]);
+        let fresh_owners = [&FORBIDDEN];
+        let mut fresh_input = fresh.input(&fresh_owners);
         fresh_input.timing.minimum_bidder_window_ms = 0;
         assert_eq!(
             block_on(execute(&mut input_request, fresh_input)),
@@ -975,14 +1033,60 @@ mod tests {
     #[test]
     fn clock_regression_after_transport_refuses_without_a_patch() {
         let fixture = Fixture::new(vec![Reply::Regress], 1);
+        let selected_owners = [&NORMAL];
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
+        let outcome =
+            block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
+        assert!(outcome.invoked);
         assert_eq!(
-            block_on(execute(&mut input_request, fixture.input(&[&NORMAL]))),
-            Err(EnrichmentExecutionError::ClockRegressed)
+            outcome.failure,
+            Some(EnrichmentExecutionError::ClockRegressed)
         );
         assert_eq!(to_value(&input_request).unwrap(), before);
         assert_eq!(fixture.host.sent.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn suspended_transport_timeout_preserves_invocation_commits_and_earlier_warnings() {
+        for expire_auction in [false, true] {
+            let fixture = Fixture::new(
+                vec![
+                    documents(&["1"]),
+                    Reply::SuspendedTimeout { expire_auction },
+                ],
+                3,
+            );
+            let sequence_owners = [&FAILING, &NORMAL, &SECOND, &HOST_GATED];
+            let mut input_request = request();
+            assert_eq!(context(&input_request), None);
+            let outcome =
+                block_on(execute(&mut input_request, fixture.input(&sequence_owners))).unwrap();
+            assert!(outcome.invoked);
+            assert_eq!(context(&input_request), Some(1));
+            let mut expected = vec![warning(
+                "fake_failing",
+                EnrichmentWarningKind::CallbackFailed,
+            )];
+            let failure = if expire_auction {
+                EnrichmentExecutionError::Expired
+            } else {
+                expected.push(warning(
+                    "fake_second",
+                    EnrichmentWarningKind::StageWindowUnavailable,
+                ));
+                EnrichmentExecutionError::WindowUnavailable
+            };
+            assert_eq!(outcome.failure, Some(failure));
+            assert_eq!(outcome.warnings, expected);
+            assert!(*fixture.host.suspended.lock().unwrap());
+            let sent = fixture.host.sent.lock().unwrap();
+            assert_eq!(sent.len(), 2);
+            assert_eq!(sent[0].key, "fake_enrichment");
+            assert_eq!(sent[1].key, "fake_second");
+            assert_eq!(sent[1].calls[0].body["content_context"], json!(1_i64));
+            assert_eq!(fixture.budget.remaining(), 1);
+        }
     }
 
     #[test]
@@ -993,7 +1097,8 @@ mod tests {
             ceilings: allowed(),
             lag: Some(fixture.clock.as_ref()),
         };
-        let mut input = fixture.input(&[&HOST_GATED]);
+        let selected_owners = [&HOST_GATED];
+        let mut input = fixture.input(&selected_owners);
         input.restrictions = &restrictions;
         let mut input_request = request();
         let outcome = block_on(execute(&mut input_request, input)).unwrap();
@@ -1012,9 +1117,10 @@ mod tests {
     #[test]
     fn a_fill_exceeding_the_existing_construction_limit_is_not_committed() {
         let fixture = Fixture::new(vec![documents(&["1"])], 1);
+        let selected_owners = [&NORMAL];
         let mut input_request = request();
         let before = to_value(&input_request).unwrap();
-        let mut input = fixture.input(&[&NORMAL]);
+        let mut input = fixture.input(&selected_owners);
         input.limits.max_serialized_bytes = serialized_json_bytes(&input_request).unwrap();
         let outcome = block_on(execute(&mut input_request, input)).unwrap();
         assert!(outcome.invoked);
@@ -1031,6 +1137,7 @@ mod tests {
     #[test]
     fn malformed_context_is_refused_before_construction_without_protocol_guessing() {
         let fixture = Fixture::new(Vec::new(), 1);
+        let selected_owners = [&FORBIDDEN];
         let mut input_request = request();
         input_request
             .site
@@ -1039,7 +1146,8 @@ mod tests {
             .other
             .insert("content".into(), json!(false));
         let before = to_value(&input_request).unwrap();
-        let outcome = block_on(execute(&mut input_request, fixture.input(&[&FORBIDDEN]))).unwrap();
+        let outcome =
+            block_on(execute(&mut input_request, fixture.input(&selected_owners))).unwrap();
         assert!(!outcome.invoked);
         assert_eq!(
             outcome.warnings,
@@ -1061,7 +1169,8 @@ mod tests {
         let mut input_request = request();
         for construction_nodes in [16_u64, 1024_u64] {
             let fixture = Fixture::new(vec![Reply::Documents(vec![oversized.clone()])], 1);
-            let mut input = fixture.input(&[&NORMAL]);
+            let decode_owners = [&NORMAL];
+            let mut input = fixture.input(&decode_owners);
             input.limits.max_nodes = construction_nodes;
             assert_eq!(input.max_parsed_nodes, 16);
             let outcome = block_on(execute(&mut input_request, input)).unwrap();
@@ -1077,7 +1186,8 @@ mod tests {
         }
         let permitted = Fixture::new(vec![Reply::Documents(vec![oversized])], 1);
         let mut permitted_request = request();
-        let mut permitted_input = permitted.input(&[&NORMAL]);
+        let permitted_owners = [&NORMAL];
+        let mut permitted_input = permitted.input(&permitted_owners);
         permitted_input.max_parsed_nodes = 1024;
         assert_eq!(permitted_input.limits.max_nodes, 16);
         let permitted_outcome = block_on(execute(&mut permitted_request, permitted_input)).unwrap();
@@ -1085,7 +1195,8 @@ mod tests {
         assert!(permitted_outcome.warnings.is_empty());
         assert_eq!(context(&permitted_request), Some(1));
         let raw = Fixture::new(Vec::new(), 1);
-        let mut raw_input = raw.input(&[&NORMAL]);
+        let raw_owners = [&NORMAL];
+        let mut raw_input = raw.input(&raw_owners);
         raw_input.max_outbound_raw_bytes = 1;
         let raw_outcome = block_on(execute(&mut input_request, raw_input)).unwrap();
         assert!(raw_outcome.invoked);
