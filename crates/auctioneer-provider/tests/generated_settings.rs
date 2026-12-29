@@ -45,6 +45,7 @@ mod tests {
         );
         check_reference_module_bidder_collision(&workspace);
         install_general_fixture(&workspace);
+        install_recipient_fixtures(&workspace);
         let output = workspace.cargo_package(
             "auctioneer-core",
             "test",
@@ -362,6 +363,87 @@ mod tests {
         let reference = reference_module(workspace, "fake_sibling");
         assert!(reference.join("general.toml").is_file());
         assert!(!reference.join("mod.rs").exists());
+    }
+
+    fn install_recipient_fixtures(workspace: &BuildWorkspace) {
+        for (role, key) in [
+            ("enrichment", "fake_enrichment_recipient"),
+            ("analytics", "fake_analytics_recipient"),
+        ] {
+            let canonical_key = format!("fake_{role}");
+            let canonical = workspace
+                .bidder()
+                .join("src/test_support")
+                .join(&canonical_key)
+                .join(format!("{role}.toml"));
+            let mut declaration: toml::Value =
+                toml::from_str(&fs::read_to_string(canonical).unwrap()).unwrap();
+            assert_eq!(declaration["key"].as_str(), Some(canonical_key.as_str()));
+            declaration["key"] = key.into();
+            let directory = workspace.bidder().join("src").join(role).join(key);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join(format!("{role}.toml")),
+                toml::to_string(&declaration).unwrap(),
+            )
+            .unwrap();
+            let source = recipient_forwarder(role, key);
+            fs::write(directory.join("mod.rs"), quote::quote!(#source).to_string()).unwrap();
+        }
+    }
+
+    fn recipient_forwarder(role: &str, key: &str) -> syn::File {
+        let role_name = syn::parse_str::<syn::Ident>(role).unwrap();
+        let owner = syn::parse_str::<syn::Ident>(key).unwrap();
+        let canonical = quote::format_ident!("fake_{role}");
+        let type_name = match role {
+            "enrichment" => "Enrichment",
+            "analytics" => "Analytics",
+            _ => panic!("unexpected synthetic recipient role"),
+        };
+        let provider = quote::format_ident!("{type_name}Provider");
+        let settings_view = quote::format_ident!("Fake{type_name}SettingsView");
+        let program = quote::format_ident!("Fake{type_name}Program");
+        let request = quote::format_ident!("{type_name}Request");
+        let response = quote::format_ident!("{type_name}Response");
+        let factory = quote::format_ident!("create_{role}_with_program");
+        let create = quote::format_ident!("create_{role}");
+        syn::parse2(quote::quote! {
+            use crate::#role_name::#provider;
+            use crate::module_settings::#role_name::#owner::Settings;
+            use crate::test_support::#canonical as fake;
+            use crate::{ConfiguredEndpoint, ModuleConfigError, ModuleConfigInput, ModuleError};
+
+            fn view(settings: Option<&Settings>) -> fake::#settings_view<'_> {
+                fake::#settings_view {
+                    endpoint: settings.and_then(|value| value.endpoint.as_deref()),
+                    forbid_construction: settings.and_then(|value| value.forbid_construction) == Some(true),
+                }
+            }
+
+            pub fn #create(settings: Option<&Settings>) -> Box<dyn #provider + '_> {
+                fake::#factory(view(settings), fake::#program::Run {
+                    request: fake::#request::Send,
+                    response: fake::#response::Decode { remaining: None },
+                })
+            }
+
+            pub fn configured_endpoint<'cfg>(
+                settings: Option<&'cfg Settings>,
+            ) -> Result<ConfiguredEndpoint<'cfg>, ModuleError> {
+                let borrowed = view(settings);
+                fake::configured_endpoint(Some(&borrowed))
+            }
+
+            pub fn validate_config(input: ModuleConfigInput<'_, Settings>) -> Result<(), ModuleConfigError> {
+                let borrowed = input.settings.map(|settings| view(Some(settings)));
+                fake::validate_config(ModuleConfigInput {
+                    settings: borrowed.as_ref(),
+                    enabled: input.enabled,
+                })
+            }
+        })
+        .unwrap()
     }
 
     fn install_general_fixture(workspace: &BuildWorkspace) {

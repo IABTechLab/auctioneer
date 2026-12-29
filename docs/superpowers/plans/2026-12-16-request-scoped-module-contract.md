@@ -3754,3 +3754,31 @@ repair with the next recipient tests-first checkpoint; do not claim a prior
 full GREEN or waive the final complete fixing-head matrix. The unrelated new
 recipient-sentinel helper likewise uses a distinct local name before its first
 hosted execution, without changing its exact payload oracle.
+
+Recipient registration RED is confirmed at `10aa7d37`, settings job
+`162269898827`, run `52454988935`. The same existing command reached both new
+cases and each observed `(false, false)` instead of `(true, true)` for the two
+linked role bindings. Every old child case passed:
+`test result: FAILED. 46 passed; 2 failed; 0 ignored; 0 measured; 0 filtered
+out; finished in 0.05s`. The parent reported `24 passed; 1 failed` in 380.79s.
+These are actual registration assertions, not compiler/setup/lint failures.
+Downstream rows stopped at that assertion and are not credited as RED.
+
+The fixing batch copies each canonical fake manifest as structured TOML into
+the existing isolated role root, changing only its child key. Independently
+literal declaration assertions stay in the consumer. Generate each typed
+forwarder with quote/syn, borrowing the child's concrete endpoint/flag into the
+canonical fake view and delegating to its existing closed program factory,
+semantic validator and endpoint resolver. General's exact membership and the
+normal-source exclusion are unchanged. The two canonical test-only endpoint
+signatures return the endpoint string's inner lifetime rather than requiring
+the temporary view's borrow to last equally long; their bodies, production
+resolver alias and every existing function-pointer assertion remain unchanged.
+
+Source review additionally pins the generated `enabled` forwarding: for each
+recipient, remove an independently asserted present endpoint, require the
+active policy to report `endpoint/required`, then deactivate only that role
+and require acceptance. These extra rows retain the same two case names and
+48-case census and have no separate RED claim. Every original assertion,
+resource variant and full hosted gate remains mandatory. No fixture is
+installed as executable qualification and no production module is activated.

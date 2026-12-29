@@ -83,7 +83,7 @@ fn checked_endpoint(value: &str) -> Result<ConfiguredEndpoint<'_>, ModuleError> 
 /// # Errors
 /// Refuses absent or invalid endpoints with the fixed `InvalidInput` failure.
 pub fn configured_endpoint<'cfg>(
-    settings: Option<&'cfg FakeAnalyticsSettingsView<'_>>,
+    settings: Option<&FakeAnalyticsSettingsView<'cfg>>,
 ) -> Result<ConfiguredEndpoint<'cfg>, ModuleError> {
     checked_endpoint(
         settings

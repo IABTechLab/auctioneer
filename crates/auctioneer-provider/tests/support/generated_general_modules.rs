@@ -267,6 +267,43 @@ mod tests {
         }
     }
 
+    fn assert_recipient_endpoint_requiredness() {
+        for (list, section, key, endpoint) in [
+            (
+                "enrichment",
+                "enrichment_settings",
+                "fake_enrichment_recipient",
+                ENRICHMENT_ENDPOINT,
+            ),
+            (
+                "analytics",
+                "analytics_settings",
+                "fake_analytics_recipient",
+                ANALYTICS_ENDPOINT,
+            ),
+        ] {
+            let mut document = recipient_document(true, true);
+            let removed = document[section][key]["settings"]
+                .as_object_mut()
+                .unwrap()
+                .remove("endpoint");
+            assert_eq!(removed, Some(json!(endpoint)));
+            let active: ModulePolicy = serde_json::from_value(document.clone()).unwrap();
+            active.validate().unwrap();
+            assert_eq!(
+                validate_config(&active),
+                Err(ModuleConfigError {
+                    field: "endpoint",
+                    reason: "required"
+                })
+            );
+            document[list] = json!([]);
+            let inactive: ModulePolicy = serde_json::from_value(document).unwrap();
+            inactive.validate().unwrap();
+            validate_config(&inactive).unwrap();
+        }
+    }
+
     #[test]
     fn generated_recipient_factories_preserve_typed_settings_and_nonempty_wire_outputs() {
         let (enrichment, analytics) = recipient_registrations();
@@ -301,6 +338,7 @@ mod tests {
     #[test]
     fn generated_recipient_validation_and_forbidden_factories_remain_role_local() {
         let (enrichment, analytics) = recipient_registrations();
+        assert_recipient_endpoint_requiredness();
         let mut inactive = recipient_document(true, true);
         inactive["enrichment"] = json!([]);
         inactive["analytics"] = json!([]);
