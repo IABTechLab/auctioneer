@@ -1364,6 +1364,8 @@ mod tests {
                         Some("timing")
                     } else if path.path.is_ident("validate") {
                         Some("owner")
+                    } else if path.path.is_ident("resolve_endpoint") {
+                        Some("endpoint")
                     } else {
                         None
                     };
@@ -1394,6 +1396,19 @@ mod tests {
             validate_timing(None, false, "analytics")?;
         };
         let owner = quote! { validate(ModuleConfigInput { settings, enabled })?; };
+        let endpoint = quote! { resolve_endpoint(settings)?; };
+        assert_eq!(
+            admission_call_order(quote! { #endpoint { if enabled { #endpoint } } }),
+            ["endpoint", "endpoint"],
+            "a nested endpoint resolver must not escape the census"
+        );
+        assert_eq!(
+            admission_call_order(quote! {
+                validate(ModuleConfigInput { settings, enabled: resolve_endpoint(settings).is_ok() })?;
+            }),
+            ["owner", "endpoint"],
+            "a resolver inside a named callback input must retain its source order"
+        );
         assert_eq!(
             admission_call_order(quote! { #general { if enabled { #general } } }),
             ["general", "general"],
@@ -1427,13 +1442,16 @@ mod tests {
                 value.validate(input)?;
                 value.validate_timing(input)?;
                 value.validate_activation(input)?;
+                value.resolve_endpoint(input)?;
                 other_namespace::validate(input)?;
                 other_namespace::validate_timing(input)?;
+                other_namespace::resolve_endpoint(input)?;
                 other_namespace::GeneralPlan::validate_activation(input)?;
                 other_namespace::crate::general::GeneralPlan::validate_activation(input)?;
                 let _ = "crate::general::GeneralPlan::validate_activation()";
                 let _ = "validate_timing()";
                 let _ = "validate()";
+                let _ = "resolve_endpoint()";
             })
             .is_empty(),
             "method calls, other namespaces and literal spellings are not admission calls"
@@ -1482,14 +1500,32 @@ mod tests {
                     (function.sig.ident == "validate_config").then_some(function)
                 })
                 .expect("one generated policy admission entrypoint");
+            let ordered = admission_call_order(admission.block.to_token_stream());
+            let original_calls = ordered
+                .iter()
+                .copied()
+                .filter(|kind| *kind != "endpoint")
+                .collect::<Vec<_>>();
             assert_eq!(
-                admission_call_order(admission.block.to_token_stream()),
+                original_calls,
                 if populated {
                     vec!["general", "timing", "timing", "owner", "owner", "owner"]
                 } else {
                     vec!["general", "timing", "timing"]
                 },
                 "nested admission or an early owner callback must not escape the census"
+            );
+            assert_eq!(
+                ordered,
+                if populated {
+                    vec![
+                        "general", "timing", "timing", "owner", "endpoint", "owner", "endpoint",
+                        "owner",
+                    ]
+                } else {
+                    vec!["general", "timing", "timing"]
+                },
+                "each enabled transmitting owner must have its central endpoint gate after its semantic callback"
             );
             let expected_path = quote! { GeneralPlan::validate_activation };
             let calls = admission

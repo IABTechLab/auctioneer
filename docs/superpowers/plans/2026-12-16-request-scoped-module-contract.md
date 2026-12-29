@@ -2364,6 +2364,28 @@ than cancelling this completed run or claiming its matrix was GREEN.
 **Owners:** exchange `run`, `split`, `scrub`, limits and existing outbound
 handoff; provider role contracts/fakes; core's accepted policy/services.
 
+Endpoint coherence review repair, 2026-12-29: retain the shared bidder URL
+constructor and module sink's strict raw/canonical check. Extend only the
+existing copied-core recipient-validation case, after all its earlier
+assertions, with independent enrichment/analytics rows for no trailing slash,
+explicit default port and uppercase scheme/host. Vary them independently
+(the default-port row already has its slash; scheme-only and
+host-only uppercase rows accompany the combined case). Prove bidder construction
+still accepts and preserves each literal, inactive settings remain valid,
+active settings fail at generated validation with the exact role field and
+`noncanonical_endpoint`, and the paired canonical spelling emits the exact
+URL/header/nonempty body through the canonical factory and enforcing sink.
+Both forbidden factory settings stay true during rejection checks; no factory
+may run during validation. Preserve all 48 child case names, the 25 parent
+controls and every allocation variant; add no child process/job/target.
+Require hosted assertion RED before wiring the centralized generated check.
+Extend the existing AST call census to endpoint resolver calls, including
+nested/duplicate controls and method/namespace/literal exclusions. Preserve
+the original general/timing/owner subsequence and statement-position checks,
+then additionally require the complete populated order
+`general, timing, timing, owner, endpoint, owner, endpoint, owner`.
+General registrations and their factory/resolver lifetime oracles stay intact.
+
 Canonical blocking-fact batch, 2026-12-29, frozen before hosted execution: implement
 the existing `RootBlocks` view using only canonical root blocking fields and
 caller-supplied reference buffers. Do not serialize or clone the request,

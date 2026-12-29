@@ -246,6 +246,19 @@ The owner's typed `configured_endpoint` remains the sole destination resolver;
 any future placeholder support needs a reviewed implementation of that same
 resolver boundary, not an alternate endpoint path.
 
+Configuration/transport coherence correction, 2026-12-29: for every enabled
+enrichment or analytics owner, generated semantic admission calls the pure
+typed endpoint resolver after owner validation and requires its returned
+literal to equal the URL parser's canonical spelling. A safe but noncanonical
+literal fails with the fixed role field and `noncanonical_endpoint` reason
+before any factory or request construction. No silent normalization occurs.
+Inactive supplied settings retain their existing syntax/owner validation;
+canonical transport spelling becomes mandatory on activation. The shared
+bidder `ConfiguredEndpoint::new` acceptance and returned bytes stay unchanged.
+The endpoint resolver is also callable for this pure authoring validation;
+runtime resolution retains its authorization/funding prerequisites and neither
+use permits secrets, host queries, provider construction or I/O.
+
 ### Discovery, typed settings and shared tests
 
 Build-time discovery reads the committed bidder, enrichment, analytics and

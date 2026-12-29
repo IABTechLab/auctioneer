@@ -304,6 +304,166 @@ mod tests {
         }
     }
 
+    fn assert_canonical_endpoint_wire(
+        role: Role,
+        policy: &ModulePolicy,
+        expected_endpoint: &str,
+        enrichment: &EnrichmentRegistration,
+        analytics: &AnalyticsRegistration,
+    ) {
+        let retained = RuntimeModuleSettings::project(policy);
+        let view = retained.as_view();
+        let remaining = Duration::from_millis(19);
+        match role {
+            Role::Enrichment => {
+                let endpoint = (enrichment.endpoint)(view.enrichment).unwrap();
+                assert_eq!(endpoint.as_str(), expected_endpoint);
+                let destination = RecipientDestination(endpoint);
+                let provider = (enrichment.factory)(view.enrichment);
+                let budget = CallBudget::new(1);
+                let mut sink =
+                    ModuleRequestConstruction::new(SinkLimits::new(1024, 1), &budget, &destination);
+                provider
+                    .make_requests(
+                        &ContextualFacts {
+                            site_domain: Some("publisher.example"),
+                            content_context: Some(ContentContext::Text),
+                        },
+                        remaining,
+                        &mut sink.as_sink(),
+                    )
+                    .unwrap();
+                assert_eq!(budget.remaining(), 0);
+                assert_recipient_wire(
+                    &sink.into_outcome(),
+                    expected_endpoint,
+                    &json!({
+                        "site_domain": "publisher.example", "content_context": 5_i64
+                    }),
+                );
+            }
+            Role::Analytics => {
+                let endpoint = (analytics.endpoint)(view.analytics).unwrap();
+                assert_eq!(endpoint.as_str(), expected_endpoint);
+                let destination = RecipientDestination(endpoint);
+                let provider = (analytics.factory)(view.analytics);
+                let budget = CallBudget::new(1);
+                let mut sink =
+                    ModuleRequestConstruction::new(SinkLimits::new(1024, 1), &budget, &destination);
+                let summary = AnalyticsSummary::new(
+                    AnalyticsOutcome::Bids,
+                    5,
+                    3,
+                    3,
+                    2,
+                    Duration::from_millis(17),
+                )
+                .unwrap();
+                provider
+                    .make_requests(&summary, remaining, &mut sink.as_sink())
+                    .unwrap();
+                assert_eq!(budget.remaining(), 0);
+                assert_recipient_wire(
+                    &sink.into_outcome(),
+                    expected_endpoint,
+                    &json!({
+                        "outcome": "bids", "admitted": 5_u32, "attempted": 3_u32,
+                        "successful": 3_u32, "failed": 2_u32,
+                        "elapsed": {"secs": 0_u64, "nanos": 17_000_000_u32}
+                    }),
+                );
+            }
+            Role::General => panic!("General has no recipient transport"),
+        }
+    }
+
+    fn assert_endpoint_form(
+        role: Role,
+        noncanonical: &str,
+        canonical: &str,
+        enrichment: &EnrichmentRegistration,
+        analytics: &AnalyticsRegistration,
+    ) {
+        let (list, section, key, error_field) = match role {
+            Role::Enrichment => (
+                "enrichment",
+                "enrichment_settings",
+                "fake_enrichment_recipient",
+                "modules.enrichment",
+            ),
+            Role::Analytics => (
+                "analytics",
+                "analytics_settings",
+                "fake_analytics_recipient",
+                "modules.analytics",
+            ),
+            Role::General => panic!("General has no recipient endpoint"),
+        };
+        let bidder_literal = ConfiguredEndpoint::new(noncanonical).unwrap();
+        assert_eq!(bidder_literal.as_str(), noncanonical);
+        let mut document = recipient_document(true, true);
+        document["enrichment"] = json!([]);
+        document["analytics"] = json!([]);
+        document[section][key]["settings"]["endpoint"] = json!(noncanonical);
+        let inactive: ModulePolicy = serde_json::from_value(document.clone()).unwrap();
+        inactive.validate().unwrap();
+        validate_config(&inactive).unwrap();
+        document[list] = json!([key]);
+        let active: ModulePolicy = serde_json::from_value(document.clone()).unwrap();
+        active.validate().unwrap();
+        let before = to_value(&active).unwrap();
+        assert_eq!(
+            validate_config(&active),
+            Err(ModuleConfigError {
+                field: error_field,
+                reason: "noncanonical_endpoint"
+            })
+        );
+        assert_eq!(to_value(&active).unwrap(), before);
+        document[section][key]["settings"]["endpoint"] = json!(canonical);
+        document[section][key]["settings"]["forbid_construction"] = json!(false);
+        let accepted: ModulePolicy = serde_json::from_value(document).unwrap();
+        accepted.validate().unwrap();
+        validate_config(&accepted).unwrap();
+        assert_eq!(
+            to_value(&accepted).unwrap()[section][key]["settings"]["endpoint"],
+            json!(canonical)
+        );
+        assert_canonical_endpoint_wire(role, &accepted, canonical, enrichment, analytics);
+    }
+
+    fn assert_recipient_endpoint_canonicality(
+        enrichment: &EnrichmentRegistration,
+        analytics: &AnalyticsRegistration,
+    ) {
+        for role in [Role::Enrichment, Role::Analytics] {
+            for (noncanonical, canonical) in [
+                (
+                    "https://recipient.example.test",
+                    "https://recipient.example.test/",
+                ),
+                (
+                    "https://recipient.example.test:443/",
+                    "https://recipient.example.test/",
+                ),
+                (
+                    "HTTPS://recipient.example.test/Context?q=One",
+                    "https://recipient.example.test/Context?q=One",
+                ),
+                (
+                    "https://RECIPIENT.example.test/context?q=1",
+                    "https://recipient.example.test/context?q=1",
+                ),
+                (
+                    "HTTPS://RECIPIENT.example.test/context?q=1",
+                    "https://recipient.example.test/context?q=1",
+                ),
+            ] {
+                assert_endpoint_form(role, noncanonical, canonical, enrichment, analytics);
+            }
+        }
+    }
+
     #[test]
     fn generated_recipient_factories_preserve_typed_settings_and_nonempty_wire_outputs() {
         let (enrichment, analytics) = recipient_registrations();
@@ -384,6 +544,7 @@ mod tests {
                 );
             }
         }
+        assert_recipient_endpoint_canonicality(enrichment, analytics);
     }
 
     fn policy_document() -> Value {
