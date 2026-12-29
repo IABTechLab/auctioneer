@@ -84,8 +84,10 @@ mod tests {
     use auctioneer_exchange::{
         BidderCall, BidderFanout as _, FanoutError, FanoutInternalError, TimeoutCause,
     };
-    use auctioneer_provider::analytics::{AnalyticsOutcome, AnalyticsSummary};
-    use auctioneer_provider::enrichment::{ContentContext, ContextualFacts, ContextualPatch};
+    use auctioneer_provider::analytics::{AnalyticsOutcome, AnalyticsProvider, AnalyticsSummary};
+    use auctioneer_provider::enrichment::{
+        ContentContext, ContextualFacts, ContextualPatch, EnrichmentProvider,
+    };
     use auctioneer_provider::test_support::fake_analytics::{
         AnalyticsRequest, AnalyticsResponse, FakeAnalyticsProgram, FakeAnalyticsSettingsView,
         create_analytics_with_program,
@@ -196,7 +198,7 @@ mod tests {
         }
     }
 
-    fn enrichment() -> Box<dyn auctioneer_provider::enrichment::EnrichmentProvider> {
+    fn enrichment() -> Box<dyn EnrichmentProvider> {
         create_enrichment_with_program(
             FakeEnrichmentSettingsView {
                 endpoint: Some(ENRICHMENT),
@@ -209,7 +211,7 @@ mod tests {
         )
     }
 
-    fn analytics() -> Box<dyn auctioneer_provider::analytics::AnalyticsProvider> {
+    fn analytics() -> Box<dyn AnalyticsProvider> {
         create_analytics_with_program(
             FakeAnalyticsSettingsView {
                 endpoint: Some(ANALYTICS),
@@ -526,10 +528,10 @@ mod tests {
         let Poll::Ready(result) = pending.as_mut().poll(&mut context) else {
             panic!("the original stage cutoff must end a blocked stream wait");
         };
-        let result = result.unwrap();
-        assert_eq!(result.len(), 1);
+        let completed = result.unwrap();
+        assert_eq!(completed.len(), 1);
         assert!(matches!(
-            result[0].result,
+            completed[0].result,
             Err(FanoutError::Timeout(TimeoutCause::AuctionDeadline))
         ));
         assert_eq!(fixture.client.dispatch_count(), 0);
@@ -544,7 +546,10 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(recovered.len(), 1);
-        assert!(recovered[0].result.is_ok());
+        recovered[0]
+            .result
+            .as_ref()
+            .expect("the recovered enrichment call must succeed");
         assert_eq!(fixture.client.dispatch_count(), 1);
         assert_released(&fixture);
     }
@@ -578,7 +583,10 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(recovered.len(), 1);
-        assert!(recovered[0].result.is_ok());
+        recovered[0]
+            .result
+            .as_ref()
+            .expect("the recovered analytics call must succeed");
         assert_eq!(fixture.client.dispatch_count(), 1);
         assert_released(&fixture);
     }

@@ -596,6 +596,10 @@ mod tests {
     }
 
     fn forbid_endpoint<S>(_settings: Option<&S>) -> Result<ConfiguredEndpoint<'_>, ModuleError> {
+        forbid_endpoint_call()
+    }
+
+    fn forbid_endpoint_call() -> ! {
         panic!("execution measurement must not resolve endpoints");
     }
 
@@ -681,18 +685,21 @@ mod tests {
             &[],
         );
         assert!(ptr::eq(
-            selection.settings.enrichment.unwrap(),
-            &enrichment_settings
+            ptr::from_ref(selection.settings.enrichment.unwrap()),
+            ptr::from_ref(&enrichment_settings)
         ));
         assert!(ptr::eq(
-            selection.settings.analytics.unwrap(),
-            &analytics_settings
+            ptr::from_ref(selection.settings.analytics.unwrap()),
+            ptr::from_ref(&analytics_settings)
         ));
         assert!(ptr::eq(
-            selection.settings.general.unwrap(),
-            &general_settings
+            ptr::from_ref(selection.settings.general.unwrap()),
+            ptr::from_ref(&general_settings)
         ));
-        assert!(ptr::eq(selection.general.unwrap(), &plan));
+        assert!(ptr::eq(
+            ptr::from_ref(selection.general.unwrap()),
+            ptr::from_ref(&plan)
+        ));
         let demand = ExecutionDemand::measure(&selection)
             .expect("supplied empty retained maps must not create selected owners");
         assert_eq!(demand.measured(), &empty_domain());
@@ -704,8 +711,8 @@ mod tests {
         let authoring = policy();
         let plan = GeneralPlan::try_new(&authoring.general, &REGISTRATIONS).unwrap();
         assert!(ptr::eq(
-            plan.for_stage(GeneralStage::BidderRequest)[0],
-            &REGISTRATIONS[0]
+            ptr::from_ref(plan.for_stage(GeneralStage::BidderRequest)[0]),
+            ptr::from_ref(&REGISTRATIONS[0])
         ));
         assert_eq!(
             ExecutionDemand::measure(&empty_execution(Some(&plan))).err(),

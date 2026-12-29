@@ -308,7 +308,7 @@ mod tests {
     };
     use auctioneer_config_data::types::{IpKeepBits, MediaType};
     use auctioneer_openrtb::types::bid_request::BidRequest;
-    use auctioneer_privacy::module_decision::GeneralDecision;
+    use auctioneer_privacy::module_decision::{GeneralDecision, GeneralDisclosure};
     use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions, PrivacyContext};
     use auctioneer_provider::TypedBid;
     use auctioneer_provider::catalog::{
@@ -588,11 +588,14 @@ mod tests {
     fn future(clock: &FakeClock) -> MonotonicInstant {
         clock
             .now_monotonic()
-            .checked_add(Duration::from_millis(u64::from(
-                auctioneer_config_data::product_host_default()
-                    .resource_limits
-                    .default_tmax_ms,
-            )))
+            .checked_add(Duration::from_millis(
+                u64::try_from(
+                    auctioneer_config_data::product_host_default()
+                        .resource_limits
+                        .default_tmax_ms,
+                )
+                .expect("fixture default tmax must be nonnegative"),
+            ))
             .unwrap()
     }
 
@@ -644,13 +647,12 @@ mod tests {
         instances: GeneralInstances<'run>,
     ) -> GeneralExecution<'run, 'static> {
         let privacy = PrivacyContext::allow_all_no_scrub();
-        let mut disclosures = Vec::new();
+        let mut disclosures: Vec<(&'static GeneralRegistration, GeneralDisclosure)> = Vec::new();
         if ready {
             for owner in plan_entries(checked) {
-                if disclosures
-                    .iter()
-                    .any(|(existing, _)| std::ptr::eq(*existing, owner))
-                {
+                if disclosures.iter().any(|(existing, _)| {
+                    std::ptr::eq(std::ptr::from_ref(*existing), std::ptr::from_ref(owner))
+                }) {
                     continue;
                 }
                 let GeneralDecision::Run(grant) = privacy
