@@ -1746,7 +1746,11 @@ mod tests {
             Ok(rows)
         }
 
-        fn tcf_hash(model: &Layouts<'_>, entry: &str, buckets: u64) -> Result<u64, Failure> {
+        fn tcf_hash(
+            model: &Layouts<'_>,
+            entry: &'static str,
+            buckets: u64,
+        ) -> Result<u64, Failure> {
             // The pinned GNU SSE2 Group has 16 control bytes. These are the
             // capacity-one/capacity-four branches, not a general table allowance.
             let item = model.leaf(entry)?;

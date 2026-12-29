@@ -637,7 +637,7 @@ mod tests {
     use std::ptr;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, MutexGuard};
     use std::task::Context;
     use std::thread::spawn;
     use std::time::Duration;
@@ -797,6 +797,10 @@ mod tests {
                 .take()
                 .expect("one accepted execution lane")
         }
+
+        fn start_slot(&self) -> MutexGuard<'_, Option<PostEgressStart>> {
+            self.start.lock().expect("test execution slot mutex")
+        }
     }
 
     impl PostEgressExecutor for RecordingExecutor {
@@ -805,7 +809,7 @@ mod tests {
             if self.refuse {
                 return Err(AnalyticsStartError::Unavailable);
             }
-            let mut slot = self.start.lock().expect("test execution slot mutex");
+            let mut slot = self.start_slot();
             if slot.is_some() {
                 return Err(AnalyticsStartError::CapacityUnavailable);
             }

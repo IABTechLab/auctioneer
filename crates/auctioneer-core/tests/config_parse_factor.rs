@@ -1071,8 +1071,8 @@ mod tests {
             assert_production_error(
                 &Fixture::new(&envelope(&data)),
                 "config store extraction failed: Validation at runtime",
-            );
-        }
+            )
+        };
         let mut oversized_modules = complete;
         oversized_modules["enrichment"]
             .as_array_mut()
