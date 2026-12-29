@@ -4,6 +4,61 @@ Recorded 2026-12-19 UTC for [PR #287](https://github.com/IABTechLab/auctioneer/p
 This is a compiler-layout witness, not runtime module activation, complete
 resource qualification, or evidence of guest or macOS fit.
 
+## Checked General Plan Capture, 2026-12-29
+
+The temporary capture in the existing CLI job
+[162193206428](https://github.com/IABTechLab/auctioneer/actions/runs/52431853192/job/162193206428)
+completed at PR head `b1a4056ef5ee04d3427e01491bd2ddd290ef5688`.
+Its synthetic checkout `968143aec7f70a0f5f8134de7fc155a00ea3b25b`
+has parents main `898320adf12acb6efd6da4e41196749dbedaf295` and that
+head. Both checkout and head have tree
+`54a160c3737d5fd014ef188f77e0983667c051bf`.
+
+Compiler Rust 1.98.1, commit
+`48a229ceaefd4985c50990b14116b6d856af0985`, host
+`x86_64-unknown-linux-gnu`, LLVM 22.1.8, GNU readelf 2.46 and lock
+SHA-256 `0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`
+match the preceding capture. Cargo reports empty core features, opt-level 0,
+profile debuginfo 0, enabled debug assertions/overflow checks, `test: false`
+and `fresh: false`. The selected library again has the explicit
+`-C debuginfo=2` override; dependency and serving profiles are unchanged.
+The unique Cargo-reported core archive SHA-256 is
+`0a147e7d4a0f10714864cde20b65925bc11ea8424191037455596d032f8583c6`.
+
+| Compiler owner | Byte size | Alignment |
+| --- | ---: | ---: |
+| HTTP `handlers::auction::auction_inner::{async_fn_env#0}` | 14,480 | 8 |
+| `auction::operation::PreparedState` | 4,128 | 8 |
+| `auction::result::FundedFailure` | 1,040 | 8 |
+| `ArcInner<auctioneer_runtime::auction_budget::AuctionBudget>` | 32 | 8 |
+
+The HTTP namespace at `0x5de0e` contains coroutine DIE `0x5de13`, size
+`0x5de18` and alignment `0x5de1a`. `PreparedState` is at `0x2aea`, size
+`0x2aef` and alignment `0x2af2`; its repeated declaration at `0x6352f`
+agrees. `FundedFailure` is at `0x63200`, size `0x63205` and alignment
+`0x63208`. The budget `ArcInner` is at `0x74e20`, size `0x74e25` and
+alignment `0x74e27`.
+
+GitHub's default running-job log response was partial. An explicit full-range
+read retrieved all 2,876,013 bytes, including exactly one capture completion
+marker and no reader-diagnostic refusal. The capture step separately reports
+success. The later CLI resource test failed on its old owner expectation:
+`test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.02s`.
+That failure is not a passing job or the source of any layout leaf above.
+
+Keep the independent 256-byte refusal-body source bound: the owner sum is
+`14_480 + 4_128 + 1_040 + 32 + 256 = 19_936`, and the unchanged audit/scope
+and wire-shape terms give `800 + 32 + 19_936 = 20_768`. Refresh only the
+GNU/Linux literal leaves in the existing CLI and Axum assertions. Preserve
+their equations, every other term, all workload limits and the separate
+macOS/other-target oracles. Those targets require their own authorized
+witnesses; GNU values do not establish their layouts.
+
+The temporary capture script/step is removed after this record. The fixing
+head still requires all existing exact assertions and the full hosted matrix;
+this default-library capture certifies neither module execution, physical
+storage adequacy nor all adapter/feature graphs.
+
 ## Late Snapshot Capture, 2026-12-28
 
 The existing CLI job

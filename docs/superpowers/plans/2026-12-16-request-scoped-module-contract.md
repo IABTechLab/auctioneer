@@ -2417,6 +2417,14 @@ layout witnesses. The separate macOS leaves require their own authorized
 capture after the final owners stabilize; do not copy GNU values or weaken
 either target's exact assertions. Physical qualification remains downstream.
 
+The hosted GNU capture at `b1a4056e` completed independently in existing CLI
+job `162193206428`. The complete retrieved log and compiler-owned DIEs give
+HTTP frame/PreparedState/failure/budget-owner leaves 14,480/4,128/1,040/32,
+all aligned to 8. Record them in the existing append-only layout evidence,
+refresh only the two GNU `PreparedState` literal leaves, and remove the
+temporary diagnostic. No failed total, inferred delta, production cost
+getter, new reserve or other-target witness supplies these expectations.
+
 Request-action transaction batch, 2026-12-28: add the private
 `general/blocking.rs` owner with inline unit controls through the existing
 exchange unit binary. It consumes an already funded detached request and
