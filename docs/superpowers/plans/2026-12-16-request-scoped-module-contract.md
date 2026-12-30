@@ -10,6 +10,43 @@
 
 ---
 
+## Current Review Repairs
+
+2026-12-29: the controllers and authoring/serving admission split are
+implemented. The historical checkpoint narratives below retain their original
+test names, counts and results; their old temporary blanket-refusal instructions
+are not the current activation contract. The current copied-core contract has
+65 named cases before this repair batch. Real adapter certification and #85's
+real-host acceptance are still separate gates; this does not declare a shipped
+adapter ready for modules.
+
+This same-PR repair retains all prior refusal/completion controls and the full
+hosted matrix. The maintainer approved bid-local optional-metadata recovery
+(unknown integer codes and empty arrays accepted; null optional values absent;
+wrong types reject only that bid), explicit malformed publisher-field states
+without skipping unrelated mask/reject hooks, and existing `R` as an additional
+enrichment timeout-completion guard band. General's reserve stays `M+R`;
+enrichment's earlier cutoff reserves `M+2R`. No new knob or default is added.
+
+Complete the role-local host-read and optional-enrichment controls, atomic
+finalization/refund controls, original response-tmax echo, non-vetoing response
+diagnostics, account-debug warning/funding parity, terminal analytics statuses,
+whole-entrypoint absent-host control and linear receiver-run preparation.
+Carry their exact changed source through the existing caller recognizers and
+retain final CommonSourceComplete. Bind `general/selection.rs` with the other
+module model sources; preserve every original roster member.
+
+The finite ledger's third-party review depends on `url`, `http`, `bytes`,
+`idna`, `percent-encoding` and `ipnetwork` identities, not every unrelated
+package in Cargo.lock. Verify each reviewed version/checksum/source, refuse
+missing/duplicate/drifted entries with that package's name, and retain the full
+actual lock as build identity. Historical whole-lock captures remain unchanged.
+Atomic finalization additionally retains each ready call's original reservation
+until the entire batch succeeds; compose its compiler-derived tuple slots into
+the existing finite ledger, without a fitted reserve. General's allocation
+observation must fit the independently derived Context contribution itself,
+not merely the much larger full auction total. Keep the original total checks.
+
 ## Approved input and phase gates
 
 Runtime scope amendment, 2026-12-18: the maintainer subsequently clarified
@@ -2605,11 +2642,11 @@ than cancelling this completed run or claiming its matrix was GREEN.
   | Terminal analytics collection/transfer | `V((BidderName,bool,bool,bool),2)+L("fake_aaa")+L("fake_alias")+V(AnalyticsReceiverFacts,2)+B(AnalyticsProjection)+Q(c)+F(AnalyticsRecipient,1)+S_A`. Q is the source recipient buffer's constructor request, not its initialized length. Destination collection may reuse Q's backing; adding the fresh F still bounds both alternatives. The extra S_A is a real selected-settings copy while the PreparedModules source is still live. |
 
   **One-call common wire reuse, not a new URI model.** Use the existing full
-  [per-call summands in runtime budget.rs](../../../crates/auctioneer-runtime/src/budget.rs#L1592)
+  [per-call summands in runtime budget.rs](../../../crates/auctioneer-runtime/src/budget.rs)
   (outbound_bodies through response), provider
-  [outbound_meta_bytes](../../../crates/auctioneer-provider/src/meta.rs#L88),
+  [outbound_meta_bytes](../../../crates/auctioneer-provider/src/meta.rs),
   and the same
-  [bounded-fetch stream owner](../../../crates/auctioneer-runtime/src/budget.rs#L1684).
+  [bounded-fetch stream owner](../../../crates/auctioneer-runtime/src/budget.rs).
   With every limit taken unchanged from the actual native resource_inputs:
 
   ```text
@@ -2634,11 +2671,11 @@ than cancelling this completed run or claiming its matrix was GREEN.
   a new per-byte coefficient. `derived.per_stream_peak` includes transport and
   decoded staging, the existing max-rule decoder and header-stream charge.
   Source joins are provider
-  [ModuleRequestConstruction](../../../crates/auctioneer-provider/src/module_sink.rs#L47)
+  [ModuleRequestConstruction](../../../crates/auctioneer-provider/src/module_sink.rs)
   forwarding to RequestSinkState, unchanged
-  [finalize_for_transport](../../../crates/auctioneer-provider/src/finalize.rs#L29),
+  [finalize_for_transport](../../../crates/auctioneer-provider/src/finalize.rs),
   and core
-  [ModuleTransportAdapter::send_all -> drive_modules -> drive_until](../../../crates/auctioneer-core/src/outbound/module_transport.rs#L34) with the
+  [ModuleTransportAdapter::send_all -> drive_modules -> drive_until](../../../crates/auctioneer-core/src/outbound/module_transport.rs) with the
   same BoundedFetch/StreamGate/limits. Sealed response parsing retains the same
   transport-byte/decoded-byte/node gates. Literal header-empty, uncompressed
   replies and disabled outgoing GPC/compression permit conservative unused
@@ -2804,7 +2841,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   [the accepted node/vector packet](../specs/2026-11-22-schema-validation-resources-design.md),
   especially its Node storage, Vector history and 2026-12-08 joint decision,
   and the existing
-  [private_struct_slot_bound](../../../crates/auctioneer-provider/tests/schema_heap_layout/mod.rs#L33),
+  [private_struct_slot_bound](../../../crates/auctioneer-provider/tests/schema_heap_layout/mod.rs),
   `fresh_resize_vector` and `append_vector` implementation. Their requested
   allocation/layout rules can be reused with the same compiler/std/backend
   conditions; this is not reuse of an empirical protocol-fixture peak, an

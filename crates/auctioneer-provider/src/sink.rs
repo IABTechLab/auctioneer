@@ -463,6 +463,33 @@ impl<'budget> RequestSinkState<'budget> {
         self.accepted.len()
     }
 
+    pub(super) fn try_finalize<T, E>(
+        self,
+        construction_failure: E,
+        mut finalize: impl FnMut(BidderHttpRequest) -> Result<T, E>,
+    ) -> Result<Vec<T>, E> {
+        if !self.errors.is_empty()
+            || self.suppressed_error_count != 0
+            || self.rejected_call_count != 0
+        {
+            return Err(construction_failure);
+        }
+        // Every ready sibling retains its original refundable reservation until
+        // the whole batch is finalized. Errors and unwinds drop all of them.
+        let finalized: Vec<_> = self
+            .accepted
+            .into_iter()
+            .map(|entry| finalize(entry.request).map(|ready| (ready, entry.reservation)))
+            .collect::<Result<_, E>>()?;
+        Ok(finalized
+            .into_iter()
+            .map(|(ready, reservation)| {
+                reservation.commit();
+                ready
+            })
+            .collect())
+    }
+
     /// Finish on the bidder's success path: every held reservation
     /// commits and the requests go to dispatch.
     #[must_use]

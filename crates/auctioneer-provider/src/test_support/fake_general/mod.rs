@@ -85,8 +85,19 @@ pub fn create_general_with_program(program: FakeGeneralProgram) -> Box<dyn Gener
 pub fn create_general_from_settings(
     settings: FakeGeneralSettingsView<'_>,
 ) -> Box<dyn GeneralModule> {
+    SETTINGS_CONSTRUCTIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let program = program_from_settings(settings).expect("fake_general_invalid_settings");
     create_general_with_program(program)
+}
+
+static SETTINGS_CONSTRUCTIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Monotonic factory-entry count for isolated, serial generated-catalog tests.
+/// It records no settings, protected facts or retained per-request data.
+#[must_use]
+pub fn settings_constructions() -> usize {
+    SETTINGS_CONSTRUCTIONS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// The settings-free fake has no additional semantic configuration requirements.
@@ -234,10 +245,10 @@ mod tests {
 
     const fn root() -> RootBlocks<'static> {
         RootBlocks {
-            advertiser_domains: Some(&["publisher.example"]),
-            app_bundles: None,
-            categories: None,
-            taxonomy: None,
+            advertiser_domains: Ok(Some(&["publisher.example"])),
+            app_bundles: Ok(None),
+            categories: Ok(None),
+            taxonomy: Ok(None),
         }
     }
 
@@ -253,8 +264,8 @@ mod tests {
         ImpressionFacts {
             original_index,
             banner: Some(BannerBlocks {
-                types: None,
-                attributes: None,
+                types: Ok(None),
+                attributes: Ok(None),
             }),
             video: None,
             audio: None,
@@ -298,7 +309,7 @@ mod tests {
         let hook = |received: &ProcessedFacts<'_>, actions: &mut dyn ProcessedActions| {
             assert!(ptr::eq(ptr::from_ref(received), ptr::from_ref(&facts)));
             assert_eq!(
-                received.root.advertiser_domains.unwrap(),
+                received.root.advertiser_domains.unwrap().unwrap(),
                 ["publisher.example"]
             );
             calls.fetch_add(1, Ordering::SeqCst);
@@ -317,7 +328,7 @@ mod tests {
         assert_eq!(actions.selected, [2, 0]);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(
-            facts.root.advertiser_domains.unwrap(),
+            facts.root.advertiser_domains.unwrap().unwrap(),
             ["publisher.example"]
         );
     }

@@ -121,7 +121,9 @@ impl<'a> Fence<'a> {
             input.deadline.deadline_at,
             now,
             Duration::from_millis(input.timing.minimum_bidder_window_ms),
-            Duration::from_millis(input.timing.construction_allowance_ms),
+            Duration::from_millis(input.timing.construction_allowance_ms)
+                .checked_mul(2)
+                .ok_or(EnrichmentExecutionError::WindowUnavailable)?,
         )?;
         if input.maximum_sync_duration.is_zero() {
             return Err(EnrichmentExecutionError::InvalidInput);
@@ -378,36 +380,29 @@ fn construct_calls(
             module.make_requests(facts, remaining, &mut construction.as_sink())
         })?
         .map_err(|_error| Stop::Warning(EnrichmentWarningKind::CallbackFailed))?;
-    let outcome = construction.into_outcome();
-    if !outcome.errors.is_empty()
-        || outcome.suppressed_error_count != 0
-        || outcome.rejected_call_count != 0
-    {
-        return Err(Stop::Warning(EnrichmentWarningKind::ConstructionFailed));
-    }
-    let mut calls = slots(outcome.accepted.len()).map_err(Stop::Fatal)?;
-    for request in outcome.accepted {
-        let call = fence
-            .pure(|remaining| {
-                let (_sent, finalized) = finalize_for_transport(
-                    request,
-                    &TransportFinalize {
-                        gpc: None,
-                        compression: None,
-                        max_encoded_bytes: input.max_outbound_request_bytes,
-                    },
-                );
-                finalized.map(|ready_request| BidderCall {
-                    request: ready_request,
-                    timeout: remaining,
-                    max_transport_bytes: input.max_transport_bytes,
-                    max_decoded_bytes: input.max_decoded_bytes,
-                })
-            })?
-            .map_err(|_error| Stop::Warning(EnrichmentWarningKind::ConstructionFailed))?;
-        calls.push(call);
-    }
-    Ok(calls)
+    construction.try_finalize(
+        Stop::Warning(EnrichmentWarningKind::ConstructionFailed),
+        |request| {
+            fence
+                .pure(|remaining| {
+                    let (_sent, finalized) = finalize_for_transport(
+                        request,
+                        &TransportFinalize {
+                            gpc: None,
+                            compression: None,
+                            max_encoded_bytes: input.max_outbound_request_bytes,
+                        },
+                    );
+                    finalized.map(|ready_request| BidderCall {
+                        request: ready_request,
+                        timeout: remaining,
+                        max_transport_bytes: input.max_transport_bytes,
+                        max_decoded_bytes: input.max_decoded_bytes,
+                    })
+                })?
+                .map_err(|_error| Stop::Warning(EnrichmentWarningKind::ConstructionFailed))
+        },
+    )
 }
 
 fn apply_responses(
@@ -891,12 +886,16 @@ mod tests {
             _response: &BidderHttpResponse,
             _remaining: Duration,
         ) -> Result<ContextualPatch, ModuleError> {
-            panic!("refused construction cannot reach response handling");
+            refused_construction_reached_response()
         }
     }
 
     fn mixed_construction(settings: Option<&SettingsMap>) -> Box<dyn EnrichmentProvider + '_> {
         Box::new(MixedConstruction(settings))
+    }
+
+    fn refused_construction_reached_response() -> ! {
+        panic!("refused construction cannot reach response handling");
     }
 
     const fn declaration(
@@ -1054,7 +1053,7 @@ mod tests {
             fixture
                 .clock
                 .origin
-                .checked_add(Duration::from_millis(954))
+                .checked_add(Duration::from_millis(925))
                 .unwrap()
         );
         assert_eq!(sent[0].calls.len(), 1);
@@ -1072,7 +1071,7 @@ mod tests {
             call.body,
             json!({"site_domain": "publisher.example", "content_context": null})
         );
-        assert_eq!(call.timeout, Duration::from_millis(954));
+        assert_eq!(call.timeout, Duration::from_millis(925));
         assert_eq!((call.transport_cap, call.decoded_cap), (1024, 1024));
     }
 

@@ -29,24 +29,33 @@ pub enum ReceiverDecision {
     RejectReceiver,
 }
 
-/// Prevalidated, permitted blocking facts; absent is not present-empty.
+/// The publisher supplied this field, but it cannot be interpreted as its
+/// declared blocking type. This is not absence or permission to replace it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MalformedBlockingField;
+
+/// `Ok(None)` is absent, `Ok(Some(..))` preserves even an empty field, and
+/// `Err(..)` is malformed. Unrelated mask/reject hooks remain callable.
+pub type BlockingField<T> = Result<Option<T>, MalformedBlockingField>;
+
+/// Permitted blocking facts with explicit malformed/absent/present states.
 /// Allowed-category conflicts stay engine-internal, not module-visible.
 pub struct RootBlocks<'a> {
-    pub advertiser_domains: Option<&'a [&'a str]>,
-    pub app_bundles: Option<&'a [&'a str]>,
-    pub categories: Option<&'a [&'a str]>,
-    pub taxonomy: Option<i64>,
+    pub advertiser_domains: BlockingField<&'a [&'a str]>,
+    pub app_bundles: BlockingField<&'a [&'a str]>,
+    pub categories: BlockingField<&'a [&'a str]>,
+    pub taxonomy: BlockingField<i64>,
 }
 
 /// Restrictions on an existing banner, never permission to create a banner.
 pub struct BannerBlocks<'a> {
-    pub types: Option<&'a [i64]>,
-    pub attributes: Option<&'a [i64]>,
+    pub types: BlockingField<&'a [i64]>,
+    pub attributes: BlockingField<&'a [i64]>,
 }
 
 /// Restrictions on an existing video/audio object.
 pub struct AttributeBlocks<'a> {
-    pub attributes: Option<&'a [i64]>,
+    pub attributes: BlockingField<&'a [i64]>,
 }
 
 /// Only normalized format presence and existing restriction facts are exposed.
@@ -392,10 +401,10 @@ mod tests {
         };
         let processed = ProcessedFacts {
             root: RootBlocks {
-                advertiser_domains: None,
-                app_bundles: None,
-                categories: None,
-                taxonomy: None,
+                advertiser_domains: Ok(None),
+                app_bundles: Ok(None),
+                categories: Ok(None),
+                taxonomy: Ok(None),
             },
             impressions: &[],
             requested_entries: &[],

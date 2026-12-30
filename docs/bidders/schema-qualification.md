@@ -1023,7 +1023,7 @@ changes in this increment.
 Reproduce the native observations with:
 
 ```sh
-CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-bidder --test schema_build_controls native_generated_callbacks_have_isolated_cold_and_repeat_allocation_reports -- --nocapture
+CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-provider --test schema_build_controls native_generated_callbacks_have_isolated_cold_and_repeat_allocation_reports -- --nocapture
 ```
 
 Verification of this increment:
@@ -1101,7 +1101,7 @@ Verification of this increment:
 
 ## Schema Work Admission
 
-`auctioneer-bidder/src/schema/mod.rs` provides the scalar charge-before-call boundary.
+`auctioneer-provider/src/schema/mod.rs` provides the scalar charge-before-call boundary.
 Composition must share one non-`Clone` budget across the auction's callers.
 The guard uses exactly the composition owner's single-evaluation work, auction
 work and funded scratch limits. A fallible cost projection can refuse overflow
@@ -1740,7 +1740,7 @@ the disposable source path retained in its line-level debug information.
 After the workflow's target and locked-fetch setup, reproduce the controls with:
 
 ```sh
-cargo test --locked --offline -p auctioneer-bidder \
+cargo test --locked --offline -p auctioneer-provider \
   --test schema_build_controls -- --nocapture
 ```
 
@@ -1840,7 +1840,7 @@ artifact too. Native-only source guards exclude the meter from guest builds.
 Reproduce the observation, not a resource qualification:
 
 ```sh
-CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-bidder --test schema_build_controls explicit_cache_measurements_separate_construction_growth_reuse_and_release -- --test-threads=1 --nocapture
+CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-provider --test schema_build_controls explicit_cache_measurements_separate_construction_growth_reuse_and_release -- --test-threads=1 --nocapture
 ```
 
 Historical pooled-hook observations at `72d7dbae` on
@@ -1994,7 +1994,7 @@ the new reconciliation rejects it. Unknown constructor/config shapes refuse.
 Reproduce these component controls:
 
 ```sh
-CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-bidder --test schema_cache_bounds --test schema_compiler_controls -- --nocapture
+CARGO_INCREMENTAL=0 cargo test --offline --locked -j2 -p auctioneer-provider --test schema_cache_bounds --test schema_compiler_controls -- --nocapture
 ```
 
 This establishes neither retained `Vec` capacities nor layout/allocator bytes,

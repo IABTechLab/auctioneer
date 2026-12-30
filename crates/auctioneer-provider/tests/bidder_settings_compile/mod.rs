@@ -869,7 +869,7 @@ mod tests {
             }
             let facts = general::BidderFacts {
                 receiver: general::ReceiverFacts { original_index: 3, requested: "fake_alias", canonical: "fake_bidder" },
-                root: general::RootBlocks { advertiser_domains: None, app_bundles: None, categories: None, taxonomy: None },
+                root: general::RootBlocks { advertiser_domains: Ok(None), app_bundles: Ok(None), categories: Ok(None), taxonomy: Ok(None) },
                 impressions: &[],
                 data: None,
             };

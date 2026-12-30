@@ -168,7 +168,7 @@ impl CompletedAuction {
     pub fn finish(&mut self, status: CompletionStatus) {
         self.funding.finish(status);
         if let Some(analytics) = self.analytics.take() {
-            let _disposition = analytics.finish_now(status, run_analytics);
+            analytics.finish_now(status, run_analytics).record();
         }
     }
 
@@ -232,7 +232,7 @@ impl CompletedResponse {
     pub fn finish(&mut self, status: CompletionStatus) {
         self.funding.finish(status);
         if let Some(analytics) = self.analytics.take() {
-            let _disposition = analytics.finish_now(status, run_analytics);
+            analytics.finish_now(status, run_analytics).record();
         }
     }
 }

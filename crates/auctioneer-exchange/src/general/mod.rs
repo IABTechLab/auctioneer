@@ -1,4 +1,4 @@
-//! Staged private General execution support; serving activation remains closed.
+//! Request-scoped General controllers; activation requires qualified host facts.
 
 mod blocking;
 pub(crate) mod execution;

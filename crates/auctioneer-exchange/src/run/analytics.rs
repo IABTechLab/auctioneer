@@ -118,7 +118,6 @@ pub struct AnalyticsProjection {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AnalyticsProjectionError {
-    Unavailable,
     CapacityUnavailable,
     HostUnavailable,
     InvalidInput,
@@ -170,14 +169,14 @@ fn authorized_recipients(
         let host = source
             .module_restrictions(Component::Analytics(owner.key))
             .ok_or(AnalyticsProjectionError::HostUnavailable)?;
-        let grants = input
-            .privacy
-            .recipient_decision(
-                Component::Analytics(owner.key),
-                &owner.recipient,
-                Some(host),
-            )
-            .map_err(|_error| AnalyticsProjectionError::Unavailable)?;
+        let Ok(grants) = input.privacy.recipient_decision(
+            Component::Analytics(owner.key),
+            &owner.recipient,
+            Some(host),
+        ) else {
+            log::warn!(target: "auctioneer::modules", "analytics_recipient_unavailable");
+            continue;
+        };
         if derived_analytics_allowed(input.reads, &owner.data_access, &grants) {
             recipients.push((owner, grants));
         }

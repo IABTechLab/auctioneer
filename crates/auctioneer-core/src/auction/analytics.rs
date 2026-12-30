@@ -236,6 +236,26 @@ pub(super) enum AnalyticsStart {
     Executor(AnalyticsStartError),
 }
 
+impl AnalyticsStart {
+    fn diagnostic(self) -> &'static str {
+        match self {
+            Self::Started => "analytics_started",
+            Self::ResponseNotCompleted => "analytics_response_not_completed",
+            Self::Timing(ModuleTimingError::Expired) => "analytics_expired",
+            Self::Timing(ModuleTimingError::ClockRegressed) => "analytics_clock_regressed",
+            Self::Timing(_) => "analytics_window_unavailable",
+            Self::Executor(AnalyticsStartError::Unavailable) => "analytics_executor_unavailable",
+            Self::Executor(AnalyticsStartError::CapacityUnavailable) => {
+                "analytics_executor_capacity_unavailable"
+            }
+        }
+    }
+
+    pub(super) fn record(self) {
+        log::info!(target: "auctioneer::modules", "{}", self.diagnostic());
+    }
+}
+
 impl PendingAnalytics {
     /// Anchor the one successful completion signal in this owned host's clock.
     /// Failed or cancelled responses retain their no-start/drop behavior.
@@ -336,6 +356,18 @@ impl AnalyticsOperation {
 struct AnalyticsDelivery {
     callbacks: u32,
     acknowledgements: u32,
+}
+
+impl AnalyticsDelivery {
+    fn diagnostic(&self) -> &'static str {
+        if self.acknowledgements != 0 {
+            "analytics_delivery_acknowledged"
+        } else if self.callbacks != 0 {
+            "analytics_delivery_unacknowledged"
+        } else {
+            "analytics_delivery_not_invoked"
+        }
+    }
 }
 
 struct AnalyticsWindow<'clock> {
@@ -460,6 +492,7 @@ async fn deliver_recipient(
     let constructed =
         provider.make_requests(view.summary, request_remaining, &mut construction.as_sink());
     if !window.finished(request_started)? || constructed.is_err() {
+        log::warn!(target: "auctioneer::modules", "analytics_construction_discarded");
         drop(construction.into_outcome_discarding_accepted());
         return Some(());
     }
@@ -480,9 +513,11 @@ async fn deliver_recipient(
         .await;
     window.fence()?;
     let Ok(results) = returned else {
+        log::warn!(target: "auctioneer::modules", "analytics_transport_failed");
         return Some(());
     };
     if results.len() != expected_results {
+        log::warn!(target: "auctioneer::modules", "analytics_transport_count_invalid");
         return Some(());
     }
     read_acknowledgements(view, window, provider.as_ref(), results, delivery)
@@ -536,6 +571,8 @@ fn read_acknowledgements(
         }
         if status.is_ok() {
             delivery.acknowledgements = delivery.acknowledgements.checked_add(1)?;
+        } else {
+            log::warn!(target: "auctioneer::modules", "analytics_acknowledgement_failed");
         }
     }
     Some(())
@@ -547,7 +584,8 @@ pub(super) fn run(operation: AnalyticsOperation) -> LocalBoxFuture<'static, ()> 
 }
 
 async fn run_inner(operation: AnalyticsOperation) {
-    let _: AnalyticsDelivery = deliver(&operation).await;
+    let delivery = deliver(&operation).await;
+    log::info!(target: "auctioneer::modules", "{}", delivery.diagnostic());
 }
 
 fn start_factory(
@@ -565,6 +603,7 @@ fn start_factory(
 }
 
 async fn drop_expired(operation: AnalyticsOperation) {
+    log::warn!(target: "auctioneer::modules", "analytics_start_expired");
     drop(operation);
 }
 

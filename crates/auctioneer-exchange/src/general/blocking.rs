@@ -522,22 +522,22 @@ mod tests {
         ImpressionFacts {
             original_index: 7,
             banner: Some(BannerBlocks {
-                types: Some(&[1]),
-                attributes: Some(&[2]),
+                types: Ok(Some(&[1])),
+                attributes: Ok(Some(&[2])),
             }),
             video: Some(AttributeBlocks {
-                attributes: Some(&[3]),
+                attributes: Ok(Some(&[3])),
             }),
             audio: Some(AttributeBlocks {
-                attributes: Some(&[4]),
+                attributes: Ok(Some(&[4])),
             }),
             has_native: false,
         },
         ImpressionFacts {
             original_index: 2,
             banner: Some(BannerBlocks {
-                types: Some(&[]),
-                attributes: None,
+                types: Ok(Some(&[])),
+                attributes: Ok(None),
             }),
             video: None,
             audio: None,
@@ -572,10 +572,10 @@ mod tests {
 
     const fn invocation_root() -> RootBlocks<'static> {
         RootBlocks {
-            advertiser_domains: Some(&["before.example"]),
-            app_bundles: None,
-            categories: Some(&["IAB1"]),
-            taxonomy: None,
+            advertiser_domains: Ok(Some(&["before.example"])),
+            app_bundles: Ok(None),
+            categories: Ok(Some(&["IAB1"])),
+            taxonomy: Ok(None),
         }
     }
 

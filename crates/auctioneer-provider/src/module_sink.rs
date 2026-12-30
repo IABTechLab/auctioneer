@@ -102,6 +102,20 @@ impl<'budget> ModuleRequestConstruction<'budget> {
     pub fn into_outcome_discarding_accepted(self) -> SinkOutcome {
         self.state.into_outcome_discarding_accepted()
     }
+
+    /// Finalize an atomic module batch before committing any call slot.
+    /// Providers cannot access this terminal operation through their sink view.
+    ///
+    /// # Errors
+    /// Returns `construction_failure` when any sink operation failed, or the
+    /// finalizer's error. Either failure refunds every accepted sibling.
+    pub fn try_finalize<T, E>(
+        self,
+        construction_failure: E,
+        finalize: impl FnMut(crate::BidderHttpRequest) -> Result<T, E>,
+    ) -> Result<Vec<T>, E> {
+        self.state.try_finalize(construction_failure, finalize)
+    }
 }
 
 impl ModuleRequestSink<'_, '_> {
@@ -224,6 +238,37 @@ mod tests {
         Abandon,
         Discard,
         Commit,
+    }
+
+    #[test]
+    fn module_finalization_commits_the_whole_batch_or_refunds_every_sibling() {
+        for failed_index in [Some(0), Some(1), None] {
+            let budget = CallBudget::new(2);
+            let policy = destination(false);
+            let mut construction =
+                ModuleRequestConstruction::new(SinkLimits::new(2, 1), &budget, &policy);
+            for _ in 0..2 {
+                construction.as_sink().push_request(meta, body).unwrap();
+            }
+            assert_eq!(budget.remaining(), 0);
+            let mut next = 0;
+            let ready = construction.try_finalize("construction", |_request| {
+                let index = next;
+                next += 1;
+                if Some(index) == failed_index {
+                    Err("finalization")
+                } else {
+                    Ok(index)
+                }
+            });
+            if failed_index.is_some() {
+                assert_eq!(ready, Err("finalization"));
+                assert_eq!(budget.remaining(), 2);
+            } else {
+                assert_eq!(ready, Ok(vec![0, 1]));
+                assert_eq!(budget.remaining(), 0);
+            }
+        }
     }
 
     #[test]

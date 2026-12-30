@@ -2,7 +2,7 @@
 
 use super::blocking::{category_taxonomy, string_array};
 use auctioneer_openrtb::types::bid_request::BidRequest;
-use auctioneer_provider::general::{GeneralError, RootBlocks};
+use auctioneer_provider::general::{GeneralError, MalformedBlockingField, RootBlocks};
 
 /// Backing storage is supplied and funded before constructing a stage view.
 /// Filling it must never reserve, grow, or copy any string payload.
@@ -22,18 +22,21 @@ where
     backing.advertiser_domains.clear();
     backing.app_bundles.clear();
     backing.categories.clear();
-    let domains = string_array(&request.other, "badv")?;
-    let bundles = string_array(&request.other, "bapp")?;
-    let categories = string_array(&request.other, "bcat")?;
-    let taxonomy = category_taxonomy(&request.other)?;
+    let domains = string_array(&request.other, "badv").map_err(|_error| MalformedBlockingField);
+    let bundles = string_array(&request.other, "bapp").map_err(|_error| MalformedBlockingField);
+    let categories = string_array(&request.other, "bcat").map_err(|_error| MalformedBlockingField);
+    let taxonomy = category_taxonomy(&request.other).map_err(|_error| MalformedBlockingField);
     if [
         (
-            domains.map_or(0, Vec::len),
+            domains.ok().flatten().map_or(0, Vec::len),
             backing.advertiser_domains.capacity(),
         ),
-        (bundles.map_or(0, Vec::len), backing.app_bundles.capacity()),
         (
-            categories.map_or(0, Vec::len),
+            bundles.ok().flatten().map_or(0, Vec::len),
+            backing.app_bundles.capacity(),
+        ),
+        (
+            categories.ok().flatten().map_or(0, Vec::len),
             backing.categories.capacity(),
         ),
     ]
@@ -48,7 +51,7 @@ where
         (bundles, &mut backing.app_bundles),
         (categories, &mut backing.categories),
     ] {
-        if let Some(values) = source_values {
+        if let Ok(Some(values)) = source_values {
             for value in values {
                 if let Some(text) = value.as_str() {
                     destination.push(text);
@@ -57,9 +60,10 @@ where
         }
     }
     Ok(RootBlocks {
-        advertiser_domains: domains.map(|_values| backing.advertiser_domains.as_slice()),
-        app_bundles: bundles.map(|_values| backing.app_bundles.as_slice()),
-        categories: categories.map(|_values| backing.categories.as_slice()),
+        advertiser_domains: domains
+            .map(|values| values.map(|_values| backing.advertiser_domains.as_slice())),
+        app_bundles: bundles.map(|values| values.map(|_values| backing.app_bundles.as_slice())),
+        categories: categories.map(|values| values.map(|_values| backing.categories.as_slice())),
         taxonomy,
     })
 }
@@ -73,7 +77,7 @@ pub(super) const fn layouts() -> [super::LayoutRow; 1] {
 mod tests {
     use super::{RootBacking, root_blocks};
     use auctioneer_openrtb::types::bid_request::BidRequest;
-    use auctioneer_provider::general::{GeneralError, RootBlocks};
+    use auctioneer_provider::general::{GeneralError, MalformedBlockingField, RootBlocks};
     use serde_json::{Value, json};
     use std::ptr;
 
@@ -129,30 +133,33 @@ mod tests {
     }
 
     fn assert_absent_facts(facts: &RootBlocks<'_>) {
-        assert_eq!(facts.advertiser_domains, None);
-        assert_eq!(facts.app_bundles, None);
-        assert_eq!(facts.categories, None);
-        assert_eq!(facts.taxonomy, None);
+        assert_eq!(facts.advertiser_domains.unwrap(), None);
+        assert_eq!(facts.app_bundles.unwrap(), None);
+        assert_eq!(facts.categories.unwrap(), None);
+        assert_eq!(facts.taxonomy.unwrap(), None);
     }
 
     fn assert_empty_facts(facts: &RootBlocks<'_>) {
-        assert_eq!(facts.advertiser_domains, Some([].as_slice()));
-        assert_eq!(facts.app_bundles, Some([].as_slice()));
-        assert_eq!(facts.categories, Some([].as_slice()));
-        assert_eq!(facts.taxonomy, None);
+        assert_eq!(facts.advertiser_domains.unwrap(), Some([].as_slice()));
+        assert_eq!(facts.app_bundles.unwrap(), Some([].as_slice()));
+        assert_eq!(facts.categories.unwrap(), Some([].as_slice()));
+        assert_eq!(facts.taxonomy.unwrap(), None);
     }
 
     fn assert_populated_facts(facts: &RootBlocks<'_>, populated: &BidRequest) {
-        let domains = facts.advertiser_domains.unwrap();
+        let domains = facts.advertiser_domains.unwrap().unwrap();
         assert_eq!(domains, ["fake_first.example", "fake_second.example"]);
-        assert_eq!(facts.app_bundles, Some(["fake_app"].as_slice()));
-        assert_eq!(facts.categories, Some(["fake_caf\u{e9}"].as_slice()));
-        assert_eq!(facts.taxonomy, Some(3));
+        assert_eq!(facts.app_bundles.unwrap(), Some(["fake_app"].as_slice()));
+        assert_eq!(
+            facts.categories.unwrap(),
+            Some(["fake_caf\u{e9}"].as_slice())
+        );
+        assert_eq!(facts.taxonomy.unwrap(), Some(3));
         assert_eq!(domains.len(), 2);
         for (field, values) in [
             ("badv", domains),
-            ("bapp", facts.app_bundles.unwrap()),
-            ("bcat", facts.categories.unwrap()),
+            ("bapp", facts.app_bundles.unwrap().unwrap()),
+            ("bcat", facts.categories.unwrap().unwrap()),
         ] {
             assert_borrowed(values, &populated.other[field]);
         }
@@ -160,11 +167,14 @@ mod tests {
 
     fn assert_capacity_neighbor(facts: &RootBlocks<'_>) {
         assert_eq!(
-            facts.advertiser_domains,
+            facts.advertiser_domains.unwrap(),
             Some(["fake_domain.example"].as_slice())
         );
-        assert_eq!(facts.app_bundles, Some(["fake_app"].as_slice()));
-        assert_eq!(facts.categories, Some(["fake_category"].as_slice()));
+        assert_eq!(facts.app_bundles.unwrap(), Some(["fake_app"].as_slice()));
+        assert_eq!(
+            facts.categories.unwrap(),
+            Some(["fake_category"].as_slice())
+        );
     }
 
     #[test]
@@ -191,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn root_facts_refuse_each_malformed_string_field_with_same_field_positives() {
+    fn root_facts_mark_each_malformed_string_field_with_same_field_positives() {
         for field in ["badv", "bapp", "bcat"] {
             for malformed in [
                 Value::Null,
@@ -209,10 +219,14 @@ mod tests {
                 valid[field] = json!(["fake_valid"]);
                 let valid_input = request(valid);
                 let mut storage = backing([2, 2, 2]);
-                assert_eq!(
-                    root_blocks(&invalid_input, &mut storage).err(),
-                    Some(GeneralError::InvalidAction)
-                );
+                let facts = root_blocks(&invalid_input, &mut storage).unwrap();
+                let actual = match field {
+                    "badv" => facts.advertiser_domains,
+                    "bapp" => facts.app_bundles,
+                    "bcat" => facts.categories,
+                    _ => panic!("unknown root fixture field"),
+                };
+                assert_eq!(actual, Err(MalformedBlockingField));
                 assert_empty(&storage);
                 assert_eq!(serde_json::to_value(&invalid_input).unwrap(), before);
                 let facts = root_blocks(&valid_input, &mut storage).unwrap();
@@ -222,7 +236,7 @@ mod tests {
                     "bcat" => facts.categories,
                     _ => panic!("unknown root fixture field"),
                 };
-                assert_eq!(actual, Some(["fake_valid"].as_slice()));
+                assert_eq!(actual.unwrap(), Some(["fake_valid"].as_slice()));
             }
         }
     }
@@ -243,8 +257,8 @@ mod tests {
                 let input = request(document);
                 let mut storage = backing([0, 0, 1]);
                 let facts = root_blocks(&input, &mut storage).unwrap();
-                assert_eq!(facts.categories.map(<[_]>::len), expected_count);
-                assert_eq!(facts.taxonomy, Some(code));
+                assert_eq!(facts.categories.unwrap().map(<[_]>::len), expected_count);
+                assert_eq!(facts.taxonomy.unwrap(), Some(code));
             }
             for malformed in [
                 Value::Null,
@@ -260,17 +274,15 @@ mod tests {
                 document["cattax"] = malformed;
                 let input = request(document);
                 let mut storage = backing([0, 0, 1]);
-                assert_eq!(
-                    root_blocks(&input, &mut storage).err(),
-                    Some(GeneralError::InvalidAction)
-                );
-                assert_empty(&storage);
+                let facts = root_blocks(&input, &mut storage).unwrap();
+                assert_eq!(facts.taxonomy, Err(MalformedBlockingField));
+                assert_eq!(facts.categories.unwrap().map(<[_]>::len), expected_count);
             }
             let input = request(fields);
             let mut storage = backing([0, 0, 1]);
             let facts = root_blocks(&input, &mut storage).unwrap();
-            assert_eq!(facts.categories.map(<[_]>::len), expected_count);
-            assert_eq!(facts.taxonomy, None);
+            assert_eq!(facts.categories.unwrap().map(<[_]>::len), expected_count);
+            assert_eq!(facts.taxonomy.unwrap(), None);
         }
     }
 

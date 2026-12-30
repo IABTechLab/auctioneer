@@ -197,12 +197,10 @@ fn validate_modules(
             .any(|(_, names)| !names.is_empty());
     let unavailable = || AuctionFailureReason::Unavailable("module execution is unavailable");
     let resources = if active {
-        Some(
-            services
-                .resources
-                .module_resources()
-                .ok_or_else(unavailable)?,
-        )
+        Some(services.resources.module_resources().ok_or_else(|| {
+            log::warn!(target: "auctioneer::modules", "module_qualification_unavailable");
+            unavailable()
+        })?)
     } else {
         None
     };

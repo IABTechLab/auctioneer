@@ -240,6 +240,10 @@ pub async fn run_auction(
     if let Some(resolved) = request_modules.rejection(ctx.clock) {
         let mut warnings = collect_prebid_warnings(req, &mut privacy, &mut bookkeeping)?;
         warnings.append(&mut request_modules.warnings);
+        if debug_permission == DebugPermission::AccountDenied {
+            bookkeeping.warning("debug disabled for account")?;
+            warnings.push(account_denied_warning());
+        }
         fold_prefanout_bookkeeping(
             BTreeMap::new(),
             disabled_bidder_warnings,
@@ -247,6 +251,12 @@ pub async fn run_auction(
             Vec::new(),
             &mut bundles,
         );
+        if let Some(receipt) = ctx.response_reservation {
+            receipt.ensure_capacity(
+                ChargeKind::Response,
+                resource::with_debug(bookkeeping.retained_peak()?, max_calls)?,
+            )?;
+        }
         let response = ResponseInput {
             bidder_visible_tmax_ms: resolved.bidder_visible_tmax_ms,
             auction_timestamp_ms: auction_timestamp(ctx),
@@ -411,6 +421,7 @@ pub async fn run_auction(
         .with_outer_deadline(ctx.outer_deadline),
     };
     let bidder_visible_tmax_ms = resolved.bidder_visible_tmax_ms;
+    let construction_tmax = enriched_construction.for_bidders(&resolved);
     let deadline = resolved.deadline;
     let mut debug = AuctionDebug {
         permission: debug_permission,
@@ -490,6 +501,9 @@ pub async fn run_auction(
     };
 
     for pbr in &mut capped {
+        if !enriched_construction.permits_construction() {
+            break;
+        }
         if ctx.clock.now_monotonic() >= deadline.deadline_at {
             break;
         }
@@ -507,7 +521,7 @@ pub async fn run_auction(
             effective_request,
             pbr,
             gpc,
-            &resolved,
+            &construction_tmax,
             projection,
             &mut make_requests_output,
             receiver_stage,
@@ -582,7 +596,7 @@ pub async fn run_auction(
         plan,
         bidder_pairs,
         gpc,
-        &resolved,
+        &construction_tmax,
         &mut bundles,
         &mut debug,
     )?;
@@ -623,8 +637,9 @@ pub async fn run_auction(
     append_bidder_debug_warnings(debug.permission, &slots, aliases, ctx.bidders, &mut bundles);
     let expected_results = calls.len();
 
-    if let Some(stamp) = enriched_construction
-        && stamp.check_dispatch(ctx.clock.now_monotonic()).is_err()
+    if enriched_construction
+        .check_dispatch(ctx.clock.now_monotonic())
+        .is_err()
     {
         drop(calls);
         drop(slots);

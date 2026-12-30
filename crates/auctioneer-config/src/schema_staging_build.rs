@@ -1371,6 +1371,7 @@ const MODULE_MODEL_SOURCES: &[&str] = &[
     "crates/auctioneer-exchange/src/general/view.rs",
     "crates/auctioneer-exchange/src/general/root.rs",
     "crates/auctioneer-exchange/src/general/impression.rs",
+    "crates/auctioneer-exchange/src/general/selection.rs",
     "crates/auctioneer-exchange/src/enrichment/mod.rs",
     "crates/auctioneer-exchange/src/enrichment/execution.rs",
     "crates/auctioneer-exchange/src/enrichment/contextual.rs",

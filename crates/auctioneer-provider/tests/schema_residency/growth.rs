@@ -132,6 +132,7 @@ const MODULE_SEAM_SOURCES: &[(&str, &[u8])] = measurement_sources!(
     "crates/auctioneer-exchange/src/general/view.rs",
     "crates/auctioneer-exchange/src/general/root.rs",
     "crates/auctioneer-exchange/src/general/impression.rs",
+    "crates/auctioneer-exchange/src/general/selection.rs",
     "crates/auctioneer-exchange/src/enrichment/mod.rs",
     "crates/auctioneer-exchange/src/enrichment/execution.rs",
     "crates/auctioneer-exchange/src/enrichment/contextual.rs",
@@ -2660,7 +2661,7 @@ mod tests {
             assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
         }
         assert_eq!(files.len(), 24);
-        assert_eq!(MODULE_SEAM_SOURCES.len(), 19);
+        assert_eq!(MODULE_SEAM_SOURCES.len(), 20);
         for &(path, bytes) in MODULE_SEAM_SOURCES {
             assert!(files.insert(path.to_owned(), file_witness(bytes)).is_none());
         }

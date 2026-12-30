@@ -12,7 +12,7 @@ use crate::general::execution::{
     FinalOutcome, GeneralExecution, GeneralExecutionError, GeneralExecutionInput, GeneralWarning,
     GeneralWarningKind, ProcessedDecision, ReceiverOutcome, ScopedBid,
 };
-use crate::module_timing::{EnrichedConstruction, request_stage_cutoff};
+use crate::module_timing::{EnrichedConstruction, ModuleTimingError, request_stage_cutoff};
 use crate::response::{BidderResultBundle, ErrorEntry};
 use crate::scrub::decision::Disclosure;
 use crate::split::BidderParticipation;
@@ -94,29 +94,18 @@ pub(super) fn capture_host(
             .with_outer_deadline(ctx.outer_deadline)
             .deadline;
             let selection = input.selection();
-            let request_stage = !selection.enrichment.is_empty()
-                || selection.general.is_some_and(|checked| {
-                    [
-                        GeneralStage::ProcessedAuctionRequest,
-                        GeneralStage::BidderRequest,
-                    ]
-                    .iter()
-                    .any(|stage| !checked.for_stage(*stage).is_empty())
-                });
-            let timing = if request_stage {
-                Some(input.request_timing().ok_or_else(|| {
-                    AuctionError::Internal("module request window unavailable".into())
-                })?)
-            } else {
-                None
-            };
             let window = HostReadWindow::new(
                 ctx.clock,
                 deadline,
-                timing,
+                None,
                 input.resources().envelope().maximum_sync_duration,
             )?;
-            ModuleHostSnapshot::capture(selection, ctx.host_restrictions, window)
+            ModuleHostSnapshot::capture(
+                selection,
+                ctx.host_restrictions,
+                window,
+                input.request_timing(),
+            )
         })
         .transpose();
     match result {
@@ -182,7 +171,7 @@ pub(super) struct RequestModuleState<'view> {
 
 /// Existing owned stage results only; nothing borrows the caller's request root.
 pub(super) struct RequestModuleOutput<'run, 'budget> {
-    pub construction: Option<EnrichedConstruction>,
+    pub construction: EnrichmentConstruction,
     pub warnings: Vec<ErrorEntry>,
     pub tmax: Option<TmaxResolution>,
     pub general: Option<Box<GeneralExecution<'run, 'budget>>>,
@@ -191,10 +180,42 @@ pub(super) struct RequestModuleOutput<'run, 'budget> {
     pub reject_general: bool,
 }
 
+/// A skipped optional stage is not a failed construction window. In particular,
+/// the latter cannot silently return to the unstamped bidder dispatch path.
+pub(super) enum EnrichmentConstruction {
+    Skipped,
+    Ready(EnrichedConstruction),
+    WindowUnavailable,
+}
+
+impl EnrichmentConstruction {
+    pub(super) fn permits_construction(&self) -> bool {
+        !matches!(self, Self::WindowUnavailable)
+    }
+
+    pub(super) fn for_bidders(&self, original: &TmaxResolution) -> TmaxResolution {
+        TmaxResolution {
+            bidder_visible_tmax_ms: match self {
+                Self::Ready(stamp) => stamp.bidder_visible_tmax_ms(),
+                Self::Skipped | Self::WindowUnavailable => original.bidder_visible_tmax_ms,
+            },
+            deadline: original.deadline,
+        }
+    }
+
+    pub(super) fn check_dispatch(self, now: MonotonicInstant) -> Result<(), ModuleTimingError> {
+        match self {
+            Self::Skipped => Ok(()),
+            Self::Ready(stamp) => stamp.check_dispatch(now).map(|_tmax| ()),
+            Self::WindowUnavailable => Err(ModuleTimingError::WindowUnavailable),
+        }
+    }
+}
+
 impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
     pub(super) fn new() -> Self {
         Self {
-            construction: None,
+            construction: EnrichmentConstruction::Skipped,
             warnings: Vec::new(),
             tmax: None,
             general: None,
@@ -314,7 +335,7 @@ impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
         else {
             return Ok(());
         };
-        let resolved = self.tmax.as_mut().ok_or_else(unavailable)?;
+        let resolved = self.tmax.as_ref().ok_or_else(unavailable)?;
         if ctx.clock.now_monotonic() >= resolved.deadline.deadline_at {
             return Ok(());
         }
@@ -351,7 +372,8 @@ impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
         {
             Ok(outcome) => outcome,
             Err(
-                error @ (EnrichmentExecutionError::CapacityUnavailable
+                error @ (EnrichmentExecutionError::Unavailable
+                | EnrichmentExecutionError::CapacityUnavailable
                 | EnrichmentExecutionError::WindowUnavailable
                 | EnrichmentExecutionError::Expired),
             ) => EnrichmentOutcome {
@@ -359,9 +381,7 @@ impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
                 ..EnrichmentOutcome::default()
             },
             Err(
-                EnrichmentExecutionError::Unavailable
-                | EnrichmentExecutionError::InvalidInput
-                | EnrichmentExecutionError::ClockRegressed,
+                EnrichmentExecutionError::InvalidInput | EnrichmentExecutionError::ClockRegressed,
             ) => return Err(unavailable()),
         };
         self.construction = finish_enrichment(
@@ -379,12 +399,13 @@ impl<'run, 'budget: 'run> RequestModuleOutput<'run, 'budget> {
 fn finish_enrichment(
     ctx: &AuctionContext<'_>,
     timing: ModuleRequestTiming,
-    resolved: &mut TmaxResolution,
+    resolved: &TmaxResolution,
     outcome: EnrichmentOutcome,
     bookkeeping: &mut BookkeepingBudget,
     warnings: &mut Vec<ErrorEntry>,
-) -> Result<Option<EnrichedConstruction>, AuctionError> {
-    for _warning in outcome.warnings {
+) -> Result<EnrichmentConstruction, AuctionError> {
+    for warning in outcome.warnings {
+        log::warn!(target: warning.owner, "enrichment_contribution_discarded: {:?}", warning.kind);
         let message = "enrichment module contribution discarded";
         bookkeeping.warning(message)?;
         warnings.push(ErrorEntry {
@@ -404,18 +425,29 @@ fn finish_enrichment(
         });
     }
     if outcome.invoked && ctx.clock.now_monotonic() < resolved.deadline.deadline_at {
-        let stamp = EnrichedConstruction::at_entry(
+        let stamp = match EnrichedConstruction::at_entry(
             resolved.deadline.deadline_at,
             ctx.clock.now_monotonic(),
             Duration::from_millis(timing.minimum_bidder_window_ms),
             Duration::from_millis(timing.construction_allowance_ms),
             resolved.bidder_visible_tmax_ms,
-        )
-        .map_err(|_error| unavailable())?;
-        resolved.bidder_visible_tmax_ms = stamp.bidder_visible_tmax_ms();
-        return Ok(Some(stamp));
+        ) {
+            Ok(stamp) => stamp,
+            Err(ModuleTimingError::WindowUnavailable) => {
+                let message = "enrichment bidder window unavailable";
+                bookkeeping.warning(message)?;
+                warnings.push(ErrorEntry {
+                    code: 10999,
+                    message: message.into(),
+                });
+                return Ok(EnrichmentConstruction::WindowUnavailable);
+            }
+            Err(ModuleTimingError::Expired) => return Ok(EnrichmentConstruction::Skipped),
+            Err(_) => return Err(unavailable()),
+        };
+        return Ok(EnrichmentConstruction::Ready(stamp));
     }
-    Ok(None)
+    Ok(EnrichmentConstruction::Skipped)
 }
 
 /// Real host queries consume the same stage window as the later callbacks.
@@ -425,6 +457,13 @@ pub(super) struct HostReadWindow<'a> {
     cutoff: MonotonicInstant,
     last: MonotonicInstant,
     maximum_sync_duration: Duration,
+}
+
+#[derive(Debug)]
+enum HostReadFailure {
+    WindowUnavailable,
+    ClockRegressed,
+    SyncDurationExceeded,
 }
 
 impl<'a> HostReadWindow<'a> {
@@ -456,10 +495,13 @@ impl<'a> HostReadWindow<'a> {
         })
     }
 
-    fn sample(&mut self) -> Result<MonotonicInstant, AuctionError> {
+    fn sample(&mut self) -> Result<MonotonicInstant, HostReadFailure> {
         let now = self.clock.now_monotonic();
-        if now < self.last || now >= self.cutoff {
-            return Err(unavailable());
+        if now < self.last {
+            return Err(HostReadFailure::ClockRegressed);
+        }
+        if now >= self.cutoff {
+            return Err(HostReadFailure::WindowUnavailable);
         }
         self.last = now;
         Ok(now)
@@ -469,15 +511,15 @@ impl<'a> HostReadWindow<'a> {
         &mut self,
         component: Component<'static>,
         source: Option<&dyn HostRestrictionSource>,
-    ) -> Result<Option<HostRestrictions>, AuctionError> {
+    ) -> Result<Option<HostRestrictions>, HostReadFailure> {
         let started = self.sample()?;
         let answer = source.and_then(|host| host.module_restrictions(component));
         let finished = self.sample()?;
         let elapsed = finished
             .checked_duration_since(started)
-            .ok_or_else(unavailable)?;
+            .ok_or(HostReadFailure::ClockRegressed)?;
         if elapsed > self.maximum_sync_duration {
-            return Err(unavailable());
+            return Err(HostReadFailure::SyncDurationExceeded);
         }
         Ok(answer)
     }
@@ -494,6 +536,7 @@ impl ModuleHostSnapshot {
         selection: &ModuleExecutionSelection<'_>,
         source: Option<&dyn HostRestrictionSource>,
         mut window: HostReadWindow<'_>,
+        request_timing: Option<ModuleRequestTiming>,
     ) -> Result<Self, AuctionError> {
         let stages = [
             GeneralStage::ProcessedAuctionRequest,
@@ -518,22 +561,77 @@ impl ModuleHostSnapshot {
         let mut snapshot = Self {
             entries: Vec::with_capacity(count),
         };
+        let original_deadline = window.cutoff;
         if let Some(plan) = selection.general {
             for stage in stages {
                 for owner in plan.for_stage(stage) {
-                    snapshot.insert(Component::General(owner.key), source, &mut window)?;
+                    let request_stage = [
+                        GeneralStage::ProcessedAuctionRequest,
+                        GeneralStage::BidderRequest,
+                    ]
+                    .iter()
+                    .any(|candidate| {
+                        plan.for_stage(*candidate)
+                            .iter()
+                            .any(|candidate| candidate.key == owner.key)
+                    });
+                    let cutoff = if request_stage {
+                        host_request_cutoff(&window, original_deadline, request_timing, false)
+                    } else {
+                        Some(original_deadline)
+                    };
+                    snapshot.capture_entry(
+                        Component::General(owner.key),
+                        source,
+                        &mut window,
+                        cutoff,
+                    )?;
                 }
             }
         }
         for owner in selection.enrichment {
-            snapshot.insert(Component::Rtd(owner.key), source, &mut window)?;
+            let cutoff = host_request_cutoff(&window, original_deadline, request_timing, true);
+            snapshot.capture_entry(Component::Rtd(owner.key), source, &mut window, cutoff)?;
         }
         for owner in selection.analytics {
-            snapshot.insert(Component::Analytics(owner.key), source, &mut window)?;
+            snapshot.capture_entry(
+                Component::Analytics(owner.key),
+                source,
+                &mut window,
+                Some(original_deadline),
+            )?;
         }
-        window.sample()?;
         snapshot.log_general_host_answers();
         Ok(snapshot)
+    }
+
+    fn capture_entry(
+        &mut self,
+        component: Component<'static>,
+        source: Option<&dyn HostRestrictionSource>,
+        window: &mut HostReadWindow<'_>,
+        cutoff: Option<MonotonicInstant>,
+    ) -> Result<(), AuctionError> {
+        if self
+            .entries
+            .iter()
+            .any(|(earlier, _)| *earlier == component)
+        {
+            return Ok(());
+        }
+        // A failed or slow role-local read is an unavailable answer for this
+        // owner, never a permissive ceiling or a loss of other roles' answers.
+        if let Some(cutoff) = cutoff {
+            window.cutoff = cutoff;
+            match self.insert(component, source, window) {
+                Ok(()) => return Ok(()),
+                Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
+                Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {
+                }
+            }
+        }
+        self.entries.push((component, None));
+        Ok(())
     }
 
     fn log_general_host_answers(&self) {
@@ -557,7 +655,7 @@ impl ModuleHostSnapshot {
         component: Component<'static>,
         source: Option<&dyn HostRestrictionSource>,
         window: &mut HostReadWindow<'_>,
-    ) -> Result<(), AuctionError> {
+    ) -> Result<(), HostReadFailure> {
         if self
             .entries
             .iter()
@@ -569,6 +667,28 @@ impl ModuleHostSnapshot {
         self.entries.push((component, answer));
         Ok(())
     }
+}
+
+fn host_request_cutoff(
+    window: &HostReadWindow<'_>,
+    deadline: MonotonicInstant,
+    timing: Option<ModuleRequestTiming>,
+    enrichment: bool,
+) -> Option<MonotonicInstant> {
+    let timing = timing?;
+    let allowance = Duration::from_millis(timing.construction_allowance_ms);
+    let reserved = if enrichment {
+        allowance.checked_mul(2)?
+    } else {
+        allowance
+    };
+    request_stage_cutoff(
+        deadline,
+        window.last,
+        Duration::from_millis(timing.minimum_bidder_window_ms),
+        reserved,
+    )
+    .ok()
 }
 
 impl HostRestrictionSource for ModuleHostSnapshot {
@@ -936,7 +1056,18 @@ pub(super) fn append_warnings(
             .receiver_index
             .map(|index| scope.receivers.get(index).ok_or_else(invalid_scope))
             .transpose()?;
-        bookkeeping.warning(message)?;
+        if let Err(error) = bookkeeping.warning(message) {
+            if matches!(
+                warning.stage,
+                GeneralStage::RawBidderResponse
+                    | GeneralStage::AllProcessedBidResponses
+                    | GeneralStage::AuctionResponse
+            ) {
+                log::warn!(target: "auctioneer::modules", "general_response_diagnostic_omitted");
+                continue;
+            }
+            return Err(error);
+        }
         let entry = ErrorEntry {
             code: 10999,
             message: message.into(),
@@ -1079,6 +1210,17 @@ pub(super) fn response_stages(
     let plan = input.plan;
     let aliases = input.aliases;
     let request = input.request;
+    if driver.response_reader_active() {
+        for bundle in bundles.values_mut() {
+            bundle.bids.retain(|bid| {
+                let supported = crate::general::execution::candidate_metadata_supported(bid);
+                if !supported {
+                    log::warn!(target: "auctioneer::modules", "general_bid_metadata_invalid");
+                }
+                supported
+            });
+        }
+    }
     let mut identities = candidate_ids(bundles)?;
     let Some(general) = plan.general_plan() else {
         return Err(unavailable());
@@ -1293,19 +1435,27 @@ fn unavailable() -> AuctionError {
 
 #[cfg(test)]
 mod tests {
-    use super::{HostReadWindow, ModuleHostSnapshot, append_final_diagnostics, plans_match};
+    use super::{
+        EnrichmentConstruction, HostReadWindow, ModuleHostSnapshot, OriginalModuleScope,
+        append_final_diagnostics, append_warnings, plans_match,
+    };
     use crate::bookkeeping::BookkeepingBudget;
     use crate::fanout::TmaxSource;
-    use crate::general::execution::{FinalOutcome, GeneralExecutionError};
+    use crate::general::execution::{
+        FinalOutcome, GeneralExecutionError, GeneralWarning, GeneralWarningKind,
+    };
+    use crate::module_timing::{EnrichedConstruction, ModuleTimingError};
     use crate::response::ErrorEntry;
+    use crate::tmax::TmaxResolution;
     use crate::{AuctionDeadline, AuctionError};
-    use auctioneer_config_data::modules::{GeneralStages, ModuleRequestTiming};
+    use auctioneer_config_data::modules::{GeneralStage, GeneralStages, ModuleRequestTiming};
     use auctioneer_privacy::{Component, HostRestrictionSource, HostRestrictions};
     use auctioneer_provider::general::GeneralPlan;
     use auctioneer_provider::module_resources::ModuleExecutionSelection;
     use auctioneer_provider::module_settings::SettingsView;
     use auctioneer_runtime::{Clock as _, FakeClock};
     use std::cell::Cell;
+    use std::collections::BTreeMap;
     use std::ptr;
     use std::time::Duration;
     use time::OffsetDateTime;
@@ -1317,6 +1467,78 @@ mod tests {
     #[test]
     fn plan_identity_accepts_both_absent() {
         assert!(plans_match(None, None));
+    }
+
+    #[test]
+    fn enrichment_stamp_adjusts_only_bidder_copies_not_the_response_echo() {
+        let clock = FakeClock::new(OffsetDateTime::UNIX_EPOCH);
+        let now = clock.now_monotonic();
+        let deadline = now.checked_add(Duration::from_millis(100)).unwrap();
+        let original = TmaxResolution {
+            bidder_visible_tmax_ms: 100,
+            deadline: AuctionDeadline {
+                deadline_at: deadline,
+                source: TmaxSource::Request,
+            },
+        };
+        let stamp = EnrichedConstruction::at_entry(
+            deadline,
+            now.checked_add(Duration::from_millis(25)).unwrap(),
+            Duration::from_millis(17),
+            Duration::from_millis(29),
+            100,
+        )
+        .unwrap();
+        let ready = EnrichmentConstruction::Ready(stamp);
+        let outbound = ready.for_bidders(&original);
+        assert_eq!(outbound.bidder_visible_tmax_ms, 46);
+        assert_eq!(original.bidder_visible_tmax_ms, 100);
+        assert_eq!(outbound.deadline.deadline_at, original.deadline.deadline_at);
+        assert!(!EnrichmentConstruction::WindowUnavailable.permits_construction());
+        assert_eq!(
+            EnrichmentConstruction::WindowUnavailable.check_dispatch(now),
+            Err(ModuleTimingError::WindowUnavailable)
+        );
+        assert!(EnrichmentConstruction::Skipped.permits_construction());
+        assert_eq!(
+            EnrichmentConstruction::Skipped
+                .for_bidders(&original)
+                .bidder_visible_tmax_ms,
+            100
+        );
+        assert_eq!(EnrichmentConstruction::Skipped.check_dispatch(now), Ok(()));
+    }
+
+    #[test]
+    fn response_warning_quota_cannot_veto_a_collected_result() {
+        let scope = OriginalModuleScope {
+            receivers: Vec::new(),
+            entries: Vec::new(),
+        };
+        for stage in [
+            GeneralStage::RawBidderResponse,
+            GeneralStage::AllProcessedBidResponses,
+        ] {
+            for nodes in [7, 8] {
+                let mut budget = BookkeepingBudget::new(1024, nodes).unwrap();
+                let before = budget.retained_peak().unwrap();
+                let warning = GeneralWarning {
+                    owner: "fake_general",
+                    stage,
+                    receiver_index: None,
+                    kind: GeneralWarningKind::CallbackFailed,
+                };
+                let mut bundles = BTreeMap::new();
+                let mut warnings = Vec::new();
+                append_warnings(&[warning], &scope, &mut budget, &mut bundles, &mut warnings)
+                    .unwrap();
+                assert_eq!(warnings.len(), usize::from(nodes == 8));
+                assert!(bundles.is_empty());
+                if nodes == 7 {
+                    assert_eq!(budget.retained_peak().unwrap(), before);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1524,7 +1746,8 @@ mod tests {
             &[],
         );
         let snapshot =
-            ModuleHostSnapshot::capture(&selection, Some(&source), host_window(&clock)).unwrap();
+            ModuleHostSnapshot::capture(&selection, Some(&source), host_window(&clock), None)
+                .unwrap();
         assert!(snapshot.entries.is_empty());
         assert_eq!(snapshot.entries.capacity(), 0);
         assert_eq!(source.calls.get(), 0);

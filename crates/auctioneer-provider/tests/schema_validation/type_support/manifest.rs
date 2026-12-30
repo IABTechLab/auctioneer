@@ -36,7 +36,7 @@ const CALLER_SUPPORT_PATHS: [&str; 5] = [
     "crates/auctioneer-exchange/src/scrub/limits.rs",
 ];
 
-const MODULE_SEAM_PATHS: [&str; 19] = [
+const MODULE_SEAM_PATHS: [&str; 20] = [
     "crates/auctioneer-exchange/src/run/modules.rs",
     "crates/auctioneer-exchange/src/general/mod.rs",
     "crates/auctioneer-exchange/src/general/execution.rs",
@@ -45,6 +45,7 @@ const MODULE_SEAM_PATHS: [&str; 19] = [
     "crates/auctioneer-exchange/src/general/view.rs",
     "crates/auctioneer-exchange/src/general/root.rs",
     "crates/auctioneer-exchange/src/general/impression.rs",
+    "crates/auctioneer-exchange/src/general/selection.rs",
     "crates/auctioneer-exchange/src/enrichment/mod.rs",
     "crates/auctioneer-exchange/src/enrichment/execution.rs",
     "crates/auctioneer-exchange/src/enrichment/contextual.rs",

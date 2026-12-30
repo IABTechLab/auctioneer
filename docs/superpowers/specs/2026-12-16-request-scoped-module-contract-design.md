@@ -105,7 +105,7 @@ The [current bidder implementation rules](https://github.com/IABTechLab/auctione
 are the structural reference. Preserve that guide with the migrated owner and
 update active workspace references during #69. The pure, synchronous
 `GeneralModule` operations are declared in `auctioneer-provider`;
-`EnrichmentProvider` and `AnalyticsProvider` remain to be implemented there.
+`EnrichmentProvider` and `AnalyticsProvider` are implemented in that owner.
 Like `Bidder`,
 they perform no async work, I/O, environment access or secret lookup and expose
 no EdgeZero types. Core composes their accepted plan/services; exchange owns
@@ -614,8 +614,11 @@ Within a stage, list order is execution order; no numeric priority or module
 dependency graph is added. A duplicate in one stage, an undeclared stage, or
 moving an RTD/analytics definition into General rejects policy acceptance. Reject
 unknown or unlinked identities, duplicate entries, role/stage mismatches,
-invalid settings, unqualified target activation and unavailable mandatory host
-capabilities before accepting policy. Disabled components do not execute.
+invalid settings before accepting policy. The shared authoring validator does
+not have the installed host's resource profile: target qualification, funding
+and mandatory host capabilities are checked at serving admission, before
+settings copies, factories, credentials or dispatch. A semantically valid policy
+is not an execution grant. Disabled components do not execute.
 Compiled definitions cannot enable themselves or manufacture resource funding.
 
 Settings have a single typed model and borrowed semantic validation. Do not
@@ -793,8 +796,9 @@ factory type checking and accepted activation remain separate evidence.
 Concrete settings remain generated in the provider build output. Owner-local
 borrowed validators supply semantic rules; manifest settings declarations
 describe field types only. The effective core validator must reject configured
-module work until its actual role, stage, qualification, capabilities and
-funding can be resolved. An intermediate typed parser or empty catalog must
+module work whose actual role, stage or settings cannot be resolved. Serving
+admission independently requires qualification, capabilities and funding. An
+intermediate typed parser or empty catalog must
 never accept a configured module and silently ignore it. Live-controller
 cutover, 2026-12-29: the shared authoring validator accepts valid declarations
 without claiming execution readiness. Empty activation and inactive supplied
@@ -1115,7 +1119,7 @@ existing bounded post-collection processing pass, as specified below.
 | Raw auction request | Excluded: parsing/normalization occur before the authorized typed stage. | No raw JSON/bytes mutation or second decoder. | Existing malformed-input behavior, unchanged. |
 | Processed auction request (`processed_auction_request`) | Exchange after its one privacy resolution and existing denial checks, before RTD; projected normalized media/blocking facts and original requested bidder-entry indices. | Keep; typed blocking additions/fill; intersect/exclude original bidder-entry membership; or explicitly reject auction. | Only a valid explicit rejection rejects the auction; callback errors/timeouts discard the invocation's entire transaction. Engine capacity/window guards remain separate below. |
 | Bidder request (`bidder_request`) | After receiver scrubbing and legacy projection, immediately before a repeated receiver construction-limit check and `schema::admit`, credentials and bidder serialization; only this receiver's projected facts and existing impression indices. Requires #69's approved amendment of the #268 receipt below. | Keep; receiver-local typed blocking additions/fill; or reject that bidder request. No bidder-parameter or request-identity rewrite. | Only valid explicit rejection removes that receiver and its later adapter chunks; valid independent receivers remain. Callback errors/timeouts discard the complete staged invocation and continue on the unchanged receiver. Cases (a)-(c) and original deadline precedence apply below. |
-| Raw bidder response (`raw_bidder_response`) | After the owning adapter's bounded `make_bids` decoding, before normal bid validation, in the existing response-processing pass. The name is PBS terminology, not a raw-body grant. | Keep/reject existing decoded candidate indices using projected domain/category/taxonomy/media/attribute/deal facts; never edit/create a bid. | Only a valid subset mask drops candidates. Callback errors/timeouts discard all staged changes and preserve this receiver's input. |
+| Raw bidder response (`raw_bidder_response`) | After the owning adapter's bounded `make_bids` decoding and the engine's ordinary impression/currency validation, in the existing after-collection response pass. The name is PBS terminology, not a raw-body grant. | Keep/reject existing decoded candidate indices using projected domain/category/taxonomy/media/attribute/deal facts; never edit/create a bid. | Only a valid subset mask drops candidates. Callback errors/timeouts discard all staged changes and preserve this receiver's input. |
 | All processed bid responses (`all_processed_bid_responses`) | After normal validation of the batch, before existing winner/deal/tie selection; declared bounded facts and stable indices of valid candidates. | Keep/reject a subset, preserving order/attribution. No auction rejection, candidate addition, resurrection, price/currency or winner rewrite. | Only a valid mask removes selected candidates. Callback errors/timeouts discard the complete staged mask and keep the existing candidates. |
 | Auction response (`auction_response`) | Supported after engine selection, before serialization; approved bounded final-response facts, not unrestricted creatives. | Observation only. No rejection, replacement winner, bid edit, arbitrary extension or response-header mutation. | None. Callback errors/timeouts produce a fixed engine-owned warning without changing the engine result. |
 | Exitpoint | Excluded: final HTTP writing/completion is the host's immutable boundary. | No General wire/header rewrite or post-response task. Analytics owns its separate declared post-response role. | Existing egress/abandonment semantics, unchanged. |
@@ -1326,8 +1330,8 @@ Stage records expose only these borrowed, engine-prevalidated projections:
 
 | Record | Fields |
 | --- | --- |
-| `RootBlocks` | Optional advertiser-domain, app-bundle and blocked-category slices of borrowed strings, plus optional category taxonomy. Absence remains distinct from present-empty; allowed categories stay engine-internal for the required conflict check. |
-| `BannerBlocks`, `AttributeBlocks` | Optional existing banner-type/attribute slices, or attribute slices for video/audio. |
+| `RootBlocks` | Per-field absent/present/malformed advertiser-domain, app-bundle, blocked-category and taxonomy facts. Valid string payloads are borrowed. Absence remains distinct from present-empty and malformed; allowed categories stay engine-internal for the required conflict check. |
+| `BannerBlocks`, `AttributeBlocks` | Per-field absent/present/malformed banner-type/attribute facts, or attribute facts for existing video/audio. |
 | `ImpressionFacts` | Original impression index, optional existing banner/video/audio blocking facts and native-format presence. No media object can be created through this view. |
 | `ReceiverFacts`, `RequestedEntryFacts` | Original receiver/plan index and requested/canonical names; each requested entry is one existing receiver/impression membership with its own stable entry index and original impression index. No alias lookup or replacement identity is exposed. |
 | `CandidateFacts` | Stable candidate index, original receiver/impression attribution, media type, optional domain/category/taxonomy/attribute facts and optional deal id. No price, currency, creative, notification URL, extension map or raw response. |
@@ -1337,28 +1341,45 @@ Stage records expose only these borrowed, engine-prevalidated projections:
 | `FinalFacts` | Selected-candidate facts only; not a mutable response, winner selector or whole bid object. |
 
 Codes use `i64` representation, not a new numerical range or protocol policy.
-Read-only codes must already be validated by the owning projection. Proposed
+Bid metadata accepts unknown integer enum values rather than reusing the
+stricter blocking-write allowlist. Wrong JSON types reject only the affected
+bid; null optional metadata is treated as absent for Prebid compatibility.
+Empty arrays and correctly typed strings are not whole-auction failures.
+This follows OpenRTB 2.6 section 2.6's unknown-enum tolerance; malformed-type
+recovery and null compatibility are the maintainer-approved local policy,
+not an OpenRTB mandate. A response observer cannot veto an already selected
+result; this shape admission precedes selection. Proposed
 codes below remain untrusted proposals until the engine's existing-shape,
 semantic, scope and capacity checks succeed. No `serde_json::Value`, arbitrary
 field path or request object appears in this API. The proposed typed
 protected-data extension below supersedes the original absence of protected
-getters; until that extension is reviewed and integrated, these initial
-records do not satisfy protected-access acceptance.
+getters and is implemented through the request-scoped controllers. Its
+physical qualification remains with the existing adapter owners.
+
+Maintainer clarification, 2026-12-29: a malformed untouched publisher field
+does not prevent a mask/reject-only hook from running. Each projected blocking
+field uses `BlockingField<T>`: `Ok(None)` is absent, `Ok(Some(..))` is present
+(including empty), and `Err(MalformedBlockingField)` is malformed. Retained
+own-blocking state preserves the same distinction. A proposed change targeting
+a malformed field still fails the existing atomic patch validation; a valid
+sibling field is neither erased nor recast as absent.
 
 The literal record fields and borrowing forms are:
 
 ```rust
+struct MalformedBlockingField;
+type BlockingField<T> = Result<Option<T>, MalformedBlockingField>;
 struct RootBlocks<'a> {
-    advertiser_domains: Option<&'a [&'a str]>,
-    app_bundles: Option<&'a [&'a str]>,
-    categories: Option<&'a [&'a str]>,
-    taxonomy: Option<i64>,
+    advertiser_domains: BlockingField<&'a [&'a str]>,
+    app_bundles: BlockingField<&'a [&'a str]>,
+    categories: BlockingField<&'a [&'a str]>,
+    taxonomy: BlockingField<i64>,
 }
 struct BannerBlocks<'a> {
-    types: Option<&'a [i64]>,
-    attributes: Option<&'a [i64]>,
+    types: BlockingField<&'a [i64]>,
+    attributes: BlockingField<&'a [i64]>,
 }
-struct AttributeBlocks<'a> { attributes: Option<&'a [i64]> }
+struct AttributeBlocks<'a> { attributes: BlockingField<&'a [i64]> }
 struct ImpressionFacts<'a> {
     original_index: usize,
     banner: Option<BannerBlocks<'a>>,
@@ -2744,6 +2765,18 @@ below. #69 owns the minimum and allowance values and their validation, not
 numbers invented here. Qualified synchronous work remains bounded; a timer
 is not a promise to preempt arbitrary Rust execution.
 
+Maintainer timing decision, 2026-12-29: use that same existing allowance `R`
+as an additional enrichment timeout-completion guard band. Enrichment and its
+host reads stop at `D - M - 2R`, leaving `R` for bounded timeout completion,
+`R` for construction, and minimum bidder window `M`. General request stages
+retain `D - M - R`. No new setting, default or numerical reservation is added.
+If the initial enrichment window is unavailable, or its own host answer is
+missing/too slow, skip uninvoked enrichment with a fixed warning, keep the
+original tmax, and continue bidders. A recipient read failure cannot erase
+another role's accepted answer. Clock regression remains an engine refusal.
+If an invoked stage genuinely loses its construction/bidder window, use a
+typed no-dispatch/no-bid path, not Internal and not an unstamped fallback.
+
 If at least one authorized enrichment module was actually invoked, compute
 outbound bidder `tmax` once at **construction entry**: after the last RTD
 commit/discard, before receiver construction, General bidder-request hooks,
@@ -2775,6 +2808,11 @@ request/default bidder `tmax`, including its current host-cap behavior. No
 positive window means no dispatch; rounding cannot advertise extra time.
 Tests vary enrichment, construction, credential delay and the final fence
 independently, and separately prove the unchanged no-enrichment path.
+
+The lowered construction stamp belongs only to outbound bidder copies and
+their transport timeout calculation. The original request/default stamp is
+retained separately for response `ext.tmaxrequest`; enrichment does not rewrite
+that echo.
 
 #### Pure timing arithmetic (implementation, 2026-12-19)
 

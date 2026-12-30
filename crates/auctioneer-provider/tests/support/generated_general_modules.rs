@@ -115,7 +115,7 @@ mod tests {
             "String",
             "RetainedBlocking",
             "Usize",
-            "CandidateBacking",
+            "CandidateBackingSlot",
             "CandidateFacts",
             "Bool",
             "BlockingBacking",
@@ -400,7 +400,7 @@ mod tests {
                 model.vector("ImpressionFacts", 1)?,
             ])?;
             add([
-                model.vector("CandidateBacking", count)?,
+                model.vector("CandidateBackingSlot", count)?,
                 model.vector("CandidateFacts", count)?,
                 times(2, model.vector("Bool", count)?)?,
                 model.vector("Usize", count)?,
@@ -412,7 +412,7 @@ mod tests {
 
         fn final_view(model: &Layouts<'_>) -> Result<u64, Failure> {
             add([
-                model.vector("CandidateBacking", 1)?,
+                model.vector("CandidateBackingSlot", 1)?,
                 model.vector("CandidateFacts", 1)?,
                 model.vector("Bool", 1)?,
             ])
@@ -1046,6 +1046,7 @@ mod tests {
                 "FakeAnalyticsProgram",
                 "OutboundBuildError",
                 "AcceptedRequest",
+                "PendingFinalizedModuleCall",
                 "BidderHttpRequest",
                 "BidderCall",
                 "BidderCallResult",
@@ -1080,7 +1081,9 @@ mod tests {
             use auctioneer_provider::test_support::fake_enrichment::{
                 FakeEnrichmentProgram, FakeEnrichmentSettingsView,
             };
-            use auctioneer_provider::{AcceptedRequest, BidderHttpRequest, OutboundBuildError};
+            use auctioneer_provider::{
+                AcceptedRequest, BidderHttpRequest, CallReservation, OutboundBuildError,
+            };
             use std::future::Ready;
             let warning = enrichment_warning
                 .filter(|row| row.name == "EnrichmentWarning")
@@ -1111,6 +1114,7 @@ mod tests {
                 native::<FakeAnalyticsProgram>("FakeAnalyticsProgram")?,
                 native::<OutboundBuildError>("OutboundBuildError")?,
                 native::<AcceptedRequest<'static>>("AcceptedRequest")?,
+                native::<(BidderCall, CallReservation<'static>)>("PendingFinalizedModuleCall")?,
                 native::<BidderHttpRequest>("BidderHttpRequest")?,
                 native::<BidderCall>("BidderCall")?,
                 native::<BidderCallResult>("BidderCallResult")?,
@@ -1191,6 +1195,7 @@ mod tests {
                 fake_box,
                 model.vector("OutboundBuildError", errors)?,
                 model.collect("AcceptedRequest", 1)?,
+                model.collect("PendingFinalizedModuleCall", 1)?,
                 model.collect("BidderHttpRequest", 1)?,
                 model.vector("BidderCall", 1)?,
                 model.vector("BidderCallResult", 1)?,
@@ -2610,8 +2615,7 @@ mod tests {
             pub ip_archive_sha256: &'static str,
             pub ip_capture_tree: &'static str,
             pub execution: SimulatedExecutionFacts,
-            pub reviewed_root_lock: [u8; 32],
-            pub root_lock_matches_capture: bool,
+            pub reviewed_layout_dependencies: [u8; 32],
         }
 
         // Explicit bounded-test-host assumptions, not measurements, estimates from
@@ -2647,8 +2651,7 @@ mod tests {
                     || self.ip_archive_sha256
                         != "289bb7ff13dd10460bfe67b27bd888ed3b4b36da3f8f4793d449c56a708d32c5"
                     || self.ip_capture_tree != "64605fe852296f7443b8208e25e536d922aeb869"
-                    || self.reviewed_root_lock == [0; 32]
-                    || !self.root_lock_matches_capture
+                    || self.reviewed_layout_dependencies == [0; 32]
                 {
                     return Err(Failure::UnsupportedCorpus);
                 }
@@ -2719,8 +2722,7 @@ mod tests {
                 },
                 ip_archive_sha256: "289bb7ff13dd10460bfe67b27bd888ed3b4b36da3f8f4793d449c56a708d32c5",
                 ip_capture_tree: "64605fe852296f7443b8208e25e536d922aeb869",
-                reviewed_root_lock: id::ROOT_LOCK,
-                root_lock_matches_capture: id::ROOT_LOCK_MATCHES_CAPTURE,
+                reviewed_layout_dependencies: id::LAYOUT_DEPENDENCIES,
                 execution: SimulatedExecutionFacts {
                     // Explicit test-host assumptions, not estimates, storage
                     // charges, timing-derived values or physical certificates.
@@ -3086,6 +3088,19 @@ mod tests {
                 assert_eq!(ledger.in_use(), total);
                 assert_eq!(gate.in_use(), 1);
                 let growth = preparation_peak.checked_add(execution_peak).unwrap();
+                // Stronger than the original whole-auction checks below: no
+                // Config/Ingress/Privacy/Outbound/Response charge can conceal a
+                // missing Context reserve. The bound is the source ledger, not
+                // a fitted multiple of this observation.
+                assert!(growth > 0);
+                assert!(
+                    growth
+                        <= self
+                            .profile
+                            .inputs()
+                            .catalog_costs
+                            .context_per_auction_bytes
+                );
                 println!(
                     "finite General allocation: growth={growth}; non_context={}; context={}",
                     total
@@ -3175,6 +3190,154 @@ mod tests {
                 usize::from(usize::from(final_selected) != final_count)
             );
             completed.finish(CompletionStatus::Success);
+        }
+
+        pub(super) fn direct_host_boundary(binding: &NativeBinding<'_>) {
+            use auctioneer_core::config::module_settings::RuntimeModuleSettings;
+            use auctioneer_exchange::context::{ModuleExecutionInput, RequestConstructionLimits};
+            use auctioneer_exchange::scrub::DisclosureAudit;
+            use auctioneer_exchange::{
+                AccountSource, AliasMap, AuctionContext, AuctionPlan, BootEnvelope,
+                ResolvedAccount, ResolvedAliases, run_auction,
+            };
+            use auctioneer_openrtb::{PrepareLimits, prepare};
+            use auctioneer_provider::BidderName;
+            use auctioneer_provider::general::{self, GeneralPlan};
+            use auctioneer_provider::module_resources::ModuleExecutionSelection;
+            use auctioneer_provider::test_support::fake_general::settings_constructions;
+            use auctioneer_runtime::ChargeKind;
+            use std::collections::{BTreeMap, BTreeSet};
+            for with_host in [false, true] {
+                let logs = super::finite_tcf::LogScope::new();
+                let corpus = GeneralCorpus::new(Case::Receiver).unwrap();
+                corpus.admit().unwrap();
+                let profile = install(&corpus, NativeEvidence::Reviewed(binding)).unwrap();
+                let host = Host::new(profile);
+                let (raw, policy) = corpus.into_parts();
+                let limits = host.profile.inputs().limits;
+                let normalized = prepare(
+                    raw,
+                    &RequestHeaders::default(),
+                    &PrepareLimits {
+                        max_impressions: u32::from(limits.max_impressions_per_auction),
+                        max_copied_header_bytes: limits.max_copied_header_bytes,
+                    },
+                )
+                .unwrap();
+                let settings = RuntimeModuleSettings::project(&policy);
+                let checked =
+                    GeneralPlan::try_new(&policy.general, general::registrations()).unwrap();
+                let mut aliases = AliasMap::default();
+                aliases
+                    .bases
+                    .insert(BidderName::new("fake_alias"), BidderName::new("fake_aaa"));
+                let plan = AuctionPlan::new(
+                    ResolvedAliases::wrap(aliases),
+                    BTreeSet::new(),
+                    BTreeMap::new(),
+                    BTreeMap::new(),
+                )
+                .with_boot_envelope(BootEnvelope {
+                    max_transport_bytes: limits.max_transport_bytes,
+                    max_decoded_bytes: limits.max_decoded_bytes,
+                    construction_costs: host.profile.inputs().construction_costs,
+                })
+                .with_general_plan(checked);
+                let input = ModuleExecutionInput::try_new(
+                    host.profile.module_resources().unwrap(),
+                    ModuleExecutionSelection::new(
+                        settings.as_view(),
+                        plan.general_plan(),
+                        &[],
+                        &[],
+                    ),
+                    policy.request_timing,
+                    None,
+                )
+                .unwrap();
+                let charges = host.profile.derived().auction_charges;
+                let ledger = Arc::new(AuctionBudget::new(charges.total().unwrap()));
+                let gate = AdmissionGate::new(limits.max_concurrent_auctions);
+                let permit = gate.try_acquire().unwrap();
+                let receipts = charges.prepay_owned(&ledger).unwrap();
+                let account = ResolvedAccount {
+                    id: "fake_account".to_owned(),
+                    source: AccountSource::Provided,
+                    config: auctioneer_config_data::product_account_default(),
+                };
+                let mut context = AuctionContext::with_request_start(
+                    host.clock.now_monotonic(),
+                    auctioneer_config_data::product_host_default(),
+                    &account,
+                    bidder_fixture::registry(),
+                    &host.fanout,
+                    &host.clock,
+                    &host.rng,
+                    GvlStore::baked(),
+                    Gcl::baked(),
+                    host.clock.now(),
+                    true,
+                );
+                context.bidder_bindings = &host.bindings;
+                context.modules = Some(&input);
+                context.projection_reservation = receipts
+                    .iter()
+                    .find(|row| row.kind() == ChargeKind::Projection);
+                context.response_reservation = receipts
+                    .iter()
+                    .find(|row| row.kind() == ChargeKind::Response);
+                context.construction_limits = Some(RequestConstructionLimits {
+                    max_nodes: u64::from(limits.max_parsed_nodes),
+                    max_serialized_bytes: limits.inbound_request_bytes,
+                    reusable_scratch_bytes: host
+                        .profile
+                        .inputs()
+                        .construction_costs
+                        .reusable_scratch_bytes,
+                    retained_per_scope_bytes: host
+                        .profile
+                        .inputs()
+                        .construction_costs
+                        .retained_per_scope_bytes,
+                });
+                context.host_restrictions = with_host.then_some(
+                    &UnrestrictedHostRestrictions as &dyn auctioneer_privacy::HostRestrictionSource,
+                );
+                let before_factories = settings_constructions();
+                let result = block_on(run_auction(
+                    &normalized,
+                    &context,
+                    &plan,
+                    &mut DisclosureAudit::default(),
+                ))
+                .unwrap();
+                assert_eq!(result.is_general_rejected(), !with_host);
+                assert_eq!(result.selected_bid(0).is_some(), with_host);
+                assert_eq!(host.fanout.calls.load(Ordering::SeqCst) != 0, with_host);
+                if with_host {
+                    assert!(settings_constructions() > before_factories);
+                } else {
+                    assert_eq!(settings_constructions(), before_factories);
+                }
+                assert_eq!(logs.counts().missing, usize::from(!with_host));
+                assert_eq!(
+                    result
+                        .response_material()
+                        .prebid_warnings
+                        .iter()
+                        .filter(|warning| warning.message == "debug disabled for account")
+                        .count(),
+                    1
+                );
+                assert_eq!(ledger.in_use(), charges.total().unwrap());
+                drop(result);
+                drop(context);
+                drop(receipts);
+                assert_eq!(ledger.in_use(), 0);
+                assert_eq!(gate.in_use(), 1);
+                drop(permit);
+                assert_eq!(gate.in_use(), 0);
+            }
         }
 
         pub(super) fn processed_orders(binding: &NativeBinding<'_>) {
@@ -4130,6 +4293,8 @@ mod tests {
                 assert_eq!(host.aux_work.in_use(), host.peak());
                 assert_eq!(host.aux_gate.in_use(), 1);
                 let baseline = alloc_track::reset_peak();
+                let logs = super::finite_tcf::LogScope::new();
+                let before_logs = logs.counts();
                 native_script::finish_success(
                     &mut response,
                     &host.script,
@@ -4137,6 +4302,16 @@ mod tests {
                     calls,
                     host.clock.now_monotonic(),
                 );
+                let after_logs = logs.counts();
+                assert_eq!(
+                    after_logs.started,
+                    before_logs.started.checked_add(1).unwrap()
+                );
+                assert_eq!(
+                    after_logs.acknowledged,
+                    before_logs.acknowledged.checked_add(1).unwrap()
+                );
+                assert_eq!(after_logs.uncompleted, before_logs.uncompleted);
                 assert!(alloc_track::peak_since(baseline) <= host.peak());
                 assert_eq!(host.aux_work.in_use(), 0);
                 assert_eq!(host.aux_gate.in_use(), 0);
@@ -4150,6 +4325,8 @@ mod tests {
                 let (host, corpus) = fixture(binding, Case::Receiver);
                 let mut response = host.run(corpus);
                 assert_eq!(host.aux_work.in_use(), host.peak());
+                let logs = super::finite_tcf::LogScope::new();
+                let before_logs = logs.counts();
                 native_script::finish_without_delivery(
                     &mut response,
                     status,
@@ -4157,6 +4334,13 @@ mod tests {
                     &host.executor,
                     2,
                     host.clock.now_monotonic(),
+                );
+                let after_logs = logs.counts();
+                assert_eq!(after_logs.started, before_logs.started);
+                assert_eq!(after_logs.acknowledged, before_logs.acknowledged);
+                assert_eq!(
+                    after_logs.uncompleted,
+                    before_logs.uncompleted.checked_add(1).unwrap()
                 );
                 assert_eq!(host.aux_work.in_use(), 0);
                 assert_eq!(host.aux_gate.in_use(), 0);
@@ -4182,7 +4366,10 @@ mod tests {
 
     #[test]
     fn finite_general_live_receiver_writes_remain_scoped() {
-        finite_live::native_case(finite_live::receiver_writes);
+        finite_live::native_case(|binding| {
+            finite_live::receiver_writes(binding);
+            finite_live::direct_host_boundary(binding);
+        });
     }
 
     #[test]
@@ -4808,22 +4995,26 @@ mod tests {
         // Only fixed operator categories are counted. This logger stores no text,
         // callback observations or heap-backed per-request log history.
         #[derive(Clone, Copy, Default)]
-        struct Logs {
+        pub(super) struct Logs {
             active: bool,
-            missing: usize,
+            pub(super) missing: usize,
             denied: usize,
             other: usize,
+            pub(super) started: usize,
+            pub(super) acknowledged: usize,
+            pub(super) uncompleted: usize,
+            enrichment: usize,
         }
         thread_local! { static LOGS: Cell<Logs> = const { Cell::new(Logs {
-            active: false, missing: 0, denied: 0, other: 0,
+            active: false, missing: 0, denied: 0, other: 0, started: 0, acknowledged: 0, uncompleted: 0, enrichment: 0,
         }) }; }
         struct Logger;
         impl log::Log for Logger {
             fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-                metadata.level() == log::Level::Warn
+                metadata.level() <= log::Level::Info
             }
             fn log(&self, record: &log::Record<'_>) {
-                if record.level() != log::Level::Warn {
+                if record.level() > log::Level::Info {
                     return;
                 }
                 LOGS.with(|slot| {
@@ -4831,10 +5022,34 @@ mod tests {
                     if !state.active {
                         return;
                     }
-                    let counter = match record.args().as_str() {
-                        Some("general_host_ceiling_unavailable") => &mut state.missing,
-                        Some("general_host_execution_denied") => &mut state.denied,
-                        _ => &mut state.other,
+                    use std::io::Write as _;
+                    let mut message = std::io::Cursor::new(
+                        [0_u8; "enrichment_contribution_discarded: StageWindowUnavailable".len()],
+                    );
+                    let complete = write!(&mut message, "{}", record.args()).is_ok();
+                    let length = usize::try_from(message.position()).unwrap();
+                    let code = complete.then_some(&message.get_ref()[..length]);
+                    let counter = match code {
+                        Some(b"general_host_ceiling_unavailable") => &mut state.missing,
+                        Some(b"general_host_execution_denied") => &mut state.denied,
+                        Some(b"analytics_started") => &mut state.started,
+                        Some(b"analytics_delivery_acknowledged") => &mut state.acknowledged,
+                        Some(b"analytics_response_not_completed") => &mut state.uncompleted,
+                        Some(
+                            b"enrichment_contribution_discarded: HostExecutionDenied"
+                            | b"enrichment_contribution_discarded: RecipientUnavailable"
+                            | b"enrichment_contribution_discarded: RequiredAccessDenied"
+                            | b"enrichment_contribution_discarded: InvalidEndpoint"
+                            | b"enrichment_contribution_discarded: InvalidFacts"
+                            | b"enrichment_contribution_discarded: CallbackFailed"
+                            | b"enrichment_contribution_discarded: ConstructionFailed"
+                            | b"enrichment_contribution_discarded: TransportFailed"
+                            | b"enrichment_contribution_discarded: InvalidPatch"
+                            | b"enrichment_contribution_discarded: WorkLimitExceeded"
+                            | b"enrichment_contribution_discarded: StageWindowUnavailable",
+                        ) => &mut state.enrichment,
+                        _ if record.level() == log::Level::Warn => &mut state.other,
+                        _ => return,
                     };
                     *counter = counter.checked_add(1).unwrap();
                     slot.set(state);
@@ -4842,14 +5057,14 @@ mod tests {
             }
             fn flush(&self) {}
         }
-        struct LogScope;
+        pub(super) struct LogScope;
         impl LogScope {
-            fn new() -> Self {
+            pub(super) fn new() -> Self {
                 static ONCE: Once = Once::new();
                 static LOGGER: Logger = Logger;
                 ONCE.call_once(|| {
                     log::set_logger(&LOGGER).unwrap();
-                    log::set_max_level(log::LevelFilter::Warn);
+                    log::set_max_level(log::LevelFilter::Info);
                 });
                 LOGS.with(|slot| {
                     slot.set(Logs {
@@ -4859,7 +5074,7 @@ mod tests {
                 });
                 Self
             }
-            fn counts(&self) -> Logs {
+            pub(super) fn counts(&self) -> Logs {
                 LOGS.with(Cell::get)
             }
         }
@@ -5370,6 +5585,7 @@ mod tests {
             assert_eq!(recorded.missing, 0);
             assert_eq!(recorded.denied, usize::from(role == Role::General));
             assert_eq!(recorded.other, 0);
+            assert_eq!(recorded.enrichment, usize::from(role == Role::Enrichment));
             if role == Role::General {
                 assert_eq!(denied.warnings, 0);
             }
@@ -6524,10 +6740,10 @@ mod tests {
 
     const fn root() -> RootBlocks<'static> {
         RootBlocks {
-            advertiser_domains: None,
-            app_bundles: None,
-            categories: None,
-            taxonomy: None,
+            advertiser_domains: Ok(None),
+            app_bundles: Ok(None),
+            categories: Ok(None),
+            taxonomy: Ok(None),
         }
     }
 

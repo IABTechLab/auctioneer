@@ -561,10 +561,7 @@ mod tests {
         Sha256::digest(encoded).into()
     }
 
-    fn native_identity_receipt(
-        identities: &[(&str, [u8; 32])],
-        root_lock_matches: bool,
-    ) -> syn::Item {
+    fn native_identity_receipt(identities: &[(&str, [u8; 32])]) -> syn::Item {
         let constants = identities.iter().map(|(name, digest)| {
             let identifier = syn::parse_str::<syn::Ident>(name).unwrap();
             quote::quote! {
@@ -574,8 +571,129 @@ mod tests {
         syn::parse_quote! {
             mod fixture_identity {
                 #(#constants)*
-                pub(super) const ROOT_LOCK_MATCHES_CAPTURE: bool = #root_lock_matches;
             }
+        }
+    }
+
+    // Only these crates supply leaves/algorithms used by the finite native
+    // storage ledger. The full lock still identifies the actual child build.
+    const LAYOUT_DEPENDENCIES: [(&str, &str, &str); 6] = [
+        (
+            "bytes",
+            "1.12.1",
+            "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04",
+        ),
+        (
+            "http",
+            "1.4.2",
+            "6970f50e31d6fc17d3fa27329444bfa74e196cf62e95052a3f6fee181dba6425",
+        ),
+        (
+            "idna",
+            "1.1.0",
+            "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de",
+        ),
+        (
+            "ipnetwork",
+            "0.21.1",
+            "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763",
+        ),
+        (
+            "percent-encoding",
+            "2.3.2",
+            "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+        ),
+        (
+            "url",
+            "2.5.9",
+            "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+        ),
+    ];
+
+    fn layout_dependencies(lock: &[u8]) -> Result<[u8; 32], String> {
+        let document: toml::Value =
+            toml::from_str(from_utf8(lock).map_err(|error| error.to_string())?)
+                .map_err(|error| error.to_string())?;
+        let packages = document
+            .get("package")
+            .and_then(toml::Value::as_array)
+            .ok_or_else(|| "layout dependencies: missing package table".to_owned())?;
+        for (name, version, checksum) in LAYOUT_DEPENDENCIES {
+            let mut matching = packages
+                .iter()
+                .filter(|row| row.get("name").and_then(toml::Value::as_str) == Some(name));
+            let row = matching
+                .next()
+                .ok_or_else(|| format!("layout dependency {name}: missing"))?;
+            if matching.next().is_some()
+                || row.get("version").and_then(toml::Value::as_str) != Some(version)
+                || row.get("checksum").and_then(toml::Value::as_str) != Some(checksum)
+                || row.get("source").and_then(toml::Value::as_str)
+                    != Some("registry+https://github.com/rust-lang/crates.io-index")
+            {
+                return Err(format!(
+                    "layout dependency {name}: reviewed version/checksum required"
+                ));
+            }
+        }
+        Ok(identity_digest(
+            b"reviewed finite layout dependencies",
+            &[&serde_json::to_vec(&LAYOUT_DEPENDENCIES).unwrap()],
+        ))
+    }
+
+    #[test]
+    fn finite_layout_dependencies_ignore_unrelated_lock_edits_and_name_relevant_drift() {
+        let lock =
+            fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock")).unwrap();
+        let accepted = layout_dependencies(&lock).unwrap();
+        let mut document: toml::Value = toml::from_str(from_utf8(&lock).unwrap()).unwrap();
+        let packages = document["package"].as_array_mut().unwrap();
+        let unrelated = packages
+            .iter_mut()
+            .find(|row| row["name"].as_str() == Some("syn"))
+            .unwrap();
+        unrelated["version"] = toml::Value::String("99.0.0".into());
+        assert_eq!(
+            layout_dependencies(toml::to_string(&document).unwrap().as_bytes()),
+            Ok(accepted)
+        );
+        for (name, _, _) in LAYOUT_DEPENDENCIES {
+            for field in ["version", "checksum", "source"] {
+                let mut changed = document.clone();
+                let row = changed["package"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|row| row["name"].as_str() == Some(name))
+                    .unwrap();
+                row[field] = toml::Value::String("fake_drift".into());
+                let error =
+                    layout_dependencies(toml::to_string(&changed).unwrap().as_bytes()).unwrap_err();
+                assert!(error.contains(name), "{name}/{field}: {error}");
+            }
+            let mut duplicate = document.clone();
+            let packages = duplicate["package"].as_array_mut().unwrap();
+            let row = packages
+                .iter()
+                .find(|row| row["name"].as_str() == Some(name))
+                .unwrap()
+                .clone();
+            packages.push(row);
+            assert!(
+                layout_dependencies(toml::to_string(&duplicate).unwrap().as_bytes())
+                    .unwrap_err()
+                    .contains(name)
+            );
+            duplicate["package"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["name"].as_str() != Some(name));
+            assert!(
+                layout_dependencies(toml::to_string(&duplicate).unwrap().as_bytes())
+                    .unwrap_err()
+                    .contains(name)
+            );
         }
     }
 
@@ -618,7 +736,6 @@ mod tests {
     }
 
     fn install_native_identity(workspace: &BuildWorkspace) {
-        use sha2::Digest as _;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let core = workspace.root().join("crates/auctioneer-core");
         let path = core.join("tests/generated_general_modules/mod.rs");
@@ -627,6 +744,11 @@ mod tests {
             fs::read(core.join("tests/generated_general_modules/valid_full_consent.txt")).unwrap();
         let lock = fs::read(workspace.root().join("Cargo.lock")).unwrap();
         let reviewed_lock = fs::read(root.join("Cargo.lock")).unwrap();
+        let layout_dependencies = layout_dependencies(&reviewed_lock).unwrap();
+        assert_eq!(
+            self::layout_dependencies(&lock).unwrap(),
+            layout_dependencies
+        );
         let tool_versions = fs::read(root.join(".tool-versions")).unwrap();
         let actual_compiler = native_compiler_identity(workspace, &tool_versions);
         let core_manifest = fs::read(core.join("Cargo.toml")).unwrap();
@@ -673,31 +795,25 @@ mod tests {
             &[&registry, &fixture],
         );
         let context_storage = identity_digest(b"finite context and setup storage", &[&fixture]);
-        let root_lock: [u8; 32] = sha2::Sha256::digest(&reviewed_lock).into();
-        let root_lock_matches = hex::encode(root_lock)
-            == "0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad";
         let [
             metadata_source,
             validator_source,
             registry_source,
             context_source,
         ] = source;
-        let receipt = native_identity_receipt(
-            &[
-                ("FEATURES", features),
-                ("TOOLCHAIN", toolchain),
-                ("LOCK", lock_id),
-                ("ROOT_LOCK", root_lock),
-                ("METADATA", metadata_source),
-                ("VALIDATORS", validator_source),
-                ("REGISTRY", registry_source),
-                ("CONTEXT", context_source),
-                ("QUALIFICATION", qualification),
-                ("REGISTRY_STORAGE", registry_storage),
-                ("CONTEXT_STORAGE", context_storage),
-            ],
-            root_lock_matches,
-        );
+        let receipt = native_identity_receipt(&[
+            ("FEATURES", features),
+            ("TOOLCHAIN", toolchain),
+            ("LOCK", lock_id),
+            ("LAYOUT_DEPENDENCIES", layout_dependencies),
+            ("METADATA", metadata_source),
+            ("VALIDATORS", validator_source),
+            ("REGISTRY", registry_source),
+            ("CONTEXT", context_source),
+            ("QUALIFICATION", qualification),
+            ("REGISTRY_STORAGE", registry_storage),
+            ("CONTEXT_STORAGE", context_storage),
+        ]);
         let mut parsed = syn::parse_file(from_utf8(&fixture).unwrap()).unwrap();
         parsed.items.push(receipt);
         fs::write(path, quote::quote!(#parsed).to_string()).unwrap();

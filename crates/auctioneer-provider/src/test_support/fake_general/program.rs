@@ -313,10 +313,10 @@ mod tests {
 
     const fn root() -> RootBlocks<'static> {
         RootBlocks {
-            advertiser_domains: None,
-            app_bundles: None,
-            categories: None,
-            taxonomy: None,
+            advertiser_domains: Ok(None),
+            app_bundles: Ok(None),
+            categories: Ok(None),
+            taxonomy: Ok(None),
         }
     }
 
