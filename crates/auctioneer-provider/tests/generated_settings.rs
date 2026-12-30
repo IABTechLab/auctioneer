@@ -645,6 +645,29 @@ mod tests {
     }
 
     #[test]
+    fn finite_layout_dependencies_cover_every_external_storage_owner() {
+        let names: Vec<_> = LAYOUT_DEPENDENCIES
+            .iter()
+            .map(|(name, _, _)| *name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "bytes",
+                "futures-executor",
+                "hashbrown",
+                "http",
+                "idna",
+                "ipnetwork",
+                "lru",
+                "percent-encoding",
+                "serde_json",
+                "url",
+            ]
+        );
+    }
+
+    #[test]
     fn finite_layout_dependencies_ignore_unrelated_lock_edits_and_name_relevant_drift() {
         let lock =
             fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock")).unwrap();

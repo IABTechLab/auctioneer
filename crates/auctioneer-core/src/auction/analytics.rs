@@ -1251,6 +1251,98 @@ mod tests {
     }
 
     #[test]
+    fn analytics_every_recipient_has_a_terminal_status_even_with_a_healthy_sibling() {
+        for case in 0..4 {
+            testing_logger::setup();
+            let fixture = healthy_fixture();
+            let (owners, expected_warnings, callbacks, acknowledgements, dispatched) = match case {
+                0 => (
+                    vec![&INVALID_OWNER, &SECOND_OWNER],
+                    vec!["analytics_endpoint_invalid"],
+                    1,
+                    1,
+                    vec![SECOND],
+                ),
+                1 => (
+                    vec![&FIRST_OWNER, &SECOND_OWNER, &OVER_BUDGET_OWNER],
+                    vec!["analytics_capacity_unavailable"],
+                    2,
+                    2,
+                    vec![ENDPOINT, SECOND],
+                ),
+                2 => (
+                    vec![&FIRST_OWNER, &SECOND_OWNER],
+                    vec![
+                        "analytics_window_unavailable",
+                        "analytics_window_unavailable",
+                    ],
+                    0,
+                    0,
+                    Vec::new(),
+                ),
+                _ => (
+                    vec![&FAILURE_OWNER, &SECOND_OWNER],
+                    vec!["analytics_construction_discarded"],
+                    2,
+                    1,
+                    vec![SECOND],
+                ),
+            };
+            let operation = driver_operation(&fixture, &owners);
+            if case == 2 {
+                fixture.clock.advance(LIFETIME);
+            }
+            assert_eq!(
+                block_on(deliver(&operation)),
+                AnalyticsDelivery {
+                    callbacks,
+                    acknowledgements
+                },
+            );
+            testing_logger::validate(|captured| {
+                let warnings: Vec<_> = captured
+                    .iter()
+                    .filter(|entry| {
+                        entry.target == "auctioneer::modules" && entry.level == log::Level::Warn
+                    })
+                    .map(|entry| entry.body.as_str())
+                    .collect();
+                assert_eq!(warnings, expected_warnings, "recipient case {case}");
+                let successes = captured
+                    .iter()
+                    .filter(|entry| {
+                        entry.target == "auctioneer::modules"
+                            && entry.body == "analytics_recipient_delivered"
+                    })
+                    .count();
+                assert_eq!(successes, usize::try_from(acknowledgements).unwrap());
+            });
+            assert_eq!(fixture.client.dispatched(), dispatched);
+            drop(operation);
+            assert_funding_released(&fixture);
+        }
+    }
+
+    #[test]
+    fn analytics_failed_starts_are_visible_to_warning_only_operators() {
+        for start in [
+            AnalyticsStart::ResponseNotCompleted,
+            AnalyticsStart::Timing(ModuleTimingError::Expired),
+            AnalyticsStart::Executor(AnalyticsStartError::Unavailable),
+            AnalyticsStart::Executor(AnalyticsStartError::CapacityUnavailable),
+        ] {
+            testing_logger::setup();
+            start.record();
+            testing_logger::validate(|captured| {
+                assert_eq!(captured.len(), 1);
+                assert_eq!(captured[0].target, "auctioneer::modules");
+                assert_eq!(captured[0].level, log::Level::Warn);
+                assert_eq!(captured[0].body, start.diagnostic());
+            });
+        }
+    }
+
+    #[test]
     fn analytics_sync_bound_is_explicit_and_zero_refuses_before_the_same_live_stage() {
         let fixture = healthy_fixture();
         let mut operation = driver_operation(&fixture, &[&OWNER]);
