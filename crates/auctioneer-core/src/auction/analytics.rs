@@ -560,6 +560,7 @@ fn read_acknowledgements(
     for completed in results {
         window.fence()?;
         let Ok(response) = completed.result else {
+            log::warn!(target: "auctioneer::modules", "analytics_transport_failed");
             continue;
         };
         let bounded = response.within_node_budget(view.limits.max_parsed_nodes);
