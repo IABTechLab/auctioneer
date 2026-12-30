@@ -1252,7 +1252,7 @@ mod tests {
 
     #[test]
     fn analytics_every_recipient_has_a_terminal_status_even_with_a_healthy_sibling() {
-        for case in 0..4 {
+        for case in 0_u8..4 {
             testing_logger::setup();
             let fixture = healthy_fixture();
             let (owners, expected_warnings, callbacks, acknowledgements, dispatched) = match case {
