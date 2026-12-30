@@ -2735,7 +2735,11 @@ fn module_function_group(
             owner,
             &without_docs(actual.clone()),
             &without_docs(expected_item.clone()),
-        )?;
+        )
+        .inspect_err(|_error| {
+            let expected_name = wanted.sig.ident.to_string();
+            super::source_refusal("caller/module_function", Some(("expected", &expected_name)));
+        })?;
     }
     Ok(())
 }

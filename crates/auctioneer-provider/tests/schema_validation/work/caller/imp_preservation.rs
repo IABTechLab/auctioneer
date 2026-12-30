@@ -2775,16 +2775,19 @@ fn validate_entries(
     request: &BidRequest,
     entries: &[RequestedEntryFacts<'_>],
 ) -> Result<(), GeneralError> {
+    let mut previous: Option<&ReceiverFacts<'_>> = None;
     for (index, entry) in entries.iter().enumerate() {
         if entry.original_index != index
             || entry.impression_index >= request.imp.len()
-            || entries.iter().take(index).any(|earlier| {
-                earlier.receiver.original_index == entry.receiver.original_index
-                    && !same_receiver(&earlier.receiver, &entry.receiver)
+            || previous.is_some_and(|earlier| {
+                earlier.original_index > entry.receiver.original_index
+                    || (earlier.original_index == entry.receiver.original_index
+                        && !same_receiver(earlier, &entry.receiver))
             })
         {
             return Err(GeneralError::InvalidAction);
         }
+        previous = Some(&entry.receiver);
     }
     Ok(())
 }
@@ -2897,10 +2900,12 @@ pub(super) fn module_imp_handoff_gate(
 }
 
 fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
-    enrichment_type_bindings(parsed)?;
-    enrichment_execution_gate(
-        parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentExecution))?,
-    )?;
+    enrichment_type_bindings(parsed)
+        .inspect_err(|_error| super::super::source_refusal("caller/imp_enrichment_types", None))?;
+    enrichment_execution_gate(parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentExecution))?)
+        .inspect_err(|_error| {
+            super::super::source_refusal("caller/imp_enrichment_execution", None)
+        })?;
     module_imp_handoff_gate(
         parsed.file(Owner::Context(SourceRole::ExchangeSplit))?,
         parsed.file(Owner::Caller(CallerUnit::ExchangeModules))?,
@@ -2908,6 +2913,7 @@ fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
         parsed.file(Owner::Caller(CallerUnit::ExchangeGeneralBlocking))?,
         parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentContextual))?,
     )
+    .inspect_err(|_error| super::super::source_refusal("caller/imp_module_handoff", None))
 }
 
 pub(super) fn enrichment_execution_gate(file: &syn::File) -> Result<(), Refusal> {
