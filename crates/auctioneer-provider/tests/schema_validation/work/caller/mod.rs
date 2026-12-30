@@ -2636,11 +2636,32 @@ fn module_impl_recipe(
         }),
         owner,
     )?;
-    same(
-        owner,
-        &without_docs(syn::Item::Impl(actual.clone())),
-        &without_docs(syn::Item::Impl(expected.clone())),
-    )
+    let actual_item = without_docs(syn::Item::Impl(actual.clone()));
+    let expected_item = without_docs(syn::Item::Impl(expected.clone()));
+    same(owner, &actual_item, &expected_item).inspect_err(|_error| {
+        let (syn::Item::Impl(actual_impl), syn::Item::Impl(expected_impl)) =
+            (&actual_item, &expected_item)
+        else {
+            return;
+        };
+        for wanted in &expected_impl.items {
+            let syn::ImplItem::Fn(wanted_fn) = wanted else {
+                continue;
+            };
+            let found = actual_impl.items.iter().find(|member| {
+                matches!(member, syn::ImplItem::Fn(method)
+                    if method.sig.ident == wanted_fn.sig.ident)
+            });
+            if found.is_none_or(|member| tokens(member) != tokens(wanted)) {
+                let expected_owner = tokens(&expected_impl.self_ty);
+                let expected_method = wanted_fn.sig.ident.to_string();
+                super::source_refusal(
+                    "caller/module_method",
+                    Some((&expected_owner, &expected_method)),
+                );
+            }
+        }
+    })
 }
 
 fn module_method_recipe(
@@ -3096,7 +3117,7 @@ impl ModuleHostSnapshot {
                     } else {
                         Some(original_deadline)
                     };
-                    snapshot.capture_entry(Component::General(owner.key), source, &mut window, cutoff)?;
+                    snapshot.capture_entry(Component::General(owner.key), source, &mut window, cutoff,)?;
                 }
             }
         }
@@ -3105,7 +3126,7 @@ impl ModuleHostSnapshot {
             snapshot.capture_entry(Component::Rtd(owner.key), source, &mut window, cutoff)?;
         }
         for owner in selection.analytics {
-            snapshot.capture_entry(Component::Analytics(owner.key), source, &mut window, Some(original_deadline))?;
+            snapshot.capture_entry(Component::Analytics(owner.key), source, &mut window, Some(original_deadline),)?;
         }
         snapshot.log_general_host_answers();
         Ok(snapshot)
