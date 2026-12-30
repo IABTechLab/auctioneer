@@ -61,6 +61,9 @@ pub fn program_from_settings(
                 ReceiverProgram::Continue
             }
         }
+        "reject" if settings.receiver_when == Some("first_original_receiver") => {
+            return Err(invalid("receiver_when"));
+        }
         "reject" => ReceiverProgram::Reject {
             when: predicate(settings.receiver_when, "receiver_when")?,
         },
@@ -256,6 +259,59 @@ mod tests {
             program_from_settings(FakeGeneralSettingsView::default()).unwrap(),
             FakeGeneralProgram::default()
         );
+    }
+
+    #[test]
+    fn typed_settings_convert_first_original_receiver_without_new_operands() {
+        let program = program_from_settings(FakeGeneralSettingsView {
+            receiver_action: Some("reject"),
+            receiver_when: Some("first_original_receiver"),
+            ..FakeGeneralSettingsView::default()
+        })
+        .unwrap();
+        assert_eq!(
+            program,
+            FakeGeneralProgram {
+                receiver: ReceiverProgram::RejectOriginalReceiver(0),
+                ..FakeGeneralProgram::default()
+            }
+        );
+    }
+
+    #[test]
+    fn typed_settings_refuse_receiver_identity_predicate_outside_its_closed_form() {
+        for text in [
+            "first_original_receiver ",
+            "first_original_receiver:1",
+            "first_original_receivers",
+        ] {
+            invalid(
+                FakeGeneralSettingsView {
+                    receiver_action: Some("reject"),
+                    receiver_when: Some(text),
+                    ..FakeGeneralSettingsView::default()
+                },
+                "receiver_when",
+            );
+        }
+        invalid(
+            FakeGeneralSettingsView {
+                processed_action: Some("reject"),
+                processed_when: Some("first_original_receiver"),
+                ..FakeGeneralSettingsView::default()
+            },
+            "processed_when",
+        );
+        for action in [None, Some("continue"), Some("block_receiver_name")] {
+            invalid(
+                FakeGeneralSettingsView {
+                    receiver_action: action,
+                    receiver_when: Some("first_original_receiver"),
+                    ..FakeGeneralSettingsView::default()
+                },
+                "receiver_when",
+            );
+        }
     }
 
     fn invalid(view: FakeGeneralSettingsView<'_>, field: &'static str) {

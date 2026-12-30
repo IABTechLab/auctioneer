@@ -1835,6 +1835,7 @@ mod config_callbacks {
 
     #[test]
     fn effective_policy_refuses_linked_reader_writer_conflict_before_unavailable() {
+        use auctioneer_provider::general::{self, GeneralPlan};
         assert!(observations().is_empty());
         super::generated_general_modules::assert_catalog_membership();
         let before = auctioneer_provider::fake_synthetic::factory_calls();
@@ -1843,6 +1844,17 @@ mod config_callbacks {
             "processed_auction_request": ["fake_general_reader"],
             "bidder_request": ["fake_general_receiver_writer"]
         }));
+        assert_eq!(
+            GeneralPlan::try_new(
+                &policy.modules.as_deref().unwrap().general,
+                general::registrations(),
+            )
+            .unwrap_err(),
+            auctioneer_provider::ModuleConfigError {
+                field: "modules.general",
+                reason: "protected_reader_receiver_writer_conflict",
+            }
+        );
         assert_eq!(
             auctioneer_core::config::validation::validate_effective_operator_policy(
                 &policy,

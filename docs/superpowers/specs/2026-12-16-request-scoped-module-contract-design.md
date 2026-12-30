@@ -627,14 +627,16 @@ independent policies and credentials without sharing mutable module state.
 
 ### Illustrative operator policy
 
-This is a proposed typed extension of the same operator policy, not a second
-configuration root or a format the current runtime already accepts. The
+Implementation reconciliation, 2026-12-29: this typed extension is implemented
+in the same operator policy, not a second configuration root. The inert
+root `auctioneer.toml` documents every empty order/settings map without
+activating an owner or supplying timing defaults. The
 `modules` subtree has ordered role lists and role-specific typed settings maps.
 The settings-map key is the compiled module identity; the nested `settings`
 uses its discovered concrete type. Modules have no aliases, named instances or
 redundant `implementation` tag. All names and endpoint/reference values below are fictional;
 they claim no linked or qualified production provider. #69 owns the concrete
-model/schema validation and compatibility controls before the extension ships.
+model/schema validation and hard-cut controls; no compatibility reader is retained.
 
 ```toml
 schema_version = 1

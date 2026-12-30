@@ -1474,9 +1474,30 @@ mod tests {
     }
 
     fn assert_current_caller_census(caller: &BTreeMap<String, Vec<OriginalCall>>) {
-        assert_eq!(caller.len(), 37);
+        let module_helpers = [
+            "Caller(CorePrepare)::validate_modules",
+            "Caller(CorePrepare)::prepare_modules",
+            "Context(ExchangeRun)::run_receiver_stage",
+            "Context(ExchangeRun)::run_bidder_sink",
+        ];
+        assert_eq!(caller.len(), 41);
+        assert_eq!(
+            caller
+                .keys()
+                .filter(|name| !module_helpers.contains(&name.as_str()))
+                .count(),
+            37
+        );
+        for helper in module_helpers {
+            assert!(caller.contains_key(helper), "{helper}");
+        }
         assert!(
             caller["Context(ExchangeRun)::run_auction"]
+                .iter()
+                .any(|call| call.callee == "fold_prefanout_bookkeeping")
+        );
+        assert!(
+            caller["Context(ExchangeRun)::fold_prefanout_bookkeeping"]
                 .iter()
                 .any(|call| call.callee == "entry")
         );
@@ -1841,7 +1862,19 @@ mod tests {
                 .any(|(unit, _)| source.unit == source_unit_label(*unit))
         });
         assert_eq!(before_count.checked_sub(sources.len()), Some(13));
-        assert_eq!(sources.len(), 32);
+        assert_eq!(sources.len(), 53);
+        assert_eq!(
+            sources
+                .iter()
+                .filter(|source| {
+                    !INDEPENDENT_MODULE_SEAM_ROSTER
+                        .iter()
+                        .chain(&INDEPENDENT_MODULE_PLAN_ROSTER)
+                        .any(|(unit, _)| source.unit == source_unit_label(*unit))
+                })
+                .count(),
+            32
+        );
         assert_eq!(
             sources
                 .iter()

@@ -12033,7 +12033,15 @@ pub(super) mod tests {
             "caller calls require every selected source function"
         );
         let run = &inspected.functions["Context(ExchangeRun)::run_auction"];
-        assert!(run.iter().any(|call| call.callee == "entry"));
+        assert!(
+            run.iter()
+                .any(|call| call.callee == "fold_prefanout_bookkeeping")
+        );
+        assert!(
+            inspected.functions["Context(ExchangeRun)::fold_prefanout_bookkeeping"]
+                .iter()
+                .any(|call| call.callee == "entry")
+        );
         assert!(run.iter().any(|call| call.callee == "clone"));
         assert!(
             run.windows(2)

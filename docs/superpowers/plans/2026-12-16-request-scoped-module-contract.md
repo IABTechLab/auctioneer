@@ -1145,7 +1145,7 @@ CI remains required. The effective runtime validator retains
   The separate `bidder_settings_compile` consumers remain compiler-only.
   Preserve all source/lock/output/scratch/deadline controls and normal-source
   serving-exclusion controls with and without test support.
-- [ ] Complete the same-program protected-fact composition controls for
+- [x] Complete the same-program protected-fact composition controls for
   generated instances supplied through the canonical fake's test-only
   `create_general_with_program` seam. Its forwarder converts its own typed
   settings into a closed, owned, request-local `FakeGeneralProgram`: conditional
@@ -1191,7 +1191,7 @@ CI remains required. The effective runtime validator retains
   response declarations after real batch collection with valid candidates,
   both with/without independent siblings; preserve normal selection and
   the single decoded charge.
-- [ ] Complete the specified TCF/SF1 composition matrix for the existing
+- [x] Complete the specified TCF/SF1 composition matrix for the existing
   child-only generated
   `fake_analytics_recipient` and `fake_enrichment_recipient`
   manifests/forwarders to their canonical owners.
@@ -1248,7 +1248,7 @@ CI remains required. The effective runtime validator retains
   not more manifests. Prove normal-source exclusion for all five fixture
   identities; the copied-core child admits them through its normal scanner
   and the implemented core gates. Add no target/job or replacement fake.
-- [ ] Complete the per-permission composed pairs for both canonical
+- [x] Complete the per-permission composed pairs for both canonical
   recipients' existing closed `ForbidConstruction` programs,
   with distinct fixed constructor panic payloads and no global counter.
   For every no-factory negative (ID ceiling, derived SF1 or host fetch),
@@ -1805,7 +1805,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   - [x] Install the checked plan/settings in funded PreparedState and consume
     them through actual factories/live stages. Complete the independent
     storage/overlap review before activation; no free reserve is implied.
-- [ ] Complete representative copied-core authorization/required-fact pairs
+- [x] Complete representative copied-core authorization/required-fact pairs
   through the existing recipient evaluator and host restrictions for all
   roles, using General's local activity mapping without a fictional vendor.
   Resolve authorization once; construct only permitted fields, never a raw
@@ -2015,7 +2015,7 @@ than cancelling this completed run or claiming its matrix was GREEN.
   today's handler does not already cover `nbr = 0` for missing support.
   Original expiry is checked first and emits no host-capability/host-skip
   diagnostic when it wins; explicit rejection has no missing-capability WARN.
-- [ ] Complete composed acceptance of the directly confirmed `allow_fetch` rule.
+- [x] Complete composed acceptance of the directly confirmed `allow_fetch` rule.
   With a present false General answer, skip that owner for the whole request
   before factory/view/hook; continue with one operator-log WARN
   `general_host_execution_denied` per skipped owner, no owner/request text
@@ -2050,11 +2050,17 @@ than cancelling this completed run or claiming its matrix was GREEN.
   maintainer decision or live gate is implied.
 - [ ] Add the specification's named cases to the same copied-core owner and
   exact `EXPECTED_TESTS` census before execution:
-  `direct_general_plan_refuses_reader_receiver_writer` uses known child
-  descriptors through public `GeneralPlan::try_new` and matches the exact
-  conflict error with no factory/host query;
-  `direct_general_plan_allows_reader_mask_only_writer` permits the reader
-  plus processed writer's non-writing receiver stage through that same API.
+  The planned `direct_general_plan_refuses_reader_receiver_writer` assertion
+  is consolidated into the existing
+  `effective_policy_refuses_linked_reader_writer_conflict_before_unavailable`
+  case: known child descriptors pass through public `GeneralPlan::try_new`
+  and match the exact conflict error with no factory/host query.
+  The planned `direct_general_plan_allows_reader_mask_only_writer` positive
+  remains in the existing
+  `auction_plan_retains_checked_general_order_and_selected_settings_after_policy_drop`
+  consumer, which permits that pair through the same public API.
+  Consolidation preserves all existing cases and the literal child census;
+  proposed labels do not require duplicate tests.
   Core's independent negative must expose that exact pair in
   `PolicyValidationError::Module`, not pass on any `ModulesUnavailable` or
   unknown-name error.
@@ -4409,7 +4415,7 @@ per-candidate deadline gate or change any prior selection assertion.
   Preserve the request-stage mandatory-fact matrix, original expiry precedence,
   E.5 distinctions and earlier valid commits. The writer's actual response
   entries/programs in the copied-core fixture exercise all three stages.
-- [ ] Complete copied-core protected-input acceptance for the implemented
+- [x] Complete copied-core protected-input acceptance for the implemented
   authorized minimal analytics summary with its immutable request decision.
   Transfer a separately funded bounded owner after successful
   response completion, never a borrowed request/result or delayed response.
@@ -5082,3 +5088,58 @@ Remove the obsolete generic capture-error warning so original expiry does not
 become a host-capability diagnostic. Keep failure flags and source recipes
 identical in behavior apart from the specified operator messages. The complete
 65-case and full current-head hosted matrix remain mandatory.
+
+### Closeout coverage reconciliation, 2026-12-29
+
+The installed warning repair at `0f9e6904` has executed composed GREEN in
+settings job `162914011297`, run `52644391888`:
+
+```text
+cargo test --locked -p auctioneer-provider --test generated_settings -- --test-threads=1
+test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 395.71s
+conformance-clippy exit: 0
+```
+
+The same head passes all four application-artifact owners and 24 of 25
+checks overall. Its remaining schema job is a real failure: ordinary source
+1182 passed/4 failed in 1097.48s, development 329 passed/4 failed in 345.74s;
+all 350 compiler controls pass in 151.43s and both strict conformance lint
+passes exit zero. Preserve that failure. The repairs retain the original
+37-function and 32-source subsets while independently adding the four module
+helpers and 21 already-bound seam/plan sources (41 and 53 respectively).
+The original `entry` call remains required in its extracted bookkeeping
+owner, with an independently required call from `run_auction`.
+
+The 65-case result closes the protected-fact, TCF/SF1, recipient-construction
+and host-answer composition items marked above, together with their existing
+inline privacy/view matrices. The one-entry canonical writer control plus
+the two-name live output rejects a constant-output writer. The existing
+driver/mask controls separately retain original indices, attributed drops and
+non-resurrection. Add explicit live non-dispatch/drop-warning assertions and
+the direct public-plan negative to those same cases rather than duplicating
+the planned labels.
+
+The final coverage batch retains all 65 names and every original input row.
+It adds sequential subcases to the existing receiver and completion cases:
+reader plus non-writing receiver-stage writer, original-receiver rejection
+with a surviving alias, committed enrichment on both receiver wire bodies,
+and delayed construction with invoked versus host-skipped enrichment.
+The finite mixed-stage row must check `P + G >= 2R` using the same fresh native
+leaves before binding; overflow or insufficient applicability refuses with
+no larger charge. It admits only its exact General-only literal. The timing
+row prices its additional registry, exact key copies and actual decorator
+pointees in the existing setup owner, sharing the original clock and ledger.
+Each advance stays within the installed synchronous bound and both together
+stay before the original deadline. Analytics lifetime remains unchanged.
+Advisory finite-ledger review found no missing owner under these conditions;
+it does not qualify a physical adapter.
+
+Publish the new original-receiver fake's refusing parser/callback and exact
+inline expectations first. Require their actual hosted assertion RED before
+implementing that closed fixture mode. Likewise keep the final dispatch fence's
+existing Internal outcome until the delayed-construction control reaches the
+specified spent-budget no-bid assertion on GitHub. Then repair that outcome
+and its exact source recipe in the same PR. Do not accept a compilation or
+qualification/setup failure as that semantic RED. Final current-head GREEN,
+independent whole-diff review and original-thread acceptance remain open.
