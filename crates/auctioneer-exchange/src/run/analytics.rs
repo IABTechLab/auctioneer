@@ -308,7 +308,7 @@ mod tests {
         Access, DataAccess, GeneralFact, GeneralFactAccess, GeneralFactRequirement,
         GeneralPrecision, RecipientRequirements,
     };
-    use auctioneer_config_data::types::MediaType;
+    use auctioneer_config_data::types::{HostConfig, MediaType};
     use auctioneer_privacy::gcl::{CmpRecord, Gcl};
     use auctioneer_privacy::gvl::{Gvl, GvlStore};
     use auctioneer_privacy::module_decision::{DerivedReadSet, derived_analytics_allowed};
@@ -848,9 +848,9 @@ mod tests {
         )
     }
 
-    fn deleted_vendor_policy() -> auctioneer_config_data::types::HostConfig {
+    fn deleted_vendor_policy() -> HostConfig {
         use auctioneer_config_data::types::{
-            EnforceAlgo, HostConfig, PurposeEnforcement, SpecialFeatureEnforcement, TriState,
+            EnforceAlgo, PurposeEnforcement, SpecialFeatureEnforcement, TriState,
         };
         let mut policy = HostConfig::default();
         policy.gdpr.enabled = true;

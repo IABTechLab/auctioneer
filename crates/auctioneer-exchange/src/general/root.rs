@@ -343,11 +343,17 @@ mod tests {
         assert_eq!(storage.advertiser_domains, ["fake_domain.example"]);
         assert_eq!(storage.app_bundles, ["fake_app"]);
         assert_eq!(storage.categories, ["fake_category"]);
+        let invalid_facts = root_blocks(&invalid, &mut storage).unwrap();
+        assert_eq!(invalid_facts.categories, Err(MalformedBlockingField));
         assert_eq!(
-            root_blocks(&invalid, &mut storage).err(),
-            Some(GeneralError::InvalidAction)
+            invalid_facts.advertiser_domains.unwrap(),
+            Some(["fake_new_domain.example"].as_slice())
         );
-        assert_empty(&storage);
+        assert_eq!(
+            invalid_facts.app_bundles.unwrap(),
+            Some(["fake_new_app"].as_slice())
+        );
+        assert!(storage.categories.is_empty());
         root_blocks(&valid, &mut storage).unwrap();
         assert_eq!(storage.advertiser_domains, ["fake_domain.example"]);
         assert_eq!(storage.app_bundles, ["fake_app"]);

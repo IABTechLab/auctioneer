@@ -4,6 +4,57 @@ Recorded 2026-12-19 UTC for [PR #287](https://github.com/IABTechLab/auctioneer/p
 This is a compiler-layout witness, not runtime module activation, complete
 resource qualification, or evidence of guest or macOS fit.
 
+## Review Repair Capture, 2026-12-30
+
+The temporary compiler-only step in the existing CLI job
+[163092260229](https://github.com/IABTechLab/auctioneer/actions/runs/52698560698/job/163092260229)
+completed at head `d6a34d72dcd9d39c4afc997b95a92e429f4ffdd5`.
+Its synthetic checkout `a32a92cadeba2447baf6639c245a71f75a8d6f45`
+and that head share tree `bd66332c204ecee95e37e8d4273c7a1df3ca068a`.
+The compiler is Rust 1.98.1, commit
+`48a229ceaefd4985c50990b14116b6d856af0985`, LLVM 22.1.8,
+on `x86_64-unknown-linux-gnu`; the reader is GNU readelf 2.46.
+Lock SHA-256 remains
+`0c3f47de68079af9ed621dc3f27003586f797b93eff07dc85f79917bc7c14fad`.
+Both selected libraries report empty features, opt-level 0, profile
+debuginfo 0, enabled debug assertions and overflow checks, `test: false`
+and `fresh: false`. Only the selected library receives `-C debuginfo=2`.
+
+The unique Cargo-reported core archive SHA-256 is
+`d48a528d57fbf3dba9ae93d2e75e006be8266922542d97445391476d6ed22f9e`.
+The HTTP `auction_inner` namespace at `0x4097c` contains coroutine
+DIE `0x40981`, whose size at `0x40986` is 15,632 bytes and alignment
+at `0x40988` is 8. Other qualified coroutine records agree; the separate
+wrapper and closure environments are not this owner. `PreparedState`
+at `0x264a` reports 4,024/8; `FundedFailure` at `0x25a9` reports
+1,040/8; budget `ArcInner` at `0x79a3c` reports 32/8; and
+`PreparedModules` at `0x2605` reports 96/8.
+
+The separate openrtb archive SHA-256 is
+`127e995ce77ecf46d9e6c7239efc233c93ac03f2bc1231e23d002084cff7606e`.
+Its `IpNetwork` DIE `0x11952` reports 18 bytes/alignment 1, repeated at
+`0x150`. Both readers emitted no diagnostics. The complete log contains
+the final marker:
+
+```text
+Layout capture complete; all existing exact layout assertions still apply.
+```
+
+The unchanged 256-byte refusal-body term gives
+`15_632 + 4_024 + 1_040 + 32 + 256 = 20_984`; unchanged audit/scope
+and wire terms yield `800 + 32 + 20_984 = 21_816`. Refresh only the GNU
+literal leaf in the existing CLI/Axum oracles. Preserve the independent
+macOS and other-target branches pending their own witness; this capture
+does not establish their layout, any feature graph's fit, or module
+qualification. No production demand getter or failed assertion supplies a
+leaf. Workload, ceilings, reservations and every equation remain unchanged.
+
+The later CLI test failure is not a passing job. The temporary step/script
+are removed after recording these compiler facts; all exact assertions and
+the unchanged full hosted matrix must pass on the fixing head. Later
+test/recipe/documentation repairs do not change the captured production
+implementation, but are not claimed to reproduce its archive bytes.
+
 ## Live Owner Capture, 2026-12-29
 
 The existing hosted CLI job

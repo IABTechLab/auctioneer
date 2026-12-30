@@ -919,17 +919,18 @@ success still does not establish live activation or physical target adequacy.
 
 The exchange owns and invokes the enrichment hook after `resolve_privacy`
 and before `materialize_per_bidder`. Core supplies the accepted module plan
-and explicit host services through that port. This is a required extension
-to the current single `run_auction` call, not an existing hook or a second
-execution path. #69 selects the concrete Rust interface. Preserve admission,
+and explicit host services through that port. `RequestModuleOutput::enrich`
+implements this seam inside the single `run_auction` call, not a second
+execution path. Preserve admission,
 normalization, alias selection, immutable auction-plan identity, denials,
 sampling, caps and existing error/deadline precedence. No provider work moves
 ahead of privacy resolution, and no second admission or auction plan is built.
 
 Ordering correction for review, 2026-12-20: preserve the **per-bidder denial
 loop** as part of the existing denial checks before processed-General.
-Separate participation discovery from the root snapshot currently combined
-in `group_by_bidder`; do not move a stale serialized request across commits.
+Participation discovery is separate from the post-hook root snapshot,
+replacing their former combination in `group_by_bidder`; do not move a stale
+serialized request across commits.
 The exact request-stage order is:
 
 1. Resolve the request's privacy once, retaining the existing request-level

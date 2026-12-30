@@ -3124,7 +3124,7 @@ impl ModuleHostSnapshot {
             match self.insert(component, source, window) {
                 Ok(()) => return Ok(()),
                 Err(HostReadFailure::ClockRegressed) => return Err(unavailable()),
-                Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {},
+                Err(HostReadFailure::WindowUnavailable | HostReadFailure::SyncDurationExceeded) => {}
             }
         }
         self.entries.push((component, None));
@@ -3287,7 +3287,7 @@ pub(super) fn capture_host(
                 None,
                 input.resources().envelope().maximum_sync_duration,
             )?;
-            ModuleHostSnapshot::capture(selection, ctx.host_restrictions, window, input.request_timing())
+            ModuleHostSnapshot::capture(selection, ctx.host_restrictions, window, input.request_timing(),)
         })
         .transpose();
     match result {
@@ -3456,7 +3456,7 @@ fn finish_enrichment(
             Err(ModuleTimingError::WindowUnavailable) => {
                 let message = "enrichment bidder window unavailable";
                 bookkeeping.warning(message)?;
-                warnings.push(ErrorEntry { code: 10999, message: message.into() });
+                warnings.push(ErrorEntry { code: 10999, message: message.into(), });
                 return Ok(EnrichmentConstruction::WindowUnavailable);
             }
             Err(ModuleTimingError::Expired) => return Ok(EnrichmentConstruction::Skipped),
@@ -3918,7 +3918,7 @@ fn module_handoff_enums(modules: &syn::File) -> Result<(), Refusal> {
     let expected: [syn::ItemEnum; 2] = [
         syn::parse_quote! {
             #[derive(Debug)]
-            enum HostReadFailure { WindowUnavailable, ClockRegressed, SyncDurationExceeded }
+            enum HostReadFailure { WindowUnavailable, ClockRegressed, SyncDurationExceeded, }
         },
         syn::parse_quote! {
             pub(super) enum EnrichmentConstruction {
@@ -5806,8 +5806,9 @@ fn retained_population_prefix(ast: &CallerAst) -> Result<syn::Block, CallerStora
 
 // These complete the already-selected grouping recipes. Discovery alone owns
 // prepared-root membership; capture moves that same map and warnings. The
-// uninterrupted caller currently admits no module mutation between them.
-// This establishes no future post-hook bounds or physical storage funding.
+// convenience wrapper has no hook interposition; the live caller's separated
+// module handoff is checked by imp_preservation, not by this wrapper.
+// This establishes no post-hook bounds or physical storage funding by itself.
 fn grouped_wrapper_gate() -> syn::Block {
     syn::parse_quote! {{
         let participation = discover_participation(req, aliases, registry, disabled, dropped_alias_names)?;

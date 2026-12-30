@@ -403,11 +403,16 @@ mod tests {
         let original_allocation = allocation_shape(&storage);
         impression_facts(7, &first, &mut storage).unwrap();
         assert_second_media(&impression_facts(2, &second, &mut storage).unwrap());
-        assert_eq!(
-            impression_facts(2, &invalid, &mut storage).err(),
-            Some(GeneralError::InvalidAction)
-        );
-        assert_empty(&storage);
+        let invalid_facts = impression_facts(2, &invalid, &mut storage).unwrap();
+        assert_eq!(invalid_facts.original_index, 2);
+        assert_eq!(codes(&invalid_facts, 0).unwrap(), Some([3_i64].as_slice()));
+        assert_eq!(codes(&invalid_facts, 1).unwrap(), None);
+        assert!(invalid_facts.video.is_none());
+        assert_eq!(codes(&invalid_facts, 3), &Err(MalformedBlockingField));
+        assert_eq!(storage.banner_types, [3_i64]);
+        assert!(storage.banner_attributes.is_empty());
+        assert!(storage.video_attributes.is_empty());
+        assert!(storage.audio_attributes.is_empty());
         impression_facts(7, &first, &mut storage).unwrap();
         assert_eq!(storage.banner_types, [4_i64, 1]);
         assert_eq!(storage.banner_attributes, [23_i64]);

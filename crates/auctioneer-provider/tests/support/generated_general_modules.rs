@@ -510,6 +510,8 @@ mod tests {
                 model.vector("RetainedBlocking", 4)?,
                 processed_blocking_growth(model)?,
                 model.vector("CandidateIdsMap", 1)?,
+                // The metadata-recovery control adds a second bid at one receiver:
+                // raw stages cover two candidates, aggregate covers three.
                 times(5, model.collect("ScopedBid", 2)?)?,
                 model.vector("ScopedBid", 3)?,
                 times(2, response(model, 2)?)?,
@@ -2321,12 +2323,16 @@ mod tests {
         use finite_fixture::{Action, Case, Corpus, arithmetic_leaves, measure};
         // Uniform unit operands are an independent arithmetic oracle, not native ABI facts.
         let formula = measure(&arithmetic_leaves()).unwrap();
+        // With unit leaves, the new sibling adds one ScopedBid slot and five
+        // slots in each of two raw views plus five in the aggregate view.
+        // Both collect lengths still use the same minimum capacity of eight.
+        let sibling_slots: u64 = 1 + 2 * 5 + 5;
         assert_eq!(
             (formula.general_a, formula.general_b, formula.reuse),
-            (2683, 1938, 2683)
+            (2683 + sibling_slots, 1938, 2683 + sibling_slots)
         );
         assert_eq!(formula.diagnostic_context, 200_704);
-        assert_eq!(formula.complete_general_context, 203_387);
+        assert_eq!(formula.complete_general_context, 203_387 + sibling_slots);
         assert_eq!(
             (
                 formula.endpoints.authoring,
