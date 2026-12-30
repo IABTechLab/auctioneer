@@ -62,7 +62,7 @@ pub fn program_from_settings(
             }
         }
         "reject" if settings.receiver_when == Some("first_original_receiver") => {
-            return Err(invalid("receiver_when"));
+            ReceiverProgram::RejectOriginalReceiver(0)
         }
         "reject" => ReceiverProgram::Reject {
             when: predicate(settings.receiver_when, "receiver_when")?,

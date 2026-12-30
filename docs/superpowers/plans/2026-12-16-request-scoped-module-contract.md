@@ -5143,3 +5143,32 @@ specified spent-budget no-bid assertion on GitHub. Then repair that outcome
 and its exact source recipe in the same PR. Do not accept a compilation or
 qualification/setup failure as that semantic RED. Final current-head GREEN,
 independent whole-diff review and original-thread acceptance remain open.
+
+The closeout checkpoint `cb2d1167702202f92ed06acf50e8912967b79653`
+now has actual hosted behavioral RED. Secure job `162935962340` reports
+`test result: FAILED. 1396 passed; 4 failed; 9 ignored; 0 measured;
+0 filtered out; finished in 2.84s`: all three original-index callback
+controls observe `Err(UnsupportedStage)` instead of `Ok(RejectReceiver)`,
+and the settings positive observes the exact `invalid_fake_program` refusal.
+The unchanged adjacent-invalid controls pass.
+
+Settings job `162935962115` reports child `63 passed; 2 failed` in 0.38s,
+then parent `24 passed; 1 failed` in 353.26s. The mixed receiver subcase
+reaches the expected refusing parser. The construction pair first completes
+all non-invoked positive oracles, then invoked enrichment reaches a redacted
+`AuctionFailure { category: "engine", .. }` at the required successful-run
+assertion. The log does not disclose the inner error string. Bounded source
+review ties this paired failure to the published final-stamp Internal mapping:
+the same canonical delegates and ordinary invoked-enrichment row pass, while
+two advances total 92 ms, remain before the original deadline, and exceed
+the unchanged 29-ms construction allowance. This is execution failure, not
+compiler, setup or qualification RED.
+
+The fixing batch compares the original receiver index, accepts only the
+closed fixture spelling, and converts final-stamp refusal through the existing
+spent-budget no-bid builder at the same last pre-dispatch fence. Calls and
+slots drop before response construction; the existing terminal privacy,
+analytics and completion owner is retained. The exact source recipe and
+its removal control are migrated, with an additional refusal of the old
+Internal branch. No runtime limit, reservation, assertion or target changes.
+Full current-head hosted GREEN remains required after publication.

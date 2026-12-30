@@ -168,8 +168,10 @@ impl FakeGeneralProgram {
                     return Ok(ReceiverDecision::RejectReceiver);
                 }
             }
-            ReceiverProgram::RejectOriginalReceiver(_) => {
-                return Err(GeneralError::UnsupportedStage);
+            ReceiverProgram::RejectOriginalReceiver(original_index) => {
+                if facts.receiver.original_index == original_index {
+                    return Ok(ReceiverDecision::RejectReceiver);
+                }
             }
             ReceiverProgram::BlockReceiverName => {
                 actions.add_blocking(BlockingAddition::AdvertiserDomains(&[facts

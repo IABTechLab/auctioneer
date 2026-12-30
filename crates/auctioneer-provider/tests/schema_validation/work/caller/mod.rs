@@ -4014,10 +4014,39 @@ fn dispatch_fence_recipe(block: &syn::Block) -> Result<(), Refusal> {
 #[rustfmt::skip]
 fn dispatch_pair_recipe() -> syn::Block {
     syn::parse_quote! {{
-        if let Some(stamp) = enriched_construction {
-            stamp.check_dispatch(ctx.clock.now_monotonic()).map_err(|_error| {
-                AuctionError::Internal("module construction window unavailable".into())
-            })?;
+        if let Some(stamp) = enriched_construction
+            && stamp.check_dispatch(ctx.clock.now_monotonic()).is_err()
+        {
+            drop(calls);
+            drop(slots);
+            let response = short_circuit_tmax_expired(
+                underlying,
+                &capped,
+                &[],
+                &[],
+                bundles,
+                construction_diagnostics,
+                seatnonbid,
+                bidder_visible_tmax_ms,
+                auction_timestamp_ms,
+                ctx.features,
+                prebid_warnings,
+            );
+            return finish_outcome(
+                underlying,
+                ctx,
+                aliases,
+                response,
+                None,
+                debug,
+                ModuleTerminal {
+                    privacy: &privacy,
+                    reads: general_reads,
+                    host: frozen_module_host,
+                    receivers: analytics_receivers.as_ref(),
+                    general_rejected: false,
+                },
+            );
         }
         let results = if calls.is_empty() { Vec::new() } else {
             ctx.fanout.send_all(calls, deadline).await.map_err(|err| match err {
@@ -13340,6 +13369,7 @@ pub(super) mod tests {
             );
         }
         assert_shared_stamp_refusals(&file, &modules, &timing);
+        assert_dispatch_stamp_refusals(&file, &modules, &timing);
         let changed_timing = module_expression_control(
             &timing,
             "EnrichedConstruction::at_entry",
@@ -13378,14 +13408,45 @@ pub(super) mod tests {
                 SourceRole::ExchangeRun
             )))
         );
+    }
+
+    fn assert_dispatch_stamp_refusals(run: &syn::File, modules: &syn::File, timing: &syn::File) {
+        let block = function(run, "run_auction");
         let check = module_call_expression(run, "run_auction", &syn::parse_quote!(check_dispatch));
-        let original: syn::Expr = syn::parse_quote!(#check.map_err(|_error| {
-            AuctionError::Internal("module construction window unavailable".into())
-        })?);
+        let original: syn::Expr = syn::parse_quote!(#check.is_err());
         let unfenced =
-            module_expression_control(run, "run_auction", original, syn::parse_quote!(()));
+            module_expression_control(run, "run_auction", original, syn::parse_quote!(false));
         assert_eq!(
             super::enriched_tmax_gate(&function(&unfenced, "run_auction"), modules, timing),
+            Err(Refusal::Context(ContextRefusal::SourceShape(
+                SourceRole::ExchangeRun
+            )))
+        );
+        let guard: syn::ExprIf = syn::parse_quote! {
+            if let Some(stamp) = enriched_construction && #check.is_err() {}
+        };
+        let mut fences = block.stmts.iter().filter_map(|statement| {
+            if let syn::Stmt::Expr(syn::Expr::If(branch), None) = statement
+                && tokens(&branch.cond) == tokens(&guard.cond)
+            {
+                Some(branch)
+            } else {
+                None
+            }
+        });
+        let fenced = fences.next().unwrap();
+        assert!(fences.next().is_none());
+        let legacy: syn::Expr = syn::parse_quote! {
+            if let Some(stamp) = enriched_construction {
+                stamp.check_dispatch(ctx.clock.now_monotonic()).map_err(|_error| {
+                    AuctionError::Internal("module construction window unavailable".into())
+                })?;
+            }
+        };
+        let internal_failure =
+            module_expression_control(run, "run_auction", syn::Expr::If(fenced.clone()), legacy);
+        assert_eq!(
+            super::enriched_tmax_gate(&function(&internal_failure, "run_auction"), modules, timing),
             Err(Refusal::Context(ContextRefusal::SourceShape(
                 SourceRole::ExchangeRun
             )))

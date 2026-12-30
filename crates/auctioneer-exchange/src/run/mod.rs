@@ -623,12 +623,39 @@ pub async fn run_auction(
     append_bidder_debug_warnings(debug.permission, &slots, aliases, ctx.bidders, &mut bundles);
     let expected_results = calls.len();
 
-    if let Some(stamp) = enriched_construction {
-        stamp
-            .check_dispatch(ctx.clock.now_monotonic())
-            .map_err(|_error| {
-                AuctionError::Internal("module construction window unavailable".into())
-            })?;
+    if let Some(stamp) = enriched_construction
+        && stamp.check_dispatch(ctx.clock.now_monotonic()).is_err()
+    {
+        drop(calls);
+        drop(slots);
+        let response = short_circuit_tmax_expired(
+            underlying,
+            &capped,
+            &[],
+            &[],
+            bundles,
+            construction_diagnostics,
+            seatnonbid,
+            bidder_visible_tmax_ms,
+            auction_timestamp_ms,
+            ctx.features,
+            prebid_warnings,
+        );
+        return finish_outcome(
+            underlying,
+            ctx,
+            aliases,
+            response,
+            None,
+            debug,
+            ModuleTerminal {
+                privacy: &privacy,
+                reads: general_reads,
+                host: frozen_module_host,
+                receivers: analytics_receivers.as_ref(),
+                general_rejected: false,
+            },
+        );
     }
 
     let results = if calls.is_empty() {
