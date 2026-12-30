@@ -777,13 +777,20 @@ mod tests {
     fn terminal_projection_unavailable_recipient_preserves_authorized_siblings() {
         static UNAVAILABLE: AnalyticsRegistration = AnalyticsRegistration {
             key: "fake_analytics_unavailable",
+            resource_contract: "fake_terminal_projection",
+            data_access: DataAccess {
+                ufpd: Access::Omit,
+                precise_geo: Access::Omit,
+                transaction_ids: Access::Omit,
+            },
             recipient: RecipientRequirements {
                 vendor_id: 0,
                 purposes: &[1],
                 legitimate_interests: &[],
                 special_features: &[],
             },
-            ..REGISTRY[0]
+            endpoint,
+            factory: forbidden,
         };
         let response = response(&[]);
         let privacy = PrivacyContext::allow_all_no_scrub();
