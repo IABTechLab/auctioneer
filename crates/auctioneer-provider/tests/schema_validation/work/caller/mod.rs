@@ -11069,7 +11069,7 @@ pub(super) mod tests {
             let function = changed.iter_mut().find(|row| row.anchor == anchor).unwrap();
             replace_restriction_tail(&mut function.body, replacement);
             assert_eq!(
-                super::run_locals(&changed),
+                super::run_locals(&changed, &parsed),
                 Err(Refusal::Context(ContextRefusal::SourceShape(
                     SourceRole::ExchangeRun
                 ))),
