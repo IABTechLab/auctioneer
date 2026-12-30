@@ -3088,7 +3088,9 @@ impl ModuleHostSnapshot {
                     let request_stage = [
                         GeneralStage::ProcessedAuctionRequest,
                         GeneralStage::BidderRequest,
-                    ].iter().any(|request_stage_kind| plan.for_stage(*request_stage_kind).iter().any(|candidate| candidate.key == owner.key));
+                    ].iter().any(|request_stage_kind| {
+                        plan.for_stage(*request_stage_kind).iter().any(|candidate| candidate.key == owner.key)
+                    });
                     let cutoff = if request_stage {
                         host_request_cutoff(&window, original_deadline, request_timing, false)
                     } else {
@@ -3870,31 +3872,41 @@ fn request_prefix_recipe() -> syn::Block {
 
 fn request_helper_recipes(modules: &syn::File) -> Result<(), Refusal> {
     let unit = CallerUnit::ExchangeModules;
-    module_handoff_enums(modules)?;
-    module_free_recipe(modules, unit, "capture_host", &capture_host_recipe())?;
+    module_handoff_enums(modules)
+        .inspect_err(|_error| super::source_refusal("caller/module_enums", None))?;
+    module_free_recipe(modules, unit, "capture_host", &capture_host_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_capture_host", None))?;
     module_free_recipe(
         modules,
         unit,
         "account_debug_warning",
         &account_debug_warning_recipe(),
-    )?;
-    module_impl_recipe(modules, unit, &host_window_recipe())?;
-    module_impl_recipe(modules, unit, &snapshot_recipe())?;
-    module_impl_recipe(modules, unit, &snapshot_reader_recipe())?;
-    module_impl_recipe(modules, unit, &request_output_recipe())?;
-    module_impl_recipe(modules, unit, &enrichment_construction_handoff_recipe())?;
+    )
+    .inspect_err(|_error| super::source_refusal("caller/module_debug_warning", None))?;
+    module_impl_recipe(modules, unit, &host_window_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_host_window", None))?;
+    module_impl_recipe(modules, unit, &snapshot_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_host_snapshot", None))?;
+    module_impl_recipe(modules, unit, &snapshot_reader_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_host_reader", None))?;
+    module_impl_recipe(modules, unit, &request_output_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_request_output", None))?;
+    module_impl_recipe(modules, unit, &enrichment_construction_handoff_recipe())
+        .inspect_err(|_error| super::source_refusal("caller/module_construction", None))?;
     module_free_recipe(
         modules,
         unit,
         "host_request_cutoff",
         &host_request_cutoff_recipe(),
-    )?;
+    )
+    .inspect_err(|_error| super::source_refusal("caller/module_host_cutoff", None))?;
     module_free_recipe(
         modules,
         unit,
         "finish_enrichment",
         &finish_enrichment_recipe(),
     )
+    .inspect_err(|_error| super::source_refusal("caller/module_finish_enrichment", None))
 }
 
 #[rustfmt::skip]
@@ -3994,8 +4006,11 @@ fn enriched_tmax_gate(
 ) -> Result<(), Refusal> {
     processed_enrichment_gate(block, modules)?;
     let anchor = context_anchor(super::SourceRole::ExchangeRun, "run_auction");
-    timing_recipes(timing).map_err(|_error| shape(anchor.owner))?;
+    timing_recipes(timing)
+        .map_err(|_error| shape(anchor.owner))
+        .inspect_err(|_error| super::source_refusal("caller/module_timing", None))?;
     dispatch_fence_recipe(block)
+        .inspect_err(|_error| super::source_refusal("caller/module_dispatch_fence", None))
 }
 
 fn timing_recipes(file: &syn::File) -> Result<(), Refusal> {
@@ -4815,8 +4830,10 @@ fn run_locals(matched: &[Matched], parsed: &ParsedSources) -> Result<(), Refusal
         anchor.owner,
         &quote::quote!(#(#actual)*),
         &quote::quote!(#(#expected)*),
-    )?;
-    construction_reference_profile(block, anchor.owner)?;
+    )
+    .inspect_err(|_error| super::source_refusal("caller/run_prefix", None))?;
+    construction_reference_profile(block, anchor.owner)
+        .inspect_err(|_error| super::source_refusal("caller/construction_reference", None))?;
     enriched_tmax_gate(
         block,
         parsed.file(Owner::Caller(CallerUnit::ExchangeModules))?,
