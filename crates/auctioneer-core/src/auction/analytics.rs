@@ -1207,11 +1207,21 @@ mod tests {
 
     #[test]
     fn analytics_transport_and_status_failures_do_not_cancel_a_healthy_sibling() {
-        for (status, id) in [
-            (Some(500), "delivered"),
-            (Some(200), "rejected"),
-            (None, "delivered"),
+        for (status, id, failure) in [
+            (
+                Some(500),
+                "delivered",
+                Some("analytics_acknowledgement_failed"),
+            ),
+            (
+                Some(200),
+                "rejected",
+                Some("analytics_acknowledgement_failed"),
+            ),
+            (None, "delivered", Some("analytics_transport_failed")),
+            (Some(200), "delivered", None),
         ] {
+            testing_logger::setup();
             let fixture = Fixture::with_responses(false, |builder| {
                 let first = match status {
                     Some(value) => builder.respond(ENDPOINT, value, acknowledgement(id)),
@@ -1224,9 +1234,19 @@ mod tests {
                 block_on(deliver(&operation)),
                 AnalyticsDelivery {
                     callbacks: 2,
-                    acknowledgements: 1,
+                    acknowledgements: if failure.is_some() { 1 } else { 2 },
                 }
             );
+            testing_logger::validate(|captured| {
+                let module_warnings: Vec<_> = captured
+                    .iter()
+                    .filter(|entry| {
+                        entry.target == "auctioneer::modules" && entry.level == log::Level::Warn
+                    })
+                    .map(|entry| entry.body.as_str())
+                    .collect();
+                assert_eq!(module_warnings.as_slice(), failure.as_slice());
+            });
             assert_eq!(fixture.client.dispatched(), [ENDPOINT, SECOND]);
             drop(operation);
             assert_funding_released(&fixture);
