@@ -5512,8 +5512,6 @@ fn inspect_caller_sources(
         .inspect_err(|_error| super::source_refusal("caller/runtime_bindings", None))?;
     bidder_identity_bindings(&parsed)
         .inspect_err(|_error| super::source_refusal("caller/bidder_identity_bindings", None))?;
-    imp_preservation::module_handoff_sources(&parsed)
-        .inspect_err(|_error| super::source_refusal("caller/module_handoff_sources", None))?;
     let matched = match_rules(&parsed)
         .inspect_err(|_error| super::source_refusal("caller/match_rules", None))?;
     let mut functions = BTreeMap::new();
@@ -13567,6 +13565,10 @@ pub(super) mod tests {
                 derive_caller_sources(&context, &rows, attempts),
                 Ok(expected())
             );
+            let inspected =
+                super::inspect_caller_sources(&context, &borrowed_sources(&rows), attempts)
+                    .unwrap();
+            inspected.storage_coverage_inputs().unwrap();
         }
         let controls = [
             (
@@ -13604,13 +13606,31 @@ pub(super) mod tests {
                 "fresh digest, not identity refusal"
             );
             for attempts in [0, 1] {
-                assert_eq!(
-                    derive_caller_sources(&context, &changed, attempts),
-                    Err(Refusal::Context(ContextRefusal::SourceShape(
-                        SourceRole::ExchangeRun
-                    ))),
-                    "complete derivation must consume {item}; attempts={attempts}",
-                );
+                if unit == CallerUnit::ExchangeModuleTiming {
+                    assert_eq!(
+                        derive_caller_sources(&context, &changed, attempts),
+                        Err(Refusal::Context(ContextRefusal::SourceShape(
+                            SourceRole::ExchangeRun
+                        ))),
+                        "complete timing derivation must consume {item}; attempts={attempts}"
+                    );
+                } else {
+                    // The imp-preservation join belongs to the complete storage
+                    // receipt, not the scalar work contract. Keep one owner so
+                    // deleting that original join cannot be masked elsewhere.
+                    let inspected = super::inspect_caller_sources(
+                        &context,
+                        &borrowed_sources(&changed),
+                        attempts,
+                    )
+                    .unwrap();
+                    assert_eq!(inspected.contract, Ok(expected()));
+                    assert_eq!(
+                        inspected.storage_coverage_inputs().err(),
+                        Some(super::CallerStorageRefusal::PopulationSource),
+                        "complete storage derivation must consume {item}; attempts={attempts}"
+                    );
+                }
             }
         }
     }

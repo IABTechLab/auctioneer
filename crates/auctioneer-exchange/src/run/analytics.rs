@@ -938,7 +938,7 @@ mod tests {
                     Some(PERMITTED)
                 )
                 .unwrap()
-                .allow_fetch()
+                .allow_work()
         );
         let response = response(&[]);
         let host = host();

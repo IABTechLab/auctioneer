@@ -1263,41 +1263,7 @@ pub(super) fn response_stages(
         .for_stage(GeneralStage::RawBidderResponse)
         .is_empty()
     {
-        for name in &scope.receivers {
-            let Some(bundle) = bundles.get(name).filter(|bundle| bundle.dispatched) else {
-                continue;
-            };
-            let ids = identities.get(name).ok_or_else(invalid_scope)?;
-            let result =
-                scoped_bids(scope, aliases, request, name, bundle, ids).and_then(|facts| {
-                    driver
-                        .raw(&scope.receiver(name, aliases)?, &facts)
-                        .map_err(general_error)
-                });
-            match result {
-                Ok(outcome) => {
-                    append_warnings(&outcome.warnings, scope, bookkeeping, bundles, prebid)?;
-                    let retained_bundle = bundles.get_mut(name).ok_or_else(invalid_scope)?;
-                    let retained_ids = identities.get_mut(name).ok_or_else(invalid_scope)?;
-                    retain_candidates(retained_bundle, retained_ids, &outcome.keep)?;
-                }
-                Err(_error) => {
-                    bundles
-                        .get_mut(name)
-                        .ok_or_else(invalid_scope)?
-                        .bids
-                        .clear();
-                    identities.get_mut(name).ok_or_else(invalid_scope)?.clear();
-                    response_engine_warning(
-                        "general receiver processing unavailable",
-                        Some(name),
-                        bookkeeping,
-                        bundles,
-                        prebid,
-                    );
-                }
-            }
-        }
+        raw_response_stages(driver, input, bundles, bookkeeping, prebid, &mut identities)?;
     }
     if !general
         .for_stage(GeneralStage::AllProcessedBidResponses)
@@ -1351,6 +1317,53 @@ pub(super) fn response_stages(
         }
     }
     Ok(identities)
+}
+
+fn raw_response_stages(
+    driver: &mut GeneralExecution<'_, '_>,
+    input: &ResponseScope<'_>,
+    bundles: &mut BTreeMap<BidderName, BidderResultBundle>,
+    bookkeeping: &mut BookkeepingBudget,
+    prebid: &mut Vec<ErrorEntry>,
+    identities: &mut CandidateIds,
+) -> Result<(), AuctionError> {
+    let scope = input.original;
+    for name in &scope.receivers {
+        let Some(bundle) = bundles.get(name).filter(|bundle| bundle.dispatched) else {
+            continue;
+        };
+        let ids = identities.get(name).ok_or_else(invalid_scope)?;
+        let result =
+            scoped_bids(scope, input.aliases, input.request, name, bundle, ids).and_then(|facts| {
+                driver
+                    .raw(&scope.receiver(name, input.aliases)?, &facts)
+                    .map_err(general_error)
+            });
+        match result {
+            Ok(outcome) => {
+                append_warnings(&outcome.warnings, scope, bookkeeping, bundles, prebid)?;
+                let retained_bundle = bundles.get_mut(name).ok_or_else(invalid_scope)?;
+                let retained_ids = identities.get_mut(name).ok_or_else(invalid_scope)?;
+                retain_candidates(retained_bundle, retained_ids, &outcome.keep)?;
+            }
+            Err(_error) => {
+                bundles
+                    .get_mut(name)
+                    .ok_or_else(invalid_scope)?
+                    .bids
+                    .clear();
+                identities.get_mut(name).ok_or_else(invalid_scope)?.clear();
+                response_engine_warning(
+                    "general receiver processing unavailable",
+                    Some(name),
+                    bookkeeping,
+                    bundles,
+                    prebid,
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

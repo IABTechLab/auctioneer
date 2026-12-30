@@ -2896,7 +2896,7 @@ pub(super) fn module_imp_handoff_gate(
         .map_err(|_error| super::shape(Owner::Context(SourceRole::ExchangeRun)))
 }
 
-pub(super) fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
+fn module_handoff_sources(parsed: &ParsedSources) -> Result<(), Refusal> {
     enrichment_type_bindings(parsed)?;
     enrichment_execution_gate(
         parsed.file(Owner::Caller(CallerUnit::ExchangeEnrichmentExecution))?,

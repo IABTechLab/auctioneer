@@ -171,8 +171,8 @@ before committing it. `AnalyticsProvider` constructs a bounded delivery plan
 from the authorized outcome summary into the same kind of admitted sink after
 response completion. If its protocol needs acknowledgement decoding, use the
 same sealed-response discipline. The host performs I/O between these pure
-operations. #69 freezes exact signatures and compatible bounded primitives;
-these are proposed role contracts, not existing exports. General operations
+operations. #69 implements these role contracts and compatible bounded
+primitives in the pure provider owner. General operations
 return stage-specific typed changes or rejection decisions with no transport
 plan; their closed write sets and timing follow below.
 
@@ -1963,9 +1963,10 @@ No returned operation borrows the authoring `AuctioneerAppConfig`, and no
 self-referential field, unsafe lifetime extension or retained caller reference
 is introduced. Fund both the ordered plan buffers and settings projection
 before copying; keep that ownership and parse/projection overlap through the
-last stage and authorized analytics handoff. The existing Task-7 independent
-funding review still blocks activation: this specifies an owner, not a new
-reservation or numeric allowance. Pure policy validation constructs neither
+last stage and authorized analytics handoff. Task-7 independent funding review
+is mandatory for each applicability domain. The reviewed native fixture does
+not certify a physical adapter or authorize a new reservation or allowance.
+Pure policy validation constructs neither
 runtime plan/settings storage nor providers. Retain funding for its existing
 structural-validation error scratch; do not claim zero allocation on all
 validation/error paths. Add

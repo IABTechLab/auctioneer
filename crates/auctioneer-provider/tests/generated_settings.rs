@@ -636,9 +636,11 @@ mod tests {
                 ));
             }
         }
+        let encoded =
+            serde_json::to_vec(&LAYOUT_DEPENDENCIES).map_err(|error| error.to_string())?;
         Ok(identity_digest(
             b"reviewed finite layout dependencies",
-            &[&serde_json::to_vec(&LAYOUT_DEPENDENCIES).unwrap()],
+            &[&encoded],
         ))
     }
 
@@ -673,13 +675,13 @@ mod tests {
                 assert!(error.contains(name), "{name}/{field}: {error}");
             }
             let mut duplicate = document.clone();
-            let packages = duplicate["package"].as_array_mut().unwrap();
-            let row = packages
+            let duplicated_packages = duplicate["package"].as_array_mut().unwrap();
+            let duplicated_entry = duplicated_packages
                 .iter()
                 .find(|row| row["name"].as_str() == Some(name))
                 .unwrap()
                 .clone();
-            packages.push(row);
+            duplicated_packages.push(duplicated_entry);
             assert!(
                 layout_dependencies(toml::to_string(&duplicate).unwrap().as_bytes())
                     .unwrap_err()

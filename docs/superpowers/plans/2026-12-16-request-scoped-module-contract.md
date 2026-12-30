@@ -35,6 +35,12 @@ whole-entrypoint absent-host control and linear receiver-run preparation.
 Carry their exact changed source through the existing caller recognizers and
 retain final CommonSourceComplete. Bind `general/selection.rs` with the other
 module model sources; preserve every original roster member.
+The complete timing control goes through `derive_caller_sources`; the
+impression-preservation control goes through the complete
+`CallerInspection::storage_coverage_inputs` receipt, where that join is owned.
+Both refresh mutated source digests and retain healthy zero/nonzero-attempt
+positives. Do not add a duplicate enforcement call that masks deletion of the
+original storage join.
 
 The finite ledger's third-party review depends on `url`, `http`, `bytes`,
 `idna`, `percent-encoding` and `ipnetwork` identities, not every unrelated
